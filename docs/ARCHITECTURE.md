@@ -1,0 +1,7 @@
+# Architecture V1
+Python 3.12, asyncio, SQLite WAL, PySide6 (interface ultérieure), WebSocket JSON et MCP selon compatibilité, Git worktrees, pytest.
+Adaptateurs indépendants Claude Code, Codex, Antigravity. Authentification via outils officiels ; aucun secret dans les journaux.
+Messages : identifiant unique, mission, émetteur, destinataire, type, contenu, corrélation, état. Livraison au moins une fois avec déduplication et accusé de réception. Limites de profondeur et de nombre d'échanges.
+Missions : attente, attribuée, en cours, vérification, intégration, terminée ; bloquée, suspendue, refusée, à corriger, annulée. Les transitions et réservations doivent être atomiques.
+Git : worktree et branche par mission, intégration contrôlée sur developpement, main réservé aux versions validées. Aucun force-push. Contrôler le diff réel contre les réservations ; celles-ci ne constituent pas une sandbox.
+Quotas : plafonds locaux et suspension sur erreur fournisseur ; disponibilité exacte à vérifier. Les processus enfants doivent être arrêtables.
