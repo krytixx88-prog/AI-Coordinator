@@ -1,0 +1,9 @@
+# Feuille de route
+1. Socle Python, SQLite, projets et missions.
+2. Adaptateurs réels et vérification des CLI.
+3. Ordonnancement, réservations et isolation Git.
+4. Communication automatique (niveau 2).
+5. Supervision graphique.
+6. Collaboration en direct (niveau 3).
+7. Revue croisée et autocorrection.
+Chaque lot exige des tests ciblés ; distinguer tests unitaires et intégration réelle. Aucun agent réel connecté à ce stade.
