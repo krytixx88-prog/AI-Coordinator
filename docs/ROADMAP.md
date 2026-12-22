@@ -7,3 +7,5 @@
 6. Collaboration en direct (niveau 3).
 7. Revue croisée et autocorrection.
 Chaque lot exige des tests ciblés ; distinguer tests unitaires et intégration réelle. Aucun agent réel connecté à ce stade.
+
+Chantier transversal validé : automatisation du cadrage intelligent (PROTOCOLE_CADRAGE.md), à planifier après audit du socle et avant attribution automatique des missions. Les sept phases existantes restent inchangées.
