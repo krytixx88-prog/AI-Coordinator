@@ -1,0 +1,55 @@
+# Configuration LOCALE V2 de l'executeur AI Coordinator (Windows).
+# IMPORTANT : placer ce fichier ET le code de l'executeur HORS du depot surveille.
+# Exemple d'emplacement :
+#   - Executeur : C:\Tools\ai-coordinator-executor\
+#   - Config    : C:\Users\REBEL\.ai-coordinator\executor.toml
+#   - Etat      : C:\Users\REBEL\.ai-coordinator\state\
+#   - Rapports  : C:\Users\REBEL\.ai-coordinator\reports\
+#
+# ATTENTION : lancer pytest/unittest sur un commit distant execute le code Python
+# present dans ce depot (imports, conftest.py, fixtures, tests). N'autorisez que
+# des depots revus et proteges via 'allowed_repos'.
+
+repo_path = 'C:\Users\REBEL\Desktop\AI-Coordinator'
+
+# Autorisation EXPLICITE des depots surveilles (obligatoire, non vide).
+allowed_repos = [
+  'C:\Users\REBEL\Desktop\AI-Coordinator',
+]
+
+# Repertoires d'etat et de rapports (obligatoirement HORS de repo_path).
+state_dir = 'C:\Users\REBEL\.ai-coordinator\state'
+reports_dir = 'C:\Users\REBEL\.ai-coordinator\reports'
+
+remote = "origin"
+branch = "developpement"
+
+# Mode manuel par defaut ; surveillance continue uniquement avec --watch.
+poll_interval_s = 60
+command_timeout_s = 300
+git_timeout_s = 60
+graceful_stop_s = 5
+max_output_bytes = 8192
+max_history = 50
+
+# Chemin explicite vers git.exe si absent du PATH Windows.
+git_executable = "git"
+
+# Hooks Git desactives par defaut pour eviter toute execution implicite.
+allow_hooks = false
+
+# Commande Windows par defaut : Python du venv local du depot, sans shell.
+# Le chemin relatif '.venv\Scripts\python.exe' est resolu dans repo_path.
+[[commands]]
+id = "pytest-suite"
+argv = ['.venv\Scripts\python.exe', "-m", "pytest", "-q"]
+cwd = "."
+timeout_s = 300
+env_allowlist = []
+
+# Exemple alternatif (decommenter si besoin) :
+# [[commands]]
+# id = "syntax-check"
+# argv = ['.venv\Scripts\python.exe', "-m", "compileall", "-q", "src"]
+# cwd = "."
+# timeout_s = 60
