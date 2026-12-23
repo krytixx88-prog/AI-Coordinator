@@ -315,7 +315,7 @@ class DashboardView(QWidget):
             self._last_project_id = current_id
 
         if home.scoping_available:
-            self.intent_note.setText("Brouillon local · module de cadrage détecté.")
+            self.intent_note.setText("Votre demande sera étudiée dans Cadrage, avant toute modification.")
         else:
             self.intent_note.setText(
                 "Brouillon local · le cadrage intelligent n'est pas encore raccordé."

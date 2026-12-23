@@ -47,9 +47,11 @@ class CoordinatorViewModel:
         executor_adapter: ExecutorAdapter | None = None,
         module_registry: ModuleRegistry | None = None,
         coordinator_store=None,
+        coordination=None,
     ) -> None:
         self.project_store = project_store
         self.coordinator_store = coordinator_store
+        self.coordination = coordination
         self.executor_adapter = executor_adapter or ExecutorAdapter()
         self.module_registry = module_registry or ModuleRegistry(
             executor_available=self.executor_adapter.is_available(),
@@ -295,6 +297,30 @@ class CoordinatorViewModel:
 
         return analyze(store, coordination_id, idea, sources, missing_sources,
                        provider, parent_id=parent_id, repair=repair)
+
+    def poursuivre_cadrage(self, project_id: str, message: str,
+                           parent_id: str | None = None) -> str:
+        """Première demande, ou réponse à la proposition ``parent_id``.
+
+        La réponse est enregistrée avant l'appel à l'IA : un échec ne la perd pas, et un
+        nouvel envoi reprend la même proposition.
+        """
+        if self.coordination is None:
+            raise RuntimeError("La coordination n'est pas disponible.")
+        rec = self._projet(project_id)
+        if not rec.root_path:
+            raise ValueError("Aucun dossier de projet enregistré pour ce projet.")
+        coordination_id = self.coordination_project_id(project_id)
+        idea = message
+        if parent_id is not None:
+            store = self._store_cadrage()
+            parent = next(f for f in store.framings(coordination_id) if f["id"] == parent_id)
+            idea = parent["idea"]
+            if parent["decision"] is None:
+                store.decide_framing(parent_id, "correction", "Utilisateur", message)
+            elif parent["reason"] != message:
+                store.amend_correction(parent_id, message)
+        return self.coordination.reflect(coordination_id, rec.root_path, idea, parent_id)
 
     def cadrages(self, project_id: str) -> list:
         """Brouillons de cadrage du projet, du plus ancien au plus récent."""

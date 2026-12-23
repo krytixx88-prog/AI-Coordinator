@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from typing import Callable, Any
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 
 
 class TaskWorker(QObject):
@@ -23,7 +23,7 @@ class TaskWorker(QObject):
         try:
             result = self._fn()
         except Exception as exc:
-            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            self.failed.emit(str(exc) or type(exc).__name__)
             return
         self.finished.emit(result)
 
@@ -44,3 +44,78 @@ class StoppableTaskController:
 
     def request_stop(self) -> None:
         self._event.set()
+
+
+class TaskRunner(QObject):
+    """Execute une tache a la fois et rend son resultat dans le thread de l'interface.
+
+    Les fonctions de retour sont appelees par des slots de cet objet, qui vit dans le
+    thread UI. Connecter directement une fonction Python au signal du worker la ferait
+    executer dans le thread secondaire, ce que Qt interdit pour les widgets.
+    """
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._thread: QThread | None = None
+        self._worker: TaskWorker | None = None
+        self._on_done: Callable[[Any], None] | None = None
+        self._on_error: Callable[[str], None] | None = None
+        self._outcome: tuple[bool, Any] | None = None
+
+    def busy(self) -> bool:
+        return self._thread is not None
+
+    def start(self, fn: Callable[[], Any], on_done: Callable[[Any], None],
+              on_error: Callable[[str], None]) -> bool:
+        if self.busy():
+            return False
+        self._on_done, self._on_error, self._outcome = on_done, on_error, None
+        self._thread = QThread(self)
+        self._worker = TaskWorker(fn)
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.finished.connect(self._store_result)
+        self._worker.failed.connect(self._store_error)
+        self._thread.finished.connect(self._deliver)
+        self._thread.start()
+        return True
+
+    @Slot(object)
+    def _store_result(self, result: object) -> None:
+        self._outcome = (True, result)
+        if self._thread is not None:
+            self._thread.quit()
+
+    @Slot(str)
+    def _store_error(self, message: str) -> None:
+        self._outcome = (False, message)
+        if self._thread is not None:
+            self._thread.quit()
+
+    @Slot()
+    def _deliver(self) -> None:
+        """Le thread est termine : liberer ses objets avant d'appeler l'interface."""
+        thread, self._thread, self._worker = self._thread, None, None
+        if thread is not None:
+            thread.wait()
+            thread.deleteLater()
+        outcome, self._outcome = self._outcome, None
+        if outcome is None:
+            return
+        callback = self._on_done if outcome[0] else self._on_error
+        if callback is not None:
+            callback(outcome[1])
+
+    def shutdown(self, timeout_ms: int = 20000) -> bool:
+        """Attendre la fin de la tache sans rappeler une interface en fermeture."""
+        self._on_done = self._on_error = None
+        thread = self._thread
+        if thread is None:
+            return True
+        # Le resultat ne sera plus traite par la boucle d'evenements : quitter directement.
+        if self._worker is not None:
+            self._worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
+            self._worker.failed.connect(thread.quit, Qt.ConnectionType.DirectConnection)
+        if self._outcome is not None:
+            thread.quit()
+        return bool(thread.wait(timeout_ms))

@@ -42,6 +42,10 @@ def draw_nav_icon(kind: str, color: str = "#8F98A6", size: int = 15) -> QIcon:
         painter.drawEllipse(QRectF(6.5, 6.5, 17.0, 17.0))
         painter.drawLine(QPointF(15.0, 3.0), QPointF(15.0, 8.2))
         painter.drawLine(QPointF(15.0, 21.8), QPointF(15.0, 27.0))
+    elif kind == "missions":
+        painter.drawLine(QPointF(9.0, 5.5), QPointF(23.0, 15.0))
+        painter.drawLine(QPointF(23.0, 15.0), QPointF(9.0, 24.5))
+        painter.drawLine(QPointF(9.0, 24.5), QPointF(9.0, 5.5))
     elif kind == "agents":
         painter.drawEllipse(QRectF(9.5, 4.5, 11.0, 11.0))
         painter.drawArc(QRectF(5.5, 17.0, 19.0, 15.0), 0 * 16, 180 * 16)

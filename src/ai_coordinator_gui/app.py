@@ -8,6 +8,13 @@ from pathlib import Path
 import sys
 from typing import Sequence
 
+# Lancement depuis les sources : les moteurs sont à la racine du dépôt.
+_ROOT = Path(__file__).resolve().parents[2]
+if (_ROOT / "coordinator.py").is_file():
+    for _path in (_ROOT, _ROOT / "executor" / "src"):
+        if str(_path) not in sys.path:
+            sys.path.append(str(_path))
+
 from .services.executor_adapter import ExecutorAdapter
 from .services.module_registry import ModuleRegistry
 from .services.project_store import ProjectStore
@@ -26,18 +33,23 @@ def default_data_dir() -> Path:
 def build_viewmodel(store_path: Path | None = None) -> CoordinatorViewModel:
     from coordinator import Store
 
+    from .services.coordination import CoordinationService
+
     target = store_path if store_path is not None else (default_data_dir() / "projects.json")
     # Le registre de cadrage vit à côté du registre GUI, hors de tout dépôt.
     coordination_path = Path(target).parent / "coordinator.db"
     adapter = ExecutorAdapter()
+    coordination_path.parent.mkdir(parents=True, exist_ok=True)
     coordinator_store = Store(coordination_path)
     registry = ModuleRegistry(executor_available=adapter.is_available(),
-                              scoping_available=True)
+                              scoping_available=True, agents_available=True,
+                              catalog_available=True)
     return CoordinatorViewModel(
         project_store=ProjectStore(target),
         executor_adapter=adapter,
         module_registry=registry,
         coordinator_store=coordinator_store,
+        coordination=CoordinationService(coordinator_store, coordination_path.parent),
     )
 
 

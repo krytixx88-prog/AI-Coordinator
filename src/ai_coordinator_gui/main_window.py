@@ -22,6 +22,7 @@ from .viewmodels import CoordinatorViewModel
 from .views.agents_view import AgentsView
 from .views.catalog_view import CatalogView
 from .views.dashboard_view import DashboardView
+from .views.missions_view import MissionsView
 from .views.projects_view import ProjectsView
 from .views.quality_view import QualityView
 from .views.scoping_view import ScopingView
@@ -33,6 +34,7 @@ PAGE_TITLES: dict[str, str] = {
     "projects": "Projets",
     "quality": "Qualité et rapports",
     "scoping": "Cadrage",
+    "missions": "Missions",
     "agents": "Agents",
     "catalog": "Catalogue",
 }
@@ -99,7 +101,8 @@ class MainWindow(QMainWindow):
         self.projects_view = ProjectsView(self._vm)
         self.quality_view = QualityView(self._vm)
         self.scoping_view = ScopingView(self._vm)
-        self.agents_view = AgentsView(self._vm.get_module("agents"))
+        self.agents_view = AgentsView(self._vm)
+        self.missions_view = MissionsView(self._vm)
         self.catalog_view = CatalogView(self._vm.get_module("catalog"))
 
         self._pages: dict[str, QWidget] = {
@@ -107,6 +110,7 @@ class MainWindow(QMainWindow):
             "projects": self.projects_view,
             "quality": self.quality_view,
             "scoping": self.scoping_view,
+            "missions": self.missions_view,
             "agents": self.agents_view,
             "catalog": self.catalog_view,
         }
@@ -118,6 +122,7 @@ class MainWindow(QMainWindow):
         self.dashboard_view.save_intent_requested.connect(self._on_save_intent)
         self.dashboard_view.clear_intent_requested.connect(self._on_clear_intent)
 
+        self.scoping_view.mission_started.connect(self._open_mission)
         self.projects_view.projects_changed.connect(self.refresh_all)
         self.projects_view.open_quality_requested.connect(self._open_quality_for_project)
         self.quality_view.refresh_requested.connect(self.refresh_all)
@@ -152,6 +157,13 @@ class MainWindow(QMainWindow):
     def _on_save_intent(self, text: str) -> None:
         res = self._vm.save_intent_draft(self._vm.active_project_id, text)
         self.dashboard_view.set_intent_feedback(res.message)
+        if text.strip() and self._vm.coordination is not None:
+            self.scoping_view.recharger()
+            self.navigate_to("scoping")
+
+    def _open_mission(self, run_id: str) -> None:
+        self.missions_view.ouvrir(run_id)
+        self.navigate_to("missions")
 
     def _on_clear_intent(self) -> None:
         res = self._vm.clear_intent_draft(self._vm.active_project_id)
@@ -191,6 +203,8 @@ class MainWindow(QMainWindow):
         self._update_home_and_quality()
 
     def _update_home_and_quality(self) -> None:
+        self.scoping_view.recharger()
+        self.missions_view.recharger()
         if self._latest_summary is not None:
             home = self._vm.build_home_summary(self._latest_summary)
             self.dashboard_view.update_home(home)
@@ -221,11 +235,15 @@ class MainWindow(QMainWindow):
                 "Collecte en cours : attendez sa fin avant de fermer."
             )
             return
-        if self.catalog_view.collection_running():
+        # Les missions sont suspendues proprement ; elles pourront reprendre.
+        self.statusBar().showMessage("Fermeture : suspension des activités en cours…")
+        self.statusBar().repaint()
+        stopped = [self.scoping_view.shutdown(), self.agents_view.shutdown()]
+        if self._vm.coordination is not None:
+            stopped.append(self._vm.coordination.shutdown())
+        if not all(stopped):
             event.ignore()
-            self.statusBar().showMessage(
-                "Collecte en cours : attendez sa fin avant de fermer."
-            )
+            self.statusBar().showMessage("Une activité se termine encore : réessayez dans un instant.")
             return
         self.quality_view.shutdown()
         super().closeEvent(event)

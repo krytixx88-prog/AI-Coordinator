@@ -1,4 +1,4 @@
-"""Barre latérale discrète V0.3 (200 px, 6 libellés homogènes sur chaque écran)."""
+"""Barre latérale discrète V0.3 (200 px, libellés homogènes sur chaque écran)."""
 
 from __future__ import annotations
 
@@ -20,13 +20,14 @@ NAV_ITEMS: tuple[tuple[str, str, bool], ...] = (
     ("projects", "Projets", True),
     ("quality", "Qualité et rapports", True),
     ("scoping", "Cadrage", False),
+    ("missions", "Missions", False),
     ("agents", "Agents", False),
     ("catalog", "Catalogue", False),
 )
 
 
 class Sidebar(QFrame):
-    """Navigation latérale sobre à 6 entrées constantes et indicateur moteur discret."""
+    """Navigation latérale sobre constante et indicateur moteur discret."""
 
     page_selected = Signal(str)
 
@@ -70,7 +71,7 @@ class Sidebar(QFrame):
                 sep_wrap.addWidget(sep)
                 root.addLayout(sep_wrap)
 
-                group_other = QLabel("À raccord.")
+                group_other = QLabel("Coordination")
                 group_other.setStyleSheet(
                     f"padding-left: 16px; padding-bottom: 4px; font-size: 11px; "
                     f"font-weight: 600; color: {PALETTE['text_muted']}; letter-spacing: 0.4px;"

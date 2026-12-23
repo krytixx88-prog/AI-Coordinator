@@ -68,8 +68,11 @@ def build_project_home_summary(
             workstreams_headline="En attente d'analyse",
             workstreams_detail="Enregistrez un projet pour consulter ses contrôles et rapports réels.",
             workstreams_available=False,
-            agents_headline="Non raccordé",
-            agents_detail="Aucun connecteur d'agents ni de quotas n'est raccordé.",
+            agents_headline="Raccordé" if agents_available else "Non raccordé",
+            agents_detail=(
+                "Consultez l'écran Agents pour les disponibilités mesurées." if agents_available
+                else "Aucun connecteur d'agents ni de quotas n'est raccordé."
+            ),
             agents_available=agents_available,
             priorities=(
                 PriorityItem(
@@ -444,8 +447,11 @@ def build_project_home_summary(
         workstreams_headline=work_headline,
         workstreams_detail=work_detail,
         workstreams_available=cfg_ok,
-        agents_headline="Non raccordé",
-        agents_detail="Aucun connecteur d'agents ni de quotas n'est raccordé.",
+        agents_headline="Raccordé" if agents_available else "Non raccordé",
+        agents_detail=(
+                "Consultez l'écran Agents pour les disponibilités mesurées." if agents_available
+                else "Aucun connecteur d'agents ni de quotas n'est raccordé."
+            ),
         agents_available=agents_available,
         priorities=tuple(priorities),
         blockers=tuple(blockers),

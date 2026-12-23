@@ -18,11 +18,14 @@ class ModuleRegistry:
     """Détecte dynamiquement les modules réels sans jamais simuler de module absent."""
 
     def __init__(self, *, executor_available: bool | None = None,
-                 scoping_available: bool = False) -> None:
+                 scoping_available: bool = False, agents_available: bool = False,
+                 catalog_available: bool = False) -> None:
         if executor_available is None:
             executor_available = _safe_find_spec("ai_coordinator.executor")
         self._executor_available = executor_available
         self._scoping_available = scoping_available
+        self._agents_available = agents_available
+        self._catalog_available = catalog_available
 
     @property
     def executor_available(self) -> bool:
@@ -97,9 +100,12 @@ class ModuleRegistry:
             ModuleDescriptor(
                 module_id="agents",
                 title="Agents et quotas",
-                availability=ModuleAvailability.UNAVAILABLE,
+                availability=(ModuleAvailability.AVAILABLE if self._agents_available
+                              else ModuleAvailability.UNAVAILABLE),
                 summary="Disponibilité réelle des agents et suivi des quotas.",
                 reason=(
+                    "Connexions et quotas mesurés auprès des outils officiels installés."
+                    if self._agents_available else
                     "Aucun connecteur d'agents ni de quotas n'est raccordé ici. "
                     "Aucun quota, solde ou statut n'est inventé."
                 ),
@@ -109,9 +115,12 @@ class ModuleRegistry:
             ModuleDescriptor(
                 module_id="catalog",
                 title="Catalogue et veille",
-                availability=ModuleAvailability.UNAVAILABLE,
+                availability=(ModuleAvailability.AVAILABLE if self._catalog_available
+                              else ModuleAvailability.UNAVAILABLE),
                 summary="Catalogue de ressources et suivi de veille en lecture seule.",
                 reason=(
+                    "Catalogue local et veille GitHub à la demande."
+                    if self._catalog_available else
                     "Périmètre confié à SubQ dans le dépôt principal. "
                     "Non modifié ni simulé dans cette interface autonome."
                 ),
