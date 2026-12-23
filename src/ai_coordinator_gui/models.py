@@ -1,0 +1,280 @@
+"""Modèles de données purs (sans dépendance Qt) pour AI Coordinator V0.2."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+class ModuleAvailability:
+    """Statut d'intégration d'un module métier dans l'interface."""
+
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+    DEGRADED = "degraded"
+
+
+@dataclass(frozen=True)
+class ModuleDescriptor:
+    """Description honnête de la disponibilité d'un module fonctionnel."""
+
+    module_id: str
+    title: str
+    availability: str
+    summary: str
+    reason: str
+    expected_contract: str
+    owner_scope: str
+
+    @property
+    def is_available(self) -> bool:
+        return self.availability == ModuleAvailability.AVAILABLE
+
+
+@dataclass(frozen=True)
+class ProjectRecord:
+    """Projet enregistré localement par référence vers une configuration externe."""
+
+    project_id: str
+    name: str
+    config_path: str
+    description: str = ""
+    owner: str = ""
+    tags: tuple[str, ...] = ()
+    created_at: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "project_id": self.project_id,
+            "name": self.name,
+            "config_path": self.config_path,
+            "description": self.description,
+            "owner": self.owner,
+            "tags": list(self.tags),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> ProjectRecord:
+        tags_raw = raw.get("tags")
+        tags = (
+            tuple(str(t).strip() for t in tags_raw if str(t).strip())
+            if isinstance(tags_raw, list)
+            else ()
+        )
+        return cls(
+            project_id=str(raw.get("project_id", "")).strip(),
+            name=str(raw.get("name", "")).strip(),
+            config_path=str(raw.get("config_path", "")).strip(),
+            description=str(raw.get("description", "")).strip(),
+            owner=str(raw.get("owner", "")).strip(),
+            tags=tags,
+            created_at=str(raw.get("created_at", "")).strip(),
+            updated_at=str(raw.get("updated_at", "")).strip(),
+        )
+
+
+@dataclass(frozen=True)
+class ConfigValidationResult:
+    """Résultat réel de validation d'un fichier executor.toml."""
+
+    valid: bool
+    config_path: str
+    error: str | None = None
+    repo_path: str | None = None
+    remote: str | None = None
+    branch: str | None = None
+    state_dir: str | None = None
+    reports_dir: str | None = None
+    command_ids: tuple[str, ...] = ()
+    commands_fingerprint: str | None = None
+    allowed_repos_count: int = 0
+    poll_interval_s: float | None = None
+    isolated_from_repo: bool = False
+
+
+@dataclass(frozen=True)
+class ReportSummary:
+    """Résumé d'un rapport JSON réel produit par ai_coordinator.executor."""
+
+    path: str
+    filename: str
+    run_id: str
+    mode: str
+    status: str
+    started_at: str | None
+    finished_at: str | None
+    duration_s: float
+    tested_commit: str | None
+    active_branch: str | None
+    confinement_ok: bool
+    cleanup_ok: bool
+    concurrent_change_detected: bool
+    repo_dirty_after_tests: bool
+    command_count: int
+    error_count: int
+    warning_count: int
+    is_latest: bool = False
+
+
+@dataclass(frozen=True)
+class ProjectLiveSnapshot:
+    """État en direct d'un projet, lu uniquement depuis la config, Git et les rapports réels."""
+
+    project: ProjectRecord
+    validation: ConfigValidationResult
+    git_branch: str | None = None
+    git_commit: str | None = None
+    git_dirty_entries: tuple[str, ...] = ()
+    git_error: str | None = None
+    last_status: str = "unknown"
+    last_tested_commit: str | None = None
+    last_finished_at: str | None = None
+    last_duration_s: float | None = None
+    last_report_path: str | None = None
+    in_progress: dict[str, Any] | None = None
+    cleanup_failed: bool = False
+    cleanup_unconfirmed: bool = False
+    suspended: bool = False
+    locked: bool = False
+    lock_info: dict[str, Any] | None = None
+    state_warning: str | None = None
+    report_count: int = 0
+
+    @property
+    def display_status(self) -> str:
+        if not self.validation.valid:
+            return "config_error"
+        if self.suspended:
+            return "cleanup_suspended"
+        if self.locked:
+            return "running"
+        return self.last_status or "unknown"
+
+
+@dataclass(frozen=True)
+class ExecutorActionResult:
+    """Résultat d'une action explicite déclenchée sur ai_coordinator.executor."""
+
+    ok: bool
+    action: str
+    status: str
+    exit_code: int
+    message: str
+    report_path: str | None = None
+    report: dict[str, Any] | None = None
+    errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DashboardSummary:
+    """Indicateurs globaux calculés exclusivement à partir des données réelles."""
+
+    total_projects: int
+    valid_configs: int
+    passed_projects: int
+    failed_or_alert_projects: int
+    suspended_projects: int
+    locked_projects: int
+    total_reports: int
+    available_modules: int
+    unavailable_modules: int
+    snapshots: tuple[ProjectLiveSnapshot, ...] = field(default_factory=tuple)
+
+
+# ---------------------------------------------------------------------------
+# Modèles V0.3 : distinction préparation technique / avancement métier
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TechnicalReadinessSummary:
+    """Préparation technique vérifiable localement (exécuteur + Git + configuration)."""
+
+    analyzed: bool
+    completed_steps: int
+    total_steps: int
+    percent: int | None
+    label: str
+    steps: tuple[tuple[str, bool], ...] = ()
+
+
+@dataclass(frozen=True)
+class BusinessProgressSummary:
+    """Avancement métier (distinct de la préparation technique ; jamais fictif)."""
+
+    available: bool
+    percent: int | None
+    label: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class PriorityItem:
+    """Priorité déduite des données réelles du projet sélectionné."""
+
+    level: str  # "high" | "medium" | "low" | "info"
+    title: str
+    detail: str
+    target_view: str
+    action_id: str | None = None
+
+
+@dataclass(frozen=True)
+class BlockerItem:
+    """Blocage réel constaté sur le projet sélectionné."""
+
+    blocker_id: str
+    title: str
+    detail: str
+    target_view: str
+    requires_explicit_confirmation: bool = False
+
+
+@dataclass(frozen=True)
+class ContextualSuggestion:
+    """Action ou lecture suggérée à partir de l'état réel du projet."""
+
+    suggestion_id: str
+    title: str
+    reason: str
+    target_view: str
+    action_id: str | None = None
+    tone: str = "neutral"
+
+
+@dataclass(frozen=True)
+class IntentDraftResult:
+    """Retour explicite lors de l'enregistrement d'une intention utilisateur."""
+
+    saved: bool
+    delivered: bool
+    message: str
+    draft_text: str
+
+
+@dataclass(frozen=True)
+class ProjectHomeSummary:
+    """Synthèse V0.3 centrée sur le projet actif avec divulgation progressive."""
+
+    snapshot: ProjectLiveSnapshot | None
+    technical_readiness: TechnicalReadinessSummary
+    business_progress: BusinessProgressSummary
+    workstreams_headline: str
+    workstreams_detail: str
+    workstreams_available: bool
+    agents_headline: str
+    agents_detail: str
+    agents_available: bool
+    priorities: tuple[PriorityItem, ...]
+    blockers: tuple[BlockerItem, ...]
+    blockers_analyzed: bool
+    blockers_empty_message: str
+    suggestions: tuple[ContextualSuggestion, ...]
+    saved_intent_draft: str
+    scoping_available: bool
+    technical_details: dict[str, str]
+    all_projects_count: int = 0

@@ -1,0 +1,544 @@
+"""Vue Qualité et rapports V0.3 : maître-détail ouvert, onglets soulignés, traces repliées."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..models import ExecutorActionResult, ProjectLiveSnapshot, ReportSummary
+from ..theme import PALETTE
+from ..viewmodels import CoordinatorViewModel
+from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.status_badge import StatusBadge
+from ..workers import StoppableTaskController, TaskWorker
+
+
+class QualityView(QWidget):
+    """Pilote réellement l'exécuteur local en arrière-plan et lit ses rapports."""
+
+    refresh_requested = Signal()
+
+    def __init__(self, viewmodel: CoordinatorViewModel) -> None:
+        super().__init__()
+        self._vm = viewmodel
+        self._snapshot: ProjectLiveSnapshot | None = None
+        self._reports: list[ReportSummary] = []
+        self._thread: QThread | None = None
+        self._worker: TaskWorker | None = None
+        self._stop_ctrl = StoppableTaskController()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(32, 24, 32, 24)
+        layout.setSpacing(18)
+
+        # En-tête ouvert
+        header = QHBoxLayout()
+        t_box = QVBoxLayout()
+        t_box.setSpacing(4)
+        title = QLabel("Qualité et rapports")
+        title.setProperty("role", "pageTitle")
+        self.subtitle = QLabel("Vérifications automatisées et historique réel du projet actif.")
+        self.subtitle.setProperty("role", "subtitle")
+        t_box.addWidget(title)
+        t_box.addWidget(self.subtitle)
+        header.addLayout(t_box)
+        header.addStretch()
+        self.status_badge = StatusBadge("unknown")
+        header.addWidget(self.status_badge)
+        layout.addLayout(header)
+
+        # Bandeau de suspension (visible uniquement sur pause réelle)
+        self.suspend_banner = QFrame()
+        self.suspend_banner.setObjectName("AlertBanner")
+        sb_layout = QHBoxLayout(self.suspend_banner)
+        sb_layout.setContentsMargins(16, 10, 16, 10)
+        self.suspend_label = QLabel("")
+        self.suspend_label.setWordWrap(True)
+        self.suspend_label.setStyleSheet(f"color: {PALETTE['status_alert']}; font-size: 12px;")
+        sb_layout.addWidget(self.suspend_label, 1)
+        self.suspend_banner.setVisible(False)
+        layout.addWidget(self.suspend_banner)
+
+        # Barre d'actions épurée sur filet horizontal
+        ac_layout = QHBoxLayout()
+        ac_layout.setContentsMargins(0, 0, 0, 4)
+        ac_layout.setSpacing(8)
+
+        self.dry_run_btn = QPushButton("Simuler")
+        self.dry_run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.dry_run_btn.clicked.connect(lambda: self.trigger_action("dry_run"))
+
+        self.run_btn = QPushButton("Vérifier maintenant")
+        self.run_btn.setObjectName("PrimaryButton")
+        self.run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.run_btn.clicked.connect(lambda: self.trigger_action("run_once"))
+
+        self.force_btn = QPushButton("Reprendre (forcé)")
+        self.force_btn.setObjectName("DangerButton")
+        self.force_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.force_btn.clicked.connect(self.prompt_force_resume)
+
+        self.stop_btn = QPushButton("Arrêter")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self._on_stop_requested)
+
+        self.action_feedback = QLabel("Prêt.")
+        self.action_feedback.setProperty("role", "muted")
+        self.action_feedback.setWordWrap(True)
+
+        ac_layout.addWidget(self.dry_run_btn)
+        ac_layout.addWidget(self.run_btn)
+        ac_layout.addWidget(self.force_btn)
+        ac_layout.addWidget(self.stop_btn)
+        ac_layout.addSpacing(12)
+        ac_layout.addWidget(self.action_feedback, 1)
+        layout.addLayout(ac_layout)
+
+        action_rule = QFrame()
+        action_rule.setObjectName("HairlineH")
+        layout.addWidget(action_rule)
+
+        # Maître-détail ouvert (filet vertical unique au milieu)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+
+        left_pane = QWidget()
+        l_layout = QVBoxLayout(left_pane)
+        l_layout.setContentsMargins(0, 0, 20, 0)
+        l_layout.setSpacing(10)
+        l_title = QLabel("HISTORIQUE DES RAPPORTS")
+        l_title.setProperty("role", "eyebrow")
+        l_layout.addWidget(l_title)
+
+        self.reports_table = QTableWidget(0, 4)
+        self.reports_table.setHorizontalHeaderLabels(["Date", "Révision", "Statut", "Durée"])
+        self.reports_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.reports_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.reports_table.verticalHeader().setVisible(False)
+        hv = self.reports_table.horizontalHeader()
+        hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.reports_table.itemSelectionChanged.connect(self._on_report_selected)
+        l_layout.addWidget(self.reports_table, 1)
+        splitter.addWidget(left_pane)
+
+        right_pane = QWidget()
+        r_layout = QVBoxLayout(right_pane)
+        r_layout.setContentsMargins(24, 0, 0, 0)
+        r_layout.setSpacing(0)
+
+        right_tabs = QTabWidget()
+
+        # Onglet Résumé typographique aéré + traces repliées
+        summary_scroll = QScrollArea()
+        summary_scroll.setWidgetResizable(True)
+        summary_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        summary_inner = QWidget()
+        st_layout = QVBoxLayout(summary_inner)
+        st_layout.setContentsMargins(0, 18, 4, 16)
+        st_layout.setSpacing(16)
+
+        self.summary_placeholder = QLabel("Sélectionnez un rapport pour lire son résumé.")
+        self.summary_placeholder.setProperty("role", "muted")
+        self.summary_placeholder.setWordWrap(True)
+        st_layout.addWidget(self.summary_placeholder)
+
+        self.summary_grid_container = QWidget()
+        self.summary_grid_layout = QVBoxLayout(self.summary_grid_container)
+        self.summary_grid_layout.setContentsMargins(0, 0, 0, 0)
+        self.summary_grid_layout.setSpacing(0)
+        st_layout.addWidget(self.summary_grid_container)
+
+        self.summary_notes = QLabel("")
+        self.summary_notes.setWordWrap(True)
+        self.summary_notes.setStyleSheet(f"color: {PALETTE['text_secondary']}; font-size: 12px;")
+        self.summary_notes.setVisible(False)
+        st_layout.addWidget(self.summary_notes)
+
+        self.traces_disclosure = DisclosureRow(
+            "Journaux et traces techniques",
+            meta="",
+            default_expanded=False,
+        )
+        self.traces_viewer = QPlainTextEdit()
+        self.traces_viewer.setObjectName("CodeViewer")
+        self.traces_viewer.setReadOnly(True)
+        self.traces_viewer.setMinimumHeight(140)
+        self.traces_disclosure.body_layout.addWidget(self.traces_viewer)
+        st_layout.addWidget(self.traces_disclosure)
+        st_layout.addStretch(1)
+
+        summary_scroll.setWidget(summary_inner)
+        right_tabs.addTab(summary_scroll, "Résumé")
+
+        # Onglet Détails techniques
+        cmds_tab = QWidget()
+        ct_layout = QVBoxLayout(cmds_tab)
+        ct_layout.setContentsMargins(0, 14, 0, 0)
+        self.commands_viewer = QPlainTextEdit()
+        self.commands_viewer.setObjectName("CodeViewer")
+        self.commands_viewer.setReadOnly(True)
+        ct_layout.addWidget(self.commands_viewer)
+        right_tabs.addTab(cmds_tab, "Détails techniques")
+
+        # Onglet JSON brut
+        raw_tab = QWidget()
+        rt_layout = QVBoxLayout(raw_tab)
+        rt_layout.setContentsMargins(0, 14, 0, 0)
+        self.raw_viewer = QPlainTextEdit()
+        self.raw_viewer.setObjectName("CodeViewer")
+        self.raw_viewer.setReadOnly(True)
+        rt_layout.addWidget(self.raw_viewer)
+        right_tabs.addTab(raw_tab, "JSON brut")
+
+        r_layout.addWidget(right_tabs, 1)
+        splitter.addWidget(right_pane)
+        splitter.setStretchFactor(0, 4)
+        splitter.setStretchFactor(1, 6)
+        layout.addWidget(splitter, 1)
+
+        self._update_controls()
+
+    def _clear_summary_grid(self) -> None:
+        while self.summary_grid_layout.count():
+            item = self.summary_grid_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _populate_summary_grid(self, entries: list[tuple[str, str, str | None]]) -> None:
+        self._clear_summary_grid()
+        for label, value, color in entries:
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 9, 0, 9)
+            rl.setSpacing(16)
+            k_lbl = QLabel(label)
+            k_lbl.setProperty("role", "muted")
+            k_lbl.setMinimumWidth(180)
+            v_lbl = QLabel(value)
+            v_lbl.setWordWrap(True)
+            v_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            v_lbl.setStyleSheet(
+                f"font-size: 13px; font-weight: 500; color: {color or PALETTE['text_primary']};"
+            )
+            rl.addWidget(k_lbl)
+            rl.addWidget(v_lbl, 1)
+            self.summary_grid_layout.addWidget(row)
+
+            line = QFrame()
+            line.setObjectName("HairlineH")
+            self.summary_grid_layout.addWidget(line)
+
+    def set_project_state(
+        self,
+        snapshot: ProjectLiveSnapshot | None,
+        reports: tuple[ReportSummary, ...],
+    ) -> None:
+        self._snapshot = snapshot
+        self._reports = list(reports)
+
+        if snapshot is None:
+            self.subtitle.setText("Aucun projet actif. Ajoutez un projet dans l'espace Projets.")
+            self.status_badge.set_status("unknown", custom_text="Aucun projet")
+            self.suspend_banner.setVisible(False)
+            self.reports_table.setRowCount(0)
+            self._clear_summary_grid()
+            self.summary_placeholder.setText("Aucun projet sélectionné.")
+            self.summary_placeholder.setVisible(True)
+            self.summary_notes.setVisible(False)
+            self.traces_viewer.setPlainText("")
+            self.commands_viewer.setPlainText("")
+            self.raw_viewer.setPlainText("")
+            self._update_controls()
+            return
+
+        self.subtitle.setText(
+            f"{snapshot.project.name}  ·  Branche {snapshot.validation.branch or '—'}"
+        )
+        self.status_badge.set_status(snapshot.display_status)
+
+        if snapshot.suspended:
+            cause = (
+                "Un précédent cycle a signalé un échec de nettoyage."
+                if snapshot.cleanup_failed
+                else "La précédente exécution a été interrompue sans confirmation du nettoyage."
+            )
+            self.suspend_label.setText(
+                f"Pause de sécurité active : {cause} "
+                "Vérifiez qu'aucun processus ne reste actif avant de reprendre explicitement."
+            )
+            self.suspend_banner.setVisible(True)
+        else:
+            self.suspend_banner.setVisible(False)
+
+        self.reports_table.setRowCount(len(self._reports))
+        for row_idx, rep in enumerate(self._reports):
+            ts = (rep.finished_at or rep.started_at or rep.filename).replace("T", " ")[:19]
+            self.reports_table.setItem(row_idx, 0, QTableWidgetItem(ts))
+            sha_item = QTableWidgetItem(rep.tested_commit[:8] if rep.tested_commit else "—")
+            sha_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.reports_table.setItem(row_idx, 1, sha_item)
+            self.reports_table.setCellWidget(row_idx, 2, StatusBadge(rep.status))
+            dur_item = QTableWidgetItem(f"{rep.duration_s:.2f} s")
+            dur_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.reports_table.setItem(row_idx, 3, dur_item)
+            self.reports_table.setRowHeight(row_idx, 40)
+
+        if self._reports:
+            self.reports_table.selectRow(0)
+        else:
+            self._clear_summary_grid()
+            self.summary_placeholder.setText("Aucun rapport disponible pour ce projet.")
+            self.summary_placeholder.setVisible(True)
+            self.summary_notes.setVisible(False)
+            self.traces_viewer.setPlainText("")
+            self.commands_viewer.setPlainText("")
+            self.raw_viewer.setPlainText("")
+
+        self._update_controls()
+
+    def _is_busy(self) -> bool:
+        return self._thread is not None and self._thread.isRunning()
+
+    def _update_controls(self) -> None:
+        busy = self._is_busy()
+        ready = (
+            self._snapshot is not None
+            and self._snapshot.validation.valid
+            and self._vm.module_registry.executor_available
+        )
+        locked = bool(self._snapshot is not None and self._snapshot.locked)
+        self.dry_run_btn.setEnabled(ready and not busy)
+        self.run_btn.setEnabled(ready and not busy and not locked)
+        self.force_btn.setEnabled(ready and not busy)
+        self.stop_btn.setEnabled(busy)
+
+    def _on_report_selected(self) -> None:
+        row = self.reports_table.currentRow()
+        if not (0 <= row < len(self._reports)):
+            return
+        rep = self._reports[row]
+        try:
+            data = self._vm.read_report_detail(rep.path)
+        except Exception as exc:
+            self._clear_summary_grid()
+            self.summary_placeholder.setText(f"Impossible de lire le rapport : {exc}")
+            self.summary_placeholder.setVisible(True)
+            self.summary_notes.setVisible(False)
+            self.traces_viewer.setPlainText("")
+            self.commands_viewer.setPlainText("")
+            self.raw_viewer.setPlainText("")
+            return
+
+        self.summary_placeholder.setVisible(False)
+        status_val = str(data.get("status", "—"))
+        status_color = (
+            PALETTE["status_ok"]
+            if status_val in {"passed", "dry_run_clean", "skipped_up_to_date"}
+            else (
+                PALETTE["status_alert"]
+                if status_val in {"failed", "error", "cleanup_failed", "cleanup_suspended"}
+                else PALETTE["text_primary"]
+            )
+        )
+        clean_ok = bool(data.get("cleanup_ok", True))
+        conf_ok = bool(data.get("confinement_ok", True))
+        concurrent = bool(data.get("concurrent_change_detected", False))
+        entries: list[tuple[str, str, str | None]] = [
+            ("Statut", status_val, status_color),
+            ("Mode", str(data.get("mode", "—")), None),
+            ("Durée", f"{data.get('duration_s', 0)} s", None),
+            ("Branche active", str(data.get("active_branch", "—")), None),
+            (
+                "Modification concurrente",
+                "Oui" if concurrent else "Non",
+                PALETTE["status_wait"] if concurrent else PALETTE["text_secondary"],
+            ),
+            (
+                "Confinement validé",
+                "Oui" if conf_ok else "Non",
+                PALETTE["status_ok"] if conf_ok else PALETTE["status_alert"],
+            ),
+            (
+                "Nettoyage confirmé",
+                "Oui" if clean_ok else "Non",
+                PALETTE["status_ok"] if clean_ok else PALETTE["status_alert"],
+            ),
+        ]
+        self._populate_summary_grid(entries)
+
+        note_lines: list[str] = []
+        errors = data.get("errors") or []
+        warnings = data.get("warnings") or []
+        if errors:
+            note_lines.append("Points d'erreur :")
+            for err in errors:
+                note_lines.append(f"  · {err}")
+        if warnings:
+            note_lines.append("Avertissements :")
+            for warn in warnings:
+                note_lines.append(f"  · {warn}")
+        if note_lines:
+            self.summary_notes.setText("\n".join(note_lines))
+            self.summary_notes.setVisible(True)
+        else:
+            self.summary_notes.setVisible(False)
+
+        formatted_cmds = self._format_commands(data, rep.path)
+        self.traces_viewer.setPlainText(formatted_cmds)
+        cmd_count = len(data.get("commands") or [])
+        self.traces_disclosure.set_title(
+            "Journaux et traces techniques",
+            meta=f"{cmd_count} commande(s)",
+        )
+        self.commands_viewer.setPlainText(formatted_cmds)
+        self.raw_viewer.setPlainText(json.dumps(data, indent=2, ensure_ascii=False))
+
+    def _format_summary(self, data: dict[str, Any]) -> str:
+        lines = [
+            f"Statut : {data.get('status', '—')}",
+            f"Mode : {data.get('mode', '—')}",
+            f"Durée : {data.get('duration_s', 0)} s",
+            f"Branche active : {data.get('active_branch', '—')}",
+            f"Modification concurrente : {'Oui' if data.get('concurrent_change_detected') else 'Non'}",
+            f"Confinement validé : {'Oui' if data.get('confinement_ok', True) else 'Non'}",
+            f"Nettoyage confirmé : {'Oui' if data.get('cleanup_ok', True) else 'Non'}",
+        ]
+        errors = data.get("errors") or []
+        warnings = data.get("warnings") or []
+        if errors:
+            lines.append("\nPoints d'erreur :")
+            for err in errors:
+                lines.append(f"  - {err}")
+        if warnings:
+            lines.append("\nAvertissements :")
+            for warn in warnings:
+                lines.append(f"  - {warn}")
+        return "\n".join(lines)
+
+    def _format_commands(self, data: dict[str, Any], path: str) -> str:
+        blocks = [
+            f"Fichier : {path}",
+            f"Run ID : {data.get('run_id', '—')}",
+            f"Commit avant : {data.get('commit_before') or data.get('previous_commit') or '—'}",
+            f"Commit après : {data.get('commit_after') or data.get('tested_commit') or '—'}",
+        ]
+        cmds = data.get("commands") or []
+        if not cmds:
+            blocks.append("\nAucune commande exécutée dans ce cycle.")
+            return "\n".join(blocks)
+        for cmd in cmds:
+            argv = " ".join(str(a) for a in cmd.get("argv", []))
+            parts = [
+                f"\n[{cmd.get('id', '?')}] statut={cmd.get('status', '?')} "
+                f"code={cmd.get('returncode', '?')} durée={cmd.get('duration_s', 0)}s "
+                f"nettoyage={'oui' if cmd.get('cleanup_ok', True) else 'non'}",
+                f"  argv : {argv}",
+            ]
+            if cmd.get("confinement_error"):
+                parts.append(f"  confinement : {cmd['confinement_error']}")
+            for cw in cmd.get("cleanup_warnings") or []:
+                parts.append(f"  avertissement nettoyage : {cw}")
+            stdout = str(cmd.get("stdout_tail") or "").strip()
+            stderr = str(cmd.get("stderr_tail") or "").strip()
+            if stdout:
+                parts.append("  --- stdout ---\n" + stdout)
+            if stderr:
+                parts.append("  --- stderr ---\n" + stderr)
+            blocks.append("\n".join(parts))
+        return "\n".join(blocks)
+
+    def prompt_force_resume(self) -> None:
+        if self._snapshot is None:
+            return
+        reply = QMessageBox.warning(
+            self,
+            "Confirmer la reprise forcée",
+            (
+                "Cette action relance une vérification en levant la pause de sécurité.\n\n"
+                "Assurez-vous qu'aucun processus enfant ou flux ne reste actif "
+                "avant de poursuivre."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.trigger_action("force_resume")
+
+    def trigger_action(self, action: str) -> None:
+        if self._snapshot is None or self._is_busy():
+            return
+        project_id = self._snapshot.project.project_id
+        stop_event = self._stop_ctrl.reset()
+        self.action_feedback.setText("Exécution en cours…")
+
+        self._thread = QThread(self)
+        self._worker = TaskWorker(
+            lambda: self._vm.run_executor_action(
+                project_id,
+                action=action,
+                stop_event=stop_event,
+            )
+        )
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.finished.connect(self._on_action_finished)
+        self._worker.failed.connect(self._on_action_failed)
+        self._worker.finished.connect(self._thread.quit)
+        self._worker.failed.connect(self._thread.quit)
+        self._thread.finished.connect(self._cleanup_thread)
+        self._thread.start()
+        self._update_controls()
+
+    def _on_stop_requested(self) -> None:
+        self._stop_ctrl.request_stop()
+        self.action_feedback.setText("Arrêt propre demandé…")
+        self.stop_btn.setEnabled(False)
+
+    def _on_action_finished(self, result: object) -> None:
+        if isinstance(result, ExecutorActionResult):
+            self.action_feedback.setText(result.message)
+        else:
+            self.action_feedback.setText("Cycle terminé.")
+        self.refresh_requested.emit()
+
+    def _on_action_failed(self, error_text: str) -> None:
+        self.action_feedback.setText(f"Erreur : {error_text}")
+        self.refresh_requested.emit()
+
+    def _cleanup_thread(self) -> None:
+        if self._worker is not None:
+            self._worker.deleteLater()
+            self._worker = None
+        if self._thread is not None:
+            self._thread.deleteLater()
+            self._thread = None
+        self._update_controls()
+
+    def shutdown(self, timeout_ms: int = 3000) -> None:
+        if self._thread is not None and self._thread.isRunning():
+            self._stop_ctrl.request_stop()
+            self._thread.quit()
+            self._thread.wait(timeout_ms)

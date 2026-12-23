@@ -1,0 +1,229 @@
+"""Tests de non-régression et de conformité V0.3 (design graphite, honnêteté métier, UI)."""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+from ai_coordinator_gui.models import (
+    ConfigValidationResult,
+    ProjectLiveSnapshot,
+    ProjectRecord,
+)
+from ai_coordinator_gui.services.home_insights import build_project_home_summary
+from ai_coordinator_gui.services.project_store import ProjectStore
+from ai_coordinator_gui.theme import PALETTE, build_stylesheet, load_manrope_fonts
+
+SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "ai_coordinator_gui"
+
+
+def _make_record(pid: str = "p1", name: str = "FICSIT AI") -> ProjectRecord:
+    return ProjectRecord(
+        project_id=pid,
+        name=name,
+        config_path="C:/configs/ficsit.json",
+        description="Projet suivi localement.",
+        owner="Équipe Plateforme",
+        tags=("windows", "local"),
+        created_at="2026-01-01T00:00:00+00:00",
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+
+
+class TestGuiV03Contracts(unittest.TestCase):
+    def test_last_selected_project_and_intent_draft_persist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "projects.json"
+            store = ProjectStore(store_path)
+            p1 = store.add_project(name="Alpha", config_path="C:/a.json")
+            p2 = store.add_project(name="Bêta", config_path="C:/b.json")
+            store.set_last_selected_project_id(p1.project_id)
+            store.save_intent_draft(p1.project_id, "Préparer l'audit de nettoyage.")
+            store.save_intent_draft(p2.project_id, "Vérifier la branche main.")
+
+            reloaded = ProjectStore(store_path)
+            self.assertEqual(reloaded.get_last_selected_project_id(), p1.project_id)
+            self.assertEqual(
+                reloaded.get_intent_draft(p1.project_id),
+                "Préparer l'audit de nettoyage.",
+            )
+            self.assertEqual(
+                reloaded.get_intent_draft(p2.project_id),
+                "Vérifier la branche main.",
+            )
+
+    def test_home_summary_empty_state_is_strictly_honest(self) -> None:
+        home = build_project_home_summary(
+            None,
+            executor_available=False,
+            scoping_available=False,
+            agents_available=False,
+            saved_intent_draft="",
+            all_projects_count=0,
+        )
+        self.assertIsNone(home.snapshot)
+        self.assertFalse(home.technical_readiness.analyzed)
+        self.assertIsNone(home.technical_readiness.percent)
+        self.assertFalse(home.business_progress.available)
+        self.assertIsNone(home.business_progress.percent)
+        self.assertEqual(home.business_progress.label, "Non raccordé")
+        self.assertFalse(home.blockers_analyzed)
+        self.assertEqual(
+            home.blockers_empty_message,
+            "Analyse requise avant de vérifier les blocages.",
+        )
+        self.assertNotIn("Aucun blocage détecté", home.blockers_empty_message)
+        self.assertEqual(home.agents_headline, "Non raccordé")
+
+    def test_home_summary_analyzed_clean_and_suspended(self) -> None:
+        rec = _make_record()
+        valid_cfg = ConfigValidationResult(
+            valid=True,
+            config_path=rec.config_path,
+            repo_path="C:/repos/ficsit",
+            branch="main",
+            command_ids=("pytest",),
+            commands_fingerprint="abc123",
+            isolated_from_repo=True,
+        )
+        clean_snap = ProjectLiveSnapshot(
+            project=rec,
+            validation=valid_cfg,
+            git_branch="main",
+            git_commit="1234567890abcdef",
+            last_status="passed",
+            last_tested_commit="1234567890abcdef",
+            report_count=3,
+        )
+        clean_home = build_project_home_summary(
+            clean_snap,
+            executor_available=True,
+            scoping_available=False,
+            agents_available=False,
+            saved_intent_draft="",
+            all_projects_count=1,
+        )
+        self.assertTrue(clean_home.technical_readiness.analyzed)
+        self.assertEqual(clean_home.technical_readiness.percent, 100)
+        self.assertFalse(clean_home.business_progress.available)
+        self.assertIsNone(clean_home.business_progress.percent)
+        self.assertTrue(clean_home.blockers_analyzed)
+        self.assertEqual(clean_home.blockers, ())
+        self.assertEqual(
+            clean_home.blockers_empty_message,
+            "Aucun blocage détecté sur ce projet.",
+        )
+        self.assertLessEqual(len(clean_home.suggestions), 3)
+        for sug in clean_home.suggestions:
+            self.assertNotIn("contextuats", sug.title.lower())
+
+        suspended_snap = ProjectLiveSnapshot(
+            project=rec,
+            validation=valid_cfg,
+            git_branch="main",
+            git_commit="1234567890abcdef",
+            last_status="cleanup_suspended",
+            cleanup_failed=True,
+            suspended=True,
+            report_count=4,
+        )
+        susp_home = build_project_home_summary(
+            suspended_snap,
+            executor_available=True,
+            scoping_available=False,
+            agents_available=False,
+            saved_intent_draft="",
+            all_projects_count=1,
+        )
+        self.assertTrue(susp_home.blockers_analyzed)
+        self.assertTrue(any(b.requires_explicit_confirmation for b in susp_home.blockers))
+        self.assertTrue(
+            any(s.action_id == "force_resume_prompt" for s in susp_home.suggestions)
+        )
+        self.assertLess(susp_home.technical_readiness.percent or 0, 100)
+
+    def test_theme_v03_graphite_palette_manrope_and_balanced_qss(self) -> None:
+        self.assertEqual(PALETTE["bg_canvas"], "#121417")
+        self.assertEqual(PALETTE["bg_sidebar"], "#0E1013")
+        self.assertEqual(PALETTE["accent"], "#6B9BF2")
+        self.assertEqual(PALETTE["status_ok"], "#3FB984")
+        self.assertEqual(PALETTE["status_alert"], "#E06C75")
+        self.assertEqual(PALETTE["status_wait"], "#D4A754")
+
+        qss = build_stylesheet()
+        self.assertIn("Manrope", qss)
+        self.assertIn("QFrame#IntentCard", qss)
+        self.assertIn("QTabBar::tab:selected", qss)
+        self.assertEqual(qss.count("{"), qss.count("}"))
+
+        family, _loaded = load_manrope_fonts()
+        self.assertIsInstance(family, str)
+        self.assertTrue(len(family) > 0)
+
+    def test_v03_architecture_and_separation_of_concerns(self) -> None:
+        # Aucun import Qt dans models / viewmodels / services
+        core_paths = [
+            SRC_ROOT / "models.py",
+            SRC_ROOT / "viewmodels.py",
+            *sorted((SRC_ROOT / "services").glob("*.py")),
+        ]
+        for path in core_paths:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertFalse(alias.name.startswith("PySide6"), str(path))
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    self.assertFalse(node.module.startswith("PySide6"), str(path))
+
+        # Aucun subprocess ni import direct de ai_coordinator.executor dans views/widgets
+        ui_paths = [
+            *sorted((SRC_ROOT / "views").glob("*.py")),
+            *sorted((SRC_ROOT / "widgets").glob("*.py")),
+        ]
+        for path in ui_paths:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertNotEqual(alias.name, "subprocess", str(path))
+                        self.assertFalse(
+                            alias.name.startswith("ai_coordinator.executor"), str(path)
+                        )
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    self.assertNotEqual(node.module, "subprocess", str(path))
+                    self.assertFalse(
+                        node.module.startswith("ai_coordinator.executor"), str(path)
+                    )
+
+        # La barre latérale V0.3 conserve bien les 6 entrées constantes
+        sidebar_src = (SRC_ROOT / "widgets" / "sidebar.py").read_text(encoding="utf-8")
+        for label in ("Accueil", "Projets", "Qualité et rapports", "Cadrage", "Agents", "Catalogue"):
+            self.assertIn(label, sidebar_src)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("PySide6") is not None,
+        "PySide6 non installé dans cet environnement Linux.",
+    )
+    def test_v03_window_offscreen_smoke(self) -> None:
+        import os
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+
+        from ai_coordinator_gui.app import build_viewmodel
+        from ai_coordinator_gui.main_window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            vm = build_viewmodel(Path(tmp) / "projects.json")
+            win = MainWindow(vm)
+            self.assertEqual(win.windowTitle(), "AI Coordinator — V0.3")
+            self.assertFalse(win.dashboard_view.blockers_row.is_expanded())
+            win.navigate_to("quality", animate=False)
+            win.navigate_to("dashboard", animate=False)
+            win.close()
+        app.processEvents()

@@ -1,0 +1,1 @@
+"""Vues principales PySide6 d'AI Coordinator."""
