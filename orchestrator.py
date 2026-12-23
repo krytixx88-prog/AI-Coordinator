@@ -370,7 +370,17 @@ def detect_commands(root):
                 and not any('pytest' in s for s in sources + [read(f) for f in config])):
             folders = sorted({str(PurePosixPath(f).parent) for f in tests})
             return [[python, '-m', 'unittest', 'discover', '-s', folder] for folder in folders]
-        return [[python, '-m', 'pytest', '-q']]
+        # pytest cannot load two same-named files from folders that are not packages in one go.
+        seen, apart = set(), []
+        # The one closest to the root stays: other tests may import it by name.
+        for f in sorted(tests, key=lambda f: (f.count('/'), f)):
+            path = PurePosixPath(f)
+            if str(path.parent / '__init__.py') not in files:
+                if path.name in seen:
+                    apart.append(f)
+                seen.add(path.name)
+        return [[python, '-m', 'pytest', '-q'] + ['--ignore=' + f for f in apart]] + [
+            [python, '-m', 'pytest', '-q', f] for f in apart]
     if 'package.json' in files:
         try:
             scripts = json.loads((root / 'package.json').read_text(encoding='utf-8')).get('scripts', {})

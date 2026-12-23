@@ -75,7 +75,7 @@ Non démontré :
 - `installer.ps1` : syntaxe vérifiée, non exécuté ;
 - pilote FICSIT AI : non commencé, accord explicite requis. Gain de temps réel à mesurer à cette occasion.
 
-Inventaire pour nettoyage, rien supprimé : worktrees `-Catalog`, `-GUI-Integration`, `-gui-project-discovery`, `-gui-scoping` intégrés et propres ; `-audit-orchestration` a trois commits non fusionnés mais son moteur (`audit_checkpoint.py`, `audit_runner.py` et leurs tests) est identique ; `-local-agent-bridge` contient un document non intégré. `AI-Coordinator-Executor-V2.5.2` et `-GUI-V03` : sources identiques au dépôt. `AI-Coordinator-GUI\.venv` reste nécessaire tant que `installer.ps1` n'a pas été exécuté.
+Inventaire pour nettoyage (réalisé depuis, voir « Préparation du premier essai utilisateur ») : worktrees `-Catalog`, `-GUI-Integration`, `-gui-project-discovery`, `-gui-scoping` intégrés et propres ; `-audit-orchestration` a trois commits non fusionnés mais son moteur (`audit_checkpoint.py`, `audit_runner.py` et leurs tests) est identique ; `-local-agent-bridge` contient un document non intégré. `AI-Coordinator-Executor-V2.5.2` et `-GUI-V03` : sources identiques au dépôt. `AI-Coordinator-GUI\.venv` reste nécessaire tant que `installer.ps1` n'a pas été exécuté.
 
 ## Validation réelle avec Claude dans l'interface Windows, 23 décembre 2026
 Application ouverte par `Lancer AI Coordinator.cmd`, pilotée à la souris et au clavier dans sa vraie fenêtre. Données de test séparées, projet jetable « bibliothèque » (3 fichiers, 2 tests). Claude Pro, Opus. FICSIT AI non ouvert.
@@ -101,3 +101,19 @@ Défauts trouvés par cet essai et corrigés : `pytest` proposé à un projet `u
 Tests : 281 réussis, 1 ignoré, 9 sous-tests (Windows, Python 3.12.10).
 
 Reste non démontré : Codex (quota épuisé jusqu'au 26/12 à 23 h 39), contrôle et avis réellement indépendants, repli entre deux IA et parallélisme avec de vraies IA, épuisement réel du quota Claude, `installer.ps1`, estimation du temps restant (pas assez de mesures), pilote FICSIT AI et gain de temps.
+
+## Préparation du premier essai utilisateur sur FICSIT AI, 23 décembre 2026
+FICSIT AI n'a pas été modifié : lecture seule et mesures sur une copie jetable.
+
+Défauts trouvés et corrigés avant l'essai :
+- les contrôles pouvaient vérifier l'ancien code : l'environnement Python de FICSIT AI pointe vers le dossier d'origine. La copie passe désormais en premier ; le test de régression échoue sans la correction ;
+- la commande de tests proposée échouait : deux fichiers nommés `test_terrain.py`. Ils sont maintenant lancés séparément ;
+- le cadrage ne voyait que les fichiers suivis par Git. Il reçoit un inventaire en lecture seule des branches, copies de travail et fichiers locaux (noms et tailles, jamais le contenu). Une mission ne supprime rien de local : ces actions restent des recommandations.
+
+Exception de test enregistrée pour FICSIT AI, visible avant confirmation : `test_register_tells_the_mod_where_the_gateway_is` exige un dossier `.venv` absent d'une copie. Il réussit dans le dossier d'origine. Mesure par le moteur de l'application, sur une copie : toutes les commandes réussissent en 7 min environ, jeu ouvert. Elles sont lancées avant la mission et après chaque série de changements.
+
+Tests d'AI Coordinator : 284 réussis, 1 ignoré, 9 sous-tests. Lancement réel : fenêtre ouverte en 3,4 s, projet et brouillon retrouvés. Claude connecté par abonnement, crédits supplémentaires désactivés, aucune clé API définie.
+
+Nettoyage : six worktrees propres et publiés retirés, toutes les branches conservées. `AI-Coordinator-GUI-V02`, `-GUI-V03` et `-Executor-V2.5.2` archivés dans `%USERPROFILE%\.ai-coordinator\archives` (contenu relu à l'identique), puis mis à la corbeille. Conservés : `AI-Coordinator-GUI` (son `.venv` lance l'application), le worktree de Kilo, `%USERPROFILE%\.ai-coordinator`. Non intégrés mais publiés : `audit/orchestration` (3 commits), `feature/local-agent-bridge` (1 document).
+
+Audit de cinq orchestrateurs : [docs/AUDIT_ORCHESTRATEURS.md](docs/AUDIT_ORCHESTRATEURS.md). Aucun code repris. Limite confirmée chez nous : avec une seule IA, une panne passagère suspend la mission ; la reprise est manuelle.

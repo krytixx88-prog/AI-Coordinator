@@ -278,6 +278,30 @@ def test_standard_library_tests_do_not_require_pytest(world):
     assert orchestrator.detect_commands(world.root)[0][1:] == ['-m', 'unittest', 'discover', '-s', '.']
 
 
+def test_local_state_lists_names_but_never_content(world):
+    from reflection import local_state
+    sh(world.root, 'branch', 'fusionnee')
+    (world.root / '.gitignore').write_text('cache/\n', encoding='utf-8')
+    (world.root / 'cache').mkdir()
+    (world.root / 'cache' / 'a.bin').write_bytes(b'0' * 2_000_000)
+    (world.root / 'secret.txt').write_text('mot-de-passe', encoding='utf-8')
+    state = local_state(world.root)
+    assert 'fusionnee' in state and 'cache/ : 2.0 Mo' in state and 'secret.txt : 0.0 Mo' in state
+    assert 'mot-de-passe' not in state
+
+
+def test_same_named_test_files_are_run_apart(world):
+    for folder in ('a', 'b/c'):
+        (world.root / folder).mkdir(parents=True)
+        (world.root / folder / 'test_x.py').write_text('def test_x():\n    pass\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'a/test_x.py', 'b/c/test_x.py')
+    commands = orchestrator.detect_commands(world.root)
+    assert [c[1:] for c in commands] == [['-m', 'pytest', '-q', '--ignore=b/c/test_x.py'],
+                                         ['-m', 'pytest', '-q', 'b/c/test_x.py']]
+    for command in commands:
+        subprocess.run([sys.executable, *command[1:]], cwd=world.root, check=True)
+
+
 def test_without_command_the_report_says_untested(world):
     chain, run_id = world(Scripted('dev', build=good), commands=())
     assert chain.execute(run_id) == 'delivered'

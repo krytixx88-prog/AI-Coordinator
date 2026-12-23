@@ -54,7 +54,10 @@ alone, in execution order. Begin each lot with a short plain-language title endi
 a period, then its details. Prefer few lots; a small change is a single lot. Tests belong
 to the lot that needs them. Leave review, final testing and delivery out of the lots:
 the application performs them. absent_documents is information, not a blocker;
-missing_sources is only for evidence without which the work cannot safely start."""
+missing_sources is only for evidence without which the work cannot safely start.
+A mission only changes tracked files, in a separate branch. It cannot delete local
+untracked or ignored files, branches, worktrees or history: describe such actions in
+proposal as recommendations for the user, never as lots or acceptance."""
 
 def conversation(store, project_id, parent_id):
     """User messages that led to the current request, oldest first."""

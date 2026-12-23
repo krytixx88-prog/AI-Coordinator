@@ -1,14 +1,17 @@
 """Advanced framing: an agent studies a disposable copy of the project's HEAD.
 
-The project folder itself is only read through Git objects: untracked files,
-such as local secrets, are never copied nor shown to an agent.
+The project folder itself is only read through Git objects: the content of untracked
+files, such as local secrets, is never copied nor shown to an agent. Their names and
+sizes are listed, with branches and worktrees, so that a cleanup can be framed.
 """
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tarfile
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -65,6 +68,60 @@ def snapshot(root, revision):
         yield target, files
 
 
+def _size(path, deadline):
+    """Readable size, or 'taille inconnue' when it takes too long to measure."""
+    total = 0
+    try:
+        if not path.is_dir():
+            total = path.stat().st_size
+        else:
+            for folder, _, names in os.walk(path):
+                if time.monotonic() > deadline:
+                    return 'taille inconnue'
+                for name in names:
+                    try:
+                        total += os.lstat(os.path.join(folder, name)).st_size
+                    except OSError:
+                        pass
+    except OSError:
+        return 'taille inconnue'
+    return f'{total / 1e6:.1f} Mo'
+
+
+def local_state(root, limit=60, seconds=15):
+    """Read-only inventory of what a commit does not show: names and sizes, no content."""
+    root, deadline = Path(root), time.monotonic() + seconds
+
+    def section(title, lines):
+        lines = [line for line in lines if line.strip()]
+        more = [f'(et {len(lines) - limit} autres)'] if len(lines) > limit else []
+        return '\n'.join([title, *(lines[:limit] or ['(aucun)']), *more])
+
+    def ask(*args):
+        try:
+            return git(root, *args).splitlines()
+        except ValueError:
+            return ['(lecture impossible)']
+
+    def sized(*args):
+        return [f'{name} : {_size(root / name, deadline)}'
+                for name in ask('-c', 'core.quotePath=false', 'ls-files', '-o', '--directory', *args)]
+
+    refs = ('--format=%(refname:short) %(objectname:short) %(committerdate:short) %(upstream:track)',
+            'refs/heads', 'refs/remotes')
+    return '\n\n'.join([
+        section('Branches déjà contenues dans la version courante :',
+                ask('for-each-ref', '--merged=HEAD', *refs)),
+        section('Branches avec des commits absents de la version courante :',
+                ask('for-each-ref', '--no-merged=HEAD', *refs)),
+        section('Copies de travail :', ask('worktree', 'list')),
+        section('Modifications locales non enregistrées :',
+                ask('-c', 'core.quotePath=false', 'status', '--short', '--untracked-files=no')),
+        section('Fichiers et dossiers locaux non suivis :', sized('--exclude-standard')),
+        section('Fichiers et dossiers locaux ignorés par Git :', sized('--ignored', '--exclude-standard')),
+    ])
+
+
 class _AgentProvider:
     """Adapts an agent to the provider contract of ``framing.analyze``."""
 
@@ -90,6 +147,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None)
     revision = head(root)
     agent = pool.coordinator()
     sources, absent = collect_sources(root)
+    sources['inventaire local en lecture seule'] = local_state(root)
     with snapshot(root, revision) as (folder, files):
         framing_id = _call(pool, agent, lambda: analyze(
             store, project_id, idea, sources, [], _AgentProvider(agent, folder, cancel),

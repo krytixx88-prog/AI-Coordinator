@@ -12,7 +12,7 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
 
 ## Parcours
 1. **Cadrage.** Le coordinateur lit une copie temporaire du dernier commit. Les fichiers non suivis par
-   Git (`.env`…) n'y figurent pas. Chaque réponse de l'utilisateur produit une nouvelle version reliée
+   Git (`.env`…) n'y figurent pas. Seuls leurs noms et leurs tailles sont transmis, avec les branches et copies de travail. Chaque réponse de l'utilisateur produit une nouvelle version reliée
    à la précédente, avec tout l'historique. Les sources citées sont vérifiées.
 2. **Confirmation.** Un seul clic. Elle est impossible tant qu'une question ou une information
    indispensable reste ouverte. L'utilisateur voit et approuve les commandes de test.
