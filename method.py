@@ -52,7 +52,7 @@ OUVERTS = ('ouvert', 'en cours', 'à tester', 'à vérifier')
 def cible(target):
     """What the third field of a line says; ``inconnu`` keeps what was not understood."""
     lu = {'id': None, 'repere': None, 'ici': False, 'dans': None, 'apres': None, 'etat': None,
-          'preuve': '', 'priorite': '', 'inconnu': [], 'simple': ';' not in target and '@' not in target}
+          'preuve': '', 'priorite': '', 'inconnu': [], 'releve': [], 'simple': ';' not in target and '@' not in target and not re.match(r'\s*R\d', target)}
     for part in filter(None, (p.strip() for p in target.split(';'))):
         mot, _, reste = part.partition(' ')
         mot, bas = mot.lower().rstrip(':'), part.lower()
@@ -67,6 +67,8 @@ def cible(target):
             lu['etat'] = ETATS[bas]
         elif re.fullmatch(r'm\d+', bas):
             lu['id'] = part.upper()
+        elif re.fullmatch(r'(?:r\d+(?:\s*[-–]\s*r?\d+)?[\s,]*)+', bas):
+            lu['releve'] += _releves(part)
         elif REPERE.fullmatch(part):
             lu['repere'] = bas
         elif mot == 'dans' and refs:
@@ -158,6 +160,69 @@ something only planned, or announced without evidence: leave it "-" and say why.
 in critique."""
 
 
+TAKEOVER = """
+releve is the application's own survey of the project's documents: every heading, table row, step and
+bullet, each with an id such as R12, in document order; the title rows (#) give the section. It is
+complete unless releve_incomplet names a document: do not open the surveyed documents again to look
+for other lines, and open code or tests only to settle a contradiction. Account for every R line:
+- taken: in the target of the method line that carries it, add its ids: "@k3 ; dans @k ; à tester ; R12, R40".
+  The same chantier described in several places is one method line carrying all its ids. The application
+  adds the exact source itself: write no source in brackets for these lines;
+- set aside: one line "route | écarter | R50-R75, R80 | reason", grouping ids that share the same reason
+  (history already closed, technical detail of a chantier already taken, explanation, not work).
+Never set aside an open, blocked, suspended or remaining item, a priority, a prerequisite, or a result
+validated in real use. Such results are lines of their own (acquis, with "preuve ..." saying how they were
+validated); something placed, coded or announced but not validated is never acquis. A chantier that lists numbered lots
+or cases gets one line per lot or case, « dans » that chantier. What the documents rank as next steps carries
+"priorité 1", "priorité 2"... in that order, and a rule such as "A before B" is written on both lines: priorité on A, après on B.
+Keep each text under 30 words: name first, then what is done and what remains. When the reference is not
+empty, releve holds only new or edited lines: change the elements concerned with modifier, add the
+new ones, set aside what is already there. Keep proposal, critique and the other fields short."""
+
+
+def _releves(texte):
+    """['R12', 'R13'...] for « R12-R13, R20 »."""
+    ids = []
+    for debut, fin in re.findall(r'\bR(\d+)(?:\s*[-–àa]\s*R?(\d+))?', texte, re.I):
+        ids += [f'R{n}' for n in range(int(debut), min(int(fin or debut), int(debut) + 999) + 1)]
+    return ids
+
+
+def bilan(lines, releve):
+    """(taken, [(ids, reason)], left out) of a survey, from the lines the coordinator returned."""
+    repris, ecartes = [], []
+    for line in lines:
+        parts = [p.strip() for p in line.split('|', 3)]
+        if len(parts) == 4:
+            ids = [i for i in _releves(parts[2]) if i in releve]
+            if parts[1].lower() in ('écarter', 'ecarter'):
+                ecartes.append((ids, parts[3]))
+            else:
+                repris += ids
+    vus = {*repris, *(i for ids, _ in ecartes for i in ids)}
+    return (list(dict.fromkeys(repris)), ecartes,
+            [i for i, e in releve.items() if i not in vus and e['genre'] != 'titre'])
+
+
+def notes_releve(lines, releve, incomplets=()):
+    """What the survey became, in words the user can check."""
+    if not releve:
+        return []
+    repris, ecartes, oublis = bilan(lines, releve)
+    ou = lambda i: f"{releve[i]['source']} ligne {releve[i]['ligne']}"
+    notes = [f"Relevé des documents : {plural(len(releve), 'ligne lue')}, {plural(len(repris), 'reprise')}, "
+             f"{plural(sum(len(ids) for ids, _ in ecartes), 'écartée')} avec raison, "
+             f"{plural(len(oublis), 'oubliée')}."]
+    notes += [f"Écarté du relevé ({plural(len(ids), 'ligne')}, dont {ou(ids[0])}) : {raison}"
+              for ids, raison in ecartes if ids]
+    notes += [f"Oublié par l'analyse, à vérifier : {ou(i)}, « {short(releve[i]['texte'], 90)} »" for i in oublis[:20]]
+    if len(oublis) > 20:
+        notes.append(f"Oublié par l'analyse : et {len(oublis) - 20} autres lignes.")
+    if incomplets:
+        notes.append('Relevé incomplet, documents trop longs : ' + ', '.join(incomplets))
+    return notes
+
+
 def _state(result, before='ouvert'):
     return {'prouvé': 'terminé', 'à vérifier': 'à vérifier'}.get(result, before)
 
@@ -235,7 +300,7 @@ def reference(framings, outcome=lambda framing_id: None):
     return list(items.values())
 
 
-def settle(lines, items, limit=MAX_CHANGES):
+def settle(lines, items, limit=MAX_CHANGES, releve=None):
     """Keep only changes that mean something here; the others are returned to be said."""
     marked = any(len(p) == 4 and not cible(p[2])['simple'] for p in (line.split('|', 3) for line in lines))
     if marked:
@@ -248,8 +313,14 @@ def settle(lines, items, limit=MAX_CHANGES):
             parts[1] = parts[1].lower()
             parts[0] = parts[0].lower()
             phase, action, target, text = parts
+            if releve and action in ('écarter', 'ecarter'):
+                continue            # said to the user by notes_releve
             valid = phase in WRITABLE and action in ACTIONS and text and len(kept) < limit
             lu = cible(target)
+            sources = list(dict.fromkeys(f"{releve[i]['source']}:{releve[i]['ligne']}"
+                                         for i in lu['releve'] if i in (releve or {})))
+            if sources and action in ('ajouter', 'modifier'):
+                text = re.sub(r'\s*\[[^\[\]]*\]\.?$', '', text) + f" [{', '.join(sources[:4])}]"
             if valid and action == 'ajouter' and (not lu['simple'] or lu['etat'] not in (None, PAST)):
                 if lu['inconnu']:
                     refused.append(f"{text[:80]} (précision non comprise : {', '.join(lu['inconnu'])})")

@@ -85,6 +85,7 @@ def travail(payload: dict, titles: list[str]) -> list[str]:
         past = sum(cible(line.split("|")[2])["etat"] == "acquis" for line in method)
         lines.append(f"Enregistrer {plural(len(method), 'élément')} de fondations, sans mission ni modification du projet"
                      + (f", dont {past} déjà réalisé{'s' * (past > 1)} selon vos documents" if past else ""))
+    lines += [note for note in payload.get("assumptions") or [] if note.startswith("Relevé des documents : ")]
     waiting = sum(v.split("|", 2)[1].strip() == "proposer" for v in payload.get("tools") or [])
     if waiting:
         lines.append(plural(waiting, "outil") + " à valider par vous, dans les détails")

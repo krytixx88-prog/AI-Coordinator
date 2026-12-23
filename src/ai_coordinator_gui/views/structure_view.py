@@ -283,6 +283,11 @@ class StructureView(QWidget):
             self._notice("Le référentiel et le projet ne concordent pas partout.",
                          "Consolider", lambda: self.action_requested.emit("documentation", ""),
                          tone="status_fix")
+        elif data.get("changes"):
+            self._notice(f"{plural(data['changes'], 'document')} du projet "
+                         + ("ont" if data["changes"] > 1 else "a") + " changé depuis la dernière reprise. "
+                         "L'actualisation ne relit que ce qui a changé.",
+                         "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         else:
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])

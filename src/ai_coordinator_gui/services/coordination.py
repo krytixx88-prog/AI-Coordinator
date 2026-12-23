@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shlex
 import sqlite3
+import subprocess
 import threading
 import time
 
@@ -85,16 +86,17 @@ class CoordinationService:
         import method
         import workspace
 
-        return hashlib.sha256("\0".join((framing.RULES, framing.SNAPSHOT_RULES, method.RULES,
+        return hashlib.sha256("\0".join((framing.RULES, framing.SNAPSHOT_RULES, method.RULES, method.TAKEOVER,
                                          workspace.RESUME.request)).encode()).hexdigest()[:16]
 
     def _ecrire_manifeste(self, project_id: str, sources: dict,
-                          inventaire: dict | None = None, cadrage: str = "") -> None:
+                          inventaire: dict | None = None, cadrage: str = "",
+                          releve: list[str] = ()) -> None:
         path = self._manifeste_path(project_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"sources": sources,
                                     "inventaire": inventaire or sources,
-                                    "cadrage": cadrage, "contrat": self._contrat(),
+                                    "cadrage": cadrage, "releve": list(releve), "contrat": self._contrat(),
                                     "date": time.time()}, ensure_ascii=False),
                         encoding="utf-8")
 
@@ -114,6 +116,19 @@ class CoordinationService:
             return None
         return manifeste, found
 
+    def _documents_changes(self, project_id: str, root: str) -> int:
+        """Documents modifiés depuis la dernière reprise, y compris par une mission intégrée."""
+        from framing_sources import etat_sources
+
+        manifeste = self._lire_manifeste(project_id)
+        if not manifeste or not manifeste.get("cadrage"):
+            return 0
+        try:
+            etat = etat_sources(root, manifeste["inventaire"])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 0
+        return len(etat["changes"]) + len(etat["disparus"])
+
     def reprise_inchangee(self, project_id: str, root: str) -> dict | None:
         """Dernière reprise, réutilisable si aucun document n'a changé, sans IA."""
         from framing_sources import etat_sources
@@ -131,7 +146,7 @@ class CoordinationService:
         start = time.time()
         self.refresh_history(root)
         action = action_of(idea)
-        precedents, reprise = None, action is not None and action.id == "reprise"
+        precedents, connus, reprise = None, [], action is not None and action.id == "reprise"
         if parent_id is None and reprise:
             dernier = self.reprise_inchangee(project_id, root)
             if dernier is not None:
@@ -140,7 +155,7 @@ class CoordinationService:
             if connue is not None and connue[1]["decision"] == "approved":
                 # Ce qui est validé figure déjà dans le référentiel transmis. Toute autre
                 # demande relit les documents : leur contenu n'est nulle part ailleurs.
-                precedents = connue[0]["sources"]
+                precedents, connus = connue[0]["sources"], connue[0].get("releve", [])
         facts = self.action_facts(project_id, root, idea)
         try:
             tools = self.tools(project_id, root)
@@ -148,15 +163,23 @@ class CoordinationService:
             # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
+        methode, empreintes = self._method_for(project_id, root), []
+        if parent_id is None and reprise:
+            # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
+            from framing_sources import empreinte, relever
+
+            releve = relever(root, precedents, connus=connus)
+            methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"]}
+            empreintes = [*connus, *map(empreinte, releve["elements"].values())]
         manifeste_sortie: dict = {}
         framing_id, agent = reflect(
             self.store, project_id, root, idea, self.pool, parent_id=parent_id,
             cancel=self._reflection, tools=tools, facts=facts,
-            method=self._method_for(project_id, root), precedents=precedents,
+            method=methode, precedents=precedents,
             manifest=manifeste_sortie)
         if manifeste_sortie.get("sources") and parent_id is None and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
-                                   manifeste_sortie.get("inventaire"), framing_id)
+                                   manifeste_sortie.get("inventaire"), framing_id, empreintes)
         self.runs.set_author(framing_id, agent, time.time() - start)
         return framing_id
 
@@ -501,7 +524,9 @@ class CoordinationService:
                         + (f", version {version}" if version else ""))
         waiting = last is not None and last["decision"] is None
         proposed = last["payload"].get("method") or [] if waiting else []
-        ecarts = ()
+        ecarts, changes = (), 0
+        if root and items:
+            changes = self._documents_changes(project_id, root)
         if root:
             try:
                 from project_audit import inventory
@@ -521,7 +546,7 @@ class CoordinationService:
                 "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": method.short(prochaine["text"], 120) if prochaine else "",
                 "analysis": analysis, "empty": not items,
-                "incoherences": ecarts, "waiting": waiting}
+                "incoherences": ecarts, "changes": changes, "waiting": waiting}
 
     # --------------------------------------------------- nettoyage local
 

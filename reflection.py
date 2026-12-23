@@ -189,7 +189,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     sources, absent = donnees['sources'], donnees['missing']
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
-    if donnees.get('structure'):
+    if donnees.get('structure') and not (method or {}).get('releve'):
         # Extraction déterministe : l'IA comprend et rapproche, elle n'a pas à
         # retrouver seule les titres, tableaux et listes déjà écrits.
         sources['structure déterministe des documents (titres, tableaux, listes)'] = donnees['structure']

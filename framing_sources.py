@@ -9,6 +9,7 @@ lets a later pass skip unchanged documents without any AI call.
 from __future__ import annotations
 
 import hashlib
+import posixpath
 import re
 import subprocess
 from pathlib import PurePosixPath
@@ -145,6 +146,142 @@ def extraire_structure(texte, *, max_chars=6000):
                 break
         i += 1
     return '\n'.join(sortie)
+
+
+RELEVE_MAX = 60000         # characters transmitted for the whole survey
+RELEVE_ENTREE = 300
+# Header of a table that follows work: its rows come before the prose of the other documents.
+SUIVI = re.compile(r'\b(?:[ée]tats?|statuts?|status|state|avancement|progress|lots?|[ée]tapes?|steps?|phases?|'
+                   r'jalons?|milestones?|chantiers?|t[âa]ches?|tasks?|priorit\w+)\b', re.I)
+ORDRE = re.compile(r'ordre|prochain|suite|reste|reprise|priorit|à faire|todo|next|plan', re.I)
+ITEM = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.*)')
+LIEN = re.compile(r'\]\(([^)\s#]*)(?:#([^)\s]+))?\)')
+
+
+def ancre(titre):
+    """Anchor that a Markdown viewer gives to a heading."""
+    nu = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', titre).strip().lower()
+    return re.sub(r'[^\w\- ]', '', nu).replace(' ', '-')
+
+
+def relever_document(texte):
+    """Every heading, table row, numbered step and highlighted line, with its line and section.
+
+    A heading carries the first lines of its text; plain bullets are kept because a list
+    is how most projects write what remains to be done. Nothing is interpreted.
+    """
+    lignes, sortie, dans_code, section, suivi, titre_courant = texte.splitlines(), [], False, (), False, ''
+    for i, ligne in enumerate(lignes):
+        nue = ligne.strip()
+        if nue.startswith(('```', '~~~')):
+            dans_code = not dans_code
+            continue
+        if dans_code or not nue:
+            continue
+        titre = re.match(r'^(#{1,6})\s+(.*?)\s*#*$', nue)
+        if titre:
+            niveau, titre_courant = len(titre[1]), titre[2]
+            section = tuple(s for s in section if s[0] < niveau) + ((niveau, ancre(titre[2])),)
+            sortie.append({'ligne': i + 1, 'genre': 'titre', 'niveau': niveau, 'texte': titre[2], 'section': section})
+            continue
+        item = ITEM.match(ligne)
+        etape = bool(re.match(r'^\d+[.)]\s', nue)) and bool(ORDRE.search(titre_courant))
+        if nue.startswith('|'):
+            cellules = [c.strip() for c in nue.strip('|').split('|')]
+            suivante = lignes[i + 1].strip() if i + 1 < len(lignes) else ''
+            entete = suivante.startswith('|') and not set(suivante) - set('|-: ')
+            if entete:
+                suivi = bool(SUIVI.search(nue))
+            if entete or not set(nue) - set('|-: '):
+                continue
+            genre, contenu = 'ligne', ' | '.join(cellules)
+        elif item and item[1]:
+            genre, contenu = 'item', item[1]
+        elif nue.startswith('**') or nue.endswith(':') and '**' in nue:
+            genre, contenu = 'item', nue
+        else:
+            dernier = sortie[-1] if sortie else None
+            if dernier and dernier['genre'] == 'titre' and len(dernier['texte']) < 240:
+                dernier['texte'] += ' — ' + nue
+            continue
+        sortie.append({'ligne': i + 1, 'genre': genre, 'niveau': 0, 'texte': contenu, 'section': section,
+                       'suivi': etape or genre == 'ligne' and suivi})
+    return sortie
+
+
+def empreinte(element):
+    return hashlib.sha256((element['source'] + '\0' + element['texte']).encode()).hexdigest()[:12]
+
+
+def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
+    """Survey of what the project's own documents list, without any AI: {id: element}.
+
+    State documents first, then the sections they point at, then the other tracking
+    documents they cite. ``precedents`` ({path: oid}) skips unchanged documents and
+    ``connus`` the lines already surveyed: a new pass only holds what was added or edited.
+    """
+    revision, documents = inventaire(root)
+    lus, connus = {}, set(connus)
+
+    def lire(chemin):
+        if chemin not in lus:
+            data = _git(root, 'cat-file', 'blob', documents[chemin][0]).stdout
+            lus[chemin] = data.decode('utf-8', 'replace') if b'\x00' not in data else ''
+        return lus[chemin]
+
+    coeur = [c for c in selection(documents) if _score(c) == 0]
+    ancres, cites = {}, []
+    for chemin in coeur:
+        for cible, section in LIEN.findall(lire(chemin)):
+            if '://' in cible:
+                continue
+            vise = posixpath.normpath(posixpath.join(posixpath.dirname(chemin), cible)) if cible else chemin
+            if vise in documents and vise not in coeur:
+                cites.append(vise)
+                if section:
+                    ancres.setdefault(vise, set()).add(section.lower())
+    cites = list(dict.fromkeys(cites))
+    suivis = [c for c in selection(documents) if _score(c) == 1 and c not in coeur]
+    ordre = [*cites, *(c for c in suivis if c not in cites)]
+    tout, tables = (lambda e: True), (lambda e: e.get('suivi'))
+    passes = ([(c, tout) for c in coeur]
+              + [(c, lambda e, c=c: (e['genre'] != 'item') and ancres[c] & {s[1] for s in e['section']})
+                 for c in cites if c in ancres]
+              + [(c, tables) for c in ordre if c in suivis or c in ancres]
+              + [(c, lambda e, c=c: ancres[c] & {s[1] for s in e['section']}) for c in cites if c in ancres]
+              + [(c, tout) for c in ordre if c in suivis])
+    trouves, vus, reste, laisses = [], set(), max_chars, []
+    for chemin, garder in passes:
+        if (precedents or {}).get(chemin) == documents[chemin][0]:
+            continue
+        for e in relever_document(lire(chemin)):
+            if (chemin, e['ligne']) in vus or not garder(e):
+                continue
+            texte = ' '.join(e['texte'].split())
+            texte = texte if len(texte) <= RELEVE_ENTREE else texte[:RELEVE_ENTREE].rsplit(' ', 1)[0] + '…'
+            if connus and empreinte({'source': chemin, 'texte': texte}) in connus:
+                continue
+            if len(texte) + 12 > reste:
+                laisses.append(chemin)
+                break
+            reste -= len(texte) + 12
+            vus.add((chemin, e['ligne']))
+            trouves.append({**e, 'texte': texte, 'source': chemin})
+    rang = {c: n for n, c in enumerate(dict.fromkeys(c for c, _ in passes))}
+    trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
+    elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
+    return {'revision': revision, 'elements': elements, 'laisses': list(dict.fromkeys(laisses))}
+
+
+def texte_releve(elements):
+    """The survey as sent to the coordinator, grouped by document."""
+    lignes, courant = [], None
+    for ident, e in elements.items():
+        if e['source'] != courant:
+            courant = e['source']
+            lignes.append(f'== {courant}')
+        lignes.append(f"{ident} {'#' * e['niveau'] + ' ' if e['niveau'] else ''}{e['texte']}")
+    return '\n'.join(lignes)
 
 
 def _tronquer_utf8(data: bytes) -> bytes:

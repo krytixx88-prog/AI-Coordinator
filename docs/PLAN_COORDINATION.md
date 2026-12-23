@@ -6,6 +6,7 @@
 |---|---|---|
 | 1. Base saine | Testé le 24/12 | A1 à A4 et D2 corrigés ; 6 essais échouaient avant, réussissent après ; suite : 398 réussis, 1 ignoré, 9 sous-tests |
 | 2. Contrat de reprise | Testé le 24/12 | Réponse simulée à trois niveaux, avec bloqué, à tester et suspendu, juste dans Structure ; 628 éléments d'anciens cadrages relus à l'identique ; suite : 401 réussis, 1 ignoré, 9 sous-tests |
+| 3. Relevé et omissions | Testé le 24/12 | FICSIT AI `efe570b` : 378 lignes relevées sans IA en 0,6 s, dont 53 des 54 chantiers et sous-chantiers de la référence (98 %) ; oublis et écarts dits dans la proposition ; actualisation limitée aux lignes nouvelles ou modifiées ; Structure signale les documents changés ; suite : 402 réussis, 1 ignoré, 9 sous-tests |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
 

@@ -156,8 +156,14 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             from method import RULES as METHOD_RULES
             rules += METHOD_RULES
             request['project_method'] = method['text']
+            if method.get('releve'):
+                from framing_sources import texte_releve
+                from method import TAKEOVER
+                rules += TAKEOVER
+                request['releve'] = texte_releve(method['releve'])
+                request['releve_incomplet'] = method.get('releve_incomplet', [])
         data = json.dumps(request, ensure_ascii=False)
-    if len(data) > (120000 if snapshot is not None else 48000):
+    if len(data) > (160000 if snapshot is not None else 48000):
         raise ValueError('Source budget exceeded; select relevant excerpts')
     fields = set(Store.FRAMING_FIELDS)
     if snapshot is not None:
@@ -213,8 +219,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         from toolbox import settle
         payload['tools'] = settle(payload['tools'], tools)
     if 'method' in payload:
-        from method import settle as settle_method
-        payload['method'], refused = settle_method(payload['method'], method['items'])
+        from method import notes_releve, settle as settle_method
+        notes = notes_releve(payload['method'], method.get('releve'), method.get('releve_incomplet', ()))
+        payload['method'], refused = settle_method(payload['method'], method['items'], releve=method.get('releve'))
+        payload['assumptions'] = notes + payload['assumptions']
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
         payload['assumptions'] += method.get('notes', [])
     if not isinstance(payload['sources'], list) or any(

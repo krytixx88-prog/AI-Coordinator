@@ -401,3 +401,56 @@ def test_a_takeover_is_not_cut_at_forty_lines():
     lines = [f'route | ajouter | @c{n} ; à réaliser | Chantier {n} [P.md]' for n in range(120)]
     assert len(method.settle(lines, [])[0]) == 120
     assert len(method.settle([f'route | ajouter | - | Chantier {n}' for n in range(120)], [])[0]) == method.MAX_CHANGES
+
+
+SUIVI = """# Suivi
+| Chantier | État |
+|---|---|
+| Moteur | En cours, voir [les lots](docs/PLAN.md#les-lots) |
+| Écran | Bloqué |
+
+## Prochaines étapes
+1. Finir le moteur
+```
+| faux | tableau |
+```
+"""
+PLAN = "# Plan\nLongue histoire.\n## Les lots\nAprès l'écran.\n| Lot | État |\n|---|---|\n| L1 lecture | À tester |\n| L2 écriture | À faire |\n"
+
+
+def test_the_survey_follows_the_tracking_document_and_says_what_was_left_out(desk):
+    from framing_sources import relever
+    root, prompts, changed = desk.root, [], []
+    (root / 'docs').mkdir()
+    (root / 'TASKS.md').write_text(SUIVI, encoding='utf-8')
+    (root / 'docs/PLAN.md').write_text(PLAN, encoding='utf-8')
+
+    def frame(cwd, prompt):
+        prompts.append(prompt)
+        return framing(lots=[], method=changed or [
+            'route | ajouter | @m ; en cours ; R2, R5 ; priorité 1 | Moteur',
+            f'route | ajouter | @l1 ; dans @m ; à tester ; {ids["L1 lecture | À tester"]} | L1 : lecture',
+            f'route | écarter | {ids["L2 écriture | À faire"]} | déjà couvert'])
+    service = desk(Scripted('dev', frame=frame))
+    service.enable_history(str(root))
+    service.refresh_history(str(root))
+    elements = relever(root)['elements']
+    ids = {e['texte']: i for i, e in elements.items()}
+    assert 'faux | tableau' not in ids and ids['Moteur | En cours, voir [les lots](docs/PLAN.md#les-lots)'] == 'R2'
+    assert ids['Finir le moteur'] == 'R5' and elements['R6']['texte'].startswith("Les lots — Après l'écran")
+    idee = "Reprendre l'existant : tout"
+    first = service.reflect(service.project, str(root), idee)
+    assert 'L2 écriture' in prompts[0] and 'structure déterministe' not in prompts[0]
+    payload = desk.store.framings(service.project)[-1]['payload']
+    assert payload['method'][0].endswith('| Moteur [TASKS.md:4, TASKS.md:8]') and len(payload['method']) == 2
+    said = '\n'.join(payload['assumptions'])
+    assert '1 oubliée.' in said and 'TASKS.md ligne 5, « Écran | Bloqué »' in said and 'déjà couvert' in said
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    assert service.structure(service.project, root=str(root))['changes'] == 0
+    (root / 'TASKS.md').write_text(SUIVI.replace('Bloqué', 'En cours'), encoding='utf-8')
+    service.refresh_history(str(root))
+    assert service.structure(service.project, root=str(root))['changes'] == 1
+    changed.append('route | ajouter | en cours ; R1 | Écran')
+    service.reflect(service.project, str(root), idee)
+    survey = prompts[1].split('"releve": "')[1].split('", "')[0]
+    assert 'Écran | En cours' in survey and 'Moteur' not in survey and 'PLAN.md' not in survey   # only what changed
