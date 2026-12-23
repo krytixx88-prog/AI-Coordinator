@@ -28,3 +28,5 @@ Chantier transversal de maintenance intelligente et auto-amélioration contrôl�
 Durcissement adaptateur : paramètres directs bornés, HTTP limité à loopback, HTTPS distant obligatoire, query/fragment et redirections refusés, proxy automatique désactivé. 13 cas supplémentaires, 62 tests attendus non exécutés. Le délai reste un timeout d'opération socket, pas une échéance globale ; prévoir isolation et arrêt effectif avec lifecycle workers avant usage autonome. Filiation et essai de bout en bout restent ouverts.
 
 Validation utilisateur Windows : commit e6d9bc4, 62 passed in 2.78s. Durcissement fournisseur testé sans régression détectée. Échéance absolue et arrêt effectif restent ouverts, ainsi que filiation des corrections et essai réel de cadrage complet.
+
+Lot 2.3 : migration v4, filiation linéaire des brouillons corrigés, décisions consultables, isolation projet et refus de révision multiple directe. Validation utilisateur Windows : commit 3db1086, 65 passed in 2.16s. Essai réel de bout en bout avec Ollama et raccordement du parcours de correction au fournisseur restent à valider. Échéance absolue et arrêt effectif des agents restent ouverts avant autonomie.
