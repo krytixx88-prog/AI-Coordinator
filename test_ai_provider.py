@@ -157,3 +157,28 @@ def test_adapter_plugs_into_framing(tmp_path):
                   [], _provider(opener))
     assert store.framings(project)[0]['id'] == key
     assert store.missions(project) == []
+
+
+@pytest.mark.parametrize('kw', [
+    {'timeout_s': 0}, {'timeout_s': 301}, {'timeout_s': float('nan')},
+    {'max_output_tokens': 0}, {'max_output_tokens': 16001},
+    {'max_output_tokens': 1.5}, {'max_response_chars': 24001},
+    {'max_response_chars': 0}, {'timeout_s': True},
+])
+def test_direct_configuration_bounds(kw):
+    with pytest.raises(ValueError):
+        _provider(None, **kw)
+
+
+@pytest.mark.parametrize('url', [
+    'http://remote.example/v1', 'https://remote.example/v1?key=secret',
+    'https://remote.example/v1#fragment',
+])
+def test_remote_transport_and_url_restrictions(url):
+    with pytest.raises(ValueError):
+        _provider(None, base_url=url)
+
+
+def test_default_opener_refuses_redirects():
+    from ai_provider import _NoRedirect
+    assert _NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other.example') is None
