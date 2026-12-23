@@ -153,7 +153,8 @@ def _call(pool, agent, work, cancel=None, *, select):
             pool.report_failure(agent.id, exc)
             failures[agent.id] = str(exc)
             try:
-                agent = select(tuple(failures))
+                candidate = select(tuple(failures))
+                agent = candidate if candidate is not None and candidate.id not in failures else None
             except AgentError:
                 agent = None
     details = ' ; '.join(f'{pool.agents[i].label} : {message}'

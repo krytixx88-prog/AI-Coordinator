@@ -266,9 +266,17 @@ class CoordinationGuiTests(unittest.TestCase):
                 self.assertNotEqual(seen["tache"], threading.get_ident())
 
     def test_echec_conserve_la_demande(self) -> None:
-        self.agent.frame = lambda c, p: (_ for _ in ()).throw(self.AgentError("quota", "Quota épuisé"))
+        attempts = 0
+
+        def quota(cwd, prompt):
+            nonlocal attempts
+            attempts += 1
+            raise self.AgentError("quota", "Quota épuisé")
+
+        self.agent.frame = quota
         with patch.object(self.vm.coordination.pool, "coordinator", return_value=self.agent):
             self.envoyer("Ma demande précieuse")
+        self.assertEqual(attempts, 1)
         self.assertIn("Quota épuisé", self.view.erreur_label.text())
         self.assertEqual(self.view.idee_edit.toPlainText(), "Ma demande précieuse")
 

@@ -63,10 +63,12 @@ Une ligne « Testé » n'est pas une validation réelle.
 | Reprise automatique sans frais | Testé | `test_resume_waits_for_the_plan_and_never_spends` | `orchestrator.py` | Épuisement réel d'un forfait non observé |
 | Reprise bornée et désactivable | Testé | `test_a_limit_met_again_at_once_or_a_refusal_stops_the_automatic_resume` | `orchestrator.py`, `missions_view.py` | |
 | Suspension, fermeture et reprise | Réel | Mission avec Claude reprise après réouverture | `orchestrator.py` | |
-| Panne passagère, quota, crédits et connexion distingués | Testé | `test_failures_are_told_apart`, `test_a_passing_outage_is_retried_then_bounded` | `agents.py` | |
+| Quota, limite de sortie, indisponibilité, authentification, panne temporaire et timeout distingués ; délais Retry-After/reset respectés | Testé | `test_failures_are_told_apart`, `test_failure_classification_keeps_provider_retry_and_quota_reset`, `test_process_output_limit_is_typed_even_when_the_child_exits_quickly`, `test_transient_failure_fails_over_without_waiting_or_retrying_same_agent` | `agents.py`, `ai_provider.py` | Fournisseurs réels non retestés |
 | Corrections bornées | Réel | Échec provoqué, corrigé par Claude en 22 s | `orchestrator.py` | |
 | Défaut sans preuve non bloquant, critère oublié signalé | Testé | `test_an_unproven_defect_does_not_block_and_a_forgotten_criterion_is_said` | `orchestrator.py` | |
 | Tests supprimés ou ignorés signalés | Testé | `test_reviewer_is_told_that_a_test_disappeared` | `orchestrator.py` | |
+
+**Failover cadrage/orchestration — testé** : les agents factices couvrent la sélection autorisée et compétente, la reprise après délai fournisseur, l'absence de double appel, la conservation du plan, du contexte et de la demande, la suspension et l'absence de brouillon partiel. Après fusion sans conflit des changements disponibles sur `developpement` (`06d62e7`, `f360e7e`), suite complète Windows/Python 3.12.13, PySide6 6.12.1, pytest 9.2.0 : **390 réussis, 1 ignoré, 9 sous-tests réussis en 309,46 s**. Aucun appel d'inférence n'a été exécuté ; ces tests ne prouvent ni l'interopérabilité réelle des fournisseurs ni la qualité/latence d'une IA.
 
 ## Lot 6 — Agents, coordination et pilote FICSIT AI
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
