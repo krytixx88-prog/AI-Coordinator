@@ -49,10 +49,17 @@ def plan_batches(entries, *, max_bytes=30000):
     """Return bounded batches and explicit exclusions; never silently truncate."""
     if type(max_bytes) is not int or not 1 <= max_bytes <= 30000:
         raise ValueError('Invalid source budget')
+    categories = {'documentation': 0, 'code': 1, 'tests': 2, 'resources': 3}
+    entries = list(entries)
+    for entry in entries:
+        # Une taille négative fausserait le budget : le lot dépasserait max_bytes.
+        if type(entry.size) is not int or entry.size < 0:
+            raise ValueError('Invalid source size')
+        if entry.category not in categories:
+            raise ValueError(f'Unknown source category: {entry.category}')
     batches, excluded, current = [], [], []
     used = 0
-    for entry in sorted(entries, key=lambda e: (
-            {'documentation': 0, 'code': 1, 'tests': 2, 'resources': 3}[e.category], e.path)):
+    for entry in sorted(entries, key=lambda e: (categories[e.category], e.path)):
         reason = entry.exclusion or ('oversized' if entry.size > max_bytes else '')
         if reason:
             excluded.append((entry.path, reason))

@@ -21,8 +21,15 @@ def segment_source(root, source, *, max_bytes=24000):
         raise ValueError('Invalid object identifier')
     if source.size > 8_000_000:
         raise ValueError('Source exceeds read budget')
+    # Taille réelle de l'objet avant lecture : le champ size vient de l'appelant
+    # et ne doit pas servir de garde mémoire.
+    taille = int(_git(root, 'cat-file', '-s', source.oid).decode('ascii').strip())
+    if taille > 8_000_000:
+        raise ValueError('Source exceeds read budget')
+    if taille != source.size:
+        raise ValueError('Source size mismatch')
     data = _git(root, 'cat-file', 'blob', source.oid)
-    if len(data) != source.size:
+    if len(data) != taille:
         raise ValueError('Source size mismatch')
     data.decode('utf-8')
     if b'\x00' in data:
