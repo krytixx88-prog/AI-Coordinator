@@ -14,6 +14,7 @@ ACTIONS = ('ajouter', 'modifier', 'retirer', 'terminer')
 LABELS = dict(PHASES)
 MAX_CHANGES = 40
 HERE = 'ici'               # added and delivered by the same mission
+PAST = 'acquis'            # already done before the project was imported, a document says so
 
 RULES = """
 project_method is the project's lasting reference: seven phases (vision, exigences, architecture,
@@ -22,7 +23,9 @@ elements were approved by the user: respect them. If the request contradicts one
 propose the change, never drop it silently.
 method: the changes this request makes to that reference, one line each, exactly
 "phase | action | target | text". phase: vision, exigences, architecture, route, qualite or
-livraison. action: ajouter (target "-", or "ici" when the lots of this framing fully deliver it), modifier or retirer (target = element id such as M4,
+livraison. action: ajouter (target "-", or "ici" when the lots of this framing fully deliver it, or
+"acquis" for a route step or delivery criterion that a project document or test already shows done;
+end its text with that source in brackets), modifier or retirer (target = element id such as M4,
 text = new wording or reason), terminer (target = id, text = the proof this mission will give).
 Give the reason inside the text of every decision. Use terminer only for what the lots of this
 framing really complete; the application confirms it after a controlled delivery.
@@ -36,7 +39,11 @@ tooling, each with its reason), the roadmap steps, the quality rules and the del
 Choose what fits this project and the user's computer, prefer simple and free solutions, and do
 not impose Git, GitHub, a framework or a document the project does not need. In a new project the
 first lot creates only the minimal structure and something that runs, with its automatic tests;
-in Python use the standard unittest module unless another tool is already in place."""
+in Python use the standard unittest module unless another tool is already in place.
+When the request is to take over an existing project (« Reprendre l'existant »), only establish the
+reference: lots is an empty list, and acceptance says how the user can check the reference against
+the documents. Name the source file in every element. Never mark as acquis something only planned,
+or announced without evidence: leave it "-" and say why. Put real absences in critique."""
 
 
 def _state(result, before='ouvert'):
@@ -57,7 +64,8 @@ def reference(framings, outcome=lambda framing_id: None):
                 if action in ('ajouter', 'modifier'):
                     key = f'M{len(items) + 1}'
                     items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
-                                  'state': _state(outcome(framing['id'])) if target == HERE else 'ouvert'}
+                                  'state': _state(outcome(framing['id'])) if target == HERE else
+                                  PAST if target == PAST else 'ouvert'}
                 continue
             if item['state'] == 'retiré':
                 continue  # a removed element comes back only by being added again
@@ -83,7 +91,10 @@ def settle(lines, items):
             phase, action, target, text = parts
             valid = phase in WRITABLE and action in ACTIONS and text and len(kept) < MAX_CHANGES
             if valid and action == 'ajouter':
-                kept.append(f'{phase} | ajouter | {HERE if target.lower() == HERE else "-"} | {text}')
+                target = target.lower()
+                if target != HERE and not (target == PAST and phase in OPEN_STATES):
+                    target = '-'
+                kept.append(f'{phase} | ajouter | {target} | {text}')
                 continue
             if valid and target in known and target not in used:
                 used.add(target)
@@ -101,7 +112,8 @@ def describe(lines, items):
         phase, action, target, text = (p.strip() for p in line.split('|', 3))
         old = known.get(target, {}).get('text', '')
         words.append({'ajouter': f'{LABELS[phase]} : {text}' + (
-                          ' (réalisé par cette mission, si le contrôle le prouve)' if target == HERE else ''),
+                          ' (réalisé par cette mission, si le contrôle le prouve)' if target == HERE else
+                          ' (déjà réalisé, selon vos documents)' if target == PAST else ''),
                       'modifier': f'{LABELS[phase]}, modifié : {text} (avant : {old})',
                       'retirer': f'{LABELS[phase]}, retiré : {old} (raison : {text})',
                       'terminer': f'{LABELS[phase]}, terminé si la mission le prouve : {old}'}[action])
@@ -119,10 +131,11 @@ def phases(items, runs, proven):
         rows.append((LABELS[key], 'établie' if found else 'à établir',
                      plural(len(found), 'élément validé') if found else ''))
     steps = of('route')
-    done = sum(i['state'] == 'terminé' for i in steps)
-    complete = bool(steps) and done == len(steps)
-    rows.append((LABELS['developpement'], 'établie' if complete else 'en cours' if delivered or done else 'à établir',
-                 f"{plural(done, 'étape terminée')} sur {len(steps)}, {plural(len(delivered), 'mission livrée')}"
+    done, past = (sum(i['state'] == s for i in steps) for s in ('terminé', PAST))
+    complete = bool(steps) and done + past == len(steps)
+    rows.append((LABELS['developpement'], 'établie' if complete else 'en cours' if delivered or done or past else 'à établir',
+                 f"{plural(done, 'étape terminée')} sur {len(steps) - past}, {plural(len(delivered), 'mission livrée')}"
+                 + (f", {plural(past, 'étape')} déjà réalisée{'s' * (past > 1)} avant l'import" if past else '')
                  if steps or delivered else ''))
     last = max(delivered, key=lambda r: r['created_at'], default=None)
     quality = last is not None and proven(last) == 'prouvé'
@@ -130,21 +143,25 @@ def phases(items, runs, proven):
                  '' if last is None else 'Dernière livraison testée et contrôlée' if quality
                  else 'Dernière livraison à vérifier'))
     criteria = of('livraison')
-    met = sum(i['state'] == 'terminé' for i in criteria)
+    met = sum(i['state'] in ('terminé', PAST) for i in criteria)
     ready = bool(criteria) and met == len(criteria) and complete and quality
     rows.append((LABELS['livraison'], 'établie' if ready else 'en cours' if criteria else 'à établir',
-                 f"{plural(met, 'critère prouvé')} sur {len(criteria)}" if criteria else ''))
+                 f"{plural(met, 'critère atteint')} sur {len(criteria)}" if criteria else ''))
     return rows
 
 
 # An approved decision, a finished step and a proof are three different things.
 ITEM_STATES = {'terminé': ('Prouvé par une mission', 'ok'), 'à vérifier': ('À vérifier', 'wait'),
-               'retiré': ('Retiré', 'none')}
+               'retiré': ('Retiré', 'none'), PAST: ('Déjà réalisé', 'set')}
 OPEN_STATES = {'route': ('À réaliser', 'none'), 'livraison': ('À prouver', 'none')}
 PHASE_TONES = {'établie': 'set', 'en cours': 'info', 'à établir': 'none'}
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 VERBS = {'ajouter': 'Ajouté', 'modifier': 'Modifié', 'retirer': 'Retiré', 'terminer': 'Annoncé terminé'}
 NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
+        'détecté': 'Une analyse reprend ces éléments, puis vous les confirmez.',
+        'à confirmer': 'Votre accord sur la proposition en attente.',
+        'absent': 'À compléter seulement si le projet en a besoin.',
+        'règles validées': 'Une mission livrée, testée et contrôlée.',
         'en cours': 'Se complète avec les missions livrées, testées et contrôlées.'}
 
 
@@ -162,11 +179,23 @@ def short(text, limit=80):
     return text if len(text) <= limit else text[:limit].rsplit(' ', 1)[0].rstrip(',;.') + '…'
 
 
-def outline(items, runs, proven, framings=(), title=lambda text: text, progress=lambda run: None):
+def outline(items, runs, proven, framings=(), title=lambda text: text, progress=lambda run: None,
+            found=None, proposed=()):
     """The seven phases as a tree of facts: state, detail lines, linked missions, children.
 
     ``value`` exists for steps only: 100 once proven, the measured progress of the mission in hand,
-    0 when nothing started, None when a delivered result still has to be checked."""
+    0 when nothing started, None when a delivered result still has to be checked.
+    ``found`` ({phase: files}) and ``proposed`` (method lines awaiting an answer) keep a project that is
+    not initialised here apart from a project without foundations."""
+    found = found or {}
+    proposals = [[p.strip() for p in line.split('|', 3)] for line in proposed]
+
+    def suggestion(n, line):
+        return {'id': f'proposition-{n}', 'label': short(line[3]), 'state': 'À confirmer', 'tone': 'wait', 'value': None,
+                'runs': [], 'children': [], 'lines': [
+                    ('Contenu', line[3]), *([('Constat', 'Déjà réalisé, selon vos documents.')] if line[2] == PAST else []),
+                    ('Prochaine validation', NEXT['à confirmer'])]}
+
     by_framing = {r['framing_id']: r for r in runs}
     known = {f['id']: f for f in framings}
 
@@ -191,6 +220,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                 for t in item['history']]
         after = {'ouvert': 'Une mission livrée, testée et contrôlée.' if item['phase'] in OPEN_STATES
                  else 'Aucune : décision validée, modifiable par un nouveau cadrage.',
+                 PAST: 'Aucune : réalisé avant l’import, d’après le document cité. Aucune mission ne l’a vérifié.',
                  'à vérifier': 'Des tests réussis et un contrôle sans réserve.'}.get(item['state'], 'Aucune.')
         return {'id': item['id'], 'label': short(item['text']), 'state': state, 'tone': tone,
                 'value': value if item['phase'] == 'route' else None,
@@ -227,9 +257,28 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         if gone:
             lines.append(('Retiré par décision', '\n'.join(f"{i['text']} (raison : {i['history'][-1]['text']})"
                                                            for i in gone)))
+        tone = PHASE_TONES[state]
+        if state == 'à établir':
+            origin = 'route' if key == 'developpement' else key
+            waiting = [suggestion(n, p) for n, p in enumerate(proposals) if p[0] == origin and p[1] == 'ajouter']
+            if key == 'qualite' and mine:
+                state, tone = 'règles validées', 'info'
+            elif waiting:
+                state, tone = 'à confirmer', 'wait'
+                lines[0] = ('Constat', f"{plural(len(waiting), 'élément proposé')} par l'analyse, pas encore validé"
+                                       + 's' * (len(waiting) > 1) + '.')
+                children += [] if key == 'route' else waiting
+            elif found.get(key):
+                state, tone = 'détecté', 'info'
+                lines[0] = ('Constat', 'Présent dans le projet, pas encore repris ici.')
+            elif any(found.values()):
+                state = 'absent'
+                lines[0] = ('Constat', 'Rien trouvé dans les fichiers du projet, d’après leurs noms.')
+        if found.get(key):
+            lines.insert(1, ('Trouvé dans le projet', '\n'.join(found[key])))
         if state in NEXT:
             lines.append(('Prochaine validation', NEXT[state]))
-        nodes.append({'id': key, 'label': label, 'state': state.capitalize(), 'tone': PHASE_TONES[state],
+        nodes.append({'id': key, 'label': label, 'state': state.capitalize(), 'tone': tone,
                       'lines': lines, 'runs': [], 'children': children})
     return nodes
 

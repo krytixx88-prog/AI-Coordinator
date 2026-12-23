@@ -26,7 +26,7 @@ def desk(tmp_path):
 
 
 def framing(**changes):
-    return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'tools', 'method')} | {
+    return {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS} | {
         'objective': 'But', 'acceptance': ['add'], 'lots': ['A']} | changes
 
 
@@ -196,6 +196,39 @@ def test_phases_are_measured_not_declared():
     states = {label: state for label, state, _ in method.phases(items, [], lambda r: 'prouvé')}
     assert states['Vision'] == 'établie' and states['Contrôle qualité'] == 'à établir'
     assert states['Livraison'] == 'en cours' and states['Développement'] == 'à établir'
+
+
+def test_an_existing_project_is_not_a_project_without_foundations():
+    found = {'vision': ['README.md'], 'route': ['docs/ROADMAP.md'], 'exigences': []}
+    lines = ['route | ajouter | acquis | Étape 1 [docs/ROADMAP.md]', 'qualite | ajouter | - | Tests verts']
+    states = lambda items, proposed=(), files=found: {n['id']: n['state'] for n in method.outline(
+        items, [], lambda r: 'prouvé', found=files, proposed=proposed)}
+    assert states([])['vision'] == 'Détecté' and states([])['exigences'] == 'Absent'
+    assert set(states([], files={}).values()) == {'À établir'}  # a new project has nothing to take over
+    pending = states([], lines)
+    assert pending['route'] == pending['developpement'] == pending['qualite'] == 'À confirmer'
+    assert pending['vision'] == 'Détecté'
+    kept, refused = method.settle([*lines, 'exigences | ajouter | acquis | x'], [])
+    assert not refused and kept[0] == lines[0] and kept[2] == 'exigences | ajouter | - | x'
+    items = method.reference([approved(1, *kept)])
+    assert items[0]['state'] == 'acquis'
+    after = states(items)
+    assert after['qualite'] == 'Règles validées' and after['vision'] == 'Détecté' and after['exigences'] != 'Absent'
+
+
+def test_foundations_are_found_by_name_without_archives(tmp_path):
+    from workspace import traces
+    for name in ('README.md', 'docs/ROADMAP.md', 'docs/archives/CAHIER_DES_CHARGES.md', 'src/a.py',
+                 'tests/test_a.py', '.github/workflows/tests.yml'):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text('x', encoding='utf-8')
+    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+    assert not any(traces(tmp_path).values())  # nothing tracked yet
+    subprocess.run(['git', '-C', str(tmp_path), 'add', '--', 'README.md', 'docs', 'src', 'tests', '.github'], check=True)
+    found = traces(tmp_path)
+    assert found['vision'] == ['README.md'] and found['route'] == ['docs/ROADMAP.md'] and found['exigences'] == []
+    assert found['qualite'] == ['1 fichier de tests', '.github/workflows/tests.yml']
+    assert found['developpement'] == ['1 fichier de code'] and found['livraison'] == []
 
 
 def test_the_tree_says_only_what_is_proven():

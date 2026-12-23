@@ -44,8 +44,7 @@ omissions, contradictions and regressions, and challenge the idea when it is wea
 proposal: the recommended approach, why it beats the alternatives you considered, and
 what the user will concretely obtain. Write for a non-technical reader.
 critique: the weaknesses of the idea or of your own proposal, and what remains uncertain.
-questions: only decisions that belong to the user and change the result; give your
-recommended answer in each. Otherwise choose the reasonable option yourself and record
+questions: only decisions that belong to the user and change the result. Otherwise choose the reasonable option yourself and record
 it in assumptions. conversation holds the user's previous requests and replies in order:
 honour all of them, the latest prevailing, and do not ask again what they settled.
 objective: at most two short sentences saying what the user will obtain, without findings.
@@ -145,7 +144,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         data = json.dumps(request, ensure_ascii=False)
     rules, max_answer = RULES, 24000
     if snapshot is not None:
-        rules, max_answer = RULES + SNAPSHOT_RULES, 60000
+        from decisions import RULES as CHOICE_RULES
+        rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES, 60000
         request = json.loads(data)
         request.update(revision=snapshot['revision'], absent_documents=snapshot['absent'],
                        conversation=conversation(store, project_id, parent_id))
@@ -161,7 +161,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         raise ValueError('Source budget exceeded; select relevant excerpts')
     fields = set(Store.FRAMING_FIELDS)
     if snapshot is not None:
-        fields |= {'proposal', 'critique'} | ({'tools'} if tools else set())
+        fields |= {'proposal', 'critique', 'choices'} | ({'tools'} if tools else set())
         fields |= {'method'} if method is not None else set()
     schema = {'type': 'object', 'additionalProperties': False,
               'required': sorted(fields),
@@ -174,7 +174,14 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         if not isinstance(raw, str) or len(raw) > max_answer:
             raise ValueError('Invalid provider response size')
         return json.loads(raw)
-    payload = request(rules)
+    def ask(rules):
+        # Unusable choices never cost a second call nor the framing: the free reply remains.
+        value = request(rules)
+        if snapshot is not None and isinstance(value, dict):
+            lines = value.get('choices')
+            value['choices'] = [x for x in lines if isinstance(x, str) and x.strip()] if isinstance(lines, list) else []
+        return value
+    payload = ask(rules)
     def invalid_fields(value):
         if not isinstance(value, dict):
             return 'expected object'
@@ -190,13 +197,18 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         return ''
     error = invalid_fields(payload)
     if error and repair:
-        payload = request(rules + '\nPrevious response had invalid fields: ' + error +
+        payload = ask(rules + '\nPrevious response had invalid fields: ' + error +
                           '. Return the complete required object, with no extra fields.')
         error = invalid_fields(payload)
     if error:
         raise ValueError('Invalid provider response fields: ' + error)
     if snapshot is not None:
         cite_files(payload, refs, snapshot)
+    if 'choices' in payload:
+        from decisions import settle as settle_choices
+        payload['questions'] = [re.sub(r'^Q\d+\s*[.:|)-]\s*(?=\S)', '', q) for q in payload['questions']]
+        payload['choices'], refused = settle_choices(payload['choices'], payload['questions'])
+        payload['assumptions'] += ['Choix incompris, ignoré : ' + r for r in refused]
     if 'tools' in payload:
         from toolbox import settle
         payload['tools'] = settle(payload['tools'], tools)

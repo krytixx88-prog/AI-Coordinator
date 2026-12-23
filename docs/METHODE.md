@@ -30,11 +30,47 @@ L'état est calculé d'après les décisions et les missions. Personne ne peut l
 « Établir les fondations du projet » prépare la demande, sans envoi automatique.
 - Projet nouveau : vision, exigences, architecture, étapes, règles et critères proposés ; le premier
   lot crée seulement une structure minimale qui fonctionne, avec ses tests.
-- Projet existant : les éléments sont tirés des documents et du code lus, sans inventer d'intention.
+- Projet existant : voir « Reprendre un projet existant ».
 - Proportion : aucun changement pour une petite correction, 5 à 10 éléments pour un petit projet, 25 au
   plus pour un projet complexe. Un document existant est cité, jamais recopié.
 - Tests d'un projet vide : la commande `auto` cherche, après la réalisation, les tests créés. Elle vient
   de l'application, jamais d'une IA.
+
+## Reprendre un projet existant
+Un projet jamais repris dans l'application n'est pas un projet sans fondations. Structure et Projet disent
+donc, pour chaque phase :
+
+| État | Sens | Source |
+|---|---|---|
+| Détecté | Des fichiers du projet en parlent, rien n'est encore repris | noms des fichiers suivis, sans IA ni lecture du contenu ; archives exclues |
+| À confirmer | Une analyse propose des éléments, vous n'avez pas répondu | proposition en attente |
+| Établie, Règles validées, En cours | Vous avez validé | référentiel |
+| Absent | Ni fichier trouvé, ni proposition, ni élément validé | un document au nom inhabituel peut manquer |
+
+« À établir » ne sert plus qu'à un projet vraiment vide.
+
+1. Importer le dossier : phases détectées, phases sans trace et outil de tests reconnu, gratuitement.
+2. « Reprendre l'existant » prépare la demande. Rien n'est envoyé d'office.
+3. L'analyse cite la source de chaque élément. Ce qu'un document ou un test montre déjà réalisé porte la
+   mention `acquis` : affiché « Déjà réalisé », jamais compté comme une preuve de mission.
+4. « Valider les fondations » enregistre le référentiel sans mission et sans toucher au projet. Si la
+   proposition contient aussi un travail, « Valider les fondations seulement » le laisse à lancer plus tard.
+
+Tests du projet : Paramètres > Vérifications automatiques montre les commandes configurées, ou celles
+détectées et à confirmer, avec le dernier résultat mesuré. Les contrôles programmés restent facultatifs. Le
+fichier de contrôle de GitHub est signalé dans Structure ; ses commandes ne sont pas recopiées.
+
+## Questions et choix (`decisions.py`)
+Écran validé : [UX_CADRAGE_V1_0_1.md](UX_CADRAGE_V1_0_1.md). Le cadrage a un champ facultatif de plus, `choices` :
+une ligne par choix, `Q1 | recommander | libellé | raison`, `alternative` ou `expliquer`.
+- Une ligne qui ne correspond à aucune question, trop longue ou en double est écartée et signalée dans les
+  hypothèses. Une question sans choix valable se traite par la réponse libre. Un libellé n'est jamais exécuté.
+- La proposition est écrite pour les recommandations. Les suivre toutes permet de confirmer sans nouvelle
+  analyse. Une alternative ou un texte libre passe par une révision : la confirmation attend la version à jour.
+- « M'expliquer » affiche l'explication fournie par l'analyse, sans appel ni choix. Si elle manque, la question
+  est préparée dans la réponse, jamais envoyée d'office.
+- Les choix sont gardés par proposition (`choix.json`). À la confirmation, ils sont inscrits dans la décision,
+  puis transmis au plan, à la réalisation, au contrôle et au rapport. La base refuse une décision manquante.
 
 ## Git et GitHub facultatifs (`local_history.py`)
 - Un projet qui utilise Git garde son fonctionnement.

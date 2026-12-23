@@ -195,6 +195,18 @@ QPushButton#SoftButton:hover, QPushButton#SoftButton:focus {{
     border-color: {p['accent']};
 }}
 
+QPushButton#ChoiceButton {{
+    padding: 6px 12px;
+}}
+QPushButton#ChoiceButton:checked {{
+    background-color: {p['bg_selection']};
+    border-color: {p['accent']};
+    color: {p['nav_active']};
+}}
+QPushButton#ChoiceButton:checked:disabled {{
+    color: {p['text_primary']};
+}}
+
 QPushButton#ActionCard {{
     background-color: {p['bg_surface']};
     border: 1px solid {p['border_strong']};

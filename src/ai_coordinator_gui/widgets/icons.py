@@ -74,6 +74,7 @@ SHAPES: dict[str, str] = {
     "arreter": _r(5, 5, 14, 14, 2),
     "reprendre": _p("M7 4.5v15l12-7.5Z"),
     "rapport": _p("M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M8 12h8M8 16h8"),
+    "coche": _p("m5 12.5 4.5 4.5L19 7.5"),
     "droite": _p("m9 6 6 6-6 6"),
     "bas": _p("m6 9 6 6 6-6"),
     "haut": _p("M12 19V5M6 11l6-6 6 6"),

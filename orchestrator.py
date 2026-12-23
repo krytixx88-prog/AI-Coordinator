@@ -546,7 +546,10 @@ class Orchestrator:
             row = db.execute('SELECT project_id FROM framings WHERE id=?', (framing_id,)).fetchone()
         if row is None:
             raise ValueError('Cadrage inconnu')
-        return next(f for f in self.store.framings(row[0]) if f['id'] == framing_id)
+        framing = next(f for f in self.store.framings(row[0]) if f['id'] == framing_id)
+        if framing['decision'] == 'approved' and framing['payload']['questions']:
+            framing['payload']['decisions'] = framing['reason'].splitlines()[1:]
+        return framing
 
     # ----------------------------------------------------------- execution
 
@@ -770,7 +773,7 @@ class Orchestrator:
     @staticmethod
     def _brief(payload, **more):
         keys = ('objective', 'proposal', 'requirements', 'assumptions', 'exclusions', 'risks',
-                'acceptance', 'lots', 'tools')
+                'acceptance', 'lots', 'tools', 'decisions')
         return '\n\n--- DONNÉES ---\n' + json.dumps(
             {'cadrage': {k: payload[k] for k in keys if k in payload}, **more}, ensure_ascii=False)
 
@@ -1211,6 +1214,8 @@ class Orchestrator:
                   for r in results] or ['Aucune commande autorisée : **résultat non testé**.']
         if results and all(r.get('tool') for r in results):
             lines.append('Aucun test du projet autorisé : seuls les outils du catalogue ont été lancés.')
+        if payload.get('decisions'):
+            lines += ['', '## Vos décisions', ''] + [f'- {l}' for l in payload['decisions']]
         if payload.get('method'):
             lines += ['', '## Évolution du référentiel', ''] + [f'- {l}' for l in payload['method']]
         choices = (run['tools'] or {}).get('choices', [])

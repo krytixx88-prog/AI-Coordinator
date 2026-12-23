@@ -47,8 +47,12 @@ class Store:
                     parent_id TEXT NOT NULL UNIQUE REFERENCES framings(id))""")
                 db.execute('PRAGMA user_version=4')
 
-    def decide_framing(self, framing_id, decision, actor, reason):
-        """Record one explicit decision on an immutable draft."""
+    def decide_framing(self, framing_id, decision, actor, reason, answers=None):
+        """Record one explicit decision on an immutable draft.
+
+        ``answers`` ({question number: chosen label}) settles the questions, as long as each one follows
+        the recommendation the draft was written for.
+        """
         if decision not in ('approved', 'rejected', 'correction'):
             raise ValueError('Invalid decision')
         if any(not isinstance(v, str) or not v.strip() for v in (actor, reason)):
@@ -61,9 +65,13 @@ class Store:
             if db.execute('SELECT 1 FROM framing_decisions WHERE framing_id=?', (framing_id,)).fetchone():
                 raise ValueError('Framing already decided')
             payload = json.loads(row[0])
-            if decision == 'approved' and (payload['questions'] or payload['missing_sources']
+            from decisions import as_text, state
+            waiting, revise = state(payload, answers)
+            if decision == 'approved' and (waiting or revise or payload['missing_sources']
                                            or not payload['acceptance']):
                 raise ValueError('Resolve open questions and missing sources; define acceptance')
+            if decision == 'approved' and payload['questions']:
+                reason += '\n' + as_text(payload, answers)
             db.execute('INSERT INTO framing_decisions(framing_id,decision,actor,reason) VALUES(?,?,?,?)',
                        (framing_id, decision, actor, reason))
 
@@ -109,7 +117,7 @@ class Store:
         'missing_sources',
     )
     # Produced by advanced coordinators; absent from older drafts.
-    OPTIONAL_FRAMING_FIELDS = ('proposal', 'critique', 'tools', 'method')
+    OPTIONAL_FRAMING_FIELDS = ('proposal', 'critique', 'tools', 'method', 'choices')
 
     def add_framing(self, project_id, idea, payload, *, parent_id=None):
         """Persist a draft only; never create or assign a mission."""

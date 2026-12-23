@@ -92,10 +92,12 @@ Référence : [UX_UI_V1.md](UX_UI_V1.md) et ses maquettes. « Rendu » : image p
 | Huit actions accessibles, sans IA avant l'envoi | Réel | « Contrôler le code » prépare une demande modifiable, rien n'est envoyé ; les huit testées | `action_card.py`, `scoping_view.py` | |
 | Structure fidèle aux preuves | Réel | Sept phases, 3 étapes prouvées sur 4 sur le projet d'essai, comme dans ses missions | `method.py`, `structure_view.py` | |
 | Missions : état, durée, coût, commandes selon l'état | Réel | Mission livrée consultée ; une intégration déjà faite n'est plus proposée | `missions_view.py` | Suspendre, reprendre, arrêter : testés, pas refaits à la souris |
-| Importer un projet | Réel | Dossier choisi, synthèse sans IA affichée, annulation sans ajout | `add_project.py` | Enregistrement après import : testé |
+| Importer un projet | Réel | Dossier choisi, synthèse sans IA affichée, annulation sans ajout ; fondations détectées ajoutées en 1.0.1, testées | `add_project.py` | Enregistrement après import : testé |
 | Créer un projet | Réel | Projet d'essai créé, demande de fondations préparée en moins d'une seconde, non envoyée | `add_project.py` | |
 | Aucun texte coupé en taille réduite | Réel | Projet, Structure, Outils et Paramètres à la souris, les autres en rendu | `theme.py` | |
-| Cadrage court par défaut, complet à la demande | Testé | Six lignes au plus et décisions toujours visibles ; vrais cadrages affichés en rendu ; `test_cadrage_court_par_defaut_et_complet_a_la_demande` | `scoping_view.py` | |
+| Cadrage interactif (1.0.1) | Réel | Une analyse réelle de Claude sur le projet jetable : 2 questions, 7 choix et 2 explications valides. Dans le programme fabriqué : explication sans choix, alternative qui bloque, recommandations qui débloquent, choix relus. Clavier, révision, plusieurs questions, données malformées, avis indisponible : testés | `scoping_view.py`, `decisions.py` | Mission lancée après un choix, et révision après une alternative : testées avec une IA simulée. Clics par l'accessibilité Windows, pas à la souris |
+| Reprise d'un projet existant (1.0.1) | Réel | FICSIT AI, sur une copie des données : fondations détectées en 0,2 s sans IA ; une analyse réelle de 3 min, 22 éléments sourcés dont 2 déjà réalisés, aucune mission | `workspace.py`, `method.py`, `structure_view.py` | Validation des fondations dans les vraies données : à l'utilisateur |
+| Tests existants repris (1.0.1) | Réel | FICSIT AI : commandes affichées comme configurées, puis lancées sur une copie : 1 703 réussis, 10 ignorés, 8 min | `quality_view.py` | |
 | Conformité aux maquettes | Réel | Captures comparées aux cinq références, écarts justifiés dans UX_UI_V1.md | `docs/design/reference/`, `docs/design/captures/` | Interface validée par l'utilisateur |
 
 ## Lot 7 — Exécutable, installateur et logo
@@ -160,4 +162,5 @@ Aucune n'est présentée comme acquise.
 3. **Logo définitif** : après le 26 décembre.
 4. **Nettoyage d'un projet réel** et retrait des anciens dossiers du Bureau : au choix de l'utilisateur.
 5. **Autre PC, ou compte sans Python** : installation non essayée.
-6. **Installation de la 1.0.0** par-dessus la version précédente : même recette que la 1.0.0rc3, essayée ; à faire une fois l'application fermée.
+6. **Installation de la 1.0.1** par-dessus la version précédente : même recette que la 1.0.0rc3, essayée ; à faire une fois l'application fermée.
+7. **Validation de la 1.0.1 par l'utilisateur** : `main` et `v1.0.0` restent inchangés jusque-là.

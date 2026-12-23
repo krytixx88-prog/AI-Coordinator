@@ -151,13 +151,65 @@ class CoordinationService:
             if not rows[framing_id]["payload"]["lots"]:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
             self.store.decide_framing(framing_id, "approved", "Utilisateur",
-                                      "Confirmé dans l'interface")
+                                      "Confirmé dans l'interface", self.choices(framing_id))
+        elif rows[framing_id]["decision"] != "approved":
+            raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         self.refresh_history(root)
         tools["reference"] = self.method(project_id)["text"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed)
         self.start(run_id)
         return run_id
+
+    def choices(self, framing_id: str) -> dict[int, str]:
+        """Choix de l'utilisateur pour ce cadrage précis ; une révision repart sans choix."""
+        return {int(n): label for n, label in self._read("choix.json").get(framing_id, {}).items()}
+
+    def choose(self, framing: dict, number: int, label: str | None) -> None:
+        """Enregistre ou retire un choix. Rien d'autre ne se produit."""
+        from decisions import options
+
+        if framing["decision"] in ("approved", "rejected"):
+            raise ValueError("Cette proposition est déjà décidée.")
+        answers = self.choices(framing["id"])
+        answers.pop(number, None)
+        if label is not None:
+            if label not in [o[1] for o in options(framing["payload"])[number]["options"]]:
+                raise ValueError("Choix inconnu.")
+            answers[number] = label
+        self._save("choix.json", framing["id"], answers)
+
+    def validate(self, framing_id: str, project_id: str, commands: str) -> None:
+        """Valide le référentiel proposé, sans créer de mission ni toucher au projet."""
+        parsed = self.parse_commands(commands)
+        framing = next(f for f in self.store.framings(project_id) if f["id"] == framing_id)
+        if not framing["payload"].get("method"):
+            raise ValueError("Cette proposition ne contient aucune fondation à valider.")
+        if framing["decision"] is None:
+            self.store.decide_framing(framing_id, "approved", "Utilisateur", "Fondations validées sans mission",
+                                      self.choices(framing_id))
+        elif framing["decision"] != "approved":
+            raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
+        if parsed:
+            self._remember(project_id, parsed)
+
+    def checks(self, project_id: str | None, root: str) -> dict:
+        """Tests du projet : approuvés ou seulement proposés, et dernier résultat mesuré."""
+        from reflection import head
+
+        measure = self._read("mesures.json").get(project_id) if project_id else None
+        try:
+            current = bool(measure) and measure["commit"] == head(root)
+        except ValueError:
+            current = False
+        return {"commands": self.commands(project_id or "", root), "measure": measure, "current": current,
+                "approved": project_id in self._read("verifications.json")}
+
+    def save_checks(self, project_id: str, commands: str) -> None:
+        parsed = self.parse_commands(commands)
+        if not parsed:
+            raise ValueError("Aucune commande de tests indiquée.")
+        self._remember(project_id, parsed)
 
     def _remember(self, project_id: str, commands: list[list[str]]) -> None:
         self._save("verifications.json", project_id, commands)
@@ -321,13 +373,22 @@ class CoordinationService:
                 tools, error = self.tools(project_id or "nouveau", root), ""
         except (sqlite3.Error, OSError, ValueError) as exc:
             tools, error = [], f"Liste des outils illisible : {exc}"
-        found = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []
-        return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(found),
-                "held": self.quarantine.held(root), "method": self.method(project_id),
-                "structure": self.structure(project_id)}
+        candidates = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []
+        if known is not None:
+            found = known["found"]
+        else:
+            from workspace import traces
 
-    def structure(self, project_id: str | None) -> dict:
-        """Arbre du projet, tiré du référentiel et des missions ; aucune donnée ajoutée."""
+            try:
+                found = traces(root)
+            except OSError:
+                found = {}
+        return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),
+                "held": self.quarantine.held(root), "method": self.method(project_id),
+                "found": found, "structure": self.structure(project_id, found)}
+
+    def structure(self, project_id: str | None, found: dict | None = None) -> dict:
+        """Arbre du projet : validé, proposé ou seulement détecté dans les fichiers ; rien d'ajouté."""
         import re
 
         import method
@@ -337,21 +398,27 @@ class CoordinationService:
         runs = self.runs.runs(project_id) if project_id else []
         items = self.method(project_id)["items"]
         steps = [i for i in items if i["phase"] == "route" and i["state"] != "retiré"]
+        past = sum(i["state"] == method.PAST for i in steps)
+        steps = [i for i in steps if i["state"] != method.PAST]
         last, analysis = (framings[-1] if framings else None), ""
         if last is not None:
             author = self.runs.author(last["id"])
-            found = (re.match(r"([0-9a-f]{40}):", s) for s in last["payload"]["sources"])
-            version = next((m[1][:8] for m in found if m), "")
+            matches = (re.match(r"([0-9a-f]{40}):", s) for s in last["payload"]["sources"])
+            version = next((m[1][:8] for m in matches if m), "")
             analysis = (f"Dernière analyse : {last['created_at'][:16]} UTC"
                         + (f" par {self.agent_label(author['agent'])}" if author else "")
                         + (f", version {version}" if version else ""))
+        waiting = last is not None and last["decision"] is None
+        proposed = last["payload"].get("method") or [] if waiting else []
         return {"nodes": method.outline(items, runs, self._proven, framings, lot_title,
-                                        lambda run: self.overview(run["id"])["progress"]),
-                "done": sum(i["state"] == "terminé" for i in steps), "total": len(steps),
+                                        lambda run: self.overview(run["id"])["progress"],
+                                        found, proposed),
+                "done": sum(i["state"] == "terminé" for i in steps), "total": len(steps), "past": past,
+                "found": any((found or {}).values()), "proposed": len(proposed),
                 "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": next((method.short(i["text"], 120) for i in steps if i["state"] != "terminé"), ""),
                 "analysis": analysis, "empty": not items,
-                "waiting": last is not None and last["decision"] is None}
+                "waiting": waiting}
 
     # --------------------------------------------------- nettoyage local
 

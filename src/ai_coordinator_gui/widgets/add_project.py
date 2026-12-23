@@ -40,16 +40,28 @@ def _label(text: str = "", role: str = "") -> QLabel:
 
 def synthesis(found) -> list[tuple[str, str]]:
     """Découverte technique, en mots simples. Ce n'est pas une analyse par une IA."""
-    from method import plural
+    from method import PHASES, plural
+    from orchestrator import detect_commands
+    from workspace import traces
 
     technologies = [t for t in found.tags if t not in ("git", "configuration", "tests", "documentation")]
     git = (f"Suivi par Git, branche {found.git_branch}" if found.git_branch and found.git_branch != "HEAD" else
            "Suivi par Git") if found.git_commit else "Sans Git : facultatif"
     documents = found.description or "Aucune description trouvée"
+    seen = traces(found.root_path)
+    present = [label for key, label in PHASES if seen.get(key)]
+    absent = [label for key, label in PHASES if not seen.get(key)]
+    # La commande complète se lit et se modifie dans la proposition ; ici, seulement l'outil reconnu.
+    tools = sorted({a for argv in detect_commands(found.root_path) for a in argv
+                    if a in ("pytest", "unittest", "test", "cargo", "go")} - {"test"})
+    foundations = ("Détectées : " + ", ".join(present) if present else "Aucune détectée") + (
+        "\nRien trouvé : " + ", ".join(absent) if present and absent else "")
     return [("Technologies", ", ".join(technologies) or "Aucune reconnue"),
             ("Documents", documents + (" (dossier docs présent)" if "documentation" in found.tags else "")),
+            ("Fondations, d'après les noms de fichiers", foundations),
             ("État", git + (", " + plural(found.source_count, "fichier suivi") if found.source_count else "")
-             + (", tests présents" if "tests" in found.tags else ", aucun dossier de tests")),
+             + (", tests présents" if "tests" in found.tags else ", aucun dossier de tests")
+             + (f", lancés avec {', '.join(tools)}" if tools else "")),
             ("Limites", "\n".join([*(w[:1].upper() + w[1:] for w in found.warnings),
                                    "Lecture technique seulement : le contenu n'a pas été analysé par une IA."]))]
 
@@ -100,8 +112,8 @@ class AddProjectDialog(QDialog):
         self.save_btn = QPushButton("Ajouter sans analyser")
         self.save_btn.clicked.connect(lambda: self._import(""))
         self.analyse_btn = QPushButton("Analyser le projet")
-        self.analyse_btn.setToolTip("Ajoute le projet et prépare une demande d'analyse. Vous la relisez avant l'envoi.")
-        self.analyse_btn.clicked.connect(lambda: self._import("audit"))
+        self.analyse_btn.setToolTip("Ajoute le projet et prépare la reprise de ses fondations. Vous relisez la demande avant l'envoi.")
+        self.analyse_btn.clicked.connect(lambda: self._import("reprise"))
         self.create_btn = QPushButton("Créer et préparer les fondations")
         self.create_btn.clicked.connect(self._create)
         foot.addWidget(self.back_btn)
@@ -232,7 +244,7 @@ class AddProjectDialog(QDialog):
         lines.setContentsMargins(0, 0, 8, 0)
         lines.setSpacing(4)
         self.facts: list[QLabel] = []
-        for caption in ("Technologies", "Documents", "État", "Limites"):
+        for caption in ("Technologies", "Documents", "Fondations, d'après les noms de fichiers", "État", "Limites"):
             lines.addWidget(_label(caption, "muted"))
             self.facts.append(_label())
             lines.addWidget(self.facts[-1])

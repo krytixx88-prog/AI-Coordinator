@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -29,7 +30,7 @@ from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.status_badge import StatusBadge
-from ..workers import StoppableTaskController, TaskWorker
+from ..workers import StoppableTaskController, TaskRunner, TaskWorker
 
 
 class QualityView(QWidget):
@@ -77,6 +78,51 @@ class QualityView(QWidget):
         sb_layout.addWidget(self.suspend_label, 1)
         self.suspend_banner.setVisible(False)
         layout.addWidget(self.suspend_banner)
+
+        # Tests du projet : ceux que lancent aussi les missions
+        self._tests = TaskRunner(self)
+        self.tests_card = QFrame()
+        self.tests_card.setObjectName("Card")
+        card = QVBoxLayout(self.tests_card)
+        card.setContentsMargins(16, 12, 16, 12)
+        card.setSpacing(8)
+        name = QLabel("Tests du projet")
+        name.setProperty("role", "sectionTitle")
+        self.tests_state = QLabel("")
+        self.tests_state.setWordWrap(True)
+        self.tests_edit = QLineEdit()
+        self.tests_edit.setAccessibleName("Commandes de tests")
+        self.tests_result = QLabel("")
+        self.tests_result.setWordWrap(True)
+        self.tests_result.setProperty("role", "muted")
+        buttons = QHBoxLayout()
+        self.tests_save_btn = QPushButton("Valider ces tests")
+        self.tests_save_btn.setToolTip("Les prochaines missions les lanceront. Rien ne s'exécute maintenant.")
+        self.tests_save_btn.clicked.connect(self._save_tests)
+        self.tests_run_btn = QPushButton("Lancer maintenant")
+        self.tests_run_btn.setToolTip("Valide puis lance ces tests sur une copie temporaire du projet, sans IA.")
+        self.tests_run_btn.clicked.connect(self._run_tests)
+        buttons.addWidget(self.tests_save_btn)
+        buttons.addWidget(self.tests_run_btn)
+        buttons.addStretch()
+        for widget in (name, self.tests_state, self.tests_edit, self.tests_result):
+            card.addWidget(widget)
+        card.addLayout(buttons)
+        layout.addWidget(self.tests_card)
+
+        # Contrôles programmés, facultatifs : masqués tant qu'ils ne sont pas configurés
+        self.optional = QLabel("Contrôles programmés : facultatifs et non configurés. Les tests ci-dessus suffisent "
+                               "aux missions.")
+        self.optional.setProperty("role", "muted")
+        self.optional.setWordWrap(True)
+        layout.addWidget(self.optional)
+        self.scheduled = QWidget()
+        outer, layout = layout, QVBoxLayout(self.scheduled)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(18)
+        outer.addWidget(self.scheduled, 1)
+        self.filler = QWidget()
+        outer.addWidget(self.filler, 1)
 
         # Barre d'actions épurée sur filet horizontal
         ac_layout = QHBoxLayout()
@@ -260,6 +306,13 @@ class QualityView(QWidget):
     ) -> None:
         self._snapshot = snapshot
         self._reports = list(reports)
+        self._show_tests()
+        # Un historique existant reste lisible, même si la configuration a disparu.
+        scheduled = snapshot is None or snapshot.display_status != "discovery_only" or bool(self._reports)
+        self.scheduled.setVisible(scheduled)
+        self.optional.setVisible(not scheduled)
+        self.filler.setVisible(not scheduled)
+        self.status_badge.setVisible(scheduled)
 
         if snapshot is None:
             self.subtitle.setText("Aucun projet actif. Ajoutez un projet depuis l'écran Projet.")
@@ -276,9 +329,8 @@ class QualityView(QWidget):
             self._update_controls()
             return
 
-        self.subtitle.setText(
-            f"{snapshot.project.name}  ·  Branche {snapshot.validation.branch or '—'}"
-        )
+        branch = snapshot.validation.branch or snapshot.project.git_branch or "—"
+        self.subtitle.setText(f"{snapshot.project.name}  ·  Branche {branch}")
         self.status_badge.set_status(snapshot.display_status)
 
         if snapshot.suspended:
@@ -320,6 +372,68 @@ class QualityView(QWidget):
             self.raw_viewer.setPlainText("")
 
         self._update_controls()
+
+    # ------------------------------------------------------ tests du projet
+
+    def _show_tests(self) -> None:
+        import time
+
+        service, project = self._vm.coordination, self._snapshot.project if self._snapshot else None
+        shown = service is not None and project is not None and bool(project.root_path)
+        self.tests_card.setVisible(shown)
+        if not shown:
+            return
+        checks = service.checks(project.coordination_id, project.root_path)
+        known = checks["commands"] != "auto"
+        self.tests_edit.setText(checks["commands"] if known else "")
+        self.tests_edit.setCursorPosition(0)
+        self.tests_edit.setToolTip(checks["commands"])
+        self.tests_edit.setPlaceholderText("Commande de tests, par exemple : python -m pytest -q")
+        self.tests_state.setText(
+            "Configurés : chaque mission les lance avant la livraison." if checks["approved"] and known else
+            "Détectés dans le projet, à confirmer. Ils ne se lancent pas sans votre accord." if known else
+            "Aucun test reconnu. Une mission cherchera ceux qu'elle aura créés, ou indiquez une commande.")
+        measure = checks["measure"]
+        if measure is None:
+            text = "Aucun résultat mesuré ici."
+        else:
+            failed = sum(r["status"] != "passed" for r in measure["results"])
+            text = (f"Dernier résultat : {'réussi' if not failed else f'{failed} commande(s) en échec'}, le "
+                    + time.strftime("%d/%m/%Y à %H:%M", time.localtime(measure["at"]))
+                    + ("." if checks["current"] else ", sur une version plus ancienne du projet."))
+        self.tests_result.setText(text)
+
+    def _save_tests(self) -> None:
+        project = self._snapshot.project
+        try:
+            self._vm.coordination.save_checks(self._vm.coordination_project_id(project.project_id),
+                                              self.tests_edit.text())
+        except (ValueError, OSError) as exc:
+            self.tests_result.setText(str(exc))
+            return
+        self.refresh_requested.emit()
+
+    def _run_tests(self) -> None:
+        project, text = self._snapshot.project, self.tests_edit.text().strip()
+        if not text:
+            self.tests_result.setText("Indiquez d'abord une commande de tests.")
+            return
+        key = self._vm.coordination_project_id(project.project_id)
+
+        def done(error: str = "") -> None:
+            self._tests_enabled(True)
+            self.refresh_requested.emit()
+            if error:
+                self.tests_result.setText(f"Tests non mesurés : {error}")
+
+        if self._tests.start(lambda: self._vm.coordination.measure_tests(key, project.root_path, text),
+                             lambda _measure: done(), done):
+            self._tests_enabled(False)
+            self.tests_result.setText("Tests en cours sur une copie temporaire…")
+
+    def _tests_enabled(self, enabled: bool) -> None:
+        for widget in (self.tests_edit, self.tests_save_btn, self.tests_run_btn):
+            widget.setEnabled(enabled)
 
     def _is_busy(self) -> bool:
         return self._thread is not None and self._thread.isRunning()
@@ -540,6 +654,9 @@ class QualityView(QWidget):
         self._update_controls()
 
     def shutdown(self, timeout_ms: int = 3000) -> None:
+        if self._tests.busy():
+            self._vm.coordination.cancel_reflection()
+            self._tests.shutdown()
         if self._thread is not None and self._thread.isRunning():
             self._stop_ctrl.request_stop()
             self._thread.quit()

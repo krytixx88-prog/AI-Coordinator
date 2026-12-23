@@ -229,12 +229,22 @@ class StructureView(QWidget):
         self.bar.setVisible(bool(total))
         self.bar.setValue(round(100 * done / total) if total else 0)
         settled = sum(node["tone"] == "set" for node in data["nodes"])
-        self.phases.setText(f"{len(data['nodes'])} phases, {plural(settled, 'établie')}")
-        self.steps.setText(f"{plural(done, 'étape prouvée')} sur {total}" if total else "Aucune feuille de route validée")
+        seen = [node["state"] for node in data["nodes"]]
+        self.phases.setText(", ".join([f"{len(seen)} phases", plural(settled, "établie")] + [
+            f"{seen.count(state)} {word}{'s' * (state != 'À confirmer' and seen.count(state) > 1)}"
+            for state, word in (("À confirmer", "à confirmer"), ("Détecté", "détectée"), ("Absent", "absente"))
+            if state in seen]))
+        past = f"{plural(data['past'], 'étape')} déjà réalisée{'s' * (data['past'] > 1)}" if data["past"] else ""
+        self.steps.setText(", ".join(filter(None, (
+            f"{plural(done, 'étape prouvée')} sur {total}" if total else "", past))) or "Aucune feuille de route validée")
         self.analysis.setText(data["analysis"] or "Aucune analyse réalisée.")
         if data["waiting"]:
-            self._notice("Une proposition attend votre réponse. Ses décisions n'apparaissent pas encore ici.",
+            self._notice(f"Une proposition attend votre réponse : {plural(data['proposed'], 'élément')} à confirmer."
+                         if data["proposed"] else "Une proposition attend votre réponse.",
                          "Ouvrir la proposition", lambda: self.navigate_requested.emit("scoping"))
+        elif data["empty"] and data["found"]:
+            self._notice("Ce projet a déjà des fondations dans ses fichiers. Une analyse les reprend, puis vous les "
+                         "confirmez.", "Reprendre l'existant", lambda: self.action_requested.emit("reprise"))
         elif data["empty"]:
             self._notice("Référentiel incomplet : aucune décision validée pour ce projet.",
                          "Établir les fondations", lambda: self.action_requested.emit("fondations"))

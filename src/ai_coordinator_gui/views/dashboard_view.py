@@ -363,13 +363,17 @@ class DashboardView(QWidget):
             return
         tree, runs = data["structure"], data["runs"]
         self.objective.setText(tree["vision"] or self._description
-                               or "Objectif non défini : il s'établit avec les fondations du projet.")
+                               or ("Objectif pas encore repris des documents du projet." if tree["found"] else
+                                   "Objectif non défini : il s'établit avec les fondations du projet."))
         self.next_label.show()
         self.progress_box.show()
         done, total = tree["done"], tree["total"]
         self.progress_box.show_state(
             "Avancement prouvé", round(100 * done / total) if total else None,
-            f"{plural(done, 'étape prouvée')} sur {total}, d'après les missions contrôlées" if total else
+            f"{plural(done, 'étape prouvée')} sur {total}, d'après les missions contrôlées"
+            + (f" ; {tree['past']} déjà réalisées avant l'import" if tree["past"] else "") if total else
+            f"{plural(tree['past'], 'étape')} de la feuille de route déjà réalisées avant l'import" if tree["past"] else
+            "Inconnu : fondations détectées, pas encore validées" if tree["found"] else
             "Inconnu : aucune feuille de route validée", "Voir la structure")
 
         waiting = next((r for r in runs if r["state"] in ("attention", "suspended")), None)
@@ -379,6 +383,9 @@ class DashboardView(QWidget):
         elif tree["waiting"]:
             self._point("Une proposition attend votre réponse.", "Ouvrir la proposition",
                         lambda: self.navigate_requested.emit("scoping"))
+        elif tree["empty"] and tree["found"]:
+            self._point("Des fondations existent dans les fichiers du projet : il reste à les reprendre et à les confirmer.",
+                        "Reprendre l'existant", lambda: self.action_requested.emit("reprise"))
         elif tree["empty"]:
             self._point("Le référentiel du projet reste à établir.", "Établir les fondations",
                         lambda: self.action_requested.emit("fondations"))

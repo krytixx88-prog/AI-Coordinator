@@ -13,7 +13,6 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -29,13 +28,15 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
+from ..widgets.flow import FlowLayout
+from ..widgets.icons import icon
 from ..workers import TaskRunner
 
 DEEPEN = ("Approfondis ta réflexion : vérifie tes hypothèses dans le code, compare d'autres "
           "solutions et signale ce que tu avais sous-estimé.")
 VERDICTS = {"favorable": "Favorable", "reserve": "Avec réserves", "defavorable": "Défavorable"}
-DECISIONS = (("questions", "J'ai besoin de votre décision"),
-             ("missing_sources", "Informations indispensables manquantes"))
+# Toujours visibles, jamais dans les détails.
+VISIBLE = ("objective", "questions", "choices", "missing_sources")
 # Tout le cadrage reste consultable : chaque champ appartient à une section dépliable.
 SECTIONS = (
     ("Raisonnement et points de vigilance",
@@ -63,33 +64,31 @@ def _court(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
 
 
-def _debut(text: str) -> str:
-    """Première phrase, telle que l'IA l'a écrite ; la suite est dans la section dépliable."""
-    return _court(re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ý«])", text.strip(), maxsplit=1)[0], 220)
+def titre(idea: str) -> str:
+    """Titre de la demande : l'action choisie, sinon ses premiers mots."""
+    from workspace import action_of
+
+    action = action_of(idea)
+    first = re.split(r"(?<=[.!?])\s", idea.strip().splitlines()[0], maxsplit=1)[0]
+    return action.label if action else _court(first.rstrip(" ."), 90)
 
 
-def synthese(payload: dict, titles: list[str]) -> list[tuple[str, str]]:
-    """L'essentiel pour décider, extrait du cadrage enregistré. Aucune IA, rien d'inventé."""
-    lines = []
-    if payload.get("proposal"):
-        lines.append(("Approche", _debut(payload["proposal"][0])))
-    if titles:
-        lines.append(("Travail", f"{plural(len(titles), 'étape')} : " + " ; ".join(
-            _court(t.rstrip(" ."), 90) for t in titles[:4]) + (" ; …" if len(titles) > 4 else "")))
-    else:
-        lines.append(("Travail", "Aucune mission proposée"))
-    if payload.get("critique"):
-        others = len(payload["critique"]) - 1
-        lines.append(("À surveiller", _debut(payload["critique"][0]) + (
-            f" ({plural(others, 'autre point')} plus bas)" if others else "")))
-    if payload.get("acceptance"):
-        lines.append(("Contrôle", plural(len(payload["acceptance"]), "critère") + " de réussite à vérifier"))
-    if payload.get("method"):
-        lines.append(("Référentiel", plural(len(payload["method"]), "changement") + " à valider avec cette proposition"))
+def travail(payload: dict, titles: list[str]) -> list[str]:
+    """Le travail proposé en peu de lignes, extrait du cadrage enregistré. Aucune IA, rien d'inventé."""
+    lines = [_court(t.rstrip(" ."), 110) for t in titles[:4]]
+    if len(titles) > 4:
+        lines.append(f"et {plural(len(titles) - 4, 'autre étape')} dans les détails")
+    method = payload.get("method") or []
+    if titles and method:
+        lines.append(f"Mettre à jour les fondations du projet : {plural(len(method), 'changement')}")
+    elif method:
+        past = sum(line.split("|")[2].strip() == "acquis" for line in method)
+        lines.append(f"Enregistrer {plural(len(method), 'élément')} de fondations, sans mission ni modification du projet"
+                     + (f", dont {past} déjà réalisé{'s' * (past > 1)} selon vos documents" if past else ""))
     waiting = sum(v.split("|", 2)[1].strip() == "proposer" for v in payload.get("tools") or [])
     if waiting:
-        lines.append(("Outils", plural(waiting, "outil") + " à valider par vous"))
-    return lines
+        lines.append(plural(waiting, "outil") + " à valider par vous, dans les détails")
+    return lines or ["Aucune modification proposée"]
 
 
 def _text(value: str, *, style: str = "", role: str = "") -> QLabel:
@@ -108,6 +107,7 @@ class ScopingView(QWidget):
     """Demande libre → réflexion → échanges → confirmation → mission."""
 
     mission_started = Signal(str)
+    reference_validated = Signal()
     tools_requested = Signal()
     cleanup_requested = Signal()
 
@@ -118,6 +118,11 @@ class ScopingView(QWidget):
         self._dernier: dict | None = None
         self._nouvelle = False
         self._debut = 0
+        self._choix: dict[int, str] = {}
+        self._boutons_choix: dict[int, dict[str, QPushButton]] = {}
+        self._notes: dict[int, QLabel] = {}
+        self._statut = self._details = None
+        self._bloque = self._seul = False
         self._runner = TaskRunner(self)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -149,50 +154,76 @@ class ScopingView(QWidget):
         self.erreur_label = _text("", style=f"color: {PALETTE['status_alert']};")
         layout.addWidget(self.erreur_label)
 
-        self.confirmation = QWidget()
-        confirm = QVBoxLayout(self.confirmation)
-        confirm.setContentsMargins(0, 0, 0, 0)
-        confirm.setSpacing(8)
-        tests = QHBoxLayout()
-        tests.addWidget(QLabel("Tests à lancer"))
-        self.commandes_edit = QLineEdit()
-        self.commandes_edit.setPlaceholderText("Aucun : le résultat sera livré sans avoir été testé")
-        self.commandes_edit.setToolTip(
-            "Commande exécutée avec vos droits Windows sur une copie du projet. "
-            "Séparez plusieurs commandes par &&. « auto » lance les tests que la mission aura créés.")
-        tests.addWidget(self.commandes_edit, 1)
-        confirm.addLayout(tests)
-        actions = QHBoxLayout()
-        self.confirmer_btn = QPushButton("Confirmer et lancer")
-        self.confirmer_btn.setObjectName("PrimaryButton")
-        self.confirmer_btn.clicked.connect(self._confirmer)
-        self.approfondir_btn = QPushButton("Approfondir")
-        self.approfondir_btn.clicked.connect(lambda: self._envoyer(DEEPEN))
-        self.avis_btn = QPushButton("Avis d'une autre IA")
-        self.avis_btn.clicked.connect(self._avis)
-        for button in (self.confirmer_btn, self.approfondir_btn, self.avis_btn):
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            actions.addWidget(button)
-        actions.addStretch()
-        confirm.addLayout(actions)
-        layout.addWidget(self.confirmation)
-
-        saisie = QHBoxLayout()
-        saisie.setSpacing(8)
+        # Réponse libre, toujours accessible
+        saisie = QFrame()
+        saisie.setObjectName("InputFrame")
+        inner = QVBoxLayout(saisie)
+        inner.setContentsMargins(8, 8, 8, 8)
+        inner.setSpacing(4)
         self.idee_edit = QPlainTextEdit()
         self.idee_edit.setObjectName("IntentInput")
-        self.idee_edit.setFixedHeight(76)
-        self.idee_edit.setStyleSheet(
-            f"QPlainTextEdit {{ background: {PALETTE['bg_input']}; border-radius: 6px; padding: 8px;"
-            f" border: 1px solid {PALETTE['border_strong']}; }}"
-            f"QPlainTextEdit:focus {{ border-color: {PALETTE['border_focus']}; }}")
-        saisie.addWidget(self.idee_edit, 1)
+        self.idee_edit.setAccessibleName("Votre réponse")
+        self.idee_edit.setTabChangesFocus(True)
+        self.idee_edit.setFixedHeight(56)
+        self.idee_edit.textChanged.connect(self._etat)
+        inner.addWidget(self.idee_edit)
         self.envoyer_btn = QPushButton("Envoyer")
         self.envoyer_btn.setObjectName("PrimaryButton")
         self.envoyer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.envoyer_btn.clicked.connect(self._bouton_envoyer)
-        saisie.addWidget(self.envoyer_btn, 0, Qt.AlignmentFlag.AlignBottom)
-        layout.addLayout(saisie)
+        inner.addWidget(self.envoyer_btn, 0, Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(saisie)
+
+        # Confirmation distincte, tout en bas
+        self.confirmation = QWidget()
+        confirm = QVBoxLayout(self.confirmation)
+        confirm.setContentsMargins(0, 0, 0, 0)
+        confirm.setSpacing(12)
+        rule = QFrame()
+        rule.setObjectName("HairlineH")
+        confirm.addWidget(rule)
+        actions = QHBoxLayout()
+        self.avis_btn = QPushButton("Avis d'une autre IA")
+        self.avis_btn.clicked.connect(self._avis)
+        self.confirmer_btn = QPushButton("Confirmer et lancer")
+        self.confirmer_btn.setObjectName("PrimaryButton")
+        self.confirmer_btn.setIcon(icon("droite", "#F0F8FF", 14))
+        self.confirmer_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.confirmer_btn.clicked.connect(self._confirmer)
+        actions.addWidget(self.avis_btn)
+        actions.addStretch()
+        actions.addWidget(self.confirmer_btn)
+        confirm.addLayout(actions)
+        layout.addWidget(self.confirmation)
+
+        # Rangé dans les détails de la proposition affichée
+        self.technique = QWidget(self)
+        technique = QVBoxLayout(self.technique)
+        technique.setContentsMargins(0, 8, 0, 0)
+        technique.setSpacing(8)
+        tests = QHBoxLayout()
+        tests.addWidget(QLabel("Tests à lancer"))
+        self.commandes_edit = QLineEdit()
+        self.commandes_edit.setAccessibleName("Tests à lancer")
+        self.commandes_edit.setPlaceholderText("Aucun : le résultat sera livré sans avoir été testé")
+        self.commandes_edit.setToolTip(
+            "Commande exécutée avec vos droits Windows sur une copie du projet. "
+            "Séparez plusieurs commandes par &&. « auto » lance les tests que la mission aura créés.")
+        self.commandes_edit.textChanged.connect(self._etat)
+        tests.addWidget(self.commandes_edit, 1)
+        technique.addLayout(tests)
+        more = QHBoxLayout()
+        self.approfondir_btn = QPushButton("Approfondir l'analyse")
+        self.approfondir_btn.clicked.connect(lambda: self._envoyer(self._avec_choix(DEEPEN)))
+        self.valider_btn = QPushButton("Valider les fondations seulement")
+        self.valider_btn.setToolTip("Enregistre le référentiel sans lancer la mission. Vous pourrez la lancer ensuite.")
+        self.valider_btn.clicked.connect(self._valider)
+        more.addWidget(self.approfondir_btn)
+        more.addWidget(self.valider_btn)
+        more.addStretch()
+        technique.addLayout(more)
+        for button in (self.avis_btn, self.confirmer_btn, self.approfondir_btn, self.valider_btn):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self._signaler()
         self.recharger()
@@ -231,6 +262,10 @@ class ScopingView(QWidget):
         return chain
 
     def _afficher(self) -> None:
+        self.technique.setParent(self)  # l'ancien contenu est détruit, pas ces champs
+        self.technique.hide()
+        self._boutons_choix, self._notes = {}, {}
+        self._statut = self._details = None
         body = QWidget()
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 14, 0)
@@ -247,8 +282,9 @@ class ScopingView(QWidget):
                 role="subtitle"))
         for index, cadrage in enumerate(chain):
             message = cadrage["idea"] if index == 0 else chain[index - 1]["reason"]
-            bulle = self._bulle(message)
-            column.addWidget(bulle)
+            if index or len(chain) > 1:  # seule, la demande est déjà le titre ; son texte est dans les détails
+                bulle = self._bulle(message)
+                column.addWidget(bulle)
             if index < len(chain) - 1:
                 old = CollapsibleTechPanel("Proposition précédente")
                 old.set_entries({"Objectif": cadrage["payload"]["objective"]})
@@ -275,25 +311,30 @@ class ScopingView(QWidget):
     def _proposition(self, column: QVBoxLayout, cadrage: dict, service) -> None:
         payload = cadrage["payload"]
         author = service.runs.author(cadrage["id"]) if service else None
-        name = service.agent_label(author["agent"]) if author else "Coordinateur"
-        column.addWidget(_text(name, role="muted"))
-        column.addWidget(_text(payload["objective"],
-                               style=f"font-size: 15px; color: {PALETTE['text_primary']};"))
-        for key, title in DECISIONS:
-            if payload.get(key):
-                column.addWidget(_text(title, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
-                column.addWidget(_text(self._liste(key, payload[key], service)))
+        head = QHBoxLayout()
+        head.addWidget(_text("Coordinateur" + (f"  ·  {service.agent_label(author['agent'])}" if author else ""),
+                             role="muted"), 1)
+        self._statut = _text("", role="muted")
+        self._statut.setWordWrap(False)
+        head.addWidget(self._statut)
+        column.addLayout(head)
+        rule = QFrame()
+        rule.setObjectName("HairlineH")
+        column.addWidget(rule)
+        column.addWidget(_text(titre(cadrage["idea"]), style=f"font-size: 16px; font-weight: 600;"
+                                                             f" color: {PALETTE['text_primary']};"))
+        column.addWidget(_text(payload["objective"]))
         lots = payload.get("lots") or []
-        column.addWidget(_text("L'essentiel", role="sectionTitle"))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(8)
-        grid.setColumnStretch(1, 1)
-        for row, (label, value) in enumerate(
-                synthese(payload, [service.lot_title(v) for v in lots] if service else lots)):
-            grid.addWidget(_text(label, role="muted"), row, 0, Qt.AlignmentFlag.AlignTop)
-            grid.addWidget(_text(value), row, 1)
-        column.addLayout(grid)
+        column.addWidget(_text("Travail proposé", role="sectionTitle"))
+        column.addWidget(_text("\n".join(f"•  {v}" for v in travail(
+            payload, [service.lot_title(v) for v in lots] if service else lots))))
+        for problem, values in (("Informations indispensables manquantes", payload["missing_sources"]),
+                                ("Critères de réussite absents", [] if payload["acceptance"] else
+                                 ["Demandez-les dans votre réponse : sans eux, rien ne peut être confirmé."])):
+            if values:
+                column.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
+                column.addWidget(_text("\n".join(f"•  {v}" for v in values)))
+        self._decisions(column, cadrage, service)
         from workspace import action_of
 
         action = action_of(cadrage["idea"])
@@ -308,8 +349,10 @@ class ScopingView(QWidget):
             if content["points"]:
                 self._section(column, "Points relevés", [("", "\n".join(f"• {p}" for p in content["points"]))],
                               len(content["points"]))
-        details = QVBoxLayout()
+        self._details = CollapsibleTechPanel("Détails techniques et sources")
+        details = self._details.body_layout
         details.setSpacing(0)
+        self._section(details, "Demande d'origine", [("", cadrage["idea"])], 1)
         for title, keys in SECTIONS:
             found = [(label, self._liste(key, payload[key], service)) for key, label in keys if payload.get(key)]
             if not found:
@@ -318,7 +361,132 @@ class ScopingView(QWidget):
                                 sum(len(payload.get(key) or []) for key, _ in keys))
             if title == "Outils":
                 self._lien(row.body_layout, "Choisir les outils", self.tools_requested.emit)
-        column.addLayout(details)
+        details.addWidget(self.technique)
+        column.addWidget(self._details)
+
+    def _decisions(self, column: QVBoxLayout, cadrage: dict, service) -> None:
+        """Questions et choix contextuels. Aucun n'est présélectionné, et choisir ne lance rien."""
+        from decisions import RECOMMEND, options
+
+        payload = cadrage["payload"]
+        self._choix = service.choices(cadrage["id"]) if service else {}
+        questions = payload["questions"]
+        if not questions:
+            return
+        column.addWidget(_text("Décision nécessaire" if len(questions) == 1 else "Décisions nécessaires",
+                               role="sectionTitle"))
+        for n, entry in options(payload).items():
+            question = questions[n - 1]
+            column.addWidget(_text(f"{n}. {question}" if len(questions) > 1 else question))
+            advice = next((o for o in entry["options"] if o[0] == RECOMMEND), None)
+            if advice:
+                column.addWidget(_text(f"Recommandation du coordinateur : {advice[1]}. {advice[2]}", role="subtitle"))
+            row, self._boutons_choix[n] = FlowLayout(), {}
+            for kind, label, reason in entry["options"]:
+                button = QPushButton(label.replace("&", "&&"))
+                button.setObjectName("ChoiceButton")
+                button.setCheckable(True)
+                if kind == RECOMMEND:
+                    button.setIcon(icon("coche", PALETTE["nav_active"], 14))
+                button.setToolTip(reason)
+                button.setAccessibleName(f"{label}, réponse à : {question}")
+                button.clicked.connect(lambda checked, q=n, text=label: self._choisir(q, text if checked else None))
+                self._boutons_choix[n][label] = button
+            explain = QPushButton("M'expliquer")
+            explain.setObjectName("ChoiceButton")
+            text = _text(entry["explanation"], role="subtitle")
+            text.hide()
+            explain.clicked.connect(lambda _checked=False, q=n, box=text: self._expliquer(q, box))
+            for button in (*self._boutons_choix[n].values(), explain):
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                row.addWidget(button)
+            box = QWidget()
+            box.setLayout(row)
+            policy = box.sizePolicy()
+            policy.setHeightForWidth(True)
+            box.setSizePolicy(policy)
+            column.addWidget(box)
+            column.addWidget(text)
+            self._notes[n] = _text("", role="muted")
+            column.addWidget(self._notes[n])
+
+    def _choisir(self, number: int, label: str | None) -> None:
+        try:
+            self._vm.coordination.choose(self._dernier, number, label)
+        except (ValueError, OSError) as exc:
+            self._signaler(erreur=str(exc))
+        self._choix = self._vm.coordination.choices(self._dernier["id"])
+        self._etat()
+
+    def _expliquer(self, number: int, box: QLabel) -> None:
+        """Explication déjà fournie par l'analyse ; sinon, prépare la question sans l'envoyer."""
+        if box.text():
+            box.setVisible(box.isHidden())
+            return
+        start = f"Explique-moi la question {number} plus simplement, sans rien décider à ma place."
+        if start not in self.idee_edit.toPlainText():
+            self.idee_edit.appendPlainText(start)
+        self.idee_edit.setFocus()
+
+    def _avec_choix(self, message: str) -> str:
+        """Réponse envoyée au cadrage : les choix faits, puis le texte libre."""
+        from decisions import as_text
+
+        current = self._dernier is not None and self._dernier["decision"] in (None, "correction")
+        chosen = as_text(self._dernier["payload"], self._choix) if current else ""
+        return "\n\n".join(filter(None, (f"Mes décisions :\n{chosen}" if chosen else "", message)))
+
+    def _etat(self) -> None:
+        """Ce que les choix et le texte en cours permettent. Appelé à chaque frappe : aucune lecture du projet."""
+        from decisions import OTHER, options, state
+
+        if self._dernier is None or self._statut is None:
+            return
+        payload, decision = self._dernier["payload"], self._dernier["decision"]
+        waiting, revise = state(payload, self._choix)
+        writing = bool(self.idee_edit.toPlainText().strip())
+        editable = decision in (None, "correction") and not self._runner.busy()
+        entries = options(payload)
+        for n, buttons in self._boutons_choix.items():
+            for label, button in buttons.items():
+                button.setChecked(self._choix.get(n) == label)
+                button.setEnabled(editable)
+            kind = next((k for k, label, _ in entries[n]["options"] if label == self._choix.get(n)), None)
+            self._notes[n].setText(
+                "" if decision == "approved" and kind is None else
+                "Répondez dans le champ ci-dessous." if not buttons else
+                "" if kind is None else f"Votre choix : {self._choix[n]}." + (
+                    " Il modifie la proposition : envoyez-le pour la mettre à jour."
+                    if kind == OTHER and decision != "approved" else ""))
+            self._notes[n].setVisible(bool(self._notes[n].text()))
+        missing = bool(payload["missing_sources"] or not payload["acceptance"]
+                       or not (payload["lots"] or payload.get("method")))
+        self._bloque = decision != "approved" and bool(waiting or revise or missing or writing)
+        if decision == "approved":
+            text, tone = "Confirmé", "status_ok"
+        elif waiting:
+            text, tone = ("Décision requise" if len(entries) == 1 else
+                          f"{plural(len(waiting), 'décision')} sur {len(entries)} à prendre"), "status_wait"
+        elif missing:
+            text, tone = "À compléter" if payload["lots"] or payload.get("method") else "Rien à lancer", "status_wait"
+        elif revise or writing or decision == "correction":
+            text, tone = "Réponse à envoyer", "status_wait"
+        else:
+            text, tone = "Prêt à confirmer", "status_ok"
+        self._statut.setText(text)
+        self._statut.setStyleSheet(f"color: {PALETTE[tone]};")
+        self.confirmer_btn.setEnabled(not self._bloque)
+        self.valider_btn.setEnabled(not self._bloque)
+        self.confirmer_btn.setToolTip(
+            "Prenez d'abord les décisions en attente." if waiting else
+            "Envoyez d'abord votre réponse : la proposition doit en tenir compte." if revise or writing else
+            "La proposition est incomplète." if missing else
+            "Enregistre le référentiel ; aucune mission, aucun fichier du projet modifié." if self._seul else
+            "Crée une branche dédiée ; vos fichiers actuels ne changent pas.")
+        tests = bool(self.commandes_edit.text().strip())
+        self._details.set_title("Détails techniques et sources",
+                                meta="" if tests or self._seul or decision is not None else "Aucun test ne sera lancé",
+                                meta_color=PALETTE["status_wait"])
 
     def _liste(self, key: str, values: list[str], service) -> str:
         if key == "tools":
@@ -327,7 +495,7 @@ class ScopingView(QWidget):
             from method import describe
 
             values = describe(values, service.method(self._projet.coordination_id)["items"])
-        return "\n".join(f"{i}. {v}" if key in ("lots", "questions") else f"• {v}"
+        return "\n".join(f"{i}. {v}" if key == "lots" else f"• {v}"
                          for i, v in enumerate(values, 1))
 
     @staticmethod
@@ -358,25 +526,26 @@ class ScopingView(QWidget):
         run = service.runs.run_for_framing(self._dernier["id"]) if service and self._dernier else None
         # Une confirmation déjà donnée dont la mission n'a pas pu être créée reste proposée.
         pending = payload is not None and self._dernier["decision"] == "approved" and run is None
-        blocked = payload is not None and bool(
-            payload["questions"] or payload["missing_sources"] or not payload["lots"]
-            or not payload["acceptance"])
-        self.confirmation.setVisible(ready and not busy and (open_draft or pending))
-        self.confirmer_btn.setEnabled(not blocked)
-        self.confirmer_btn.setToolTip(
-            "Répondez d'abord aux points en attente." if blocked else
-            "Crée une branche dédiée ; vos fichiers actuels ne changent pas.")
+        # Un référentiel seul se valide : il n'y a alors aucune mission à lancer.
+        self._seul = payload is not None and not payload["lots"] and bool(payload.get("method"))
+        self.confirmation.setVisible(ready and not busy and (open_draft or pending and bool(payload["lots"])))
+        self.confirmer_btn.setText("Valider les fondations" if self._seul else "Confirmer et lancer")
+        self.valider_btn.setVisible(open_draft and not self._seul and bool(payload.get("method")))
         self.approfondir_btn.setVisible(open_draft)
         self.avis_btn.setVisible(open_draft)
-        if self.confirmation.isVisibleTo(self) and not self.commandes_edit.isModified():
+        self.technique.setVisible(not self.confirmation.isHidden())
+        if not self.confirmation.isHidden() and not self.commandes_edit.isModified():
             self.commandes_edit.setText(service.commands(
                 self._projet.coordination_id, self._projet.root_path))
+            self.commandes_edit.setCursorPosition(0)
         self.nouvelle_btn.setVisible(self._dernier is not None and not busy)
         self.idee_edit.setEnabled(ready and not busy)
         self.envoyer_btn.setEnabled(ready)
         self.envoyer_btn.setText("Annuler" if busy else "Envoyer")
         self.idee_edit.setPlaceholderText(
-            "Répondez, corrigez ou reformulez…" if open_draft else "Que voulez-vous faire ?")
+            "Répondez librement, apportez une précision ou une alternative…" if open_draft else
+            "Que voulez-vous faire ?")
+        self._etat()
 
     # ------------------------------------------------------------ actions
 
@@ -386,6 +555,18 @@ class ScopingView(QWidget):
         self.idee_edit.clear()
         self._afficher()
         self.idee_edit.setFocus()
+
+    def rouvrir(self) -> None:
+        """Revient à la proposition en attente ; une demande commencée est gardée en brouillon."""
+        if not self._nouvelle or self._projet is None or self._runner.busy():
+            return
+        text = self.idee_edit.toPlainText().strip()
+        if text:
+            self._vm.save_intent_draft(self._projet.project_id, text)
+        self._nouvelle = False
+        self._signaler()
+        self.idee_edit.clear()
+        self._afficher()
 
     def soumettre(self, text: str) -> bool:
         """Envoi depuis l'écran Projet : toujours une nouvelle demande. Faux si elle n'est pas partie."""
@@ -401,14 +582,14 @@ class ScopingView(QWidget):
 
     def preparer(self, action_id: str, idea: str = "") -> None:
         """Prépare la demande d'une action. Aucune IA n'est appelée avant « Envoyer »."""
-        from workspace import ACTIONS, FOUNDATIONS, action_of, request
+        from workspace import PREPARED, action_of, request
 
         if self._projet is None or self._vm.coordination is None:
             return
         if self._runner.busy():
             self._signaler(activite="Une réflexion est en cours : attendez sa fin ou annulez-la.")
             return
-        action = next(a for a in (*ACTIONS, FOUNDATIONS) if a.id == action_id)
+        action = next(a for a in PREPARED if a.id == action_id)
         written = self.idee_edit.toPlainText().strip()
         if written and action_of(written) is None and QMessageBox.question(
                 self, action.label, "Remplacer le texte que vous étiez en train d'écrire ?"
@@ -494,7 +675,16 @@ class ScopingView(QWidget):
             self._vm.coordination.cancel_reflection()
             self._signaler(activite="Annulation…")
             return
-        self._envoyer(self.idee_edit.toPlainText().strip())
+        text = self.idee_edit.toPlainText().strip()
+        if not text and self._choix and self._dernier["decision"] in (None, "correction"):
+            from decisions import state
+
+            waiting, revise = state(self._dernier["payload"], self._choix)
+            if self._dernier["decision"] is None and not revise:  # rien à recalculer : une analyse serait inutile
+                self._signaler(activite="Il reste une décision à prendre." if waiting else
+                               "Vos choix suivent la recommandation : vous pouvez confirmer sans nouvelle analyse.")
+                return
+        self._envoyer(self._avec_choix(text))
 
     def _envoyer(self, message: str) -> None:
         if not message:
@@ -526,7 +716,22 @@ class ScopingView(QWidget):
                      lambda: self._vm.coordination.second_opinion(framing, root),
                      lambda _agent: self._afficher())
 
+    def _valider(self) -> None:
+        try:
+            self._vm.coordination.validate(self._dernier["id"], self._projet.coordination_id,
+                                           self.commandes_edit.text())
+        except (ValueError, OSError) as exc:
+            self._signaler(erreur=str(exc))
+            return
+        self._signaler()
+        self.commandes_edit.setModified(False)
+        self._afficher()
+        self.reference_validated.emit()
+
     def _confirmer(self) -> None:
+        if self._seul:
+            self._valider()
+            return
         try:
             run_id = self._vm.coordination.confirm(
                 self._dernier["id"], self._projet.coordination_id, self._projet.root_path,

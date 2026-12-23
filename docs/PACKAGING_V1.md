@@ -39,6 +39,8 @@ Ces essais datent de la 1.0.0rc2. Refaits avec la 1.0.0rc3 : installation silenc
 
 Version 1.0.0 : installateur fabriqué par la même recette ; programme ouvert depuis le dossier de fabrication, sans bibliothèque extérieure. L'installation a été refusée parce que l'application était en cours d'utilisation, comme prévu ; mise à jour à faire par l'utilisateur une fois l'application fermée. Empreinte SHA-256 de l'installateur : `967632886f965dddb1711e1f77cb15974e8c2c3d4b047ccda70f4f919336ec5c`.
 
+Version 1.0.1 : même recette ; programme ouvert depuis le dossier de fabrication et piloté par l'accessibilité Windows sur un projet jetable. Installation non faite. Empreinte SHA-256 : `85a715d1db1fd810fcf22e6e15bf15f4ad345c748612b18e0d892bf52e9e3fbb`.
+
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
 ## Limites

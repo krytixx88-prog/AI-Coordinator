@@ -1,4 +1,6 @@
 # Cadrage interactif — V1.0.1
+Réalisé le 23/12/2026, à valider par l'utilisateur. Fonctionnement : [METHODE.md](METHODE.md). Capture : [13_cadrage.png](design/captures/13_cadrage.png).
+
 Référence visuelle validée par l'utilisateur le 23/12/2026. Additif ciblé à UX_UI_V1.md ; ne remplace que la présentation des réponses de cadrage. V1 publiée inchangée. Aucun autre écran à refondre.
 
 ## Composition validée

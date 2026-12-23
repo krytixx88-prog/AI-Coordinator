@@ -177,3 +177,11 @@ Dernier changement : le cadrage affiche d'abord une synthèse courte et les déc
 Tests, Windows, Python 3.12.10 : 340 réussis, 1 ignoré, 9 sous-tests.
 
 Validations différées : fin de la [matrice](docs/VALIDATION_V1.md).
+
+## Version 1.0.1, 23 décembre 2026
+Publiée sur `developpement`, en attente de validation. `main` et `v1.0.0` inchangés.
+- Cadrage interactif : [spécification](docs/UX_CADRAGE_V1_0_1.md). La maquette en image n'a pas été reçue : la composition écrite a servi de référence.
+- Reprise d'un projet existant : détecté, à confirmer, absent ; fondations validées sans mission ; tests existants repris ([METHODE.md](docs/METHODE.md)).
+- Correction : « Ouvrir la proposition » restait sur un écran vide après « Nouvelle demande ».
+
+Tests, Windows, Python 3.12.10 : 355 réussis, 1 ignoré, 9 sous-tests. Deux analyses réelles de Claude au total. FICSIT AI n'a été que lu.

@@ -76,7 +76,7 @@ Exemples fictifs de noms et états. Afficher agents/modèles réellement mobilis
 
 ## 4. Ajouter un projet
 Deux cartes explicites :
-- Importer un projet existant : sélectionner dossier, découverte locale gratuite en lecture seule, synthèse technologies/documents/état et limites ; bouton « Analyser le projet » pour analyse approfondie volontaire via cadrage existant. Proposer référentiel initial sourcé, distinguer acquis prouvés et inconnus ; confirmation avant enregistrement des décisions. Aucun appel payant ni modification implicite. Ne pas relancer une analyse coûteuse à chaque ouverture ; montrer date/version analysée.
+- Importer un projet existant : sélectionner dossier, découverte locale gratuite en lecture seule, synthèse technologies/documents/état et limites ; fondations détectées ou sans trace ; bouton « Analyser le projet », qui prépare « Reprendre l'existant » (METHODE.md), pour analyse approfondie volontaire via cadrage existant. Proposer référentiel initial sourcé, distinguer acquis prouvés et inconnus ; confirmation avant enregistrement des décisions. Aucun appel payant ni modification implicite. Ne pas relancer une analyse coûteuse à chaque ouverture ; montrer date/version analysée.
 - Créer un nouveau projet : dossier vide et idée libre, proposer « Établir les fondations du projet » via parcours existant. Vision, exigences, architecture, feuille de route, règles qualité et critères de livraison proportionnés ; structure minimale seulement après confirmation. Pas de template imposé ni Git/GitHub obligatoire. Historique privé avec accord selon METHODE.md ; programme Git reste prérequis technique actuel.
 Ne pas confondre découverte technique et analyse intelligente. Annulation sans perte de données.
 

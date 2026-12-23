@@ -146,7 +146,7 @@ def test_the_coordinator_weighs_the_catalogue_and_the_answer_is_enforced(world):
 
     def frame(cwd, prompt):
         prompts.append(prompt)
-        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'method')} | {
+        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'method', 'choices')} | {
             'objective': 'But', 'acceptance': ['ok'], 'lots': ['A'], 'tools': ['T1 | écarter | hors sujet']}
     desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef', frame=frame)])
     desk.reflect(world.project, str(world.root), 'Contrôler le code : cherche les défauts')
@@ -160,7 +160,7 @@ def test_an_unreadable_catalogue_is_said_and_does_not_block(world):
 
     def frame(cwd, prompt):
         prompts.append(prompt)
-        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'method')} | {
+        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'method', 'choices')} | {
             'objective': 'But', 'acceptance': ['ok'], 'lots': ['A']}
     broken = world.tmp / 'casse.db'
     broken.write_bytes(b'pas une base' * 200)
@@ -177,7 +177,7 @@ def test_reflection_survives_a_passing_outage(world, monkeypatch):
         tries.append(1)
         if len(tries) == 1:
             raise AgentError('transient', '503')
-        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique')} | {
+        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'choices')} | {
             'objective': 'But', 'acceptance': ['ok'], 'lots': ['A']}
     reflect(world.store, world.project, world.root, 'x',
             AgentPool(world.tmp / 'agents.json', [Scripted('chef', frame=frame)]))

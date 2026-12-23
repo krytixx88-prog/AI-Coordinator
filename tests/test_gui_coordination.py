@@ -51,7 +51,7 @@ class CoordinationGuiTests(unittest.TestCase):
         def frame(cwd, prompt):
             self.prompts.append(prompt)
             self.gate.wait(20)
-            payload = {f: [] for f in Store.FRAMING_FIELDS + ("proposal", "critique", "tools", "method")}
+            payload = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
             return payload | {"objective": "Clarifier add", "proposal": ["Réécrire add"],
                               "acceptance": ["add fonctionne"], "lots": ["Réécrire add"],
                               "questions": self.questions}
@@ -135,7 +135,7 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_cadrage_court_par_defaut_et_complet_a_la_demande(self) -> None:
         from PySide6.QtWidgets import QLabel
 
-        from ai_coordinator_gui.views.scoping_view import SECTIONS, DECISIONS, synthese
+        from ai_coordinator_gui.views.scoping_view import SECTIONS, VISIBLE, travail
         from ai_coordinator_gui.widgets.collapsible_panel import CollapsibleTechPanel
         from coordinator import Store
 
@@ -153,12 +153,99 @@ class CoordinationGuiTests(unittest.TestCase):
             for value in payload[key]:
                 self.assertIn(value, everything)
         # Aucun champ du cadrage ne peut disparaître de l'écran.
-        shown = {k for k, _ in DECISIONS} | {k for _, keys in SECTIONS for k, _ in keys} | {"objective"}
-        self.assertLessEqual(set(Store.FRAMING_FIELDS) | {"proposal", "critique", "tools", "method"}, shown)
-        long = dict(payload, proposal=["Un choix simple. " + "Suite détaillée. " * 40], critique=["Limite A.", "Limite B."])
-        lines = dict(synthese(long, ["Première étape"]))
-        self.assertEqual(lines["Approche"], "Un choix simple.")
-        self.assertIn("1 autre point", lines["À surveiller"])
+        shown = set(VISIBLE) | {k for _, keys in SECTIONS for k, _ in keys}
+        self.assertLessEqual(set(Store.FRAMING_FIELDS) | set(Store.OPTIONAL_FRAMING_FIELDS), shown)
+        self.assertIn("Rends add plus claire", visible)
+        self.assertEqual(len(travail(payload, [f"Étape {n}" for n in range(9)])), 5)
+        self.assertIn("5 autres étapes", travail(payload, [f"Étape {n}" for n in range(9)])[-1])
+
+    CHOIX = ["Q1 | recommander | Garder le nom | moins de changements", "Q1 | alternative | Renommer | code à reprendre",
+             "Q1 | expliquer | - | Le nom sert ailleurs dans le code."]
+
+    def _avec_choix(self, **more) -> None:
+        original = self.agent.frame
+        self.agent.frame = lambda cwd, prompt: original(cwd, prompt) | {"choices": self.CHOIX} | more
+
+    def _bouton(self, text: str, rank: int = 0):
+        from PySide6.QtWidgets import QPushButton
+
+        return [b for b in self.view.zone.widget().findChildren(QPushButton) if b.text() == text][rank]
+
+    def test_choix_contextuel_puis_confirmation_sans_nouvelle_analyse(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self._avec_choix()
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        view = self.view
+        self.assertEqual(view._statut.text(), "Décision requise")
+        keep = self._bouton("Garder le nom")
+        self.assertFalse(keep.isChecked() or view.confirmer_btn.isEnabled())
+        explain = self._bouton("M'expliquer")
+        explain.click()
+        shown = [l.text() for l in view.zone.widget().findChildren(type(view._statut)) if l.isVisibleTo(view)]
+        self.assertIn("Le nom sert ailleurs dans le code.", shown)
+        self.assertEqual((view._choix, view.idee_edit.toPlainText()), ({}, ""))
+        keep.setFocus()
+        QTest.keyClick(keep, Qt.Key.Key_Space)  # au clavier
+        self.assertTrue(keep.isChecked() and view.confirmer_btn.isEnabled())
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+        view._afficher()  # le choix est relu, pas gardé en mémoire
+        self.assertTrue(self._bouton("Garder le nom").isChecked())
+        view.idee_edit.setPlainText("une précision")
+        self.assertFalse(view.confirmer_btn.isEnabled())  # un texte non envoyé ne se perd pas
+        view.idee_edit.clear()
+        view.envoyer_btn.click()
+        self.assertEqual(len(self.prompts), 1)  # aucune analyse inutile
+        view.commandes_edit.setText("")
+        view.confirmer_btn.click()
+        run_id = self.win.missions_view._run_id
+        self.attendre(lambda: not self.vm.coordination.executing(run_id))
+        framing = view._conversation()[-1]
+        self.assertIn("Réponse : Garder le nom.", framing["reason"])
+        self.assertIn("Garder le nom", " ".join(self.vm.coordination.engine._framing(framing["id"])["payload"]["decisions"]))
+        self.win.navigate_to("scoping")
+        self.assertFalse(self._bouton("Renommer").isEnabled())
+
+    def test_une_alternative_demande_une_revision(self) -> None:
+        self.questions = ["Quel nom ?", "Quelle langue ?"]
+        self._avec_choix()
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        first = self.view._dernier["id"]
+        self.view.nouvelle_btn.click()
+        self.view.idee_edit.setPlainText("une autre idée")
+        self.win.dashboard_view.navigate_requested.emit("scoping")
+        self.assertEqual((self.view._dernier["id"], self.view.idee_edit.toPlainText()), (first, ""))
+        self.assertEqual(self.vm.project_store.get_intent_draft(self.vm.active_project_id), "une autre idée")
+        self.assertIn("2 décisions", self.view._statut.text())
+        self._bouton("Renommer").click()
+        self.assertIn("1 décision", self.view._statut.text())
+        self.assertIn("envoyez-le", self.view._notes[1].text())
+        self.assertIn("champ ci-dessous", self.view._notes[2].text())  # question sans choix : réponse libre
+        self._bouton("M'expliquer", 1).click()
+        self.assertIn("question 2", self.view.idee_edit.toPlainText())
+        self.questions = []
+        self.envoyer("En français")
+        self.assertIn("Réponse : Renommer.", self.prompts[-1])
+        self.assertIn("En français", self.prompts[-1])
+        self.assertEqual((self.view._choix, self.view._statut.text()), ({}, "Prêt à confirmer"))
+        with self.assertRaises(ValueError):  # l'ancienne proposition ne se confirme plus
+            self.vm.coordination.confirm(first, self.view._projet.coordination_id, str(self.root), "")
+        with self.assertRaises(ValueError):
+            self.vm.coordination.choose(self.view._dernier | {"decision": "approved"}, 1, None)
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+
+    def test_avis_indisponible_ne_bloque_rien(self) -> None:
+        self.questions = []
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        with patch.object(self.vm.coordination.pool, "choose", return_value=None):
+            self.view.avis_btn.click()
+            self.attendre(lambda: not self.view._runner.busy())
+        self.assertIn("Aucune autre IA", self.view.erreur_label.text())
+        self.assertTrue(self.view.confirmer_btn.isEnabled())
 
     def test_retours_dans_le_thread_de_l_interface(self) -> None:
         """Régression : les retours s'exécutaient dans le thread secondaire."""
@@ -234,6 +321,63 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(self.view.erreur_label.text(), "")
         self.assertIn("Référentiel vide", self.prompts[0])
         self.assertEqual(list(dossier.iterdir()), [])
+
+    def test_reprendre_un_projet_existant_sans_mission(self) -> None:
+        (self.root / "README.md").write_text("# Calcul", encoding="utf-8")
+        self.sh(self.root, "add", "--", "README.md")
+        self.sh(self.root, "commit", "-m", "doc")
+        self.win.refresh_all()
+        structure = self.win.structure_view
+        state = lambda key: next(n["state"] for n in structure._nodes if n["id"] == key)
+        self.assertEqual((state("vision"), state("route")), ("Détecté", "Absent"))
+        self.assertIn("Reprendre l'existant", structure.notice_btn.text())
+        self.questions = []
+        foundations = ["vision | ajouter | - | Calculer [README.md]", "route | ajouter | acquis | add [calc.py]"]
+        original = self.agent.frame
+        self.agent.frame = lambda cwd, prompt: original(cwd, prompt) | {"lots": [], "method": foundations}
+        structure.notice_btn.click()
+        self.assertTrue(self.view.idee_edit.toPlainText().startswith("Reprendre l'existant"))
+        self.view.envoyer_btn.click()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertIn("éléments trouvés par leur nom", self.prompts[0])
+        self.win._update_workspace()
+        self.assertEqual((state("vision"), state("route")), ("À confirmer", "À confirmer"))
+        self.assertEqual(self.view.confirmer_btn.text(), "Valider les fondations")
+        self.assertTrue(self.view.confirmer_btn.isEnabled())
+        self.view.confirmer_btn.click()
+        self.assertIs(self.win.stack.currentWidget(), structure)
+        self.assertEqual((state("vision"), structure._nodes[4]["children"][0]["state"]), ("Établie", "Déjà réalisé"))
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+        self.win.navigate_to("scoping")
+        self.assertFalse(self.view.confirmation.isVisible())
+
+    def test_valider_les_fondations_puis_lancer_la_mission(self) -> None:
+        self.questions = []
+        original = self.agent.frame
+        self.agent.frame = lambda cwd, prompt: original(cwd, prompt) | {"method": ["vision | ajouter | - | But"]}
+        self.envoyer("Clarifie add")
+        self.view.valider_btn.click()
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+        self.win.navigate_to("scoping")
+        self.assertFalse(self.view.valider_btn.isVisible())
+        self.assertTrue(self.view.confirmer_btn.isEnabled())
+
+    def test_les_tests_existants_sont_proposes_puis_confirmes(self) -> None:
+        quality = self.win.quality_view
+        self.assertIn("Aucun test reconnu", quality.tests_state.text())
+        self.assertTrue(quality.scheduled.isHidden())
+        (self.root / "test_calc.py").write_text("import pytest\n", encoding="utf-8")
+        self.sh(self.root, "add", "--", "test_calc.py")
+        self.sh(self.root, "commit", "-m", "tests")
+        self.win.refresh_all()
+        self.assertIn("à confirmer", quality.tests_state.text())
+        self.assertIn("pytest", quality.tests_edit.text())
+        quality.tests_save_btn.click()
+        self.assertIn("Configurés", quality.tests_state.text())
+        quality.tests_edit.setText(f'"{sys.executable}" -c "print(1)"')
+        quality.tests_run_btn.click()
+        self.attendre(lambda: not quality._tests.busy())
+        self.assertIn("réussi", quality.tests_result.text())
 
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
         commande = f'"{sys.executable}" -c "print(42)"'
@@ -394,11 +538,11 @@ class CoordinationGuiTests(unittest.TestCase):
         dialog = AddProjectDialog(self.vm, "importer", self.win)
         dialog.import_folder.setText(str(self.root))
         dialog.discover()
-        self.assertIn("developpement", dialog.facts[2].text())
+        self.assertIn("developpement", dialog.facts[3].text())
         dialog.reject()
         self.assertEqual(self.vm.list_projects(), [])  # annuler ne change rien
         dialog.analyse_btn.click()
-        self.assertEqual((dialog.action, len(self.vm.list_projects())), ("audit", 1))
+        self.assertEqual((dialog.action, len(self.vm.list_projects())), ("reprise", 1))
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
         again = AddProjectDialog(self.vm, "importer", self.win)
         again.import_folder.setText(str(self.root))

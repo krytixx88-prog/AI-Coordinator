@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import time
+import unicodedata
 from collections import namedtuple
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -49,13 +52,22 @@ FOUNDATIONS = Action('fondations', 'Établir les fondations du projet',
                      "projet nouveau, mon idée est : ")
 
 
+# Offered when the files already show foundations that were never validated here.
+RESUME = Action('reprise', "Reprendre l'existant",
+                "retrouve la vision, les exigences, l'architecture, la feuille de route, les chantiers, les règles "
+                "de qualité et les critères de livraison dans les documents, le code et les validations du projet. "
+                "Distingue ce qui est déjà réalisé, ce qui reste à faire et ce qui manque vraiment, en citant chaque "
+                "source. N'écris rien et ne propose aucune mission.")
+PREPARED = (*ACTIONS, FOUNDATIONS, RESUME)
+
+
 def request(action):
     return f'{action.label} : {action.request}'
 
 
 def action_of(idea):
     """The action a request started from, as long as its opening words were kept."""
-    return next((a for a in (*ACTIONS, FOUNDATIONS) if idea.strip().startswith(a.label)), None)
+    return next((a for a in PREPARED if idea.strip().startswith(a.label)), None)
 
 
 def _date(stamp):
@@ -135,6 +147,57 @@ def _documents(root):
     return '\n'.join(['Documents et dernière modification :', *lines])
 
 
+# Names only, no content: what these files say is for the analysis, then for the user, to settle.
+TRACES = (('vision', r'^README|VISION|PRODUIT|PRODUCT(?!ION)|OBJECTIF'),
+          ('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT'),
+          ('architecture', r'ARCHITECT|DECISION|(^|/)ADR|SYSTEME|CONCEPTION'),
+          ('route', r'ROADMAP|FEUILLE.DE.ROUTE|TASKS|TODO|BACKLOG|CHANTIER|SUIVI|PHASES|HANDOVER|PROGRAMME'),
+          ('qualite', r'VALIDATION|QUALIT|CONTRIBUTING|ESSAIS|^AGENTS'),
+          ('livraison', r'CHANGELOG|RELEASE|LIVRAISON|INSTALL|PACKAGING'))
+ASIDE = {'archives', 'archive', 'node_modules', 'vendor', 'assets', 'fixtures', 'venv', 'env', 'build', 'dist', 'data'}
+CODE = {'.py', '.js', '.ts', '.tsx', '.jsx', '.cpp', '.h', '.cs', '.rs', '.go', '.java', '.kt', '.swift', '.php', '.rb',
+        '.c', '.vue', '.dart', '.ps1', '.html'}
+
+
+def _names(root):
+    try:
+        return [n for n in git(root, '-c', 'core.quotePath=false', 'ls-files', '-z').split('\0') if n]
+    except ValueError:  # no history yet: the same names, read from the folder
+        names = []
+        for folder, inside, files in os.walk(root):
+            inside[:] = [d for d in inside if not d.startswith('.') and d.lower() not in ASIDE]
+            names += [Path(folder, f).relative_to(root).as_posix() for f in files]
+            if len(names) > 20000:
+                break
+        return names
+
+
+def traces(root, limit=8):
+    """{phase: what the files show}. Free, by name only; empty for a new project."""
+    from method import plural
+
+    kept = [n for n in sorted(_names(root), key=lambda n: (n.count('/'), n.lower()))
+            if not ASIDE & {p.lower() for p in PurePosixPath(n).parts[:-1]}]
+    texts = [n for n in kept if PurePosixPath(n).suffix.lower() in ('.md', '.rst', '.txt', '.adoc')
+             and not n.lower().startswith(('tests/', 'test/')) and not PurePosixPath(n).name.startswith('requirements')]
+    found = {}
+    for phase, pattern in TRACES:
+        plain = lambda n: ''.join(c for c in unicodedata.normalize('NFD', n) if not unicodedata.combining(c)).upper()
+        names = [n for n in texts if re.search(pattern, plain(n))]
+        found[phase] = names[:limit] + ([f'et {len(names) - limit} autres'] if len(names) > limit else [])
+    code = [n for n in kept if PurePosixPath(n).suffix.lower() in CODE]
+    tests = [n for n in code if re.search(r'(^|/)tests?/|(^|/)test_|[._]test\.|\.spec\.', n)]
+    found['developpement'] = [plural(len(code) - len(tests), 'fichier') + ' de code'] if len(code) > len(tests) else []
+    flows = [n for n in kept if n.startswith('.github/workflows/')]
+    found['qualite'] = ([plural(len(tests), 'fichier') + ' de tests'] if tests else []) + flows[:3] + found['qualite']
+    try:
+        tags = git(root, 'tag', '--sort=-creatordate').splitlines()
+        found['livraison'] += [f"{plural(len(tags), 'version')} dans Git, dernière : {tags[0]}"] if tags else []
+    except ValueError:
+        pass
+    return found
+
+
 def _cleanup(root):
     from cleanup import scan
 
@@ -167,6 +230,9 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
         'documentation': (('documents', lambda: _documents(root)), ('changements récents', lambda: _recent(root))),
         'nettoyage': (('éléments locaux', lambda: _cleanup(root)),),
         'fondations': (('fichiers prioritaires', lambda: _priorities(root)), ('documents', lambda: _documents(root))),
+        'reprise': (('éléments trouvés par leur nom', lambda: '\n'.join(
+                        f'{phase} : ' + ', '.join(names) for phase, names in traces(root, 40).items())),
+                    ('documents', lambda: _documents(root)), ('tests', lambda: _tests(root, measure))),
         'outils': (('recherche publique', lambda: _search(search)),),
     }[action.id]
     found = {'faits mesurés : technologies': ', '.join(technologies) or 'non reconnues'}

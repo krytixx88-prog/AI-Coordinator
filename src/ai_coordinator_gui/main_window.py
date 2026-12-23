@@ -117,7 +117,7 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
 
         for view in (self.dashboard_view, self.structure_view, self.settings_view):
-            view.navigate_requested.connect(self.navigate_to)
+            view.navigate_requested.connect(self._open_page)
         self.dashboard_view.suggestion_triggered.connect(self._on_suggestion_triggered)
         self.dashboard_view.request_submitted.connect(self._submit)
         self.dashboard_view.draft_changed.connect(self._vm.save_intent_draft)
@@ -148,6 +148,7 @@ class MainWindow(QMainWindow):
             self._watch_timer.start()
 
         self.scoping_view.mission_started.connect(self._open_mission)
+        self.scoping_view.reference_validated.connect(lambda: self.navigate_to("structure"))
         self.projects_view.projects_changed.connect(self.refresh_all)
         self.projects_view.open_quality_requested.connect(self._open_quality_for_project)
         self.quality_view.refresh_requested.connect(self.refresh_all)
@@ -186,6 +187,11 @@ class MainWindow(QMainWindow):
             self.quality_view.prompt_force_resume()
         elif action_id in {"dry_run", "run_once"}:
             self.quality_view.trigger_action(action_id)
+
+    def _open_page(self, page_key: str) -> None:
+        if page_key == "scoping":  # « Ouvrir la proposition », même après « Nouvelle demande »
+            self.scoping_view.rouvrir()
+        self.navigate_to(page_key)
 
     def _submit(self, text: str) -> None:
         self.navigate_to("scoping")

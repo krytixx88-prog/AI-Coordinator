@@ -385,7 +385,7 @@ def test_reflection_reads_committed_code_and_keeps_the_conversation(world):
     def frame(cwd, prompt):
         seen['prompt'] = prompt
         assert (cwd / 'calc.py').is_file() and not (cwd / '.env').exists()
-        payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique')}
+        payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'choices')}
         return payload | {'objective': 'But', 'sources': ['calc.py:1', 'inventé.py'], 'acceptance': ['ok'],
                           'lots': ['A']}
     pool = AgentPool(world.tmp / 'agents.json', [Scripted('chef', frame=frame), Scripted('autre')])

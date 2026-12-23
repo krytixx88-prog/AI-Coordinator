@@ -33,8 +33,8 @@ class SettingsView(QWidget):
         self.buttons: dict[str, QPushButton] = {}
         self._row(column, "projects", "Projets enregistrés", "Renommer, corriger un dossier ou retirer un projet "
                   "de la liste.", "Gérer les projets")
-        self._row(column, "quality", "Vérifications automatiques", "Facultatif : contrôles programmés d'un dépôt "
-                  "et leurs rapports. Les missions lancent leurs propres tests.", "Ouvrir les vérifications")
+        self._row(column, "quality", "Vérifications automatiques", "Tests du projet, lancés aussi par les missions, "
+                  "et contrôles programmés facultatifs.", "Ouvrir les vérifications")
         folder = viewmodel.coordination.data_dir if viewmodel.coordination else None
         if folder is not None:
             self._row(column, "data", "Données de l'application", str(folder), "Ouvrir le dossier",
