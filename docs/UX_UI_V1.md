@@ -105,3 +105,6 @@ Captures des écrans finalisés : [design/captures/](design/captures/README.md).
 Cadrage : une synthèse courte, les décisions attendues, puis le raisonnement, les critères, les hypothèses et les sources en sections dépliables. Aucun champ n'est retiré.
 
 Imperfection non bloquante : le compte rendu de la dernière veille, dans Outils, garde des termes techniques (« version_observee : propose »).
+
+## Additif normatif — pilotage depuis Structure
+Appliquer [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md), sections 3, 5 et 6 : palette sémantique commune, états de travail et validation distincts, arborescence et progression sourcées, cartes d'actions contextuelles conformes à Projet, détail et prochaine étape. Les anciennes captures restent des références graphiques, pas une preuve de conformité fonctionnelle. Cible à réaliser et valider.
