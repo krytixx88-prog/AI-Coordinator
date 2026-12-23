@@ -125,14 +125,50 @@ def test_cache_reuses_etag_and_answers_304(cat):
     assert catalogue.cache_lire(DEPOT)['statut'] == 304
 
 
-def test_quota_exhaustion_stops_further_requests(cat):
+def test_primary_limit_stops_further_requests(cat):
     catalogue, _ = cat
     api = _API({DEPOT: _Reponse(_depot(), {'X-RateLimit-Remaining': '0',
                                           'X-RateLimit-Reset': '1700000000'})})
-    rapport = collecter(catalogue, _client(catalogue, api))
+    client = _client(catalogue, api)
+    rapport = collecter(catalogue, client)
     assert len(api.appels) == 1
     assert rapport['erreurs'] and 'quota' in rapport['erreurs'][0]['erreur'].lower()
     assert rapport['quota_restant'] == 0
+    assert client.limite == 'primaire' and client.epuise
+    assert rapport['quota_limite'] == 'primaire'
+    with pytest.raises(QuotaEpuise):        # aucune requête inutile après la limite
+        client.requete(DEPOT)
+    assert len(api.appels) == 1
+
+
+def test_secondary_limit_uses_retry_after(cat):
+    catalogue, _ = cat
+    api = _API({DEPOT: _Reponse(_depot(), {'X-RateLimit-Remaining': '55',
+                                          'Retry-After': '30'})})
+    client = _client(catalogue, api)
+    rapport = collecter(catalogue, client)
+    assert client.limite == 'secondaire' and client.epuise
+    assert client.retry_after == 30
+    assert rapport['quota_reessayer_dans_s'] == 30
+    assert len(api.appels) == 1
+
+
+def test_429_is_a_quota_stop(cat):
+    catalogue, _ = cat
+    api = _API({DEPOT: {'__http__': (429, {})}})
+    client = _client(catalogue, api)
+    collecter(catalogue, client)
+    assert client.epuise and client.limite == 'secondaire'
+    with pytest.raises(QuotaEpuise):
+        client.requete(DEPOT)
+    assert len(api.appels) == 1
+
+
+def test_malformed_retry_after_is_ignored(cat):
+    catalogue, _ = cat
+    client = _client(catalogue, _API({}))
+    client._lire_quota({'Retry-After': 'bientôt'})
+    assert client.retry_after is None and client.epuise is False
 
 
 def test_local_request_budget_stops(cat):
@@ -212,9 +248,12 @@ def test_forbidden_source_does_not_stop_other_tools(tmp_path):
                 'https://api.github.com/repos/x/y/releases/latest': _release(),
                 'https://api.github.com/repos/x/y/security-advisories': [],
                 'https://api.github.com/repos/o/bloque': {'__http__': (403, {})}})
-    rapport = collecter(catalogue, _client(catalogue, api))
+    client = _client(catalogue, api)
+    rapport = collecter(catalogue, client)
     assert rapport['outils'][autre]['mesures']['version_observee'] == 'v1.2.3'
     assert any(e['outil'] == 'Aaa' for e in rapport['erreurs'])
+    # Un 403 d'accès n'est pas une limite de quota : la collecte continue.
+    assert client.epuise is False and client.limite is None
 
 
 def test_not_found_spends_one_request(cat):
