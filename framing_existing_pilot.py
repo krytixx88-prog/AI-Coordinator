@@ -10,8 +10,8 @@ from framing_sources import collect_sources
 def main():
     root = Path(__file__).resolve().parent
     sources, missing = collect_sources(root, paths=(
-        'AGENTS.md', 'docs/CAHIER_DES_CHARGES.md',
-        'docs/PROTOCOLE_CADRAGE.md', 'docs/VEILLE_OUTILS.md', 'veille.py', 'catalogue.py'), max_chars=90000)
+        'veille.py', 'docs/PROTOCOLE_CADRAGE.md', 'docs/VEILLE_OUTILS.md'), max_chars=30000)
+    print('Sources:', list(sources), 'Missing:', missing, flush=True)
     with TemporaryDirectory() as folder:
         store = Store(Path(folder) / 'pilot.db')
         project = store.add_project('AI Coordinator', 'krytixx88-prog/AI-Coordinator')
