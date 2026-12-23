@@ -15,9 +15,10 @@ def main():
     with TemporaryDirectory() as folder:
         store = Store(Path(folder) / 'pilot.db')
         project = store.add_project('AI Coordinator', 'krytixx88-prog/AI-Coordinator')
+        print('Generating framing (up to two provider calls)...', flush=True)
         key = analyze(store, project,
                       'Concevoir un rapport différentiel de veille des outils publics, sans installation automatique.',
-                      sources, missing, provider_from_env())
+                      sources, missing, provider_from_env(), repair=True)
         row = store.framings(project)[0]
         print(json.dumps(row['payload'], ensure_ascii=False, indent=2))
         assert not store.missions(project)
