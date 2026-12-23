@@ -75,12 +75,16 @@ def test_timeout_is_reported_once_without_retry():
 
 def test_http_error_hides_secret_and_body():
     def opener(request, timeout=None):
-        raise urllib.error.HTTPError('http://provider', 429, 'quota', {}, None)
+        raise urllib.error.HTTPError(
+            'http://provider', 429, 'quota',
+            {'Retry-After': '30', 'X-RateLimit-Reset': '1798324766'}, None)
 
     with pytest.raises(ProviderError) as exc:
         _provider(opener, api_key='sk-secret')('rules', 'data')
     assert '429' in str(exc.value)
     assert 'sk-secret' not in str(exc.value)
+    assert exc.value.retry_after == '30'
+    assert exc.value.reset_at == '1798324766'
 
 
 def test_unreachable_provider():

@@ -65,10 +65,27 @@ raison : la qualité n'est jamais abaissée en silence.
 
 | Erreur | Réaction |
 |---|---|
-| Panne passagère (service saturé, réseau) | Trois nouveaux essais après 1, 2 et 4 min ; deux pendant la réflexion |
-| Forfait épuisé | Autre agent compétent, sinon reprise automatique à l'heure annoncée |
-| Crédits insuffisants, risque de dépense | Agent écarté, aucune reprise automatique |
-| Connexion perdue, outil absent | Autre agent, sinon suspension |
+| Quota / forfait épuisé | Repli immédiat ; sinon reprise automatique seulement au reset connu, avec la marge existante |
+| Sortie trop volumineuse | Repli immédiat ; limite propre à cette demande, sans rendre l'agent indisponible pour les suivantes |
+| Agent/modèle absent ou indisponible | Repli vers un agent autorisé ; sinon suspension avec le diagnostic |
+| Authentification perdue | Repli vers un agent déjà autorisé ; sinon suspension, sans tentative de connexion |
+| Panne temporaire ou timeout | Repli immédiat, un appel au plus par agent pour cette étape ; pas de longue attente ni de doublon |
+| `Retry-After` / reset communiqué | Aucun nouvel appel à cet agent avant l'heure indiquée ; échéance conservée dans son état |
+| Crédits payants ou coût détecté | Agent écarté ; aucune relance de cet agent |
+| Annulation | Arrêt sans basculement ; le travail déjà validé reste conservé |
+
+Une panne temporaire sans échéance communiquée impose une courte mise en indisponibilité locale
+(15 s), puis une reprise explicite peut réévaluer l'agent. Une échéance `Retry-After` fournie par le
+fournisseur remplace ce délai. Les agents désactivés, incompatibles avec la tâche et ceux déjà
+essayés ne sont pas sondés à nouveau pendant la sélection. Aucun agent faible n'est substitué à un
+coordinateur complexe ou à un avis indépendant. Un changement d'autorisation ou de coordinateur
+invalide le cache de disponibilité de l'agent concerné.
+
+Le cadrage réutilise le même snapshot, les mêmes sources et le même contexte pour son repli ; il ne
+persiste le brouillon qu'après une réponse valide. L'orchestration repart du dernier commit enregistré :
+les écritures partielles d'un appel raté sont écartées avant le repli, tandis que le plan et les étapes
+terminées restent acquis. Le repli n'ajoute aucun fournisseur, moyen de facturation ou appel de
+contrôle : il reste dans les agents déjà autorisés pour la tâche.
 
 ## Interruptions
 **Reprise automatique.** Elle n'a lieu qu'après un forfait épuisé dont l'heure de retour est connue, une minute
@@ -76,6 +93,8 @@ après, application ouverte. Le forfait est relu juste avant : s'il n'est pas re
 risquent d'être utilisés, rien ne démarre. Trois reprises au maximum ; une limite rencontrée de nouveau dans
 les cinq minutes l'arrête. « Ne pas reprendre seule » la désactive pour la mission.
 
+Une panne temporaire sans reset de quota n'est pas relancée automatiquement : après son éventuel
+`Retry-After`, l'utilisateur peut reprendre, et l'état de disponibilité est vérifié avant tout appel.
 Suspendre, fermer l'application ou perdre le processus conserve les étapes terminées. La reprise repart
 du dernier commit enregistré. Un verrou du système empêche deux exécutions de la même mission.
 « Modifier les tests » remplace la commande d'une mission en pause, puis la reprend.
@@ -85,6 +104,15 @@ Si les vérifications ne sont pas concluantes, rien n'est livré sans décision 
 La progression est la part d'étapes terminées. Le temps restant vient des durées observées et reste
 « Inconnu » avec moins de trois mesures par type d'étape. Le coût est constaté ou dit non vérifiable.
 Une étape exécutée dont les tests échouent affiche « Échec constaté », jamais « Terminé ».
+
+## Mesures locales du repli
+Mesure du 23/12/2026, Windows, CPython 3.12.13, fournisseur factice : le cadrage complet (collecte
+locale, snapshot temporaire, validation et stockage, réponse stub) a pris 1,478 s, 1,409 s et
+1,401 s, médiane 1,409 s. Sur 101 sélections avec deux agents simulés, le temps entre la sélection
+initiale, un échec synthétique et l'envoi au remplaçant était de 0,113 ms en médiane et 0,151 ms au
+95e percentile. Aucun appel d'inférence n'a été exécuté ; ces mesures décrivent seulement le travail
+local et le dispatch, pas une latence IA réelle. Les délais réseau, fournisseurs, quotas et qualité
+des réponses réelles restent non mesurés.
 
 ## Données locales
 Dans `%LOCALAPPDATA%\AI-Coordinator-GUI` : `coordinator.db` (cadrages, missions), `missions.db`

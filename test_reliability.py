@@ -1,6 +1,8 @@
 """Failures told apart, safe resume, evidence-based review and catalogue decisions."""
 import sys
 import time
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import pytest
 
@@ -16,11 +18,26 @@ from test_orchestrator import Scripted, TEST, good, sh, step, verdict, world  # 
 
 @pytest.mark.parametrize('text, kind', [
     ('API Error: 529 overloaded, rate limited', 'transient'), ('fetch failed: ECONNRESET', 'transient'),
+    ('request timed out', 'timeout'), ('ETIMEDOUT', 'timeout'),
+    ('HTTP 504 Gateway Timeout', 'transient'),
     ('You have hit your usage limit', 'quota'), ('429 Too Many Requests', 'quota'),
     ('Credit balance is too low', 'credits'), ('insufficient_quota: check your plan and billing', 'credits'),
-    ('Please sign in with /login', 'auth'), ('Something odd at line 1502', 'failed')])
+    ('Please sign in with /login', 'auth'), ('model is not available', 'unavailable'),
+    ('maximum output tokens exceeded', 'output_limit'), ('Something odd at line 1502', 'failed')])
 def test_failures_are_told_apart(text, kind):
     assert _failure(text, 'x').kind == kind
+
+
+def test_failure_classification_keeps_provider_retry_and_quota_reset():
+    before = time.time()
+    transient = _failure('{"error":"503 busy","retry_after":30}', 'x')
+    quota = _failure('{"error":"usage limit","resetsAt":1798324766}', 'x')
+    assert transient.kind == 'transient' and transient.retry_at == pytest.approx(before + 30, abs=1)
+    assert quota.kind == 'quota' and quota.reset_at == 1798324766
+    deadline = datetime.now(timezone.utc) + timedelta(seconds=30)
+    header = _failure('HTTP 503 busy\nRetry-After: ' + format_datetime(deadline), 'x')
+    assert header.kind == 'transient'
+    assert header.retry_at == pytest.approx(deadline.timestamp(), abs=1)
 
 
 def raising(*errors):
@@ -33,16 +50,54 @@ def raising(*errors):
     return build
 
 
-def test_a_passing_outage_is_retried_then_bounded(world, monkeypatch):
-    monkeypatch.setattr(orchestrator, 'TRANSIENT_DELAYS', (0.01, 0.01, 0.01))
-    outage = lambda: AgentError('transient', '529')
-    dev = Scripted('dev', build=raising(outage(), outage()))
-    chain, run_id = world(dev, Scripted('relecteur'))
-    assert chain.execute(run_id) == 'delivered' and dev.calls.count('write') == 3
-    always = Scripted('dev', build=raising(*(outage() for _ in range(20))))
-    chain, run_id = world(always)
-    assert chain.execute(run_id) == 'suspended' and always.calls.count('write') == 4
-    assert world.runs.run(run_id)['resume_at'] is None  # an outage is not a known date
+def test_transient_failure_fails_over_without_waiting_or_retrying_same_agent(world):
+    import threading
+
+    class WaitSpy:
+        def __init__(self):
+            self.event = threading.Event()
+            self.waits = []
+
+        def is_set(self):
+            return self.event.is_set()
+
+        def wait(self, timeout=None):
+            self.waits.append(timeout)
+            if timeout is not None and timeout >= 30:
+                pytest.fail('transient failure waited for a provider backoff')
+            return self.event.wait(timeout)
+
+    control = orchestrator.Control()
+    control.event = WaitSpy()
+    outage = AgentError('transient', '503', retry_at=time.time() + 30)
+    first = Scripted('a', build=raising(outage))
+    second = Scripted('b', build=good)
+    chain, run_id = world(first, second)
+    assert chain.execute(run_id, control) == 'delivered'
+    assert first.calls.count('write') == second.calls.count('write') == 1
+    assert first.calls.count('plan') == 1
+    assert not [delay for delay in control.event.waits if delay is not None and delay >= 30]
+
+
+@pytest.mark.parametrize('kind', ['quota', 'output_limit', 'unavailable', 'auth', 'transient', 'timeout'])
+def test_each_provider_failure_class_fails_over_without_losing_the_plan(world, kind):
+    options = {'reset_at': time.time() + 1000} if kind == 'quota' else {}
+    if kind == 'transient':
+        options = {'retry_at': time.time() + 1000}
+    error = AgentError(kind, 'synthetic provider failure', **options)
+
+    def partial(cwd, prompt):
+        (cwd / 'calc.py').write_text('partial failure output', encoding='utf-8')
+        raise error
+
+    first, second = Scripted('a', build=partial), Scripted('b', build=good)
+    chain, run_id = world(first, second)
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert first.calls.count('plan') == 1 and second.calls.count('plan') == 0
+    assert first.calls.count('write') == second.calls.count('write') == 1
+    assert 'a + b' in sh(world.root, 'show', run['branch'] + ':calc.py')
+    assert run['spent_unknown'] == ''
 
 
 def service(world, chain):
@@ -169,16 +224,58 @@ def test_an_unreadable_catalogue_is_said_and_does_not_block(world):
     assert 'aucun outil' in prompts[0]
 
 
-def test_reflection_survives_a_passing_outage(world, monkeypatch):
-    monkeypatch.setattr(reflection, 'RETRY_DELAYS', (0.01, 0.01))
-    tries = []
+def test_reflection_fails_over_with_the_same_context_and_without_waiting(world):
+    seen = []
+
+    def failed(cwd, prompt):
+        seen.append(('a', prompt))
+        raise AgentError('transient', '503', retry_at=time.time() + 30)
 
     def frame(cwd, prompt):
-        tries.append(1)
-        if len(tries) == 1:
-            raise AgentError('transient', '503')
+        seen.append(('b', prompt))
         return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'choices')} | {
             'objective': 'But', 'acceptance': ['ok'], 'lots': ['A']}
-    reflect(world.store, world.project, world.root, 'x',
-            AgentPool(world.tmp / 'agents.json', [Scripted('chef', frame=frame)]))
-    assert len(tries) == 2
+    pool = AgentPool(world.tmp / 'agents.json', [
+        Scripted('chef', frame=failed), Scripted('relève', frame=frame)])
+    _, agent = reflect(world.store, world.project, world.root, 'x', pool)
+    assert agent == 'relève' and [entry[0] for entry in seen] == ['a', 'b']
+    assert '"idea": "x"' in seen[0][1] and seen[0][1] == seen[1][1]
+
+
+def test_reflection_suspends_without_persisting_a_partial_draft(world):
+    def exhausted(cwd, prompt):
+        raise AgentError('quota', 'forfait épuisé', reset_at=time.time() + 600)
+
+    agent = Scripted('seul', frame=exhausted)
+    pool = AgentPool(world.tmp / 'agents.json', [agent])
+    with pytest.raises(AgentError, match='Aucun autre agent compétent'):
+        reflect(world.store, world.project, world.root, 'demande à conserver', pool)
+    assert agent.calls == ['frame'] and world.store.framings(world.project) == []
+
+
+def test_second_opinion_fails_over_only_to_another_competent_agent(world):
+    author = Scripted('auteur')
+    broken = Scripted('avis-indispo')
+    broken._run = lambda *args: (_ for _ in ()).throw(AgentError('timeout', 'délai'))
+    replacement = Scripted('avis')
+    pool = AgentPool(world.tmp / 'agents.json', [author, broken, replacement])
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload['objective'] = 'But'
+    world.store.add_framing(world.project, 'demande', payload)
+    framing = world.store.framings(world.project)[-1]
+    agent, opinion = reflection.second_opinion(
+        framing, world.root, pool, author='auteur')
+    assert agent == 'avis' and opinion['verdict'] == 'reserve'
+    assert broken.calls == [] and replacement.calls == ['opinion']
+
+
+def test_second_opinion_does_not_downgrade_to_an_incompetent_agent(world):
+    author, weak = Scripted('auteur'), Scripted('faible', advanced=False)
+    pool = AgentPool(world.tmp / 'agents.json', [author, weak])
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload['objective'] = 'But'
+    world.store.add_framing(world.project, 'demande', payload)
+    framing = world.store.framings(world.project)[-1]
+    with pytest.raises(AgentError, match='Aucune autre IA autorisée'):
+        reflection.second_opinion(framing, world.root, pool, author='auteur')
+    assert weak.calls == []

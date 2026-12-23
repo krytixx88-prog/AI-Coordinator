@@ -160,7 +160,6 @@ class Control:
         self.event.set()
 
 
-TRANSIENT_DELAYS = (60.0, 120.0, 240.0)  # bounded: each try may cost some quota
 RESUME_MARGIN_S = 60.0   # the provider's clock and ours may differ
 RELAPSE_S = 300.0        # a limit met again this soon was not really lifted
 MAX_RESUMES = 3
@@ -723,8 +722,8 @@ class Orchestrator:
 
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
              complex_task=True, avoid=(), coordinator=False, check=None, reset=None):
-        """Call the best agent; on failure move to another allowed one, never loop."""
-        failures, retries = {}, {}
+        """Call each eligible agent at most once; never wait on a failed provider."""
+        failures = {}
         while True:
             if control.event.is_set():
                 raise Stopped
@@ -736,8 +735,24 @@ class Orchestrator:
                 raise Suspended(str(exc), exc.reset_at) from None
             if agent is None:
                 tried = ' '.join(f'{self.pool.agents[i].label} : {m}' for i, m in failures.items())
-                raise Suspended('Aucun agent suffisamment compétent n’est disponible. ' + tried,
-                                self.pool.next_reset(write=mode == WRITE))
+                settings = self.pool.settings()
+                chosen = settings['coordinator']
+                eligible = [a for a in self.pool.agents.values()
+                            if settings['enabled'][a.id]
+                            and (a.can_write or mode != WRITE)
+                            and (not complex_task or a.advanced or a.id == chosen)]
+                if not failures:
+                    tried = ' '.join(
+                        f'{a.label} : {self.pool.status(a.id).detail}' for a in eligible)
+                message = 'Aucun agent suffisamment compétent, autorisé et disponible. ' + tried
+                retry_at = self.pool.next_retry(
+                    write=mode == WRITE, complex_task=complex_task)
+                reset_at = self.pool.next_reset(
+                    write=mode == WRITE, complex_task=complex_task)
+                if retry_at and (not reset_at or retry_at < reset_at):
+                    message += ' Reprise fournisseur au plus tôt le ' + time.strftime(
+                        '%d/%m/%Y à %H:%M', time.localtime(retry_at)) + '.'
+                raise Suspended(message, reset_at)
             self.runs.update_step(step['id'], agent=agent.id)
             self.runs.event(run_id, f'{step["title"]} : confié à {agent.label}.')
             try:
@@ -754,19 +769,9 @@ class Orchestrator:
                     raise Stopped from None
                 if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
                     self.runs.add_spent(run_id, agent.label, None)
-                tries = retries.get(agent.id, 0)
-                if exc.kind == 'transient' and tries < len(TRANSIENT_DELAYS):
-                    retries[agent.id] = tries + 1
-                    self.runs.event(run_id, f'{agent.label} : panne passagère, nouvel essai '
-                                    f'{tries + 1}/{len(TRANSIENT_DELAYS)} dans {TRANSIENT_DELAYS[tries]:.0f} s.')
-                    if reset is not None:
-                        reset()
-                    if control.event.wait(TRANSIENT_DELAYS[tries]):
-                        raise Stopped from None
-                    continue
                 self.pool.report_failure(agent.id, exc)
                 failures[agent.id] = str(exc)
-                self.runs.event(run_id, f'{agent.label} n’a pas abouti : {exc}')
+                self.runs.event(run_id, f'{agent.label} n’a pas abouti ({exc.kind}) : {exc}')
                 if reset is not None:
                     reset()
 

@@ -8,7 +8,8 @@ import time
 import pytest
 
 import agents
-from agents import (AgentError, AgentPool, AgentStatus, ClaudeAgent, CodexAgent, OpenCodeAgent,
+import ai_provider
+from agents import (AgentError, AgentPool, AgentStatus, ClaudeAgent, CodexAgent, OllamaAgent, OpenCodeAgent,
                     check_schema, child_env, extract_object, run_process)
 from test_orchestrator import Scripted
 
@@ -151,6 +152,36 @@ def test_process_timeout_kills_the_whole_tree(tmp_path):
     assert not mark.exists()
 
 
+def test_process_output_limit_is_typed_even_when_the_child_exits_quickly():
+    code = 'import sys; sys.stdout.buffer.write(b"x" * 8000001)'
+    with pytest.raises(AgentError) as caught:
+        run_process([sys.executable, '-c', code], timeout=10)
+    assert caught.value.kind == 'output_limit'
+
+
+@pytest.mark.parametrize('message,headers,kind', [
+    ('AI provider refused the request (HTTP 429)', {'retry_after': '30'}, 'quota'),
+    ('AI provider refused the request (HTTP 404)', {}, 'unavailable'),
+    ('AI provider timed out', {}, 'timeout'),
+    ('AI provider response too large', {}, 'output_limit')])
+def test_ollama_preserves_provider_error_types_and_deadlines(monkeypatch, message, headers, kind):
+    class FailedProvider:
+        def __call__(self, *args):
+            raise ai_provider.ProviderError(message, **headers)
+
+        def structured(self, *args):
+            return self(*args)
+
+    monkeypatch.setattr(ai_provider, 'OpenAICompatibleProvider',
+                        lambda **kwargs: FailedProvider())
+    before = time.time()
+    with pytest.raises(AgentError) as caught:
+        OllamaAgent('model')._run('prompt', '.', 'read', None, 10, None)
+    assert caught.value.kind == kind
+    if kind == 'quota':
+        assert caught.value.reset_at == pytest.approx(before + 30, abs=1)
+
+
 def test_process_input_output_and_cancel():
     code = 'import sys; d=sys.stdin.buffer.read(); print(len(d)); sys.exit(3)'
     assert run_process([sys.executable, '-c', code], stdin='é' * 100000)[:2] == (3, '200000' + os.linesep)
@@ -191,3 +222,39 @@ def test_selection_respects_permissions_competence_and_economy(tmp_path):
     pool.status('fort', refresh=True)
     with pytest.raises(AgentError):
         pool.coordinator()
+
+
+def test_complex_selection_does_not_probe_an_incompetent_agent(tmp_path, monkeypatch):
+    strong, weak = Scripted('fort'), Scripted('faible', advanced=False)
+    pool = AgentPool(tmp_path / 'a.json', [strong, weak])
+    pool.set_enabled('faible', True)
+    monkeypatch.setattr(weak, 'status', lambda: pytest.fail('weak agent was probed'))
+    assert pool.choose(complex_task=True) is strong
+
+
+def test_authorization_changes_refresh_a_cached_failure(tmp_path):
+    agent = Scripted('a')
+    probes = []
+    status = agent.status
+    agent.status = lambda: (probes.append(1), status())[1]
+    pool = AgentPool(tmp_path / 'a.json', [agent])
+    assert pool.status('a').ready
+    pool.report_failure('a', AgentError('auth', 'Connexion requise'))
+    assert pool.status('a').state == 'signed_out' and len(probes) == 1
+    pool.set_enabled('a', False)
+    pool.set_enabled('a', True)
+    assert pool.status('a').ready and len(probes) == 2
+
+
+def test_temporary_failure_cache_honors_provider_retry_after(tmp_path):
+    agent = Scripted('a')
+    probes = []
+    status = agent.status
+    agent.status = lambda: (probes.append(time.monotonic()), status())[1]
+    pool = AgentPool(tmp_path / 'a.json', [agent])
+    assert pool.status('a').ready and len(probes) == 1
+    retry_at = time.time() + 0.06
+    pool.report_failure('a', AgentError('transient', '429 busy', retry_at=retry_at))
+    assert pool.status('a').state == 'unavailable' and len(probes) == 1
+    time.sleep(0.07)
+    assert pool.status('a').ready and len(probes) == 2

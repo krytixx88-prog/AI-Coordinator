@@ -35,6 +35,11 @@ MAX_INPUT_CHARS = 200000
 class ProviderError(RuntimeError):
     """Provider failure; the message never contains a secret or raw response."""
 
+    def __init__(self, message, *, retry_after=None, reset_at=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.reset_at = reset_at
+
 
 def _env_number(name, default, minimum, maximum):
     raw = os.environ.get(name)
@@ -150,9 +155,15 @@ class OpenAICompatibleProvider:
             raise ProviderError('AI provider timed out') from None
         except urllib.error.HTTPError as exc:
             code = exc.code
+            retry_after = exc.headers.get('Retry-After') if exc.headers else None
+            reset_at = None
+            if exc.headers:
+                reset_at = (exc.headers.get('X-RateLimit-Reset')
+                            or exc.headers.get('RateLimit-Reset'))
             if exc.fp is not None:
                 exc.close()
-            raise ProviderError(f'AI provider refused the request (HTTP {code})') from None
+            raise ProviderError(f'AI provider refused the request (HTTP {code})',
+                                retry_after=retry_after, reset_at=reset_at) from None
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, (TimeoutError, socket.timeout)):
                 raise ProviderError('AI provider timed out') from None

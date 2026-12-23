@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -28,6 +29,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 _EXECUTOR = Path(__file__).resolve().parent / 'executor' / 'src'
@@ -47,21 +49,35 @@ _BLOCKED_ENV = re.compile(
 
 
 class AgentError(RuntimeError):
-    """``kind``: quota, credits, transient, auth, absent, timeout, cancelled, cost, invalid, failed."""
+    """Typed provider failure; deadlines are absolute Unix timestamps."""
 
-    def __init__(self, kind, message, *, reset_at=None):
-        super().__init__(message)
+    def __init__(self, kind, message, *, reset_at=None, retry_at=None):
+        deadline = reset_at or retry_at
+        text = str(message)
+        if (deadline and deadline > time.time()
+                and 'disponible le ' not in text.lower()
+                and 'au plus tôt' not in text.lower()):
+            remaining = deadline - time.time()
+            if remaining < 3600:
+                delay = max(1, int(remaining + 0.999))
+                text += f' Réessayez au plus tôt dans {delay} s.'
+            else:
+                text += ' Réessayez au plus tôt le ' + datetime.fromtimestamp(
+                    deadline).strftime('%d/%m/%Y à %H:%M:%S') + '.'
+        super().__init__(text)
         self.kind = kind
         self.reset_at = reset_at
+        self.retry_at = retry_at
 
 
 @dataclass(frozen=True)
 class AgentStatus:
-    state: str  # ready, quota, signed_out, absent, unavailable, unknown
+    state: str  # ready, quota, signed_out, unavailable, unknown
     detail: str
     quota: str = 'Inconnu'
     reset_at: float | None = None
     paid_credits: bool | None = None  # None: unknown
+    retry_at: float | None = None
 
     @property
     def ready(self):
@@ -97,7 +113,7 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
                                     cwd=cwd, env=env if env is not None else child_env(),
                                     creationflags=flags, start_new_session=os.name != 'nt')
         except OSError as exc:
-            raise AgentError('absent', f'Lancement impossible : {exc.strerror or exc}') from None
+            raise AgentError('unavailable', f'Lancement impossible : {exc.strerror or exc}') from None
         if os.name == 'nt':
             # The tool waits for stdin, so it is confined before it does any work.
             job = WindowsJobObject()
@@ -125,7 +141,7 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
                 elif time.monotonic() >= deadline:
                     problem = AgentError('timeout', f'Aucune réponse en {timeout:.0f} s.')
                 elif os.fstat(out.fileno()).st_size > MAX_OUTPUT_BYTES:
-                    problem = AgentError('failed', 'Sortie trop volumineuse.')
+                    problem = AgentError('output_limit', 'Sortie trop volumineuse.')
                 if problem:
                     break
                 time.sleep(0.1)
@@ -140,6 +156,8 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
             writer.join(timeout=5)
         if problem:
             raise problem
+        if os.fstat(out.fileno()).st_size > MAX_OUTPUT_BYTES:
+            raise AgentError('output_limit', 'Sortie trop volumineuse.')
         out.seek(0)
         err.seek(0)
         return (proc.returncode, out.read(MAX_OUTPUT_BYTES).decode('utf-8', 'replace'),
@@ -201,25 +219,95 @@ def check_schema(value, schema, path='réponse'):
 # Order and vocabulary adapted from agetor, src/shared/harness-limits.ts
 # (MIT, Copyright (c) 2026 Alamo Saravali; see THIRD_PARTY_NOTICES.md): outages are
 # recognised first, so "rate limited while overloaded" never blocks an account.
+_TRANSIENT_STATUS = re.compile(
+    r'\b(?:500|502|503|504|529)\b|overloaded|internal[ _]server[ _]error'
+    r'|service unavailable|server_error', re.I)
 _TRANSIENT = re.compile(
-    r'\b(?:500|502|503|504|529)\b|overloaded|econnreset|etimedout|enotfound|eai_again|econnrefused'
-    r'|network (?:error|failure|unreachable)|connection (?:error|reset|refused|closed)|fetch failed'
-    r'|internal[ _]server[ _]error|service unavailable|stream[ _](?:connection|disconnected)'
-    r'|server_error|timed? ?out', re.I)
+    r'econnreset|enotfound|eai_again|econnrefused|network (?:error|failure|unreachable)'
+    r'|connection (?:error|reset|refused|closed)|fetch failed'
+    r'|stream[ _](?:connection|disconnected)', re.I)
+_TIMEOUT = re.compile(r'etimedout|timed? ?out|timeout|deadline exceeded', re.I)
 _AUTH = re.compile(r'not logged in|/login|unauthori[sz]ed|please sign in|authentication|\b401\b|\b403\b', re.I)
 _CREDITS = re.compile(r'insufficient[ _](?:credits?|quota)|credit balance|payment required|\b402\b'
                       r'|credits_depleted|check your plan and billing', re.I)
 _QUOTA = re.compile(r'usage[ _]limit|rate[ _]limit|quota|too many requests|hit your (?:usage )?limit'
                     r'|limit reached|\b429\b', re.I)
+_OUTPUT_LIMIT = re.compile(
+    r'(?:output|response).{0,40}(?:too (?:large|long)|limit|maximum|truncat)'
+    r'|(?:max(?:imum)?[_ -]output[_ -](?:tokens?|length))|too many output tokens',
+    re.I)
+_UNAVAILABLE = re.compile(
+    r'(?:model|provider|agent|endpoint).{0,40}'
+    r'(?:not found|not available|unavailable|unreachable|disabled)'
+    r'|(?:not available|unavailable).{0,40}(?:model|provider|agent|endpoint)'
+    r'|HTTP\s+(?:404|410)\b',
+    re.I)
+
+
+def _deadline(value, *, relative=False):
+    value = str(value).strip().strip('"\'')
+    try:
+        numeric = float(value)
+    except ValueError:
+        numeric = None
+    if numeric is not None:
+        if not math.isfinite(numeric) or numeric < 0:
+            return None
+        return time.time() + numeric if relative else numeric
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if parsed.tzinfo is None:
+        from datetime import timezone
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    timestamp = parsed.timestamp()
+    return timestamp if math.isfinite(timestamp) else None
+
+
+def _provider_deadlines(text):
+    retry_at = None
+    header = re.search(r'(?im)^\s*retry-after\s*:\s*([^\r\n]+)', text)
+    if header:
+        value = header.group(1).strip()
+        retry_at = _deadline(value, relative=bool(re.fullmatch(r'\d+(?:\.\d+)?', value)))
+    if retry_at is None:
+        match = re.search(r'(?i)["\']?retry[_-]?after["\']?\s*[:=]\s*["\']?'
+                          r'(\d+(?:\.\d+)?|20\d\d-\d\d-\d\d[T ][^"\'},\s]+)', text)
+        if match:
+            retry_at = _deadline(match.group(1), relative=bool(
+                re.fullmatch(r'\d+(?:\.\d+)?', match.group(1))))
+    reset_at = None
+    match = re.search(r'(?i)["\']?(?:reset_at|resetsAt|resetAt)["\']?\s*[:=]\s*["\']?'
+                      r'([^"\'},\s]+)', text)
+    if match:
+        reset_at = _deadline(match.group(1))
+    return retry_at, reset_at
 
 
 def _failure(text, default):
     """Classify a provider failure without echoing more than one short line."""
     message = redact_secrets(' '.join(text.split()))[:300] or default
-    for kind, pattern in (('transient', _TRANSIENT), ('auth', _AUTH), ('credits', _CREDITS),
-                          ('quota', _QUOTA)):
-        if pattern.search(text):
-            return AgentError(kind, message)
+    retry_at, reset_at = _provider_deadlines(text)
+    if _OUTPUT_LIMIT.search(text):
+        return AgentError('output_limit', message)
+    if _TRANSIENT_STATUS.search(text):
+        return AgentError('transient', message, retry_at=retry_at or reset_at)
+    if _AUTH.search(text):
+        return AgentError('auth', message)
+    if _CREDITS.search(text):
+        return AgentError('credits', message)
+    if _QUOTA.search(text):
+        return AgentError('quota', message, reset_at=reset_at or retry_at)
+    if _TIMEOUT.search(text):
+        return AgentError('timeout', message, retry_at=retry_at or reset_at)
+    if _TRANSIENT.search(text):
+        return AgentError('transient', message, retry_at=retry_at or reset_at)
+    if _UNAVAILABLE.search(text):
+        return AgentError('unavailable', message)
     return AgentError('failed', message)
 
 
@@ -465,7 +553,7 @@ class CodexAgent(Agent):
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         state = self.status()
         if not state.ready:
-            kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'absent'}
+            kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable'}
             raise AgentError(kinds.get(state.state, 'failed'), state.detail,
                              reset_at=state.reset_at)
         with tempfile.TemporaryDirectory(prefix='aic-codex-') as tmp:
@@ -594,7 +682,19 @@ class OllamaAgent(Agent):
             text = (provider.structured('Réponds en JSON.', prompt, schema) if schema
                     else provider('Réponds en JSON.', prompt))
         except ProviderError as exc:
-            raise AgentError('failed', str(exc)) from None
+            message = str(exc)
+            if 'timed out' in message.lower():
+                raise AgentError('timeout', message) from None
+            error = _failure(message, 'Ollama a échoué.')
+            retry_at = _deadline(
+                exc.retry_after, relative=bool(exc.retry_after and
+                                                re.fullmatch(r'\d+(?:\.\d+)?', str(exc.retry_after))))
+            reset_at = _deadline(exc.reset_at) if exc.reset_at else None
+            if error.kind == 'quota':
+                error.reset_at = error.reset_at or reset_at or retry_at
+            else:
+                error.retry_at = error.retry_at or retry_at or reset_at
+            raise error from None
         return text, None, 0.0, {}
 
 
@@ -615,6 +715,8 @@ class AgentPool:
     """User preferences, cached availability and competence-based selection."""
 
     TTL_S = 120.0
+    TEMPORARY_FAILURE_S = 15.0
+    FAILURE_CACHE_S = 1800.0
 
     def __init__(self, settings_path, agents=None):
         self.path = Path(settings_path)
@@ -649,6 +751,7 @@ class AgentPool:
             if not enabled and settings['coordinator'] == agent_id:
                 settings['coordinator'] = None
             self._save(settings)
+            self._cache.pop(agent_id, None)
 
     def set_coordinator(self, agent_id):
         with self._lock:
@@ -657,6 +760,8 @@ class AgentPool:
                 settings['enabled'][agent_id] = True
             settings['coordinator'] = agent_id
             self._save(settings)
+            if agent_id is not None:
+                self._cache.pop(agent_id, None)
 
     def status(self, agent_id, *, refresh=False):
         now = time.time()
@@ -671,20 +776,40 @@ class AgentPool:
 
     def report_failure(self, agent_id, error):
         """Remember a refusal observed during a call, so another agent is chosen."""
-        states = {'quota': 'quota', 'auth': 'signed_out', 'absent': 'absent', 'cost': 'unavailable',
-                  'credits': 'unavailable'}
-        if error.kind in states:
-            until = error.reset_at or time.time() + 1800
-            with self._lock:
-                self._cache[agent_id] = (
-                    AgentStatus(states[error.kind], str(error), reset_at=error.reset_at), until)
+        states = {'quota': 'quota', 'auth': 'signed_out', 'absent': 'unavailable',
+                  'unavailable': 'unavailable', 'cost': 'unavailable', 'credits': 'unavailable',
+                  'transient': 'unavailable', 'timeout': 'unavailable'}
+        state = states.get(error.kind)
+        if state is None:
+            return
+        now = time.time()
+        if error.kind in ('transient', 'timeout'):
+            until = max(now, error.retry_at) if error.retry_at is not None else (
+                now + self.TEMPORARY_FAILURE_S)
+        else:
+            until = error.reset_at or error.retry_at or (now + self.FAILURE_CACHE_S)
+        with self._lock:
+            self._cache[agent_id] = (
+                AgentStatus(state, str(error), reset_at=error.reset_at,
+                            retry_at=error.retry_at), until)
 
-    def next_reset(self, *, write=False):
+    def next_reset(self, *, write=False, complex_task=False):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
-        enabled = self.settings()['enabled']
+        settings = self.settings()
+        enabled, chosen = settings['enabled'], settings['coordinator']
         states = [self.status(a.id) for a in self.agents.values()
-                  if enabled[a.id] and (a.can_write or not write)]
+                  if enabled[a.id] and (a.can_write or not write)
+                  and (not complex_task or a.advanced or a.id == chosen)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
+
+    def next_retry(self, *, write=False, complex_task=False):
+        """Earliest provider retry deadline among currently enabled agents."""
+        settings = self.settings()
+        enabled, chosen = settings['enabled'], settings['coordinator']
+        states = [self.status(a.id) for a in self.agents.values()
+                  if enabled[a.id] and (a.can_write or not write)
+                  and (not complex_task or a.advanced or a.id == chosen)]
+        return min((s.retry_at for s in states if s.retry_at), default=None)
 
     def usable(self, *, write=False, exclude=()):
         enabled = self.settings()['enabled']
@@ -692,25 +817,36 @@ class AgentPool:
                 if enabled[a.id] and a.id not in exclude and (a.can_write or not write)
                 and self.status(a.id).ready]
 
-    def coordinator(self):
+    def coordinator(self, *, exclude=()):
         """The user's choice, else the first available advanced agent."""
-        chosen = self.settings()['coordinator']
-        if chosen:
+        settings = self.settings()
+        chosen, enabled = settings['coordinator'], settings['enabled']
+        state = None
+        if chosen and chosen not in exclude and enabled[chosen]:
             state = self.status(chosen)
             if state.ready:
                 return self.agents[chosen]
-        ready = [a for a in self.usable() if a.advanced]
+        advanced = [a for a in self.agents.values()
+                    if enabled[a.id] and a.advanced and a.id not in exclude]
+        states = {a.id: self.status(a.id) for a in advanced}
+        ready = [a for a in advanced if states[a.id].ready]
         if ready:
             return ready[0]
-        if chosen:
-            raise AgentError('quota' if state.state == 'quota' else 'failed',
-                             f'{self.agents[chosen].label} : {state.detail}', reset_at=state.reset_at)
-        enabled = self.settings()['enabled']
-        details = '\n'.join(f'• {a.label} : ' + (
-                                self.status(a.id).detail if enabled[a.id] else 'désactivé dans Agents.')
-                            for a in self.agents.values() if a.advanced)
-        raise AgentError('failed', 'Aucun coordinateur avancé disponible.\n' + details +
-                         '\nVous pouvez choisir un autre coordinateur dans Agents.')
+        if state is not None:
+            kind = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable',
+                    'unavailable': 'unavailable'}.get(state.state, 'failed')
+            raise AgentError(kind, f'{self.agents[chosen].label} : {state.detail}',
+                             reset_at=state.reset_at, retry_at=state.retry_at)
+        details = '\n'.join(
+            f'• {a.label} : ' + (
+                states[a.id].detail if a.id in states else 'désactivé dans Agents.')
+            for a in self.agents.values() if a.advanced and a.id not in exclude)
+        reset_at = min((s.reset_at for s in states.values()
+                        if s.state == 'quota' and s.reset_at), default=None)
+        retry_at = min((s.retry_at for s in states.values() if s.retry_at), default=None)
+        raise AgentError('unavailable', 'Aucun coordinateur avancé disponible.\n' + details +
+                         '\nVous pouvez choisir un autre coordinateur dans Agents.',
+                         reset_at=reset_at, retry_at=retry_at)
 
     def choose(self, *, complex_task=True, write=False, avoid=(), exclude=()):
         """Best allowed agent; ``avoid`` is a preference, ``exclude`` a rule.
@@ -718,8 +854,11 @@ class AgentPool:
         A complex task needs an advanced agent, or the coordinator the user chose.
         A simple one goes first to a free agent, to spare the subscriptions.
         """
-        chosen = self.settings()['coordinator']
-        ready = [a for a in self.usable(write=write, exclude=exclude)
-                 if not complex_task or a.advanced or a.id == chosen]
+        settings = self.settings()
+        chosen, enabled = settings['coordinator'], settings['enabled']
+        ready = [a for a in self.agents.values()
+                 if enabled[a.id] and a.id not in exclude and (a.can_write or not write)
+                 and (not complex_task or a.advanced or a.id == chosen)
+                 and self.status(a.id).ready]
         ready.sort(key=lambda a: (a.id in avoid, a.advanced != complex_task, a.id != chosen))
         return ready[0] if ready else None

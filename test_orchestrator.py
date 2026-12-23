@@ -211,8 +211,10 @@ def test_suspend_stop_and_recovery(world):
         good(cwd, prompt)
         control.suspend()
         raise AgentError('cancelled', 'arrêt')
-    chain, run_id = world(Scripted('dev', build=slow))
+    standby = Scripted('autre')
+    chain, run_id = world(Scripted('dev', build=slow), standby)
     assert chain.execute(run_id, control) == 'suspended'
+    assert standby.calls == []
     assert world.runs.recover() == []
     world.runs.update_run(run_id, state='running')
     with world.runs.lock(run_id):

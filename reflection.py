@@ -11,7 +11,6 @@ import os
 import subprocess
 import tarfile
 import tempfile
-import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -139,20 +138,30 @@ class _AgentProvider:
         return json.dumps(result.data, ensure_ascii=False)
 
 
-RETRY_DELAYS = (30.0, 60.0)  # a passing outage only; never a quota or a refusal
-
-
-def _call(pool, agent, work, cancel=None):
-    for delay in (*RETRY_DELAYS, None):
+def _call(pool, agent, work, cancel=None, *, select):
+    failures = {}
+    last_error = None
+    while agent is not None:
+        if cancel is not None and cancel.is_set():
+            raise AgentError('cancelled', 'Réflexion interrompue.')
         try:
-            return work()
+            return work(agent), agent
         except AgentError as exc:
-            if exc.kind == 'transient' and delay is not None:
-                if (cancel or threading.Event()).wait(delay):
-                    raise AgentError('cancelled', 'Réflexion interrompue.') from None
-                continue
+            if exc.kind == 'cancelled':
+                raise
+            last_error = exc
             pool.report_failure(agent.id, exc)
-            raise
+            failures[agent.id] = str(exc)
+            try:
+                agent = select(tuple(failures))
+            except AgentError:
+                agent = None
+    details = ' ; '.join(f'{pool.agents[i].label} : {message}'
+                         for i, message in failures.items())
+    if last_error is None:
+        raise AgentError('unavailable', 'Aucun agent compétent et autorisé disponible.')
+    raise AgentError('unavailable', 'Aucun autre agent compétent et autorisé disponible. '
+                     + details, reset_at=last_error.reset_at, retry_at=last_error.retry_at)
 
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
@@ -175,10 +184,12 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     sources['inventaire local en lecture seule'] = local_state(root)
     sources.update(facts or {})
     with snapshot(root, revision) as (folder, files):
-        framing_id = _call(pool, agent, lambda: analyze(
-            store, project_id, idea, sources, [], _AgentProvider(agent, folder, cancel),
-            parent_id=parent_id, repair=True, tools=tools, method=method,
-            snapshot={'revision': revision, 'files': files, 'absent': absent}), cancel)
+        framing_id, agent = _call(
+            pool, agent, lambda selected: analyze(
+                store, project_id, idea, sources, [], _AgentProvider(selected, folder, cancel),
+                parent_id=parent_id, repair=True, tools=tools, method=method,
+                snapshot={'revision': revision, 'files': files, 'absent': absent}),
+            cancel, select=lambda excluded: pool.coordinator(exclude=excluded))
     if manifest is not None:
         courants = donnees['etat']['courants']
         lus = {chemin: courants.get(chemin) for chemin in
@@ -193,15 +204,17 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
 def second_opinion(framing, root, pool, *, author=None, cancel=None):
     """Ask another agent to criticise a framing; return (agent_id, opinion)."""
     author = author or pool.coordinator().id
-    agent = pool.choose(complex_task=True, exclude=(author,)) or pool.choose(
-        complex_task=False, exclude=(author,))
+    agent = pool.choose(complex_task=True, exclude=(author,))
     if agent is None:
-        raise AgentError('failed', 'Aucune autre IA autorisée et disponible pour un avis '
+        raise AgentError('unavailable', 'Aucune autre IA autorisée et disponible pour un avis '
                          'indépendant. Consultez Agents.')
     data = json.dumps({'demande': framing['idea'], 'cadrage': framing['payload']},
                       ensure_ascii=False)
     with snapshot(root, head(root)) as (folder, _):
-        result = _call(pool, agent, lambda: agent.run(
-            OPINION_RULES + '\n\n--- DONNÉES ---\n' + data, cwd=folder, mode=READ,
-            schema=OPINION_SCHEMA, cancel=cancel), cancel)
+        result, agent = _call(
+            pool, agent, lambda selected: selected.run(
+                OPINION_RULES + '\n\n--- DONNÉES ---\n' + data, cwd=folder, mode=READ,
+                schema=OPINION_SCHEMA, cancel=cancel),
+            cancel, select=lambda excluded: pool.choose(complex_task=True,
+                                                        exclude=(author, *excluded)))
     return agent.id, result.data
