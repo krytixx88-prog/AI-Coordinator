@@ -94,6 +94,54 @@ class CheckpointTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.register(**dict(self.args, batch_ids=['one','one']))
 
+    def test_checkpoint_lock_is_exclusive_and_released(self):
+        from audit_checkpoint import CheckpointLock
+        with CheckpointLock(self.path):
+            with self.assertRaises(RuntimeError):
+                with CheckpointLock(self.path):
+                    pass
+        with CheckpointLock(self.path):      # libéré à la sortie
+            pass
+
+    def test_checkpoint_lock_released_after_interruption(self):
+        from audit_checkpoint import CheckpointLock
+        with self.assertRaises(KeyboardInterrupt):
+            with CheckpointLock(self.path):
+                raise KeyboardInterrupt()
+        with CheckpointLock(self.path):
+            pass
+
+    def test_checkpoint_lock_released_after_brutal_kill(self):
+        import json
+        import subprocess
+        import sys
+        import time
+        from audit_checkpoint import CheckpointLock
+        code = ("import time\n"
+                "from audit_checkpoint import CheckpointLock\n"
+                f"v = CheckpointLock({json.dumps(str(self.path))})\n"
+                "v.__enter__()\n"
+                "print('pret', flush=True)\n"
+                "time.sleep(30)\n")
+        child = subprocess.Popen([sys.executable, '-c', code],
+                                 cwd=str(Path(__file__).resolve().parent),
+                                 stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'pret')
+            with self.assertRaises(RuntimeError):
+                with CheckpointLock(self.path):
+                    pass
+        finally:
+            child.kill()
+            child.wait()
+        for _ in range(50):                  # le système libère le verrou à la mort du processus
+            try:
+                with CheckpointLock(self.path):
+                    return
+            except RuntimeError:
+                time.sleep(0.1)
+        self.fail('verrou non libéré après arrêt brutal')
+
     def test_batch_identity(self):
         a = Segment('a.md','a'*40,0,1,'digest','a')
         b = Segment('b.md','b'*40,0,1,'digest','a')

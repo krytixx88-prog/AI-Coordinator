@@ -18,6 +18,11 @@ class Provider:
             'sources':['S999' if self.fail else 'S1']}],
             'risks':[], 'uncertainties':[]})
 
+class EchecProvider:
+    def structured(self, rules, data, schema):
+        raise RuntimeError('Bearer sk-secret123456789 ' + 'x' * 500)
+
+
 class RunnerTests(unittest.TestCase):
     def _depot(self, folder):
         root = Path(folder)/'repo'
@@ -62,6 +67,47 @@ class RunnerTests(unittest.TestCase):
             result = run_audit(root, db, Provider(), model_id='test',
                                max_calls=1, max_bytes=40)
             self.assertIn(result['status'], ('paused', 'complete'))
+
+    def test_error_journal_records_step_and_bounded_diagnostic(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            result = run_audit(root, db, EchecProvider(), model_id='test',
+                               max_calls=1, max_bytes=40)
+            self.assertEqual(result['status'], 'error')
+            with closing(sqlite3.connect(db)) as conn:
+                etape, diag, type_err = conn.execute(
+                    'SELECT step, diagnostic, error_type FROM audit_errors').fetchone()
+        self.assertEqual((etape, type_err), ('analyse', 'RuntimeError'))
+        self.assertLessEqual(len(diag), 300)
+        self.assertNotIn('sk-secret', diag)          # secret masqué
+        self.assertNotIn('x' * 500, diag)            # message d'origine borné
+
+    def test_error_journal_records_the_save_step(self):
+        from unittest.mock import patch
+        from audit_checkpoint import AuditCheckpoint
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            with patch.object(AuditCheckpoint, 'save',
+                              side_effect=ValueError('écriture refusée')):
+                result = run_audit(root, db, Provider(), model_id='test',
+                                   max_calls=1, max_bytes=40)
+            self.assertEqual(result['status'], 'error')
+            with closing(sqlite3.connect(db)) as conn:
+                etape, diag = conn.execute(
+                    'SELECT step, diagnostic FROM audit_errors').fetchone()
+        self.assertEqual(etape, 'enregistrement')
+        self.assertIn('écriture refusée', diag)
+
+    def test_runner_refuses_a_locked_checkpoint(self):
+        from audit_checkpoint import CheckpointLock
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            with CheckpointLock(db):
+                with self.assertRaises(RuntimeError):
+                    run_audit(root, db, Provider(), model_id='test')
 
     def test_resume_and_errors(self):
         with tempfile.TemporaryDirectory() as folder:
