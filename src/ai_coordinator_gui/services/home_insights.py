@@ -113,6 +113,7 @@ def build_project_home_summary(
 
     # Un projet existe : préparation technique calculée uniquement sur 4 faits locaux vérifiés
     cfg_ok = bool(snapshot.validation.valid)
+    sans_config = not snapshot.project.config_path
     repo_clean = bool(
         cfg_ok
         and snapshot.git_error is None
@@ -150,6 +151,9 @@ def build_project_home_summary(
         cmd_n = len(snapshot.validation.command_ids)
         work_headline = f"{cmd_n} contrôle(s) · {snapshot.report_count} rapport(s)"
         work_detail = "Chiffres réels de l'exécuteur local (missions du dépôt principal non raccordées)."
+    elif sans_config:
+        work_headline = "Découverte et analyse seules"
+        work_detail = "Aucune configuration d'exécuteur : les vérifications automatiques ne sont pas disponibles."
     else:
         work_headline = "Configuration invalide"
         work_detail = "Impossible de lire les contrôles configurés."
@@ -164,7 +168,7 @@ def build_project_home_summary(
                 target_view="quality",
             )
         )
-    if not cfg_ok:
+    if not cfg_ok and not sans_config:
         blockers.append(
             BlockerItem(
                 blocker_id="config_invalid",
@@ -217,12 +221,21 @@ def build_project_home_summary(
         )
 
     priorities: list[PriorityItem] = []
-    if not cfg_ok:
+    if not cfg_ok and not sans_config:
         priorities.append(
             PriorityItem(
                 level="high",
                 title="Corriger la configuration du projet",
                 detail="Contrôlez le chemin et l'isolation hors du dépôt surveillé.",
+                target_view="projects",
+            )
+        )
+    elif sans_config:
+        priorities.append(
+            PriorityItem(
+                level="low",
+                title="Configurer l'exécuteur (optionnel)",
+                detail="La découverte et l'analyse fonctionnent sans TOML ; ajoutez-en un pour lancer des vérifications.",
                 target_view="projects",
             )
         )
@@ -303,7 +316,7 @@ def build_project_home_summary(
         )
 
     suggestions: list[ContextualSuggestion] = []
-    if not cfg_ok:
+    if not cfg_ok and not sans_config:
         suggestions.append(
             ContextualSuggestion(
                 suggestion_id="fix_config",
@@ -311,6 +324,16 @@ def build_project_home_summary(
                 reason="La validation locale a signalé une anomalie.",
                 target_view="projects",
                 tone="danger",
+            )
+        )
+    elif sans_config:
+        suggestions.append(
+            ContextualSuggestion(
+                suggestion_id="discover_project",
+                title="Explorer le projet sans exécuteur",
+                reason="Découverte et analyse du dossier restent disponibles.",
+                target_view="projects",
+                tone="neutral",
             )
         )
     elif snapshot.suspended:
@@ -370,6 +393,8 @@ def build_project_home_summary(
     blockers_analyzed = cfg_ok and snapshot.git_error is None
     if blockers_analyzed:
         empty_msg = "Aucun blocage détecté sur ce projet."
+    elif sans_config:
+        empty_msg = "Découverte seule : aucun exécuteur configuré, les vérifications ne sont pas lancées."
     elif not cfg_ok:
         empty_msg = "Analyse incomplète : la configuration doit être corrigée."
     else:

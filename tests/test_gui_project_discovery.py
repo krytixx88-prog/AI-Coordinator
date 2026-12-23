@@ -17,6 +17,11 @@ for _chemin in (GUI_SRC, RACINE):
     if str(_chemin) not in sys.path:
         sys.path.insert(0, str(_chemin))
 
+from ai_coordinator_gui.models import (  # noqa: E402
+    ConfigValidationResult,
+    ProjectLiveSnapshot,
+    ProjectRecord,
+)
 from ai_coordinator_gui.services.project_discovery import (  # noqa: E402
     ProjectDiscoveryError,
     discover_project,
@@ -135,6 +140,54 @@ class ProjectStoreDiscoveryTests(unittest.TestCase):
                                      owner="Equipe")
         maj = self.store.update_project(rec.project_id, name="P2")
         self.assertEqual((maj.config_path, maj.owner), (str(self.tmp / "e.toml"), "Equipe"))
+
+    def test_discovery_fields_are_persisted(self) -> None:
+        repo = _depot(self.tmp)
+        store = ProjectStore(self.tmp / "projects.json")
+        vm = CoordinatorViewModel(project_store=store)
+        found = vm.discover_project(repo)
+        rec = vm.add_project(name=found.name, root_path=found.root_path,
+                             tags=found.tags, description=found.description,
+                             git_branch=found.git_branch, git_commit=found.git_commit,
+                             git_remote=found.git_remote or "")
+        relu = ProjectStore(self.tmp / "projects.json").load()[0][0]
+        self.assertEqual(
+            (relu.name, relu.description, relu.tags, relu.git_branch,
+             relu.git_commit, relu.git_remote),
+            (found.name, found.description, found.tags, found.git_branch,
+             found.git_commit, found.git_remote or ""))
+        # Une modification sans redécouverte garde les informations Git.
+        maj = store.update_project(rec.project_id, name="Renommé")
+        self.assertEqual((maj.git_branch, maj.git_commit), (rec.git_branch, rec.git_commit))
+
+    def test_project_without_toml_stays_usable(self) -> None:
+        projet = ProjectRecord(project_id="p", name="Sans TOML",
+                               root_path=str(self.tmp))
+        vide = ConfigValidationResult(valid=False, config_path="",
+                                      error="Aucune configuration TOML fournie.")
+        snap = ProjectLiveSnapshot(project=projet, validation=vide)
+        self.assertEqual(snap.display_status, "discovery_only")   # pas « config_error »
+        self.assertFalse(snap.executor_available)
+        self.assertTrue(snap.project_usable)
+        invalide = ProjectLiveSnapshot(
+            project=ProjectRecord("q", "TOML cassé", config_path="absent.toml"),
+            validation=vide)
+        self.assertEqual(invalide.display_status, "config_error")
+
+        from ai_coordinator_gui.theme import resolve_status_style
+
+        self.assertEqual(resolve_status_style("discovery_only")[0], "Découverte seule")
+        self.assertNotEqual(resolve_status_style("discovery_only")[0],
+                            resolve_status_style("config_error")[0])
+
+        store = ProjectStore(self.tmp / "projects.json")
+        rec = store.add_project(name="Dossier", root_path=str(self.tmp))
+        vm = CoordinatorViewModel(project_store=store)
+        self.assertEqual(vm.list_reports_for_project(rec.project_id), ())
+        action = vm.run_executor_action(rec.project_id, action="dry_run")
+        self.assertFalse(action.ok)
+        self.assertEqual(action.status, "config_error")
+        self.assertIn("Aucune configuration TOML", action.message)
 
     def test_viewmodel_discovers_before_registering(self) -> None:
         repo = _depot(self.tmp)

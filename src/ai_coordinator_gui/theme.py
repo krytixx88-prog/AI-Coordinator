@@ -65,6 +65,7 @@ STATUS_LABELS: dict[str, tuple[str, str]] = {
     "failed": ("Vérification échouée", "danger"),
     "error": ("Erreur", "danger"),
     "config_error": ("Configuration invalide", "danger"),
+    "discovery_only": ("Découverte seule", "neutral"),
     "cleanup_failed": ("Nettoyage échoué", "danger"),
     "cleanup_suspended": ("Suspendu", "danger"),
     "interrupted": ("Interrompu", "warning"),

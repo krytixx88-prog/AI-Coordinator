@@ -287,6 +287,31 @@ class TestExecutorAdapterIntegration(unittest.TestCase):
 
 
 class TestPySide6UISmoke(unittest.TestCase):
+    @unittest.skipUnless(HAS_PYSIDE6, "PySide6 non installe dans cet environnement.")
+    def test_status_column_fits_the_badge(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from ai_coordinator_gui.main_window import MainWindow
+        from ai_coordinator_gui.services.project_store import ProjectStore
+        from ai_coordinator_gui.viewmodels import CoordinatorViewModel
+
+        tmp = Path(tempfile.mkdtemp(prefix="ai_coord_gui_qt_"))
+        try:
+            app = QApplication.instance() or QApplication([])
+            store = ProjectStore(tmp / "projects.json")
+            store.add_project(name="Sans TOML", root_path=str(tmp))
+            win = MainWindow(CoordinatorViewModel(project_store=store))
+            win.refresh_all()
+            vue = win.projects_view
+            self.assertEqual(vue.table.rowCount(), 1)
+            badge = vue.table.cellWidget(0, 3)
+            self.assertIsNotNone(badge)
+            self.assertEqual(badge.text(), "Découverte seule")
+            self.assertGreaterEqual(vue.table.columnWidth(3), badge.sizeHint().width())
+            win.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     @unittest.skipUnless(HAS_PYSIDE6, "PySide6 non installe dans cet environnement Linux.")
     def test_pyside6_main_window_offscreen(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

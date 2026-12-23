@@ -112,6 +112,9 @@ class CoordinatorViewModel:
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
+        git_branch: str = "",
+        git_commit: str = "",
+        git_remote: str = "",
     ) -> ProjectRecord:
         rec = self.project_store.add_project(
             name=name,
@@ -120,6 +123,9 @@ class CoordinatorViewModel:
             description=description,
             owner=owner,
             tags=tags,
+            git_branch=git_branch,
+            git_commit=git_commit,
+            git_remote=git_remote,
         )
         self._active_project_id = rec.project_id
         return rec
@@ -134,6 +140,9 @@ class CoordinatorViewModel:
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
+        git_branch: str = "",
+        git_commit: str = "",
+        git_remote: str = "",
     ) -> ProjectRecord:
         return self.project_store.update_project(
             project_id,
@@ -143,6 +152,9 @@ class CoordinatorViewModel:
             description=description,
             owner=owner,
             tags=tags,
+            git_branch=git_branch,
+            git_commit=git_commit,
+            git_remote=git_remote,
         )
 
     def remove_project(self, project_id: str) -> None:

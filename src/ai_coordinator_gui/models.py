@@ -61,6 +61,9 @@ class ProjectRecord:
     owner: str = ""          # conservé pour relire les registres existants, plus affiché
     tags: tuple[str, ...] = ()
     root_path: str = ""
+    git_branch: str = ""
+    git_commit: str = ""
+    git_remote: str = ""
     created_at: str = ""
     updated_at: str = ""
 
@@ -80,6 +83,9 @@ class ProjectRecord:
             "owner": self.owner,
             "tags": list(self.tags),
             "root_path": self.root_path,
+            "git_branch": self.git_branch,
+            "git_commit": self.git_commit,
+            "git_remote": self.git_remote,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -100,6 +106,9 @@ class ProjectRecord:
             owner=str(raw.get("owner", "")).strip(),
             tags=tags,
             root_path=str(raw.get("root_path", "")).strip(),
+            git_branch=str(raw.get("git_branch", "")).strip(),
+            git_commit=str(raw.get("git_commit", "")).strip(),
+            git_remote=str(raw.get("git_remote", "")).strip(),
             created_at=str(raw.get("created_at", "")).strip(),
             updated_at=str(raw.get("updated_at", "")).strip(),
         )
@@ -173,7 +182,21 @@ class ProjectLiveSnapshot:
     report_count: int = 0
 
     @property
+    def executor_available(self) -> bool:
+        """L'exécuteur peut tourner : un TOML est enregistré et valide."""
+        return bool(self.project.config_path) and bool(self.validation.valid)
+
+    @property
+    def project_usable(self) -> bool:
+        """Le projet reste utilisable pour la découverte et l'analyse."""
+        return bool(self.project.root_path or self.project.config_path)
+
+    @property
     def display_status(self) -> str:
+        if not self.project.config_path:
+            # Pas de TOML : découverte et analyse restent possibles, ce n'est
+            # pas une configuration invalide.
+            return "discovery_only"
         if not self.validation.valid:
             return "config_error"
         if self.suspended:

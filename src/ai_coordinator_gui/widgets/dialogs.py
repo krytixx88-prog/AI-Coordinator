@@ -167,10 +167,14 @@ class ProjectDialog(QDialog):
         config_path = self._existing.config_path if self._existing else ""
         if not config_path and self._discovery and self._discovery.config_candidates:
             config_path = self._discovery.config_candidates[0]
+        decouverte = self._discovery
         return {
             "name": self.name_edit.text().strip(),
             "root_path": self.folder_edit.text().strip(),
             "config_path": config_path,
             "tags": tags,
             "description": self.notes_edit.toPlainText().strip(),
+            "git_branch": (decouverte.git_branch or "") if decouverte else "",
+            "git_commit": (decouverte.git_commit or "") if decouverte else "",
+            "git_remote": (decouverte.git_remote or "") if decouverte else "",
         }

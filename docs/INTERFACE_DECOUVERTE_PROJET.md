@@ -42,3 +42,13 @@ les capacités non raccordées.
 - Aucun fichier du dossier n'est cr?? ou modifi?, aucun code n'est lanc?, aucun agent d?marr? ;
   l'enregistrement reste explicite.
 - Tests hors Qt : `tests/test_gui_project_discovery.py`.
+
+## Corrections Windows (23/12/2026)
+- Les informations Git d?tect?es (branche, commit, d?p?t distant) sont enregistr?es avec le projet et
+  affich?es dans le tableau et les d?tails, m?me sans TOML.
+- Un projet sans TOML n'est plus ? Configuration invalide ? : son statut est ? D?couverte seule ?.
+  La validit? du projet et la disponibilit? de l'ex?cuteur sont distingu?es ; la d?couverte et l'analyse
+  restent utilisables, l'ex?cution reste explicitement refus?e sans configuration.
+- La colonne Statut du tableau est dimensionn?e sur le libell? r?el du badge, plus de texte tronqu?.
+- Nom, description, ?tiquettes et informations Git sont relus depuis le registre apr?s red?marrage ;
+  une modification sans red?couverte les conserve.

@@ -88,7 +88,7 @@ class ProjectsView(QWidget):
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hv.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)   # largeur calculée sur les libellés réels
         self.table.itemSelectionChanged.connect(self._update_detail_panel)
         layout.addWidget(self.table, 1)
 
@@ -105,17 +105,24 @@ class ProjectsView(QWidget):
         self._snapshots = list(snapshots)
         self.table.setRowCount(len(self._snapshots))
         select_row = 0
+        largeur_statut = 0
         for row_idx, snap in enumerate(self._snapshots):
             if snap.project.project_id == selected_id:
                 select_row = row_idx
             self.table.setItem(row_idx, 0, QTableWidgetItem(snap.project.name))
-            self.table.setItem(row_idx, 1, QTableWidgetItem(snap.validation.branch or "—"))
+            branche = (snap.project.git_branch or snap.git_branch
+                       or snap.validation.branch or "—")
+            self.table.setItem(row_idx, 1, QTableWidgetItem(branche))
             rep_item = QTableWidgetItem(str(snap.report_count))
             rep_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setItem(row_idx, 2, rep_item)
-            self.table.setCellWidget(row_idx, 3, StatusBadge(snap.display_status))
+            badge = StatusBadge(snap.display_status)
+            self.table.setCellWidget(row_idx, 3, badge)
+            largeur_statut = max(largeur_statut, badge.sizeHint().width() + 16)
             self.table.setRowHeight(row_idx, 42)
 
+        if largeur_statut:      # le libellé du badge n'est plus tronqué
+            self.table.setColumnWidth(3, max(160, largeur_statut))
         if self._snapshots:
             self.table.selectRow(select_row)
         self._update_detail_panel()
@@ -142,8 +149,15 @@ class ProjectsView(QWidget):
             "Identifiant": snap.project.project_id,
             "Dossier du projet": snap.project.root_path or snap.project.location or "Non renseigné",
         }
+        if snap.project.git_branch:
+            details["Branche Git détectée"] = snap.project.git_branch
+        if snap.project.git_commit:
+            details["Commit Git détecté"] = snap.project.git_commit[:12]
+        if snap.project.git_remote:
+            details["Dépôt distant"] = snap.project.git_remote
         if snap.project.config_path:
             details["Fichier de configuration"] = snap.project.config_path
+        details["Exécuteur"] = "Disponible" if snap.executor_available else "Non configuré"
         if snap.validation.valid:
             dirty = (
                 f"Non ({len(snap.git_dirty_entries)} modification(s))"
@@ -177,6 +191,9 @@ class ProjectsView(QWidget):
                     config_path=str(vals["config_path"]),
                     tags=tuple(vals["tags"]),  # type: ignore[arg-type]
                     description=str(vals["description"]),
+                    git_branch=str(vals.get("git_branch") or ""),
+                    git_commit=str(vals.get("git_commit") or ""),
+                    git_remote=str(vals.get("git_remote") or ""),
                 )
             except ProjectStoreError as exc:
                 QMessageBox.warning(self, "Ajout refusé", str(exc))
@@ -198,6 +215,9 @@ class ProjectsView(QWidget):
                     config_path=str(vals["config_path"]),
                     tags=tuple(vals["tags"]),  # type: ignore[arg-type]
                     description=str(vals["description"]),
+                    git_branch=str(vals.get("git_branch") or ""),
+                    git_commit=str(vals.get("git_commit") or ""),
+                    git_remote=str(vals.get("git_remote") or ""),
                 )
             except ProjectStoreError as exc:
                 QMessageBox.warning(self, "Modification refusée", str(exc))

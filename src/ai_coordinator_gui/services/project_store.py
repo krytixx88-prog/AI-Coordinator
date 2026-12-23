@@ -185,6 +185,9 @@ class ProjectStore:
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
+        git_branch: str = "",
+        git_commit: str = "",
+        git_remote: str = "",
     ) -> ProjectRecord:
         clean_name = name.strip()
         if not clean_name:
@@ -211,6 +214,9 @@ class ProjectStore:
             owner=owner.strip(),
             tags=tuple(t.strip() for t in tags if t.strip()),
             root_path=str(Path(dossier).expanduser()) if dossier else "",
+            git_branch=git_branch.strip(),
+            git_commit=git_commit.strip(),
+            git_remote=git_remote.strip(),
             created_at=now,
             updated_at=now,
         )
@@ -228,6 +234,9 @@ class ProjectStore:
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
+        git_branch: str = "",
+        git_commit: str = "",
+        git_remote: str = "",
     ) -> ProjectRecord:
         clean_name = name.strip()
         if not clean_name:
@@ -263,6 +272,9 @@ class ProjectStore:
             owner=owner.strip() or old.owner,   # le responsable n'est plus édité : on le garde
             tags=tuple(t.strip() for t in tags if t.strip()),
             root_path=str(Path(dossier).expanduser()) if dossier else "",
+            git_branch=git_branch.strip() or old.git_branch,
+            git_commit=git_commit.strip() or old.git_commit,
+            git_remote=git_remote.strip() or old.git_remote,
             created_at=old.created_at,
             updated_at=_utc_now_iso(),
         )
