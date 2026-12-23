@@ -292,8 +292,6 @@ class DashboardView(QWidget):
             self.hero_status.set_status(snap.display_status)
 
             meta_bits = []
-            if snap.project.owner:
-                meta_bits.append(snap.project.owner)
             if snap.validation.branch:
                 meta_bits.append(f"branche {snap.validation.branch}")
             if snap.last_tested_commit:

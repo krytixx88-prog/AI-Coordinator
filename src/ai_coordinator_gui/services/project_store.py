@@ -99,7 +99,8 @@ class ProjectStore:
             if not isinstance(item, dict):
                 continue
             rec = ProjectRecord.from_dict(item)
-            if rec.project_id and rec.name and rec.config_path:
+            # Un ancien enregistrement n'a qu'un TOML ; un nouveau a un dossier.
+            if rec.project_id and rec.name and (rec.root_path or rec.config_path):
                 records.append(rec)
         return records, None
 
@@ -159,17 +160,28 @@ class ProjectStore:
         )
 
     @staticmethod
-    def _normalize_config_path(raw_path: str) -> str:
-        cleaned = raw_path.strip()
+    def _normalize_location(raw_path: str) -> str:
+        cleaned = (raw_path or "").strip()
         if not cleaned:
-            raise ProjectStoreError("Le chemin vers le fichier de configuration est obligatoire.")
+            return ""
         return os.path.normcase(str(Path(cleaned).expanduser().resolve(strict=False)))
+
+    def _doublon(self, existing: ProjectRecord, norm_dossier: str,
+                 norm_config: str) -> str | None:
+        if norm_dossier and existing.root_path and \
+                self._normalize_location(existing.root_path) == norm_dossier:
+            return f"Ce dossier est déjà associé au projet « {existing.name} »."
+        if norm_config and existing.config_path and \
+                self._normalize_location(existing.config_path) == norm_config:
+            return f"Ce fichier de configuration est déjà associé au projet « {existing.name} »."
+        return None
 
     def add_project(
         self,
         *,
         name: str,
-        config_path: str,
+        root_path: str = "",
+        config_path: str = "",
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
@@ -177,23 +189,28 @@ class ProjectStore:
         clean_name = name.strip()
         if not clean_name:
             raise ProjectStoreError("Le nom du projet est obligatoire.")
-        norm_target = self._normalize_config_path(config_path)
+        dossier = str(root_path or "").strip()
+        config = str(config_path or "").strip()
+        if not dossier and not config:
+            raise ProjectStoreError("Sélectionnez un dossier de projet.")
+        norm_dossier = self._normalize_location(dossier)
+        norm_config = self._normalize_location(config)
         records, _ = self.load()
         raw, _ = self._read_raw()
         drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
         for existing in records:
-            if self._normalize_config_path(existing.config_path) == norm_target:
-                raise ProjectStoreError(
-                    f"Ce fichier de configuration est déjà associé au projet « {existing.name} »."
-                )
+            message = self._doublon(existing, norm_dossier, norm_config)
+            if message:
+                raise ProjectStoreError(message)
         now = _utc_now_iso()
         rec = ProjectRecord(
             project_id=uuid.uuid4().hex[:12],
             name=clean_name,
-            config_path=str(Path(config_path.strip()).expanduser()),
+            config_path=str(Path(config).expanduser()) if config else "",
             description=description.strip(),
             owner=owner.strip(),
             tags=tuple(t.strip() for t in tags if t.strip()),
+            root_path=str(Path(dossier).expanduser()) if dossier else "",
             created_at=now,
             updated_at=now,
         )
@@ -206,7 +223,8 @@ class ProjectStore:
         project_id: str,
         *,
         name: str,
-        config_path: str,
+        root_path: str = "",
+        config_path: str = "",
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
@@ -214,7 +232,6 @@ class ProjectStore:
         clean_name = name.strip()
         if not clean_name:
             raise ProjectStoreError("Le nom du projet est obligatoire.")
-        norm_target = self._normalize_config_path(config_path)
         records, _ = self.load()
         raw, _ = self._read_raw()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
@@ -223,20 +240,29 @@ class ProjectStore:
         for i, rec in enumerate(records):
             if rec.project_id == project_id:
                 idx = i
-            elif self._normalize_config_path(rec.config_path) == norm_target:
-                raise ProjectStoreError(
-                    f"Ce fichier de configuration est déjà associé au projet « {rec.name} »."
-                )
         if idx is None:
             raise ProjectStoreError(f"Projet introuvable : {project_id}")
         old = records[idx]
+        dossier = str(root_path or "").strip() or old.root_path
+        config = str(config_path or "").strip() or old.config_path
+        if not dossier and not config:
+            raise ProjectStoreError("Sélectionnez un dossier de projet.")
+        norm_dossier = self._normalize_location(dossier)
+        norm_config = self._normalize_location(config)
+        for rec in records:
+            if rec.project_id == project_id:
+                continue
+            message = self._doublon(rec, norm_dossier, norm_config)
+            if message:
+                raise ProjectStoreError(message)
         updated = ProjectRecord(
             project_id=old.project_id,
             name=clean_name,
-            config_path=str(Path(config_path.strip()).expanduser()),
+            config_path=str(Path(config).expanduser()) if config else "",
             description=description.strip(),
-            owner=owner.strip(),
+            owner=owner.strip() or old.owner,   # le responsable n'est plus édité : on le garde
             tags=tuple(t.strip() for t in tags if t.strip()),
+            root_path=str(Path(dossier).expanduser()) if dossier else "",
             created_at=old.created_at,
             updated_at=_utc_now_iso(),
         )

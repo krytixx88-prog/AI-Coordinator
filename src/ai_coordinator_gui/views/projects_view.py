@@ -44,7 +44,7 @@ class ProjectsView(QWidget):
         t_box.setSpacing(4)
         title = QLabel("Projets")
         title.setProperty("role", "pageTitle")
-        subtitle = QLabel("Ajoutez ou vérifiez les projets suivis par l'exécuteur local.")
+        subtitle = QLabel("Ajoutez un dossier de projet : son contenu est découvert sans être modifié.")
         subtitle.setProperty("role", "subtitle")
         t_box.addWidget(title)
         t_box.addWidget(subtitle)
@@ -76,9 +76,9 @@ class ProjectsView(QWidget):
         toolbar.addWidget(self.inspect_btn)
         layout.addLayout(toolbar)
 
-        self.table = QTableWidget(0, 5)
+        self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
-            ["Projet", "Responsable", "Branche", "Rapports", "Statut"]
+            ["Projet", "Branche", "Rapports", "Statut"]
         )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -89,7 +89,6 @@ class ProjectsView(QWidget):
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        hv.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._update_detail_panel)
         layout.addWidget(self.table, 1)
 
@@ -110,12 +109,11 @@ class ProjectsView(QWidget):
             if snap.project.project_id == selected_id:
                 select_row = row_idx
             self.table.setItem(row_idx, 0, QTableWidgetItem(snap.project.name))
-            self.table.setItem(row_idx, 1, QTableWidgetItem(snap.project.owner or "—"))
-            self.table.setItem(row_idx, 2, QTableWidgetItem(snap.validation.branch or "—"))
+            self.table.setItem(row_idx, 1, QTableWidgetItem(snap.validation.branch or "—"))
             rep_item = QTableWidgetItem(str(snap.report_count))
             rep_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.table.setItem(row_idx, 3, rep_item)
-            self.table.setCellWidget(row_idx, 4, StatusBadge(snap.display_status))
+            self.table.setItem(row_idx, 2, rep_item)
+            self.table.setCellWidget(row_idx, 3, StatusBadge(snap.display_status))
             self.table.setRowHeight(row_idx, 42)
 
         if self._snapshots:
@@ -142,8 +140,10 @@ class ProjectsView(QWidget):
             return
         details: dict[str, str] = {
             "Identifiant": snap.project.project_id,
-            "Fichier de configuration": snap.project.config_path,
+            "Dossier du projet": snap.project.root_path or snap.project.location or "Non renseigné",
         }
+        if snap.project.config_path:
+            details["Fichier de configuration"] = snap.project.config_path
         if snap.validation.valid:
             dirty = (
                 f"Non ({len(snap.git_dirty_entries)} modification(s))"
@@ -173,8 +173,8 @@ class ProjectsView(QWidget):
             try:
                 self._vm.add_project(
                     name=str(vals["name"]),
+                    root_path=str(vals["root_path"]),
                     config_path=str(vals["config_path"]),
-                    owner=str(vals["owner"]),
                     tags=tuple(vals["tags"]),  # type: ignore[arg-type]
                     description=str(vals["description"]),
                 )
@@ -194,8 +194,8 @@ class ProjectsView(QWidget):
                 self._vm.update_project(
                     snap.project.project_id,
                     name=str(vals["name"]),
+                    root_path=str(vals["root_path"]),
                     config_path=str(vals["config_path"]),
-                    owner=str(vals["owner"]),
                     tags=tuple(vals["tags"]),  # type: ignore[arg-type]
                     description=str(vals["description"]),
                 )

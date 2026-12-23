@@ -377,7 +377,8 @@ def build_project_home_summary(
 
     tech: dict[str, str] = {
         "Identifiant projet": snapshot.project.project_id,
-        "Fichier de configuration": snapshot.project.config_path,
+        "Dossier du projet": snapshot.project.root_path or snapshot.project.location or "Non renseigné",
+        "Fichier de configuration": snapshot.project.config_path or "Aucun (découverte seule)",
         "Dépôt surveillé": snapshot.validation.repo_path or "—",
         "Branche attendue / active": f"{snapshot.validation.branch or '—'} / {snapshot.git_branch or '—'}",
         "Commit HEAD": snapshot.git_commit or "—",

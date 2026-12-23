@@ -12,12 +12,14 @@ from .models import (
     ExecutorActionResult,
     IntentDraftResult,
     ModuleDescriptor,
+    ProjectDiscovery,
     ProjectHomeSummary,
     ProjectLiveSnapshot,
     ProjectRecord,
     ReportSummary,
 )
 from .services.executor_adapter import ExecutorAdapter
+from .services.project_discovery import discover_project
 from .services.home_insights import build_project_home_summary
 from .services.module_registry import ModuleRegistry
 from .services.project_store import ProjectStore
@@ -97,17 +99,23 @@ class CoordinatorViewModel:
     def validate_config_path(self, config_path: str | Path) -> ConfigValidationResult:
         return self.executor_adapter.validate_config(config_path)
 
+    def discover_project(self, folder: str | Path) -> ProjectDiscovery:
+        """Découverte en lecture seule d'un dossier, avant tout enregistrement."""
+        return discover_project(folder)
+
     def add_project(
         self,
         *,
         name: str,
-        config_path: str,
+        root_path: str = "",
+        config_path: str = "",
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
     ) -> ProjectRecord:
         rec = self.project_store.add_project(
             name=name,
+            root_path=root_path,
             config_path=config_path,
             description=description,
             owner=owner,
@@ -121,7 +129,8 @@ class CoordinatorViewModel:
         project_id: str,
         *,
         name: str,
-        config_path: str,
+        root_path: str = "",
+        config_path: str = "",
         description: str = "",
         owner: str = "",
         tags: tuple[str, ...] = (),
@@ -129,6 +138,7 @@ class CoordinatorViewModel:
         return self.project_store.update_project(
             project_id,
             name=name,
+            root_path=root_path,
             config_path=config_path,
             description=description,
             owner=owner,
@@ -249,6 +259,8 @@ class CoordinatorViewModel:
             return ()
         for rec in self.list_projects():
             if rec.project_id == project_id:
+                if not rec.config_path:
+                    return ()
                 validation = self.executor_adapter.validate_config(rec.config_path)
                 if not validation.valid or not validation.reports_dir:
                     return ()
@@ -267,6 +279,12 @@ class CoordinatorViewModel:
     ) -> ExecutorActionResult:
         for rec in self.list_projects():
             if rec.project_id == project_id:
+                if not rec.config_path:
+                    return ExecutorActionResult(
+                        ok=False, action=action, status="config_error", exit_code=1,
+                        message="Aucune configuration TOML enregistrée pour ce projet.",
+                        errors=("Ajoutez un fichier de configuration de l'exécuteur.",),
+                    )
                 return self.executor_adapter.run_action(
                     rec.config_path,
                     action=action,

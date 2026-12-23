@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -32,17 +33,43 @@ class ModuleDescriptor:
 
 
 @dataclass(frozen=True)
+class ProjectDiscovery:
+    """Informations détectées en lecture seule dans un dossier projet."""
+
+    root_path: str
+    name: str
+    description: str = ""
+    tags: tuple[str, ...] = ()
+    git_branch: str | None = None
+    git_commit: str | None = None
+    git_remote: str | None = None
+    config_candidates: tuple[str, ...] = ()
+    source_count: int = 0
+    languages: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    discovered: bool = False
+
+
+@dataclass(frozen=True)
 class ProjectRecord:
-    """Projet enregistré localement par référence vers une configuration externe."""
+    """Projet enregistré localement par son dossier, ou une configuration externe (compatibilité)."""
 
     project_id: str
     name: str
-    config_path: str
+    config_path: str = ""
     description: str = ""
-    owner: str = ""
+    owner: str = ""          # conservé pour relire les registres existants, plus affiché
     tags: tuple[str, ...] = ()
+    root_path: str = ""
     created_at: str = ""
     updated_at: str = ""
+
+    @property
+    def location(self) -> str:
+        """Dossier du projet, ou dossier de la configuration pour un ancien enregistrement."""
+        if self.root_path:
+            return self.root_path
+        return str(Path(self.config_path).parent) if self.config_path else ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -52,6 +79,7 @@ class ProjectRecord:
             "description": self.description,
             "owner": self.owner,
             "tags": list(self.tags),
+            "root_path": self.root_path,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -71,6 +99,7 @@ class ProjectRecord:
             description=str(raw.get("description", "")).strip(),
             owner=str(raw.get("owner", "")).strip(),
             tags=tags,
+            root_path=str(raw.get("root_path", "")).strip(),
             created_at=str(raw.get("created_at", "")).strip(),
             updated_at=str(raw.get("updated_at", "")).strip(),
         )

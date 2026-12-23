@@ -41,6 +41,12 @@ class ExecutorAdapter:
             return False
 
     def validate_config(self, config_path: str | Path) -> ConfigValidationResult:
+        if not str(config_path).strip():
+            return ConfigValidationResult(
+                valid=False,
+                config_path="",
+                error="Aucune configuration TOML fournie.",
+            )
         target = Path(config_path)
         try:
             exec_mod = _import_executor()

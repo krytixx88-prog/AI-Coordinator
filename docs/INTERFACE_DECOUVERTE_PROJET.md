@@ -28,3 +28,17 @@ Finaliser l'audit, raccorder la découverte, simplifier l'ajout, puis finaliser
 le logo et valider le parcours Windows avec FICSIT AI.
 Distinguer préparation technique et avancement métier. Ne pas simuler
 les capacités non raccordées.
+
+## ?tat impl?ment? (23/12/2026)
+- S?lection d'un dossier de travail dans le dialogue Projets ; le nom est propos? puis modifiable.
+- D?couverte en lecture seule (`services/project_discovery.py`) : nom du dossier, description du README,
+  ?tiquettes d?duites des fichiers r?ellement pr?sents (python, node, rust, go, dotnet, unreal, typescript,
+  cmake, docker, tests, documentation, configuration, git), branche/commit/d?p?t distant Git, configurations
+  TOML pr?sentes et nombre d'?l?ments inventori?s. Une information absente reste vide et est signal?e.
+- Dossier sans Git : la limite du moteur est affich?e, aucun d?p?t n'est initialis?.
+- Le champ responsable et la saisie manuelle d'un TOML disparaissent de l'interface ; un TOML trouv? dans le
+  dossier est seulement propos?. Les anciens enregistrements (TOML + responsable) restent lisibles et
+  modifiables sans perdre ces valeurs.
+- Aucun fichier du dossier n'est cr?? ou modifi?, aucun code n'est lanc?, aucun agent d?marr? ;
+  l'enregistrement reste explicite.
+- Tests hors Qt : `tests/test_gui_project_discovery.py`.
