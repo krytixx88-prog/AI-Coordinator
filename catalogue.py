@@ -10,6 +10,7 @@ stay NULL instead of being guessed.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -73,7 +74,7 @@ def _texte(valeur, nom, obligatoire=False):
 class Catalogue:
     """CRUD, de-duplication, project links and evaluations for public tools."""
 
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self, path):
         self.path = path
@@ -112,7 +113,21 @@ class Catalogue:
                 justification TEXT,
                 date TEXT NOT NULL,
                 PRIMARY KEY(tool_id, critere))""")
-            db.execute('PRAGMA user_version=1')
+            if version < 1:
+                db.execute('PRAGMA user_version=1')
+            if version < 2:
+                # Cache HTTP, journal des changements et historique des
+                # collectes : mêmes données que le catalogue, aucun doublon.
+                db.execute("""CREATE TABLE IF NOT EXISTS veille_cache(
+                    url TEXT PRIMARY KEY, etag TEXT, statut INTEGER, corps TEXT,
+                    fetched_at TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS veille_journal(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, tool_id TEXT,
+                    champ TEXT NOT NULL, ancienne TEXT, nouvelle TEXT,
+                    source_url TEXT, date TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS veille_collectes(
+                    id TEXT PRIMARY KEY, date TEXT NOT NULL, resume TEXT NOT NULL)""")
+                db.execute('PRAGMA user_version=2')
 
     @contextmanager
     def transaction(self):
@@ -337,6 +352,52 @@ class Catalogue:
                 'evaluations': evals}
 
     # ------------------------------------------------------- documented seeds
+
+    # ------------------------------------------------------------------ veille
+
+    def cache_lire(self, url):
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute('SELECT * FROM veille_cache WHERE url=?', (url,)).fetchone()
+        return None if row is None else dict(row)
+
+    def cache_ecrire(self, url, etag, statut, corps, date=None):
+        with self.transaction() as db:
+            db.execute('INSERT INTO veille_cache(url,etag,statut,corps,fetched_at) '
+                       'VALUES(?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET '
+                       'etag=excluded.etag, statut=excluded.statut, corps=excluded.corps, '
+                       'fetched_at=excluded.fetched_at',
+                       (url, etag, statut, corps, date or maintenant()))
+
+    def journaliser(self, tool_id, champ, ancienne, nouvelle, source_url=None):
+        with self.transaction() as db:
+            db.execute('INSERT INTO veille_journal(tool_id,champ,ancienne,nouvelle,'
+                       'source_url,date) VALUES(?,?,?,?,?,?)',
+                       (tool_id, champ, ancienne, nouvelle, source_url, maintenant()))
+
+    def historique(self, tool_id):
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            return [dict(r) for r in db.execute(
+                'SELECT * FROM veille_journal WHERE tool_id=? ORDER BY id', (tool_id,))]
+
+    def enregistrer_collecte(self, resume, collecte_id=None):
+        ident = collecte_id or str(uuid4())
+        with self.transaction() as db:
+            db.execute('INSERT INTO veille_collectes(id,date,resume) VALUES(?,?,?)',
+                       (ident, maintenant(), json.dumps(resume, ensure_ascii=False)))
+        return ident
+
+    def collectes(self):
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            return [dict(r) for r in db.execute(
+                'SELECT * FROM veille_collectes ORDER BY date, id')]
+
+    def derniere_collecte(self):
+        rows = self.collectes()
+        return None if not rows else {**rows[-1],
+                                      'resume': json.loads(rows[-1]['resume'])}
 
     def importer_documentes(self, chemin=None):
         """Add the candidates documented in VEILLE_OUTILS.md, with their shown data only.

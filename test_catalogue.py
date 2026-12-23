@@ -21,9 +21,26 @@ def test_persists_across_reopen(tmp_path):
 
 def test_schema_version_and_tables(cat):
     with sqlite3.connect(cat.path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 1
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {'tools', 'tool_projects', 'evaluations'} <= tables
+    assert {'tools', 'tool_projects', 'evaluations',
+            'veille_cache', 'veille_journal', 'veille_collectes'} <= tables
+
+
+def test_v1_database_migrates_and_keeps_tools(tmp_path):
+    path = tmp_path / 'v1.db'
+    cat = Catalogue(path)
+    tool = cat.ajouter('Ancien', 'https://github.com/o/t', licence='MIT')
+    with sqlite3.connect(path) as db:      # état v1 : pas de tables de veille
+        for table in ('veille_cache', 'veille_journal', 'veille_collectes'):
+            db.execute(f'DROP TABLE {table}')
+        db.execute('PRAGMA user_version=1')
+    reopened = Catalogue(path)
+    assert reopened.outil(tool)['licence'] == 'MIT'
+    with sqlite3.connect(path) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {'veille_cache', 'veille_journal', 'veille_collectes'} <= tables
 
 
 def test_future_schema_is_refused(tmp_path):
