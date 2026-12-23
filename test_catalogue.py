@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from catalogue import CRITERES, DOCUMENTE, Catalogue, url_canonique
+from catalogue import CRITERES, DOCUMENTE, Catalogue, url_canonique, verificateur_projets
 from coordinator import Store
 
 
@@ -129,6 +129,18 @@ def test_status_rules(cat):
     assert cat.outil(tool)['statut'] == 'valide'
     with pytest.raises(ValueError, match='justification'):
         cat.modifier(tool, statut='rejete')
+    # La justification d'une décision ne peut pas être effacée tant qu'elle dure.
+    with pytest.raises(ValueError, match='Justification'):
+        cat.modifier(tool, justification=None)
+    cat.modifier(tool, statut='candidat')
+    cat.modifier(tool, justification=None)
+    assert cat.outil(tool)['justification'] is None
+    # Même exigence à la création.
+    with pytest.raises(ValueError, match='justification'):
+        cat.ajouter('Nouveau', 'https://github.com/o/n', statut='valide')
+    cat.ajouter('Nouveau', 'https://github.com/o/n', statut='rejete',
+                justification='Hors périmètre')
+    assert cat.outil_par_url('https://github.com/o/n')['statut'] == 'rejete'
 
 
 def test_documented_candidates_are_imported_without_invention(cat):
@@ -145,6 +157,46 @@ def test_documented_candidates_are_imported_without_invention(cat):
                       'justification'):
             assert row[field] is None, (row['nom'], field)
     assert cat.importer_documentes() == {'lus': 8, 'ajoutes': 0, 'deja': 8}
+
+
+def test_null_note_counts_as_missing(cat):
+    tool = cat.ajouter('Outil', 'https://github.com/o/t')
+    cat.evaluer(tool, 'cout', None, 'Prix inconnu')
+    resume = cat.resume_evaluation(tool)
+    assert resume['criteres_connus'] == 0
+    assert resume['moyenne'] is None
+    assert 'cout' in resume['manquants']
+    assert len(resume['manquants']) == len(CRITERES)
+
+
+def test_concurrent_adds_are_deduplicated(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    path = tmp_path / 'catalogue.db'
+    cats = [Catalogue(path) for _ in range(8)]
+    barrier = Barrier(len(cats))
+
+    def ajouter(cat):
+        barrier.wait()
+        return cat.ajouter('Outil', 'https://github.com/o/t')
+
+    with ThreadPoolExecutor(max_workers=len(cats)) as pool:
+        ids = list(pool.map(ajouter, cats))
+    assert len(set(ids)) == 1
+    assert len(Catalogue(path).lister()) == 1
+
+
+def test_project_reference_checked_against_store(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    project = store.add_project('P', 'owner/repo')
+    cat = Catalogue(tmp_path / 'catalogue.db')
+    tool = cat.ajouter('Outil', 'https://github.com/o/t')
+    verifier = verificateur_projets(store)
+    cat.associer(tool, project, verifier=verifier)
+    assert cat.projets(tool) == [project]
+    with pytest.raises(ValueError, match='project'):
+        cat.associer(tool, 'inconnu', verifier=verifier)
+    assert cat.projets(tool) == [project]
 
 
 def test_unknown_fields_and_tools_are_refused(cat):

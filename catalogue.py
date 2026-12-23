@@ -45,6 +45,23 @@ def url_canonique(url: str) -> str:
     return urlunsplit((scheme, netloc, parts.path.rstrip('/'), parts.query, ''))
 
 
+def verificateur_projets(store):
+    """Read-only project-id check against the existing coordinator Store.
+
+    The store keeps the business data; the catalogue only references its ids,
+    so its ``projects`` table is queried without importing or modifying
+    ``coordinator.py``.
+    """
+    def existe(project_id):
+        db = sqlite3.connect(store.path, timeout=10)
+        try:
+            return db.execute('SELECT 1 FROM projects WHERE id=?',
+                              (project_id,)).fetchone() is not None
+        finally:
+            db.close()
+    return existe
+
+
 def _texte(valeur, nom, obligatoire=False):
     if valeur is None and not obligatoire:
         return None
@@ -121,29 +138,46 @@ class Catalogue:
         champs = self._valider_champs(champs)
         champs.pop('url_canonique', None)      # l'URL est déjà fixée par `canonique`
         champs.setdefault('statut', 'candidat')
+        if (champs['statut'] in ('valide', 'rejete')
+                and not (champs.get('justification') or '').strip()):
+            raise ValueError('A justification is required for validated or rejected tools')
+
+        def fusionner(db, ident):
+            for cle, valeur in champs.items():
+                if valeur is not None:
+                    db.execute(f'UPDATE tools SET {cle}=COALESCE({cle}, ?) WHERE id=?',
+                               (valeur, ident))
+            db.execute('UPDATE tools SET maj_le=? WHERE id=?', (maintenant(), ident))
+            return ident
+
         with self.transaction() as db:
+            # Verrou d'écriture dès la lecture : deux ajouts du même outil ne
+            # peuvent pas se croire tous deux absents.
+            db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
                              (canonique,)).fetchone()
             if row is not None:
-                for cle, valeur in champs.items():
-                    if valeur is not None:
-                        db.execute(f'UPDATE tools SET {cle}=COALESCE({cle}, ?) WHERE id=?',
-                                   (valeur, row[0]))
-                db.execute('UPDATE tools SET maj_le=? WHERE id=?', (maintenant(), row[0]))
-                return row[0]
+                return fusionner(db, row[0])
             ident = str(uuid4())
             date = maintenant()
-            db.execute(
-                'INSERT INTO tools(id,nom,url_canonique,categorie,usage,licence,'
-                'version_observee,version_installee,date_verification,activite,'
-                'compatible_windows,couts,statut,justification,cree_le,maj_le) '
-                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (ident, nom, canonique, champs.get('categorie'), champs.get('usage'),
-                 champs.get('licence'), champs.get('version_observee'),
-                 champs.get('version_installee'), champs.get('date_verification'),
-                 champs.get('activite'), champs.get('compatible_windows'),
-                 champs.get('couts'), champs['statut'], champs.get('justification'),
-                 date, date))
+            try:
+                db.execute(
+                    'INSERT INTO tools(id,nom,url_canonique,categorie,usage,licence,'
+                    'version_observee,version_installee,date_verification,activite,'
+                    'compatible_windows,couts,statut,justification,cree_le,maj_le) '
+                    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (ident, nom, canonique, champs.get('categorie'), champs.get('usage'),
+                     champs.get('licence'), champs.get('version_observee'),
+                     champs.get('version_installee'), champs.get('date_verification'),
+                     champs.get('activite'), champs.get('compatible_windows'),
+                     champs.get('couts'), champs['statut'], champs.get('justification'),
+                     date, date))
+            except sqlite3.IntegrityError:
+                row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
+                                 (canonique,)).fetchone()
+                if row is None:
+                    raise
+                return fusionner(db, row[0])
             return ident
 
     def modifier(self, tool_id, **champs):
@@ -156,6 +190,7 @@ class Catalogue:
         if not champs:
             raise ValueError('Nothing to update')
         with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT statut, justification FROM tools WHERE id=?',
                              (tool_id,)).fetchone()
             if row is None:
@@ -163,6 +198,13 @@ class Catalogue:
             if ('statut' in champs and champs['statut'] in ('valide', 'rejete')
                     and not (champs.get('justification') or '').strip()):
                 raise ValueError('A justification is required for validated or rejected tools')
+            statut_apres = champs.get('statut', row[0])
+            justification_apres = (champs['justification'] if 'justification' in champs
+                                   else row[1])
+            if (statut_apres in ('valide', 'rejete')
+                    and not (justification_apres or '').strip()):
+                raise ValueError('Justification cannot be removed while the tool '
+                                 'is validated or rejected')
             assignments = ', '.join(f'{cle}=?' for cle in champs)
             try:
                 db.execute(f'UPDATE tools SET {assignments}, maj_le=? WHERE id=?',
@@ -231,8 +273,11 @@ class Catalogue:
 
     # --------------------------------------------------------------- projects
 
-    def associer(self, tool_id, project_id):
+    def associer(self, tool_id, project_id, verifier=None):
+        """Link a tool to a project id; ``verifier`` can check it against the Store."""
         project_id = _texte(project_id, 'project id', obligatoire=True)
+        if verifier is not None and not verifier(project_id):
+            raise ValueError('Unknown project')
         with self.transaction() as db:
             if db.execute('SELECT 1 FROM tools WHERE id=?', (tool_id,)).fetchone() is None:
                 raise ValueError('Unknown tool')
@@ -286,7 +331,9 @@ class Catalogue:
         notes = [row['note'] for row in evals.values() if row['note'] is not None]
         return {'criteres_connus': len(notes),
                 'moyenne': round(sum(notes) / len(notes), 2) if notes else None,
-                'manquants': [c for c in CRITERES if c not in evals],
+                # Une ligne évaluée sans note reste un critère manquant.
+                'manquants': [c for c in CRITERES
+                              if (evals.get(c) or {}).get('note') is None],
                 'evaluations': evals}
 
     # ------------------------------------------------------- documented seeds
