@@ -48,6 +48,27 @@ def test_invalid_path(checkout, path):
         collect_sources(checkout, [path])
 
 
+def test_deterministic_structure_extraction():
+    from framing_sources import extraire_structure
+    texte = ("# Titre\n\n| Chantier | Etat |\n|---|---|\n| A | fait |\n| B | ouvert |\n\n"
+             "- item un\n- item deux\n\n```\n# pas un titre\n```\n")
+    extrait = extraire_structure(texte)
+    assert '[H1] Titre' in extrait
+    assert 'A | fait' in extrait and 'B | ouvert' in extrait
+    assert '[item] - item un' in extrait
+    assert 'pas un titre' not in extrait
+    assert extraire_structure(texte) == extrait          # déterministe, sans IA
+    borne = extraire_structure(texte, max_chars=20)
+    assert len(borne) <= 20
+
+
+def test_collection_includes_the_deterministic_structure(checkout):
+    _commit(checkout, {'TASKS.md': '# Suivi\n\n| Chantier | Etat |\n|---|---|\n| A | fait |\n'})
+    data = collect_project(checkout)
+    assert '[H1] Suivi' in data['structure']
+    assert 'A | fait' in data['structure']
+
+
 def test_generic_selection_does_not_depend_on_project_layout(checkout):
     _commit(checkout, {'docs/GUIDE.md': 'guide', 'TASKS.md': 'taches',
                        'notes/SUIVI.md': 'suivi', 'README.md': 'readme'})

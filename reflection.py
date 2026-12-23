@@ -168,6 +168,10 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     sources, absent = donnees['sources'], donnees['missing']
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
+    if donnees.get('structure'):
+        # Extraction déterministe : l'IA comprend et rapproche, elle n'a pas à
+        # retrouver seule les titres, tableaux et listes déjà écrits.
+        sources['structure déterministe des documents (titres, tableaux, listes)'] = donnees['structure']
     sources['inventaire local en lecture seule'] = local_state(root)
     sources.update(facts or {})
     with snapshot(root, revision) as (folder, files):

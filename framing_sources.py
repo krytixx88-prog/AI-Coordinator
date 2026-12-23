@@ -97,6 +97,56 @@ def etat_sources(root, precedents=None):
             'disparus': disparus}
 
 
+def extraire_structure(texte, *, max_chars=6000):
+    """Deterministic outline of what a document already states structurally.
+
+    Headings, table rows and list items, with their line number for
+    traceability, code fences ignored. No AI and no project-specific rule:
+    the same text always gives the same outline, bounded by ``max_chars``.
+    """
+    lignes = texte.splitlines()
+    sortie, total, dans_code, i = [], 0, False, 0
+
+    def garder(entree):
+        nonlocal total
+        if total + len(entree) + 1 > max_chars:
+            if total + 1 <= max_chars:
+                sortie.append('…')
+            return False
+        sortie.append(entree)
+        total += len(entree) + 1
+        return True
+
+    while i < len(lignes):
+        nue = lignes[i].strip()
+        if nue.startswith('```'):
+            dans_code = not dans_code
+            i += 1
+            continue
+        if dans_code or not nue:
+            i += 1
+            continue
+        if nue.startswith('#'):
+            niveau = len(nue) - len(nue.lstrip('#'))
+            if not garder(f"[H{niveau}] {nue[niveau:].strip()} (ligne {i + 1})"):
+                break
+        elif nue.startswith('|'):
+            if not garder(f"[tableau] (ligne {i + 1})"):
+                break
+            while i < len(lignes) and lignes[i].strip().startswith('|'):
+                cellules = ' | '.join(c.strip() for c in lignes[i].strip().strip('|').split('|'))
+                if cellules and set(cellules) - set('-:| '):
+                    if not garder(f"  {cellules}"):
+                        return '\n'.join(sortie)
+                i += 1
+            continue
+        elif re.match(r'^([-*]|\d+[.)])\s+', nue):
+            if not garder(f"[item] {nue} (ligne {i + 1})"):
+                break
+        i += 1
+    return '\n'.join(sortie)
+
+
 def _tronquer_utf8(data: bytes) -> bytes:
     """Longest prefix that is valid UTF-8 (an incomplete last character is cut)."""
     while data:
@@ -136,6 +186,7 @@ def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
     etat = etat_sources(root, precedents)
     restant = max_chars
     sources, missing, manifeste, reutilises = {}, [], {}, []
+    structure, reste_structure = [], 8000
     rang_lu = 0
     for chemin in ordre:
         if not isinstance(chemin, str) or not chemin or '\\' in chemin or ':' in chemin:
@@ -172,14 +223,21 @@ def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
         part = _tronquer_utf8(data[:budget])
         rang_lu += 1
         morceaux = _decouper(part)
-        sources[revision + ':' + chemin] = ''.join(m[3] for m in morceaux)
+        texte_lu = ''.join(m[3] for m in morceaux)
+        sources[revision + ':' + chemin] = texte_lu
         manifeste[chemin] = {'oid': oid, 'segments': [
             {'start': m[0], 'end': m[1], 'digest': m[2]} for m in morceaux]}
+        if reste_structure > 0:
+            extrait = extraire_structure(texte_lu, max_chars=min(2000, reste_structure))
+            if extrait:
+                structure.append(f"## {chemin}\n{extrait}")
+                reste_structure -= len(extrait) + len(chemin) + 4
         restant -= len(part)
         if len(part) < len(data):
             missing.append(f'{chemin}: partiel ({len(part)} sur {len(data)} octets lus)')
     return {'revision': revision, 'sources': sources, 'missing': missing,
             'manifeste': manifeste, 'reutilises': reutilises,
+            'structure': '\n'.join(structure)[:8000],
             'inchange': etat['inchange'] and not manifeste,
             'etat': etat, 'budget_reste': restant}
 
