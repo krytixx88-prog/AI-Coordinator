@@ -2,3 +2,5 @@
 Lot 1 : persistance projets/missions, transitions atomiques et récupération explicite implémentées. Six tests présents ; exécution à vérifier, aucun résultat attesté pour ce lot. Restent migrations, journal des transitions, validation Python 3.12/Windows et orchestration de l'arrêt des workers. Lots 2–7 à faire. Aucun agent connecté.
 
 Cadrage intelligent : protocole documenté et obligatoire dans AGENTS.md ; automatisation, tests et validation réelle à faire. Voir docs/PROTOCOLE_CADRAGE.md.
+
+Lot 1 — mise à jour : migration SQLite v0→v1, journal atomique création/transitions/reprise et confirmation explicite workers_stopped=True implémentés. Dix tests présents, non exécutés lors de cette livraison. Validation Windows/Python 3.12 et arrêt réel des workers restent ouverts ; aucun worker connecté. La confirmation est déclarative, pas une preuve d'arrêt. Commits 2b91d56 et 1705b5a.
