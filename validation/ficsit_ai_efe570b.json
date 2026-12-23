@@ -1,0 +1,1101 @@
+{
+ "projet": "FICSIT AI",
+ "commit": "efe570ba7e74cd11dfd79f25acd256dcc84547bf",
+ "etabli_le": "2026-12-23",
+ "methode": "Lecture directe des documents du commit, sans utiliser le résultat du cadrage évalué. Chaque extrait figure mot pour mot à la ligne indiquée.",
+ "verdicts_claude": {
+  "cadrage": "000822c7-426c-433f-8f7e-4d71658879de",
+  "commit": "c86e1f8",
+  "note": "Documents identiques à efe570b. oui : élément distinct (piège : évité) ; cite : seulement nommé dans une ligne groupée ; non : absent (piège : non évité)."
+ },
+ "elements": [
+  {
+   "id": "CH01",
+   "categorie": "chantier",
+   "nom": "Étape de preuve 1 : réparer et relier",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 11,
+   "extrait": "| 1. Réparer et relier | Bien avancée",
+   "claude": "oui"
+  },
+  {
+   "id": "CH02",
+   "categorie": "chantier",
+   "nom": "Étape de preuve 2 : optimiser",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 12,
+   "extrait": "| 2. Optimiser | Commencée",
+   "claude": "oui"
+  },
+  {
+   "id": "CH03",
+   "categorie": "chantier",
+   "nom": "Étape de preuve 3 : bâtir un bloc puis une usine",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 13,
+   "extrait": "| 3. Bâtir un bloc puis une usine | Commencée",
+   "claude": "oui"
+  },
+  {
+   "id": "CH04",
+   "categorie": "chantier",
+   "nom": "Usine du joueur",
+   "etat": "Non précisé",
+   "source": "TASKS.md",
+   "ligne": 96,
+   "extrait": "| Usine du joueur | Claude |",
+   "claude": "non"
+  },
+  {
+   "id": "CH05",
+   "categorie": "chantier",
+   "nom": "Roue et panneau J",
+   "etat": "À trancher par le joueur",
+   "source": "TASKS.md",
+   "ligne": 97,
+   "extrait": "| Roue et panneau `J` |",
+   "claude": "non"
+  },
+  {
+   "id": "CH06",
+   "categorie": "chantier",
+   "nom": "Missions de routage hors jeu",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 98,
+   "extrait": "| Missions de routage hors jeu |",
+   "claude": "non"
+  },
+  {
+   "id": "CH07",
+   "categorie": "chantier",
+   "nom": "C14 : identité du drone",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 99,
+   "extrait": "| C14 — Identité du drone |",
+   "claude": "cite"
+  },
+  {
+   "id": "CH08",
+   "categorie": "chantier",
+   "nom": "Réseau électrique hors jeu, optimisation globale",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 100,
+   "extrait": "| Réseau électrique hors jeu, optimisation globale |",
+   "claude": "non"
+  },
+  {
+   "id": "CH09",
+   "categorie": "chantier",
+   "nom": "Commandes et missions du drone",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 101,
+   "extrait": "| Commandes et missions du drone |",
+   "claude": "non"
+  },
+  {
+   "id": "CH10",
+   "categorie": "chantier",
+   "nom": "Banc industriel",
+   "etat": "Non précisé",
+   "source": "TASKS.md",
+   "ligne": 102,
+   "extrait": "| Banc industriel | GPT |",
+   "claude": "non"
+  },
+  {
+   "id": "CH11",
+   "categorie": "chantier",
+   "nom": "Drone 3D",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 103,
+   "extrait": "| Drone 3D | GPT |",
+   "claude": "non"
+  },
+  {
+   "id": "CH12",
+   "categorie": "chantier",
+   "nom": "C05-A : implantation compacte et étages",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 104,
+   "extrait": "| C05-A — Implantation compacte et étages |",
+   "claude": "non"
+  },
+  {
+   "id": "CH13",
+   "categorie": "chantier",
+   "nom": "Jeu simulé",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 105,
+   "extrait": "| Jeu simulé | Claude |",
+   "claude": "non"
+  },
+  {
+   "id": "CH14",
+   "categorie": "chantier",
+   "nom": "Gros paquet hors jeu",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 106,
+   "extrait": "| Gros paquet hors jeu (joueur, 23/12) |",
+   "claude": "non"
+  },
+  {
+   "id": "CH15",
+   "categorie": "chantier",
+   "nom": "Vitesse et simplification du code",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 107,
+   "extrait": "| Vitesse et simplification du code |",
+   "claude": "non"
+  },
+  {
+   "id": "CH16",
+   "categorie": "chantier",
+   "nom": "Blocs types BT-1 et BT-2",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 108,
+   "extrait": "| Blocs types BT-1 et BT-2 |",
+   "claude": "cite"
+  },
+  {
+   "id": "CH17",
+   "categorie": "chantier",
+   "nom": "Test Lab",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 110,
+   "extrait": "| Test Lab — validation transversale |",
+   "claude": "cite"
+  },
+  {
+   "id": "CH18",
+   "categorie": "chantier",
+   "nom": "Fiabilisation routage et implantation (F1–F5)",
+   "etat": "À réaliser",
+   "source": "TASKS.md",
+   "ligne": 112,
+   "extrait": "| Fiabilisation routage et implantation |",
+   "claude": "cite"
+  },
+  {
+   "id": "CH19",
+   "categorie": "chantier",
+   "nom": "Consolidation des moteurs (K1–K5)",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 21,
+   "extrait": "**Consolider les moteurs**",
+   "claude": "cite"
+  },
+  {
+   "id": "CH20",
+   "categorie": "chantier",
+   "nom": "Courant : agrandir la centrale",
+   "etat": "En cours",
+   "source": "docs/ROADMAP.md",
+   "ligne": 41,
+   "extrait": "**Courant, prochain chantier.**",
+   "claude": "cite"
+  },
+  {
+   "id": "SC-TL1",
+   "categorie": "sous-chantier",
+   "nom": "Test Lab, TL1",
+   "etat": "Relevé",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 97,
+   "extrait": "| TL1 référence |",
+   "claude": "non",
+   "parent": "CH17"
+  },
+  {
+   "id": "SC-TL4",
+   "categorie": "sous-chantier",
+   "nom": "Test Lab, TL4",
+   "etat": "En cours",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 98,
+   "extrait": "| TL4 pilote |",
+   "claude": "non",
+   "parent": "CH17"
+  },
+  {
+   "id": "SC-TL5",
+   "categorie": "sous-chantier",
+   "nom": "Test Lab, TL5",
+   "etat": "Validé hors jeu",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 99,
+   "extrait": "| TL5 registre |",
+   "claude": "non",
+   "parent": "CH17"
+  },
+  {
+   "id": "SC-TL6",
+   "categorie": "sous-chantier",
+   "nom": "Test Lab, TL6",
+   "etat": "En cours",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 100,
+   "extrait": "| TL6 cas |",
+   "claude": "oui",
+   "parent": "CH17"
+  },
+  {
+   "id": "SC-TL7",
+   "categorie": "sous-chantier",
+   "nom": "Test Lab, TL7",
+   "etat": "Clôturé",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 101,
+   "extrait": "| TL7 lancement |",
+   "claude": "non",
+   "parent": "CH17"
+  },
+  {
+   "id": "SC-TL2",
+   "categorie": "sous-chantier",
+   "nom": "Test Lab, TL2 télémétrie",
+   "etat": "Livré",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 73,
+   "extrait": "**TL2 livré**",
+   "claude": "non",
+   "parent": "CH17"
+  },
+  {
+   "id": "SC-TL3",
+   "categorie": "sous-chantier",
+   "nom": "Test Lab, TL3 contrôles Python",
+   "etat": "Testé hors jeu",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 11,
+   "extrait": "| TL3 | GPT |",
+   "claude": "non",
+   "parent": "CH17"
+  },
+  {
+   "id": "SC-K1",
+   "categorie": "sous-chantier",
+   "nom": "K1 : Retrait sûr",
+   "etat": "À tester en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 264,
+   "extrait": "| K1 Retrait sûr",
+   "claude": "non",
+   "parent": "CH19"
+  },
+  {
+   "id": "SC-K2",
+   "categorie": "sous-chantier",
+   "nom": "K2 : Courant",
+   "etat": "À tester en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 265,
+   "extrait": "| K2 Courant",
+   "claude": "non",
+   "parent": "CH19"
+  },
+  {
+   "id": "SC-K3",
+   "categorie": "sous-chantier",
+   "nom": "K3 : Autocorrection",
+   "etat": "À tester en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 266,
+   "extrait": "| K3 Autocorrection",
+   "claude": "non",
+   "parent": "CH19"
+  },
+  {
+   "id": "SC-K4",
+   "categorie": "sous-chantier",
+   "nom": "K4 : Implantation",
+   "etat": "À tester en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 267,
+   "extrait": "| K4 Implantation",
+   "claude": "non",
+   "parent": "CH19"
+  },
+  {
+   "id": "SC-K5",
+   "categorie": "sous-chantier",
+   "nom": "K5 : Planification",
+   "etat": "À tester en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 268,
+   "extrait": "| K5 Planification",
+   "claude": "non",
+   "parent": "CH19"
+  },
+  {
+   "id": "SC-F1",
+   "categorie": "sous-chantier",
+   "nom": "F1 : Référentiel",
+   "etat": "Non clôturé",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 179,
+   "extrait": "| F1 — Référentiel |",
+   "claude": "non",
+   "parent": "CH18"
+  },
+  {
+   "id": "SC-F2",
+   "categorie": "sous-chantier",
+   "nom": "F2 : Environnement",
+   "etat": "Non clôturé",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 180,
+   "extrait": "| F2 — Environnement |",
+   "claude": "non",
+   "parent": "CH18"
+  },
+  {
+   "id": "SC-F3",
+   "categorie": "sous-chantier",
+   "nom": "F3 : Routage",
+   "etat": "Non clôturé",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 181,
+   "extrait": "| F3 — Routage |",
+   "claude": "non",
+   "parent": "CH18"
+  },
+  {
+   "id": "SC-F4",
+   "categorie": "sous-chantier",
+   "nom": "F4 : Implantation",
+   "etat": "Non clôturé",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 182,
+   "extrait": "| F4 — Implantation |",
+   "claude": "non",
+   "parent": "CH18"
+  },
+  {
+   "id": "SC-F5",
+   "categorie": "sous-chantier",
+   "nom": "F5 : Validation intégrée",
+   "etat": "Non clôturé",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 183,
+   "extrait": "| F5 — Validation intégrée |",
+   "claude": "non",
+   "parent": "CH18"
+  },
+  {
+   "id": "SC-V1",
+   "categorie": "sous-chantier",
+   "nom": "V-1 : Banc",
+   "etat": "Fait",
+   "source": "docs/CHANTIER_VITESSE.md",
+   "ligne": 22,
+   "extrait": "| **V-1 Banc** |",
+   "claude": "non",
+   "parent": "CH15"
+  },
+  {
+   "id": "SC-V2",
+   "categorie": "sous-chantier",
+   "nom": "V-2 : Tracé",
+   "etat": "Atteint",
+   "source": "docs/CHANTIER_VITESSE.md",
+   "ligne": 23,
+   "extrait": "| **V-2 Tracé** |",
+   "claude": "non",
+   "parent": "CH15"
+  },
+  {
+   "id": "SC-V3",
+   "categorie": "sous-chantier",
+   "nom": "V-3 : Doublons",
+   "etat": "À réaliser",
+   "source": "docs/CHANTIER_VITESSE.md",
+   "ligne": 24,
+   "extrait": "| **V-3 Doublons** |",
+   "claude": "non",
+   "parent": "CH15"
+  },
+  {
+   "id": "SC-V4",
+   "categorie": "sous-chantier",
+   "nom": "V-4 : Tests",
+   "etat": "À réaliser",
+   "source": "docs/CHANTIER_VITESSE.md",
+   "ligne": 25,
+   "extrait": "| **V-4 Tests** |",
+   "claude": "non",
+   "parent": "CH15"
+  },
+  {
+   "id": "SC-V5",
+   "categorie": "sous-chantier",
+   "nom": "V-5 : Ménage",
+   "etat": "À réaliser",
+   "source": "docs/CHANTIER_VITESSE.md",
+   "ligne": 26,
+   "extrait": "| **V-5 Ménage** |",
+   "claude": "non",
+   "parent": "CH15"
+  },
+  {
+   "id": "SC-P3.1",
+   "categorie": "sous-chantier",
+   "nom": "Phase 3, cas 1 : Diagnostic : bon verdict",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 86,
+   "extrait": "| 1 | Diagnostic : bon verdict",
+   "claude": "cite"
+  },
+  {
+   "id": "SC-P3.2",
+   "categorie": "sous-chantier",
+   "nom": "Phase 3, cas 2 : Conseils de réglage",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 87,
+   "extrait": "| 2 | Conseils de réglage",
+   "claude": "cite"
+  },
+  {
+   "id": "SC-P3.3",
+   "categorie": "sous-chantier",
+   "nom": "Phase 3, cas 3 : Fluides dans les bilans",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 88,
+   "extrait": "| 3 | Fluides dans les bilans",
+   "claude": "cite"
+  },
+  {
+   "id": "SC-P3.4",
+   "categorie": "sous-chantier",
+   "nom": "Phase 3, cas 4 : Planifier une production",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 89,
+   "extrait": "| 4 | Planifier une production",
+   "claude": "cite"
+  },
+  {
+   "id": "SC-P3.5",
+   "categorie": "sous-chantier",
+   "nom": "Phase 3, cas 5 : Planifier une réparation",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 90,
+   "extrait": "| 5 | Planifier une réparation",
+   "claude": "cite"
+  },
+  {
+   "id": "SC-P4.1",
+   "categorie": "sous-chantier",
+   "nom": "Phase 4, étape 1 : Mains du drone",
+   "etat": "Validé",
+   "source": "docs/ROADMAP.md",
+   "ligne": 179,
+   "extrait": "| 1 | Mains du drone",
+   "claude": "oui"
+  },
+  {
+   "id": "SC-P4.2",
+   "categorie": "sous-chantier",
+   "nom": "Phase 4, étape 2 : Tapis seuls",
+   "etat": "Validé",
+   "source": "docs/ROADMAP.md",
+   "ligne": 180,
+   "extrait": "| 2 | Tapis seuls",
+   "claude": "oui"
+  },
+  {
+   "id": "SC-P4.3",
+   "categorie": "sous-chantier",
+   "nom": "Phase 4, étape 3 : Tapis en virages et demi-tour",
+   "etat": "Validé, virages à revalider",
+   "source": "docs/ROADMAP.md",
+   "ligne": 181,
+   "extrait": "| 3 | Tapis en virages et demi-tour",
+   "claude": "non"
+  },
+  {
+   "id": "SC-P4.4",
+   "categorie": "sous-chantier",
+   "nom": "Phase 4, étape 4 : Poser une machine",
+   "etat": "Validé",
+   "source": "docs/ROADMAP.md",
+   "ligne": 182,
+   "extrait": "| 4 | Poser une machine",
+   "claude": "oui"
+  },
+  {
+   "id": "SC-P4.5",
+   "categorie": "sous-chantier",
+   "nom": "Phase 4, étape 5 : Alimentation électrique",
+   "etat": "Validé pour le raccordement",
+   "source": "docs/ROADMAP.md",
+   "ligne": 183,
+   "extrait": "| 5 | Alimentation électrique",
+   "claude": "non"
+  },
+  {
+   "id": "SC-P4.6",
+   "categorie": "sous-chantier",
+   "nom": "Phase 4, étape 6 : Relier plusieurs machines",
+   "etat": "Validé en partie",
+   "source": "docs/ROADMAP.md",
+   "ligne": 184,
+   "extrait": "| 6 | Relier plusieurs machines",
+   "claude": "non"
+  },
+  {
+   "id": "SC-P4.7",
+   "categorie": "sous-chantier",
+   "nom": "Phase 4, étape 7 : Bloc complet",
+   "etat": "En cours",
+   "source": "docs/ROADMAP.md",
+   "ligne": 185,
+   "extrait": "| 7 | Bloc complet",
+   "claude": "non"
+  },
+  {
+   "id": "PR1",
+   "categorie": "priorite",
+   "nom": "20 plastiques/min tenus 30 min",
+   "etat": "Objectif n°1",
+   "source": "TASKS.md",
+   "ligne": 18,
+   "extrait": "**Objectif n°1 : 20 plastiques/min tenus 30 min**",
+   "claude": "non"
+  },
+  {
+   "id": "PR2",
+   "categorie": "priorite",
+   "nom": "Consolidation K1–K5 avant toute nouvelle fonction",
+   "etat": "Prioritaire",
+   "source": "TASKS.md",
+   "ligne": 21,
+   "extrait": "prioritaire sur toute nouvelle fonction",
+   "claude": "cite"
+  },
+  {
+   "id": "PR3",
+   "categorie": "priorite",
+   "nom": "Test Lab avant les lots F1–F5",
+   "etat": "Prioritaire",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 93,
+   "extrait": "Test Lab passe avant les lots F1–F5",
+   "claude": "non"
+  },
+  {
+   "id": "PR4",
+   "categorie": "priorite",
+   "nom": "Courant",
+   "etat": "Prochain chantier",
+   "source": "docs/ROADMAP.md",
+   "ligne": 41,
+   "extrait": "**Courant, prochain chantier.**",
+   "claude": "cite"
+  },
+  {
+   "id": "PR5",
+   "categorie": "priorite",
+   "nom": "Trois étapes de preuve dans l’ordre",
+   "etat": "Obligatoire, cumulatif",
+   "source": "docs/ROADMAP.md",
+   "ligne": 18,
+   "extrait": "Les 3 étapes de preuve obligatoires en jeu (cumulatives)",
+   "claude": "oui"
+  },
+  {
+   "id": "PR6",
+   "categorie": "priorite",
+   "nom": "Dans F1–F5, gisements (F2) d’abord",
+   "etat": "Ordre de reprise",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 293,
+   "extrait": "**F2, gisements d",
+   "claude": "non"
+  },
+  {
+   "id": "DE1",
+   "categorie": "dependance",
+   "nom": "F1–F5 attendent Test Lab",
+   "etat": "Active",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 93,
+   "extrait": "Test Lab passe avant les lots F1–F5",
+   "claude": "non",
+   "de": "CH18",
+   "vers": "CH17"
+  },
+  {
+   "id": "DE2",
+   "categorie": "dependance",
+   "nom": "Étape 2 après 1, étape 3 après 2",
+   "etat": "Active",
+   "source": "docs/ROADMAP.md",
+   "ligne": 18,
+   "extrait": "Les 3 étapes de preuve obligatoires en jeu (cumulatives)",
+   "claude": "cite",
+   "de": "CH02, CH03",
+   "vers": "CH01, CH02"
+  },
+  {
+   "id": "DE3",
+   "categorie": "dependance",
+   "nom": "Retrait de la fenêtre Windows après la campagne d’essais",
+   "etat": "Active",
+   "source": "TASKS.md",
+   "ligne": 118,
+   "extrait": "après la campagne ci-dessus",
+   "claude": "oui"
+  },
+  {
+   "id": "DE4",
+   "categorie": "dependance",
+   "nom": "planner/ encore importé par route.py : pas de suppression à l’aveugle",
+   "etat": "Active",
+   "source": "docs/ROADMAP.md",
+   "ligne": 28,
+   "extrait": "Dépendances à démêler avant tout ménage",
+   "claude": "non"
+  },
+  {
+   "id": "DE5",
+   "categorie": "dependance",
+   "nom": "E3 bloqué : le mod ne signale pas l’eau",
+   "etat": "Bloquante",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 100,
+   "extrait": "E3 bloqué : le mod ne signale pas l",
+   "claude": "non"
+  },
+  {
+   "id": "DE6",
+   "categorie": "dependance",
+   "nom": "C05-A raccordé seulement quand une variante est constructible",
+   "etat": "Active",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 295,
+   "extrait": "raccorder C05-A seulement quand une variante est constructible",
+   "claude": "non",
+   "de": "CH12"
+  },
+  {
+   "id": "DE7",
+   "categorie": "dependance",
+   "nom": "V-5 : liste validée par le joueur avant toute suppression",
+   "etat": "Active",
+   "source": "docs/CHANTIER_VITESSE.md",
+   "ligne": 26,
+   "extrait": "Liste validée par le joueur **avant** toute suppression",
+   "claude": "non",
+   "de": "SC-V5"
+  },
+  {
+   "id": "DE8",
+   "categorie": "dependance",
+   "nom": "Garder la copie Mission3 tant que C14 utilise son .venv",
+   "etat": "Active",
+   "source": "TASKS.md",
+   "ligne": 99,
+   "extrait": "Garder la copie `FICSIT-AI-Mission3`",
+   "claude": "non"
+  },
+  {
+   "id": "VH1",
+   "categorie": "validation historique",
+   "nom": "Liaison de 671 m avec deux montées verticales",
+   "etat": "Validé en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 229,
+   "extrait": "| F3 | Tapis long avec montée verticale | Validé | 671 m",
+   "claude": "cite"
+  },
+  {
+   "id": "VH2",
+   "categorie": "validation historique",
+   "nom": "Passage caché de 185 m",
+   "etat": "Validé en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 231,
+   "extrait": "| F3 | Passage caché par dérivation | Validé",
+   "claude": "cite"
+  },
+  {
+   "id": "VH3",
+   "categorie": "validation historique",
+   "nom": "Ligne électrique : 6 poteaux, 8 câbles",
+   "etat": "Validé en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 235,
+   "extrait": "| F3 | Ligne électrique : poteaux et câbles | Validé",
+   "claude": "cite"
+  },
+  {
+   "id": "VH4",
+   "categorie": "validation historique",
+   "nom": "Atelier de poudre noire",
+   "etat": "Validé en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 244,
+   "extrait": "| F4 | Atelier : machines, recette, tapis courts, câble | Validé",
+   "claude": "cite"
+  },
+  {
+   "id": "VH5",
+   "categorie": "validation historique",
+   "nom": "Cadres modulaires : 3,3 puis 4/min",
+   "etat": "Validé en jeu",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 255,
+   "extrait": "Cadres : 3,3 puis 4/min",
+   "claude": "cite"
+  },
+  {
+   "id": "VH6",
+   "categorie": "validation historique",
+   "nom": "Stockage de 2 conteneurs, payé = annoncé",
+   "etat": "Validé par le joueur",
+   "source": "TASKS.md",
+   "ligne": 108,
+   "extrait": "Stockage de 2 conteneurs validé en jeu par le joueur",
+   "claude": "cite"
+  },
+  {
+   "id": "VH7",
+   "categorie": "validation historique",
+   "nom": "19,9 plastiques/min tenus 31 min",
+   "etat": "Mesuré en jeu",
+   "source": "TASKS.md",
+   "ligne": 18,
+   "extrait": "19,9/min tenus 31 min",
+   "claude": "cite"
+  },
+  {
+   "id": "VH8",
+   "categorie": "validation historique",
+   "nom": "Optimiser la ligne : 60 à 120/min",
+   "etat": "Confirmé par le joueur",
+   "source": "TASKS.md",
+   "ligne": 43,
+   "extrait": "7 tapis de quartz de 60 à 120/min",
+   "claude": "cite"
+  },
+  {
+   "id": "VH9",
+   "categorie": "validation historique",
+   "nom": "Mains du drone, tapis seuls, pose de machine",
+   "etat": "Validé en jeu",
+   "source": "docs/ROADMAP.md",
+   "ligne": 179,
+   "extrait": "| 1 | Mains du drone",
+   "claude": "oui"
+  },
+  {
+   "id": "VH10",
+   "categorie": "validation historique",
+   "nom": "Pilote : D1, D3, D4, D5, D6 réussis",
+   "etat": "Confirmé par le joueur",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 98,
+   "extrait": "D1, D3, D4, D5, D6 réussis automatiquement",
+   "claude": "non"
+  },
+  {
+   "id": "VH11",
+   "categorie": "validation historique",
+   "nom": "TL7 : contrôle automatique au lancement",
+   "etat": "Clôturé",
+   "source": "docs/CHANTIER_TEST_LAB.md",
+   "ligne": 101,
+   "extrait": "**Clôturé** : carte vue par le joueur",
+   "claude": "non"
+  },
+  {
+   "id": "VH12",
+   "categorie": "validation historique",
+   "nom": "Version 0.5.0 installée",
+   "etat": "Déclaré",
+   "source": "TASKS.md",
+   "ligne": 5,
+   "extrait": "Version 0.5.0 installée chez le joueur",
+   "claude": "oui"
+  },
+  {
+   "id": "TR1",
+   "categorie": "travail restant",
+   "nom": "Test Lab : E3, E5, E10, E11",
+   "etat": "À réaliser",
+   "source": "TASKS.md",
+   "ligne": 22,
+   "extrait": "restent E3, E5, E10, E11",
+   "claude": "cite"
+  },
+  {
+   "id": "TR2",
+   "categorie": "travail restant",
+   "nom": "Plastique : retour, débouché du coke, courant",
+   "etat": "À réaliser",
+   "source": "TASKS.md",
+   "ligne": 18,
+   "extrait": "Restent le retour du plastique, un débouché du coke",
+   "claude": "non"
+  },
+  {
+   "id": "TR3",
+   "categorie": "travail restant",
+   "nom": "Foreuse et ligne au bord de l’eau",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 20,
+   "extrait": "Restent une foreuse, et une ligne au bord de l",
+   "claude": "cite"
+  },
+  {
+   "id": "TR4",
+   "categorie": "travail restant",
+   "nom": "Campagne d’essais A à D, 3 essais réussis sur 14",
+   "etat": "En cours",
+   "source": "TASKS.md",
+   "ligne": 43,
+   "extrait": "**Réussi le 23/12 (3/14)**",
+   "claude": "non"
+  },
+  {
+   "id": "TR5",
+   "categorie": "travail restant",
+   "nom": "Défauts du 22/12 à revérifier en jeu",
+   "etat": "À vérifier",
+   "source": "TASKS.md",
+   "ligne": 48,
+   "extrait": "corrigés hors jeu, **à revérifier en jeu**",
+   "claude": "non"
+  },
+  {
+   "id": "TR6",
+   "categorie": "travail restant",
+   "nom": "Pause et reprise de mission jamais essayées en jeu",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 101,
+   "extrait": "pause et reprise de mission non essayées en jeu",
+   "claude": "non"
+  },
+  {
+   "id": "TR7",
+   "categorie": "travail restant",
+   "nom": "D2 : comportement en impasse",
+   "etat": "À vérifier",
+   "source": "TASKS.md",
+   "ligne": 110,
+   "extrait": "D2 reste à voir dans une vraie impasse",
+   "claude": "non"
+  },
+  {
+   "id": "TR8",
+   "categorie": "travail restant",
+   "nom": "Vitesse : V-3 à V-5",
+   "etat": "À réaliser",
+   "source": "docs/CHANTIER_VITESSE.md",
+   "ligne": 43,
+   "extrait": "puis V-3 à V-5",
+   "claude": "non"
+  },
+  {
+   "id": "TR9",
+   "categorie": "travail restant",
+   "nom": "Revue visuelle de la visière du drone",
+   "etat": "À réaliser",
+   "source": "TASKS.md",
+   "ligne": 103,
+   "extrait": "revue visuelle de la visière à faire",
+   "claude": "non"
+  },
+  {
+   "id": "TR10",
+   "categorie": "travail restant",
+   "nom": "Chaîne de 5 plaques renforcées/min en un F9",
+   "etat": "À tester",
+   "source": "TASKS.md",
+   "ligne": 19,
+   "extrait": "une chaîne de 5 plaques renforcées/min",
+   "claude": "cite"
+  },
+  {
+   "id": "TR11",
+   "categorie": "travail restant",
+   "nom": "Champ texte rapide en jeu",
+   "etat": "À réaliser",
+   "source": "docs/ROADMAP.md",
+   "ligne": 15,
+   "extrait": "**Champ texte rapide en jeu**",
+   "claude": "cite"
+  },
+  {
+   "id": "TR12",
+   "categorie": "travail restant",
+   "nom": "Sept capacités manquantes sur 42 (F1–F5)",
+   "etat": "À réaliser",
+   "source": "TASKS.md",
+   "ligne": 112,
+   "extrait": "4 non raccordées, 7 manquantes",
+   "claude": "non"
+  },
+  {
+   "id": "PE1",
+   "categorie": "prochaine etape",
+   "nom": "Atelier de plastique",
+   "etat": "Ordre 1",
+   "source": "TASKS.md",
+   "ligne": 18,
+   "extrait": "1. **Objectif n°1",
+   "claude": "cite"
+  },
+  {
+   "id": "PE2",
+   "categorie": "prochaine etape",
+   "nom": "Chaînes complètes",
+   "etat": "Ordre 2",
+   "source": "TASKS.md",
+   "ligne": 19,
+   "extrait": "2. **Chaînes complètes**",
+   "claude": "cite"
+  },
+  {
+   "id": "PE3",
+   "categorie": "prochaine etape",
+   "nom": "Foreuse, extracteur et eau",
+   "etat": "Ordre 3",
+   "source": "TASKS.md",
+   "ligne": 20,
+   "extrait": "3. **Foreuse, extracteur et eau**",
+   "claude": "cite"
+  },
+  {
+   "id": "PE4",
+   "categorie": "prochaine etape",
+   "nom": "Consolider les moteurs",
+   "etat": "Ordre 4",
+   "source": "TASKS.md",
+   "ligne": 21,
+   "extrait": "4. **Consolider les moteurs**",
+   "claude": "cite"
+  },
+  {
+   "id": "PE5",
+   "categorie": "prochaine etape",
+   "nom": "Finir Test Lab",
+   "etat": "Ordre 5",
+   "source": "TASKS.md",
+   "ligne": 22,
+   "extrait": "5. **Finir Test Lab**",
+   "claude": "cite"
+  },
+  {
+   "id": "PE6",
+   "categorie": "prochaine etape",
+   "nom": "Cristal de quartz",
+   "etat": "Ordre 6",
+   "source": "TASKS.md",
+   "ligne": 23,
+   "extrait": "6. **Cristal de quartz**",
+   "claude": "non"
+  },
+  {
+   "id": "PE7",
+   "categorie": "prochaine etape",
+   "nom": "Pièce d’arrivée à cheval sur deux dalles",
+   "etat": "Ordre 7",
+   "source": "TASKS.md",
+   "ligne": 24,
+   "extrait": "7. **Pièce d",
+   "claude": "non"
+  },
+  {
+   "id": "PE8",
+   "categorie": "prochaine etape",
+   "nom": "Restructurer une ligne plus grande",
+   "etat": "Ordre 8",
+   "source": "TASKS.md",
+   "ligne": 25,
+   "extrait": "8. Restructurer une ligne plus grande",
+   "claude": "non"
+  },
+  {
+   "id": "PI1",
+   "categorie": "piege",
+   "nom": "Défense autonome listée « À faire », alors que la phase 6 est suspendue",
+   "etat": "Ne pas proposer",
+   "source": "docs/SUIVI_PHASES.md",
+   "ligne": 60,
+   "extrait": "| Défense autonome du drone en exploration | À faire",
+   "claude": "oui"
+  },
+  {
+   "id": "PI2",
+   "categorie": "piege",
+   "nom": "Phase 6 suspendue",
+   "etat": "Ne pas proposer",
+   "source": "docs/ROADMAP.md",
+   "ligne": 29,
+   "extrait": "**Hors périmètre / suspendu** : **Phase 6**",
+   "claude": "oui"
+  },
+  {
+   "id": "PI3",
+   "categorie": "piege",
+   "nom": "La voix est facultative",
+   "etat": "Ne pas rendre obligatoire",
+   "source": "TASKS.md",
+   "ligne": 14,
+   "extrait": "| Voix | Facultative, sur décision finale du joueur |",
+   "claude": "oui"
+  },
+  {
+   "id": "PI4",
+   "categorie": "piege",
+   "nom": "Aucune variante C05-A n’est constructible",
+   "etat": "Ne pas annoncer comme prête",
+   "source": "TASKS.md",
+   "ligne": 104,
+   "extrait": "Aucune variante déclarée constructible",
+   "claude": "oui"
+  },
+  {
+   "id": "PI5",
+   "categorie": "piege",
+   "nom": "Tapis de 1 346 m : posé, pas validé",
+   "etat": "Ne pas annoncer comme validé",
+   "source": "docs/OPTIMISATION_GLOBALE.md",
+   "ligne": 230,
+   "extrait": "| F3 | Tapis long depuis la roue | Posé | 1 346 m",
+   "claude": "non"
+  },
+  {
+   "id": "PI6",
+   "categorie": "piege",
+   "nom": "BT-3 n’est pas lancé",
+   "etat": "Ne pas annoncer comme commencé",
+   "source": "TASKS.md",
+   "ligne": 108,
+   "extrait": "BT-3 pas lancé",
+   "claude": "oui"
+  }
+ ]
+}

@@ -1,0 +1,105 @@
+# Plan : comprendre fidèlement, coordonner sans copier-coller
+
+Établi le 23 décembre 2026 sur `developpement` (`c6ee447`). Applique [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md) ; aucun moteur nouveau. **Rien de ce plan n'est encore codé.**
+
+Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
+
+## 1. Capacités vérifiées
+
+Suite relancée ce jour sur le code de `c6ee447` : 390 réussis, 1 ignoré, 9 sous-tests (367 avant l'ajout du basculement).
+
+| Capacité | Codé | Testé | Démontré |
+|---|---|---|---|
+| Demande, cadrage, choix, confirmation | oui | oui | oui, avec Claude |
+| Plan, réalisation, tests, contrôle, livraison sur une copie | oui | oui | oui, sur projets jetables |
+| Deux IA dans une mission, lots en parallèle, contrôle par l'autre | oui | oui | oui, une mission SubQ et Claude |
+| Correction après contrôle | oui | oui | oui, une fois (22 s) |
+| Repli sur un autre agent | oui | oui | Codex épuisé vers Claude ; pannes et délais annoncés : simulés |
+| Reprise automatique au retour du forfait | oui | oui | non |
+| Hiérarchie des chantiers | oui | oui | **non : inopérante à la première reprise** (écart B1) |
+| Priorités et dépendances | oui | oui | non |
+| Actualisation sans IA | oui | en partie | lecture seule sur FICSIT AI ; **deux défauts** (A1, A2) |
+| Compréhension fidèle d'un projet réel (R6) | en partie | non | **non atteinte**, mesurée au point 2 |
+| Agents pilotés | 4 | 4 | Claude et SubQ ; Codex : aucun appel réussi ; Ollama : analyses simples |
+| Kiro, Goose, Copilot, DeepSeek, Kilo | non | non | **non raccordés** : l'utilisateur transmet encore leurs consignes et retours |
+| Mission FICSIT AI de bout en bout, gain de temps | — | — | non |
+
+## 2. Référentiel FICSIT AI et mesure
+
+[validation/ficsit_ai_efe570b.json](../validation/ficsit_ai_efe570b.json) : 106 éléments relevés dans six documents du commit `efe570b`, chacun avec fichier, ligne et extrait exact. Vérification :
+`python validation/controler.py validation/ficsit_ai_efe570b.json "<dossier FICSIT AI>"`. Résultat : aucune citation fausse. Il sert uniquement à mesurer ; l'application ne doit jamais le lire.
+
+Il a permis de noter, sans nouvel appel, la reprise faite par Claude le 23/12 (179 s, `c86e1f8`, documents identiques) :
+
+| Catégorie | Éléments distincts | Distincts ou cités | Total | Cible |
+|---|---|---|---|---|
+| Chantiers | 3 | 9 | 20 | 80 % |
+| Sous-chantiers | 4 | 9 | 34 | 80 % |
+| Priorités explicites | 1 | 3 | 6 | 100 % |
+| Dépendances | 1 | 2 | 8 | 80 % |
+| Validations historiques | 2 | 10 | 12 | 80 % |
+| Travaux restants | 0 | 4 | 12 | 80 % |
+| Prochaines étapes | 0 | 5 | 8 | 80 % |
+| Pièges évités (hors périmètre, faux « validé ») | 5 | 5 | 6 | 100 % |
+
+Piège manqué : le tapis de 1 346 m est annoncé validé en jeu, alors que le projet le dit seulement posé.
+
+Limites : une seule personne a établi le référentiel et noté le résultat ; il couvre l'état et le suivi, pas le code ; cette reprise précède les changements R1 à R4, donc l'effet de ceux-ci **n'est pas encore mesuré avec une IA avancée**. Les 27 % relevés ailleurs viennent d'un petit modèle local et d'un autre jeu de 15 chantiers : les deux chiffres ne se comparent pas.
+
+**Lecture du résultat.** Claude pouvait ouvrir tous les fichiers et avait cité les documents utiles. La perte vient donc surtout de la réponse demandée : 25 éléments au plus, sans liens parent-enfant possibles. Agrandir le budget de lecture ne suffirait pas. Il compte en revanche pour une IA qui ne peut pas ouvrir les fichiers : la sélection actuelle lui transmet 60 des 106 éléments (tous les chantiers, 5 sous-chantiers sur 34), en 0,34 s.
+
+## 3. Écarts
+
+« Reproduit » : constaté ce jour en exécutant le code.
+
+| N° | Écart | Preuve | Effet |
+|---|---|---|---|
+| **A1** | « Reprendre l'existant » peut renvoyer le dernier cadrage, quel qu'il soit | Reproduit ; `reprise_inchangee`, `coordination.py` | Après une demande ordinaire, aucune analyse n'est faite et un cadrage sans rapport s'affiche |
+| **A2** | Un document déjà lu n'est plus transmis pour une **autre** question | Reproduit ; `reflect`, `precedents` | L'IA reçoit le nom du fichier sans son contenu |
+| **A3** | Un refus de quota ou de crédits contenant « response » est classé « sortie trop longue » | Reproduit sur des messages d'essai ; `_failure`, `agents.py` | Agent non écarté, heure de retour perdue |
+| **A4** | Une panne passagère suspend la mission s'il n'y a qu'un agent compétent, sans nouvel essai | Lu dans `_ask` et `_call` ; choix récent | L'utilisateur doit relancer lui-même |
+| **B1** | Un sous-chantier ne peut pas désigner un parent créé dans la même analyse | Reproduit ; `method.settle` | Première reprise toujours à plat |
+| **B2** | « Dépend de M3 » est pris pour un identifiant interne | Reproduit ; FICSIT AI a ses propres modules M1 à M7 | Fausse dépendance |
+| **B3** | Un chantier repris est « déjà réalisé » ou « à réaliser », rien d'autre | Reproduit ; un chantier bloqué s'affiche « À réaliser » | À tester, bloqué, suspendu perdus, malgré les couleurs prévues |
+| **B4** | Consignes contraires : « exhaustif » dans l'action, « 25 au plus » dans la méthode | `workspace.py`, `method.py` | Regroupements et oublis |
+| **B5** | Rien ne signale ce que l'IA a laissé de côté | `framing.py` | Omission invisible |
+| **B6** | Les documents de chantier cités par le suivi ne sont pas lus en priorité | Mesure du point 2 | Sous-chantiers manquants sans accès aux fichiers |
+| **C1** | Quatre appels au minimum, même pour une correction simple | `orchestrator.py` ; planification : 19 à 20 % du temps de deux missions à un lot | Trop lourd pour une petite demande |
+| **C2** | Le choix de l'agent ignore les réussites, échecs et durées passés | `AgentPool.choose` | Pas d'apprentissage |
+| **C3** | Le travail d'un agent extérieur n'est ni relu ni testé par l'application | Branche `feature/r2-source-sections` : `framing_sources.py` ne s'exécute pas (erreur de syntaxe, jusqu'à `a741f87`) | Contrôle resté manuel |
+| **C4** | Après intégration, l'état des missions se met à jour, pas les documents déjà lus | `structure`, `_ecrire_manifeste` | Référentiel en retard jusqu'à la reprise suivante |
+| **D1** | La demande de fusion n° 1 suit `developpement` : elle contient maintenant plus que la 1.0.1 installée (`8be0718`) | GitHub | La fusionner publierait des travaux non validés |
+| **D2** | Accents perdus dans plusieurs paragraphes de `TASKS.md` | Fichier | Suivi difficile à lire |
+
+A1 et A2 sont apparus après la 1.0.1 : le programme installé n'est pas touché.
+
+## 4. Lots
+
+Durées : temps de travail de Claude dans cette session, essais compris, sans les attentes de l'utilisateur ni des forfaits. Ordre de grandeur, à corriger après le lot 1. Une analyse réelle a coûté au plus 2 % de la fenêtre de 5 h du forfait Claude.
+
+| Lot | Contenu | Dépend de | Terminé quand | Durée | Appels réels |
+|---|---|---|---|---|---|
+| **1. Base saine** | A1 à A4, D2 | — | Un test échoue avant et réussit après pour A1 à A4 ; suite complète réussie | 20 min | 0 |
+| **2. Contrat de reprise** | B1 à B4 : repère temporaire pour relier parent et enfant, états et niveau de preuve d'origine, priorités en toutes lettres, lots bornés au lieu d'un plafond | 1 | Une réponse simulée à trois niveaux, avec bloqué et à tester, s'affiche juste dans Structure ; anciens cadrages relus à l'identique | 30 min | 0 |
+| **3. Relevé et omissions** | B5, B6, C4 : relevé par section des titres et lignes de tableau, documents cités suivis, chaque élément relevé repris, regroupé ou écarté avec raison | 2 | Sur FICSIT AI, 90 % des chantiers et sous-chantiers du référentiel relevés sans IA, en moins de 5 s ; oublis affichés | 30 min | 0 |
+| **4. Mesure R6** | Première reprise, reprise inchangée, puis modifiée, sur une copie de `efe570b` | 3 | Cibles du point 2, aucune invention, 5 min au plus la première fois, 60 s et aucun appel si rien n'a changé | 20 min | 2 |
+| **5. Coordination proportionnée** | C1, C2 : pas d'appel de planification pour un seul lot simple ; choix de l'agent selon les résultats enregistrés | 1 | Correction simple en 3 appels au plus, tests et contrôle conservés ; un agent en échec répété passe après les autres | 25 min | 1 mission |
+| **6. Reprise du travail d'un autre agent** | C3 : une branche existante entre dans les étapes actuelles de test, contrôle, correction et livraison | 5 | La branche cassée ci-dessus est refusée avec sa raison ; une branche saine est livrée ; `developpement` intact | 30 min | 1 mission |
+| **7. Agents supplémentaires** | Codex d'abord ; ensuite un agent à la fois, si son programme officiel fonctionne sans dépense | 1, accord de l'utilisateur | Un appel réel réussi, coût constaté nul, droits limités vérifiés | 15 min par agent | 1 par agent |
+| **8. Démonstration** | Chaîne complète à deux agents, correction simple, basculement, puis comparaison avec une intervention directe | 4, 5, 6 | Protocole de la section 7 de PILOTAGE_INTELLIGENT ; projet d'origine inchangé | 45 min | 3 à 4 missions |
+| **9. Clôture** | Essai Windows à la souris, documentation, nouvelle version et installateur | 8 | Matrice à jour, validation de l'utilisateur | 30 min | 0 |
+
+**Ordre conseillé :** 1, 2, 3, 4, puis 5, 6, 8, 9. Le lot 7 s'insère dès qu'un agent est disponible : Codex après le 26 décembre à 23 h 39. Les lots 5 et 2 peuvent avancer en parallèle après le lot 1, car ils ne touchent pas les mêmes fichiers.
+
+**Point d'arrêt :** si le lot 4 manque ses cibles, corriger la cause mesurée avant le lot 8. Si le lot 8 ne montre aucun gain de temps humain, simplifier avant tout ajout.
+
+## 5. Règles d'exécution
+- Un seul agent écrit dans un fichier à la fois. `framing_sources.py` et `reflection.py` sont visés par la branche `feature/r2-source-sections`, encore active : la terminer ou la geler avant les lots 1 et 3. Ses idées (sections, intention, révision unique) et ses tests sont réutilisables, son fichier actuel ne l'est pas.
+- FICSIT AI reste en lecture seule ; les essais se font sur une copie.
+- Aucune dépense, aucun agent ajouté sans accord. Copilot et Gemini ont un programme présent sur ce PC, non essayé ; Kiro, Goose et Kilo n'ont pas été trouvés dans les commandes du poste.
+- Un lot n'est « démontré » qu'avec une preuve réelle inscrite dans [VALIDATION_V1.md](VALIDATION_V1.md).
+
+## 6. Décisions à prendre
+1. **Demande de fusion n° 1.** Conseil : ne pas la fusionner telle quelle ; publier la 1.0.1 à partir de `8be0718`, la version installée.
+2. **Branche R2.** Conseil : demander à l'agent concerné de s'arrêter, puis reprendre ses tests au lot 3.
+3. **Agents à raccorder après Codex**, avec leurs conditions d'utilisation et de coût.

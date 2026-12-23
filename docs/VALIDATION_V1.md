@@ -183,9 +183,12 @@ Rapprochement de [CONTRAT_DE_CONFIANCE.md](CONTRAT_DE_CONFIANCE.md) avec les pre
 
 ## Lots T, M, V — mise en conformité R1–R6, 23 décembre 2026 (suite de la session)
 
-Résultats mesurés à ajouter ici après essais réels souris/clavier (R5/R6) et intégration lots C/S.
+Référentiel indépendant FICSIT AI (`efe570b`) et mesure de la reprise du 23/12 par Claude, antérieure à R1–R6 : 9 chantiers sur 20, 9 sous-chantiers sur 34, 3 priorités sur 6 distincts ou cités. **R6 non atteinte** ; effet de R1 à R4 non mesuré avec une IA avancée. Détail, défauts reproduits et suite : [PLAN_COORDINATION.md](PLAN_COORDINATION.md).
+
+Restent les essais réels à la souris et au clavier (R5).
 
 
+## Validations différées
 Aucune n'est présentée comme acquise.
 1. **Codex** : premier appel réel, par l'utilisateur, après le 26 décembre à 23 h 39.
 2. **FICSIT AI** : le pilote se poursuit en utilisation réelle. Il mesurera le temps gagné et la mission complète depuis le programme installé. Le projet n'a pas été modifié.
