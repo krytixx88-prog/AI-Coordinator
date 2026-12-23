@@ -1,0 +1,4 @@
+interface:
+  display_name: "Coordinator Engineering"
+  short_description: "Develop AI Coordinator itself"
+  default_prompt: "Use $coordinator-engineering for this AI Coordinator change."
