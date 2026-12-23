@@ -78,6 +78,34 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertNotIn("Aucun blocage détecté", home.blockers_empty_message)
         self.assertEqual(home.agents_headline, "Non raccordé")
 
+    def test_project_without_executor_separates_applicable_checks(self) -> None:
+        rec = ProjectRecord(project_id="p", name="Découvert",
+                            root_path="C:/projets/ficsit",
+                            git_branch="developpement", git_commit="a" * 40)
+        vide = ConfigValidationResult(valid=False, config_path="",
+                                      error="Aucune configuration TOML fournie.")
+        snap = ProjectLiveSnapshot(project=rec, validation=vide)
+        home = build_project_home_summary(
+            snap,
+            executor_available=True,
+            scoping_available=False,
+            agents_available=False,
+            saved_intent_draft="",
+            all_projects_count=1,
+        )
+        tr = home.technical_readiness
+        self.assertFalse(tr.executor_configured)
+        # Seules les vérifications du projet comptent dans le pourcentage.
+        self.assertEqual([libelle for libelle, _ in tr.steps],
+                         ["Dossier du projet renseigné", "Dépôt Git lu"])
+        self.assertEqual(tr.percent, 100)
+        self.assertEqual(len(tr.executor_steps), 3)
+        self.assertEqual(home.snapshot.display_status, "discovery_only")
+        # L'accueil montre le dossier, pas le chemin d'un TOML.
+        self.assertEqual(home.technical_details["Dossier du projet"], "C:/projets/ficsit")
+        self.assertNotIn("Fichier de configuration", home.technical_details)
+        self.assertIn("Non configuré", home.technical_details["Exécuteur"])
+
     def test_home_summary_analyzed_clean_and_suspended(self) -> None:
         rec = _make_record()
         valid_cfg = ConfigValidationResult(

@@ -61,3 +61,12 @@ les capacités non raccordées.
   ? Configuration invalide ? : il s'affiche ? D?couverte seule ?, avec le chemin conserv? et sa nature
   pr?cis?e. Un TOML qui contient des cl?s de l'ex?cuteur reste une configuration invalide ? corriger.
 - Test de non-r?gression : `tests/test_gui_project_discovery.py` et l'int?gration de `test_gui_services.py`.
+
+## Accueil : dossier et v?rifications applicables (23/12/2026)
+- L'en-t?te du projet actif affiche le dossier du projet (avec branche/commit d?tect?s), jamais le chemin
+  d'un TOML. Les d?tails techniques montrent le dossier et l'?tat de l'ex?cuteur, pas le TOML.
+- Les v?rifications techniques sont s?par?es : les ?tapes applicables au projet (dossier renseign?, d?p?t
+  Git lu) comptent dans le pourcentage affich? ; celles qui exigent un ex?cuteur configur? (configuration,
+  v?rification ex?cut?e, dernier r?sultat conforme) sont list?es ? part et non compt?es.
+- Un projet sans TOML peut donc afficher une pr?paration projet compl?te tout en indiquant clairement que
+  l'ex?cuteur n'est pas configur?.

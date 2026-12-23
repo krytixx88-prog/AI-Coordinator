@@ -254,6 +254,9 @@ class TechnicalReadinessSummary:
     percent: int | None
     label: str
     steps: tuple[tuple[str, bool], ...] = ()
+    # Vérifications qui exigent un exécuteur configuré, gardées à part.
+    executor_configured: bool = True
+    executor_steps: tuple[tuple[str, bool], ...] = ()
 
 
 @dataclass(frozen=True)

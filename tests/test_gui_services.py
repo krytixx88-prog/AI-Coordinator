@@ -328,6 +328,10 @@ class TestPySide6UISmoke(unittest.TestCase):
             self.assertIsNotNone(badge)
             self.assertEqual(badge.text(), "Découverte seule")
             self.assertGreaterEqual(vue.table.columnWidth(3), badge.sizeHint().width())
+            # L'accueil identifie le projet par son dossier, pas par un TOML.
+            sous_titre = win.dashboard_view.hero_subtitle.text()
+            self.assertIn(str(tmp), sous_titre)
+            self.assertNotIn(".toml", sous_titre)
             win.close()
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

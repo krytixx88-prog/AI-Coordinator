@@ -132,21 +132,41 @@ def build_project_home_summary(
         and not snapshot.suspended
         and not snapshot.cleanup_failed
     )
-    steps = (
-        ("Configuration validée", cfg_ok),
-        ("Dépôt propre et aligné", repo_clean),
+    etapes_executeur = (
+        ("Configuration de l'exécuteur", cfg_ok),
         ("Vérification exécutée", has_run),
         ("Dernier résultat conforme", last_clean_pass),
     )
+    if cfg_ok:
+        steps = (
+            ("Configuration validée", cfg_ok),
+            ("Dépôt propre et aligné", repo_clean),
+            ("Vérification exécutée", has_run),
+            ("Dernier résultat conforme", last_clean_pass),
+        )
+        executeur_requis: tuple[tuple[str, bool], ...] = ()
+        libelle = f"{sum(1 for _, d in steps if d)} / {len(steps)} étapes vérifiées"
+    else:
+        # Sans exécuteur, seules les vérifications du projet s'appliquent ;
+        # celles de l'exécuteur restent visibles à part.
+        steps = (
+            ("Dossier du projet renseigné",
+             bool(snapshot.project.root_path or snapshot.project.config_path)),
+            ("Dépôt Git lu", bool(snapshot.project.git_commit or snapshot.git_commit)),
+        )
+        executeur_requis = etapes_executeur
+        libelle = f"{sum(1 for _, d in steps if d)} / {len(steps)} étapes projet vérifiées"
     completed = sum(1 for _, done in steps if done)
-    percent = round((completed / len(steps)) * 100)
+    percent = round((completed / len(steps)) * 100) if steps else None
     tech_readiness = TechnicalReadinessSummary(
         analyzed=True,
         completed_steps=completed,
         total_steps=len(steps),
         percent=percent,
-        label=f"{completed} / {len(steps)} étapes vérifiées",
+        label=libelle,
         steps=steps,
+        executor_configured=cfg_ok,
+        executor_steps=executeur_requis,
     )
 
     if cfg_ok:
@@ -405,7 +425,7 @@ def build_project_home_summary(
     tech: dict[str, str] = {
         "Identifiant projet": snapshot.project.project_id,
         "Dossier du projet": snapshot.project.root_path or snapshot.project.location or "Non renseigné",
-        "Fichier de configuration": snapshot.project.config_path or "Aucun (découverte seule)",
+        "Exécuteur": "Configuré" if cfg_ok else "Non configuré (découverte et analyse seules)",
         "Dépôt surveillé": snapshot.validation.repo_path or "—",
         "Branche attendue / active": f"{snapshot.validation.branch or '—'} / {snapshot.git_branch or '—'}",
         "Commit HEAD": snapshot.git_commit or "—",

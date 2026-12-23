@@ -292,14 +292,16 @@ class DashboardView(QWidget):
             self.hero_status.set_status(snap.display_status)
 
             meta_bits = []
-            if snap.validation.branch:
-                meta_bits.append(f"branche {snap.validation.branch}")
+            dossier = snap.project.root_path or snap.project.location
+            if dossier:
+                meta_bits.append(dossier)
+            branche = snap.project.git_branch or snap.validation.branch
+            if branche:
+                meta_bits.append(f"branche {branche}")
             if snap.last_tested_commit:
                 meta_bits.append(f"commit {snap.last_tested_commit[:8]}")
             elif snap.git_commit:
                 meta_bits.append(f"HEAD {snap.git_commit[:8]}")
-            if not meta_bits:
-                meta_bits.append(snap.project.config_path)
             self.hero_subtitle.setText("  ·  ".join(meta_bits))
             self.empty_actions.setVisible(False)
             self.intent_card.setVisible(True)
@@ -344,7 +346,11 @@ class DashboardView(QWidget):
 
         if tr.steps:
             step_parts = [f"{'✓' if ok else '○'} {label}" for label, ok in tr.steps]
-            self.tech_detail.setText("   ".join(step_parts))
+            texte = "   ".join(step_parts)
+            if tr.executor_steps:
+                texte += "   ·   exécuteur requis : " + ", ".join(
+                    label for label, _ in tr.executor_steps)
+            self.tech_detail.setText(texte)
         else:
             self.tech_detail.setText("Configuration · Dépôt · Vérification · Nettoyage")
 
