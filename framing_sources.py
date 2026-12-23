@@ -15,6 +15,7 @@ def collect_sources(root, paths=DEFAULT_PATHS, *, max_chars=30000):
         raise ValueError('Invalid source budget')
     def git(*args):
         return subprocess.run(['git', *prefix(root), *args], capture_output=True,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                               timeout=10, check=True)
     revision = git('rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
     sources, missing = {}, []

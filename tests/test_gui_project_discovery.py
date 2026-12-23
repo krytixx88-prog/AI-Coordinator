@@ -213,7 +213,7 @@ class ProjectStoreDiscoveryTests(unittest.TestCase):
 
         from ai_coordinator_gui.theme import resolve_status_style
 
-        self.assertEqual(resolve_status_style("discovery_only")[0], "Découverte seule")
+        self.assertEqual(resolve_status_style("discovery_only")[0], "Vérifications non configurées")
         self.assertNotEqual(resolve_status_style("discovery_only")[0],
                             resolve_status_style("config_error")[0])
 

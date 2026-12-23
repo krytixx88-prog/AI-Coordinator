@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from ..motion import fade_in
 from ..theme import PALETTE
 
 
@@ -24,7 +23,6 @@ class DisclosureRow(QWidget):
         super().__init__()
         self._title = title
         self._expanded = bool(default_expanded)
-        self._anim = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -78,12 +76,10 @@ class DisclosureRow(QWidget):
     def is_expanded(self) -> bool:
         return self._expanded
 
-    def set_expanded(self, expanded: bool, *, animate: bool = False) -> None:
+    def set_expanded(self, expanded: bool) -> None:
         self._expanded = bool(expanded)
         self.toggle_btn.setText(self._header_text())
         self.body_widget.setVisible(self._expanded)
-        if self._expanded and animate:
-            self._anim = fade_in(self.body_widget, duration_ms=150)
 
     def clear_body(self) -> None:
         while self.body_layout.count():
@@ -119,4 +115,4 @@ class DisclosureRow(QWidget):
             self.body_layout.addWidget(row)
 
     def toggle(self) -> None:
-        self.set_expanded(not self._expanded, animate=True)
+        self.set_expanded(not self._expanded)

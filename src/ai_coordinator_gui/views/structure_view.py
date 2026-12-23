@@ -1,0 +1,329 @@
+"""Structure : composition et avancement du projet, tirés du référentiel et des missions."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QStyledItemDelegate,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..theme import PALETTE
+from ..widgets.icons import icon, pixmap
+from .dashboard_view import label, link
+
+TONES = {"ok": ("valide", "status_ok"), "set": ("valide", "accent"), "info": ("dossier", "accent"),
+         "wait": ("attente", "status_wait"), "none": ("avenir", "text_muted")}
+NODE = Qt.ItemDataRole.UserRole
+PHASE, STEP, PLAIN, GAP = 42, 40, 32, 8
+
+
+class RowSize(QStyledItemDelegate):
+    def sizeHint(self, option, index) -> QSize:  # type: ignore[override]
+        tree = self.parent()
+        item = tree.itemFromIndex(index)
+        node = item.data(0, NODE)
+        height = PHASE if item.parent() is None else STEP if node.get("value") is not None else PLAIN
+        return QSize(200, height + (GAP if tree.closes_card(item) else 0))
+
+
+class ReferenceTree(QTreeWidget):
+    """Une carte par phase ; ses éléments s'ouvrent dans la même carte (maquette 02)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("Reference")
+        self.setAccessibleName("Référentiel du projet")
+        self.setColumnCount(1)
+        self.setHeaderHidden(True)
+        self.setRootIsDecorated(False)
+        self.setIndentation(0)
+        self.setExpandsOnDoubleClick(False)
+        self.setVerticalScrollMode(QTreeWidget.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setItemDelegate(RowSize(self))
+        self.itemClicked.connect(lambda item, _column: item.setExpanded(not item.isExpanded()))
+        for signal in (self.itemExpanded, self.itemCollapsed):
+            signal.connect(lambda _item: self.scheduleDelayedItemsLayout())
+
+    def closes_card(self, item: QTreeWidgetItem) -> bool:
+        following = self.itemBelow(item)
+        return following is None or following.parent() is None
+
+    def drawRow(self, painter, option, index) -> None:  # type: ignore[override]
+        item = self.itemFromIndex(index)
+        node, depth, parent = item.data(0, NODE), 0, item.parent()
+        while parent is not None:
+            depth, parent = depth + 1, parent.parent()
+        last = self.closes_card(item)
+        rect = QRectF(option.rect).adjusted(0, 0, 0, -GAP if last else 0)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # Fond de carte : arrondi en haut sur la phase, en bas sur la dernière ligne visible
+        painter.setClipRect(rect)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(PALETTE["bg_surface"]))
+        painter.drawRoundedRect(rect.adjusted(0, 0 if depth == 0 else -20, 0, 0 if last else 20), 10, 10)
+        if item is self.currentItem():
+            painter.setBrush(QColor(PALETTE["bg_selection"]))
+            if self.hasFocus():
+                painter.setPen(QPen(QColor(PALETTE["accent"]), 1))
+            painter.drawRoundedRect(rect.adjusted(3.5, 3.5, -3.5, -3.5), 7, 7)
+        left, middle = rect.left() + 10 + 24 * depth, rect.center().y()
+        value = node.get("value")
+        line = QRectF(rect.left(), rect.top(), rect.width(), rect.height() - (10 if value is not None else 0))
+        mark, color = TONES[node["tone"]]
+
+        def draw(kind: str, tone: str, x: float, size: int) -> None:
+            painter.drawPixmap(QPointF(x, line.center().y() - size / 2), pixmap(kind, PALETTE[tone], size))
+
+        if item.childCount():
+            draw("bas" if item.isExpanded() else "droite", "text_primary", left, 14)
+        if depth == 0:
+            draw(mark, color, left + 20, 16)
+        elif not item.childCount():
+            draw("enfant", "text_muted", left, 12)
+        left += 44 if depth == 0 else 20
+        font = QFont(self.font())
+        font.setPixelSize(14 if depth == 0 else 13)
+        painter.setFont(font)
+        state_width = painter.fontMetrics().horizontalAdvance(node["state"])
+        right = rect.right() - 12
+        painter.setPen(QColor(PALETTE[color if node["tone"] != "none" else "text_secondary"]))
+        painter.drawText(QRectF(right - state_width, line.top(), state_width + 1, line.height()),
+                         Qt.AlignmentFlag.AlignVCenter, node["state"])
+        if depth == 0:
+            font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(font)
+        painter.setPen(QColor(PALETTE["text_primary"]))
+        room = right - state_width - 16 - left
+        painter.drawText(QRectF(left, line.top(), room, line.height()), Qt.AlignmentFlag.AlignVCenter,
+                         painter.fontMetrics().elidedText(node["label"], Qt.TextElideMode.ElideRight, int(room)))
+        if value is not None:
+            rail = QRectF(left, rect.bottom() - 11, right - left, 4)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#32363C"))
+            painter.drawRoundedRect(rail, 2, 2)
+            if value:
+                rail.setWidth(rail.width() * value / 100)
+                painter.setBrush(QColor(PALETTE["accent"]))
+                painter.drawRoundedRect(rail, 2, 2)
+        painter.restore()
+
+
+class StructureView(QWidget):
+    mission_requested = Signal(str)
+    action_requested = Signal(str)
+    navigate_requested = Signal(str)
+    reference_requested = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._nodes: list[dict] | None = None
+        self._project = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 24, 16)
+        layout.setSpacing(16)
+        head = QVBoxLayout()
+        head.setSpacing(8)
+        self.title = label("", "subtitle")
+        head.addWidget(self.title)
+        head.addWidget(label("Structure du projet", "pageTitle"))
+        layout.addLayout(head)
+
+        # Avancement : seulement ce que la feuille de route et les missions prouvent
+        self.summary = QFrame()
+        self.summary.setObjectName("Card")
+        card = QVBoxLayout(self.summary)
+        card.setContentsMargins(12, 12, 12, 12)
+        card.setSpacing(4)
+        self.progress = label("Avancement prouvé", "subtitle")
+        self.figure = label("", "figure")
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        foot = QHBoxLayout()
+        self.phases, self.steps = label("", "subtitle", wrap=False), label("", "subtitle", wrap=False)
+        foot.addWidget(self.phases, 1)
+        foot.addWidget(self.steps)
+        card.addWidget(self.progress)
+        card.addWidget(self.figure)
+        card.addSpacing(4)
+        card.addWidget(self.bar)
+        card.addLayout(foot)
+        self.analysis = label("", "muted")
+        card.addWidget(self.analysis)
+        layout.addWidget(self.summary)
+
+        # Référentiel absent ou proposition en attente : dit, avec l'action utile
+        self.notice = QFrame()
+        self.notice.setObjectName("OutlineCard")
+        line = QHBoxLayout(self.notice)
+        line.setContentsMargins(12, 8, 12, 8)
+        line.setSpacing(16)
+        self.notice_text = label()
+        self.notice_btn = QPushButton()
+        self.notice_btn.setObjectName("SoftButton")
+        self.notice_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._notice_action = lambda: None
+        self.notice_btn.clicked.connect(lambda: self._notice_action())
+        line.addWidget(self.notice_text, 1)
+        line.addWidget(self.notice_btn)
+        layout.addWidget(self.notice)
+
+        self.content = QWidget()
+        content = QVBoxLayout(self.content)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(8)
+        tools = QHBoxLayout()
+        tools.setSpacing(16)
+        tools.addWidget(label("Référentiel du projet", "sectionTitle"), 1)
+        self.reference_btn, self.expand_btn = link("Ouvrir le document"), link("Tout déplier")
+        self.reference_btn.setToolTip("Référentiel complet et historique des décisions")
+        self.reference_btn.clicked.connect(self.reference_requested)
+        self.expand_btn.clicked.connect(self._toggle_all)
+        tools.addWidget(self.reference_btn)
+        tools.addWidget(self.expand_btn)
+        content.addLayout(tools)
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        self.tree = ReferenceTree()
+        self.tree.currentItemChanged.connect(lambda current, _old: self._show(current))
+        self.tree.itemExpanded.connect(lambda _item: self._expand_text())
+        self.tree.itemCollapsed.connect(lambda _item: self._expand_text())
+        columns.addWidget(self.tree, 5)
+        self.detail = QScrollArea()
+        self.detail.setWidgetResizable(True)
+        self.detail.setFrameShape(QFrame.Shape.NoFrame)
+        self.detail.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.detail.setMinimumWidth(232)
+        columns.addWidget(self.detail, 3)
+        content.addLayout(columns, 1)
+        layout.addWidget(self.content, 1)
+        self._bottom = QWidget()
+        layout.addWidget(self._bottom, 1)
+
+    def update_structure(self, project, data: dict | None) -> None:
+        from method import plural
+
+        self.title.setText(project.name if project else "Aucun projet")
+        for widget in (self.content, self.summary):
+            widget.setVisible(data is not None)
+        self._bottom.setVisible(data is None)
+        if data is None:
+            self._nodes = None
+            self._notice("Aucun projet actif." if project is None else
+                         "La structure n'est pas disponible pour ce projet : son dossier n'est pas renseigné.",
+                         "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
+            return
+        done, total = data["done"], data["total"]
+        self.figure.setText(f"{round(100 * done / total)} %" if total else "Inconnu")
+        self.bar.setVisible(bool(total))
+        self.bar.setValue(round(100 * done / total) if total else 0)
+        settled = sum(node["tone"] == "set" for node in data["nodes"])
+        self.phases.setText(f"{len(data['nodes'])} phases, {plural(settled, 'établie')}")
+        self.steps.setText(f"{plural(done, 'étape prouvée')} sur {total}" if total else "Aucune feuille de route validée")
+        self.analysis.setText(data["analysis"] or "Aucune analyse réalisée.")
+        if data["waiting"]:
+            self._notice("Une proposition attend votre réponse. Ses décisions n'apparaissent pas encore ici.",
+                         "Ouvrir la proposition", lambda: self.navigate_requested.emit("scoping"))
+        elif data["empty"]:
+            self._notice("Référentiel incomplet : aucune décision validée pour ce projet.",
+                         "Établir les fondations", lambda: self.action_requested.emit("fondations"))
+        else:
+            self.notice.hide()
+        self.reference_btn.setVisible(not data["empty"])
+        changed = project.project_id != self._project
+        if data["nodes"] == self._nodes and not changed:
+            return
+        opened = set() if changed else {self._node(i)["id"] for i in self._items()
+                                        if i.isExpanded()}
+        current = None if changed or self.tree.currentItem() is None else self._node(self.tree.currentItem())["id"]
+        self._project, self._nodes = project.project_id, data["nodes"]
+        self.tree.clear()
+        for node in self._nodes:
+            self.tree.addTopLevelItem(self._item(node))
+        for item in self._items():
+            node = self._node(item)
+            item.setExpanded(node["id"] in opened or (changed and node["id"] == "developpement"))
+            if node["id"] == current:
+                self.tree.setCurrentItem(item)
+        if self.tree.currentItem() is None:
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        self._expand_text()
+
+    def _notice(self, text: str, action: str, handler) -> None:
+        self.notice_text.setText(text)
+        self.notice_btn.setText(action)
+        self._notice_action = handler
+        self.notice.show()
+
+    @staticmethod
+    def _node(item: QTreeWidgetItem) -> dict:
+        return item.data(0, NODE)
+
+    def _item(self, node: dict) -> QTreeWidgetItem:
+        item = QTreeWidgetItem([node["label"]])
+        item.setData(0, NODE, node)
+        item.setData(0, Qt.ItemDataRole.AccessibleTextRole, f"{node['label']}, {node['state']}")
+        item.setToolTip(0, node["label"])
+        for child in node["children"]:
+            item.addChild(self._item(child))
+        return item
+
+    def _items(self) -> list[QTreeWidgetItem]:
+        found, queue = [], [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while queue:
+            item = queue.pop(0)
+            found.append(item)
+            queue += [item.child(i) for i in range(item.childCount())]
+        return found
+
+    def _all_open(self) -> bool:
+        return all(i.isExpanded() for i in self._items() if i.childCount())
+
+    def _toggle_all(self) -> None:
+        self.tree.collapseAll() if self._all_open() else self.tree.expandAll()
+        self._expand_text()
+
+    def _expand_text(self) -> None:
+        self.expand_btn.setVisible(any(i.childCount() for i in self._items()))
+        self.expand_btn.setText("Tout replier" if self._all_open() else "Tout déplier")
+
+    def _show(self, item: QTreeWidgetItem | None) -> None:
+        body = QFrame()
+        body.setObjectName("OutlineCard")
+        column = QVBoxLayout(body)
+        column.setContentsMargins(12, 12, 12, 12)
+        column.setSpacing(4)
+        if item is not None:
+            node = self._node(item)
+            column.addWidget(label("DÉTAIL", "eyebrow"))
+            column.addWidget(label(node["label"], "sectionTitle"))
+            state = label(node["state"])
+            state.setStyleSheet(f"color: {PALETTE[TONES[node['tone']][1]]};")
+            column.addWidget(state)
+            for caption, text in node["lines"]:
+                column.addSpacing(8)
+                column.addWidget(label(caption, "muted"))
+                value = label(text)
+                value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                column.addWidget(value)
+            for number, run_id in enumerate(node["runs"], 1):
+                button = QPushButton("Ouvrir la mission" + (f" {number}" if len(node["runs"]) > 1 else ""))
+                button.setObjectName("SoftButton")
+                button.setIcon(icon("missions", PALETTE["nav_active"]))
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.clicked.connect(lambda _checked=False, key=run_id: self.mission_requested.emit(key))
+                column.addSpacing(8)
+                column.addWidget(button)
+        column.addStretch()
+        self.detail.setWidget(body)

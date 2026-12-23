@@ -96,7 +96,9 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertEqual(row.status.text(), expected)
 
     def test_parcours_complet(self) -> None:
-        self.win.navigate_to("scoping", animate=False)
+        from PySide6.QtWidgets import QMessageBox
+
+        self.win.navigate_to("scoping")
         self.envoyer("Rends add plus claire")
         self.assertEqual(self.view.erreur_label.text(), "")
         self.assertFalse(self.view.confirmer_btn.isEnabled())  # une question est ouverte
@@ -117,9 +119,16 @@ class CoordinationGuiTests(unittest.TestCase):
         run = self.vm.coordination.runs.run(run_id)
         self.assertEqual(run["state"], "delivered", run["message"])
         self.assertEqual(self.win.missions_view.metrics["progress"].text(), "100 %")
-        self.assertEqual(self.win.missions_view.spent.text(), "0,00 €")
+        self.assertEqual(self.win.missions_view.metrics["cost"].text(), "0,00 €")
         self.assertIn("a + b", self.sh(self.root, "show", run["branch"] + ":calc.py"))
-        self.win.navigate_to("agents", animate=False)
+        missions = self.win.missions_view
+        self.assertFalse(missions.buttons["integrate"].isHidden())
+        box = "ai_coordinator_gui.views.missions_view.QMessageBox."
+        with patch(box + "question", return_value=QMessageBox.StandardButton.Yes), patch(box + "information"):
+            missions.buttons["integrate"].click()
+        self.assertTrue(missions.buttons["integrate"].isHidden())  # déjà fait : plus proposé
+        self.assertIn("Intégré dans", missions.notice.text())
+        self.win.navigate_to("agents")
         self.attendre(lambda: not self.win.agents_view._runner.busy())
         self.assertGreater(self.win.agents_view.coordinator.count(), 2)
 
@@ -253,6 +262,134 @@ class CoordinationGuiTests(unittest.TestCase):
             dialog.buttons["rejete"].click()
         tool = next(t for t in self.vm.coordination.tools(project, str(self.root)) if t["nom"] == "compileall")
         self.assertEqual((tool["decision_utilisateur"], tool["utilisable"]), ("rejete", False))
+
+    def test_les_huit_actions_restent_modifiables_et_n_appellent_personne(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        scoping = "ai_coordinator_gui.views.scoping_view."
+        for action, button in self.win.dashboard_view.action_buttons.items():
+            self.win.navigate_to("dashboard")
+            with patch(scoping + "QInputDialog.getText", return_value=("", False)), \
+                    patch(scoping + "QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+                button.click()
+            self.attendre(lambda: not self.view._runner.busy())
+            self.assertIs(self.win.stack.currentWidget(), self.view, action)
+            self.assertTrue(self.view.idee_edit.toPlainText().strip(), action)
+            self.assertFalse(self.view.idee_edit.isReadOnly(), action)
+        self.assertEqual(self.prompts, [])
+
+    def test_envoyer_depuis_projet_ouvre_une_nouvelle_demande(self) -> None:
+        page = self.win.dashboard_view
+        self.assertFalse(page.send_btn.isEnabled())
+        page.intent_input.setPlainText("Ajoute la soustraction")
+        page.send_btn.click()
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertIn("Ajoute la soustraction", self.prompts[0])
+        self.assertEqual(page.intent_input.toPlainText(), "")
+        self.win.navigate_to("dashboard")
+        self.assertIn("proposition attend", page.next_label.text())
+
+    def test_projet_actif_et_brouillon_communs_aux_ecrans(self) -> None:
+        first = self.vm.active_project_id
+        other = self.tmp / "autre"
+        other.mkdir()
+        self.vm.add_project(name="Autre", root_path=str(other))
+        self.vm.set_active_project(first)
+        self.win.refresh_all()
+        page = self.win.dashboard_view
+        page.intent_input.setPlainText("À finir")
+        self.win.project_combo.setCurrentIndex(self.win.project_combo.findText("Autre"))
+        self.assertEqual((page.project_combo.currentText(), page.intent_input.toPlainText()), ("Autre", ""))
+        for key, title in (("structure", self.win.structure_view.title), ("missions", self.win.missions_view.heading)):
+            self.win.navigate_to(key)
+            self.assertIn("Autre", title.text())
+        self.win.projects_view.project_opened.emit(first)
+        self.assertEqual((page.project_combo.currentText(), page.intent_input.toPlainText()), ("Projet", "À finir"))
+        self.assertEqual(self.win.project_combo.currentText(), "Projet")
+
+    def test_aucun_programme_n_ouvre_de_console(self) -> None:
+        """Régression : dans l'application installée, Git affichait une fenêtre noire à chaque lecture."""
+        import ast
+
+        for source in (*RACINE.glob("*.py"), *(RACINE / "src").rglob("*.py"), *(RACINE / "executor" / "src").rglob("*.py")):
+            if source.name.startswith("test_"):
+                continue
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr in ("run", "Popen", "check_output", "call")
+                        and getattr(node.func.value, "id", "") == "subprocess"):
+                    names = {k.arg for k in node.keywords}  # start_new_session : branche hors Windows
+                    self.assertTrue({"creationflags", "start_new_session", None} & names, f"{source.name}:{node.lineno}")
+
+    def test_naviguer_ne_relit_pas_le_dossier(self) -> None:
+        with patch.object(self.vm.coordination, "tools", side_effect=AssertionError("relu")):
+            for key in ("structure", "missions", "dashboard"):
+                self.win.navigate_to(key)
+        with patch.object(self.vm.coordination, "tools", return_value=[]) as read:
+            self.win.dashboard_view.refresh_btn.click()
+        self.assertTrue(read.called)
+
+    def test_structure_suit_les_decisions_et_les_preuves(self) -> None:
+        view = self.win.structure_view
+        self.win.navigate_to("structure")
+        self.assertEqual(view.tree.topLevelItemCount(), 7)
+        self.assertEqual(view.figure.text(), "Inconnu")
+        self.assertFalse(view.notice.isHidden())
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        base = self.agent.frame
+        self.agent.frame = lambda c, p: base(c, p) | {"questions": [], "method": [
+            "vision | ajouter | - | Calculer juste", "route | ajouter | ici | Lecture : add lisible",
+            "route | ajouter | - | Suite : soustraction"]}
+        framing = service.reflect(key, str(self.root), "Établis le projet")
+        self.win._update_workspace()
+        self.assertEqual(view.figure.text(), "Inconnu")  # proposé n'est pas validé
+        run_id = service.confirm(framing, key, str(self.root), "auto")
+        self.attendre(lambda: not service.executing(run_id))
+        self.assertEqual(service.runs.run(run_id)["state"], "delivered")
+        self.win._watch()
+        self.assertIn("sur 2", view.steps.text())
+        view._toggle_all()
+        names = [i.text(0) for i in view._items()]
+        self.assertTrue(any(n.startswith("Lecture") for n in names) and "Suite" in names, names)
+        step = next(i for i in view._items() if i.text(0).startswith("Lecture"))
+        self.assertEqual(view._node(step)["runs"], [run_id])
+        view.mission_requested.emit(run_id)
+        self.assertIs(self.win.stack.currentWidget(), self.win.missions_view)
+        self.assertGreater(self.win.missions_view._events, 0)
+
+    def test_ajouter_un_projet_importe_ou_cree_sans_ia(self) -> None:
+        from ai_coordinator_gui.widgets.add_project import AddProjectDialog
+
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.vm.remove_project(self.vm.active_project_id)
+        dialog = AddProjectDialog(self.vm, "importer", self.win)
+        dialog.import_folder.setText(str(self.root))
+        dialog.discover()
+        self.assertIn("developpement", dialog.facts[2].text())
+        dialog.reject()
+        self.assertEqual(self.vm.list_projects(), [])  # annuler ne change rien
+        dialog.analyse_btn.click()
+        self.assertEqual((dialog.action, len(self.vm.list_projects())), ("audit", 1))
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+        again = AddProjectDialog(self.vm, "importer", self.win)
+        again.import_folder.setText(str(self.root))
+        again.save_btn.setEnabled(True)
+        again.save_btn.click()
+        self.assertIn("déjà", again.error.text())
+
+        create = AddProjectDialog(self.vm, "creer", self.win)
+        create.idea_edit.setPlainText("Un carnet simple")
+        create.create_folder.setText(str(self.root))
+        create.create_btn.click()
+        self.assertIn("pas vide", create.error.text())
+        folder = self.tmp / "nouveau"
+        create.create_folder.setText(str(folder))
+        create.create_btn.click()
+        self.assertEqual((create.action, create.idea, list(folder.iterdir())), ("fondations", "Un carnet simple", []))
+        self.win._prepare_action(create.action, create.idea)
+        self.assertTrue(self.view.idee_edit.toPlainText().endswith("Un carnet simple"))
+        self.assertEqual(self.prompts, [])
 
 
 if __name__ == "__main__":

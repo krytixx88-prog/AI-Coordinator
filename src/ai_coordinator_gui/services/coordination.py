@@ -146,7 +146,7 @@ class CoordinationService:
         try:
             tools = mission_tools(rows[framing_id]["payload"], self.catalogue(), root)
         except (sqlite3.Error, OSError) as exc:
-            raise ValueError(f"Catalogue d'outils illisible : {exc}") from None
+            raise ValueError(f"Liste des outils illisible : {exc}") from None
         if rows[framing_id]["decision"] is None:
             if not rows[framing_id]["payload"]["lots"]:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
@@ -250,7 +250,7 @@ class CoordinationService:
         if left:
             shown = ", ".join(left[:8]) + (f" et {len(left) - 8} autre(s)" if len(left) > 8 else "")
             note = ("Non lus ni modifiables ici, car ce sont des projets Git distincts ou des fichiers de plus "
-                    f"de 20 Mo : {shown}. Un projet distinct s'ajoute séparément dans Projets.")
+                    f"de 20 Mo : {shown}. Un projet distinct s'ajoute séparément depuis Projet > Ajouter.")
             state["notes"] = [note]
             state["text"] += "\n" + note
         return state
@@ -308,17 +308,50 @@ class CoordinationService:
         return facts(idea, root, technologies=self.technologies(root),
                      measure=self.last_measure(project_id, root), search=self.last_search(project_id))
 
-    def workspace(self, project_id: str | None, root: str) -> dict:
-        """Ce que l'Accueil montre du projet : missions, outils et quarantaine réels."""
+    def workspace(self, project_id: str | None, root: str, known: dict | None = None) -> dict:
+        """Ce que Projet et Structure montrent : missions, outils et quarantaine réels.
+
+        ``known`` est une lecture précédente : ses outils sont repris sans relire le dossier avec Git.
+        """
         runs = self.runs.runs(project_id) if project_id else []
         try:
-            # Un projet jamais cadré n'a pas encore d'identifiant, mais ses outils se voient déjà.
-            tools, error = self.tools(project_id or "nouveau", root), ""
+            if known is not None:
+                tools, error = known["tools"], known["tools_error"]
+            else:  # un projet jamais cadré n'a pas encore d'identifiant, mais ses outils se voient déjà
+                tools, error = self.tools(project_id or "nouveau", root), ""
         except (sqlite3.Error, OSError, ValueError) as exc:
-            tools, error = [], f"Catalogue illisible : {exc}"
+            tools, error = [], f"Liste des outils illisible : {exc}"
         found = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(found),
-                "held": self.quarantine.held(root), "method": self.method(project_id)}
+                "held": self.quarantine.held(root), "method": self.method(project_id),
+                "structure": self.structure(project_id)}
+
+    def structure(self, project_id: str | None) -> dict:
+        """Arbre du projet, tiré du référentiel et des missions ; aucune donnée ajoutée."""
+        import re
+
+        import method
+        from orchestrator import lot_title
+
+        framings = self.store.framings(project_id) if project_id else []
+        runs = self.runs.runs(project_id) if project_id else []
+        items = self.method(project_id)["items"]
+        steps = [i for i in items if i["phase"] == "route" and i["state"] != "retiré"]
+        last, analysis = (framings[-1] if framings else None), ""
+        if last is not None:
+            author = self.runs.author(last["id"])
+            found = (re.match(r"([0-9a-f]{40}):", s) for s in last["payload"]["sources"])
+            version = next((m[1][:8] for m in found if m), "")
+            analysis = (f"Dernière analyse : {last['created_at'][:16]} UTC"
+                        + (f" par {self.agent_label(author['agent'])}" if author else "")
+                        + (f", version {version}" if version else ""))
+        return {"nodes": method.outline(items, runs, self._proven, framings, lot_title,
+                                        lambda run: self.overview(run["id"])["progress"]),
+                "done": sum(i["state"] == "terminé" for i in steps), "total": len(steps),
+                "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
+                "next": next((method.short(i["text"], 120) for i in steps if i["state"] != "terminé"), ""),
+                "analysis": analysis, "empty": not items,
+                "waiting": last is not None and last["decision"] is None}
 
     # --------------------------------------------------- nettoyage local
 

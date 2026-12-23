@@ -273,7 +273,7 @@ class ToolsDialog(QDialog):
         layout.addWidget(self.details, 1)
         row = QHBoxLayout()
         self.buttons: dict[str, QPushButton] = {}
-        for key, text in (("candidat", "Ajouter au catalogue"), ("valide", "Valider"), ("rejete", "Refuser")):
+        for key, text in (("candidat", "Garder à étudier"), ("valide", "Valider"), ("rejete", "Refuser")):
             button = QPushButton(text)
             button.clicked.connect(lambda _checked=False, k=key: self._decide(k))
             row.addWidget(button)

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..models import ProjectDiscovery, ProjectRecord
 from ..services.project_discovery import ProjectDiscoveryError
+from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 
 
@@ -48,7 +49,7 @@ class ProjectDialog(QDialog):
 
         desc = QLabel(
             "Sélectionnez un dossier : son contenu est lu sans être modifié, "
-            "sans lancer son code ni ses tests. Aucun fichier TOML n'est demandé."
+            "sans lancer son code ni ses tests."
         )
         desc.setWordWrap(True)
         desc.setProperty("role", "subtitle")
@@ -92,7 +93,7 @@ class ProjectDialog(QDialog):
         layout.addWidget(self.discovery_label)
 
         self.error_label = QLabel("")
-        self.error_label.setStyleSheet("color: #F97C7C; font-size: 12px;")
+        self.error_label.setStyleSheet(f"color: {PALETTE['status_alert']};")
         self.error_label.setWordWrap(True)
         layout.addWidget(self.error_label)
 
@@ -148,7 +149,7 @@ class ProjectDialog(QDialog):
         lignes.append(f"Éléments inventoriés : {found.source_count}")
         lignes.append("Configuration de l'exécuteur : " +
                       (", ".join(found.config_candidates) if found.config_candidates
-                       else "aucune (découverte et analyse seules)"))
+                       else "aucune, facultative"))
         if found.project_configs:
             lignes.append("Configurations du projet (non utilisées par l'exécuteur) : " +
                           ", ".join(found.project_configs))

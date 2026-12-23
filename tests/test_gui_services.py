@@ -326,7 +326,7 @@ class TestPySide6UISmoke(unittest.TestCase):
             self.assertEqual(vue.table.rowCount(), 1)
             badge = vue.table.cellWidget(0, 3)
             self.assertIsNotNone(badge)
-            self.assertEqual(badge.text(), "Découverte seule")
+            self.assertEqual(badge.text(), "Vérifications non configurées")
             self.assertGreaterEqual(vue.table.columnWidth(3), badge.sizeHint().width())
             # L'accueil identifie le projet par son dossier, pas par un TOML.
             sous_titre = win.dashboard_view.hero_subtitle.text()
@@ -349,7 +349,7 @@ class TestPySide6UISmoke(unittest.TestCase):
             app.setStyleSheet(build_stylesheet())
             vm = CoordinatorViewModel(project_store=ProjectStore(tmp / "projects.json"))
             win = MainWindow(vm)
-            for page in ("dashboard", "projects", "quality", "scoping", "agents", "catalog"):
+            for page in ("dashboard", "structure", "projects", "quality", "scoping", "missions", "agents", "catalog", "settings"):
                 win.navigate_to(page)
             win.close()
         finally:

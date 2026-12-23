@@ -1,5 +1,7 @@
 # Espace projet intelligent et exploitation du catalogue
 
+> La présentation décrite ici (Accueil, liens discrets) est remplacée par [UX_UI_V1.md](UX_UI_V1.md) : « Projet » succède à « Accueil », « Outils » à « Catalogue ». Les règles restent valables.
+
 **Statut : cadrage et trois choix validés par l'utilisateur le 23 décembre 2026. Lots A, B et C réalisés ; lot D en partie, voir « Réalisation ».** Dernier développement fonctionnel de la V1 : ensuite, seuls corrections, tests réels et finalisation. Le texte ci-dessous décrit l'état avant réalisation. Audit du code et de la documentation du 23 décembre 2026, commit `4e73bc7`. Appels à une IA pour cet audit depuis l'application : aucun.
 
 ## Objectif

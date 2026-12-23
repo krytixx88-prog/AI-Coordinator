@@ -81,7 +81,7 @@ class ScopingView(QWidget):
         self._timer.timeout.connect(self._tick)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 24, 32, 20)
+        layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(12)
 
         head = QHBoxLayout()
@@ -135,6 +135,7 @@ class ScopingView(QWidget):
         layout.addWidget(self.confirmation)
 
         saisie = QHBoxLayout()
+        saisie.setSpacing(8)
         self.idee_edit = QPlainTextEdit()
         self.idee_edit.setObjectName("IntentInput")
         self.idee_edit.setFixedHeight(76)
@@ -199,7 +200,7 @@ class ScopingView(QWidget):
             column.addWidget(_text(
                 "Dites simplement ce que vous voulez obtenir. Le coordinateur lit votre projet, "
                 "réfléchit et vous propose une solution avant toute modification."
-                if self._projet else "Ajoutez d'abord un projet dans l'écran Projets.",
+                if self._projet else "Ajoutez d'abord un projet depuis l'écran Projet.",
                 role="subtitle"))
         for index, cadrage in enumerate(chain):
             message = cadrage["idea"] if index == 0 else chain[index - 1]["reason"]
@@ -318,7 +319,19 @@ class ScopingView(QWidget):
         self._afficher()
         self.idee_edit.setFocus()
 
-    def preparer(self, action_id: str) -> None:
+    def soumettre(self, text: str) -> bool:
+        """Envoi depuis l'écran Projet : toujours une nouvelle demande. Faux si elle n'est pas partie."""
+        if self._projet is None or self._vm.coordination is None:
+            return False
+        if self._runner.busy():
+            self._signaler(activite="Une réflexion est en cours : attendez sa fin ou annulez-la.")
+            return False
+        self._nouvelle_demande()
+        self.idee_edit.setPlainText(text)
+        self._envoyer(text)
+        return self._runner.busy()
+
+    def preparer(self, action_id: str, idea: str = "") -> None:
         """Prépare la demande d'une action. Aucune IA n'est appelée avant « Envoyer »."""
         from workspace import ACTIONS, FOUNDATIONS, action_of, request
 
@@ -334,7 +347,7 @@ class ScopingView(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
         self._nouvelle_demande()
-        self.idee_edit.setPlainText(request(action))
+        self.idee_edit.setPlainText(request(action) + idea)
         if action_id in ("tests", "outils") and not self._suivi_possible():
             return
         if action_id == "tests":

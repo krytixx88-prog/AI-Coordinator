@@ -50,7 +50,8 @@ def reference(framings, outcome=lambda framing_id: None):
     for framing in sorted(approved, key=lambda f: f['decided_at']):
         for line in framing['payload'].get('method', []):
             phase, action, target, text = (p.strip() for p in line.split('|', 3))
-            trace = {'action': action, 'text': text, 'framing': framing['id'], 'at': framing['decided_at']}
+            trace = {'action': action, 'text': text, 'framing': framing['id'], 'at': framing['decided_at'],
+                     'claims': action == 'terminer' or target == HERE}
             item = items.get(target)
             if action == 'ajouter' or item is None:
                 if action in ('ajouter', 'modifier'):
@@ -116,12 +117,12 @@ def phases(items, runs, proven):
     for key in ('vision', 'exigences', 'architecture', 'route'):
         found = of(key)
         rows.append((LABELS[key], 'établie' if found else 'à établir',
-                     f'{len(found)} élément(s) validé(s)' if found else ''))
+                     plural(len(found), 'élément validé') if found else ''))
     steps = of('route')
     done = sum(i['state'] == 'terminé' for i in steps)
     complete = bool(steps) and done == len(steps)
     rows.append((LABELS['developpement'], 'établie' if complete else 'en cours' if delivered or done else 'à établir',
-                 f'{done} étape(s) terminée(s) sur {len(steps)}, {len(delivered)} mission(s) livrée(s)'
+                 f"{plural(done, 'étape terminée')} sur {len(steps)}, {plural(len(delivered), 'mission livrée')}"
                  if steps or delivered else ''))
     last = max(delivered, key=lambda r: r['created_at'], default=None)
     quality = last is not None and proven(last) == 'prouvé'
@@ -132,8 +133,105 @@ def phases(items, runs, proven):
     met = sum(i['state'] == 'terminé' for i in criteria)
     ready = bool(criteria) and met == len(criteria) and complete and quality
     rows.append((LABELS['livraison'], 'établie' if ready else 'en cours' if criteria else 'à établir',
-                 f'{met} critère(s) prouvé(s) sur {len(criteria)}' if criteria else ''))
+                 f"{plural(met, 'critère prouvé')} sur {len(criteria)}" if criteria else ''))
     return rows
+
+
+# An approved decision, a finished step and a proof are three different things.
+ITEM_STATES = {'terminé': ('Prouvé par une mission', 'ok'), 'à vérifier': ('À vérifier', 'wait'),
+               'retiré': ('Retiré', 'none')}
+OPEN_STATES = {'route': ('À réaliser', 'none'), 'livraison': ('À prouver', 'none')}
+PHASE_TONES = {'établie': 'set', 'en cours': 'info', 'à établir': 'none'}
+ACTIVE = ('queued', 'running', 'suspended', 'attention')
+VERBS = {'ajouter': 'Ajouté', 'modifier': 'Modifié', 'retirer': 'Retiré', 'terminer': 'Annoncé terminé'}
+NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
+        'en cours': 'Se complète avec les missions livrées, testées et contrôlées.'}
+
+
+def plural(count, words):
+    """« 1 étape prouvée », « 3 étapes prouvées »."""
+    return f"{count} {words if count < 2 else ' '.join(w + 's' for w in words.split())}"
+
+
+def short(text, limit=80):
+    """Name of an element: what precedes the colon when it says something, else its first words."""
+    text = text.split(' Raison : ', 1)[0].strip()
+    head = text.split(' : ', 1)[0].strip()
+    if len(head) <= 48 and head != text and not any(c.isdigit() for c in head[-3:]):
+        return head
+    return text if len(text) <= limit else text[:limit].rsplit(' ', 1)[0].rstrip(',;.') + '…'
+
+
+def outline(items, runs, proven, framings=(), title=lambda text: text, progress=lambda run: None):
+    """The seven phases as a tree of facts: state, detail lines, linked missions, children.
+
+    ``value`` exists for steps only: 100 once proven, the measured progress of the mission in hand,
+    0 when nothing started, None when a delivered result still has to be checked."""
+    by_framing = {r['framing_id']: r for r in runs}
+    known = {f['id']: f for f in framings}
+
+    def mission(run):
+        state = {'delivered': ('Livrée et prouvée', 'ok') if proven(run) == 'prouvé' else ('Livrée, à vérifier', 'wait'),
+                 'running': ('En cours', 'info'), 'cancelled': ('Arrêtée', 'none')}.get(
+                     run['state'], ('En attente', 'wait'))
+        needs = known.get(run['framing_id'], {}).get('payload', {}).get('dependencies') or []
+        return {'id': run['id'], 'label': title(run['title']), 'state': state[0], 'tone': state[1], 'children': [],
+                'runs': [run['id']], 'lines': [('Résultat', run['message']),
+                                               *([('Dépendances connues', '\n'.join(needs))] if needs else [])]}
+
+    def leaf(item, children=()):
+        linked = [by_framing[t['framing']] for t in item['history'] if t['claims'] and t['framing'] in by_framing]
+        state, tone = ITEM_STATES.get(item['state']) or OPEN_STATES.get(item['phase'], ('Validé par vous', 'set'))
+        value = {'terminé': 100, 'ouvert': 0}.get(item['state'])
+        current = next((r for r in linked if r['state'] in ACTIVE), None)
+        if item['state'] == 'ouvert' and current is not None:
+            state, tone, value = 'En cours', 'info', progress(current)
+        past = [f"{t['at'][:10]} · {VERBS[t['action']]} : {t['text']}"
+                + (f" (demande : {' '.join(known[t['framing']]['idea'].split())[:80]})" if t['framing'] in known else '')
+                for t in item['history']]
+        after = {'ouvert': 'Une mission livrée, testée et contrôlée.' if item['phase'] in OPEN_STATES
+                 else 'Aucune : décision validée, modifiable par un nouveau cadrage.',
+                 'à vérifier': 'Des tests réussis et un contrôle sans réserve.'}.get(item['state'], 'Aucune.')
+        return {'id': item['id'], 'label': short(item['text']), 'state': state, 'tone': tone,
+                'value': value if item['phase'] == 'route' else None,
+                'runs': [r['id'] for r in linked], 'children': list(children),
+                'lines': [('Contenu', item['text']), ('Origine et décisions', '\n'.join(past)),
+                          ('Prochaine validation', after)]}
+
+    nodes, claimed = [], set()
+    for (key, label), (_, state, proof) in zip(PHASES, phases(items, runs, proven)):
+        mine = [i for i in items if i['phase'] == key and i['state'] != 'retiré']
+        lines, children = [('Constat', proof or 'Aucun élément validé.')], [leaf(i) for i in mine]
+        if key == 'route':      # its steps are the modules shown under development
+            lines += [('Étapes', '\n'.join(f"{n}. {c['label']} ({c['state'].lower()})"
+                                           for n, c in enumerate(children, 1)))] if children else []
+            children = []
+        elif key == 'developpement':
+            for item in (i for i in items if i['phase'] == 'route' and i['state'] != 'retiré'):
+                node = leaf(item)
+                node['children'] = [mission(r) for r in runs if r['id'] in node['runs']]
+                claimed.update(node['runs'])
+                children.append(node)
+            children += [mission(r) for r in runs if r['id'] not in claimed and r['state'] != 'cancelled']
+        elif key == 'qualite':
+            last = max((r for r in runs if r['state'] == 'delivered'), key=lambda r: r['created_at'], default=None)
+            if last is not None:
+                done = [t for t in (last['tests'] or {}).get('results', []) if not t.get('tool')]
+                verdict = (last['review'] or {}).get('verdict')
+                lines += [('Tests automatisés', f"{plural(sum(t['status'] == 'passed' for t in done), 'commande réussie')} "
+                           f'sur {len(done)}, dernière livraison' if done else 'Aucun lancé à la dernière livraison'),
+                          ('Contrôle du résultat', {'approved': 'Approuvé', 'changes': 'Corrections demandées'}.get(
+                              verdict, 'Non réalisé'))]
+            lines.append(('Validation réelle', 'Non enregistrée : elle vous revient, en utilisant le résultat.'))
+        gone = [i for i in items if i['phase'] == key and i['state'] == 'retiré']
+        if gone:
+            lines.append(('Retiré par décision', '\n'.join(f"{i['text']} (raison : {i['history'][-1]['text']})"
+                                                           for i in gone)))
+        if state in NEXT:
+            lines.append(('Prochaine validation', NEXT[state]))
+        nodes.append({'id': key, 'label': label, 'state': state.capitalize(), 'tone': PHASE_TONES[state],
+                      'lines': lines, 'runs': [], 'children': children})
+    return nodes
 
 
 def as_text(items, runs, title=lambda text: text):

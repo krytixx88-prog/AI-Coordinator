@@ -1,5 +1,7 @@
 # AI Coordinator — Interface graphique Windows V0.3 (PySide6)
 
+> Document historique, remplacé par [UX_UI_V1.md](UX_UI_V1.md).
+
 Version autonome **0.3.0** de l'interface native Windows d'AI Coordinator, conforme à la direction artistique V0.3 validée (`graphite mat + filets 1 px + divulgation progressive + honnêteté métier`).
 
 ## 1. Nouveautés visuelles et ergonomiques V0.3

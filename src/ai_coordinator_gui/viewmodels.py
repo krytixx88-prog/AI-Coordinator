@@ -350,7 +350,7 @@ class CoordinatorViewModel:
         self.project_store.save_intent_draft(project_id, cleaned)
         scoping_ok = self.get_module("scoping").is_available
         if scoping_ok:
-            msg = "Intention enregistrée localement. Ouvrez Cadrage et missions pour la traiter."
+            msg = "Intention enregistrée localement. Envoyez-la depuis Projet pour la traiter."
         else:
             msg = (
                 "Intention enregistrée localement en brouillon. "

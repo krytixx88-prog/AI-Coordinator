@@ -1,4 +1,4 @@
-"""Fenêtre principale V0.3 : fond graphite texturé, barre latérale constante, vue aérée."""
+"""Fenêtre principale : navigation permanente et projet actif commun à tous les écrans."""
 
 from __future__ import annotations
 
@@ -19,52 +19,52 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .models import DashboardSummary
-from .motion import fade_in
+from .theme import PALETTE
 from .viewmodels import CoordinatorViewModel
 from .views.agents_view import AgentsView
 from .views.catalog_view import CatalogView
 from .views.dashboard_view import DashboardView
-from .views.missions_view import MissionsView
+from .views.missions_view import ACTIVE, MissionsView
 from .views.projects_view import ProjectsView
 from .views.quality_view import QualityView
 from .views.scoping_view import ScopingView
+from .views.settings_view import SettingsView
+from .views.structure_view import StructureView
 from .views.workspace_dialogs import CleanupDialog, ToolsDialog
-from .widgets.graphite_canvas import GraphiteCanvas
-from .widgets.sidebar import Sidebar
+from .widgets.add_project import AddProjectDialog
+from .widgets.icons import icon
+from .widgets.sidebar import PARENTS, Header, Sidebar
 from .workers import TaskRunner
 
-PAGE_TITLES: dict[str, str] = {
-    "dashboard": "Accueil",
-    "projects": "Projets",
-    "quality": "Qualité et rapports",
-    "scoping": "Cadrage",
-    "missions": "Missions",
-    "agents": "Agents",
-    "catalog": "Catalogue",
-}
+# Écrans secondaires : leur nom, dans la barre du haut, à côté du retour.
+SUB_PAGES: dict[str, str] = {"projects": "Changer de projet", "scoping": "Demande", "quality": "Vérifications"}
 
 
 class MainWindow(QMainWindow):
-    """Fenêtre principale V0.3 sobre, fluide et strictement découplée du métier."""
-
-    def __init__(self, viewmodel: CoordinatorViewModel, *, font_family: str = "Manrope") -> None:
+    def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
         self._vm = viewmodel
-        self._font_family = font_family
+        self._page = "dashboard"
+        self._seen: object = None
+        self._workspace: tuple[str, dict | None] = ("", None)
         self._latest_summary: DashboardSummary | None = None
-        self._view_anim = None
         self._updating_combo = False
 
         self.setWindowTitle("AI Coordinator")
         self.resize(1240, 800)
         self.setMinimumSize(960, 640)
 
-        # Surface centrale à texture graphite minérale non répétitive
-        central = GraphiteCanvas()
+        central = QWidget()
+        central.setObjectName("Canvas")
+        central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setCentralWidget(central)
-        outer = QHBoxLayout(central)
-        outer.setContentsMargins(0, 0, 0, 0)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(Header(__version__))
+        outer = QHBoxLayout()
         outer.setSpacing(0)
+        root.addLayout(outer, 1)
 
         self.sidebar = Sidebar()
         self.sidebar.page_selected.connect(self.navigate_to)
@@ -74,40 +74,33 @@ class MainWindow(QMainWindow):
         content_col.setContentsMargins(0, 0, 0, 0)
         content_col.setSpacing(0)
 
-        # Barre supérieure discrète
-        top_bar = QFrame()
-        top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(50)
-        tb = QHBoxLayout(top_bar)
-        tb.setContentsMargins(32, 0, 28, 0)
-        tb.setSpacing(12)
-
-        self.top_title = QLabel("Accueil")
-        self.top_title.setStyleSheet("font-size: 13px; font-weight: 500; color: #8F98A6;")
-        tb.addWidget(self.top_title)
+        # Retour, seulement sur les écrans ouverts depuis un autre
+        self.top_bar = QFrame()
+        self.top_bar.setObjectName("TopBar")
+        tb = QHBoxLayout(self.top_bar)
+        tb.setContentsMargins(16, 12, 24, 0)
+        self.back_btn = QPushButton()
+        self.back_btn.setObjectName("GhostButton")
+        self.back_btn.setIcon(icon("retour", PALETTE["text_secondary"], 14))
+        self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_btn.clicked.connect(lambda: self.navigate_to(PARENTS[self._page]))
+        tb.addWidget(self.back_btn)
         tb.addStretch()
-
-        self.project_combo = QComboBox()
-        self.project_combo.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.project_combo.currentIndexChanged.connect(self._on_project_combo_changed)
-        tb.addWidget(self.project_combo)
-
-        self.refresh_btn = QPushButton("Actualiser")
-        self.refresh_btn.setObjectName("GhostButton")
-        self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_btn.clicked.connect(self.refresh_all)
-        tb.addWidget(self.refresh_btn)
-
-        content_col.addWidget(top_bar)
+        content_col.addWidget(self.top_bar)
 
         self.stack = QStackedWidget()
         self.dashboard_view = DashboardView()
+        self.project_combo = self.dashboard_view.project_combo
+        self.project_combo.currentIndexChanged.connect(self._on_project_combo_changed)
+        self.dashboard_view.refresh_btn.clicked.connect(self.refresh_all)
         self.projects_view = ProjectsView(self._vm)
         self.quality_view = QualityView(self._vm)
         self.scoping_view = ScopingView(self._vm)
         self.agents_view = AgentsView(self._vm)
         self.missions_view = MissionsView(self._vm)
         self.catalog_view = CatalogView(self._vm.get_module("catalog"))
+        self.structure_view = StructureView()
+        self.settings_view = SettingsView(self._vm)
 
         self._pages: dict[str, QWidget] = {
             "dashboard": self.dashboard_view,
@@ -117,18 +110,25 @@ class MainWindow(QMainWindow):
             "missions": self.missions_view,
             "agents": self.agents_view,
             "catalog": self.catalog_view,
+            "structure": self.structure_view,
+            "settings": self.settings_view,
         }
         for page in self._pages.values():
             self.stack.addWidget(page)
 
-        self.dashboard_view.navigate_requested.connect(self.navigate_to)
+        for view in (self.dashboard_view, self.structure_view, self.settings_view):
+            view.navigate_requested.connect(self.navigate_to)
         self.dashboard_view.suggestion_triggered.connect(self._on_suggestion_triggered)
-        self.dashboard_view.save_intent_requested.connect(self._on_save_intent)
-        self.dashboard_view.clear_intent_requested.connect(self._on_clear_intent)
-
-        self.dashboard_view.action_requested.connect(self._prepare_action)
-        self.dashboard_view.mission_requested.connect(self._open_mission)
-        self.dashboard_view.reference_requested.connect(self._open_reference)
+        self.dashboard_view.request_submitted.connect(self._submit)
+        self.dashboard_view.draft_changed.connect(self._vm.save_intent_draft)
+        for view in (self.dashboard_view, self.projects_view):
+            view.add_requested.connect(self._add_project)
+        self.projects_view.project_opened.connect(self._open_project)
+        self.catalog_view.tools_requested.connect(self._open_tools)
+        for view in (self.dashboard_view, self.structure_view):
+            view.action_requested.connect(self._prepare_action)
+            view.mission_requested.connect(self._open_mission)
+        self.structure_view.reference_requested.connect(self._open_reference)
         for view in (self.dashboard_view, self.scoping_view):
             view.tools_requested.connect(self._open_tools)
             view.cleanup_requested.connect(self._open_cleanup)
@@ -140,6 +140,12 @@ class MainWindow(QMainWindow):
         self._resume_timer.timeout.connect(self._resume_due)
         if self._vm.coordination is not None:
             self._resume_timer.start()
+        # Projet et Structure suivent une mission en cours sans relire le dossier à chaque fois.
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setInterval(3_000)
+        self._watch_timer.timeout.connect(self._watch)
+        if self._vm.coordination is not None:
+            self._watch_timer.start()
 
         self.scoping_view.mission_started.connect(self._open_mission)
         self.projects_view.projects_changed.connect(self.refresh_all)
@@ -151,22 +157,28 @@ class MainWindow(QMainWindow):
 
         status_bar = QStatusBar()
         self.setStatusBar(status_bar)
-        status_bar.showMessage(f"AI Coordinator {__version__} · Police active : {self._font_family}")
+        status_bar.setSizeGripEnabled(False)
+        status_bar.messageChanged.connect(lambda text: status_bar.setVisible(bool(text)))
+        status_bar.hide()  # seulement quand il y a quelque chose à dire
 
-        self.navigate_to("dashboard", animate=False)
+        self.navigate_to("dashboard")
         self.refresh_all()
 
-    def navigate_to(self, page_key: str, *, animate: bool = True) -> None:
+    def navigate_to(self, page_key: str) -> None:
         widget = self._pages.get(page_key)
         if widget is None:
             return
+        if self._page == "dashboard" and page_key != "dashboard":
+            self.dashboard_view.keep_draft()
+        self._page = page_key
         self.stack.setCurrentWidget(widget)
         self.sidebar.set_active_page(page_key)
-        if page_key == "dashboard" and self._latest_summary is not None:
-            self._update_workspace()
-        self.top_title.setText(PAGE_TITLES.get(page_key, page_key))
-        if animate:
-            self._view_anim = fade_in(widget, duration_ms=160)
+        if page_key in ("dashboard", "structure") and self._latest_summary is not None:
+            self._update_workspace(reread=False)
+        self.top_bar.setVisible(page_key in SUB_PAGES)
+        if page_key in SUB_PAGES:
+            parent = "Projet" if PARENTS[page_key] == "dashboard" else "Paramètres"
+            self.back_btn.setText(f"  {parent}  /  {SUB_PAGES[page_key]}")
 
     def _on_suggestion_triggered(self, target_view: str, action_id: str) -> None:
         self.navigate_to(target_view)
@@ -175,16 +187,32 @@ class MainWindow(QMainWindow):
         elif action_id in {"dry_run", "run_once"}:
             self.quality_view.trigger_action(action_id)
 
-    def _on_save_intent(self, text: str) -> None:
-        res = self._vm.save_intent_draft(self._vm.active_project_id, text)
-        self.dashboard_view.set_intent_feedback(res.message)
-        if text.strip() and self._vm.coordination is not None:
-            self.scoping_view.recharger()
-            self.navigate_to("scoping")
-
-    def _prepare_action(self, action_id: str) -> None:
+    def _submit(self, text: str) -> None:
         self.navigate_to("scoping")
-        self.scoping_view.preparer(action_id)
+        if self.scoping_view.soumettre(text):
+            self.dashboard_view.set_draft("")
+
+    def _prepare_action(self, action_id: str, idea: str = "") -> None:
+        self.navigate_to("scoping")
+        self.scoping_view.preparer(action_id, idea)
+
+    def _add_project(self, mode: str = "") -> None:
+        dialog = AddProjectDialog(self._vm, mode, self)
+        if not dialog.exec():
+            return
+        self._vm.set_active_project(self._vm.active_project_id)
+        self.refresh_all()
+        self.navigate_to("dashboard")
+        if dialog.action:
+            self._prepare_action(dialog.action, dialog.idea)
+
+    def _open_project(self, project_id: str | None, *, stay: bool = False) -> None:
+        self.dashboard_view.keep_draft()
+        self._vm.set_active_project(str(project_id) if project_id else None)
+        self._sync_project_combo()
+        self._update_home_and_quality()
+        if not stay:
+            self.navigate_to("dashboard")
 
     def _open_reference(self) -> None:
         project = self._vm.get_active_project()
@@ -199,7 +227,7 @@ class MainWindow(QMainWindow):
             dialog = ToolsDialog(self._vm.coordination, self._vm.coordination_project_id(project.project_id),
                                  project.root_path, self)
         except Exception as exc:  # catalogue illisible : dit, sans fermer l'application
-            self.statusBar().showMessage(f"Catalogue indisponible : {exc}")
+            self.statusBar().showMessage(f"Outils indisponibles : {exc}")
             return
         dialog.exec()
         self.catalog_view.refresh()
@@ -211,11 +239,30 @@ class MainWindow(QMainWindow):
             CleanupDialog(self._vm.coordination, project.root_path, self).exec()
             self._update_workspace()
 
-    def _update_workspace(self) -> None:
+    def _update_workspace(self, *, reread: bool = True) -> None:
+        """``reread=False`` : naviguer ou suivre une mission ne relit pas le dossier du projet."""
         service, project = self._vm.coordination, self._vm.get_active_project()
-        data = (service.workspace(project.coordination_id, project.root_path)
-                if service is not None and project is not None and project.root_path else None)
-        self.dashboard_view.update_workspace(data, service.lot_title if service else str)
+        data = None
+        if service is not None and project is not None and project.root_path:
+            root, known = self._workspace
+            data = service.workspace(project.coordination_id, project.root_path,
+                                     known if not reread and root == project.root_path else None)
+            self._workspace = (project.root_path, data)
+        self.dashboard_view.update_workspace(data, service.lot_title if service else str,
+                                             service.overview if service else None)
+        self.structure_view.update_structure(project, data["structure"] if data else None)
+        self._seen = self._signature()
+
+    def _signature(self) -> object:
+        service, project = self._vm.coordination, self._vm.get_active_project()
+        if service is None or project is None or not project.coordination_id:
+            return None
+        return [(r["id"], r["state"], [s["state"] for s in service.runs.steps(r["id"])] if r["state"] in ACTIVE
+                 else None) for r in service.runs.runs(project.coordination_id)]
+
+    def _watch(self) -> None:
+        if self._page in ("dashboard", "structure") and self._signature() != self._seen:
+            self._update_workspace(reread=False)
 
     def _resume_due(self) -> None:
         def done(resumed: object) -> None:
@@ -229,10 +276,6 @@ class MainWindow(QMainWindow):
     def _open_mission(self, run_id: str) -> None:
         self.missions_view.ouvrir(run_id)
         self.navigate_to("missions")
-
-    def _on_clear_intent(self) -> None:
-        res = self._vm.clear_intent_draft(self._vm.active_project_id)
-        self.dashboard_view.set_intent_feedback(res.message)
 
     def _open_quality_for_project(self, project_id: str) -> None:
         self._vm.set_active_project(project_id)
@@ -263,9 +306,7 @@ class MainWindow(QMainWindow):
     def _on_project_combo_changed(self, idx: int) -> None:
         if self._updating_combo or idx < 0:
             return
-        project_id = self.project_combo.itemData(idx)
-        self._vm.set_active_project(str(project_id) if project_id else None)
-        self._update_home_and_quality()
+        self._open_project(self.project_combo.itemData(idx), stay=True)
 
     def _update_home_and_quality(self) -> None:
         self.scoping_view.recharger()
@@ -273,6 +314,7 @@ class MainWindow(QMainWindow):
         if self._latest_summary is not None:
             home = self._vm.build_home_summary(self._latest_summary)
             self.dashboard_view.update_home(home)
+            self.settings_view.update_home(home)
             self._update_workspace()
         active_id = self._vm.active_project_id
         snap = None
@@ -287,9 +329,9 @@ class MainWindow(QMainWindow):
     def refresh_all(self) -> None:
         summary = self._vm.refresh_dashboard()
         self._latest_summary = summary
-        self.sidebar.set_executor_status(self._vm.module_registry.executor_available)
         self._sync_project_combo()
         self.projects_view.set_snapshots(summary.snapshots)
+        self.catalog_view.refresh()
         self._update_home_and_quality()
         if self._vm.last_store_warning:
             self.statusBar().showMessage(self._vm.last_store_warning)
@@ -298,13 +340,15 @@ class MainWindow(QMainWindow):
         if self.catalog_view.collection_running():
             event.ignore()
             self.statusBar().showMessage(
-                "Collecte en cours : attendez sa fin avant de fermer."
+                "Veille en cours : attendez sa fin avant de fermer."
             )
             return
+        self.dashboard_view.keep_draft()
         # Les missions sont suspendues proprement ; elles pourront reprendre.
         self.statusBar().showMessage("Fermeture : suspension des activités en cours…")
         self.statusBar().repaint()
         self._resume_timer.stop()
+        self._watch_timer.stop()
         stopped = [self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown()]
         if self._vm.coordination is not None:
             stopped.append(self._vm.coordination.shutdown())

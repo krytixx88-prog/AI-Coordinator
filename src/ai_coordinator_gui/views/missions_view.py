@@ -23,14 +23,27 @@ from PySide6.QtWidgets import (
 
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
+from ..widgets.icons import icon, pixmap
+from .dashboard_view import hairline, label, link
 
 STEP_STATES = {
-    "completed": ("✓", "Terminé", "status_ok"), "running": ("◌", "En cours", "accent"),
-    "pending": ("●", "En attente", "text_secondary"),
-    "skipped": ("–", "Non nécessaire", "text_muted")}
+    "completed": ("valide", "Terminé", "status_ok"), "running": ("encours", "En cours", "accent"),
+    "pending": ("avenir", "À venir", "text_secondary"),
+    "skipped": ("ignore", "Non nécessaire", "text_muted")}
 RUN_STATES = {"queued": "En attente", "running": "En cours", "suspended": "Suspendue",
               "attention": "Votre décision est attendue", "delivered": "Livrée",
               "cancelled": "Arrêtée"}
+ACTIVE = ("queued", "running", "suspended", "attention")
+INTEGRATED = ("Résultat ajouté", "Intégré dans")
+GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
+          "Terminées": ("delivered",)}
+
+
+def count_text(steps: list[dict]) -> str:
+    from method import plural
+
+    live = [s for s in steps if s["state"] != "skipped"]
+    return plural(sum(s["state"] == "completed" for s in live), "étape") + f" sur {len(live)}"
 
 
 def duration_text(seconds: float) -> str:
@@ -71,10 +84,9 @@ class StepRow(QWidget):
         self.title = QLabel()
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setWordWrap(True)
-        self.title.setStyleSheet(
-            f"font-size: 14px; font-weight: 600; color: {PALETTE['text_primary']};")
+        self.title.setProperty("role", "cardTitle")
         self.agent = QLabel()
-        self.agent.setProperty("role", "muted")
+        self.agent.setProperty("role", "subtitle")
         names.addWidget(self.title)
         names.addWidget(self.agent)
         self.status = QLabel()
@@ -101,13 +113,13 @@ class StepRow(QWidget):
         # Une étape exécutée n'est pas forcément une étape réussie.
         if step["state"] == "completed":
             if any(r["status"] != "passed" for r in detail.get("results", [])):
-                mark, text, color = "✗", "Échec constaté", "status_alert"
+                mark, text, color = "echec", "Échec constaté", "status_alert"
             elif detail.get("verdict") == "changes":
-                mark, text, color = "!", "Corrections demandées", "status_wait"
-        self.mark.setText(mark)
-        self.mark.setStyleSheet(f"color: {PALETTE[color]}; font-size: 16px;")
+                mark, text, color = "attente", "Corrections demandées", "status_wait"
+        self.mark.setPixmap(pixmap(mark, PALETTE[color], 18))
         self.status.setText(text)
-        self.status.setStyleSheet(f"color: {PALETTE[color]};")
+        plain = color in ("status_ok", "text_secondary", "text_muted")
+        self.status.setStyleSheet(f"color: {PALETTE['text_secondary' if plain else color]};")
         self.title.setText(step["title"])
         who = agent if step["agent"] or step["state"] != "skipped" else ""
         self.agent.setText(" · ".join(filter(None, (
@@ -127,7 +139,7 @@ class StepRow(QWidget):
 
 
 class MissionsView(QWidget):
-    """Écran conforme à la capture de référence validée par l'utilisateur."""
+    """Exécution et interventions : docs/UX_UI_V1.md."""
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
@@ -135,101 +147,136 @@ class MissionsView(QWidget):
         self._run_id: str | None = None
         self._rows: list[StepRow] = []
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 24, 32, 20)
-        layout.setSpacing(14)
-        self.choice = QComboBox()
-        self.choice.currentIndexChanged.connect(self._choisir)
-        layout.addWidget(self.choice)
-        self.title = QLabel()
-        self.title.setTextFormat(Qt.TextFormat.PlainText)
-        self.title.setProperty("role", "pageTitle")
-        self.title.setWordWrap(True)
-        layout.addWidget(self.title)
-
-        self.content = QWidget()
-        body = QVBoxLayout(self.content)
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(12)
-        metrics = QHBoxLayout()
-        self.metrics: dict[str, QLabel] = {}
-        for key, caption in (("progress", "Progression"), ("elapsed", "Temps écoulé"),
-                             ("left", "Temps restant estimé")):
-            column = QVBoxLayout()
-            label = QLabel(caption)
-            label.setProperty("role", "muted")
-            value = QLabel()
-            value.setStyleSheet("font-size: 22px; font-weight: 600;")
-            column.addWidget(label)
-            column.addWidget(value)
-            metrics.addLayout(column, 1)
-            self.metrics[key] = value
-        self.metrics["left"].setToolTip(
-            "Calculé à partir des durées observées ; « Inconnu » tant qu'il y en a trop peu.")
-        body.addLayout(metrics)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
-        self.bar.setStyleSheet(
-            f"QProgressBar {{ background: {PALETTE['bg_elevated']}; border: none; border-radius: 3px; }}"
-            f"QProgressBar::chunk {{ background: {PALETTE['status_ok']}; border-radius: 3px; }}")
-        body.addWidget(self.bar)
-
-        self.notice = QLabel()
-        self.notice.setTextFormat(Qt.TextFormat.PlainText)
-        self.notice.setWordWrap(True)
-        self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        body.addWidget(self.notice)
-
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
         zone = QScrollArea()
         zone.setWidgetResizable(True)
         zone.setFrameShape(QFrame.Shape.NoFrame)
         zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        holder = QWidget()
-        self.steps_layout = QVBoxLayout(holder)
-        self.steps_layout.setContentsMargins(0, 0, 12, 0)
+        outer.addWidget(zone)
+        page = QWidget()
+        zone.setWidget(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(16, 16, 24, 24)
+        layout.setSpacing(12)
+        self.heading = label("", "subtitle")
+        layout.addWidget(self.heading)
+        layout.addWidget(label("Pilotage des missions", "pageTitle"))
+
+        numbers = QHBoxLayout()
+        numbers.setSpacing(8)
+        self.counts: dict[str, QLabel] = {}
+        for caption in GROUPS:
+            card = QFrame()
+            card.setObjectName("Card")
+            column = QVBoxLayout(card)
+            column.setContentsMargins(12, 8, 12, 8)
+            column.setSpacing(4)
+            column.addWidget(label(caption, "subtitle"))
+            self.counts[caption] = label("0", "pageTitle")
+            column.addWidget(self.counts[caption])
+            numbers.addWidget(card, 1)
+        layout.addLayout(numbers)
+        self.choice = QComboBox()
+        self.choice.currentIndexChanged.connect(self._choisir)
+        # Le thème fixe une largeur minimale ; la liste complète suit la fenêtre.
+        self.choice.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.choice.setAccessibleName("Mission affichée")
+        layout.addWidget(self.choice)
+
+        self.content = QFrame()
+        self.content.setObjectName("MissionCard")
+        body = QVBoxLayout(self.content)
+        body.setContentsMargins(12, 12, 12, 12)
+        body.setSpacing(12)
+        top = QHBoxLayout()
+        self.number, self.state = label("", "eyebrow"), QLabel()
+        top.addWidget(self.number, 1)
+        top.addWidget(self.state)
+        body.addLayout(top)
+        self.title = label("", "sectionTitle")
+        body.addWidget(self.title)
+        self.metrics: dict[str, QLabel] = {}
+        line = QHBoxLayout()
+        self.metrics["progress"], self.steps_count = label("", "figure"), label("", "subtitle", wrap=False)
+        line.addWidget(self.metrics["progress"], 1)
+        line.addWidget(self.steps_count)
+        body.addLayout(line)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        body.addWidget(self.bar)
+        metrics = QHBoxLayout()
+        metrics.setSpacing(16)
+        for key, caption in (("elapsed", "Temps écoulé"), ("left", "Temps restant estimé"),
+                             ("cost", "Coût constaté"), ("action", "Intervention requise")):
+            column = QVBoxLayout()
+            column.setSpacing(4)
+            column.addWidget(label(caption, "subtitle"))
+            self.metrics[key] = label("", "sectionTitle")
+            column.addWidget(self.metrics[key])
+            column.addStretch()
+            metrics.addLayout(column, 1)
+        self.metrics["left"].setToolTip(
+            "Calculé à partir des durées observées ; « Inconnu » tant qu'il y en a trop peu.")
+        self.metrics["cost"].setToolTip("Dépense constatée en plus de vos abonnements.")
+        body.addLayout(metrics)
+        self.notice = label()
+        self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self.notice)
+        body.addWidget(hairline())
+        body.addWidget(label("Déroulement de la mission", "sectionTitle"))
+        self.steps_layout = QVBoxLayout()
         self.steps_layout.setSpacing(0)
-        self.steps_layout.addStretch()
-        zone.setWidget(holder)
-        body.addWidget(zone, 1)
+        body.addLayout(self.steps_layout)
 
-        rule = QFrame()
-        rule.setObjectName("HairlineH")
-        body.addWidget(rule)
-        spend = QHBoxLayout()
-        caption = QLabel("Dépense supplémentaire")
-        caption.setProperty("role", "muted")
-        self.spent = QLabel()
-        self.spent.setStyleSheet("font-weight: 600;")
-        spend.addWidget(caption)
-        spend.addStretch()
-        spend.addWidget(self.spent)
-        body.addLayout(spend)
-
-        actions = QHBoxLayout()
+        # Sous la fiche comme dans la maquette, mais toujours visibles quand la liste défile
+        self.commands = QWidget()
+        actions = QHBoxLayout(self.commands)
+        actions.setContentsMargins(16, 8, 24, 16)
+        actions.setSpacing(8)
         self.buttons: dict[str, QPushButton] = {}
-        for key, text, name, handler in (
-                ("resume", "Reprendre", "PrimaryButton", self._reprendre),
-                ("manual", "Ne pas reprendre seule", "", self._reprise_manuelle),
-                ("commands", "Modifier les tests", "", self._modifier_tests),
-                ("integrate", "Intégrer au projet", "PrimaryButton", self._integrer),
-                ("report", "Ouvrir le rapport", "", self._rapport),
-                ("force", "Livrer malgré les réserves", "", self._forcer),
-                ("suspend", "Suspendre", "", self._suspendre),
-                ("stop", "Arrêter", "DangerButton", self._arreter)):
+        for key, text, name, mark, handler in (
+                ("resume", "Reprendre", "PrimaryButton", "reprendre", self._reprendre),
+                ("manual", "Ne pas reprendre seule", "", "", self._reprise_manuelle),
+                ("commands", "Modifier les tests", "", "tests", self._modifier_tests),
+                ("integrate", "Intégrer au projet", "PrimaryButton", "depot", self._integrer),
+                ("report", "Ouvrir le rapport", "", "rapport", self._rapport),
+                ("force", "Livrer malgré les réserves", "", "", self._forcer),
+                ("suspend", "Suspendre", "", "suspendre", self._suspendre),
+                ("stop", "Arrêter", "", "arreter", self._arreter)):
             button = QPushButton(text)
             if name:
                 button.setObjectName(name)
+            if mark:
+                button.setIcon(icon(mark, PALETTE["text_primary"]))
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(handler)
-            actions.addWidget(button)
+            actions.addWidget(button, 1)
             self.buttons[key] = button
-        actions.addStretch()
-        body.addLayout(actions)
-        layout.addWidget(self.content, 1)
-        self.empty = QLabel("Aucune mission. Décrivez votre demande dans Cadrage, puis confirmez-la.")
-        self.empty.setProperty("role", "subtitle")
-        layout.addWidget(self.empty, 1, Qt.AlignmentFlag.AlignTop)
+        outer.addWidget(self.commands)
+        layout.addWidget(self.content)
+
+        # Les deux derniers faits ; la suite se déplie
+        self.activity = QWidget()
+        recent = QVBoxLayout(self.activity)
+        recent.setContentsMargins(0, 4, 0, 0)
+        recent.setSpacing(8)
+        line = QHBoxLayout()
+        line.addWidget(label("Activité récente", "sectionTitle"), 1)
+        self.activity_btn = link()
+        self.activity_btn.clicked.connect(self._deplier)
+        line.addWidget(self.activity_btn)
+        recent.addLayout(line)
+        self.activity_card = QFrame()
+        self.activity_card.setObjectName("OutlineCard")
+        recent.addWidget(self.activity_card)
+        QVBoxLayout(self.activity_card).setContentsMargins(12, 4, 12, 4)
+        self._events, self._all_events = -1, False
+        layout.addWidget(self.activity)
+        self.empty = label("Aucune mission pour ce projet. Décrivez votre demande dans Projet, "
+                           "puis confirmez la proposition.", "subtitle")
+        layout.addWidget(self.empty)
+        layout.addStretch(1)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -262,8 +309,14 @@ class MissionsView(QWidget):
         self.choice.setCurrentIndex(max(0, self.choice.findData(self._run_id)) if runs else -1)
         self.choice.blockSignals(False)
         self.choice.setVisible(len(runs) > 1)
+        self.heading.setText(project.name if project else "Aucun projet")
+        for caption, states in GROUPS.items():
+            self.counts[caption].setText(str(sum(r["state"] in states for r in runs)))
+        self._numbers = {run["id"]: len(runs) - index for index, run in enumerate(runs)}
+        self._events = -1
         self.content.setVisible(bool(runs))
-        self.title.setVisible(bool(runs))
+        self.activity.setVisible(bool(runs))
+        self.commands.setVisible(bool(runs))
         self.empty.setVisible(not runs)
         self._tick()
 
@@ -290,15 +343,29 @@ class MissionsView(QWidget):
         self.bar.setValue(view["progress"])
         needs_user = state in ("attention", "suspended")
         planned = state == "suspended" and run["resume_at"]
-        text = f"{RUN_STATES[state]}. {run['message']}".strip()
+        self.state.setText(RUN_STATES[state])
+        tone = {"running": "running", "delivered": "success", "attention": "warning",
+                "suspended": "warning"}.get(state, "neutral")
+        self.state.setStyleSheet(f"color: {PALETTE[tone + '_fg']}; background: {PALETTE[tone + '_bg']};"
+                                 "border-radius: 8px; padding: 2px 8px; font-size: 12px;")
+        self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")
+        self.steps_count.setText(count_text(steps))
+        self.metrics["action"].setText(
+            "Votre décision" if state == "attention" else
+            "À reprendre" if state == "suspended" and not planned else
+            "À démarrer" if state == "queued" and not view["executing"] else "Aucune")
+        events = service.runs.events(self._run_id)
+        # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
+        joined = next((e["message"] for e in reversed(events) if e["message"].startswith(INTEGRATED)), "")
+        text = joined or (run["message"] if state != "running" else "")
         if planned:
             when = datetime.fromtimestamp(run["resume_at"]).strftime("%d/%m à %H:%M")
             text += (f"\nReprise automatique prévue le {when}, si l'application est ouverte. "
                      "Aucun crédit payant ne sera utilisé.")
-        self.notice.setText(text)
+        self.notice.setText(text.strip())
+        self.notice.setVisible(bool(text.strip()))
         self.notice.setStyleSheet(
             f"color: {PALETTE['status_wait' if needs_user else 'text_secondary']};")
-        self.notice.setVisible(state != "running")
         while len(self._rows) < len(steps):
             row = StepRow()
             self.steps_layout.insertWidget(len(self._rows), row)
@@ -312,17 +379,50 @@ class MissionsView(QWidget):
                 row.update_step(step, service.agent_label(step["agent"]), spent)
         amount = f"{run['spent']:.2f} €".replace(".", ",")
         if run["spent_unknown"]:
-            amount += f" constaté · non vérifiable pour {run['spent_unknown']}"
-        self.spent.setText(amount)
+            amount = f"Inconnu ({run['spent_unknown']})"
+        self.metrics["cost"].setText(amount)
+        if len(events) != self._events:
+            self._events = len(events)
+            self._activite(events)
         busy = view["executing"]
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued", "commands": needs_user,
                  "force": state == "attention",
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
-                 "integrate": state == "delivered" and run["head_sha"] != run["base_sha"]}
+                 "integrate": state == "delivered" and not joined and run["head_sha"] != run["base_sha"]}
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
             button.setEnabled(key in ("suspend", "stop", "report") or not busy)
+
+    def _deplier(self) -> None:
+        self._all_events, self._events = not self._all_events, -1
+        self._tick()
+
+    def _activite(self, events: list[dict]) -> None:
+        self.activity.setVisible(bool(events))
+        self.activity_btn.setVisible(len(events) > 2)
+        self.activity_btn.setText("Réduire" if self._all_events else f"Tout afficher ({len(events)})")
+        rows = self.activity_card.layout()
+        while rows.count():
+            old = rows.takeAt(0).widget()
+            old.hide()
+            old.deleteLater()
+        for index, event in enumerate(reversed(events if self._all_events else events[-2:])):
+            if index:
+                rows.addWidget(hairline())
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 8, 0, 8)
+            line.setSpacing(12)
+            mark = QLabel()
+            mark.setPixmap(pixmap("note", PALETTE["icon"], 16))
+            text = label(event["message"])
+            text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            line.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
+            line.addWidget(text, 1)
+            line.addWidget(label(datetime.fromtimestamp(event["at"]).strftime("%d/%m %H:%M"), "muted", wrap=False),
+                           0, Qt.AlignmentFlag.AlignTop)
+            rows.addWidget(row)
 
     # ------------------------------------------------------------ actions
 

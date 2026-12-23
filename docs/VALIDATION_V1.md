@@ -82,19 +82,34 @@ Une ligne « Testé » n'est pas une validation réelle.
 | Pilote FICSIT AI de bout en bout | Non | Cadrage révisé avec la réponse de l'utilisateur (aucune limitation automatique) : une seule modification, projet inchangé | | Confirmation du cadrage par l'utilisateur |
 | Gain de temps constaté | Non | | | Se mesure sur le pilote |
 
+## Ergonomie définitive
+Référence : [UX_UI_V1.md](UX_UI_V1.md) et ses maquettes. « Rendu » : image produite sur ce poste, sans souris.
+
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Navigation Projet, Structure, Missions, Agents IA, Outils, Paramètres | Réel | Parcourue à la souris dans le programme installé, tailles normale et réduite | `sidebar.py`, `main_window.py` | Agents IA et Missions en taille réduite : rendu |
+| Projet actif commun, brouillon propre à chaque projet | Réel | Changement au clavier dans la liste ; `test_gui_coordination.py` | `dashboard_view.py`, `main_window.py` | Conservation du brouillon : testée |
+| Huit actions accessibles, sans IA avant l'envoi | Réel | « Contrôler le code » prépare une demande modifiable, rien n'est envoyé ; les huit testées | `action_card.py`, `scoping_view.py` | |
+| Structure fidèle aux preuves | Réel | Sept phases, 3 étapes prouvées sur 4 sur le projet d'essai, comme dans ses missions | `method.py`, `structure_view.py` | |
+| Missions : état, durée, coût, commandes selon l'état | Réel | Mission livrée consultée ; une intégration déjà faite n'est plus proposée | `missions_view.py` | Suspendre, reprendre, arrêter : testés, pas refaits à la souris |
+| Importer un projet | Réel | Dossier choisi, synthèse sans IA affichée, annulation sans ajout | `add_project.py` | Enregistrement après import : testé |
+| Créer un projet | Réel | Projet d'essai créé, demande de fondations préparée en moins d'une seconde, non envoyée | `add_project.py` | |
+| Aucun texte coupé en taille réduite | Réel | Projet, Structure, Outils et Paramètres à la souris, les autres en rendu | `theme.py` | |
+| Conformité aux maquettes | Réel | Captures comparées aux cinq références, écarts justifiés dans UX_UI_V1.md | `docs/design/reference/` | Accord visuel de l'utilisateur |
+
 ## Lot 7 — Exécutable, installateur et logo
 Critères détaillés : [PACKAGING_V1.md](PACKAGING_V1.md).
 
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
-| Véritable exécutable Windows | Réel | `AI Coordinator.exe` 1.0.0rc2, ouvert sans console en 2,3 s | `packaging/ai_coordinator.spec`, `packaging/lancement.py` | Non signé : avertissement Windows possible |
+| Véritable exécutable Windows | Réel | `AI Coordinator.exe` 1.0.0rc3, ouvert sans console en 2,5 s ; `test_aucun_programme_n_ouvre_de_console` | `packaging/ai_coordinator.spec`, `packaging/lancement.py` | Non signé : avertissement Windows possible |
 | Installateur autonome et raccourcis | Réel | Installé sans droits d'administrateur ; raccourcis Bureau et menu Démarrer créés, le premier ouvert | `packaging/installateur.iss` | Non essayé sur un autre PC |
 | Mise à jour | Réel | Refusée tant que le programme est ouvert, sans le couper ; réussie ensuite, anciens fichiers retirés | `packaging/installateur.iss` | |
 | Désinstallation | Réel | Programme, raccourcis et inscription Windows retirés ; données conservées | `packaging/installateur.iss` | |
 | Indépendance des dossiers et environnements du Bureau | Réel | Ouvert avec un PATH réduit à Windows ; aucune bibliothèque chargée hors du programme et de Windows ; aucun chemin du Bureau dans les fichiers livrés | `packaging/ai_coordinator.spec` | Compte sans Python non essayé |
 | Persistance des données | Réel | Fichiers identiques avant et après installation, mise à jour, désinstallation et réinstallation | `app.py` | |
 | Agents détectés depuis l'exécutable | Réel | Claude, SubQ et Ollama disponibles, Codex épuisé jusqu'au 26/12 ; un cadrage réel de Claude réussi | `app.py`, `agents.py` | Mission complète depuis l'exécutable : à constater sur le pilote |
-| Logo original | Codé | Proposition A choisie, intégrée à la fenêtre, aux raccourcis et à l'installateur, lisible jusqu'à 16 pixels | `packaging/logo/icone.py`, `packaging/logo/proposition-a.svg` | Validation visuelle de l'utilisateur |
+| Logo original | Codé | Proposition A choisie, intégrée à la fenêtre, aux raccourcis et à l'installateur, lisible jusqu'à 16 pixels | `packaging/logo/icone.py`, `packaging/logo/proposition-a.svg` | Validation visuelle, reportée après le 26 décembre |
 
 ## Lot 8 — Documentation, nettoyage et audit de clôture
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
@@ -116,11 +131,11 @@ Critères détaillés : [PACKAGING_V1.md](PACKAGING_V1.md).
 | Dépense ou absence de test toujours dite | Testé | `test_a_paid_answer_is_never_shown_as_free`, `test_without_command_the_report_says_untested` | `orchestrator.py` | |
 | Aucune progression fictive | Testé | `test_un_echec_n_est_jamais_affiche_comme_une_reussite`, `test_home_summary_empty_state_is_strictly_honest` | `missions_view.py`, `dashboard_view.py` | |
 | Temps restant | Testé | `test_plan_order_and_estimate` | `orchestrator.py` | « Inconnu » avant trois mesures |
-| Interface existante préservée | Réel | Parcours complet à la souris et au clavier | `src/ai_coordinator_gui/` | Écrans ajoutés depuis : contrôlés par rendu, pas à la souris |
+| Interface existante préservée | Réel | Parcours complet à la souris et au clavier | `src/ai_coordinator_gui/` | Remplacée par l'ergonomie définitive, ci-dessus |
 | Reprise après interruption, missions persistantes | Testé | `test_suspend_stop_and_recovery` | `orchestrator.py`, `coordinator.py` | |
 
 ## Ce qui empêche la clôture
-1. Validation visuelle du logo A.
+1. Accord visuel sur les écrans finalisés ; logo définitif, reporté après le 26 décembre.
 2. Confirmation du cadrage FICSIT AI, puis mission pilote depuis le programme installé et mesure du temps gagné.
 3. Appel réel de Codex, possible après le 26 décembre à 23 h 39.
 4. Validation finale par l'utilisateur, avant toute fusion dans `main`.

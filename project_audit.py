@@ -18,6 +18,7 @@ class Source:
 def _git(root, *args):
     from local_history import prefix
     return subprocess.run(['git', *prefix(root), *args], capture_output=True,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                           check=True, timeout=30).stdout
 
 def inventory(root):

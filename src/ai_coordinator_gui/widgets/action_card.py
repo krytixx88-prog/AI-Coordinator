@@ -1,0 +1,68 @@
+"""Carte cliquable compacte : pictogramme, titre, courte description."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from ..theme import PALETTE
+from .icons import pixmap
+
+
+class ActionCard(QPushButton):
+    def __init__(self, icon: str, title: str, detail: str) -> None:
+        super().__init__()
+        self.setObjectName("ActionCard")
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(detail)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(12, 12, 12, 12)
+        column.setSpacing(4)
+        mark = QLabel()
+        mark.setPixmap(pixmap(icon, PALETTE["icon"], 20))
+        self.title = QLabel(title)
+        self.title.setProperty("role", "cardTitle")
+        self.detail = QLabel(detail)
+        self.detail.setProperty("role", "subtitle")
+        column.addWidget(mark)
+        column.addSpacing(4)
+        for label in (self.title, self.detail):
+            label.setWordWrap(True)
+            column.addWidget(label)
+        column.addStretch()
+        for label in (mark, self.title, self.detail):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def sizeHint(self) -> QSize:  # type: ignore[override]
+        # Même largeur demandée par toutes : la grille garde des colonnes égales.
+        return QSize(160, self.layout().sizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self.setMinimumHeight(self.layout().heightForWidth(self.width()))
+
+
+class CardGrid(QWidget):
+    """Grille qui change de nombre de colonnes selon la largeur disponible."""
+
+    def __init__(self, cards: list[ActionCard], *, steps: tuple[tuple[int, int], ...]) -> None:
+        super().__init__()
+        self._cards, self._steps, self.columns = cards, steps, 0
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(8)
+        self._place(steps[-1][1])
+
+    def _place(self, columns: int) -> None:
+        if columns == self.columns:
+            return
+        for index in range(max(columns, self.columns)):
+            self._grid.setColumnStretch(index, int(index < columns))
+        self.columns = columns
+        for index, card in enumerate(self._cards):
+            self._grid.addWidget(card, index // columns, index % columns)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._place(next((n for width, n in self._steps if self.width() >= width), self._steps[-1][1]))

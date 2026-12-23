@@ -8,6 +8,8 @@ Poste de pilotage intuitif pour non-technicien. Comprendre immédiatement le pro
 Barre latérale graphite : Projet, Structure, Missions ; séparation ; Agents IA, Outils ; séparation ; Paramètres. « Outils » remplace « Catalogue » dans les libellés utilisateur (pas de renommage technique nécessaire). Projet actif commun aux trois espaces, changement explicite, aucune mission déplacée vers un autre projet. Agents IA = qui travaille ; Outils = avec quoi. Paramètres = configuration. Supprimer les libellés ambigus, notamment « découverte seule » si obsolète ; si restriction réelle, expliquer son effet et l'action possible.
 
 ## 3. Maquettes de référence (schémas desktop, non données réelles)
+Références visuelles validées par l'utilisateur, originaux conservés dans [design/reference/](design/reference/README.md) : [espace projet](design/reference/01_espace_projet.webp), [structure](design/reference/02_structure_projet.webp), [missions](design/reference/03_pilotage_missions.webp), [ajout d'un projet](design/reference/04_ajout_projet.webp), [navigation](design/reference/05_navigation.webp). Elles priment pour l'identité graphique, la hiérarchie et les composants. « Outils » y remplace « Catalogue » ; leurs noms, états et pourcentages sont illustratifs.
+
 ### Projet — comprendre et agir
 ```text
  AI Coordinator                       Projet actif : FICSIT AI ▾
@@ -84,3 +86,16 @@ Graphite : fond #141619, surfaces #202328 / #20242A, bordures #303640, sélectio
 ## 6. Exécution et clôture
 Claude : relire branche active et code réel (dashboard_view.py, main_window.py, scoping_view.py, missions_view.py, workspace.py, method.py, project_discovery.py, catalog_view.py et équivalents actuels). Réutiliser composants, modèles et services. Identifier les écarts puis livrer en lots ciblés : navigation et style ; Projet et ajout ; Structure ; Missions et libellés ; validation. Préserver les données existantes, décisions, sécurité, nettoyage réversible, agents, quotas, catalogue contraignant et parcours de confirmation. Ne pas modifier FICSIT AI. Ne pas refaire les validations déjà acquises sauf régression concernée.
 Critères : navigation sans ambiguïté ; sélection commune ; import et nouveau projet testés ; arbre fidèle aux preuves ; huit actions accessibles et sans IA avant envoi ; missions et commandes réellement raccordées ; aucun écran cassé à taille normale/réduite ; tests de non-régression et essais réels Windows à la souris/clavier ; captures des trois écrans et de l'ajout de projet ; actualiser VALIDATION_V1.md et TASKS.md. Publier sur developpement uniquement, sans fusion main ni tag avant accord. Ne pas ajouter de fonctionnalités hors périmètre. Les imperfections non bloquantes sont documentées, pas transformées en nouveau chantier.
+
+## 7. Réalisation du 23 décembre 2026 (1.0.0rc3)
+Écarts assumés avec les maquettes :
+
+| Maquette | Application | Raison |
+|---|---|---|
+| Cartes sur deux colonnes | Deux à quatre selon la largeur | Fenêtre Windows large |
+| Arbre seul | Détail de l'élément choisi à droite | Détail sans allonger l'arbre |
+| Pourcentage par phase | État en toutes lettres ; barre pour les étapes de la feuille de route | Aucune mesure fiable par phase |
+| Commandes en fin de page | Toujours visibles en bas de Missions | Suspendre ou arrêter sans défiler |
+| Contenu illustratif | Dossier, prochain point, avancement prouvé et version analysée | Informations réelles exigées en section 3 |
+
+Imperfection non bloquante : le compte rendu de la dernière veille, dans Outils, garde des termes techniques (« version_observee : propose »).

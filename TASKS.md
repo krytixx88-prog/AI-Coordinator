@@ -155,3 +155,16 @@ Logo A intégré, exécutable et installateur fabriqués et essayés : voir [PAC
 Défaut trouvé et corrigé : le pointeur `origin/HEAD` était présenté à l'IA comme une branche nommée « origin ». Le cadrage FICSIT AI révisé en garde la trace : cette branche n'existe pas, sans effet sur la mission proposée.
 
 Tests : 331 réussis, 1 ignoré, 9 sous-tests. Forfait Claude, fenêtre de 5 h : 27 % au début, 41 % après les six actions et la révision FICSIT AI.
+
+## Ergonomie définitive, 23 décembre 2026
+[docs/UX_UI_V1.md](docs/UX_UI_V1.md) et les cinq maquettes validées sont appliqués, version 1.0.0rc3 : navigation, Projet, Structure, Missions, ajout de projet, et mêmes composants sur les autres écrans. Aucun moteur ajouté.
+
+Défauts trouvés à la souris dans le programme installé et corrigés :
+- Git ouvrait une fenêtre noire à chaque lecture d'un projet (test de régression) ;
+- l'écran se figeait à l'ouverture de Projet et de Structure, le dossier étant relu à chaque fois (test de régression) ;
+- « Intégrer au projet » restait proposé après une intégration réussie (test de régression) ;
+- le fondu entre les pages est retiré, faute d'utilité.
+
+Tests, Windows, Python 3.12.10 : 339 réussis, 1 ignoré, 9 sous-tests. Aucun appel à une IA pour ces essais ; données de l'utilisateur et FICSIT AI inchangés.
+
+Reste : accord visuel de l'utilisateur, puis les points de la fin de la [matrice](docs/VALIDATION_V1.md).

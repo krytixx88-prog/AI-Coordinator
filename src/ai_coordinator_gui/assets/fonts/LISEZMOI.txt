@@ -1,1 +1,0 @@
-Déposez ici les fichiers Manrope-Regular.ttf, Manrope-Medium.ttf, Manrope-SemiBold.ttf et Manrope-Bold.ttf (licence SIL OFL) pour activer automatiquement la police Manrope hors ligne dans AI Coordinator V0.2.

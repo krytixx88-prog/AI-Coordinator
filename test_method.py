@@ -196,3 +196,36 @@ def test_phases_are_measured_not_declared():
     states = {label: state for label, state, _ in method.phases(items, [], lambda r: 'prouvé')}
     assert states['Vision'] == 'établie' and states['Contrôle qualité'] == 'à établir'
     assert states['Livraison'] == 'en cours' and states['Développement'] == 'à établir'
+
+
+def test_the_tree_says_only_what_is_proven():
+    framings = [approved(1, 'vision | ajouter | - | But', 'route | ajouter | ici | Lecture : ouvrir un fichier',
+                         'route | ajouter | - | Étape 2 : écrire')]
+    framings[0] |= {'idea': 'ma demande', 'payload': framings[0]['payload'] | {'dependencies': ['Fichier fourni']}}
+    run = {'id': 'r', 'framing_id': framings[0]['id'], 'state': 'delivered', 'title': 'Lot', 'message': 'ok',
+           'tests': {'results': [{'status': 'passed'}]}, 'review': {'verdict': 'approved'}, 'created_at': 1.0}
+
+    def tree(proof, **change):
+        runs = [run | change] if proof else []
+        items = method.reference(framings, lambda f: proof)
+        return {n['label']: n for n in method.outline(items, runs, lambda r: proof, framings)}
+
+    def states(nodes):
+        return [c['state'] for c in nodes['Développement']['children']]
+
+    assert list(tree('')) == [label for _, label in method.PHASES]
+    assert states(tree('')) == ['À réaliser', 'À réaliser']  # approved is not done
+    assert states(tree('à vérifier')) == ['À vérifier', 'À réaliser']
+    nodes = tree('prouvé')
+    first, second = nodes['Développement']['children']
+    assert (first['label'], first['state'], first['runs']) == ('Lecture', 'Prouvé par une mission', ['r'])
+    assert second['label'] == 'Étape 2 : écrire' and second['runs'] == [] and second['children'] == []
+    assert ('Dépendances connues', 'Fichier fourni') in first['children'][0]['lines']
+    assert nodes['Vision']['children'][0]['state'] == 'Validé par vous' and nodes['Vision']['state'] == 'Établie'
+    quality = dict(nodes['Contrôle qualité']['lines'])
+    assert quality['Contrôle du résultat'] == 'Approuvé' and quality['Validation réelle'].startswith('Non enregistrée')
+    assert 'ma demande' in dict(first['lines'])['Origine et décisions']
+    # A full bar needs a proof: an approved decision has none, a delivery to check has no value yet
+    assert (first['value'], second['value']) == (100, 0) and '%' not in str(nodes)
+    assert all(c['value'] is None for c in nodes['Vision']['children'])
+    assert tree('à vérifier')['Développement']['children'][0]['value'] is None

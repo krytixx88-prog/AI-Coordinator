@@ -419,7 +419,7 @@ def build_project_home_summary(
     if blockers_analyzed:
         empty_msg = "Aucun blocage détecté sur ce projet."
     elif sans_config:
-        empty_msg = "Découverte seule : aucun exécuteur configuré, les vérifications ne sont pas lancées."
+        empty_msg = "Vérifications automatiques non configurées : elles sont facultatives et ne se lancent pas."
     elif not cfg_ok:
         empty_msg = "Analyse incomplète : la configuration doit être corrigée."
     else:

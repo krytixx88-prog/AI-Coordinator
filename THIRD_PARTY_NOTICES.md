@@ -27,3 +27,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Lucide
+
+Une partie des pictogrammes de `src/ai_coordinator_gui/widgets/icons.py` vient de https://lucide.dev, sous licence ISC. Certains tracés viennent de Feather (MIT, Cole Bemis 2013-2022). Le texte de la licence figure en tête du fichier.

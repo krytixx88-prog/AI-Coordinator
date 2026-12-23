@@ -47,14 +47,14 @@ class QualityView(QWidget):
         self._stop_ctrl = StoppableTaskController()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 24, 32, 24)
+        layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(18)
 
         # En-tête ouvert
         header = QHBoxLayout()
         t_box = QVBoxLayout()
         t_box.setSpacing(4)
-        title = QLabel("Qualité et rapports")
+        title = QLabel("Vérifications automatiques")
         title.setProperty("role", "pageTitle")
         self.subtitle = QLabel("Vérifications automatisées et historique réel du projet actif.")
         self.subtitle.setProperty("role", "subtitle")
@@ -125,7 +125,7 @@ class QualityView(QWidget):
         l_layout = QVBoxLayout(left_pane)
         l_layout.setContentsMargins(0, 0, 20, 0)
         l_layout.setSpacing(10)
-        l_title = QLabel("HISTORIQUE DES RAPPORTS")
+        l_title = QLabel("Historique des rapports")
         l_title.setProperty("role", "eyebrow")
         l_layout.addWidget(l_title)
 
@@ -135,6 +135,7 @@ class QualityView(QWidget):
         self.reports_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.reports_table.verticalHeader().setVisible(False)
         hv = self.reports_table.horizontalHeader()
+        hv.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hv.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hv.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hv.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -261,7 +262,7 @@ class QualityView(QWidget):
         self._reports = list(reports)
 
         if snapshot is None:
-            self.subtitle.setText("Aucun projet actif. Ajoutez un projet dans l'espace Projets.")
+            self.subtitle.setText("Aucun projet actif. Ajoutez un projet depuis l'écran Projet.")
             self.status_badge.set_status("unknown", custom_text="Aucun projet")
             self.suspend_banner.setVisible(False)
             self.reports_table.setRowCount(0)

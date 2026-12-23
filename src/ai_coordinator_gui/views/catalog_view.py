@@ -1,10 +1,9 @@
-"""Consultation du catalogue et de la veille."""
+"""Outils : catalogue, choix pour le projet et veille publique."""
 
-import json
 from veille import resume
 import os
 from pathlib import Path
-from PySide6.QtCore import QThread, Slot
+from PySide6.QtCore import Qt, QThread, Signal, Slot
 from ..workers import TaskWorker
 
 from PySide6.QtWidgets import (
@@ -14,25 +13,30 @@ from PySide6.QtWidgets import (
 )
 
 
+STATUSES = {"candidat": "À étudier", "evalue": "Évalué", "valide": "Validé", "rejete": "Rejeté"}
+
+
 class CatalogView(QWidget):
+    tools_requested = Signal()
+
     def __init__(self, descriptor):
         super().__init__()
         self.catalogue = None
         self.tools = []
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 24, 32, 24)
+        layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(16)
 
         header = QHBoxLayout()
-        title = QLabel(descriptor.title)
+        title = QLabel("Outils")
         title.setProperty("role", "pageTitle")
         header.addWidget(title)
         header.addStretch()
 
-        refresh = QPushButton("Actualiser")
-        refresh.setObjectName("GhostButton")
-        refresh.clicked.connect(self.refresh)
-        header.addWidget(refresh)
+        self.choose_btn = QPushButton("Choisir les outils du projet")
+        self.choose_btn.setObjectName("PrimaryButton")
+        self.choose_btn.clicked.connect(self.tools_requested)
+        header.addWidget(self.choose_btn)
         self.collect_thread = None
         self.collect_worker = None
         self.collect_button = QPushButton("Lancer la veille")
@@ -58,22 +62,23 @@ class CatalogView(QWidget):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
+        columns = self.table.horizontalHeader()
+        columns.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        columns.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        columns.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.itemSelectionChanged.connect(self.show_details)
         layout.addWidget(self.table, 2)
 
-        label = QLabel("DETAILS ET EVALUATIONS")
-        label.setProperty("role", "eyebrow")
+        label = QLabel("Détails et évaluations")
+        label.setProperty("role", "sectionTitle")
         layout.addWidget(label)
 
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         layout.addWidget(self.details, 1)
 
-        label = QLabel("DERNIERE COLLECTE")
-        label.setProperty("role", "eyebrow")
+        label = QLabel("Dernière veille")
+        label.setProperty("role", "sectionTitle")
         layout.addWidget(label)
 
         self.watch = QPlainTextEdit()
@@ -95,7 +100,7 @@ class CatalogView(QWidget):
         ))
 
         if not path.is_file():
-            self.status.setText("Catalogue non initialise.")
+            self.status.setText("Liste des outils non initialisée.")
             return
 
         try:
@@ -114,14 +119,18 @@ class CatalogView(QWidget):
                     "licence", "version_observee"
                 )):
                     value = tool.get(key)
+                    if key == "statut":
+                        value = STATUSES.get(value, value)
                     self.table.setItem(row, col, QTableWidgetItem(
-                        str(value) if value is not None else "Non renseigne"
+                        str(value) if value is not None else "Non renseigné"
                     ))
 
-            self.status.setText(f"{len(tools)} outils enregistres")
+            self.status.setText(f"{len(tools)} outils enregistrés")
+            if tools and self.table.currentRow() < 0:
+                self.table.selectRow(0)
             self.watch.setPlainText(
                 resume(report['resume'])
-                if report else "Aucune collecte enregistree."
+                if report else "Aucune veille enregistrée."
             )
 
         except Exception as exc:
@@ -129,7 +138,7 @@ class CatalogView(QWidget):
             self.tools = []
             self.table.setRowCount(0)
             self.status.setText(
-                f"Catalogue indisponible : {type(exc).__name__}"
+                f"Outils indisponibles : {type(exc).__name__}"
             )
 
     def show_details(self):
@@ -162,34 +171,36 @@ class CatalogView(QWidget):
             ("Source", "url_canonique"),
             ("Statut", "statut"),
             ("Licence", "licence"),
-            ("Version observee", "version_observee"),
-            ("Version installee", "version_installee"),
-            ("Compatibilite Windows", "compatible_windows"),
-            ("Couts", "couts"),
-            ("Derniere verification", "date_verification"),
+            ("Version observée", "version_observee"),
+            ("Version installée", "version_installee"),
+            ("Compatibilité Windows", "compatible_windows"),
+            ("Coûts", "couts"),
+            ("Dernière vérification", "date_verification"),
             ("Justification", "justification"),
         )
         lines = []
         for label, key in fields:
             value = tool.get(key)
             if value is None:
-                value = "Non renseigne"
+                value = "Non renseigné"
+            elif key == "statut":
+                value = STATUSES.get(value, value)
             lines.append(f"{label} : {value}")
 
-        lines.extend(["", "EVALUATIONS"])
+        lines.extend(["", "Évaluations"])
         for criterion, entry in data["evaluations"].items():
             lines.append(
                 f"{criterion} : {entry.get('note')} - "
                 f"{entry.get('justification') or ''}"
             )
         if not data["evaluations"]:
-            lines.append("Aucune evaluation.")
+            lines.append("Aucune évaluation.")
 
-        lines.extend(["", "HISTORIQUE"])
+        lines.extend(["", "Historique"])
         for entry in data["historique"]:
-            lines.append(json.dumps(entry, ensure_ascii=False))
+            lines.append(" · ".join(f"{k} : {v}" for k, v in dict(entry).items() if v not in (None, "")))
         if not data["historique"]:
-            lines.append("Aucun changement enregistre.")
+            lines.append("Aucun changement enregistré.")
 
         return "\n".join(lines)
 
@@ -207,7 +218,7 @@ class CatalogView(QWidget):
             str(Path.home() / ".ai-coordinator" / "catalogue.db")
         ))
         if not path.is_file():
-            self.status.setText("Catalogue non initialise.")
+            self.status.setText("Liste des outils non initialisée.")
             return
 
         def collect():
@@ -222,7 +233,7 @@ class CatalogView(QWidget):
             )
 
         self.collect_button.setEnabled(False)
-        self.status.setText("Collecte en cours...")
+        self.status.setText("Veille en cours…")
         self.collect_thread = QThread(self)
         self.collect_worker = TaskWorker(collect)
         self.collect_worker.moveToThread(self.collect_thread)
@@ -239,12 +250,12 @@ class CatalogView(QWidget):
     def collection_finished(self, report):
         self.refresh()
         self.status.setText(
-            f"Collecte terminee : {len(report.get('erreurs', []))} erreur(s)."
+            f"Veille terminée : {len(report.get('erreurs', []))} erreur(s)."
         )
 
     @Slot(str)
     def collection_failed(self, error):
-        self.status.setText("Echec de la collecte.")
+        self.status.setText("Échec de la veille.")
 
     @Slot()
     def collection_cleanup(self):

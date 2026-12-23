@@ -98,7 +98,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     from .main_window import MainWindow
-    from .theme import build_stylesheet, load_manrope_fonts
+    from .theme import build_stylesheet
 
     _prepare_windows()
     app = QApplication(sys.argv[:1])
@@ -110,12 +110,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if translator.load("qtbase_fr", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
         app.installTranslator(translator)
 
-    family, _loaded = load_manrope_fonts(extra_dirs=(default_data_dir() / "fonts",))
-    font = QFont(family, 10)
-    app.setFont(font)
+    app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(build_stylesheet())
 
     vm = build_viewmodel(args.projects_store)
-    window = MainWindow(vm, font_family=family)
+    window = MainWindow(vm)
     window.show()
     return int(app.exec())

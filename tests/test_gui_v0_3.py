@@ -15,7 +15,7 @@ from ai_coordinator_gui.models import (
 )
 from ai_coordinator_gui.services.home_insights import build_project_home_summary
 from ai_coordinator_gui.services.project_store import ProjectStore
-from ai_coordinator_gui.theme import PALETTE, build_stylesheet, load_manrope_fonts
+from ai_coordinator_gui.theme import PALETTE, build_stylesheet
 
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "ai_coordinator_gui"
 
@@ -173,23 +173,20 @@ class TestGuiV03Contracts(unittest.TestCase):
         )
         self.assertLess(susp_home.technical_readiness.percent or 0, 100)
 
-    def test_theme_v03_graphite_palette_manrope_and_balanced_qss(self) -> None:
-        self.assertEqual(PALETTE["bg_canvas"], "#121417")
-        self.assertEqual(PALETTE["bg_sidebar"], "#0E1013")
-        self.assertEqual(PALETTE["accent"], "#6B9BF2")
-        self.assertEqual(PALETTE["status_ok"], "#3FB984")
+    def test_theme_follows_the_validated_palette(self) -> None:
+        self.assertEqual(PALETTE["bg_canvas"], "#141619")
+        self.assertEqual(PALETTE["bg_surface"], "#202328")
+        self.assertEqual(PALETTE["accent"], "#789BC8")
+        self.assertEqual(PALETTE["status_ok"], "#75B99A")
         self.assertEqual(PALETTE["status_alert"], "#E06C75")
         self.assertEqual(PALETTE["status_wait"], "#D4A754")
 
         qss = build_stylesheet()
-        self.assertIn("Manrope", qss)
+        self.assertIn("Segoe UI", qss)
         self.assertIn("QFrame#IntentCard", qss)
         self.assertIn("QTabBar::tab:selected", qss)
         self.assertEqual(qss.count("{"), qss.count("}"))
 
-        family, _loaded = load_manrope_fonts()
-        self.assertIsInstance(family, str)
-        self.assertTrue(len(family) > 0)
 
     def test_v03_architecture_and_separation_of_concerns(self) -> None:
         # Aucun import Qt dans models / viewmodels / services
@@ -227,9 +224,9 @@ class TestGuiV03Contracts(unittest.TestCase):
                         node.module.startswith("ai_coordinator.executor"), str(path)
                     )
 
-        # La barre latérale V0.3 conserve bien les 6 entrées constantes
+        # La barre latérale V0.3 suit la navigation validée
         sidebar_src = (SRC_ROOT / "widgets" / "sidebar.py").read_text(encoding="utf-8")
-        for label in ("Accueil", "Projets", "Qualité et rapports", "Cadrage", "Agents", "Catalogue"):
+        for label in ("Projet", "Structure", "Missions", "Agents IA", "Outils", "Paramètres"):
             self.assertIn(label, sidebar_src)
 
     @unittest.skipUnless(
@@ -251,7 +248,7 @@ class TestGuiV03Contracts(unittest.TestCase):
             win = MainWindow(vm)
             self.assertEqual(win.windowTitle(), "AI Coordinator")
             self.assertFalse(win.dashboard_view.blockers_row.is_expanded())
-            win.navigate_to("quality", animate=False)
-            win.navigate_to("dashboard", animate=False)
+            win.navigate_to("quality")
+            win.navigate_to("dashboard")
             win.close()
         app.processEvents()

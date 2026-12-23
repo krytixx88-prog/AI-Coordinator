@@ -32,10 +32,10 @@ class AgentsView(QWidget):
         self._runner = TaskRunner(self)
         self._agents: list[dict] = []
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 24, 32, 20)
+        layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(14)
         head = QHBoxLayout()
-        title = QLabel("Agents et quotas")
+        title = QLabel("Agents IA")
         title.setProperty("role", "pageTitle")
         head.addWidget(title, 1)
         self.refresh_btn = QPushButton("Mesurer à nouveau")
@@ -46,9 +46,7 @@ class AgentsView(QWidget):
         line.addWidget(QLabel("Coordinateur principal"))
         self.coordinator = QComboBox()
         # Le thème fixe une largeur minimale qui l'emporte sur setMinimumWidth.
-        self.coordinator.setStyleSheet(
-            f"QComboBox {{ min-width: 400px; background: {PALETTE['bg_input']};"
-            f" border: 1px solid {PALETTE['border_strong']}; }}")
+        self.coordinator.setStyleSheet("QComboBox { min-width: 360px; }")
         self.coordinator.activated.connect(self._coordinateur)
         line.addWidget(self.coordinator)
         line.addStretch()
@@ -91,8 +89,8 @@ class AgentsView(QWidget):
         self.coordinator.addItem("Automatique : meilleur agent avancé disponible", None)
         body = QWidget()
         column = QVBoxLayout(body)
-        column.setContentsMargins(0, 0, 14, 0)
-        column.setSpacing(4)
+        column.setContentsMargins(0, 0, 8, 0)
+        column.setSpacing(8)
         for agent in agents:
             if agent["id"]:
                 self.coordinator.addItem(
@@ -104,9 +102,10 @@ class AgentsView(QWidget):
         self.zone.setWidget(body)
 
     def _ligne(self, agent: dict) -> QWidget:
-        row = QWidget()
+        row = QFrame()
+        row.setObjectName("Card")
         line = QHBoxLayout(row)
-        line.setContentsMargins(0, 10, 0, 10)
+        line.setContentsMargins(12, 12, 12, 12)
         line.setSpacing(16)
         box = QCheckBox()
         box.setChecked(agent["enabled"])

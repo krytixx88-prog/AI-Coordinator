@@ -1,59 +1,62 @@
-"""Système visuel graphite mat V0.3 — typographie Manrope, filets fins, zéro empilement de cartes."""
+"""Système visuel graphite de la V1 : docs/UX_UI_V1.md, section 5."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable
 
 PALETTE = {
-    # Surfaces V0.3
-    "bg_canvas": "#121417",
-    "bg_window": "#121417",
-    "bg_sidebar": "#0E1013",
-    "bg_surface": "#121417",
-    "bg_surface_alt": "#161A20",
-    "bg_elevated": "#1A1F27",
-    "bg_input": "#0F1115",
-    "bg_selection": "#1A1F27",
+    "bg_canvas": "#141619",
+    "bg_window": "#141619",
+    "bg_sidebar": "#141619",
+    "bg_surface": "#202328",
+    "bg_surface_alt": "#20242A",
+    "bg_elevated": "#20242A",
+    "bg_input": "#20242A",
+    "bg_selection": "#293442",
     # Filets & bordures
-    "hairline": "#242931",
-    "hairline_input": "#2B313B",
-    "border": "#242931",
-    "border_subtle": "#1D2229",
-    "border_strong": "#2B313B",
-    "border_focus": "#6B9BF2",
+    "hairline": "#303640",
+    "hairline_input": "#303640",
+    "border": "#303640",
+    "border_subtle": "#262B32",
+    "border_strong": "#3E434A",
+    "border_focus": "#789BC8",
     # Typographie
-    "text_primary": "#ECEFF3",
-    "text_secondary": "#8F98A6",
-    "text_muted": "#626A78",
+    "text_primary": "#F1F3F5",
+    "text_secondary": "#C2C7CE",
+    "text_muted": "#9AA2AE",
+    "nav_active": "#C5D4E8",
+    "icon": "#AFC3DE",
     # Accent bleu-acier contenu
-    "accent": "#6B9BF2",
-    "accent_hover": "#7DA9F5",
-    "accent_pressed": "#5686DF",
-    "accent_soft": "#162133",
+    "accent": "#789BC8",
+    "primary": "#43648B",
+    "primary_hover": "#50749F",
+    "accent_hover": "#8DADD6",
+    "accent_pressed": "#6687B3",
+    "accent_soft": "#293442",
     # États sobres
-    "status_ok": "#3FB984",
+    "status_ok": "#75B99A",
     "status_alert": "#E06C75",
     "status_wait": "#D4A754",
     # Alias sémantiques rétrocompatibles
-    "success_fg": "#3FB984",
-    "success_bg": "#11221B",
-    "success_bd": "#1D3C2F",
+    "success_fg": "#75B99A",
+    "success_bg": "#1D2B26",
+    "success_bd": "#33503F",
     "danger_fg": "#E06C75",
     "danger_bg": "#241517",
     "danger_bd": "#422227",
     "warning_fg": "#D4A754",
     "warning_bg": "#231E13",
     "warning_bd": "#3F351F",
-    "neutral_fg": "#8F98A6",
-    "neutral_bg": "#161A20",
-    "neutral_bd": "#242931",
-    "running_fg": "#6B9BF2",
-    "running_bg": "#162133",
-    "running_bd": "#243958",
+    "neutral_fg": "#AEB6C2",
+    "neutral_bg": "#20242A",
+    "neutral_bd": "#303640",
+    "running_fg": "#789BC8",
+    "running_bg": "#293442",
+    "running_bd": "#3B4D66",
 }
 
-FONT_STACK = '"Manrope", "Segoe UI Variable", "Segoe UI", "Inter", "Liberation Sans", sans-serif'
+CHEVRON = (Path(__file__).parent / "assets" / "chevron.png").as_posix()
+FONT_STACK = '"Segoe UI", "Segoe UI Variable", "Liberation Sans", sans-serif'
 MONO_STACK = '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace'
 
 STATUS_LABELS: dict[str, tuple[str, str]] = {
@@ -65,7 +68,7 @@ STATUS_LABELS: dict[str, tuple[str, str]] = {
     "failed": ("Vérification échouée", "danger"),
     "error": ("Erreur", "danger"),
     "config_error": ("Configuration invalide", "danger"),
-    "discovery_only": ("Découverte seule", "neutral"),
+    "discovery_only": ("Vérifications non configurées", "neutral"),
     "cleanup_failed": ("Nettoyage échoué", "danger"),
     "cleanup_suspended": ("Suspendu", "danger"),
     "interrupted": ("Interrompu", "warning"),
@@ -93,40 +96,8 @@ def resolve_status_style(status: str) -> tuple[str, str, str, str]:
     )
 
 
-def load_manrope_fonts(extra_dirs: Iterable[Path] = ()) -> tuple[str, bool]:
-    """Charge Manrope si des fichiers .ttf/.otf locaux sont présents ; repli propre sinon."""
-    try:
-        from PySide6.QtGui import QFontDatabase
-    except ImportError:
-        return ("Segoe UI", False)
-
-    existing = set(QFontDatabase.families())
-    if "Manrope" in existing:
-        return ("Manrope", True)
-
-    candidates = [Path(__file__).resolve().parent / "assets" / "fonts", *extra_dirs]
-    loaded_any = False
-    for directory in candidates:
-        if not directory.is_dir():
-            continue
-        for ext in ("*.ttf", "*.otf"):
-            for font_file in sorted(directory.glob(ext)):
-                if "manrope" not in font_file.name.lower():
-                    continue
-                font_id = QFontDatabase.addApplicationFont(str(font_file))
-                if font_id >= 0:
-                    loaded_any = True
-
-    if loaded_any and "Manrope" in set(QFontDatabase.families()):
-        return ("Manrope", True)
-    for fallback in ("Segoe UI Variable", "Segoe UI", "Inter", "Liberation Sans"):
-        if fallback in set(QFontDatabase.families()):
-            return (fallback, False)
-    return ("Sans Serif", False)
-
-
 def build_stylesheet() -> str:
-    """Feuille QSS épurée V0.3 : fond transparent pour texture graphite, filets 1 px."""
+    """Feuille de style unique : surfaces unies, bordures fines, focus visible."""
     p = PALETTE
     return f"""
 QWidget {{
@@ -151,8 +122,8 @@ QScrollArea, QScrollArea > QWidget > QWidget {{
 
 QScrollBar:vertical {{
     background: transparent;
-    width: 6px;
-    margin: 2px;
+    width: 8px;
+    margin: 0px;
 }}
 QScrollBar::handle:vertical {{
     background: {p['hairline_input']};
@@ -179,16 +150,104 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
     width: 0px;
 }}
 
-QFrame#Sidebar {{
-    background-color: {p['bg_sidebar']};
+QScrollBar::add-page, QScrollBar::sub-page {{
+    background: transparent;
+}}
+QSplitter::handle {{
+    background: transparent;
+}}
+
+QWidget#Canvas {{
+    background-color: {p['bg_canvas']};
+}}
+
+QFrame#Card {{
+    background-color: {p['bg_surface']};
     border: none;
-    border-right: 1px solid {p['hairline']};
+    border-radius: 10px;
+}}
+
+QFrame#MissionCard, QFrame#OutlineCard {{
+    background-color: {p['bg_surface']};
+    border: 1px solid {p['border_strong']};
+    border-radius: 10px;
+}}
+QFrame#OutlineCard {{
+    background-color: transparent;
+}}
+QFrame#InputFrame {{
+    background-color: transparent;
+    border: 1px solid {p['border_strong']};
+    border-radius: 8px;
+}}
+QFrame#InputFrame[active="true"] {{
+    border-color: {p['accent']};
+}}
+
+QPushButton#SoftButton {{
+    background-color: {p['bg_selection']};
+    border: 1px solid {p['bg_selection']};
+    border-radius: 8px;
+    color: {p['nav_active']};
+    padding: 8px 16px;
+}}
+QPushButton#SoftButton:hover, QPushButton#SoftButton:focus {{
+    border-color: {p['accent']};
+}}
+
+QPushButton#ActionCard {{
+    background-color: {p['bg_surface']};
+    border: 1px solid {p['border_strong']};
+    border-radius: 10px;
+    text-align: left;
+    padding: 0px;
+}}
+QPushButton#ActionCard:hover {{
+    background-color: {p['bg_selection']};
+    border-color: {p['accent']};
+}}
+QPushButton#ActionCard:focus {{
+    border-color: {p['accent']};
+}}
+
+QTreeWidget {{
+    background-color: {p['bg_surface']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+    padding: 8px;
+    outline: none;
+    font-size: 13px;
+}}
+QTreeWidget:focus {{
+    border-color: {p['border_strong']};
+}}
+QTreeWidget::item {{
+    padding: 6px 4px;
+    border: none;
+}}
+QTreeWidget::item:selected {{
+    background-color: {p['bg_selection']};
+    color: {p['text_primary']};
+}}
+QTreeWidget#Reference {{
+    background-color: transparent;
+    border: none;
+    padding: 0px;
+}}
+
+QFrame#Header {{
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid {p['hairline']};
+}}
+QFrame#Sidebar {{
+    background-color: transparent;
+    border: none;
 }}
 
 QFrame#TopBar {{
     background-color: transparent;
     border: none;
-    border-bottom: 1px solid {p['hairline']};
 }}
 
 QFrame#HairlineH {{
@@ -208,7 +267,7 @@ QFrame#HairlineV {{
 QFrame#IntentCard {{
     background-color: {p['bg_input']};
     border: 1px solid {p['hairline_input']};
-    border-radius: 10px;
+    border-radius: 8px;
 }}
 
 QFrame#NoticeStrip {{
@@ -231,30 +290,40 @@ QFrame#OpenSection {{
 }}
 
 QLabel[role="hero"] {{
-    font-size: 26px;
-    font-weight: 600;
-    color: {p['text_primary']};
-    letter-spacing: -0.4px;
-}}
-
-QLabel[role="pageTitle"] {{
     font-size: 20px;
     font-weight: 600;
     color: {p['text_primary']};
-    letter-spacing: -0.25px;
+}}
+
+QLabel[role="pageTitle"] {{
+    font-size: 18px;
+    font-weight: 600;
+    color: {p['text_primary']};
 }}
 
 QLabel[role="sectionTitle"] {{
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 600;
     color: {p['text_primary']};
 }}
 
 QLabel[role="eyebrow"] {{
-    font-size: 11px;
+    font-size: 12px;
+    font-weight: 400;
+    color: {p['text_secondary']};
+}}
+
+QLabel[role="brand"] {{
+    font-size: 17px;
     font-weight: 600;
-    color: {p['text_muted']};
-    letter-spacing: 0.7px;
+}}
+QLabel[role="cardTitle"] {{
+    font-size: 13px;
+    font-weight: 600;
+}}
+QLabel[role="figure"] {{
+    font-size: 24px;
+    font-weight: 600;
 }}
 
 QLabel[role="subtitle"] {{
@@ -289,41 +358,43 @@ QLabel[role="readinessValue"] {{
 
 QPushButton#NavButton {{
     text-align: left;
-    padding: 8px 12px;
-    border-radius: 0px;
-    border: none;
-    border-left: 2px solid transparent;
+    padding: 0px 12px;
+    border-radius: 8px;
+    border: 1px solid transparent;
     background-color: transparent;
     color: {p['text_secondary']};
-    font-size: 13px;
-    font-weight: 500;
+    font-size: 14px;
+    font-weight: 400;
 }}
 QPushButton#NavButton:hover {{
-    background-color: rgba(255, 255, 255, 10);
-    color: {p['text_primary']};
+    background-color: {p['bg_surface']};
 }}
 QPushButton#NavButton:checked {{
     background-color: {p['bg_selection']};
-    border-left: 2px solid {p['accent']};
-    color: {p['text_primary']};
-    font-weight: 600;
+    color: {p['nav_active']};
+}}
+QPushButton#NavButton:focus {{
+    border-color: {p['accent']};
 }}
 
 QPushButton {{
     background-color: transparent;
-    border: 1px solid {p['hairline_input']};
-    border-radius: 7px;
-    padding: 6px 14px;
+    border: 1px solid {p['border_strong']};
+    border-radius: 8px;
+    padding: 7px 14px;
     color: {p['text_primary']};
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
 }}
 QPushButton:hover {{
     background-color: {p['bg_selection']};
     border-color: {p['text_muted']};
 }}
+QPushButton:focus {{
+    border-color: {p['accent']};
+}}
 QPushButton:pressed {{
-    background-color: #141820;
+    background-color: {p['bg_canvas']};
 }}
 QPushButton:disabled {{
     color: {p['text_muted']};
@@ -331,17 +402,18 @@ QPushButton:disabled {{
 }}
 
 QPushButton#PrimaryButton {{
-    background-color: {p['accent']};
-    border: 1px solid {p['accent']};
-    color: #0D1117;
-    font-weight: 600;
+    background-color: {p['primary']};
+    border: 1px solid {p['primary']};
+    color: #F0F8FF;
 }}
 QPushButton#PrimaryButton:hover {{
-    background-color: {p['accent_hover']};
-    border-color: {p['accent_hover']};
+    background-color: {p['primary_hover']};
+}}
+QPushButton#PrimaryButton:focus {{
+    border-color: {p['nav_active']};
 }}
 QPushButton#PrimaryButton:pressed {{
-    background-color: {p['accent_pressed']};
+    background-color: {p['bg_selection']};
 }}
 QPushButton#PrimaryButton:disabled {{
     background-color: {p['accent_soft']};
@@ -377,6 +449,11 @@ QPushButton#GhostButton:hover {{
     background-color: transparent;
 }}
 
+QPushButton#GhostButton:focus, QPushButton#LinkButton:focus, QPushButton#DisclosureHeader:focus {{
+    color: {p['accent_hover']};
+    text-decoration: underline;
+}}
+
 QPushButton#LinkButton {{
     background-color: transparent;
     border: none;
@@ -406,41 +483,60 @@ QPushButton#DisclosureHeader:hover {{
 }}
 
 QComboBox {{
-    background-color: transparent;
-    border: 1px solid transparent;
+    background-color: {p['bg_input']};
+    border: 1px solid {p['border']};
     border-radius: 6px;
-    padding: 4px 10px;
+    padding: 5px 12px;
     color: {p['text_primary']};
     min-width: 170px;
     font-size: 12px;
     font-weight: 500;
 }}
+QComboBox#ProjectCombo {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    padding: 2px 0px;
+    font-size: 20px;
+    font-weight: 600;
+}}
+QComboBox#ProjectCombo:focus {{
+    border-color: {p['border_strong']};
+}}
 QComboBox:hover {{
     background-color: {p['bg_selection']};
-    border-color: {p['hairline']};
+}}
+QComboBox:focus {{
+    border-color: {p['border_focus']};
 }}
 QComboBox::drop-down {{
     border: none;
-    width: 18px;
+    width: 28px;
+}}
+QComboBox::down-arrow {{
+    image: url("{CHEVRON}");
+    width: 12px;
+    height: 12px;
 }}
 QComboBox QAbstractItemView {{
-    background-color: {p['bg_sidebar']};
+    background-color: {p['bg_surface']};
+    font-size: 13px;
+    font-weight: 400;
     border: 1px solid {p['hairline_input']};
     selection-background-color: {p['bg_selection']};
     selection-color: {p['text_primary']};
     outline: none;
 }}
 
-QLineEdit, QTextEdit {{
+QLineEdit, QTextEdit, QPlainTextEdit {{
     background-color: {p['bg_input']};
     border: 1px solid {p['hairline_input']};
-    border-radius: 7px;
+    border-radius: 6px;
     padding: 7px 10px;
     color: {p['text_primary']};
     selection-background-color: {p['accent']};
     selection-color: #0D1117;
 }}
-QLineEdit:focus, QTextEdit:focus {{
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {{
     border-color: {p['border_focus']};
 }}
 
@@ -489,9 +585,8 @@ QHeaderView::section {{
     border: none;
     border-bottom: 1px solid {p['hairline']};
     padding: 8px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.5px;
+    font-size: 12px;
+    font-weight: 400;
     text-align: left;
 }}
 
@@ -520,25 +615,25 @@ QTabBar::tab:hover:!selected {{
     color: {p['text_primary']};
 }}
 
-QSplitter::handle {{
-    background-color: {p['hairline']};
-    width: 1px;
-    height: 1px;
-}}
-
 QProgressBar {{
-    background-color: {p['hairline']};
+    background-color: #32363C;
     border: none;
-    border-radius: 2px;
-    max-height: 3px;
-    min-height: 3px;
-    text-align: right;
+    border-radius: 3px;
+    max-height: 6px;
+    min-height: 6px;
 }}
 QProgressBar::chunk {{
     background-color: {p['accent']};
-    border-radius: 2px;
+    border-radius: 3px;
 }}
 
+QStatusBar::item {{
+    border: none;
+}}
+QStatusBar QLabel {{
+    color: {p['text_muted']};
+    font-size: 12px;
+}}
 QStatusBar {{
     background-color: {p['bg_sidebar']};
     border-top: 1px solid {p['hairline']};
@@ -547,6 +642,6 @@ QStatusBar {{
 }}
 
 QMessageBox {{
-    background-color: {p['bg_sidebar']};
+    background-color: {p['bg_canvas']};
 }}
 """
