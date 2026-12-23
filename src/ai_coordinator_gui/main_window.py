@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -26,8 +26,10 @@ from .views.missions_view import MissionsView
 from .views.projects_view import ProjectsView
 from .views.quality_view import QualityView
 from .views.scoping_view import ScopingView
+from .views.workspace_dialogs import CleanupDialog, ToolsDialog
 from .widgets.graphite_canvas import GraphiteCanvas
 from .widgets.sidebar import Sidebar
+from .workers import TaskRunner
 
 PAGE_TITLES: dict[str, str] = {
     "dashboard": "Accueil",
@@ -122,6 +124,20 @@ class MainWindow(QMainWindow):
         self.dashboard_view.save_intent_requested.connect(self._on_save_intent)
         self.dashboard_view.clear_intent_requested.connect(self._on_clear_intent)
 
+        self.dashboard_view.action_requested.connect(self._prepare_action)
+        self.dashboard_view.mission_requested.connect(self._open_mission)
+        for view in (self.dashboard_view, self.scoping_view):
+            view.tools_requested.connect(self._open_tools)
+            view.cleanup_requested.connect(self._open_cleanup)
+
+        # Reprise après le retour du forfait : lue une fois par minute, hors de l'interface.
+        self._resume_runner = TaskRunner(self)
+        self._resume_timer = QTimer(self)
+        self._resume_timer.setInterval(60_000)
+        self._resume_timer.timeout.connect(self._resume_due)
+        if self._vm.coordination is not None:
+            self._resume_timer.start()
+
         self.scoping_view.mission_started.connect(self._open_mission)
         self.projects_view.projects_changed.connect(self.refresh_all)
         self.projects_view.open_quality_requested.connect(self._open_quality_for_project)
@@ -143,6 +159,8 @@ class MainWindow(QMainWindow):
             return
         self.stack.setCurrentWidget(widget)
         self.sidebar.set_active_page(page_key)
+        if page_key == "dashboard" and self._latest_summary is not None:
+            self._update_workspace()
         self.top_title.setText(PAGE_TITLES.get(page_key, page_key))
         if animate:
             self._view_anim = fade_in(widget, duration_ms=160)
@@ -160,6 +178,45 @@ class MainWindow(QMainWindow):
         if text.strip() and self._vm.coordination is not None:
             self.scoping_view.recharger()
             self.navigate_to("scoping")
+
+    def _prepare_action(self, action_id: str) -> None:
+        self.navigate_to("scoping")
+        self.scoping_view.preparer(action_id)
+
+    def _open_tools(self) -> None:
+        project = self._vm.get_active_project()
+        if project is None or self._vm.coordination is None:
+            return
+        try:
+            dialog = ToolsDialog(self._vm.coordination, self._vm.coordination_project_id(project.project_id),
+                                 project.root_path, self)
+        except Exception as exc:  # catalogue illisible : dit, sans fermer l'application
+            self.statusBar().showMessage(f"Catalogue indisponible : {exc}")
+            return
+        dialog.exec()
+        self.catalog_view.refresh()
+        self._update_workspace()
+
+    def _open_cleanup(self) -> None:
+        project = self._vm.get_active_project()
+        if project is not None and self._vm.coordination is not None:
+            CleanupDialog(self._vm.coordination, project.root_path, self).exec()
+            self._update_workspace()
+
+    def _update_workspace(self) -> None:
+        service, project = self._vm.coordination, self._vm.get_active_project()
+        data = (service.workspace(project.coordination_id, project.root_path)
+                if service is not None and project is not None and project.root_path else None)
+        self.dashboard_view.update_workspace(data, service.lot_title if service else str)
+
+    def _resume_due(self) -> None:
+        def done(resumed: object) -> None:
+            if resumed:
+                self.missions_view.recharger()
+                self.statusBar().showMessage("Forfait de nouveau disponible : mission reprise.")
+
+        self._resume_runner.start(self._vm.coordination.resume_due, done,
+                                  lambda message: self.statusBar().showMessage(message))
 
     def _open_mission(self, run_id: str) -> None:
         self.missions_view.ouvrir(run_id)
@@ -208,6 +265,7 @@ class MainWindow(QMainWindow):
         if self._latest_summary is not None:
             home = self._vm.build_home_summary(self._latest_summary)
             self.dashboard_view.update_home(home)
+            self._update_workspace()
         active_id = self._vm.active_project_id
         snap = None
         if self._latest_summary is not None and active_id:
@@ -238,7 +296,8 @@ class MainWindow(QMainWindow):
         # Les missions sont suspendues proprement ; elles pourront reprendre.
         self.statusBar().showMessage("Fermeture : suspension des activités en cours…")
         self.statusBar().repaint()
-        stopped = [self.scoping_view.shutdown(), self.agents_view.shutdown()]
+        self._resume_timer.stop()
+        stopped = [self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown()]
         if self._vm.coordination is not None:
             stopped.append(self._vm.coordination.shutdown())
         if not all(stopped):

@@ -1,6 +1,6 @@
 # Espace projet intelligent et exploitation du catalogue
 
-**Statut : cadrage à valider. Rien n'est implémenté.** Audit du code et de la documentation du 23 décembre 2026, commit `4e73bc7`. Appels à une IA pour cet audit depuis l'application : aucun.
+**Statut : cadrage et trois choix validés par l'utilisateur le 23 décembre 2026. Lots A, B et C réalisés ; lot D en partie, voir « Réalisation ».** Dernier développement fonctionnel de la V1 : ensuite, seuls corrections, tests réels et finalisation. Le texte ci-dessous décrit l'état avant réalisation. Audit du code et de la documentation du 23 décembre 2026, commit `4e73bc7`. Appels à une IA pour cet audit depuis l'application : aucun.
 
 ## Objectif
 Depuis un projet sélectionné, retrouver au même endroit la demande libre, les missions, les résultats, les outils compatibles et huit actions. Chaque action prépare une demande ; elle suit ensuite le parcours existant.
@@ -91,7 +91,14 @@ Ordre conseillé : A, B, C, D. A apporte l'essentiel avec le moins de code neuf.
 ## Hors périmètre
 Installation automatique d'outils, veille programmée, modification de FICSIT AI, suppression sans validation, nouveau moteur d'exécution, refonte graphique. Les reprises issues de [l'audit des orchestrateurs](AUDIT_ORCHESTRATEURS.md) forment un lot distinct.
 
-## Trois décisions à valider
+## Réalisation
+- **Actions** : huit demandes préparées sur l'Accueil (`workspace.py`). Le début du texte identifie l'action ; tant qu'il est conservé, ses faits sont joints. Les tests ne sont lancés qu'après approbation de la commande.
+- **Outils** : catalogue contraignant (`toolbox.py`), fenêtre « Choisir les outils », recherche GitHub limitée aux projets actifs depuis un an. Règles : [COORDINATION.md](COORDINATION.md).
+- **Nettoyage** : `cleanup.py`. Un travail récent non enregistré dans Git est protégé. Les éléments à l'usage inconnu sont masqués par défaut. Une branche n'est proposée que si l'absence de demande de fusion est vérifiée avec `gh`.
+- **Écart** : l'audit complet par lots reste non raccordé ; l'action fait une seule réflexion ciblée, comme choisi.
+- **Limite** : six critères étaient prévus. La maturité se lit dans l'activité et la version ; coût et compatibilité Windows restent « inconnus » tant que personne ne les a vérifiés.
+
+## Trois décisions validées
 
 1. **Nettoyage local.** Recommandé : quarantaine sur le même disque, puis suppression confirmée. La corbeille Windows est plus simple, mais peut proposer une suppression définitive pour des dossiers très volumineux. Contrepartie : l'espace n'est libéré qu'à la seconde étape.
 2. **Sources de recherche.** Recommandé : GitHub seul au départ, déjà en place et gratuit. D'autres sources publiques, comme PyPI pour Python, viendraient ensuite avec votre accord.

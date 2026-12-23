@@ -8,6 +8,9 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
 | `reflection.py` | Cadrage par une IA qui lit une copie du dernier commit ; avis d'une autre IA |
 | `framing.py`, `coordinator.py` | Contrat de cadrage, décisions, missions (existants, étendus) |
 | `orchestrator.py` | Plan, réalisation, tests, contrôle, corrections, livraison, reprise |
+| `toolbox.py` | Décisions du catalogue, appliquées au cadrage et aux missions |
+| `workspace.py` | Huit actions : demande préparée et faits réunis sans IA |
+| `cleanup.py` | Nettoyage local : analyse, quarantaine, restauration, suppression |
 | `src/ai_coordinator_gui/services/coordination.py` | Façade sans Qt pour l'interface |
 
 ## Parcours
@@ -30,13 +33,46 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
    courante et les fichiers ne changent que si l'utilisateur choisit « Intégrer au projet », qui
    n'accepte qu'une avance rapide sans perte.
 
+## Contrôle renforcé
+- Le contrôleur suit le code en amont et en aval avant de signaler un défaut, et cite ce qu'il a lu.
+- Un défaut « bloquant » sans preuve, ou dans un fichier inexistant, devient une simple remarque.
+- Un critère que le contrôle a oublié est affiché « non vérifié », jamais réussi.
+- L'application mesure et lui signale les tests supprimés ou désormais ignorés.
+
+## Outils du catalogue
+Les règles sont appliquées par le programme, pas laissées à l'appréciation de l'IA :
+
+| Décision dans le catalogue | Effet |
+|---|---|
+| Validé et présent sur ce poste | Lancé avant et après les changements, sauf si le coordinateur l'écarte avec une raison |
+| Validé mais absent, ou pas encore décidé | Peut seulement être proposé |
+| Refusé | Écarté du cadrage. S'il est ajouté aux dépendances, la mission doit le retirer |
+
+Une décision modifiée après le cadrage est relue au lancement. Un outil qui échoue après les changements,
+mais réussissait avant, déclenche une correction. Quatre contrôles sont connus : compileall, Ruff, Bandit et
+Gitleaks. Leurs commandes sont écrites dans `toolbox.py` ; rien de lu sur Internet ne devient une commande.
+Seul compileall, fourni avec Python, est validé d'office. Rien n'est installé. Les autres outils du catalogue
+orientent la réflexion, mais l'application ne sait pas les lancer.
+
 ## Sélection et repli
 Une étape complexe va à un agent avancé, ou au coordinateur choisi par l'utilisateur. Une étape simple
 va d'abord à un agent gratuit autorisé. Un échec ou un quota épuisé fait passer à un autre agent
 compétent, chacun une seule fois par étape. S'il n'en reste aucun, la mission est suspendue avec sa
 raison : la qualité n'est jamais abaissée en silence.
 
+| Erreur | Réaction |
+|---|---|
+| Panne passagère (service saturé, réseau) | Trois nouveaux essais après 1, 2 et 4 min ; deux pendant la réflexion |
+| Forfait épuisé | Autre agent compétent, sinon reprise automatique à l'heure annoncée |
+| Crédits insuffisants, risque de dépense | Agent écarté, aucune reprise automatique |
+| Connexion perdue, outil absent | Autre agent, sinon suspension |
+
 ## Interruptions
+**Reprise automatique.** Elle n'a lieu qu'après un forfait épuisé dont l'heure de retour est connue, une minute
+après, application ouverte. Le forfait est relu juste avant : s'il n'est pas revenu ou si des crédits payants
+risquent d'être utilisés, rien ne démarre. Trois reprises au maximum ; une limite rencontrée de nouveau dans
+les cinq minutes l'arrête. « Ne pas reprendre seule » la désactive pour la mission.
+
 Suspendre, fermer l'application ou perdre le processus conserve les étapes terminées. La reprise repart
 du dernier commit enregistré. Un verrou du système empêche deux exécutions de la même mission.
 « Modifier les tests » remplace la commande d'une mission en pause, puis la reprend.
@@ -50,10 +86,10 @@ Une étape exécutée dont les tests échouent affiche « Échec constaté », j
 ## Données locales
 Dans `%LOCALAPPDATA%\AI-Coordinator-GUI` : `coordinator.db` (cadrages, missions), `missions.db`
 (exécutions), `agents.json` (autorisations), `quota-claude.json` (dernier quota communiqué), `verifications.json` (commandes approuvées), `travail\`
-(clones temporaires), `rapports\`. Les clones des missions arrêtées sont conservés.
+(clones temporaires), `rapports\`, `mesures.json` (derniers tests mesurés), `recherches.json` (outils trouvés), `quarantaine\`. Le catalogue est dans `%USERPROFILE%\.ai-coordinator\catalogue.db`. Les clones des missions arrêtées sont conservés.
 
 ## Limites connues
 - Projet Git avec au moins un commit obligatoire ; les modifications non enregistrées ne sont pas vues.
 - Les tests s'exécutent avec les droits Windows de l'utilisateur, sur du code écrit par une IA.
 - Un clone n'a ni dépendances installées ni fichiers ignorés : certains projets exigent une commande adaptée.
-- Pas de reprise automatique à la remise à zéro d'un quota : il faut cliquer sur « Reprendre ».
+- La reprise automatique exige que l'application soit ouverte.

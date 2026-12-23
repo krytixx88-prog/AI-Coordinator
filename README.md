@@ -9,7 +9,8 @@ agents IA, avec vos abonnements existants et sans dépense supplémentaire.
 2. Dans **Agents**, vérifiez qu'un agent avancé est disponible. Claude : `claude auth login`.
    Codex : connexion dans l'application Codex.
 3. Dans **Projets**, ajoutez le dossier Git de votre projet.
-4. Dans **Cadrage**, décrivez ce que vous voulez, répondez, puis confirmez.
+4. Dans **Cadrage**, décrivez ce que vous voulez, répondez, puis confirmez. L'**Accueil** propose aussi
+   huit demandes prêtes à l'emploi, le choix des outils et le nettoyage local réversible.
 5. Suivez la mission et récupérez le résultat dans **Missions**.
 
 Votre projet ne change pas avant la livraison : le résultat arrive dans une branche séparée.
@@ -17,7 +18,8 @@ Votre projet ne change pas avant la livraison : le résultat arrive dans une bra
 ## Documentation
 [Coordination](docs/COORDINATION.md) · [Connexions aux agents](docs/CONNEXIONS_AGENTS.md) ·
 [Cahier des charges](docs/CAHIER_DES_CHARGES.md) · [Architecture](docs/ARCHITECTURE.md) ·
-[Feuille de route](docs/ROADMAP.md) · [Suivi](TASKS.md)
+[Espace projet](docs/ESPACE_PROJET.md) · [Livraison Windows](docs/PACKAGING_V1.md) ·
+[Feuille de route](docs/ROADMAP.md) · [Suivi](TASKS.md) · [Mentions de tiers](THIRD_PARTY_NOTICES.md)
 
 ## Tests
 ```powershell

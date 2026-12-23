@@ -9,7 +9,10 @@
 | 5. Suivi opérationnel | Développé ; estimations actives après trois mesures par type d'étape |
 | 6. Pilote FICSIT AI | Préparé ; première demande à formuler par l'utilisateur dans l'interface |
 | 7. Livraison Windows | Lanceur validé, nettoyage du Bureau fait ; installeur écrit, non exécuté |
-| 8. Espace projet et catalogue | Cadrage à valider : [ESPACE_PROJET.md](ESPACE_PROJET.md). Non commencé |
+| 8. Espace projet, catalogue actif et fiabilité | Développé et testé : [ESPACE_PROJET.md](ESPACE_PROJET.md). Dernier développement fonctionnel de la V1 |
+| 9. Exécutable et installateur Windows | Exigé pour la livraison finale, non commencé : [PACKAGING_V1.md](PACKAGING_V1.md) |
+
+La V1 est fermée aux nouvelles fonctions : seuls corrections, tests réels et finalisation restent autorisés.
 
 Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaîne, où l'application pilote les agents. Il reste une option pour qu'une IA distante pilote l'application.
 

@@ -210,6 +210,7 @@ class MissionsView(QWidget):
         self.buttons: dict[str, QPushButton] = {}
         for key, text, name, handler in (
                 ("resume", "Reprendre", "PrimaryButton", self._reprendre),
+                ("manual", "Ne pas reprendre seule", "", self._reprise_manuelle),
                 ("commands", "Modifier les tests", "", self._modifier_tests),
                 ("integrate", "Intégrer au projet", "PrimaryButton", self._integrer),
                 ("report", "Ouvrir le rapport", "", self._rapport),
@@ -288,7 +289,13 @@ class MissionsView(QWidget):
         self.metrics["left"].setText(left_text(view))
         self.bar.setValue(view["progress"])
         needs_user = state in ("attention", "suspended")
-        self.notice.setText(f"{RUN_STATES[state]}. {run['message']}".strip())
+        planned = state == "suspended" and run["resume_at"]
+        text = f"{RUN_STATES[state]}. {run['message']}".strip()
+        if planned:
+            when = datetime.fromtimestamp(run["resume_at"]).strftime("%d/%m à %H:%M")
+            text += (f"\nReprise automatique prévue le {when}, si l'application est ouverte. "
+                     "Aucun crédit payant ne sera utilisé.")
+        self.notice.setText(text)
         self.notice.setStyleSheet(
             f"color: {PALETTE['status_wait' if needs_user else 'text_secondary']};")
         self.notice.setVisible(state != "running")
@@ -308,7 +315,7 @@ class MissionsView(QWidget):
             amount += f" constaté · non vérifiable pour {run['spent_unknown']}"
         self.spent.setText(amount)
         busy = view["executing"]
-        shown = {"resume": needs_user or state == "queued", "commands": needs_user,
+        shown = {"manual": bool(planned), "resume": needs_user or state == "queued", "commands": needs_user,
                  "force": state == "attention",
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
@@ -334,6 +341,9 @@ class MissionsView(QWidget):
 
     def _reprendre(self) -> None:
         self._agir(lambda: self._vm.coordination.start(self._run_id))
+
+    def _reprise_manuelle(self) -> None:
+        self._agir(lambda: self._vm.coordination.set_auto_resume(self._run_id, False))
 
     def _modifier_tests(self) -> None:
         text, ok = QInputDialog.getText(

@@ -341,6 +341,49 @@ def collecter(catalogue, client=None, decouverte=False, requetes=None,
     return rapport
 
 
+def rechercher(catalogue, client, requetes, limite=5):
+    """Bounded search of new public tools; writes nothing and never repeats a known tool."""
+    connus = {outil['url_canonique'] for outil in catalogue.lister()}
+    files, erreurs = [], []
+    # Un projet archivé ou sans activité depuis un an n'est pas un candidat sérieux.
+    limite_activite = f' archived:false pushed:>{int(maintenant()[:4]) - 1}{maintenant()[4:10]}'
+    for besoin, requete in requetes.items():
+        url = f'{client.api}/search/repositories?' + urlencode(
+            {'q': requete + limite_activite, 'sort': 'stars', 'order': 'desc', 'per_page': 5})
+        try:
+            trouve = client.requete(url)
+        except QuotaEpuise as exc:
+            erreurs.append(str(exc))
+            break
+        except VeilleErreur as exc:
+            erreurs.append(f'{besoin} : {exc}')
+            continue
+        files.append([(besoin, row) for row in (trouve.get('items') or []) if row.get('html_url')]
+                     if isinstance(trouve, dict) else [])
+    candidats = []
+    # Un résultat par besoin à tour de rôle : la popularité seule ne décide pas.
+    for rang in range(5):
+        for file in files:
+            if rang >= len(file) or len(candidats) >= limite:
+                continue
+            besoin, row = file[rang]
+            canonique = url_canonique(row['html_url'])
+            if canonique in connus:
+                continue
+            connus.add(canonique)
+            candidats.append({'nom': row.get('full_name') or canonique, 'url': canonique,
+                              'besoin': besoin, 'usage': (row.get('description') or '')[:300]})
+    from toolbox import assess
+    for candidat in candidats:
+        try:
+            mesures, echecs, sources, alertes = _mesures_depot(client, *depot_github(candidat['url']))
+        except QuotaEpuise as exc:
+            erreurs.append(str(exc))
+            break
+        candidat.update(mesures=mesures, sources=sources, evaluation=assess(mesures, alertes, echecs))
+    return {'date': maintenant(), 'requetes': requetes, 'candidats': candidats, 'erreurs': erreurs}
+
+
 def resume(rapport):
     """Short human lines for a collection report."""
     lignes = [f"Collecte du {rapport['date']} : {rapport['requetes']} requête(s), "

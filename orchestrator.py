@@ -58,7 +58,7 @@ REVIEW_SCHEMA = _object(
     summary={'type': 'string'},
     issues={'type': 'array', 'items': _object(
         severity={'type': 'string', 'enum': ['blocking', 'minor']},
-        file={'type': 'string'}, description={'type': 'string'})},
+        file={'type': 'string'}, description={'type': 'string'}, evidence={'type': 'string'})},
     criteria={'type': 'array', 'items': _object(
         criterion={'type': 'string'},
         status={'type': 'string', 'enum': ['met', 'unmet', 'unverified']},
@@ -77,7 +77,10 @@ files : chemins relatifs que l'étape modifiera ou créera ; deux étapes sans f
 commun ni dépendance peuvent être menées en parallèle.
 depends_on : numéros des lots nécessaires avant celui-ci.
 difficulty : `simple` seulement pour un changement mécanique et sans ambiguïté.
-changes_files : false uniquement pour une analyse qui ne modifie rien."""
+changes_files : false uniquement pour une analyse qui ne modifie rien.
+tools : décisions prises avec le catalogue de l'utilisateur. Un outil « écarter » ne doit être
+ni utilisé ni ajouté ; « proposer » attend son accord : ne construis rien qui en dépende.
+L'application lance elle-même les outils « utiliser »."""
 
 BUILD_RULES = COMMON + """Tu réalises une étape d'une mission validée. Modifie directement les
 fichiers du dossier de travail, avec le minimum de changements nécessaires, dans le style
@@ -90,7 +93,11 @@ constat sur un fichier précis et distingue les faits des hypothèses. Sois conc
 REVIEW_RULES = COMMON + """Tu contrôles le travail d'un autre agent, en toute indépendance.
 Le dossier de travail contient le résultat. Vérifie le code réel et la différence fournie
 contre l'objectif et chaque critère de validation. Cherche les erreurs, les régressions et
-les écarts de périmètre. issues : `blocking` seulement pour un défaut démontrable qui doit
+les écarts de périmètre. Avant de signaler un défaut, suis le code en amont (une protection
+existe-t-elle déjà ?) puis en aval (l'erreur est-elle traitée plus loin ?). Ne garde que ce qui
+reste non traité sur tout le chemin ; sinon, décris seulement le cas précis non couvert.
+evidence : ce chemin, avec fichiers et fonctions lus. alertes : faits mesurés par
+l'application, à examiner un par un. issues : `blocking` seulement pour un défaut démontrable qui doit
 être corrigé avant livraison. verdict : `changes` si et seulement s'il existe un défaut
 `blocking`. criteria : reprends chaque critère ; `unverified` si seule une exécution réelle
 pourrait le prouver et que les tests fournis ne la montrent pas."""
@@ -108,6 +115,30 @@ class Stopped(Exception):
 class Suspended(Exception):
     """The run cannot continue without the user or without waiting."""
 
+    def __init__(self, message, resume_at=None):
+        super().__init__(message)
+        self.resume_at = resume_at
+
+
+def run_commands(folder, planned, stop_event):
+    """Run approved commands on a copy; ``planned`` pairs each argv with a catalogue tool or None."""
+    # The project's own environment is often installed in editable mode: it points at the
+    # original folder. The copy must come first, or the tests would check the old code.
+    paths = [str(p) for p in (folder / 'src', folder) if p.is_dir()]
+    results = []
+    for index, (argv, tool) in enumerate(planned):
+        done = run_allowlisted_command(
+            CommandSpec(id=f'verification-{index + 1}', argv=tuple(argv), timeout_s=TEST_TIMEOUT_S,
+                        env_extra=(('PYTHONPATH', os.pathsep.join(paths)),)),
+            repo_path=folder, stop_event=stop_event, max_output_bytes=16000)
+        if done.status == 'interrupted':
+            raise Stopped
+        output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
+        results.append({'command': ' '.join(argv), 'status': done.status, 'code': done.returncode,
+                        'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
+                        **({'tool': tool} if tool else {})})
+    return results
+
 
 class Control:
     """Shared stop request; ``stop`` is final, ``suspend`` can be resumed."""
@@ -124,16 +155,23 @@ class Control:
         self.event.set()
 
 
+TRANSIENT_DELAYS = (60.0, 120.0, 240.0)  # bounded: each try may cost some quota
+RESUME_MARGIN_S = 60.0   # the provider's clock and ours may differ
+RELAPSE_S = 300.0        # a limit met again this soon was not really lifted
+MAX_RESUMES = 3
+
+
 class RunStore:
     """Persistent runs, steps, events and opinions, next to the framing store."""
 
-    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content')
+    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content', 'tools')
 
     def __init__(self, path):
         self.path = str(path)
         with self.transaction() as db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute('PRAGMA user_version').fetchone()[0] > 1:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version > 2:
                 raise ValueError('Unsupported run database version')
             db.execute("""CREATE TABLE IF NOT EXISTS runs(
                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, framing_id TEXT NOT NULL UNIQUE,
@@ -157,7 +195,11 @@ class RunStore:
                 at REAL NOT NULL, content TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS authors(
                 framing_id TEXT PRIMARY KEY, agent TEXT NOT NULL, duration_s REAL NOT NULL)""")
-            db.execute('PRAGMA user_version=1')
+            if version < 2:
+                for column in ("tools TEXT", "resume_at REAL", "auto_resume INTEGER NOT NULL DEFAULT 1",
+                               "resumes INTEGER NOT NULL DEFAULT 0", "resumed_at REAL"):
+                    db.execute('ALTER TABLE runs ADD COLUMN ' + column)
+                db.execute('PRAGMA user_version=2')
 
     @contextmanager
     def transaction(self):
@@ -456,7 +498,7 @@ class Orchestrator:
 
     # ------------------------------------------------------------ creation
 
-    def create(self, framing_id, root, commands=()):
+    def create(self, framing_id, root, commands=(), tools=None):
         """Prepare one run of an approved framing. Nothing starts here."""
         existing = self.runs.run_for_framing(framing_id)
         if existing:
@@ -489,7 +531,8 @@ class Orchestrator:
             title=lot_title(framing['payload']['objective']), root=str(root), state='queued',
             message='Prête à démarrer.', base_branch=git(root, 'branch', '--show-current'),
             base_sha=sha, head_sha=sha, branch='ai-coordinator/' + run_id[:8],
-            commands=json.dumps(commands), created_at=time.time()), steps)
+            commands=json.dumps(commands), tools=json.dumps(tools or {}, ensure_ascii=False),
+            created_at=time.time()), steps)
         return run_id
 
     def _framing(self, framing_id):
@@ -510,7 +553,9 @@ class Orchestrator:
                 raise ValueError('Cette mission est terminée.')
             if run['state'] == 'attention':
                 self.runs.update_run(run_id, corrections=0, review=None, tests=None)
-            self.runs.update_run(run_id, state='running', message='', running_since=time.time())
+            self.runs.update_run(run_id, state='running', message='', running_since=time.time(),
+                                 resume_at=None)
+            resume_at = None
             self.runs.event(run_id, 'Mission démarrée.' if run['plan'] is None else 'Mission reprise.')
             try:
                 state, message = self._deliver_all(run_id, control)
@@ -519,6 +564,7 @@ class Orchestrator:
                                   if control.final else ('suspended', 'À votre demande. Le travail terminé est conservé.'))
             except Suspended as exc:
                 state, message = 'suspended', str(exc)
+                resume_at = self._resume_time(run_id, exc.resume_at)
             except Exception as exc:
                 state = 'suspended'
                 message = f'Erreur inattendue : {type(exc).__name__}: {str(exc)[:300]}'
@@ -526,7 +572,8 @@ class Orchestrator:
             run = self.runs.run(run_id)
             final = state in ('delivered', 'cancelled')
             self.runs.update_run(run_id, state=state, message=message, active_s=elapsed(run),
-                                 running_since=None, finished_at=time.time() if final else None)
+                                 running_since=None, finished_at=time.time() if final else None,
+                                 resume_at=resume_at)
             self.runs.event(run_id, message)
             for step in self.runs.steps(run_id):
                 if step['lot'] is not None:
@@ -540,16 +587,27 @@ class Orchestrator:
                     self.runs.event(run_id, 'Espace de travail temporaire à nettoyer plus tard.')
             return state
 
+    def _resume_time(self, run_id, reset_at):
+        """When to resume alone after a plan limit, or None when the user must decide."""
+        run = self.runs.run(run_id)
+        if not reset_at or not run['auto_resume']:
+            return None
+        if run['resumes'] >= MAX_RESUMES or (
+                run['resumed_at'] and time.time() - run['resumed_at'] < RELAPSE_S):
+            self.runs.event(run_id, 'Limite rencontrée de nouveau : reprise automatique arrêtée.')
+            return None
+        return reset_at + RESUME_MARGIN_S
+
     def _deliver_all(self, run_id, control):
         run = self.runs.run(run_id)
         payload = self._framing(run['framing_id'])['payload']
         repo = self._prepare(run)
-        if run['baseline'] is None and run['commands']:
+        if run['baseline'] is None and (run['commands'] or self._checks(run)):
             # Free and local: done before any agent call, so a wrong command costs no quota.
             self.runs.event(run_id, 'Mesure des tests avant modification.')
             baseline = self._commands(run_id, run['base_sha'], control)
             self.runs.update_run(run_id, baseline=baseline)
-            broken = [r for r in baseline if r['status'] != 'passed']
+            broken = [r for r in baseline if r['status'] != 'passed' and not r.get('tool')]
             if broken:
                 reasons = ' '.join(f'« {r["command"]} » : {(r["output"].strip().splitlines() or ["échec"])[-1][:200]}.'
                                    for r in broken)
@@ -563,7 +621,7 @@ class Orchestrator:
             self._test(run_id, control)
             self._review(run_id, payload, control)
             run = self.runs.run(run_id)
-            problems = self._problems(run)
+            problems = self._forbidden(run) + self._problems(run)
             if not problems or run['corrections'] >= MAX_CORRECTIONS:
                 break
             self._correct(run_id, payload, problems, control)
@@ -657,7 +715,7 @@ class Orchestrator:
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
              complex_task=True, avoid=(), coordinator=False, check=None, reset=None):
         """Call the best agent; on failure move to another allowed one, never loop."""
-        failures = {}
+        failures, retries = {}, {}
         while True:
             if control.event.is_set():
                 raise Stopped
@@ -666,10 +724,11 @@ class Orchestrator:
                          self.pool.choose(complex_task=complex_task, write=mode == WRITE,
                                           avoid=avoid, exclude=tuple(failures)))
             except AgentError as exc:
-                raise Suspended(str(exc)) from None
+                raise Suspended(str(exc), exc.reset_at) from None
             if agent is None:
                 tried = ' '.join(f'{self.pool.agents[i].label} : {m}' for i, m in failures.items())
-                raise Suspended('Aucun agent suffisamment compétent n’est disponible. ' + tried)
+                raise Suspended('Aucun agent suffisamment compétent n’est disponible. ' + tried,
+                                self.pool.next_reset(write=mode == WRITE))
             self.runs.update_step(step['id'], agent=agent.id)
             self.runs.event(run_id, f'{step["title"]} : confié à {agent.label}.')
             try:
@@ -684,6 +743,16 @@ class Orchestrator:
             except AgentError as exc:
                 if exc.kind == 'cancelled':
                     raise Stopped from None
+                tries = retries.get(agent.id, 0)
+                if exc.kind == 'transient' and tries < len(TRANSIENT_DELAYS):
+                    retries[agent.id] = tries + 1
+                    self.runs.event(run_id, f'{agent.label} : panne passagère, nouvel essai '
+                                    f'{tries + 1}/{len(TRANSIENT_DELAYS)} dans {TRANSIENT_DELAYS[tries]:.0f} s.')
+                    if reset is not None:
+                        reset()
+                    if control.event.wait(TRANSIENT_DELAYS[tries]):
+                        raise Stopped from None
+                    continue
                 self.pool.report_failure(agent.id, exc)
                 failures[agent.id] = str(exc)
                 self.runs.event(run_id, f'{agent.label} n’a pas abouti : {exc}')
@@ -693,7 +762,7 @@ class Orchestrator:
     @staticmethod
     def _brief(payload, **more):
         keys = ('objective', 'proposal', 'requirements', 'assumptions', 'exclusions', 'risks',
-                'acceptance', 'lots')
+                'acceptance', 'lots', 'tools')
         return '\n\n--- DONNÉES ---\n' + json.dumps(
             {'cadrage': {k: payload[k] for k in keys if k in payload}, **more}, ensure_ascii=False)
 
@@ -812,6 +881,38 @@ class Orchestrator:
 
     # ------------------------------------------------------------- control
 
+    @staticmethod
+    def _checks(run):
+        return (run['tools'] or {}).get('checks', [])
+
+    def _alerts(self, run):
+        """Facts a reviewer must look at, measured from the difference itself."""
+        repo, alerts = self._repo(run['id']), []
+        span = (run['base_sha'], run['head_sha'])
+        is_test = lambda f: PurePosixPath(f).name.startswith('test') or '/tests/' in '/' + f
+        gone = self._git(repo, 'diff', '--name-only', '--diff-filter=D', *span).splitlines()
+        alerts += [f'Fichier de test supprimé : {f}' for f in gone if is_test(f)]
+        lines = self._git(repo, 'diff', '--unified=0', *span).splitlines()
+        count = lambda sign: sum(bool(re.match(re.escape(sign) + r'\s*(?:async )?(?:def test|it\(|test\()', l))
+                                 for l in lines)
+        if count('-') > count('+'):
+            alerts.append(f'{count("-") - count("+")} test(s) de moins qu’avant.')
+        if any(re.match(r'\+.*(?:pytest\.mark\.(?:skip|xfail)|unittest\.skip|\.skip\()', l) for l in lines):
+            alerts.append('Un test est désormais ignoré.')
+        return alerts
+
+    def _forbidden(self, run):
+        """Dependencies added although the user rejected them in the catalogue."""
+        refused = (run['tools'] or {}).get('forbidden', [])
+        if not refused or run['base_sha'] == run['head_sha']:
+            return []
+        lines = self._git(self._repo(run['id']), 'diff', '--unified=0', run['base_sha'], run['head_sha'],
+                          '--', '*requirements*.txt', '*pyproject.toml', '*setup.cfg', '*setup.py',
+                          '*package.json', '*Cargo.toml', '*go.mod', '*.csproj').splitlines()
+        added = [l[1:].lower() for l in lines if l.startswith('+') and not l.startswith('+++')]
+        return [f'Dépendance refusée dans le catalogue : {name}.' for name in refused
+                if any(re.search(r'(?<![\w-])' + re.escape(name.lower()) + r'(?![\w-])', l) for l in added)]
+
     def _commands(self, run_id, sha, control):
         """Run the approved commands on a clean checkout of one commit."""
         repo, folder = self._repo(run_id), self._dir(run_id) / 'verification'
@@ -819,38 +920,43 @@ class Orchestrator:
             self._git(repo, 'worktree', 'prune')
             self._git(repo, 'worktree', 'add', '--quiet', '--detach', str(folder), sha)
         self._reset(folder, sha)
-        results = []
-        # The project's own environment is often installed in editable mode: it points at the
-        # original folder. The copy must come first, or the tests would check the old code.
-        paths = [str(p) for p in (folder / 'src', folder) if p.is_dir()]
-        for index, argv in enumerate(self.runs.run(run_id)['commands']):
-            done = run_allowlisted_command(
-                CommandSpec(id=f'verification-{index + 1}', argv=tuple(argv), timeout_s=TEST_TIMEOUT_S,
-                            env_extra=(('PYTHONPATH', os.pathsep.join(paths)),)),
-                repo_path=folder, stop_event=control.event, max_output_bytes=16000)
-            if done.status == 'interrupted':
-                raise Stopped
-            output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
-            results.append({'command': ' '.join(argv), 'status': done.status, 'code': done.returncode,
-                            'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:]})
-        return results
+        run = self.runs.run(run_id)
+        planned = [(argv, None) for argv in run['commands']] + [
+            (check['argv'], check['name']) for check in self._checks(run)]
+        return run_commands(folder, planned, control.event)
+
+    def measure(self, root, commands, stop_event):
+        """Free measurement of the project's tests on a temporary private copy."""
+        sha, folder = head(root), self.work / ('mesure-' + uuid4().hex[:8])
+        self.work.mkdir(parents=True, exist_ok=True)
+        try:
+            self._git(self.work, 'clone', '--quiet', '--no-checkout', str(root), str(folder))
+            self._git(folder, 'checkout', '--quiet', '--detach', sha)
+            results = run_commands(folder, [(argv, None) for argv in commands], stop_event)
+        except Stopped:
+            raise RuntimeError('Tests interrompus.') from None
+        finally:
+            remove_tree(folder)
+        return {'commit': sha, 'at': time.time(), 'results': results}
 
     def _test(self, run_id, control):
         run = self.runs.run(run_id)
         step = self._step(run_id, 'tests')
         if run['tests'] is not None and run['tests'].get('commit') == run['head_sha']:
             return
-        if not run['commands']:
+        if not run['commands'] and not self._checks(run):
             self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': []})
             self.runs.update_step(step['id'], state='skipped', detail={
                 'text': 'Aucune commande de vérification autorisée : résultat non testé.'})
             return
         with self._running(step):
             self.runs.update_step(step['id'], agent='local')
-            results = self._commands(run_id, run['head_sha'], control)
+            # Nothing changed: the first measurement already describes this exact commit.
+            results = (run['baseline'] if run['baseline'] and run['head_sha'] == run['base_sha']
+                       else self._commands(run_id, run['head_sha'], control))
             self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': results})
             self.runs.update_step(step['id'], detail={'text': '\n'.join(
-                f'{r["command"]} : {"réussi" if r["status"] == "passed" else "échec"}' for r in results),
+                f'{r.get("tool") or r["command"]} : {"réussi" if r["status"] == "passed" else "échec"}' for r in results),
                 'results': results})
             self.runs.event(run_id, 'Tests : ' + ', '.join(r['status'] for r in results))
 
@@ -877,14 +983,14 @@ class Orchestrator:
         steps = self.runs.steps(run_id)
         builders = {s['agent'] for s in steps if s['kind'] in ('development', 'correction') and s['agent']}
         prompt = REVIEW_RULES + self._brief(
-            payload, difference=self._diff(run), tests_avant=run['baseline'],
+            payload, difference=self._diff(run), alertes=self._alerts(run), tests_avant=run['baseline'],
             tests_apres=(run['tests'] or {}).get('results'),
             resumes=[(s['detail'] or {}).get('text', '')[:4000] for s in steps if s['lot'] is not None])
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control,
                                       schema=REVIEW_SCHEMA, avoid=tuple(builders))
             self._reset(self._repo(run_id), run['head_sha'])
-            review = {**result.data, 'commit': run['head_sha'], 'agent': agent.id,
+            review = {**self._sound(run_id, result.data, payload), 'commit': run['head_sha'], 'agent': agent.id,
                       'independent': agent.id not in builders}
             self.runs.update_run(run_id, review=review)
             lines = [review['summary']]
@@ -898,6 +1004,31 @@ class Orchestrator:
                 'Contrôle par la même IA (non indépendant)'))
             self.runs.event(run_id, f'Contrôle par {agent.label} : '
                             + ('approuvé.' if review['verdict'] == 'approved' else 'corrections demandées.'))
+
+    def _sound(self, run_id, review, payload):
+        """Keep only demonstrated defects; never let an unread criterion pass as met."""
+        repo, issues = self._repo(run_id), []
+        for issue in review['issues']:
+            path = issue['file'].strip().replace('\\', '/').split(':')[0]
+            known = bool(path) and ((repo / path).exists() or path in self._diff(self.runs.run(run_id)))
+            if issue['severity'] == 'blocking' and not (known and issue['evidence'].strip()):
+                issue = {**issue, 'severity': 'minor',
+                         'description': issue['description'] + ' (non démontré par le contrôle)'}
+                self.runs.event(run_id, f'Défaut signalé sans preuve, non bloquant : {issue["file"]}.')
+            issues.append(issue)
+        criteria = [{**c, 'status': 'unverified'} if c['status'] == 'met' and not c['evidence'].strip() else c
+                    for c in review['criteria']]
+        if len(criteria) < len(payload['acceptance']):
+            seen = [' '.join(c['criterion'].lower().split()) for c in criteria]
+            for wanted in payload['acceptance']:
+                low = ' '.join(wanted.lower().split())
+                if not any(low in s or (s and s in low) for s in seen):
+                    criteria.append({'criterion': wanted, 'status': 'unverified',
+                                     'evidence': 'Non examiné par le contrôle.'})
+        blocked = any(i['severity'] == 'blocking' for i in issues) or any(
+            c['status'] == 'unmet' for c in criteria)
+        return {**review, 'issues': issues, 'criteria': criteria,
+                'verdict': 'changes' if blocked else 'approved'}
 
     @staticmethod
     def _problems(run):
@@ -917,7 +1048,8 @@ class Orchestrator:
     @staticmethod
     def _reserves(run):
         return [f'{r["command"]} échoue, comme avant la mission.'
-                for r in (run['tests'] or {}).get('results', []) if r['status'] != 'passed']
+                for r in (run['tests'] or {}).get('results', [])
+                if r['status'] != 'passed' and not r.get('tool')]
 
     def _correct(self, run_id, payload, problems, control):
         run = self.runs.run(run_id)
@@ -1044,6 +1176,12 @@ class Orchestrator:
         results = (run['tests'] or {}).get('results', [])
         lines += [f'- `{r["command"]}` : {r["status"]} (code {r["code"]}, {r["duration_s"]:.0f} s)'
                   for r in results] or ['Aucune commande autorisée : **résultat non testé**.']
+        if results and all(r.get('tool') for r in results):
+            lines.append('Aucun test du projet autorisé : seuls les outils du catalogue ont été lancés.')
+        choices = (run['tools'] or {}).get('choices', [])
+        if choices:
+            lines += ['', '## Outils du catalogue', ''] + [f'- {c.replace(" | ", " : ", 1).replace(" | ", ". ", 1)}'
+                                                         for c in choices]
         lines += ['', '## Contrôle', '', review.get('summary', ''), '',
                   'Contrôle indépendant.' if review.get('independent') else
                   'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']

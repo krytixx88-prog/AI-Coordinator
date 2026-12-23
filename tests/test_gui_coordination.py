@@ -51,7 +51,7 @@ class CoordinationGuiTests(unittest.TestCase):
         def frame(cwd, prompt):
             self.prompts.append(prompt)
             self.gate.wait(20)
-            payload = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
+            payload = {f: [] for f in Store.FRAMING_FIELDS + ("proposal", "critique", "tools")}
             return payload | {"objective": "Clarifier add", "proposal": ["Réécrire add"],
                               "acceptance": ["add fonctionne"], "lots": ["Réécrire add"],
                               "questions": self.questions}
@@ -162,6 +162,75 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(parse(r'"C:\Mes outils\python.exe" -m pytest && npm test'),
                          [[r"C:\Mes outils\python.exe", "-m", "pytest"], ["npm", "test"]])
         self.assertEqual(parse(" "), [])
+
+    def test_une_action_prepare_la_demande_sans_appeler_d_ia(self) -> None:
+        home = self.win.dashboard_view
+        self.assertEqual(len(home.action_buttons), 8)
+        home.action_buttons["code"].click()
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertTrue(self.view.idee_edit.toPlainText().startswith("Contrôler le code : "))
+        self.assertEqual(self.prompts, [])
+        self.questions = []
+        self.view.envoyer_btn.click()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.view.erreur_label.text(), "")
+        self.assertIn("faits mesurés : changements récents", self.prompts[0])
+
+    def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
+        commande = f'"{sys.executable}" -c "print(42)"'
+        with patch("ai_coordinator_gui.views.scoping_view.QInputDialog.getText", return_value=(commande, True)):
+            self.win.dashboard_view.action_buttons["tests"].click()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertIn("1 commande(s) réussie(s) sur 1", self.view.activite_label.text())
+        self.view.envoyer_btn.click()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertIn("42", self.prompts[0])
+
+    def test_recherche_refusee_n_envoie_rien(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        with patch("ai_coordinator_gui.views.scoping_view.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.No) as question, \
+                patch("veille.ClientGitHub.requete", side_effect=AssertionError("réseau")):
+            self.win.dashboard_view.action_buttons["outils"].click()
+        self.assertNotIn("Projet", question.call_args.args[2])
+        self.assertIn("non lancée", self.view.activite_label.text())
+
+    def test_nettoyage_en_quarantaine_puis_restauration(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QMessageBox
+        from ai_coordinator_gui.views.workspace_dialogs import CleanupDialog
+
+        cache = self.root / "__pycache__"
+        cache.mkdir()
+        (cache / "a.pyc").write_bytes(b"x")
+        dialog = CleanupDialog(self.vm.coordination, str(self.root))
+        self.addCleanup(dialog.deleteLater)
+        self.attendre(lambda: not dialog._runner.busy())
+        self.assertEqual(dialog.found.topLevelItemCount(), 1)
+        self.assertFalse(dialog.isolate_btn.isEnabled())
+        dialog.found.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.isolate_btn.click()
+        self.attendre(lambda: not dialog._runner.busy())
+        self.assertFalse(cache.exists())
+        dialog.held.setCurrentItem(dialog.held.topLevelItem(0))
+        dialog.restore_btn.click()
+        self.attendre(lambda: not dialog._runner.busy())
+        self.assertEqual((cache / "a.pyc").read_bytes(), b"x")
+
+    def test_un_refus_dans_la_fenetre_des_outils_s_impose(self) -> None:
+        from ai_coordinator_gui.views.workspace_dialogs import ToolsDialog
+
+        project = self.vm.coordination_project_id(self.vm.active_project_id)
+        dialog = ToolsDialog(self.vm.coordination, project, str(self.root))
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog._current()["nom"], "compileall")
+        with patch("ai_coordinator_gui.views.workspace_dialogs.QInputDialog.getText",
+                   return_value=("Inutile", True)):
+            dialog.buttons["rejete"].click()
+        tool = next(t for t in self.vm.coordination.tools(project, str(self.root)) if t["nom"] == "compileall")
+        self.assertEqual((tool["decision_utilisateur"], tool["utilisable"]), ("rejete", False))
 
 
 if __name__ == "__main__":

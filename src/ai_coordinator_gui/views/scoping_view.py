@@ -10,8 +10,10 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -28,12 +30,21 @@ DEEPEN = ("Approfondis ta réflexion : vérifie tes hypothèses dans le code, co
           "solutions et signale ce que tu avais sous-estimé.")
 VERDICTS = {"favorable": "Favorable", "reserve": "Avec réserves", "defavorable": "Défavorable"}
 MAIN = (("proposal", "Ce que je propose"), ("critique", "Points de vigilance"),
-        ("lots", "Travail prévu"), ("acceptance", "Comment nous saurons que c'est réussi"),
+        ("lots", "Travail prévu"), ("tools", "Outils"), ("acceptance", "Comment nous saurons que c'est réussi"),
         ("questions", "J'ai besoin de votre décision"),
         ("missing_sources", "Informations indispensables manquantes"))
 DETAILS = (("lots", "Travail détaillé"), ("requirements", "Exigences"), ("assumptions", "Hypothèses et existant"),
            ("exclusions", "Exclusions"), ("risks", "Risques"),
            ("dependencies", "Dépendances"), ("sources", "Sources lues"))
+
+
+TOOL_WORDS = {"utiliser": "lancé pendant la mission", "proposer": "à valider par vous",
+              "écarter": "écarté"}
+
+
+def _tool(line: str) -> str:
+    name, decision, reason = (part.strip() for part in line.split("|", 2))
+    return f"{name}, {TOOL_WORDS[decision]}. {reason}"
 
 
 def _text(value: str, *, style: str = "", role: str = "") -> QLabel:
@@ -52,6 +63,8 @@ class ScopingView(QWidget):
     """Demande libre → réflexion → échanges → confirmation → mission."""
 
     mission_started = Signal(str)
+    tools_requested = Signal()
+    cleanup_requested = Signal()
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
@@ -229,9 +242,18 @@ class ScopingView(QWidget):
                                    style=f"color: {color};" if color else ""))
             if key == "lots" and service is not None:
                 values = [service.lot_title(v) for v in values]
+            if key == "tools":
+                values = [_tool(v) for v in values]
             marks = [f"{i}. {v}" if key in ("lots", "questions") else f"• {v}"
                      for i, v in enumerate(values, 1)]
             column.addWidget(_text("\n".join(marks)))
+            if key == "tools":
+                self._lien(column, "Choisir les outils", self.tools_requested.emit)
+        from workspace import action_of
+
+        action = action_of(cadrage["idea"])
+        if action is not None and action.id == "nettoyage":
+            self._lien(column, "Ouvrir le nettoyage local", self.cleanup_requested.emit)
         details = CollapsibleTechPanel("Détails du cadrage")
         details.set_entries({title: "\n".join(f"• {v}" for v in payload.get(key) or []) or "Aucun"
                              for key, title in DETAILS})
@@ -243,6 +265,14 @@ class ScopingView(QWidget):
                 role="sectionTitle"))
             column.addWidget(_text("\n".join([content["summary"]]
                                              + [f"• {p}" for p in content["points"]])))
+
+    @staticmethod
+    def _lien(column: QVBoxLayout, text: str, handler) -> None:
+        button = QPushButton(text)
+        button.setObjectName("LinkButton")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(lambda _checked=False: handler())
+        column.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
 
     def _boutons(self) -> None:
         service = self._vm.coordination
@@ -281,6 +311,73 @@ class ScopingView(QWidget):
         self.idee_edit.clear()
         self._afficher()
         self.idee_edit.setFocus()
+
+    def preparer(self, action_id: str) -> None:
+        """Prépare la demande d'une action. Aucune IA n'est appelée avant « Envoyer »."""
+        from workspace import ACTIONS, action_of, request
+
+        if self._projet is None or self._vm.coordination is None:
+            return
+        if self._runner.busy():
+            self._signaler(activite="Une réflexion est en cours : attendez sa fin ou annulez-la.")
+            return
+        action = next(a for a in ACTIONS if a.id == action_id)
+        written = self.idee_edit.toPlainText().strip()
+        if written and action_of(written) is None and QMessageBox.question(
+                self, action.label, "Remplacer le texte que vous étiez en train d'écrire ?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._nouvelle_demande()
+        self.idee_edit.setPlainText(request(action))
+        if action_id == "tests":
+            self._mesurer()
+        elif action_id == "outils":
+            self._rechercher()
+        else:
+            self._pret()
+
+    def _pret(self, note: str = "") -> None:
+        self._signaler(activite=(note + " " if note else "") + "Modifiez la demande si besoin, puis envoyez-la.")
+
+    def _mesurer(self) -> None:
+        service, root = self._vm.coordination, self._projet.root_path
+        project = self._vm.coordination_project_id(self._projet.project_id)
+        text, ok = QInputDialog.getText(
+            self, "Lancer les tests d'abord ?", "Commande lancée avec vos droits Windows sur une copie "
+            "du projet, sans IA. Annulez pour continuer sans mesure.", QLineEdit.EchoMode.Normal,
+            service.commands(project, root))
+        if not ok or not text.strip():
+            self._pret("Tests non mesurés.")
+            return
+
+        def done(measure: object) -> None:
+            results = measure["results"]
+            passed = sum(r["status"] == "passed" for r in results)
+            self._boutons()
+            self._pret(f"Tests mesurés : {passed} commande(s) réussie(s) sur {len(results)}.")
+
+        self._lancer("Tests en cours sur une copie", lambda: service.measure_tests(project, root, text),
+                     done)
+
+    def _rechercher(self) -> None:
+        service, root = self._vm.coordination, self._projet.root_path
+        project = self._vm.coordination_project_id(self._projet.project_id)
+        words = "\n".join(f"• {q}" for q in service.tool_searches(root).values())
+        if QMessageBox.question(
+                self, "Rechercher sur GitHub", "Seuls ces mots généraux seront envoyés à GitHub, "
+                f"gratuitement et sans IA :\n\n{words}\n\nLancer la recherche ?"
+        ) != QMessageBox.StandardButton.Yes:
+            self._pret("Recherche non lancée.")
+            return
+
+        def done(report: object) -> None:
+            self._boutons()
+            note = f"{len(report['candidats'])} outil(s) trouvé(s)."
+            if report["erreurs"]:
+                note += f" Résultat partiel : {report['erreurs'][0]}."
+            self._pret(note)
+
+        self._lancer("Recherche publique en cours", lambda: service.search_tools(project, root), done)
 
     def _bouton_envoyer(self) -> None:
         if self._runner.busy():

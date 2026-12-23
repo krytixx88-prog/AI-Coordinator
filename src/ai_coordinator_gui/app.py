@@ -49,7 +49,12 @@ def build_viewmodel(store_path: Path | None = None) -> CoordinatorViewModel:
         executor_adapter=adapter,
         module_registry=registry,
         coordinator_store=coordinator_store,
-        coordination=CoordinationService(coordinator_store, coordination_path.parent),
+        coordination=CoordinationService(
+            coordinator_store, coordination_path.parent,
+            # Un registre de test garde son propre catalogue.
+            catalogue_path=Path(os.environ.get("AI_COORDINATOR_CATALOGUE") or (
+                Path.home() / ".ai-coordinator" / "catalogue.db" if store_path is None
+                else coordination_path.parent / "catalogue.db"))),
     )
 
 

@@ -11,6 +11,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -134,25 +135,35 @@ class _AgentProvider:
         return json.dumps(result.data, ensure_ascii=False)
 
 
-def _call(pool, agent, work):
-    try:
-        return work()
-    except AgentError as exc:
-        pool.report_failure(agent.id, exc)
-        raise
+RETRY_DELAYS = (30.0, 60.0)  # a passing outage only; never a quota or a refusal
 
 
-def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None):
+def _call(pool, agent, work, cancel=None):
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            return work()
+        except AgentError as exc:
+            if exc.kind == 'transient' and delay is not None:
+                if (cancel or threading.Event()).wait(delay):
+                    raise AgentError('cancelled', 'Réflexion interrompue.') from None
+                continue
+            pool.report_failure(agent.id, exc)
+            raise
+
+
+def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
+            facts=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id)."""
     revision = head(root)
     agent = pool.coordinator()
     sources, absent = collect_sources(root)
     sources['inventaire local en lecture seule'] = local_state(root)
+    sources.update(facts or {})
     with snapshot(root, revision) as (folder, files):
         framing_id = _call(pool, agent, lambda: analyze(
             store, project_id, idea, sources, [], _AgentProvider(agent, folder, cancel),
-            parent_id=parent_id, repair=True,
-            snapshot={'revision': revision, 'files': files, 'absent': absent}))
+            parent_id=parent_id, repair=True, tools=tools,
+            snapshot={'revision': revision, 'files': files, 'absent': absent}), cancel)
     return framing_id, agent.id
 
 
@@ -169,5 +180,5 @@ def second_opinion(framing, root, pool, *, author=None, cancel=None):
     with snapshot(root, head(root)) as (folder, _):
         result = _call(pool, agent, lambda: agent.run(
             OPINION_RULES + '\n\n--- DONNÉES ---\n' + data, cwd=folder, mode=READ,
-            schema=OPINION_SCHEMA, cancel=cancel))
+            schema=OPINION_SCHEMA, cancel=cancel), cancel)
     return agent.id, result.data

@@ -60,7 +60,7 @@ def step(lot, files=('calc.py',), depends=(), **more):
 
 def verdict(*blocking):
     return {'verdict': 'changes' if blocking else 'approved', 'summary': 'Relu',
-            'issues': [{'severity': 'blocking', 'file': 'calc.py', 'description': b} for b in blocking],
+            'issues': [{'severity': 'blocking', 'file': 'calc.py', 'description': b, 'evidence': 'add()'} for b in blocking],
             'criteria': [{'criterion': 'add', 'status': 'met', 'evidence': 'test'}]}
 
 
@@ -351,7 +351,7 @@ def test_reflection_reads_committed_code_and_keeps_the_conversation(world):
     def frame(cwd, prompt):
         seen['prompt'] = prompt
         assert (cwd / 'calc.py').is_file() and not (cwd / '.env').exists()
-        payload = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
+        payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique')}
         return payload | {'objective': 'But', 'sources': ['calc.py:1', 'inventé.py'], 'acceptance': ['ok'],
                           'lots': ['A']}
     pool = AgentPool(world.tmp / 'agents.json', [Scripted('chef', frame=frame), Scripted('autre')])

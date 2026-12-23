@@ -47,7 +47,7 @@ _BLOCKED_ENV = re.compile(
 
 
 class AgentError(RuntimeError):
-    """``kind``: quota, auth, absent, timeout, cancelled, cost, invalid, failed."""
+    """``kind``: quota, credits, transient, auth, absent, timeout, cancelled, cost, invalid, failed."""
 
     def __init__(self, kind, message, *, reset_at=None):
         super().__init__(message)
@@ -198,16 +198,28 @@ def check_schema(value, schema, path='réponse'):
             check_schema(item, schema['items'], f'{path}[{index}]')
 
 
+# Order and vocabulary adapted from agetor, src/shared/harness-limits.ts
+# (MIT, Copyright (c) 2026 Alamo Saravali; see THIRD_PARTY_NOTICES.md): outages are
+# recognised first, so "rate limited while overloaded" never blocks an account.
+_TRANSIENT = re.compile(
+    r'\b(?:500|502|503|504|529)\b|overloaded|econnreset|etimedout|enotfound|eai_again|econnrefused'
+    r'|network (?:error|failure|unreachable)|connection (?:error|reset|refused|closed)|fetch failed'
+    r'|internal[ _]server[ _]error|service unavailable|stream[ _](?:connection|disconnected)'
+    r'|server_error|timed? ?out', re.I)
+_AUTH = re.compile(r'not logged in|/login|unauthori[sz]ed|please sign in|authentication|\b401\b|\b403\b', re.I)
+_CREDITS = re.compile(r'insufficient[ _](?:credits?|quota)|credit balance|payment required|\b402\b'
+                      r'|credits_depleted|check your plan and billing', re.I)
+_QUOTA = re.compile(r'usage[ _]limit|rate[ _]limit|quota|too many requests|hit your (?:usage )?limit'
+                    r'|limit reached|\b429\b', re.I)
+
+
 def _failure(text, default):
     """Classify a provider failure without echoing more than one short line."""
-    low = text.lower()
     message = redact_secrets(' '.join(text.split()))[:300] or default
-    if any(w in low for w in ('usage limit', 'rate limit', 'quota', 'too many requests',
-                              'hit your limit', 'limit reached')):
-        return AgentError('quota', message)
-    if any(w in low for w in ('not logged in', '/login', 'unauthorized', 'please sign in',
-                              'authentication')):
-        return AgentError('auth', message)
+    for kind, pattern in (('transient', _TRANSIENT), ('auth', _AUTH), ('credits', _CREDITS),
+                          ('quota', _QUOTA)):
+        if pattern.search(text):
+            return AgentError(kind, message)
     return AgentError('failed', message)
 
 
@@ -659,12 +671,20 @@ class AgentPool:
 
     def report_failure(self, agent_id, error):
         """Remember a refusal observed during a call, so another agent is chosen."""
-        states = {'quota': 'quota', 'auth': 'signed_out', 'absent': 'absent', 'cost': 'unavailable'}
+        states = {'quota': 'quota', 'auth': 'signed_out', 'absent': 'absent', 'cost': 'unavailable',
+                  'credits': 'unavailable'}
         if error.kind in states:
             until = error.reset_at or time.time() + 1800
             with self._lock:
                 self._cache[agent_id] = (
                     AgentStatus(states[error.kind], str(error), reset_at=error.reset_at), until)
+
+    def next_reset(self, *, write=False):
+        """When the first allowed agent stopped by its plan comes back; None if unknown."""
+        enabled = self.settings()['enabled']
+        states = [self.status(a.id) for a in self.agents.values()
+                  if enabled[a.id] and (a.can_write or not write)]
+        return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
     def usable(self, *, write=False, exclude=()):
         enabled = self.settings()['enabled']

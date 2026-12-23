@@ -1,5 +1,7 @@
 # Audit de cinq orchestrateurs open source, 23 décembre 2026
 
+**Suite donnée le même jour, à la demande de l'utilisateur :** les trois reprises sont réalisées, avec des essais bornés et une reprise automatique désactivable. Règles : [COORDINATION.md](COORDINATION.md). Le vocabulaire des erreurs vient d'agetor : [mentions](../THIRD_PARTY_NOTICES.md). Le texte ci-dessous décrit l'état avant ces changements.
+
 **Conclusion : garder notre architecture.** Aucun des cinq projets ne la remplace avec profit, mais trois petites pièces méritent d'être portées en Python après le premier essai sur FICSIT AI. Les deux premières corrigent des faiblesses réelles de notre code.
 
 Méthode : lecture des sources aux versions indiquées, sans installation ni exécution. Les comportements décrits viennent du code et des documents des projets ; rien n'a été essayé ici. Seuls les fichiers utiles ont été lus, pas l'intégralité des dépôts. Aucun code n'a été repris à ce stade.

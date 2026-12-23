@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shlex
+import sqlite3
 import threading
 import time
 
@@ -12,15 +13,17 @@ import time
 class CoordinationService:
     """Façade unique entre l'interface et les moteurs de coordination."""
 
-    def __init__(self, store, data_dir: Path, agents=None) -> None:
+    def __init__(self, store, data_dir: Path, agents=None, catalogue_path: Path | None = None) -> None:
         from agents import AgentPool
         from orchestrator import Orchestrator, RunStore
 
         self.store = store
         self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pool = AgentPool(self.data_dir / "agents.json", agents)
         self.runs = RunStore(self.data_dir / "missions.db")
         self.engine = Orchestrator(store, self.runs, self.pool, self.data_dir / "travail")
+        self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
         self._reflection = threading.Event()
         self.runs.recover()
@@ -66,8 +69,16 @@ class CoordinationService:
 
         self._reflection.clear()
         start = time.time()
-        framing_id, agent = reflect(self.store, project_id, root, idea, self.pool,
-                                    parent_id=parent_id, cancel=self._reflection)
+        facts = self.action_facts(project_id, root, idea)
+        try:
+            tools = self.tools(project_id, root)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
+            tools = None
+            facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
+        framing_id, agent = reflect(
+            self.store, project_id, root, idea, self.pool, parent_id=parent_id,
+            cancel=self._reflection, tools=tools, facts=facts)
         self.runs.set_author(framing_id, agent, time.time() - start)
         return framing_id
 
@@ -124,24 +135,25 @@ class CoordinationService:
         existing = self.runs.run_for_framing(framing_id)
         if existing:
             return existing["id"]
+        from toolbox import mission_tools
+
         rows = {f["id"]: f for f in self.store.framings(project_id)}
+        try:
+            tools = mission_tools(rows[framing_id]["payload"], self.catalogue(), root)
+        except (sqlite3.Error, OSError) as exc:
+            raise ValueError(f"Catalogue d'outils illisible : {exc}") from None
         if rows[framing_id]["decision"] is None:
             if not rows[framing_id]["payload"]["lots"]:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
             self.store.decide_framing(framing_id, "approved", "Utilisateur",
                                       "Confirmé dans l'interface")
-        run_id = self.engine.create(framing_id, root, parsed)
+        run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed)
         self.start(run_id)
         return run_id
 
     def _remember(self, project_id: str, commands: list[list[str]]) -> None:
-        try:
-            saved = json.loads(self._commands_path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            saved = {}
-        saved[project_id] = commands
-        self._commands_path().write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        self._save("verifications.json", project_id, commands)
 
     def run_commands(self, run_id: str) -> str:
         return " && ".join(self._join(a) for a in self.runs.run(run_id)["commands"])
@@ -173,6 +185,166 @@ class CoordinationService:
         thread = threading.Thread(target=work, name=f"mission-{run_id[:8]}")
         self._active[run_id] = (thread, control)
         thread.start()
+
+    # ------------------------------------------------- actions du projet
+
+    def _read(self, name: str) -> dict:
+        try:
+            return json.loads((self.data_dir / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, name: str, key: str, value) -> None:
+        saved = self._read(name)
+        saved[key] = value
+        path = self.data_dir / name
+        partial = path.with_suffix(".tmp")
+        partial.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
+        partial.replace(path)
+
+    def measure_tests(self, project_id: str, root: str, commands: str) -> dict:
+        """Lance sur une copie les tests que l'utilisateur vient d'approuver ; aucune IA."""
+        parsed = self.parse_commands(commands)
+        if not parsed:
+            raise ValueError("Aucune commande de tests indiquée.")
+        self._reflection.clear()
+        measure = self.engine.measure(root, parsed, self._reflection)
+        self._remember(project_id, parsed)
+        self._save("mesures.json", project_id, measure)
+        return measure
+
+    def last_measure(self, project_id: str, root: str) -> dict | None:
+        """Dernière mesure, seulement si elle décrit encore la version courante."""
+        from reflection import head
+
+        measure = self._read("mesures.json").get(project_id)
+        return measure if measure and measure["commit"] == head(root) else None
+
+    def action_facts(self, project_id: str, root: str, idea: str) -> dict[str, str]:
+        from workspace import action_of, facts
+
+        if action_of(idea) is None:
+            return {}
+        return facts(idea, root, technologies=self.technologies(root),
+                     measure=self.last_measure(project_id, root), search=self.last_search(project_id))
+
+    def workspace(self, project_id: str | None, root: str) -> dict:
+        """Ce que l'Accueil montre du projet : missions, outils et quarantaine réels."""
+        runs = self.runs.runs(project_id) if project_id else []
+        try:
+            tools, error = (self.tools(project_id, root) if project_id else []), ""
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            tools, error = [], f"Catalogue illisible : {exc}"
+        found = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []
+        return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(found),
+                "held": self.quarantine.held(root)}
+
+    # --------------------------------------------------- nettoyage local
+
+    @property
+    def quarantine(self):
+        from cleanup import Quarantine
+
+        return Quarantine(self.data_dir / "quarantaine")
+
+    def scan_local(self, root: str) -> list[dict]:
+        from cleanup import scan
+
+        return scan(root)
+
+    # ------------------------------------------------- outils du catalogue
+
+    def catalogue(self):
+        from catalogue import Catalogue
+        from toolbox import prepare
+
+        self.catalogue_path.parent.mkdir(parents=True, exist_ok=True)
+        catalogue = Catalogue(self.catalogue_path)
+        prepare(catalogue)
+        return catalogue
+
+    @staticmethod
+    def technologies(root: str) -> tuple[str, ...]:
+        from .project_discovery import discover_project
+
+        return tuple(t for t in discover_project(root).tags if t not in ("git", "configuration"))
+
+    def tools(self, project_id: str, root: str) -> list[dict]:
+        from toolbox import offers
+
+        return offers(self.catalogue(), project_id, root, self.technologies(root))
+
+    def tool_searches(self, root: str) -> dict:
+        """Mots techniques qui seront envoyés à GitHub, à montrer avant l'envoi."""
+        from toolbox import searches
+
+        return searches(self.technologies(root))
+
+    def last_search(self, project_id: str) -> dict | None:
+        return self._read("recherches.json").get(project_id)
+
+    def search_tools(self, project_id: str, root: str, client=None) -> dict:
+        from veille import ClientGitHub, rechercher
+
+        catalogue = self.catalogue()
+        report = rechercher(catalogue, client or ClientGitHub(catalogue, max_requetes=30),
+                            self.tool_searches(root))
+        self._save("recherches.json", project_id, report)
+        return report
+
+    def decide_tool(self, project_id: str, url: str, decision: str, reason: str) -> None:
+        """Décision de l'utilisateur : ``candidat`` (ajouter), ``valide`` ou ``rejete``."""
+        catalogue = self.catalogue()
+        report = self.last_search(project_id) or {"candidats": []}
+        found = next((c for c in report["candidats"] if c["url"] == url), None)
+        tool = catalogue.outil_par_url(url)
+        if tool is None:
+            if found is None:
+                raise ValueError("Outil inconnu.")
+            measures = found.get("mesures") or {}
+            catalogue.ajouter(found["nom"], url, usage=found["usage"] or None,
+                              categorie=found["besoin"], licence=measures.get("licence"),
+                              activite=measures.get("activite"),
+                              version_observee=measures.get("version_observee"))
+            tool = catalogue.outil_par_url(url)
+            for criterion, value in (found.get("evaluation") or {}).items():
+                catalogue.evaluer(tool["id"], criterion, value["note"], value["justification"])
+        if decision != "candidat":
+            catalogue.modifier(tool["id"], statut=decision, justification=reason)
+        catalogue.associer(tool["id"], project_id)
+        if found is not None:
+            report["candidats"].remove(found)
+            self._save("recherches.json", project_id, report)
+
+    # ------------------------------------------------- reprise automatique
+
+    def set_auto_resume(self, run_id: str, enabled: bool) -> None:
+        self.runs.update_run(run_id, auto_resume=int(enabled),
+                             **({} if enabled else {"resume_at": None}))
+
+    def resume_due(self, now: float | None = None) -> list[str]:
+        """Reprend les missions dont le forfait est revenu, jamais avec des crédits payants."""
+        now = now if now is not None else time.time()
+        resumed = []
+        for run in self.runs.runs():
+            if (run["state"] != "suspended" or not run["resume_at"] or run["resume_at"] > now
+                    or not run["auto_resume"] or self.executing(run["id"])):
+                continue
+            settings = self.pool.settings()
+            # Une IA trop limitée pour la mission ne justifie pas de la relancer.
+            ready = any(self.pool.status(a.id, refresh=True).ready for a in self.pool.agents.values()
+                        if settings["enabled"][a.id] and (a.advanced or a.id == settings["coordinator"]))
+            if not ready:
+                reset = self.pool.next_reset()
+                self.runs.update_run(run["id"], resume_at=reset + 60 if reset and reset > now else None)
+                if not reset or reset <= now:
+                    self.runs.event(run["id"], "Aucune IA disponible : la reprise vous revient.")
+                continue
+            self.runs.update_run(run["id"], resumes=run["resumes"] + 1, resumed_at=now)
+            self.runs.event(run["id"], "Forfait de nouveau disponible : reprise automatique.")
+            self.start(run["id"])
+            resumed.append(run["id"])
+        return resumed
 
     def suspend(self, run_id: str) -> None:
         if self.executing(run_id):

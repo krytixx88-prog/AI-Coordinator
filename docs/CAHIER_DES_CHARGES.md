@@ -11,10 +11,13 @@ Exigences validées :
 - **Interface** : application PySide6 existante, conversation d'abord, suivi conforme à la capture de référence, détails repliés. Aucune progression fictive.
 - **Autorisations** : nouvel outil, envoi de données à un fournisseur non autorisé et dépense exigent un accord explicite.
 - **Livraison** : la première version est opérationnelle quand une demande réelle suit tout le parcours, avec un gain de temps constaté. Les tests automatisés ne suffisent pas.
+- **Distribution** : la livraison finale de la V1 comprend un véritable exécutable Windows et un installateur autonome, indépendants des dossiers de développement et environnements Python du Bureau, avec un logo original validé par l'utilisateur. Critères : [PACKAGING_V1.md](PACKAGING_V1.md). Phase de finalisation, après validation fonctionnelle.
 
-Évolution demandée, **cadrage à valider avant toute implémentation** — [ESPACE_PROJET.md](ESPACE_PROJET.md) :
+Évolution validée le 23 décembre 2026, dernier développement fonctionnel de la V1 — [ESPACE_PROJET.md](ESPACE_PROJET.md) :
 - **Espace projet** : demande libre, missions, résultats et outils compatibles du projet sélectionné, au même endroit.
 - **Huit actions** : auditer, contrôler le code, vérifier les tests, consolider le dépôt, optimiser, vérifier la documentation, nettoyer, rechercher des outils. Elles alimentent le parcours existant, sans exécution parallèle.
+- **Catalogue actif** : il influence réellement le raisonnement, la sélection et l'utilisation des outils.
+- **Fiabilité** : reprise automatique sans frais, erreurs distinguées, contrôle qualité renforcé.
 - **Outils** : choix selon les technologies, besoins, capacités, autorisations et ressources. Recherche publique avec licence, sécurité, maturité, compatibilité, maintenance et coûts vérifiés avant toute proposition au catalogue.
 - **Nettoyage** : vérifiable, réversible, validé avant suppression.
 - **Contraintes** : identité visuelle et parcours principal préservés, moteurs existants réutilisés, aucune dépense.

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -34,6 +37,10 @@ class DashboardView(QWidget):
     suggestion_triggered = Signal(str, str)
     save_intent_requested = Signal(str)
     clear_intent_requested = Signal()
+    action_requested = Signal(str)
+    mission_requested = Signal(str)
+    tools_requested = Signal()
+    cleanup_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -175,6 +182,31 @@ class DashboardView(QWidget):
 
         col.addLayout(intent_wrap)
 
+        # ---- Huit actions : des demandes préparées, jamais lancées d'office ----
+        from workspace import ACTIONS
+
+        self.actions_box = QWidget()
+        actions_col = QVBoxLayout(self.actions_box)
+        actions_col.setContentsMargins(0, 0, 0, 0)
+        actions_col.setSpacing(6)
+        eyebrow = QLabel("DEMANDES PRÊTES À L'EMPLOI")
+        eyebrow.setProperty("role", "eyebrow")
+        actions_col.addWidget(eyebrow)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(2)
+        self.action_buttons: dict[str, QPushButton] = {}
+        for index, action in enumerate(ACTIONS):
+            button = QPushButton(action.label)
+            button.setObjectName("LinkButton")
+            button.setToolTip("Prépare une demande que vous pouvez modifier avant de l'envoyer.")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, key=action.id: self.action_requested.emit(key))
+            grid.addWidget(button, index // 4, index % 4, Qt.AlignmentFlag.AlignLeft)
+            self.action_buttons[action.id] = button
+        actions_col.addLayout(grid)
+        col.addWidget(self.actions_box)
+
         # ---- Distinction explicite Préparation technique / Avancement métier ----
         readiness_wrap = QVBoxLayout()
         readiness_wrap.setSpacing(12)
@@ -242,11 +274,16 @@ class DashboardView(QWidget):
         disclosures = QVBoxLayout()
         disclosures.setSpacing(0)
 
+        self.missions_row = DisclosureRow("Missions et résultats")
+        self.tools_row = DisclosureRow("Outils")
+        self.cleanup_row = DisclosureRow("Nettoyage local")
         self.priorities_row = DisclosureRow("Priorités", meta="0", default_expanded=False)
         self.blockers_row = DisclosureRow("Blocages", meta="Analyse requise", default_expanded=False)
         self.agents_row = DisclosureRow("Agents et quotas", meta="Non raccordé", default_expanded=False)
         self.tech_row = DisclosureRow("Détails techniques", meta="", default_expanded=False)
 
+        for row in (self.missions_row, self.tools_row, self.cleanup_row):
+            disclosures.addWidget(row)
         disclosures.addWidget(self.priorities_row)
         disclosures.addWidget(self.blockers_row)
         disclosures.addWidget(self.agents_row)
@@ -440,6 +477,65 @@ class DashboardView(QWidget):
         # Section repliable : Détails techniques
         self.tech_row.set_title("Détails techniques", meta="")
         self.tech_row.set_entries(home.technical_details)
+
+    def update_workspace(self, data: dict | None, title=lambda text: text) -> None:
+        """Missions, outils et quarantaine du projet, lus dans les registres réels."""
+        from .missions_view import RUN_STATES
+
+        for widget in (self.actions_box, self.missions_row, self.tools_row, self.cleanup_row):
+            widget.setVisible(data is not None)
+        if data is None:
+            return
+        runs = data["runs"]
+        waiting = sum(r["state"] in ("attention", "suspended") for r in runs)
+        self.missions_row.set_title(
+            f"Missions et résultats ({len(runs)})",
+            meta=f"{waiting} à voir" if waiting else "À jour" if runs else "Aucune",
+            meta_color=PALETTE["status_wait"] if waiting else PALETTE["text_muted"])
+        self.missions_row.clear_body()
+        for run in runs[:5]:
+            when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")
+            self._link(self.missions_row, f"{when} · {RUN_STATES[run['state']]} · {title(run['title'])}",
+                       lambda _checked=False, key=run["id"]: self.mission_requested.emit(key))
+        if not runs:
+            self._note(self.missions_row, "Vos demandes confirmées et leurs résultats apparaîtront ici.")
+
+        tools = data["tools"]
+        used = [t["nom"] for t in tools if t["utilisable"]]
+        self.tools_row.set_title(
+            f"Outils ({len(tools)})",
+            meta="Catalogue illisible" if data["tools_error"] else
+            f"{data['candidates']} trouvé(s), à décider" if data["candidates"] else f"{len(used)} actif(s)",
+            meta_color=PALETTE["status_wait"] if data["candidates"] or data["tools_error"]
+            else PALETTE["text_muted"])
+        self.tools_row.clear_body()
+        self._note(self.tools_row, data["tools_error"] or (
+            "Lancés pendant les missions : " + (", ".join(used) or "aucun") + "."))
+        self._link(self.tools_row, "Choisir les outils", lambda: self.tools_requested.emit())
+
+        held = data["held"]
+        self.cleanup_row.set_title("Nettoyage local",
+                                   meta=f"{len(held)} en quarantaine" if held else "Quarantaine vide")
+        self.cleanup_row.clear_body()
+        self._note(self.cleanup_row, "Caches, fichiers locaux et branches déjà intégrées. "
+                   "Chaque élément se choisit un par un et peut être restauré.")
+        self._link(self.cleanup_row, "Ouvrir le nettoyage", lambda: self.cleanup_requested.emit())
+
+    @staticmethod
+    def _note(row: DisclosureRow, text: str) -> None:
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setProperty("role", "muted")
+        label.setWordWrap(True)
+        row.body_layout.addWidget(label)
+
+    @staticmethod
+    def _link(row: DisclosureRow, text: str, handler) -> None:
+        button = QPushButton(text)
+        button.setObjectName("LinkButton")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(handler)
+        row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
 
     def _build_suggestion_button(
         self,
