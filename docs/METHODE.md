@@ -83,3 +83,6 @@ une ligne par choix, `Q1 | recommander | libellé | raison`, `alternative` ou `e
   n'est modifié.
 - Le programme Git doit être présent sur l'ordinateur : c'est l'outil interne de copie et de retour
   en arrière, même quand le projet ne l'utilise pas.
+
+## Mise en conformité de la reprise
+La cible normative [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md), sections 2–5, remplace les anciennes règles de reprise et de calcul d'avancement global lorsqu'elles divergent. Le compteur de missions reste distinct des acquis historiques. Les limites de collecte et de nombre d'éléments ne doivent pas masquer les omissions. Réalisation à vérifier par R1–R6.
