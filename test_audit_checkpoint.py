@@ -33,6 +33,45 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(AuditCheckpoint(self.path).resume(self.run)[2],
                          ('one','two'))
 
+    def test_integrity_after_interruption(self):
+        with self.assertRaises(KeyboardInterrupt):
+            with self.store.transaction() as db:
+                db.execute('INSERT INTO audit_results VALUES (?,?,?)',
+                           (self.run, 'one', '{}'))
+                raise KeyboardInterrupt()
+        reopened = AuditCheckpoint(self.path)
+        with reopened.transaction() as db:
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+        self.assertEqual(reopened.resume(self.run)[2], ('one', 'two'))
+        reopened.save(self.run, 'one', {'ok': True})
+        self.assertEqual(reopened.resume(self.run)[1], {'one': {'ok': True}})
+
+    def test_concurrent_saves_are_serialized(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def ecrire(run, valeur):
+            try:
+                AuditCheckpoint(self.path).save(run, 'one', {'x': valeur})
+                return 'ok'
+            except ValueError:
+                return 'refus'
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            self.assertEqual(list(pool.map(lambda v: ecrire(self.run, v), [1]*4)),
+                             ['ok']*4)
+            self.assertEqual(self.store.resume(self.run)[1], {'one': {'x': 1}})
+            autre = self.store.register(**dict(self.args, revision='c'*40))
+            mixed = list(pool.map(lambda v: ecrire(autre, v), [2, 3, 2, 3]))
+        self.assertEqual(mixed.count('ok') + mixed.count('refus'), 4)
+        self.assertIn(mixed.count('ok'), (1, 2))
+        self.assertIn(self.store.resume(autre)[1]['one'], ({'x': 2}, {'x': 3}))
+
+    def test_non_json_result_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.store.save(self.run, 'one', {1, 2})
+        self.assertEqual(self.store.resume(self.run)[1], {})
+
     def test_immutable_and_idempotent(self):
         self.assertEqual(self.run, self.store.register(**self.args))
         self.store.save(self.run, 'one', {'ok':True})

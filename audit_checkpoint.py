@@ -55,7 +55,10 @@ class AuditCheckpoint:
         return json.loads(row[0])
 
     def save(self, run_id, identifier, result):
-        payload = canonical(result)
+        try:
+            payload = canonical(result)
+        except TypeError:
+            raise ValueError('Result is not JSON-serializable') from None
         if len(payload.encode('utf-8')) > 100000:
             raise ValueError('Result exceeds checkpoint budget')
         with self.transaction() as db:

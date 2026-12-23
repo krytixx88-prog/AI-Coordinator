@@ -1,4 +1,5 @@
 ﻿import json
+import os
 import tempfile
 import subprocess
 import sqlite3
@@ -18,6 +19,50 @@ class Provider:
             'risks':[], 'uncertainties':[]})
 
 class RunnerTests(unittest.TestCase):
+    def _depot(self, folder):
+        root = Path(folder)/'repo'
+        root.mkdir()
+
+        def git(*args):
+            subprocess.check_output(['git','-C',str(root),*args])
+        git('init')
+        git('config','user.name','Test')
+        git('config','user.email','test@example.invalid')
+        (root/'README.md').write_bytes(b'a'*100)
+        git('add','--','README.md')
+        git('commit','-m','fixture')
+        return root
+
+    def test_checkpoint_inside_project_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            for chemin in (root/'audit.sqlite', root/'sous'/'audit.sqlite'):
+                with self.assertRaises(ValueError):
+                    run_audit(root, chemin, Provider(), model_id='test')
+            if os.name == 'nt':      # comparaison de chemins insensible à la casse
+                casse = Path(str(root).upper())/'audit.sqlite'
+                with self.assertRaises(ValueError):
+                    run_audit(root, casse, Provider(), model_id='test')
+
+    def test_invalid_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            for calls in (0, 101, True, 1.5):
+                with self.assertRaises(ValueError):
+                    run_audit(root, Path(folder)/'a.db', Provider(),
+                              model_id='t', max_calls=calls)
+            with self.assertRaises(ValueError):
+                run_audit(root, Path(folder)/'a.db', Provider(), model_id=' ')
+
+    def test_checkpoint_path_with_spaces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'mes audits'/'audit checkpoint.sqlite'
+            db.parent.mkdir()
+            result = run_audit(root, db, Provider(), model_id='test',
+                               max_calls=1, max_bytes=40)
+            self.assertIn(result['status'], ('paused', 'complete'))
+
     def test_resume_and_errors(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)/'repo'

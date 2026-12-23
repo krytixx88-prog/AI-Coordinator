@@ -14,10 +14,13 @@ class AuditPlan:
     excluded: tuple[RankedSource, ...]
 
 def build_plan(root, *, roles=INITIAL_ROLES):
-    roles = frozenset(roles)
+    try:
+        roles = frozenset(roles)
+    except TypeError:
+        raise ValueError('Unknown source role') from None
     allowed = {'governance', 'contract', 'documentation', 'implementation',
                'test', 'data', 'asset_source', 'evidence', 'deferred'}
-    if not roles <= allowed:
+    if any(not isinstance(role, str) for role in roles) or not roles <= allowed:
         raise ValueError('Unknown source role')
     revision, entries = inventory(root)
     selected, deferred, excluded = [], [], []

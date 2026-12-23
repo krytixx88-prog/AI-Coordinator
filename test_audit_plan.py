@@ -38,3 +38,26 @@ class PlanTests(unittest.TestCase):
                 build_plan(root, roles={'unknown'})
             with self.assertRaises(ValueError):
                 list(iter_batches(root, plan, max_bytes=0))
+
+    def test_roles_validation(self):
+        for roles in (5, {'unknown'}, {'governance', 5}):
+            with self.assertRaises(ValueError):
+                build_plan('.', roles=roles)
+
+    def test_only_selected_sources_are_segmented(self):
+        from unittest.mock import patch
+        from audit_plan import AuditPlan
+        from audit_priority import RankedSource
+        from project_audit import Source
+        a = RankedSource(Source('a.md', 'a'*40, 1, 'documentation'), 0, 'governance', 'x')
+        b = RankedSource(Source('b.py', 'b'*40, 1, 'code'), 30, 'implementation', 'y')
+        plan = AuditPlan('r'*40, (a,), (b,), ())
+        vus = []
+
+        def faux(root, source, max_bytes):
+            vus.append(source.path)
+            return ()
+
+        with patch('audit_plan.segment_source', side_effect=faux):
+            self.assertEqual(list(iter_batches('.', plan)), [])
+        self.assertEqual(vus, ['a.md'])
