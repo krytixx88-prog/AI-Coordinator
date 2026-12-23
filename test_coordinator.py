@@ -202,7 +202,7 @@ def test_revision_history_and_missions(tmp_path):
     old = store.add_framing(p,'Idea',framing_payload())
     store.decide_framing(old,'correction','user','Missing evidence')
     payload = framing_payload()
-    payload.update(missing_sources=[], acceptance=['Tests pass'])
+    payload.update(missing_sources=[], acceptance=['Tests pass'], lots=['Verify design'])
     new = store.add_framing(p,'Idea',payload,parent_id=old)
     with pytest.raises(ValueError):
         store.add_framing(p,'Idea',payload,parent_id=old)
@@ -240,3 +240,19 @@ def test_v3_to_v4_preserves_decision(tmp_path):
     reopened = Store(path)
     assert reopened.framings(p)[0]['decision'] == 'correction'
     reopened.add_framing(p,'Idea',framing_payload(),parent_id=old)
+
+
+def test_approved_empty_lots_never_create_missions(tmp_path):
+    path = tmp_path / 'state.db'
+    store = Store(path)
+    p = store.add_project('A', 'owner/a')
+    payload = framing_payload()
+    payload.update(missing_sources=[], acceptance=['Existing behavior verified'], lots=[])
+    key = store.add_framing(p, 'Already satisfied', payload)
+    with pytest.raises(ValueError):
+        store.create_framing_missions(key)
+    store.decide_framing(key, 'approved', 'user', 'No work needed')
+    assert store.create_framing_missions(key) == []
+    reopened = Store(path)
+    assert reopened.create_framing_missions(key) == []
+    assert reopened.missions(p) == []
