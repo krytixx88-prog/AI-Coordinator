@@ -56,3 +56,6 @@ Le [référentiel de pilotage intelligent](PILOTAGE_INTELLIGENT.md) précise les
 
 ## Fondements transversaux de l'orchestration IA — 24 décembre 2026
 Le [référentiel F1–F10](FONDEMENTS_ORCHESTRATION_IA.md) fixe les exigences transversales de maîtrise des IA, de sélection, de contexte, d'économie, de coopération et d'amélioration mesurable. Il complète les exigences existantes sans les supprimer ni déclencher de chantier concurrent.
+
+## Fondements transversaux IHM — 24 décembre 2026
+Le [référentiel UX1–UX10](FONDEMENTS_IHM.md) rend permanentes les exigences d'intelligence ergonomique, simplicité, qualité visuelle, transparence et robustesse. Applicable à chaque écran et interaction, sans refonte implicite.
