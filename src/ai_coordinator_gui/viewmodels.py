@@ -276,9 +276,11 @@ class CoordinatorViewModel:
         rec = self._projet(project_id)
         if not rec.root_path:
             raise ValueError("Aucun dossier de projet enregistré pour ce projet.")
-        from framing_sources import DEFAULT_PATHS, collect_sources
+        from framing_sources import collect_sources
 
-        return collect_sources(rec.root_path, paths or DEFAULT_PATHS, max_chars=max_chars)
+        # paths=None : sélection générique des documents du projet, routage et
+        # priorités d'abord, sans dépendre de la structure documentaire d'un projet.
+        return collect_sources(rec.root_path, paths, max_chars=max_chars)
 
     def fournisseur_cadrage(self):
         """Fournisseur IA existant, configuré par l'environnement (aucun secret en clair)."""

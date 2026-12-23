@@ -225,7 +225,10 @@ class StructureView(QWidget):
                          "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
             return
         done, total = data["done"], data["total"]
-        self.figure.setText(f"{round(100 * done / total)} %" if total else "Inconnu")
+        # Un pourcentage n'est affiché que pour ce qu'AI Coordinator a prouvé ;
+        # les réalisations historiques sont comptées à part, jamais inventées.
+        self.figure.setText(
+            f"{round(100 * done / total)} % prouvé par AI Coordinator" if total else "Inconnu")
         self.bar.setVisible(bool(total))
         self.bar.setValue(round(100 * done / total) if total else 0)
         settled = sum(node["tone"] == "set" for node in data["nodes"])
@@ -237,7 +240,14 @@ class StructureView(QWidget):
         past = f"{plural(data['past'], 'étape')} déjà réalisée{'s' * (data['past'] > 1)}" if data["past"] else ""
         self.steps.setText(", ".join(filter(None, (
             f"{plural(done, 'étape prouvée')} sur {total}" if total else "", past))) or "Aucune feuille de route validée")
-        self.analysis.setText(data["analysis"] or "Aucune analyse réalisée.")
+        ecarts = data.get("incoherences") or ()
+        lignes = [data["analysis"]] if data["analysis"] else []
+        if data.get("next"):
+            lignes.append(f"Prochaine étape : {data['next']}")
+        if ecarts:
+            lignes.append(f"{plural(len(ecarts), 'incohérence')} à consolider : "
+                          + " ; ".join(e["detail"] for e in ecarts[:3]))
+        self.analysis.setText(" · ".join(lignes) or "Aucune analyse réalisée.")
         if data["waiting"]:
             self._notice(f"Une proposition attend votre réponse : {plural(data['proposed'], 'élément')} à confirmer."
                          if data["proposed"] else "Une proposition attend votre réponse.",
@@ -248,6 +258,9 @@ class StructureView(QWidget):
         elif data["empty"]:
             self._notice("Référentiel incomplet : aucune décision validée pour ce projet.",
                          "Établir les fondations", lambda: self.action_requested.emit("fondations"))
+        elif ecarts:
+            self._notice("Le référentiel et le projet ne concordent pas partout.",
+                         "Consolider", lambda: self.action_requested.emit("documentation"))
         else:
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])

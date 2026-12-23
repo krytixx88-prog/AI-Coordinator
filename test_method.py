@@ -11,6 +11,27 @@ from coordinator import Store
 from test_orchestrator import Scripted, step
 
 
+def _item(ident='M1', texte='Étape', etat='ouvert', cadrage='f1', claims=True):
+    trace = {'action': 'ajouter', 'text': texte, 'framing': cadrage,
+             'at': '2026-01-01T00:00:00+00:00', 'claims': claims}
+    return {'id': ident, 'phase': 'route', 'text': texte, 'state': etat,
+            'history': [trace]}
+
+
+def test_incoherences_between_reference_missions_and_repository():
+    items = [_item(texte='Fait, voir docs/absent.md'),
+             _item('M2', 'Terminé', etat='terminé')]
+    runs = [{'id': 'r1', 'framing_id': 'f1', 'state': 'running'}]
+    trouve = method.incoherences(items, runs, tracked={'TASKS.md'}, local_propre=False)
+    types = {t['type'] for t in trouve}
+    assert types == {'source_absente', 'termine_sans_livraison', 'modifications_locales'}
+    assert all(t['action'] for t in trouve)
+    # La même référence avec une mission livrée et un dépôt propre ne signale rien.
+    items = [_item(texte='Fait, voir TASKS.md', etat='terminé')]
+    runs = [{'id': 'r1', 'framing_id': 'f1', 'state': 'delivered'}]
+    assert method.incoherences(items, runs, tracked={'TASKS.md'}, local_propre=True) == ()
+
+
 @pytest.fixture
 def desk(tmp_path):
     store = Store(tmp_path / 'c.db')
@@ -36,6 +57,20 @@ def build(cwd, prompt):
     (cwd / 'tests/test_calc.py').write_text(
         'import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n'
         '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n', encoding='utf-8')
+
+
+def test_a_second_reprise_without_change_makes_no_ai_call(desk):
+    root = desk.root
+    (root / 'TASKS.md').write_text('Chantier A', encoding='utf-8')
+    prompts = []
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        method=['route | ajouter | - | Chantier A'])))
+    service.enable_history(str(root))
+    idee = "Reprendre l'existant : retrouve les chantiers et priorités."
+    premier = service.reflect(service.project, str(root), idee)
+    assert len(prompts) == 1
+    second = service.reflect(service.project, str(root), idee)
+    assert second == premier and len(prompts) == 1   # actualisation locale, aucun appel IA
 
 
 def test_an_empty_folder_without_git_becomes_a_tested_project(desk):

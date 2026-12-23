@@ -18,7 +18,7 @@ from pathlib import Path
 
 from agents import READ, AgentError
 from framing import analyze
-from framing_sources import collect_sources
+from framing_sources import collect_project
 from local_history import prefix
 
 OPINION_SCHEMA = {
@@ -156,11 +156,18 @@ def _call(pool, agent, work, cancel=None):
 
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
-            facts=None, method=None):
-    """Produce one framing draft with the coordinator; return (framing_id, agent_id)."""
+            facts=None, method=None, precedents=None, manifest=None):
+    """Produce one framing draft with the coordinator; return (framing_id, agent_id).
+
+    ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
+    dict is given, receives what was read or reused after a successful call.
+    """
     revision = head(root)
     agent = pool.coordinator()
-    sources, absent = collect_sources(root)
+    donnees = collect_project(root, precedents=precedents)
+    sources, absent = donnees['sources'], donnees['missing']
+    if donnees['reutilises']:
+        sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
     sources['inventaire local en lecture seule'] = local_state(root)
     sources.update(facts or {})
     with snapshot(root, revision) as (folder, files):
@@ -168,6 +175,14 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
             store, project_id, idea, sources, [], _AgentProvider(agent, folder, cancel),
             parent_id=parent_id, repair=True, tools=tools, method=method,
             snapshot={'revision': revision, 'files': files, 'absent': absent}), cancel)
+    if manifest is not None:
+        courants = donnees['etat']['courants']
+        lus = {chemin: courants.get(chemin) for chemin in
+               (*donnees['manifeste'], *donnees['reutilises'])}
+        manifest.update({'sources': {c: o for c, o in lus.items() if o},
+                         'inventaire': courants,
+                         'inchange': donnees['inchange'],
+                         'reutilises': donnees['reutilises']})
     return framing_id, agent.id
 
 

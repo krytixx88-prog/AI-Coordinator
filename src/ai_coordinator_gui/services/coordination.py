@@ -67,12 +67,51 @@ class CoordinationService:
 
         return lot_title(lot)
 
+    def _manifeste_path(self, project_id: str) -> Path:
+        return self.data_dir / "reprises" / f"{project_id}.json"
+
+    def _lire_manifeste(self, project_id: str) -> dict | None:
+        try:
+            return json.loads(self._manifeste_path(project_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def _ecrire_manifeste(self, project_id: str, sources: dict,
+                          inventaire: dict | None = None) -> None:
+        path = self._manifeste_path(project_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"sources": sources,
+                                    "inventaire": inventaire or sources,
+                                    "date": time.time()}, ensure_ascii=False),
+                        encoding="utf-8")
+
+    def reprise_inchangee(self, project_id: str, root: str) -> dict | None:
+        """Dernier cadrage réutilisable si aucun document n'a changé, sans IA."""
+        from framing_sources import etat_sources
+
+        manifeste = self._lire_manifeste(project_id)
+        if not manifeste or not (manifeste.get("inventaire") or manifeste.get("sources")):
+            return None
+        reference = manifeste.get("inventaire") or manifeste["sources"]
+        if not etat_sources(root, reference)["inchange"]:
+            return None
+        rows = self.store.framings(project_id)
+        return rows[-1] if rows else None
+
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None) -> str:
         from reflection import reflect
+        from workspace import action_of
 
         self._reflection.clear()
         start = time.time()
         self.refresh_history(root)
+        manifeste = self._lire_manifeste(project_id)
+        precedents = (manifeste or {}).get("sources")
+        action = action_of(idea)
+        if parent_id is None and action is not None and action.id == "reprise":
+            dernier = self.reprise_inchangee(project_id, root)
+            if dernier is not None:
+                return dernier["id"]      # actualisation locale : aucun appel IA
         facts = self.action_facts(project_id, root, idea)
         try:
             tools = self.tools(project_id, root)
@@ -80,9 +119,15 @@ class CoordinationService:
             # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
+        manifeste_sortie: dict = {}
         framing_id, agent = reflect(
             self.store, project_id, root, idea, self.pool, parent_id=parent_id,
-            cancel=self._reflection, tools=tools, facts=facts, method=self._method_for(project_id, root))
+            cancel=self._reflection, tools=tools, facts=facts,
+            method=self._method_for(project_id, root), precedents=precedents,
+            manifest=manifeste_sortie)
+        if manifeste_sortie.get("sources"):
+            self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
+                                   manifeste_sortie.get("inventaire"))
         self.runs.set_author(framing_id, agent, time.time() - start)
         return framing_id
 
@@ -385,9 +430,10 @@ class CoordinationService:
                 found = {}
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),
                 "held": self.quarantine.held(root), "method": self.method(project_id),
-                "found": found, "structure": self.structure(project_id, found)}
+                "found": found, "structure": self.structure(project_id, found, root)}
 
-    def structure(self, project_id: str | None, found: dict | None = None) -> dict:
+    def structure(self, project_id: str | None, found: dict | None = None,
+                  root: str | None = None) -> dict:
         """Arbre du projet : validé, proposé ou seulement détecté dans les fichiers ; rien d'ajouté."""
         import re
 
@@ -410,6 +456,17 @@ class CoordinationService:
                         + (f", version {version}" if version else ""))
         waiting = last is not None and last["decision"] is None
         proposed = last["payload"].get("method") or [] if waiting else []
+        ecarts = ()
+        if root:
+            try:
+                from project_audit import inventory
+                from reflection import git
+
+                _, entries = inventory(root)
+                propre = not git(root, "status", "--short", "--untracked-files=no").strip()
+                ecarts = method.incoherences(items, runs, {e.path for e in entries}, propre)
+            except Exception:  # vue informative : une lecture impossible ne la casse pas
+                ecarts = ()
         return {"nodes": method.outline(items, runs, self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed),
@@ -418,7 +475,7 @@ class CoordinationService:
                 "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": next((method.short(i["text"], 120) for i in steps if i["state"] != "terminé"), ""),
                 "analysis": analysis, "empty": not items,
-                "waiting": waiting}
+                "incoherences": ecarts, "waiting": waiting}
 
     # --------------------------------------------------- nettoyage local
 

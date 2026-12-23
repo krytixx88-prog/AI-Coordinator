@@ -1,6 +1,21 @@
+import hashlib
 import subprocess
 import pytest
-from framing_sources import collect_sources
+from framing_sources import (collect_project, collect_sources, etat_sources,
+                             inventaire, selection)
+
+
+def _commit(checkout, fichiers, message='more'):
+    for nom, contenu in fichiers.items():
+        cible = checkout / nom
+        cible.parent.mkdir(parents=True, exist_ok=True)
+        cible.write_text(contenu, encoding='utf-8')
+    subprocess.run(['git', '-C', str(checkout), 'add', '--', *fichiers], check=True,
+                   capture_output=True)
+    subprocess.run(['git', '-C', str(checkout), '-c', 'user.name=Test',
+                    '-c', 'user.email=test@example.invalid',
+                    '-c', 'commit.gpgsign=false', 'commit', '-m', message],
+                   check=True, capture_output=True)
 
 @pytest.fixture
 def checkout(tmp_path):
@@ -31,3 +46,57 @@ def test_budget(checkout):
 def test_invalid_path(checkout, path):
     with pytest.raises(ValueError):
         collect_sources(checkout, [path])
+
+
+def test_generic_selection_does_not_depend_on_project_layout(checkout):
+    _commit(checkout, {'docs/GUIDE.md': 'guide', 'TASKS.md': 'taches',
+                       'notes/SUIVI.md': 'suivi', 'README.md': 'readme'})
+    _, documents = inventaire(checkout)
+    ordre = selection(documents)
+    # Route et priorités d'abord, puis gouvernance, puis le reste.
+    assert ordre.index('TASKS.md') < ordre.index('README.md')
+    assert ordre.index('notes/SUIVI.md') < ordre.index('README.md')
+    assert ordre.index('README.md') < ordre.index('docs/GUIDE.md')
+
+
+def test_route_document_read_before_a_large_rules_file(checkout):
+    _commit(checkout, {'AGENTS.md': 'r' * 25000, 'TASKS.md': 't' * 15000,
+                       'docs/ROADMAP.md': 'p' * 19000})
+    data = collect_project(checkout, max_chars=30000)
+    lus = [ref.split(':', 1)[1] for ref in data['sources']]
+    assert lus[:2] == ['TASKS.md', 'docs/ROADMAP.md']
+    assert 'AGENTS.md' in lus
+    assert any('partiel' in raison for raison in data['missing'])
+
+
+def test_manifest_segments_match_read_text(checkout):
+    _commit(checkout, {'TASKS.md': 'é🙂\n' * 2000})
+    data = collect_project(checkout, max_chars=30000)
+    for chemin, info in data['manifeste'].items():
+        brut = data['sources'][data['revision'] + ':' + chemin].encode('utf-8')
+        for segment in info['segments']:
+            assert hashlib.sha256(brut[segment['start']:segment['end']]).hexdigest() == \
+                segment['digest']
+
+
+def test_reuse_skips_unchanged_documents_and_detects_changes(checkout):
+    _commit(checkout, {'TASKS.md': 'taches v1'})
+    premier = collect_project(checkout, max_chars=30000)
+    precedents = {chemin: info['oid'] for chemin, info in premier['manifeste'].items()}
+    assert etat_sources(checkout, {c: o for c, o in precedents.items()})['inchange']
+    second = collect_project(checkout, max_chars=30000, precedents=precedents)
+    assert second['inchange'] and second['sources'] == {}
+    assert set(second['reutilises']) == set(precedents)
+    # Un document modifié est relu ; les autres restent réutilisés.
+    _commit(checkout, {'TASKS.md': 'taches v2'})
+    troisieme = collect_project(checkout, max_chars=30000, precedents=precedents)
+    assert not troisieme['inchange']
+    assert [ref.split(':', 1)[1] for ref in troisieme['sources']] == ['TASKS.md']
+    # Une suppression est aussi un changement.
+    subprocess.run(['git', '-C', str(checkout), 'rm', '-q', 'TASKS.md'], check=True,
+                   capture_output=True)
+    subprocess.run(['git', '-C', str(checkout), '-c', 'user.name=Test',
+                    '-c', 'user.email=test@example.invalid', 'commit', '-m', 'remove'],
+                   check=True, capture_output=True)
+    etat = etat_sources(checkout, {c: o for c, o in precedents.items()})
+    assert not etat['inchange'] and etat['disparus'] == ['TASKS.md']

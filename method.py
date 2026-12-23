@@ -6,6 +6,8 @@ delivered and controlled mission proves it.
 """
 from __future__ import annotations
 
+import re
+
 PHASES = (('vision', 'Vision'), ('exigences', 'Cahier des charges'), ('architecture', 'Architecture'),
           ('route', 'Feuille de route'), ('developpement', 'Développement'), ('qualite', 'Contrôle qualité'),
           ('livraison', 'Livraison'))
@@ -42,8 +44,14 @@ first lot creates only the minimal structure and something that runs, with its a
 in Python use the standard unittest module unless another tool is already in place.
 When the request is to take over an existing project (« Reprendre l'existant »), only establish the
 reference: lots is an empty list, and acceptance says how the user can check the reference against
-the documents. Name the source file in every element. Never mark as acquis something only planned,
-or announced without evidence: leave it "-" and say why. Put real absences in critique."""
+the documents. Name the source file in every element. In route, write one line per major chantier and
+one per sub-chantier, the sub-chantier text prefixed by its parent; the order expresses priority, and
+write "Priorité n" when a document states one. Put real prerequisites in dependencies. Mark a route
+step or delivery criterion acquis only when a project document or test already shows it done, and end
+its text with that source in brackets; never use terminer for work done before the import.
+Historical achievements are not AI Coordinator missions: keep the two apart. Never mark as acquis
+something only planned, or announced without evidence: leave it "-" and say why. Put real absences
+in critique."""
 
 
 def _state(result, before='ouvert'):
@@ -163,6 +171,50 @@ NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
         'absent': 'À compléter seulement si le projet en a besoin.',
         'règles validées': 'Une mission livrée, testée et contrôlée.',
         'en cours': 'Se complète avec les missions livrées, testées et contrôlées.'}
+
+
+CHEMIN_CITE = re.compile(r'[\w./-]+\.(?:md|rst|txt|py|json|toml|ya?ml)', re.IGNORECASE)
+
+
+def incoherences(items, runs, tracked=None, local_propre=None):
+    """Écarts démontrables entre le référentiel, les missions et l'état du dépôt.
+
+    ``tracked`` : chemins suivis du projet (inventaire Git) ; ``local_propre`` :
+    None si inconnu, sinon l'absence de modifications locales. Chaque écart porte
+    sa preuve, son élément et l'action existante qui peut le consolider.
+    """
+    suivis = {str(p).replace('\\', '/') for p in (tracked or ())}
+    par_cadrage = {r.get('framing_id'): r for r in runs or ()}
+    trouves = []
+    for item in items:
+        if item['state'] == 'retiré':
+            continue
+        for texte in [item['text'], *(trace['text'] for trace in item['history'])]:
+            for chemin in CHEMIN_CITE.findall(texte):
+                if chemin.startswith(('http', 'www')):
+                    continue
+                if suivis and chemin not in suivis:
+                    trouves.append({'type': 'source_absente', 'element': item['id'],
+                                    'detail': f"« {chemin} » cité mais absent du dépôt",
+                                    'action': 'documentation'})
+        if item['state'] == 'terminé':
+            lies = [par_cadrage[t['framing']] for t in item['history']
+                    if t.get('claims') and t['framing'] in par_cadrage]
+            if lies and all(run.get('state') != 'delivered' for run in lies):
+                trouves.append({'type': 'termine_sans_livraison', 'element': item['id'],
+                                'detail': 'Étape terminée sans mission livrée',
+                                'action': 'reprise'})
+    if local_propre is False:
+        trouves.append({'type': 'modifications_locales', 'element': None,
+                        'detail': 'Modifications locales non enregistrées',
+                        'action': 'depot'})
+    vus, uniques = set(), []
+    for entree in trouves:
+        cle = (entree['type'], entree['element'], entree['detail'])
+        if cle not in vus:
+            vus.add(cle)
+            uniques.append(entree)
+    return tuple(uniques)
 
 
 def plural(count, words):
