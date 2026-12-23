@@ -1,0 +1,38 @@
+# Connexions réelles aux agents
+
+Relevé du 23 décembre 2026 sur le poste de l'utilisateur. « Constaté » signifie qu'un appel réel
+a été effectué ; le reste vient de la documentation officielle ou de l'aide des outils.
+
+| Agent | Accès | État constaté | Rôle dans AI Coordinator |
+|---|---|---|---|
+| Codex 0.166 | Abonnement ChatGPT | Connecté. Quota hebdomadaire épuisé jusqu'au 26/12 à 23 h 39 : le service refuse l'appel, aucune réponse d'IA obtenue | Coordinateur, réalisation, contrôle |
+| Claude Code 2.1.353 | Abonnement Claude | Installé, **non connecté**. Options de lancement acceptées ; aucune réponse d'IA obtenue | Coordinateur, réalisation, contrôle |
+| SubQ Savant 1.4 | Modèle gratuit d'OpenCode 2.6 | Réponses, JSON structuré, lecture et modification de fichiers constatés, coût annoncé 0 | Désactivé par défaut : service tiers |
+| Ollama 0.40 | Modèles locaux | Service et modèles détectés | Analyses simples, sans modification |
+| Antigravity (`agy` 1.1.7) | Compte Google | Installé, non connecté | Non raccordé |
+| Kilo Code 7.11 | Compte Kilo | Connecté, aucun modèle identifié comme gratuit | Exclu : dépense possible |
+| Application ChatGPT | Abonnement ChatGPT | Pas d'interface locale officielle identifiée | Représenté par Codex, même abonnement |
+
+## Garantie « aucune dépense supplémentaire »
+- Les clés API et jetons sont retirés de l'environnement transmis aux agents.
+- Codex : le quota et les crédits sont lus par `account/rateLimits/read` du serveur local
+  `codex app-server`, sans appel à un modèle. Un forfait épuisé est refusé. Si le compte possède des
+  crédits payants, ou si cette information manque, l'agent est suspendu dès 90 % d'utilisation.
+  La consommation d'un appel en cours n'est pas plafonnée : la marge réduit ce risque sans l'annuler.
+- Claude : une connexion par clé API est refusée. L'option « usage credits » du compte n'est pas lisible
+  depuis la CLI : **elle doit être désactivée par l'utilisateur** dans claude.ai > Settings > Usage.
+  L'interface affiche donc la dépense de Claude comme non vérifiable.
+- OpenCode : seuls les modèles dont le nom finit par `-free` sont acceptés ; tout coût non nul arrête l'agent.
+
+## Droits des agents
+Un agent lit, et modifie si l'étape l'exige, un dossier isolé. Il n'a ni terminal ni accès réseau par
+ses outils. Codex utilise son bac à sable `read-only` ou `workspace-write`, qui peut lancer des
+commandes confinées. Les agents tournent avec les droits Windows de l'utilisateur : ces restrictions
+sont celles de chaque outil, pas une isolation par le système.
+
+SubQ : l'écriture dans le dossier a réussi, l'accès hors du dossier et le terminal ont été refusés
+(constaté). Pour Claude et Codex, le même essai reste à faire.
+
+Sources : [Claude Code sans interface](https://code.claude.com/docs/en/headless),
+[authentification Claude](https://code.claude.com/docs/en/authentication),
+[tarifs Codex](https://learn.chatgpt.com/docs/pricing).

@@ -1,4 +1,18 @@
 # Feuille de route
+## Lots de finalisation (23 décembre 2026)
+| Lot | État |
+|---|---|
+| 1. Recadrage et faisabilité | Fait. Connexions relevées dans CONNEXIONS_AGENTS.md |
+| 2. Coordinateur intelligent | Développé, validé en réel avec SubQ. À valider avec Claude et Codex |
+| 3. Exécution automatique | Développé, validé en réel avec SubQ sur un projet jetable |
+| 4. Contrôle et autocorrection | Développé et testé ; correction réelle par une IA à observer |
+| 5. Suivi opérationnel | Développé ; estimations actives après trois mesures par type d'étape |
+| 6. Pilote FICSIT AI | À faire, avec l'accord explicite de l'utilisateur |
+| 7. Livraison Windows | Lanceur et installeur écrits ; installeur non exécuté, nettoyage à décider |
+
+Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaîne, où l'application pilote les agents. Il reste une option pour qu'une IA distante pilote l'application.
+
+## Phases historiques
 1. Socle Python, SQLite, projets et missions.
 2. Adaptateurs réels et vérification des CLI.
 3. Ordonnancement, réservations et isolation Git.
@@ -6,7 +20,7 @@
 5. Supervision graphique.
 6. Collaboration en direct (niveau 3).
 7. Revue croisée et autocorrection.
-Chaque lot exige des tests ciblés ; distinguer tests unitaires et intégration réelle. Aucun agent réel connecté à ce stade.
+Chaque lot exige des tests ciblés ; distinguer tests unitaires et intégration réelle.
 
 Chantier transversal validé : automatisation du cadrage intelligent (PROTOCOLE_CADRAGE.md), à planifier après audit du socle et avant attribution automatique des missions. Les sept phases existantes restent inchangées.
 

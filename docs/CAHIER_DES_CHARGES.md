@@ -1,5 +1,20 @@
 # AI Coordinator — Cahier des charges V1
 Application Windows indépendante, FICSIT AI comme projet pilote. Niveau 2 : coordination automatique ; niveau 3 : collaboration en direct.
+
+## Vision consolidée (23 décembre 2026)
+L'utilisateur pilote les intentions et les décisions importantes ; AI Coordinator pilote la réalisation. Il exprime librement un besoin, échange avec une IA avancée, confirme une fois, puis reçoit un résultat vérifié. Il ne rédige aucun prompt, ne transmet aucune réponse et ne répartit aucune mission.
+
+Exigences validées :
+- **Réflexion** : compréhension des demandes imprécises, lecture des sources réelles, esprit critique, distinction des faits et des hypothèses, questions limitées aux vrais arbitrages. Un petit modèle local n'est pas le moteur principal des missions complexes. Coordinateur interchangeable, choisi par l'utilisateur.
+- **Économie** : aucune dépense au-delà des abonnements souscrits, aucun appel API facturé à part, aucun contournement de quota. Repli vers un agent compétent et autorisé, sinon suspension. Aucune baisse de qualité silencieuse. Ce qui n'est pas vérifiable est dit inconnu.
+- **Orchestration** : plan, attribution, exécution en série ou en parallèle, isolation, tests, contrôle indépendant, corrections bornées, documentation, suspension et reprise.
+- **Interface** : application PySide6 existante, conversation d'abord, suivi conforme à la capture de référence, détails repliés. Aucune progression fictive.
+- **Autorisations** : nouvel outil, envoi de données à un fournisseur non autorisé et dépense exigent un accord explicite.
+- **Livraison** : la première version est opérationnelle quand une demande réelle suit tout le parcours, avec un gain de temps constaté. Les tests automatisés ne suffisent pas.
+
+Réalisation : [COORDINATION.md](COORDINATION.md). Connexions constatées : [CONNEXIONS_AGENTS.md](CONNEXIONS_AGENTS.md). Les exigences ci-dessous restent en vigueur.
+
+## Exigences initiales
 Modules : agents, projets, missions, dépendances, messages, réservations de fichiers, quotas, validation, supervision et reprise.
 L'utilisateur valide les changements majeurs, dépenses et opérations destructives. Aucun contournement de quota. Aucun résultat simulé présenté comme réel.
 Critères : missions persistantes, échanges sans doublons, isolation Git, arrêt contrôlé, preuves de tests, reprise après interruption. Les trois CLI doivent être testées réellement avant validation.

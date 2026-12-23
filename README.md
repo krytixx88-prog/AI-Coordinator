@@ -1,1 +1,26 @@
-# AI-Coordinator
+# AI Coordinator
+
+Application Windows qui transforme une demande libre en travail réalisé, testé et contrôlé par plusieurs
+agents IA, avec vos abonnements existants et sans dépense supplémentaire.
+
+## Démarrer
+1. Double-cliquez sur `Lancer AI Coordinator.cmd`. Si aucun environnement n'est trouvé, exécutez
+   `installer.ps1` (Python 3.12 requis ; télécharge PySide6).
+2. Dans **Agents**, vérifiez qu'un agent avancé est disponible. Claude : `claude auth login`.
+   Codex : connexion dans l'application Codex.
+3. Dans **Projets**, ajoutez le dossier Git de votre projet.
+4. Dans **Cadrage**, décrivez ce que vous voulez, répondez, puis confirmez.
+5. Suivez la mission et récupérez le résultat dans **Missions**.
+
+Votre projet ne change pas avant la livraison : le résultat arrive dans une branche séparée.
+
+## Documentation
+[Coordination](docs/COORDINATION.md) · [Connexions aux agents](docs/CONNEXIONS_AGENTS.md) ·
+[Cahier des charges](docs/CAHIER_DES_CHARGES.md) · [Architecture](docs/ARCHITECTURE.md) ·
+[Feuille de route](docs/ROADMAP.md) · [Suivi](TASKS.md)
+
+## Tests
+```powershell
+$env:PYTHONPATH = "src;executor\src;."; $env:QT_QPA_PLATFORM = "offscreen"
+python -m pytest -q
+```

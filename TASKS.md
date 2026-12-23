@@ -53,3 +53,25 @@ Correction Windows 23/12/2026 : `pyproject.toml` n'est plus jamais pris pour la 
 Accueil 23/12/2026 : dossier du projet affich? ? la place du chemin TOML ; v?rifications du projet compt?es s?par?ment de celles qui exigent un ex?cuteur configur?. GUI : 26 r?ussis, 3 ignor?s (Qt absent du venv partag?).
 
 Interface Cadrage (branche feature/gui-scoping-integration) : ScopingView raccord?e au projet actif, au brouillon, ? framing_sources et ? framing.analyze avec ai_provider dans un fil s?par? ; affichage objectif/exigences/risques/questions/sources/crit?res, d?cision explicite et missions cr??es seulement apr?s approbation. Le registre GUI ne garde qu'un coordination_id vers le Store. 8 tests ajout?s (34 GUI r?ussis, 3 ignor?s sans Qt). Limites : fournisseur IA ? configurer, sources Git obligatoires, interface Qt non ex?cut?e ici.
+
+## Finalisation opérationnelle, 23 décembre 2026
+Livré sur `developpement`, non publié : agents réels (`agents.py`), réflexion (`reflection.py`), chaîne automatique (`orchestrator.py`), écrans Cadrage, Missions et Agents, lanceur et installeur. Voir docs/COORDINATION.md et docs/CONNEXIONS_AGENTS.md.
+
+Corrigé : fermeture de l'application pendant le Cadrage. Les retours de calcul s'exécutaient dans le fil secondaire ; `TaskRunner` les rend dans le fil de l'interface (test de régression).
+
+Tests, Windows, Python 3.12.10, PySide6 6.12.1 : 236 réussis (moteurs et interface) et 9 sous-tests ; exécuteur 37 réussis, 1 ignoré. Total 273 réussis, 1 ignoré.
+
+Essai réel de bout en bout, moteur seul, SubQ gratuit, projet jetable « liste de courses » de 3 fichiers :
+- demande : « quand j'ajoute deux fois la même chose ça fait des doublons c'est pénible, et j'aimerais pouvoir enlever un truc quand je l'ai acheté » ;
+- cadrage en 79 s avec 2 questions, une réponse, plan en 124 s, deux lots en 24 s et 31 s, tests réussis, contrôle en 87 s, livraison ; mission de 4,5 min, coût annoncé 0 ;
+- vérifié ensuite à la main sur la branche livrée : comportement conforme, 15 tests réussis, projet d'origine inchangé.
+
+Non démontré :
+- aucune réponse d'IA obtenue de Claude (non connecté) ni de Codex (quota épuisé jusqu'au 26/12 à 23 h 39) ;
+- contrôle réellement indépendant : l'essai n'avait qu'un agent, le rapport le signale ;
+- correction automatique, parallélisme et repli entre agents : testés avec des agents simulés, pas encore observés avec une vraie IA ;
+- parcours dans l'interface avec une vraie IA : l'interface a été testée avec des agents simulés ;
+- `installer.ps1` : syntaxe vérifiée, non exécuté ;
+- pilote FICSIT AI : non commencé, accord explicite requis. Gain de temps réel à mesurer à cette occasion.
+
+Inventaire pour nettoyage, rien supprimé : worktrees `-Catalog`, `-GUI-Integration`, `-gui-project-discovery`, `-gui-scoping` intégrés et propres ; `-audit-orchestration` a trois commits non fusionnés mais son moteur (`audit_checkpoint.py`, `audit_runner.py` et leurs tests) est identique ; `-local-agent-bridge` contient un document non intégré. `AI-Coordinator-Executor-V2.5.2` et `-GUI-V03` : sources identiques au dépôt. `AI-Coordinator-GUI\.venv` reste nécessaire tant que `installer.ps1` n'a pas été exécuté.
