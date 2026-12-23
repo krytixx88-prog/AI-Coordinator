@@ -7,3 +7,6 @@ Messages : identifiant unique, mission, émetteur, destinataire, type, contenu, 
 Missions : attente, attribuée, en cours, vérification, intégration, terminée ; bloquée, suspendue, refusée, à corriger, annulée. Les transitions et réservations doivent être atomiques.
 Git : worktree et branche par mission, intégration contrôlée sur developpement, main réservé aux versions validées. Aucun force-push. Contrôler le diff réel contre les réservations ; celles-ci ne constituent pas une sandbox.
 Quotas : plafonds locaux et suspension sur erreur fournisseur ; disponibilité exacte à vérifier. Les processus enfants doivent être arrêtables.
+
+## Qualité technique transversale
+Appliquer [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md) à chaque évolution ; mesurer avant optimisation, préserver les contrats et les protections existants.
