@@ -291,8 +291,13 @@ class Quarantine:
                   'at': time.time(), 'state': 'isolé'}
         git(root, 'update-ref', record['stored'], item['fingerprint'])
         self._write(record)
-        # Refused by Git if the branch moved in the meantime.
-        git(root, 'update-ref', '-d', 'refs/heads/' + item['name'], item['fingerprint'])
+        try:
+            # Refused by Git if the branch moved in the meantime.
+            git(root, 'update-ref', '-d', 'refs/heads/' + item['name'], item['fingerprint'])
+        except ValueError:
+            (self._records() / (identifier + '.json')).unlink()
+            git(root, 'update-ref', '-d', record['stored'], item['fingerprint'])
+            raise
         return record
 
     def _record(self, identifier):
@@ -311,6 +316,10 @@ class Quarantine:
             target, stored = root / record['name'], Path(record['stored'])
             if os.path.lexists(target):
                 raise ValueError(f'« {record["name"]} » existe de nouveau dans le projet : rien n’a été remplacé.')
+            facts = measure(stored)
+            if facts['fingerprint'] != record['fingerprint']:
+                raise ValueError(f'Contenu incomplet ou modifié depuis la mise en quarantaine : rien n’a été '
+                                 f'restauré. Ce qui reste se trouve dans {stored}.')
             target.parent.mkdir(parents=True, exist_ok=True)
             os.rename(stored, target)
             stored.parent.rmdir()
@@ -327,7 +336,10 @@ class Quarantine:
             area = self._base(record['root']) / 'elements'
             if stored.parent != area / identifier:
                 raise ValueError('Emplacement de quarantaine inattendu.')
-            remove_tree(stored.parent)
+            try:
+                remove_tree(stored.parent)
+            except OSError:
+                pass  # said just below
             if stored.parent.exists():
                 raise ValueError('Suppression incomplète : un fichier est encore utilisé. Réessayez plus tard.')
         record.update(state='supprimé', deleted_at=time.time())

@@ -117,3 +117,25 @@ Tests d'AI Coordinator : 284 réussis, 1 ignoré, 9 sous-tests. Lancement réel 
 Nettoyage : six worktrees propres et publiés retirés, toutes les branches conservées. `AI-Coordinator-GUI-V02`, `-GUI-V03` et `-Executor-V2.5.2` archivés dans `%USERPROFILE%\.ai-coordinator\archives` (contenu relu à l'identique), puis mis à la corbeille. Conservés : `AI-Coordinator-GUI` (son `.venv` lance l'application), le worktree de Kilo, `%USERPROFILE%\.ai-coordinator`. Non intégrés mais publiés : `audit/orchestration` (3 commits), `feature/local-agent-bridge` (1 document).
 
 Audit de cinq orchestrateurs : [docs/AUDIT_ORCHESTRATEURS.md](docs/AUDIT_ORCHESTRATEURS.md). Aucun code repris. Limite confirmée chez nous : avec une seule IA, une panne passagère suspend la mission ; la reprise est manuelle.
+
+## Finalisation des huit lots, 23 décembre 2026
+Matrice complète des exigences, preuves et blocages : [docs/VALIDATION_V1.md](docs/VALIDATION_V1.md).
+
+Livré : espace projet et catalogue contraignant, fondations méthodologiques ([docs/METHODE.md](docs/METHODE.md)), historique privé pour les projets sans Git, recette de fabrication Windows et trois propositions de logo.
+
+| Essai réel | Résultat |
+|---|---|
+| Mission sur un projet jetable Git, Claude | Demande à livraison en 2 min ; Ruff, refusé au catalogue, absent du résultat ; `requirements.txt` et projet intacts ; 0 € |
+| Dossier vide sans Git, Codex choisi mais épuisé | Claude prend le relais ; référentiel de huit éléments ; SubQ écrit, Claude contrôle, avis réellement indépendant ; dossier inchangé jusqu'à l'intégration ; 0 € |
+| Seconde demande sur ce même projet | Exigence existante modifiée, étapes à la suite ; deux modules écrits en même temps par Claude ; livré et contrôlé en 4 min ; fichier ajouté à la main conservé ; 3 étapes sur 4 prouvées ; 0 € |
+| Dossier utilisateur sans Git, 924 fichiers | Historique créé dans un espace d'essai en 7 s, contenus du dossier identiques |
+| Cadrage de la demande FICSIT AI de l'utilisateur | 3 min, projet inchangé, une question à trancher ; cadrage visible dans l'application |
+| Audit de clôture d'AI Coordinator par sa propre action « Auditer le projet » | 5 min 19 s ; trois défauts démontrés dans le code, tous corrigés |
+
+Défauts trouvés par ces essais et corrigés : textes superposés à l'actualisation ; sous-projets écartés de l'historique sans le dire ; dépendance inventée entre deux lots indépendants ; étape réalisée par la mission qui la crée restée « ouverte » ; dossier `.local` de FICSIT AI entièrement protégé à cause d'un seul élément ; commandes manuelles conseillées au lieu du nettoyage réversible de l'application.
+
+Défauts trouvés par l'audit de clôture et corrigés, un test chacun : une intégration pouvait écraser un fichier ignoré par Git ; une quarantaine incomplète pouvait se dire « restaurée » ; une branche refusée par Git restait inscrite en quarantaine ; une dépense payante détectée apparaissait à 0 € ; une livraison sans test ne le disait pas dans son message principal ; un élément retiré du référentiel pouvait revenir ; un dossier `env` sans environnement Python était écarté.
+
+Tests, Windows, Python 3.12.10 : 330 réussis, 1 ignoré, 9 sous-tests. Quota Claude de la fenêtre de 5 h : 2 % avant les essais, 27 % à la fin, développement et audit compris.
+
+Reste, avec les blocages exacts : voir la fin de la matrice.

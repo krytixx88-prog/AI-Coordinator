@@ -116,3 +116,33 @@ def test_an_element_in_use_stays_in_place(root, tmp_path):
     with open(root / 'sons/unique.wav', encoding='utf-8'):
         done, left = area.isolate(root, [items['sons']], requests=NO_REQUEST)
     assert not done and 'programme' in left[0][1] and (root / 'sons/unique.wav').exists() and not area.held()
+
+
+def test_quarantine_never_claims_more_than_it_did(root, tmp_path, monkeypatch):
+    sh(root, 'branch', 'finie')
+    area, items = Quarantine(tmp_path / 'q'), by_name(scan(root, requests=NO_REQUEST))
+    done, _ = area.isolate(root, [items['sons']], requests=NO_REQUEST)
+    # A deletion stopped halfway is not a deletion, and what remains is not a restoration.
+    with monkeypatch.context() as patch:
+        def halfway(path):
+            (Path(path) / 'sons/unique.wav').unlink()
+            raise PermissionError('ouvert')
+        patch.setattr(cleanup, 'remove_tree', halfway)
+        with pytest.raises(ValueError, match='incomplète'):
+            area.delete(done[0]['id'])
+    with pytest.raises(ValueError, match='incomplet'):
+        area.restore(done[0]['id'])
+    assert not (root / 'sons').exists() and len(area.held(root)) == 1
+    area.delete(done[0]['id'])
+    assert area.held() == []
+    # A branch Git refuses to move stays where it is, with nothing left in quarantine.
+    real = cleanup.git
+
+    def refuse(where, *args):
+        if args[:3] == ('update-ref', '-d', 'refs/heads/finie'):
+            raise ValueError('verrouillée')
+        return real(where, *args)
+    monkeypatch.setattr(cleanup, 'git', refuse)
+    done, left = area.isolate(root, [items['finie']], requests=NO_REQUEST)
+    assert not done and left and area.held() == [] and not sh(root, 'for-each-ref', cleanup.SAVED_REFS)
+    assert 'finie' in sh(root, 'branch')

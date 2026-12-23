@@ -14,7 +14,7 @@ HOME = Path.home() / '.ai-coordinator' / 'historiques'
 BRANCH = 'principal'
 MAX_FILE = 20_000_000
 EXCLUDED = ('__pycache__/', '*.py[co]', '.pytest_cache/', '.mypy_cache/', '.ruff_cache/', '.tox/', 'node_modules/',
-            '.venv/', 'venv/', 'env/', 'DerivedDataCache/', 'Intermediate/', 'Binaries/', 'htmlcov/', '.coverage',
+            '.venv/', 'venv/', 'DerivedDataCache/', 'Intermediate/', 'Binaries/', 'htmlcov/', '.coverage',
             '.env', '.env.*', '*.pem', '*.key', '*.pfx', '*.p12', '*.kdbx', 'id_rsa*', 'id_ed25519*',
             'credentials.json', 'secrets.json', 'Thumbs.db', 'desktop.ini', '~$*')
 
@@ -42,22 +42,30 @@ def source(root):
 
 
 def _git(root, *args, stdin=None):
-    done = subprocess.run(
-        ['git', *prefix(root), '-c', 'core.hooksPath=' + os.devnull, '-c', 'user.name=AI Coordinator',
-         '-c', 'user.email=ai-coordinator@localhost', '-c', 'commit.gpgsign=false', *args],
-        input=stdin, capture_output=True, timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    try:
+        done = subprocess.run(
+            ['git', *prefix(root), '-c', 'core.hooksPath=' + os.devnull, '-c', 'user.name=AI Coordinator',
+             '-c', 'user.email=ai-coordinator@localhost', '-c', 'commit.gpgsign=false', *args],
+            input=stdin, capture_output=True, timeout=600,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('Historique local impossible : Git est absent ou ne répond pas.') from None
     if done.returncode:
         raise ValueError('Historique local impossible : ' + done.stderr.decode('utf-8', 'replace').strip()[-300:])
     return done.stdout.decode('utf-8', 'surrogateescape')
 
 
 def versioned(root):
-    """True when the folder already has a history: its own, a parent's, or a private one."""
+    """True when the folder itself has a history; a larger repository around it does not count."""
     if active(root):
         return True
     done = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], capture_output=True,
                           timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    return done.returncode == 0
+    if done.returncode:
+        return False
+    inside = subprocess.run(['git', '-C', str(root), 'rev-parse', '--show-prefix'], capture_output=True,
+                            timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    return inside.returncode == 0 and not inside.stdout.strip()
 
 
 def enable(root):
@@ -88,10 +96,22 @@ def left_out(root):
     return [name for name in dict.fromkeys(lines) if (Path(root) / name).exists()]
 
 
+def _exclude(root, names):
+    with open(folder(root) / 'info' / 'exclude', 'a', encoding='utf-8', errors='surrogateescape') as out:
+        for name in names:
+            out.write('/' + ''.join('\\' + c if c in '\\*?[]!# ' else c for c in name) + '\n')
+
+
 def record(root):
     """Save the folder's current state; returns what was left out because of its size or nature."""
     root, left = Path(root).resolve(), []
-    for name in filter(None, _git(root, 'ls-files', '-o', '-m', '-z', '--exclude-standard').split('\0')):
+    names = [n for n in _git(root, 'ls-files', '-o', '-m', '-z', '--exclude-standard').split('\0') if n]
+    # A Python environment is recognised by its content, whatever its name.
+    environments = [n[:-len('pyvenv.cfg')] for n in names if n.endswith('/pyvenv.cfg')]
+    _exclude(root, environments)
+    for name in names:
+        if name.startswith(tuple(environments)):
+            continue
         path = root / name
         # A trailing slash is another Git repository; a very large file is a resource, not code.
         if name.endswith('/') or (path.is_file() and path.stat().st_size > MAX_FILE):
@@ -99,9 +119,7 @@ def record(root):
     if left:
         with open(folder(root) / 'info' / 'set-aside', 'a', encoding='utf-8', errors='surrogateescape') as out:
             out.write('\n'.join(left) + '\n')
-        with open(folder(root) / 'info' / 'exclude', 'a', encoding='utf-8', errors='surrogateescape') as out:
-            for name in left:
-                out.write('/' + ''.join('\\' + c if c in '\\*?[]!# ' else c for c in name) + '\n')
+        _exclude(root, left)
     _git(root, 'add', '-A', '--', '.')
     empty = subprocess.run(['git', *prefix(root), 'rev-parse', '--verify', 'HEAD'], capture_output=True, timeout=30,
                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).returncode != 0
@@ -115,9 +133,13 @@ def merge(root, branch):
     try:
         _git(root, 'merge', '--quiet', '--no-edit', branch)
     except ValueError:
+        started = (folder(root) / 'MERGE_HEAD').is_file()
         try:
-            _git(root, 'merge', '--abort')
+            if started:
+                _git(root, 'merge', '--abort')
         except ValueError:
-            pass  # refused before it started
-        raise ValueError('Vos changements récents touchent les mêmes lignes que la mission. '
-                         'Rien n’a été modifié.') from None
+            raise ValueError('L’ajout a échoué et n’a pas pu être annulé entièrement : vérifiez le dossier '
+                             'avant de continuer.') from None
+        raise ValueError(('Vos changements récents touchent les mêmes lignes que la mission. ' if started else
+                          'Le résultat n’a pas pu être ajouté : un fichier est peut-être ouvert. ')
+                         + 'Rien n’a été modifié.') from None

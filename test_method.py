@@ -110,6 +110,10 @@ def test_private_history_excludes_secrets_and_large_files_and_never_loses_work(t
     for name, text in {'a.py': 'x = 1\n', '.env': 'CLE=1', 'gros fichier.bin': 'z' * 2000}.items():
         (root / name).write_text(text, encoding='utf-8')
     local_history.enable(root)
+    (root / 'env').mkdir()
+    (root / 'env/reglages.py').write_text('y = 2\n', encoding='utf-8')
+    (root / 'python perso').mkdir()
+    (root / 'python perso/pyvenv.cfg').write_text('home', encoding='utf-8')
     (root / 'autre').mkdir()
     subprocess.run(['git', 'init', '-q', str(root / 'autre')], check=True)
     (root / 'autre/b.py').write_text('y = 1\n', encoding='utf-8')
@@ -117,6 +121,7 @@ def test_private_history_excludes_secrets_and_large_files_and_never_loses_work(t
     assert sorted(local_history.record(root)) == ['autre', 'gros fichier.bin']
     assert sorted(local_history.left_out(root)) == ['autre', 'gros fichier.bin']
     tracked = local_history._git(root, 'ls-files').split('\n')
+    assert 'env/reglages.py' in tracked and not any('perso' in n for n in tracked)
     assert 'a.py' in tracked and '.env' not in tracked and local_history.record(root) == []
     local_history._git(root, 'branch', 'mission')
     (root / 'a.py').write_text('x = 2\n', encoding='utf-8')
@@ -144,6 +149,28 @@ def approved(number, *lines):
             'payload': {'method': list(lines)}}
 
 
+def test_an_ignored_file_is_never_replaced_and_a_surrounding_repository_does_not_count(desk):
+    service = desk(Scripted('dev', build=build, frame=lambda c, p: framing(), plan=[step(0)]), Scripted('relecteur'))
+    root = desk.root
+    subprocess.run(['git', 'init', '-q', str(root.parent)], check=True)
+    subprocess.run(['git', '-C', str(root.parent), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
+                    'commit', '-q', '--allow-empty', '-m', 'x'], check=True)
+    assert not service.versioned(str(root))
+    service.enable_history(str(root))
+    assert service.versioned(str(root))
+    run = service.confirm(service.reflect(service.project, str(root), 'x'), service.project, str(root), 'auto')
+    service._active[run][0].join(60)
+    with open(local_history.folder(root) / 'info' / 'exclude', 'a', encoding='utf-8') as out:
+        out.write('calc.py\n')
+    (root / 'calc.py').write_text('à moi', encoding='utf-8')
+    with pytest.raises(ValueError, match='calc.py'):
+        service.engine.integrate(run)
+    assert (root / 'calc.py').read_text(encoding='utf-8') == 'à moi' and not (root / 'tests').exists()
+    (root / 'calc.py').unlink()
+    service.engine.integrate(run)
+    assert (root / 'tests/test_calc.py').is_file()
+
+
 def test_requirements_change_only_with_a_trace_and_steps_need_a_proof():
     rows = [approved(1, 'exigences | ajouter | - | Hors ligne', 'route | ajouter | - | Étape'),
             approved(2, 'exigences | modifier | M1 | En ligne aussi. Raison : demande', 'route | terminer | M2 | test'),
@@ -158,6 +185,9 @@ def test_requirements_change_only_with_a_trace_and_steps_need_a_proof():
     kept, refused = method.settle(['route | retirer | M9 | inconnu', 'exigences | retirer | M1 | plus utile',
                                    'developpement | ajouter | - | triche'], items)
     assert kept == ['exigences | retirer | M1 | plus utile'] and len(refused) == 2
+    again = method.reference([*rows[:2], approved(3, 'exigences | retirer | M1 | plus utile'),
+                              approved(4, 'exigences | terminer | M1 | test')], lambda f: 'prouvé')
+    assert again[0]['state'] == 'retiré'
     assert 'avant' in method.describe(['exigences | modifier | M1 | Autre'], items)[0]
 
 

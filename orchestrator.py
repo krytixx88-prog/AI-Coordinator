@@ -749,6 +749,8 @@ class Orchestrator:
             except AgentError as exc:
                 if exc.kind == 'cancelled':
                     raise Stopped from None
+                if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
+                    self.runs.add_spent(run_id, agent.label, None)
                 tries = retries.get(agent.id, 0)
                 if exc.kind == 'transient' and tries < len(TRANSIENT_DELAYS):
                     retries[agent.id] = tries + 1
@@ -1108,6 +1110,8 @@ class Orchestrator:
             where = ('Livré. Cliquez sur « Intégrer au projet » pour l’ajouter à votre dossier, inchangé jusque-là.'
                      if active(run['root']) else
                      f'Livré dans la branche {run["branch"]}. Vos fichiers actuels sont inchangés.')
+            if not [t for t in (run['tests'] or {}).get('results', []) if not t.get('tool')]:
+                where += ' Attention : résultat non testé, aucune commande de test n’a été lancée.'
             message = (where
                        if changed else 'Analyse terminée. Aucun fichier modifié.')
             self.runs.update_step(step['id'], detail={'text': message})
@@ -1162,6 +1166,13 @@ class Orchestrator:
         if active(root):
             # No Git for this user: their latest changes are recorded, then joined to the result.
             record(root)
+        # Git silently replaces ignored files: a new file never takes the place of one it does not know.
+        added = git(root, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', 'HEAD', run['branch'])
+        taken = [name for name in added.split('\0') if name and os.path.lexists(Path(root) / name)]
+        if taken:
+            raise ValueError('Un fichier que Git ne suit pas porte déjà ce nom : ' + ', '.join(taken[:5])
+                             + '. Déplacez-le ou renommez-le d’abord. Rien n’a été modifié.')
+        if active(root):
             merge(root, run['branch'])
             self.runs.event(run_id, 'Résultat ajouté au dossier du projet à la demande de l’utilisateur.')
             return
@@ -1188,7 +1199,7 @@ class Orchestrator:
                  f'- Durée active : {elapsed(run) / 60:.1f} min', f'- Corrections : {run["corrections"]}',
                  f'- Dépense supplémentaire constatée : {run["spent"]:.2f} €']
         if run['spent_unknown']:
-            lines.append(f'- Dépense non vérifiable pour : {run["spent_unknown"]} (utilisé par abonnement)')
+            lines.append(f'- Dépense non vérifiable pour : {run["spent_unknown"]}. Vérifiez sur le compte concerné.')
         if forced:
             lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
         lines += ['', '## Étapes', '', '| Étape | Agent | Durée | Essais |', '|---|---|---|---|']

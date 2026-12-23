@@ -58,6 +58,8 @@ def reference(framings, outcome=lambda framing_id: None):
                     items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
                                   'state': _state(outcome(framing['id'])) if target == HERE else 'ouvert'}
                 continue
+            if item['state'] == 'retiré':
+                continue  # a removed element comes back only by being added again
             item['history'].append(trace)
             if action == 'modifier':
                 item.update(text=text, state='ouvert')

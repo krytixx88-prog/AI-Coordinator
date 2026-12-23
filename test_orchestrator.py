@@ -307,6 +307,27 @@ def test_without_command_the_report_says_untested(world):
     assert chain.execute(run_id) == 'delivered'
     text = Path(world.runs.run(run_id)['report']).read_text(encoding='utf-8')
     assert 'résultat non testé' in text and '**non indépendant**' in text
+    assert 'non testé' in world.runs.run(run_id)['message']
+
+
+def test_a_paid_answer_is_never_shown_as_free(world):
+    def paid(cwd, prompt):
+        raise AgentError('cost', 'Crédits payants utilisés')
+    chain, run_id = world(Scripted('cher', build=paid), Scripted('dev', build=good))
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert run['spent_unknown'] == 'cher' and 'non testé' not in run['message']
+    assert 'non vérifiable pour : cher' in Path(run['report']).read_text(encoding='utf-8')
+
+
+def test_integration_never_replaces_an_ignored_file(world):
+    chain, run_id = world(Scripted('dev', build=lambda cwd, p: (good(cwd, p), (cwd / 'sortie.txt').write_text('ia'))[0]))
+    assert chain.execute(run_id) == 'delivered'
+    (world.root / '.git/info/exclude').write_text('sortie.txt\n', encoding='utf-8')
+    (world.root / 'sortie.txt').write_text('à moi', encoding='utf-8')
+    with pytest.raises(ValueError, match='sortie.txt'):
+        chain.integrate(run_id)
+    assert (world.root / 'sortie.txt').read_text(encoding='utf-8') == 'à moi'
 
 
 def test_integration_refuses_to_lose_local_work(world):
