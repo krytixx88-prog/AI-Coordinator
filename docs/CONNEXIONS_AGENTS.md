@@ -11,7 +11,7 @@ a été effectué ; le reste vient de la documentation officielle ou de l'aide d
 | Ollama 0.40 | Modèles locaux | Service et modèles détectés | Analyses simples, sans modification |
 | Antigravity (`agy` 1.1.7) | Compte Google | Installé, non connecté | Non raccordé |
 | Kilo Code 7.11 | Compte Kilo | Connecté, aucun modèle identifié comme gratuit | Exclu : dépense possible |
-| Application ChatGPT | Abonnement ChatGPT | Pas d'interface locale officielle identifiée | Représenté par Codex, même abonnement |
+| Application ChatGPT | Abonnement ChatGPT | Serveurs MCP locaux documentés par OpenAI, y compris avec Plus ; non raccordé, non essayé : [étude](ETUDE_CHATGPT.md) | Représenté par Codex, même abonnement |
 
 ## Garantie « aucune dépense supplémentaire »
 - Les clés API et jetons sont retirés de l'environnement transmis aux agents.
