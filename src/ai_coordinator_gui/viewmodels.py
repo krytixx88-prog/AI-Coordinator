@@ -1,0 +1,312 @@
+"""Couche ViewModel V0.2 (logique de présentation pure, sans dépendance Qt)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import threading
+from typing import Any
+
+from .models import (
+    ConfigValidationResult,
+    DashboardSummary,
+    ExecutorActionResult,
+    IntentDraftResult,
+    ModuleDescriptor,
+    ProjectDiscovery,
+    ProjectHomeSummary,
+    ProjectLiveSnapshot,
+    ProjectRecord,
+    ReportSummary,
+)
+from .services.executor_adapter import ExecutorAdapter
+from .services.project_discovery import discover_project
+from .services.home_insights import build_project_home_summary
+from .services.module_registry import ModuleRegistry
+from .services.project_store import ProjectStore
+
+_ALERT_STATUSES = frozenset(
+    {
+        "failed",
+        "error",
+        "config_error",
+        "concurrent_change",
+        "interrupted",
+        "cleanup_failed",
+        "cleanup_suspended",
+    }
+)
+
+
+class CoordinatorViewModel:
+    """Orchestre les services métier pour les 6 vues PySide6 (100 % testable sans Qt)."""
+
+    def __init__(
+        self,
+        *,
+        project_store: ProjectStore,
+        executor_adapter: ExecutorAdapter | None = None,
+        module_registry: ModuleRegistry | None = None,
+    ) -> None:
+        self.project_store = project_store
+        self.executor_adapter = executor_adapter or ExecutorAdapter()
+        self.module_registry = module_registry or ModuleRegistry(
+            executor_available=self.executor_adapter.is_available()
+        )
+        self._active_project_id: str | None = self.project_store.get_last_selected_project_id()
+        self._last_store_warning: str | None = None
+
+    @property
+    def last_store_warning(self) -> str | None:
+        return self._last_store_warning
+
+    @property
+    def active_project_id(self) -> str | None:
+        return self._active_project_id
+
+    def set_active_project(self, project_id: str | None) -> None:
+        self._active_project_id = project_id
+        self.project_store.set_last_selected_project_id(project_id)
+
+    def list_modules(self) -> tuple[ModuleDescriptor, ...]:
+        return self.module_registry.list_modules()
+
+    def get_module(self, module_id: str) -> ModuleDescriptor:
+        return self.module_registry.get(module_id)
+
+    def list_projects(self) -> list[ProjectRecord]:
+        records, warn = self.project_store.load()
+        self._last_store_warning = warn
+        if not records:
+            self._active_project_id = None
+            return []
+        if self._active_project_id is None:
+            remembered = self.project_store.get_last_selected_project_id()
+            if remembered and any(r.project_id == remembered for r in records):
+                self._active_project_id = remembered
+            else:
+                self._active_project_id = records[0].project_id
+        elif all(r.project_id != self._active_project_id for r in records):
+            self._active_project_id = records[0].project_id
+        return records
+
+    def get_active_project(self) -> ProjectRecord | None:
+        records = self.list_projects()
+        for rec in records:
+            if rec.project_id == self._active_project_id:
+                return rec
+        return None
+
+    def validate_config_path(self, config_path: str | Path) -> ConfigValidationResult:
+        return self.executor_adapter.validate_config(config_path)
+
+    def discover_project(self, folder: str | Path) -> ProjectDiscovery:
+        """Découverte en lecture seule d'un dossier, avant tout enregistrement."""
+        return discover_project(folder)
+
+    def add_project(
+        self,
+        *,
+        name: str,
+        root_path: str = "",
+        config_path: str = "",
+        description: str = "",
+        owner: str = "",
+        tags: tuple[str, ...] = (),
+        git_branch: str = "",
+        git_commit: str = "",
+        git_remote: str = "",
+    ) -> ProjectRecord:
+        rec = self.project_store.add_project(
+            name=name,
+            root_path=root_path,
+            config_path=config_path,
+            description=description,
+            owner=owner,
+            tags=tags,
+            git_branch=git_branch,
+            git_commit=git_commit,
+            git_remote=git_remote,
+        )
+        self._active_project_id = rec.project_id
+        return rec
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        root_path: str = "",
+        config_path: str = "",
+        description: str = "",
+        owner: str = "",
+        tags: tuple[str, ...] = (),
+        git_branch: str = "",
+        git_commit: str = "",
+        git_remote: str = "",
+    ) -> ProjectRecord:
+        return self.project_store.update_project(
+            project_id,
+            name=name,
+            root_path=root_path,
+            config_path=config_path,
+            description=description,
+            owner=owner,
+            tags=tags,
+            git_branch=git_branch,
+            git_commit=git_commit,
+            git_remote=git_remote,
+        )
+
+    def remove_project(self, project_id: str) -> None:
+        self.project_store.remove_project(project_id)
+        remaining = self.list_projects()
+        self._active_project_id = remaining[0].project_id if remaining else None
+
+    def refresh_dashboard(self) -> DashboardSummary:
+        records = self.list_projects()
+        snapshots: list[ProjectLiveSnapshot] = []
+        valid_configs = 0
+        passed_projects = 0
+        failed_or_alert = 0
+        suspended_projects = 0
+        locked_projects = 0
+        total_reports = 0
+
+        for rec in records:
+            snap = self.executor_adapter.inspect_project(rec)
+            snapshots.append(snap)
+            if snap.validation.valid:
+                valid_configs += 1
+            if snap.suspended:
+                suspended_projects += 1
+            if snap.locked:
+                locked_projects += 1
+            status = snap.display_status
+            if status == "passed":
+                passed_projects += 1
+            elif status in _ALERT_STATUSES:
+                failed_or_alert += 1
+            total_reports += snap.report_count
+
+        modules = self.list_modules()
+        available_count = sum(1 for m in modules if m.is_available)
+        unavailable_count = len(modules) - available_count
+
+        return DashboardSummary(
+            total_projects=len(records),
+            valid_configs=valid_configs,
+            passed_projects=passed_projects,
+            failed_or_alert_projects=failed_or_alert,
+            suspended_projects=suspended_projects,
+            locked_projects=locked_projects,
+            total_reports=total_reports,
+            available_modules=available_count,
+            unavailable_modules=unavailable_count,
+            snapshots=tuple(snapshots),
+        )
+
+    def build_home_summary(
+        self,
+        dashboard: DashboardSummary | None = None,
+    ) -> ProjectHomeSummary:
+        summary = dashboard if dashboard is not None else self.refresh_dashboard()
+        active_id = self._active_project_id
+        snap: ProjectLiveSnapshot | None = None
+        if summary.snapshots:
+            for item in summary.snapshots:
+                if item.project.project_id == active_id:
+                    snap = item
+                    break
+            if snap is None:
+                snap = summary.snapshots[0]
+                self._active_project_id = snap.project.project_id
+        draft = self.project_store.get_intent_draft(snap.project.project_id if snap else None)
+        return build_project_home_summary(
+            snap,
+            executor_available=self.module_registry.executor_available,
+            scoping_available=self.get_module("scoping").is_available,
+            agents_available=self.get_module("agents").is_available,
+            saved_intent_draft=draft,
+            all_projects_count=summary.total_projects,
+        )
+
+    def save_intent_draft(self, project_id: str | None, text: str) -> IntentDraftResult:
+        cleaned = text.strip()
+        if not cleaned:
+            self.project_store.save_intent_draft(project_id, "")
+            return IntentDraftResult(
+                saved=True,
+                delivered=False,
+                message="Brouillon effacé.",
+                draft_text="",
+            )
+        self.project_store.save_intent_draft(project_id, cleaned)
+        scoping_ok = self.get_module("scoping").is_available
+        if scoping_ok:
+            msg = "Intention enregistrée localement. Ouvrez Cadrage et missions pour la traiter."
+        else:
+            msg = (
+                "Intention enregistrée localement en brouillon. "
+                "Le module de cadrage intelligent n'étant pas encore raccordé, "
+                "elle n'a été transmise à aucun agent."
+            )
+        return IntentDraftResult(
+            saved=True,
+            delivered=False,
+            message=msg,
+            draft_text=cleaned,
+        )
+
+    def clear_intent_draft(self, project_id: str | None) -> IntentDraftResult:
+        return self.save_intent_draft(project_id, "")
+
+    def inspect_active_project(self) -> ProjectLiveSnapshot | None:
+        rec = self.get_active_project()
+        if rec is None:
+            return None
+        return self.executor_adapter.inspect_project(rec)
+
+    def list_reports_for_project(self, project_id: str | None) -> tuple[ReportSummary, ...]:
+        if not project_id:
+            return ()
+        for rec in self.list_projects():
+            if rec.project_id == project_id:
+                if not rec.config_path:
+                    return ()
+                validation = self.executor_adapter.validate_config(rec.config_path)
+                if not validation.valid or not validation.reports_dir:
+                    return ()
+                return self.executor_adapter.list_reports(validation.reports_dir)
+        return ()
+
+    def read_report_detail(self, report_path: str | Path) -> dict[str, Any]:
+        return self.executor_adapter.read_report(report_path)
+
+    def run_executor_action(
+        self,
+        project_id: str,
+        *,
+        action: str,
+        stop_event: threading.Event | None = None,
+    ) -> ExecutorActionResult:
+        for rec in self.list_projects():
+            if rec.project_id == project_id:
+                if not rec.config_path:
+                    return ExecutorActionResult(
+                        ok=False, action=action, status="config_error", exit_code=1,
+                        message="Aucune configuration TOML enregistrée pour ce projet.",
+                        errors=("Ajoutez un fichier de configuration de l'exécuteur.",),
+                    )
+                return self.executor_adapter.run_action(
+                    rec.config_path,
+                    action=action,
+                    stop_event=stop_event,
+                )
+        return ExecutorActionResult(
+            ok=False,
+            action=action,
+            status="error",
+            exit_code=1,
+            message=f"Projet introuvable : {project_id}",
+            errors=("Projet introuvable.",),
+        )

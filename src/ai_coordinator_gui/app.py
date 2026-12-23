@@ -1,0 +1,75 @@
+"""Point d'entrée de l'application PySide6 AI Coordinator V0.3."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import sys
+from typing import Sequence
+
+from .services.executor_adapter import ExecutorAdapter
+from .services.module_registry import ModuleRegistry
+from .services.project_store import ProjectStore
+from .viewmodels import CoordinatorViewModel
+
+
+def default_data_dir() -> Path:
+    """Répertoire de données utilisateur hors de tout dépôt Git surveillé."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "AI-Coordinator-GUI"
+    xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(xdg) / "ai-coordinator-gui"
+
+
+def build_viewmodel(store_path: Path | None = None) -> CoordinatorViewModel:
+    target = store_path if store_path is not None else (default_data_dir() / "projects.json")
+    adapter = ExecutorAdapter()
+    registry = ModuleRegistry(executor_available=adapter.is_available())
+    return CoordinatorViewModel(
+        project_store=ProjectStore(target),
+        executor_adapter=adapter,
+        module_registry=registry,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="ai-coordinator-gui",
+        description="Interface graphique native Windows (PySide6) V0.3 pour AI Coordinator.",
+    )
+    parser.add_argument(
+        "--projects-store",
+        type=Path,
+        default=None,
+        help="Chemin alternatif vers projects.json (hors des dépôts surveillés).",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        from PySide6.QtGui import QFont
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        sys.stderr.write(
+            "PySide6 n'est pas installé dans cet environnement.\n"
+            "Installez-le avec : pip install -e .[gui]  (ou pip install PySide6)\n"
+        )
+        return 2
+
+    from .main_window import MainWindow
+    from .theme import build_stylesheet, load_manrope_fonts
+
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("AI Coordinator")
+    app.setOrganizationName("AI Coordinator")
+
+    family, _loaded = load_manrope_fonts(extra_dirs=(default_data_dir() / "fonts",))
+    font = QFont(family, 10)
+    app.setFont(font)
+    app.setStyleSheet(build_stylesheet())
+
+    vm = build_viewmodel(args.projects_store)
+    window = MainWindow(vm, font_family=family)
+    window.show()
+    return int(app.exec())

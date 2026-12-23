@@ -1,0 +1,141 @@
+"""Découverte en lecture seule d'un dossier projet, sans lancer son code.
+
+Le dossier est seulement lu : aucun fichier créé ou modifié, aucun dépôt Git
+initialisé, aucun test lancé, aucun agent démarré. Les informations absentes
+restent vides et sont signalées, jamais inventées.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..models import ProjectDiscovery
+
+FICHIERS_INDICES = {
+    "pyproject.toml": "python",
+    "setup.py": "python",
+    "requirements.txt": "python",
+    "package.json": "node",
+    "Cargo.toml": "rust",
+    "go.mod": "go",
+    "CMakeLists.txt": "cmake",
+    "Dockerfile": "docker",
+}
+SUFFIXES_INDICES = {
+    ".csproj": "dotnet",
+    ".sln": "dotnet",
+    ".uplugin": "unreal",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".py": "python",
+    ".md": "documentation",
+}
+DESCRIPTION_MAX = 200
+# Seul ce nom désigne une configuration de l'exécuteur AI Coordinator ; un
+# pyproject.toml ou un autres *.toml appartient au projet et ne doit jamais
+# être proposé comme configuration de l'exécuteur.
+CONFIGS_EXECUTEUR = ("executor.toml",)
+
+
+class ProjectDiscoveryError(ValueError):
+    """Dossier absent, illisible ou inutilisable pour la découverte."""
+
+
+def _lire_texte(path: Path, max_chars: int = 4000) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[:max_chars]
+    except OSError:
+        return ""
+
+
+def _description(dossier: Path) -> tuple[str, str | None]:
+    for nom in ("README.md", "README.rst", "README.txt", "readme.md", "Readme.md"):
+        p = dossier / nom
+        if not p.is_file():
+            continue
+        for ligne in _lire_texte(p).splitlines():
+            texte = ligne.strip().lstrip("#").strip()
+            if texte and not texte.startswith(("![", "[!", "<", "|", "---", "==")):
+                return texte[:DESCRIPTION_MAX], None
+        return "", "README présent mais sans description lisible"
+    return "", "aucun README : description à compléter"
+
+
+def _git(dossier: Path, *args: str) -> bytes:
+    from project_audit import _git as git
+
+    return git(dossier, *args)
+
+
+def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
+    """Découvre nom, description, étiquettes, Git et configurations d'un dossier."""
+    dossier = Path(dossier_brut).expanduser()
+    try:
+        dossier = dossier.resolve(strict=True)
+    except OSError:
+        raise ProjectDiscoveryError(f"Dossier introuvable : {dossier_brut}") from None
+    if not dossier.is_dir():
+        raise ProjectDiscoveryError(f"Ce n'est pas un dossier : {dossier}")
+    try:
+        noms = {entree.name for entree in dossier.iterdir()}
+    except OSError as exc:
+        raise ProjectDiscoveryError(f"Dossier illisible : {exc}") from None
+
+    avertissements: list[str] = []
+    description, souci = _description(dossier)
+    if souci:
+        avertissements.append(souci)
+
+    tags = {etiquette for nom, etiquette in FICHIERS_INDICES.items() if nom in noms}
+    if (dossier / "tests").is_dir():
+        tags.add("tests")
+    if (dossier / "docs").is_dir():
+        tags.add("documentation")
+    if (dossier / ".git").exists():
+        tags.add("git")
+    tomls = tuple(str(p) for p in sorted(dossier.glob("*.toml")) if p.is_file())
+    configurations = tuple(p for p in tomls if Path(p).name in CONFIGS_EXECUTEUR)
+    configs_projet = tuple(p for p in tomls if Path(p).name not in CONFIGS_EXECUTEUR)
+    if tomls:
+        tags.add("configuration")
+
+    branche = commit = distant = None
+    nb_sources = 0
+    langues: set[str] = set()
+    try:
+        from project_audit import inventory
+
+        revision, entrees = inventory(dossier)
+        commit = revision
+        nb_sources = len(entrees)
+        for entree in entrees:
+            for suffixe, etiquette in SUFFIXES_INDICES.items():
+                if entree.path.lower().endswith(suffixe):
+                    langues.add(etiquette)
+        branche = _git(dossier, "rev-parse", "--abbrev-ref", "HEAD").decode(
+            "utf-8", "replace").strip()
+        try:
+            distant = _git(dossier, "remote", "get-url", "origin").decode(
+                "utf-8", "replace").strip()
+        except Exception:
+            distant = None
+    except Exception:
+        avertissements.append(
+            "dossier sans dépôt Git : l'inventaire du moteur actuel est indisponible"
+        )
+    tags |= langues
+    return ProjectDiscovery(
+        root_path=str(dossier),
+        name=dossier.name,
+        description=description,
+        tags=tuple(sorted(tags)),
+        git_branch=branche,
+        git_commit=commit,
+        git_remote=distant,
+        config_candidates=configurations,
+        project_configs=configs_projet,
+        source_count=nb_sources,
+        languages=tuple(sorted(langues)),
+        warnings=tuple(avertissements),
+        discovered=True,
+    )
