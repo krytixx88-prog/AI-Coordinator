@@ -41,6 +41,34 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(dict(excluded), {'large.py': 'oversized', 'asset.bin': 'unsupported_format'})
         self.assertEqual((batches, excluded), plan_batches(reversed(entries), max_bytes=10))
 
+    def test_snapshot_marks_non_regular_entries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def git(*args):
+                return subprocess.check_output(['git', '-C', folder, *args])
+            git('init')
+            git('config', 'user.name', 'Audit test')
+            git('config', 'user.email', 'audit@example.invalid')
+            (root / 'README.md').write_bytes(b'content')
+            git('add', '--', 'README.md')
+            git('commit', '-m', 'fixture')
+            oid = git('rev-parse', 'HEAD').decode().strip()
+            blob = git('rev-parse', 'HEAD:README.md').decode().strip()
+            git('update-index', '--add', '--cacheinfo', f'160000,{oid},sub')
+            git('update-index', '--add', '--cacheinfo', f'120000,{blob},link')
+            git('commit', '-m', 'special entries')
+            _, entries = inventory(root)
+            par_path = {e.path: e for e in entries}
+            self.assertEqual(par_path['sub'].exclusion, 'non_regular_blob')
+            self.assertEqual(par_path['link'].exclusion, 'non_regular_blob')
+
+    def test_batches_refuse_invalid_entries(self):
+        for entry in (Source('a', 'b', -1, 'code'), Source('a', 'b', 1, 'inconnu'),
+                      Source('a', 'b', '1', 'code'), Source('a', 'b', True, 'code')):
+            with self.assertRaises(ValueError):
+                plan_batches([entry])
+
     def test_budget(self):
         for value in (0, -1, 30001, True, 1.5):
             with self.assertRaises(ValueError):

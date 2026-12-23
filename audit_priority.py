@@ -11,7 +11,8 @@ class RankedSource:
     reason: str
 
 def classify(source):
-    p = PurePosixPath(source.path.lower())
+    # Chemins Git en « / », mais un appelant Windows peut fournir « \ ».
+    p = PurePosixPath(source.path.replace('\\', '/').lower())
     parts = set(p.parts[:-1])
     if source.exclusion:
         return RankedSource(source, 90, 'excluded', source.exclusion)
