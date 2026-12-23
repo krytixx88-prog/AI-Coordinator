@@ -1,0 +1,297 @@
+"""Chain tests: scripted agents, real Git clones, real test commands."""
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import orchestrator
+from agents import READ, WRITE, Agent, AgentError, AgentPool, AgentStatus
+from coordinator import Store
+from orchestrator import Control, Orchestrator, RunStore, estimate, levels, progress
+from reflection import reflect, second_opinion
+
+TEST = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
+
+
+def sh(root, *args):
+    return subprocess.run(['git', '-C', str(root), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
+                           *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Scripted(Agent):
+    """Agent whose answers are Python functions; it really edits its directory."""
+
+    def __init__(self, id, advanced=True, build=None, review=None, plan=None, frame=None):
+        self.id = self.label = id
+        self.advanced, self.subscription = advanced, True
+        self.build, self.review, self.plan, self.frame = build, review, plan, frame
+        self.calls, self.state = [], AgentStatus('ready', 'ok')
+
+    def status(self):
+        return self.state
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+        cwd = Path(cwd)
+        if mode == WRITE:
+            self.calls.append('write')
+            return (self.build(cwd, prompt) or 'fait'), None, 0.0, {}
+        keys = set((schema or {}).get('properties', {}))
+        if 'steps' in keys:
+            self.calls.append('plan')
+            return '', {'steps': self.plan or [step(0)]}, 0.0, {}
+        if 'issues' in keys:
+            self.calls.append('review')
+            return '', (self.review(cwd) if self.review else verdict()), 0.0, {}
+        if 'points' in keys:
+            self.calls.append('opinion')
+            return '', {'verdict': 'reserve', 'summary': 'À nuancer', 'points': ['x']}, 0.0, {}
+        self.calls.append('frame')
+        return json.dumps(self.frame(cwd, prompt)), None, 0.0, {}
+
+
+def step(lot, files=('calc.py',), depends=(), **more):
+    return {'lot': lot, 'title': f'Lot {lot}', 'instructions': 'Faire', 'files': list(files),
+            'depends_on': list(depends), 'difficulty': 'complex', 'changes_files': True, **more}
+
+
+def verdict(*blocking):
+    return {'verdict': 'changes' if blocking else 'approved', 'summary': 'Relu',
+            'issues': [{'severity': 'blocking', 'file': 'calc.py', 'description': b} for b in blocking],
+            'criteria': [{'criterion': 'add', 'status': 'met', 'evidence': 'test'}]}
+
+
+def good(cwd, prompt):
+    (cwd / 'calc.py').write_text('def add(a, b):\n    return a + b\n', encoding='utf-8')
+
+
+def bad(cwd, prompt):
+    (cwd / 'calc.py').write_text('def add(a, b):\n    return a * b * 7\n', encoding='utf-8')
+
+
+@pytest.fixture
+def world(tmp_path):
+    root = tmp_path / 'projet'
+    root.mkdir()
+    sh(root, 'init', '-b', 'developpement')
+    (root / 'calc.py').write_text('def add(a, b):\n    return b + a\n', encoding='utf-8')
+    (root / 'test_calc.py').write_text('from calc import add\ndef test_add():\n    assert add(2, 3) == 5\n',
+                                       encoding='utf-8')
+    sh(root, 'add', '--', 'calc.py', 'test_calc.py')
+    sh(root, 'commit', '-m', 'base')
+    (root / '.env').write_text('SECRET=1', encoding='utf-8')
+    store = Store(tmp_path / 'coordinator.db')
+    runs = RunStore(tmp_path / 'runs.db')
+    project = store.add_project('P', 'repo')
+
+    def make(*agents, lots=('Lot A',), commands=(TEST,), **changes):
+        payload = {f: [] for f in Store.FRAMING_FIELDS}
+        payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=list(lots), **changes)
+        framing = store.add_framing(project, 'idée', payload)
+        store.decide_framing(framing, 'approved', 'Moi', 'ok')
+        pool = AgentPool(tmp_path / 'agents.json', list(agents))
+        chain = Orchestrator(store, runs, pool, tmp_path / 'travail')
+        return chain, chain.create(framing, root, commands)
+    make.root, make.store, make.runs, make.project, make.tmp = root, store, runs, project, tmp_path
+    return make
+
+
+def missions(world):
+    return [m['state'] for m in world.store.missions(world.project)]
+
+
+def test_full_chain_delivers_only_a_branch(world):
+    before = sh(world.root, 'rev-parse', 'HEAD')
+    dev, reviewer = Scripted('dev', build=good), Scripted('relecteur')
+    chain, run_id = world(dev, reviewer)
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == before
+    assert sh(world.root, 'status', '--porcelain') == '?? .env'
+    assert 'a + b' in sh(world.root, 'show', run['branch'] + ':calc.py')
+    assert run['review']['independent'] and reviewer.calls == ['review']
+    assert run['tests']['results'][0]['status'] == 'passed'
+    assert progress(world.runs.steps(run_id)) == 100
+    assert missions(world) == ['completed']
+    assert 'Contrôle indépendant.' in Path(run['report']).read_text(encoding='utf-8')
+    assert not (world.tmp / 'travail' / run_id[:8]).exists()
+    chain.integrate(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == run['head_sha']
+
+
+def test_failing_tests_are_corrected_then_reviewed_again(world):
+    results = iter([bad, good])
+    dev, reviewer = Scripted('dev', build=lambda c, p: next(results)(c, p)), Scripted('relecteur')
+    chain, run_id = world(dev, reviewer)
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert run['corrections'] == 1 and dev.calls.count('write') == 2
+    assert run['review']['commit'] == run['tests']['commit'] == run['head_sha']
+
+
+def test_corrections_are_bounded_and_nothing_is_delivered(world):
+    count = iter(range(100))
+    def still_bad(cwd, prompt):
+        (cwd / 'calc.py').write_text(f'def add(a, b):\n    return {next(count)} - 1000\n', encoding='utf-8')
+    chain, run_id = world(Scripted('dev', build=still_bad), Scripted('relecteur'))
+    assert chain.execute(run_id) == 'attention'
+    run = world.runs.run(run_id)
+    assert run['corrections'] == orchestrator.MAX_CORRECTIONS
+    assert run['branch'] not in sh(world.root, 'branch', '--list', run['branch'])
+    with pytest.raises(ValueError):
+        chain.integrate(run_id)
+    chain.deliver_anyway(run_id)
+    assert run['branch'] in sh(world.root, 'branch', '--list', run['branch'])
+    assert 'avec réserves' in Path(world.runs.run(run_id)['report']).read_text(encoding='utf-8')
+
+
+def test_quota_moves_to_another_agent_then_suspends_and_resumes(world):
+    def exhausted(cwd, prompt):
+        (cwd / 'calc.py').write_text('à moitié', encoding='utf-8')
+        raise AgentError('quota', 'épuisé')
+    first, second = Scripted('a', build=exhausted), Scripted('b', build=exhausted)
+    chain, run_id = world(first, second)
+    assert chain.execute(run_id) == 'suspended'
+    assert first.calls.count('write') == second.calls.count('write') == 1
+    assert missions(world) == ['suspended']
+    chain.pool._cache.clear()
+    second.build = good
+    assert chain.execute(run_id) == 'delivered'
+    assert first.calls.count('plan') == 1  # the plan is not paid for twice
+    assert missions(world) == ['completed']
+
+
+def test_complex_work_is_never_silently_given_to_a_weak_agent(world):
+    strong, weak = Scripted('fort'), Scripted('faible', advanced=False, build=good)
+    chain, run_id = world(strong, weak)
+    strong.build = lambda c, p: (_ for _ in ()).throw(AgentError('quota', 'épuisé'))
+    assert chain.execute(run_id) == 'suspended'
+    assert weak.calls == []
+
+
+@pytest.mark.parametrize('path', ['.env', '.github/workflows/x.yml', 'sub/.env.local'])
+def test_protected_files_are_refused(world, path):
+    def write(cwd, prompt):
+        (cwd / path).parent.mkdir(parents=True, exist_ok=True)
+        (cwd / path).write_text('x', encoding='utf-8')
+    chain, run_id = world(Scripted('dev', build=write))
+    assert chain.execute(run_id) == 'suspended'
+    assert world.runs.run(run_id)['head_sha'] == world.runs.run(run_id)['base_sha']
+
+
+def test_independent_lots_run_together_and_merge(world):
+    together = threading.Barrier(2, timeout=20)
+    def build(cwd, prompt):
+        name = 'x.py' if '"etape": {"lot": 0' in prompt else 'y.py'
+        together.wait()
+        (cwd / name).write_text('V = 1\n', encoding='utf-8')
+    dev = Scripted('dev', build=build, plan=[step(0, ['x.py']), step(1, ['y.py'])])
+    chain, run_id = world(dev, Scripted('relecteur'), lots=('A', 'B'))
+    assert chain.execute(run_id) == 'delivered'
+    names = sh(world.root, 'ls-tree', '--name-only', world.runs.run(run_id)['branch']).split()
+    assert {'x.py', 'y.py'} <= set(names)
+
+
+def test_conflicting_parallel_lots_are_redone_in_sequence(world):
+    def build(cwd, prompt):
+        with open(cwd / 'z.txt', 'a', encoding='utf-8') as out:
+            out.write('lot 0\n' if '"etape": {"lot": 0' in prompt else 'lot 1\n')
+    dev = Scripted('dev', build=build, plan=[step(0, ['x.py']), step(1, ['y.py'])])
+    chain, run_id = world(dev, Scripted('relecteur'), lots=('A', 'B'))
+    assert chain.execute(run_id) == 'delivered'
+    assert sh(world.root, 'show', world.runs.run(run_id)['branch'] + ':z.txt') == 'lot 0\nlot 1'
+
+
+def test_suspend_stop_and_recovery(world):
+    control = Control()
+    def slow(cwd, prompt):
+        good(cwd, prompt)
+        control.suspend()
+        raise AgentError('cancelled', 'arrêt')
+    chain, run_id = world(Scripted('dev', build=slow))
+    assert chain.execute(run_id, control) == 'suspended'
+    assert world.runs.recover() == []
+    world.runs.update_run(run_id, state='running')
+    with world.runs.lock(run_id):
+        assert world.runs.recover() == []  # still owned by a live process
+    assert world.runs.recover() == [run_id]
+    chain.cancel(run_id)
+    assert missions(world) == ['cancelled']
+    with pytest.raises(ValueError):
+        chain.execute(run_id)
+    assert sh(world.root, 'branch', '--list', 'ai-coordinator/*') == ''
+
+
+def test_failure_present_before_the_run_is_a_reserve(world):
+    (world.root / 'test_old.py').write_text('def test_old():\n    assert False\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'test_old.py')
+    sh(world.root, 'commit', '-m', 'échec ancien')
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    assert chain.execute(run_id) == 'attention'
+    assert 'comme avant' in world.runs.run(run_id)['message'] and dev.calls.count('write') == 1
+
+
+def test_without_command_the_report_says_untested(world):
+    chain, run_id = world(Scripted('dev', build=good), commands=())
+    assert chain.execute(run_id) == 'delivered'
+    text = Path(world.runs.run(run_id)['report']).read_text(encoding='utf-8')
+    assert 'résultat non testé' in text and '**non indépendant**' in text
+
+
+def test_integration_refuses_to_lose_local_work(world):
+    chain, run_id = world(Scripted('dev', build=good))
+    chain.execute(run_id)
+    (world.root / 'calc.py').write_text('en cours', encoding='utf-8')
+    with pytest.raises(ValueError):
+        chain.integrate(run_id)
+    assert (world.root / 'calc.py').read_text(encoding='utf-8') == 'en cours'
+
+
+def test_only_a_confirmed_framing_can_run(world):
+    chain, _ = world(Scripted('dev'))
+    payload = {f: [] for f in Store.FRAMING_FIELDS} | {'objective': 'x', 'lots': ['A'], 'acceptance': ['a']}
+    draft = world.store.add_framing(world.project, 'i', payload)
+    with pytest.raises(ValueError):
+        chain.create(draft, world.root)
+
+
+def test_lot_titles_are_short():
+    assert orchestrator.lot_title('Fusion des doublons. Écart : ajouter() (x.py:17)') == 'Fusion des doublons'
+    assert orchestrator.lot_title('Passer en V2.5 du moteur') == 'Passer en V2.5 du moteur'
+
+
+def test_plan_order_and_estimate():
+    order = levels([step(0), step(1), step(2, ["b.py"], [0])])
+    assert [[s["lot"] for s in g] for g in order] == [[0], [1], [2]]
+    with pytest.raises(AgentError):
+        levels([step(0, depends=[1]), step(1, depends=[0])])
+    steps = [{'kind': 'tests', 'state': 'running', 'running_since': 100.0},
+             {'kind': 'review', 'state': 'completed', 'running_since': None}]
+    assert estimate(steps, {'tests': [10, 20]}, now=100) is None
+    low, high = estimate(steps, {'tests': [10, 20, 30, 40]}, now=105)
+    assert 0 < low < high
+    assert progress(steps) == 50
+
+
+def test_reflection_reads_committed_code_and_keeps_the_conversation(world):
+    seen = {}
+    def frame(cwd, prompt):
+        seen['prompt'] = prompt
+        assert (cwd / 'calc.py').is_file() and not (cwd / '.env').exists()
+        payload = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
+        return payload | {'objective': 'But', 'sources': ['calc.py:1', 'inventé.py'], 'acceptance': ['ok'],
+                          'lots': ['A']}
+    pool = AgentPool(world.tmp / 'agents.json', [Scripted('chef', frame=frame), Scripted('autre')])
+    first, agent = reflect(world.store, world.project, world.root, 'Ma demande', pool)
+    payload = world.store.framings(world.project)[-1]['payload']
+    assert agent == 'chef' and payload['sources'][0].endswith(':calc.py') and len(payload['sources']) == 1
+    assert 'inventé.py' in payload['assumptions'][0] and payload['missing_sources'] == []
+    world.store.decide_framing(first, 'correction', 'Moi', 'Plutôt en plus simple')
+    reflect(world.store, world.project, world.root, 'Ma demande', pool, parent_id=first)
+    assert 'Plutôt en plus simple' in seen['prompt'].split('"conversation"')[1]
+    who, opinion = second_opinion(world.store.framings(world.project)[-1], world.root, pool, author='chef')
+    assert who == 'autre' and opinion['verdict'] == 'reserve'

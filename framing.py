@@ -1,5 +1,6 @@
 """Read-only framing orchestration; provider and source retrieval are injected."""
 import json
+import re
 from coordinator import Store
 
 RULES = """Transform the user's idea into a proportionate project framing.
@@ -34,10 +35,58 @@ objective directly. Do not invent capabilities, evidence or completed tests.
 For the sources output list, use only exact short source IDs (S1, S2, etc.) from the current sources map. Never cite previous framing references or filenames as IDs.
 Return only JSON with the requested fields. Never execute or assign work."""
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None):
+SNAPSHOT_RULES = """
+Your working directory is a read-only snapshot of the project at the given revision.
+Explore it before answering: read the code and tests relevant to the idea, not only
+the documentation. In sources, cite S-IDs or exact relative file paths you actually read.
+Be an independent critical thinker. Anticipate technical and functional difficulties,
+omissions, contradictions and regressions, and challenge the idea when it is weak.
+proposal: the recommended approach, why it beats the alternatives you considered, and
+what the user will concretely obtain. Write for a non-technical reader.
+critique: the weaknesses of the idea or of your own proposal, and what remains uncertain.
+questions: only decisions that belong to the user and change the result; give your
+recommended answer in each. Otherwise choose the reasonable option yourself and record
+it in assumptions. conversation holds the user's previous requests and replies in order:
+honour all of them, the latest prevailing, and do not ask again what they settled.
+lots: each lot is one self-contained change that another agent can carry out and verify
+alone, in execution order. Begin each lot with a short plain-language title ending with
+a period, then its details. Prefer few lots; a small change is a single lot. Tests belong
+to the lot that needs them. Leave review, final testing and delivery out of the lots:
+the application performs them. absent_documents is information, not a blocker;
+missing_sources is only for evidence without which the work cannot safely start."""
+
+def conversation(store, project_id, parent_id):
+    """User messages that led to the current request, oldest first."""
+    rows = {row['id']: row for row in store.framings(project_id)}
+    messages = []
+    while parent_id is not None:
+        row = rows[parent_id]
+        messages[:0] = [row['idea'], row['reason']]
+        parent_id = row['parent_id']
+    return [m for i, m in enumerate(messages) if m and m not in messages[:i]]
+
+def cite_files(payload, refs, snapshot):
+    """Turn cited paths into immutable references; set aside what cannot be verified."""
+    kept, unknown = [], []
+    for ref in payload['sources']:
+        path = ref.strip().replace('\\', '/').removeprefix('./')
+        path = path if path in snapshot['files'] else re.sub(r':\d+(-\d+)?$', '', path)
+        if ref in refs:
+            kept.append(ref)
+        elif path in snapshot['files']:
+            key = 'F:' + path
+            refs[key] = snapshot['revision'] + ':' + path
+            kept.append(key)
+        else:
+            unknown.append(ref)
+    payload['sources'] = kept
+    payload['assumptions'] += ['Source citée introuvable, écartée : ' + u for u in unknown]
+
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
+    snapshot, for an agent able to read files, is {'revision', 'files', 'absent'}.
     """
     if not isinstance(idea, str) or not idea.strip() or len(idea) > 8000:
         raise ValueError('Invalid idea')
@@ -63,7 +112,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             raise ValueError('Parent must request correction in the same project')
         previous = {k: previous[k] for k in ('id', 'idea', 'payload', 'reason')}
     missing = list(dict.fromkeys(missing_sources))
-    if not sources and not missing:
+    if not sources and not missing and snapshot is None:
         missing.append('No project sources supplied')
     if catalogue is not None:
         from framing_catalogue import catalogue_evidence
@@ -78,9 +127,18 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         request = json.loads(data)
         request['previous_framing'] = previous
         data = json.dumps(request, ensure_ascii=False)
-    if len(data) > 48000:
+    rules, max_answer = RULES, 24000
+    if snapshot is not None:
+        rules, max_answer = RULES + SNAPSHOT_RULES, 60000
+        request = json.loads(data)
+        request.update(revision=snapshot['revision'], absent_documents=snapshot['absent'],
+                       conversation=conversation(store, project_id, parent_id))
+        data = json.dumps(request, ensure_ascii=False)
+    if len(data) > (120000 if snapshot is not None else 48000):
         raise ValueError('Source budget exceeded; select relevant excerpts')
     fields = set(Store.FRAMING_FIELDS)
+    if snapshot is not None:
+        fields |= set(Store.OPTIONAL_FRAMING_FIELDS)
     schema = {'type': 'object', 'additionalProperties': False,
               'required': sorted(fields),
               'properties': {key: {'type': 'string'} if key == 'objective'
@@ -89,10 +147,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     def request(rules):
         structured = getattr(provider, 'structured', None)
         raw = structured(rules, data, schema) if callable(structured) else provider(rules, data)
-        if not isinstance(raw, str) or len(raw) > 24000:
+        if not isinstance(raw, str) or len(raw) > max_answer:
             raise ValueError('Invalid provider response size')
         return json.loads(raw)
-    payload = request(RULES)
+    payload = request(rules)
     def invalid_fields(value):
         if not isinstance(value, dict):
             return 'expected object'
@@ -108,11 +166,13 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         return ''
     error = invalid_fields(payload)
     if error and repair:
-        payload = request(RULES + '\nPrevious response had invalid fields: ' + error +
+        payload = request(rules + '\nPrevious response had invalid fields: ' + error +
                           '. Return the complete required object, with no extra fields.')
         error = invalid_fields(payload)
     if error:
         raise ValueError('Invalid provider response fields: ' + error)
+    if snapshot is not None:
+        cite_files(payload, refs, snapshot)
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
     ):

@@ -67,6 +67,17 @@ class Store:
             db.execute('INSERT INTO framing_decisions(framing_id,decision,actor,reason) VALUES(?,?,?,?)',
                        (framing_id, decision, actor, reason))
 
+    def amend_correction(self, framing_id, reason):
+        """Replace a correction request that has not produced a revision yet."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError('Reason required')
+        with self.transaction() as db:
+            changed = db.execute("""UPDATE framing_decisions SET reason=? WHERE framing_id=?
+                AND decision='correction' AND framing_id NOT IN
+                (SELECT parent_id FROM framing_revisions)""", (reason, framing_id)).rowcount
+            if changed != 1:
+                raise ValueError('Correction missing or already revised')
+
     def create_framing_missions(self, framing_id):
         """Explicitly create pending missions once, preserving the approved draft."""
         with self.transaction() as db:
@@ -97,16 +108,20 @@ class Store:
         'risks', 'dependencies', 'questions', 'acceptance', 'lots',
         'missing_sources',
     )
+    # Produced by advanced coordinators; absent from older drafts.
+    OPTIONAL_FRAMING_FIELDS = ('proposal', 'critique')
 
     def add_framing(self, project_id, idea, payload, *, parent_id=None):
         """Persist a draft only; never create or assign a mission."""
         if not isinstance(idea, str) or not idea.strip():
             raise ValueError('Idea required')
-        if not isinstance(payload, dict) or set(payload) != set(self.FRAMING_FIELDS):
+        if not isinstance(payload, dict) or (
+                set(payload) - set(self.OPTIONAL_FRAMING_FIELDS) != set(self.FRAMING_FIELDS)):
             raise ValueError('Invalid framing fields')
         if not isinstance(payload['objective'], str) or not payload['objective'].strip():
             raise ValueError('Objective required')
-        for field in self.FRAMING_FIELDS[1:]:
+        optional = tuple(f for f in self.OPTIONAL_FRAMING_FIELDS if f in payload)
+        for field in self.FRAMING_FIELDS[1:] + optional:
             values = payload[field]
             if not isinstance(values, list) or any(
                 not isinstance(v, str) or not v.strip() for v in values
