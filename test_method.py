@@ -353,3 +353,51 @@ def test_the_tree_says_only_what_is_proven():
     assert (first['value'], second['value']) == (100, 0) and '%' not in str(nodes)
     assert all(c['value'] is None for c in nodes['Vision']['children'])
     assert tree('à vérifier')['Développement']['children'][0]['value'] is None
+
+
+REPRISE = ['route | ajouter | @k ; en cours ; priorité prioritaire sur toute nouvelle fonction | Consolider [TASKS.md]',
+           'route | ajouter | @k2 ; dans @k ; après @k1, @zz ; bloqué ; preuve attend le capteur | K2 : Courant. Dépend de M1 [P.md]',
+           'route | ajouter | @k21 ; dans @k2 ; à tester ; preuve testé hors ligne | K2.1 : Poteaux [P.md]',
+           'route | ajouter | @k1 ; dans @k ; acquis | K1 : Retrait [P.md]',
+           'route | ajouter | @v ; suspendu | Voix [P.md]',
+           'route | ajouter | @a ; dans @b ; à réaliser | Boucle A [P.md]',
+           'route | ajouter | @b ; dans @a ; à réaliser ; priorité objectif n°1 | Boucle B [P.md]']
+
+
+def test_a_takeover_keeps_hierarchy_states_evidence_and_order():
+    kept, refused = method.settle(REPRISE, [])
+    assert len(kept) == 7 and len(refused) == 1 and '@zz' in refused[0]
+    proposed = {n['id']: n for n in method.outline([], [], lambda r: None, proposed=kept)}['developpement']
+    racine = next(c for c in proposed['children'] if c['label'].startswith('Consolider'))
+    assert [c['label'][:2] for c in racine['children']] == ['K2', 'K1'] and racine['children'][0]['children'][0]['label'].startswith('K2.1')
+    items = {i['text'].split(' [')[0]: i for i in method.reference([_cadrage(kept)])}
+    k, k2, k21 = items['Consolider'], items['K2 : Courant. Dépend de M1'], items['K2.1 : Poteaux']
+    assert (k2['parent'], k21['parent']) == (k['id'], k2['id'])
+    assert k2['depends'] == (items['K1 : Retrait']['id'],)      # the project's own « M1 » is not taken for an id
+    assert [i['state'] for i in items.values()] == ['en cours', 'bloqué', 'à tester', 'acquis', 'suspendu', 'ouvert', 'ouvert']
+    assert None in (items['Boucle A']['parent'], items['Boucle B']['parent'])
+    assert method.next_step(list(items.values())) in (items['Boucle B'], items['Boucle A'], k21)
+    nodes = {n['id']: n for n in method.outline(list(items.values()), [], lambda r: None)}['developpement']['children']
+    racine = next(n for n in nodes if n['label'].startswith('Consolider'))
+    bloque = racine['children'][0]
+    assert (bloque['state'], bloque['tone']) == ('Bloqué', 'blocked')
+    assert (bloque['children'][0]['state'], dict(bloque['children'][0]['lines'])['Preuve d’origine']) == ('À tester', 'testé hors ligne')
+    assert dict(racine['lines'])['Priorité'] == 'prioritaire sur toute nouvelle fonction'
+    assert next(n for n in nodes if n['label'].startswith('Voix'))['tone'] == 'hold'
+    assert 'Dans : K2' in method.describe(kept, [])[2]
+
+
+def test_a_later_takeover_changes_a_state_and_nothing_else():
+    first = _cadrage(method.settle(REPRISE, [])[0])
+    items = method.reference([first])
+    kept, refused = method.settle(['route | modifier | M2 ; en cours ; preuve capteur reçu | K2 : Courant [P.md]'], items)
+    assert not refused
+    after = method.reference([first, _cadrage(kept, 'f2', '2026-01-02T00:00:00+00:00')])
+    assert (after[1]['state'], after[1]['proof'], after[1]['parent'], after[1]['depends']) == ('en cours', 'capteur reçu', 'M1', ('M4',))
+    assert [i for n, i in enumerate(after) if n != 1] == [i for n, i in enumerate(items) if n != 1]
+
+
+def test_a_takeover_is_not_cut_at_forty_lines():
+    lines = [f'route | ajouter | @c{n} ; à réaliser | Chantier {n} [P.md]' for n in range(120)]
+    assert len(method.settle(lines, [])[0]) == 120
+    assert len(method.settle([f'route | ajouter | - | Chantier {n}' for n in range(120)], [])[0]) == method.MAX_CHANGES

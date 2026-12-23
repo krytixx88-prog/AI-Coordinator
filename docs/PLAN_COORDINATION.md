@@ -5,6 +5,7 @@
 | Lot | État | Preuve |
 |---|---|---|
 | 1. Base saine | Testé le 24/12 | A1 à A4 et D2 corrigés ; 6 essais échouaient avant, réussissent après ; suite : 398 réussis, 1 ignoré, 9 sous-tests |
+| 2. Contrat de reprise | Testé le 24/12 | Réponse simulée à trois niveaux, avec bloqué, à tester et suspendu, juste dans Structure ; 628 éléments d'anciens cadrages relus à l'identique ; suite : 401 réussis, 1 ignoré, 9 sous-tests |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
 

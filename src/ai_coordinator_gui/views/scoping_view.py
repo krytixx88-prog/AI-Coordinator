@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from method import plural
+from method import cible, plural
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
@@ -82,7 +82,7 @@ def travail(payload: dict, titles: list[str]) -> list[str]:
     if titles and method:
         lines.append(f"Mettre à jour les fondations du projet : {plural(len(method), 'changement')}")
     elif method:
-        past = sum(line.split("|")[2].strip() == "acquis" for line in method)
+        past = sum(cible(line.split("|")[2])["etat"] == "acquis" for line in method)
         lines.append(f"Enregistrer {plural(len(method), 'élément')} de fondations, sans mission ni modification du projet"
                      + (f", dont {past} déjà réalisé{'s' * (past > 1)} selon vos documents" if past else ""))
     waiting = sum(v.split("|", 2)[1].strip() == "proposer" for v in payload.get("tools") or [])

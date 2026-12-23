@@ -359,7 +359,7 @@ class StructureView(QWidget):
                                     detail="La proposition en attente, relue avec les sources du projet.", action="audit")],
             ("En cours",): [dict(icon="encours", title="Poursuivre ce chantier",
                                  detail="Prépare la demande de ce chantier ; rien n'est envoyé sans vous.", action="audit")],
-            ("À vérifier",): [dict(icon="tests", title="Vérifier les acquis",
+            ("À vérifier", "À tester"): [dict(icon="tests", title="Vérifier les acquis",
                                    detail="Lance les tests approuvés et montre le résultat mesuré.", action="tests")],
             ("Déjà réalisé",): [dict(icon="documentation", title="Consulter les sources",
                                      detail="Relit les documents qui fondent cet acquis historique.", action="documentation")],

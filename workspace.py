@@ -57,9 +57,9 @@ RESUME = Action('reprise', "Reprendre l'existant",
                 "retrouve la vision, les exigences, l'architecture, la feuille de route, les chantiers, les règles "
                 "de qualité et les critères de livraison dans les documents, le code et les validations du projet. "
                 "Distingue ce qui est déjà réalisé, ce qui reste à faire et ce qui manque vraiment, en citant chaque "
-                "source. Énumère exhaustivement chaque chantier majeur et chaque priorité explicite : une ligne de "
-                "méthode par chantier, une par sous-chantier rattaché à son parent, et toutes les priorités "
-                "annoncées (texte « Priorité n »), sans en omettre aucune. N'écris rien et ne propose aucune mission.")
+                "source. Énumère chaque chantier, sous-chantier et travail restant, une ligne chacun, rattaché à son "
+                "parent, avec l'état, la preuve, la priorité et les prérequis donnés par les documents. N'écris rien "
+                "et ne propose aucune mission.")
 PREPARED = (*ACTIONS, FOUNDATIONS, RESUME)
 
 
