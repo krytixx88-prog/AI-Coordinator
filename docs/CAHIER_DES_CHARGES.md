@@ -59,3 +59,6 @@ Le [référentiel F1–F10](FONDEMENTS_ORCHESTRATION_IA.md) fixe les exigences t
 
 ## Fondements transversaux IHM — 24 décembre 2026
 Le [référentiel UX1–UX10](FONDEMENTS_IHM.md) rend permanentes les exigences d'intelligence ergonomique, simplicité, qualité visuelle, transparence et robustesse. Applicable à chaque écran et interaction, sans refonte implicite.
+
+## Excellence logicielle — 24 décembre 2026
+Le [référentiel Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md) impose performance, réactivité, ressources maîtrisées, stabilité, concurrence, intégrité, sécurité, maintenabilité, compatibilité et endurance. Avec F1–F10 et UX1–UX10, il constitue le socle permanent de conception et validation.
