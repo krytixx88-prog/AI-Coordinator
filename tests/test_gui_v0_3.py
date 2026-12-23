@@ -177,15 +177,23 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertEqual(PALETTE["bg_canvas"], "#141619")
         self.assertEqual(PALETTE["bg_surface"], "#202328")
         self.assertEqual(PALETTE["accent"], "#789BC8")
+        # Palette sémantique commune (PILOTAGE_INTELLIGENT, section 3)
         self.assertEqual(PALETTE["status_ok"], "#75B99A")
-        self.assertEqual(PALETTE["status_alert"], "#E06C75")
-        self.assertEqual(PALETTE["status_wait"], "#D4A754")
+        self.assertEqual(PALETTE["status_alert"], "#D76B73")
+        self.assertEqual(PALETTE["status_wait"], "#D5AE65")
+        self.assertEqual(PALETTE["status_fix"], "#DF9259")
+        self.assertEqual(PALETTE["status_hold"], "#92909B")
 
         qss = build_stylesheet()
         self.assertIn("Segoe UI", qss)
         self.assertIn("QFrame#IntentCard", qss)
         self.assertIn("QTabBar::tab:selected", qss)
         self.assertEqual(qss.count("{"), qss.count("}"))
+        # Texture restaurée : la surface centrale ne reçoit aucune couleur pleine
+        # qui recouvrirait le fond peint par GraphiteCanvas.
+        canvas_block = qss.split("QWidget#Canvas", 1)[1][:200]
+        self.assertNotIn(PALETTE["bg_canvas"], canvas_block)
+        self.assertIn("transparent", canvas_block)
 
 
     def test_v03_architecture_and_separation_of_concerns(self) -> None:
@@ -237,6 +245,7 @@ class TestGuiV03Contracts(unittest.TestCase):
         import os
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QApplication
 
         from ai_coordinator_gui.app import build_viewmodel
@@ -248,6 +257,18 @@ class TestGuiV03Contracts(unittest.TestCase):
             win = MainWindow(vm)
             self.assertEqual(win.windowTitle(), "AI Coordinator")
             self.assertFalse(win.dashboard_view.blockers_row.is_expanded())
+            # Texture graphite minérale restaurée : surface centrale peinte,
+            # jamais masquée par un fond de feuille de style.
+            from ai_coordinator_gui.widgets.graphite_canvas import GraphiteCanvas
+
+            canvas = win.centralWidget()
+            self.assertIsInstance(canvas, GraphiteCanvas)
+            self.assertFalse(canvas.testAttribute(Qt.WidgetAttribute.WA_StyledBackground))
+            texture = canvas._build_texture(64, 48)
+            self.assertFalse(texture.isNull())
+            self.assertEqual((texture.width(), texture.height()), (64, 48))
+            canvas._cache, canvas._cache_size = texture, (64, 48)
+            self.assertIsNotNone(canvas._cache)
             win.navigate_to("quality")
             win.navigate_to("dashboard")
             win.close()
