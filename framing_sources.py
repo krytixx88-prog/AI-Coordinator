@@ -20,9 +20,10 @@ ASIDE = {'archives', 'archive', 'node_modules', 'vendor', 'venv', 'env', 'build'
          'dist', 'fixtures', '__pycache__'}
 MIN_EXTRAIT = 500          # en dessous, on ne lit pas un document tronqué
 PART_FIRST = 0.6           # le document de route/priorités peut prendre 60 %
-PART_NEXT = 0.2            # les suivants 20 % chacun, pour en lire plusieurs
+PART_NEXT = 0.3            # les suivants 30 % chacun, pour lire aussi la feuille de route
 SEGMENT_MAX = 8000
 
+COEUR = re.compile(r'(^|/)(tasks?|todo|backlog|roadmap|status|progress|avancement|suivi)(\.[a-z]+)?$', re.I)
 ETAT = re.compile(r'task|todo|backlog|roadmap|chantier|suivi|phase|programme|status|progress|avancement', re.I)
 RELAIS = re.compile(r'handover|plan', re.I)
 GOVERNANCE = re.compile(r'(^|/)(agents|readme|vision|architecture|decisions?|contributing)', re.I)
@@ -41,15 +42,17 @@ def _score(chemin):
     State and tracking documents come first (they hold chantiers and
     priorities), then relay plans, governance, contracts and the rest.
     """
+    if COEUR.search(chemin):
+        return 0          # état et priorités du projet entier
     if ETAT.search(chemin):
-        return 0
+        return 1          # chantiers et documents de suivi
     if RELAIS.search(PurePosixPath(chemin).name):
-        return 1
-    if GOVERNANCE.search(chemin):
         return 2
-    if CONTRACT.search(chemin):
+    if GOVERNANCE.search(chemin):
         return 3
-    return 4
+    if CONTRACT.search(chemin):
+        return 4
+    return 5
 
 
 def inventaire(root):
