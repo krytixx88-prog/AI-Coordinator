@@ -443,6 +443,8 @@ class CoordinationService:
         framings = self.store.framings(project_id) if project_id else []
         runs = self.runs.runs(project_id) if project_id else []
         items = self.method(project_id)["items"]
+        # La prochaine étape affichée suit la priorité déclarée par une source,
+        # à périmètre égal (feuilles ouvertes de la feuille de route).
         # Seules les feuilles comptent : un parent et ses enfants ne sont pas
         # comptés deux fois. Les acquis historiques sont mesurés à part des
         # missions AI Coordinator, jamais présentés comme des preuves de mission.
@@ -459,6 +461,7 @@ class CoordinationService:
             "ouvertes": total_feuilles - past - prouvees, "total": total_feuilles,
         }
         steps = [i for i in feuilles if i["state"] != method.PAST]
+        prochaine = method.next_step(items)
         last, analysis = (framings[-1] if framings else None), ""
         if last is not None:
             author = self.runs.author(last["id"])
@@ -487,7 +490,7 @@ class CoordinationService:
                 "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),
                 "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
-                "next": next((method.short(i["text"], 120) for i in steps if i["state"] != "terminé"), ""),
+                "next": method.short(prochaine["text"], 120) if prochaine else "",
                 "analysis": analysis, "empty": not items,
                 "incoherences": ecarts, "waiting": waiting}
 

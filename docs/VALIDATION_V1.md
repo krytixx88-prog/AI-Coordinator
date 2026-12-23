@@ -82,6 +82,30 @@ Une ligne « Testé » n'est pas une validation réelle.
 | Pilote FICSIT AI de bout en bout | Différé | Cadrage révisé avec la réponse de l'utilisateur (aucune limitation automatique) : une seule modification, projet inchangé | | Confirmation du cadrage par l'utilisateur |
 | Gain de temps constaté | Différé | | | Se mesure sur le pilote |
 
+## Lots T, M, V — mise en conformité R1–R6 (commit 06d62e7, developpement)
+
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Texture graphite restaurée (lot T) | Testé | `test_gui_v0_3` : QSS transparent, palette sémantique, canvas instancié et texture non nulle (smoke offscreen) ; capture `14_structure_etats_texture.png` | `graphite_canvas.py`, `main_window.py`, `theme.py` | Essai réel souris/clavier : à l'utilisateur |
+| Palette sémantique complète (R5) | Testé | Couleurs #75B99A/#D76B73/#D5AE65/#DF9259/#92909B correspondant aux six états PILOTAGE_INTELLIGENT section 3 | `theme.py`, `structure_view.py` | Cohérence Missions/Agents : non re-vérifiée, aucune régression constatée |
+| Priorités et dépendances par chantier (lot M) | Testé | `test_priorities_and_dependencies_come_from_the_sources` : priorité, dépendance, tri, restitution, absence d'invention, rétrocompatibilité | `method.py`, `coordination.py` | Essai IA réel (R6) : sources à annoter, mesure à faire |
+| Prochaine étape triée par priorité (R5) | Testé | Même test + `test_gui_coordination.py` : prochaine étape affichée selon priorité déclarée | `method.py`, `coordination.py` | |
+| Cartes contextuelles Structure (R5) | Testé | `test_structure_propose_des_cartes_contextuelles_sans_ia` : ActionCard, contexte transmis, zéro appel IA avant envoi | `structure_view.py` | Essais réels souris/clavier : à l'utilisateur |
+| Validation réelle R6 partielle | Différé | Rappel chantiers ~27 %, priorités ~25 % avant lot M ; lots C et S (DeepSeek, Copilot) en cours | | Lots C/S + mesure post-intégration |
+
+**Tests au commit 06d62e7, Windows, Python 3.12.10 : 367 réussis, 1 ignoré, 9 sous-tests.**
+
+## Lots T, M, V — détail des travaux (Kiro, 23 décembre 2026)
+Travaux conduits en parallèle de DeepSeek (lots C/S), Goose (R6) et Copilot (performances). Le commit `cdc46a6` (critère de coordination multi-agents, PILOTAGE_INTELLIGENT) intégré sans conflit.
+
+**Lot T — texture graphite restaurée.** `graphite_canvas.py` rétabli à l'identique du commit `1bde5aa` (micro-grain procédural, halo minéral, voiles organiques, zéro asset). Surface centrale remplacée par `GraphiteCanvas` ; QSS `#Canvas` → `transparent`. Palette sémantique : `status_fix` #DF9259, `status_hold` #92909B, `status_alert` #D76B73, `status_wait` #D5AE65 selon PILOTAGE_INTELLIGENT section 3.
+
+**Lot M — priorités et dépendances rétrocompatibles.** `method.py` : `priorite_de`, `dependances_de`, `next_step`. Chaque étape porte `priority` (entier ou None) et `depends` (tuple d'ids), lus dans le texte libre à la création/modification — sans migration. `outline` restitue Priorité et Dépend de dans le détail Structure ; dépendance vers id inconnu jamais montrée. Prochaine étape triée par priorité déclarée, puis ordre du référentiel.
+
+**Lot V ergonomique — cartes contextuelles Structure.** `structure_view.py` : `_actions_pour` retourne des dicts `ActionCard` (icône, titre, description, action) ; signal `action_requested(str, str)` porte le contexte de l'élément ; `_notice` accepte un `tone` coloré ; TONES étendu (fix, blocked, hold). Aucun appel IA avant envoi, parcours cadrage existant réutilisé.
+
+Défauts résiduels : essais réels souris/clavier non faits dans cette session ; fidélité sémantique R6 après intégration lots C/S ; capture texture offscreen produite, comparaison souris différée.
+
 ## Ergonomie définitive
 Référence : [UX_UI_V1.md](UX_UI_V1.md) et ses maquettes. « Rendu » : image produite sur ce poste, sans souris.
 
@@ -155,7 +179,11 @@ Rapprochement de [CONTRAT_DE_CONFIANCE.md](CONTRAT_DE_CONFIANCE.md) avec les pre
 | Convergence | Testé | Corrections limitées, livraison quand les critères sont atteints | |
 | Transparence | Réel | Blocages et limites affichés, cadrage court avec détails dépliables | |
 
-## Validations différées
+## Lots T, M, V — mise en conformité R1–R6, 23 décembre 2026 (suite de la session)
+
+Résultats mesurés à ajouter ici après essais réels souris/clavier (R5/R6) et intégration lots C/S.
+
+
 Aucune n'est présentée comme acquise.
 1. **Codex** : premier appel réel, par l'utilisateur, après le 26 décembre à 23 h 39.
 2. **FICSIT AI** : le pilote se poursuit en utilisation réelle. Il mesurera le temps gagné et la mission complète depuis le programme installé. Le projet n'a pas été modifié.

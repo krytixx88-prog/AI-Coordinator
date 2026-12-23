@@ -91,6 +91,31 @@ def test_real_hierarchy_from_method_lines():
     assert any(caption == 'Sous-chantiers' for caption, _ in parent['lines'])
 
 
+def test_priorities_and_dependencies_come_from_the_sources():
+    items = method.reference([_cadrage([
+        'route | ajouter | - | Chantier A Priorité 2 [docs/ROADMAP.md]',
+        'route | ajouter | - | Chantier B Priorité 1, Dépend de M1 [docs/ROADMAP.md]'])])
+    assert [i['priority'] for i in items] == [2, 1]
+    assert items[1]['depends'] == ('M1',)
+    # La prochaine étape suit la priorité déclarée, pas l'ordre d'écriture.
+    assert method.next_step(items)['id'] == 'M2'
+    nodes = method.outline(items, [], lambda run: None)
+    feuille = next(c for c in next(n for n in nodes if n['id'] == 'developpement')['children']
+                   if c['id'] == 'M2')
+    lignes = dict(feuille['lines'])
+    assert lignes['Priorité'] == '1'
+    assert lignes['Dépend de'].startswith('M1 · ')
+    # Une dépendance vers un élément inconnu n'est jamais montrée comme connue.
+    seul = method.reference([_cadrage(['route | ajouter | - | Seul, Dépend de M9 [docs/ROADMAP.md]'])])
+    noeud = next(c for c in next(n for n in method.outline(seul, [], lambda run: None)
+                                  if n['id'] == 'developpement')['children'])
+    assert not any(caption == 'Dépend de' for caption, _ in noeud['lines'])
+    # Rétrocompatibilité : sans marqueur, rien n'est inventé.
+    simples = method.reference([_cadrage(['route | ajouter | - | Étape'])])
+    assert simples[0]['priority'] is None and simples[0]['depends'] == ()
+    assert method.next_step([]) is None
+
+
 def test_progress_includes_history_and_separates_missions(desk):
     service = desk(Scripted('dev'))
     payload = framing(method=['route | ajouter | - | Parent',

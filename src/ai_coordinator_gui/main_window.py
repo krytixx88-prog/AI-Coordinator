@@ -32,6 +32,7 @@ from .views.settings_view import SettingsView
 from .views.structure_view import StructureView
 from .views.workspace_dialogs import CleanupDialog, ToolsDialog
 from .widgets.add_project import AddProjectDialog
+from .widgets.graphite_canvas import GraphiteCanvas
 from .widgets.icons import icon
 from .widgets.sidebar import PARENTS, Header, Sidebar
 from .workers import TaskRunner
@@ -54,9 +55,9 @@ class MainWindow(QMainWindow):
         self.resize(1240, 800)
         self.setMinimumSize(960, 640)
 
-        central = QWidget()
-        central.setObjectName("Canvas")
-        central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        # Surface centrale à texture graphite minérale non répétitive (1bde5aa),
+        # rétablie : aucune couleur pleine ne doit masquer le fond peint.
+        central = GraphiteCanvas()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)

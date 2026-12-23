@@ -18,11 +18,17 @@ from PySide6.QtWidgets import (
 )
 
 from ..theme import PALETTE
+from ..widgets.action_card import ActionCard
 from ..widgets.icons import icon, pixmap
 from .dashboard_view import label, link
 
-TONES = {"ok": ("valide", "status_ok"), "set": ("valide", "accent"), "info": ("dossier", "accent"),
-         "wait": ("attente", "status_wait"), "none": ("avenir", "text_muted")}
+# Palette sémantique commune (PILOTAGE_INTELLIGENT, section 3) : chaque état
+# garde sa couleur ET son libellé ; orange = à corriger, rouge = bloqué,
+# gris violet = suspendu, sans introduire de fond noir ni de nouveau thème.
+TONES = {"ok": ("valide", "status_ok"), "set": ("valide", "accent"), "info": ("encours", "accent"),
+         "wait": ("attente", "status_wait"), "fix": ("attente", "status_fix"),
+         "blocked": ("echec", "status_alert"), "hold": ("suspendre", "status_hold"),
+         "none": ("avenir", "text_muted")}
 NODE = Qt.ItemDataRole.UserRole
 PHASE, STEP, PLAIN, GAP = 42, 40, 32, 8
 
@@ -122,7 +128,7 @@ class ReferenceTree(QTreeWidget):
 
 class StructureView(QWidget):
     mission_requested = Signal(str)
-    action_requested = Signal(str)
+    action_requested = Signal(str, str)
     navigate_requested = Signal(str)
     reference_requested = Signal()
 
@@ -263,16 +269,20 @@ class StructureView(QWidget):
         if data["waiting"]:
             self._notice(f"Une proposition attend votre réponse : {plural(data['proposed'], 'élément')} à confirmer."
                          if data["proposed"] else "Une proposition attend votre réponse.",
-                         "Ouvrir la proposition", lambda: self.navigate_requested.emit("scoping"))
+                         "Ouvrir la proposition", lambda: self.navigate_requested.emit("scoping"),
+                         tone="status_wait")
         elif data["empty"] and data["found"]:
             self._notice("Ce projet a déjà des fondations dans ses fichiers. Une analyse les reprend, puis vous les "
-                         "confirmez.", "Reprendre l'existant", lambda: self.action_requested.emit("reprise"))
+                         "confirmez.", "Reprendre l'existant",
+                         lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data["empty"]:
             self._notice("Référentiel incomplet : aucune décision validée pour ce projet.",
-                         "Établir les fondations", lambda: self.action_requested.emit("fondations"))
+                         "Établir les fondations",
+                         lambda: self.action_requested.emit("fondations", ""), tone="status_wait")
         elif ecarts:
             self._notice("Le référentiel et le projet ne concordent pas partout.",
-                         "Consolider", lambda: self.action_requested.emit("documentation"))
+                         "Consolider", lambda: self.action_requested.emit("documentation", ""),
+                         tone="status_fix")
         else:
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])
@@ -295,8 +305,9 @@ class StructureView(QWidget):
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self._expand_text()
 
-    def _notice(self, text: str, action: str, handler) -> None:
+    def _notice(self, text: str, action: str, handler, tone: str | None = None) -> None:
         self.notice_text.setText(text)
+        self.notice_text.setStyleSheet(f"color: {PALETTE[tone]};" if tone else "")
         self.notice_btn.setText(action)
         self._notice_action = handler
         self.notice.show()
@@ -334,17 +345,32 @@ class StructureView(QWidget):
         self.expand_btn.setText("Tout replier" if self._all_open() else "Tout déplier")
 
     @staticmethod
-    def _actions_pour(node: dict) -> list[tuple[str, str]]:
-        """Actions réellement possibles pour cet état, sans doublon."""
+    def _actions_pour(node: dict) -> list[dict]:
+        """Actions réellement possibles pour cet état, sans doublon ni effet caché.
+
+        Chaque action prépare la demande existante avec l'élément concerné ;
+        aucune n'appelle une IA avant l'envoi, aucune ne modifie le projet.
+        """
         etat = node.get("state", "")
-        if etat in ("À réaliser", "À confirmer", "En cours"):
-            return [("Analyser les travaux restants", "audit")]
-        if etat == "À vérifier":
-            return [("Vérifier les acquis", "tests")]
-        if etat == "Déjà réalisé":
-            return [("Consulter les sources", "documentation")]
-        if etat in ("Bloqué", "Obstacle"):
-            return [("Examiner le blocage", "audit")]
+        propositions = {
+            ("À réaliser",): [dict(icon="audit", title="Analyser les travaux restants",
+                                   detail="Ce qui reste sur ce chantier, appuyé sur vos documents.", action="audit")],
+            ("À confirmer",): [dict(icon="audit", title="Analyser les travaux restants",
+                                    detail="La proposition en attente, relue avec les sources du projet.", action="audit")],
+            ("En cours",): [dict(icon="encours", title="Poursuivre ce chantier",
+                                 detail="Prépare la demande de ce chantier ; rien n'est envoyé sans vous.", action="audit")],
+            ("À vérifier",): [dict(icon="tests", title="Vérifier les acquis",
+                                   detail="Lance les tests approuvés et montre le résultat mesuré.", action="tests")],
+            ("Déjà réalisé",): [dict(icon="documentation", title="Consulter les sources",
+                                     detail="Relit les documents qui fondent cet acquis historique.", action="documentation")],
+            ("Bloqué", "Obstacle"): [dict(icon="echec", title="Examiner le blocage",
+                                          detail="Cherche la cause réelle et ce qui peut la lever.", action="audit")],
+            ("Suspendu",): [dict(icon="suspendre", title="Préparer la reprise",
+                                 detail="Ce qu'il faut pour reprendre ce chantier sans rien perdre.", action="audit")],
+        }
+        for etats, cartes in propositions.items():
+            if etat in etats:
+                return cartes
         return []
 
     def _show(self, item: QTreeWidgetItem | None) -> None:
@@ -374,14 +400,15 @@ class StructureView(QWidget):
                 button.clicked.connect(lambda _checked=False, key=run_id: self.mission_requested.emit(key))
                 column.addSpacing(8)
                 column.addWidget(button)
-            # Une action prépare la demande existante ; aucun appel IA avant envoi.
-            for titre, action_id in self._actions_pour(node)[:2]:
-                button = QPushButton(titre)
-                button.setObjectName("SoftButton")
-                button.setCursor(Qt.CursorShape.PointingHandCursor)
-                button.clicked.connect(
-                    lambda _checked=False, key=action_id: self.action_requested.emit(key))
+            # Une action prépare la demande existante, avec l'élément concerné ;
+            # aucun appel IA avant l'envoi, aucune modification avant confirmation.
+            cartes = self._actions_pour(node)[:2]
+            contexte = f"Élément concerné : {node['label']} ({node['state']}). "
+            for carte in cartes:
+                card = ActionCard(carte["icon"], carte["title"], carte["detail"])
+                card.clicked.connect(lambda _checked=False, cle=carte["action"], idee=contexte:
+                                     self.action_requested.emit(cle, idee))
                 column.addSpacing(8)
-                column.addWidget(button)
+                column.addWidget(card)
         column.addStretch()
         self.detail.setWidget(body)

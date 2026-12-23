@@ -33,18 +33,20 @@ PALETTE = {
     "accent_hover": "#8DADD6",
     "accent_pressed": "#6687B3",
     "accent_soft": "#293442",
-    # États sobres
+    # États sobres — palette sémantique commune (PILOTAGE_INTELLIGENT, section 3)
     "status_ok": "#75B99A",
-    "status_alert": "#E06C75",
-    "status_wait": "#D4A754",
+    "status_alert": "#D76B73",
+    "status_wait": "#D5AE65",
+    "status_fix": "#DF9259",
+    "status_hold": "#92909B",
     # Alias sémantiques rétrocompatibles
     "success_fg": "#75B99A",
     "success_bg": "#1D2B26",
     "success_bd": "#33503F",
-    "danger_fg": "#E06C75",
+    "danger_fg": "#D76B73",
     "danger_bg": "#241517",
     "danger_bd": "#422227",
-    "warning_fg": "#D4A754",
+    "warning_fg": "#D5AE65",
     "warning_bg": "#231E13",
     "warning_bd": "#3F351F",
     "neutral_fg": "#AEB6C2",
@@ -158,7 +160,7 @@ QSplitter::handle {{
 }}
 
 QWidget#Canvas {{
-    background-color: {p['bg_canvas']};
+    background-color: transparent;
 }}
 
 QFrame#Card {{

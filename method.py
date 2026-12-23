@@ -18,6 +18,42 @@ MAX_CHANGES = 40
 HERE = 'ici'               # added and delivered by the same mission
 PAST = 'acquis'            # already done before the project was imported, a document says so
 
+# Priorité et dépendances vivent dans le texte des éléments : rétrocompatible,
+# rejouable, et jamais perdu lors d'une nouvelle analyse.
+PRIORITE = re.compile(r'priorit[eé]\s*(?:n[°o]\s*)?(\d+)', re.I)
+DEPEND_DE = re.compile(r'dépend\w*\s+de\s+([^\n;\[\]]*)', re.I)
+DEPEND_ID = re.compile(r'\bM\d+\b')
+
+
+def priorite_de(texte):
+    """Priorité explicite déclarée par une source, sinon None."""
+    trouve = PRIORITE.search(texte or '')
+    return int(trouve.group(1)) if trouve else None
+
+
+def dependances_de(texte):
+    """Éléments cités comme prérequis réels, sans doublon, dans l'ordre d'écriture."""
+    ids: list[str] = []
+    for trouve in DEPEND_DE.finditer(texte or ''):
+        ids += DEPEND_ID.findall(trouve.group(1))
+    return tuple(dict.fromkeys(ids))
+
+
+def next_step(items):
+    """Prochaine étape utile : priorité déclarée d'abord, sinon l'ordre du référentiel.
+
+    Seules les feuilles de la feuille de route comptent : un parent dont un
+    sous-chantier reste ouvert n'est pas « la » prochaine étape.
+    """
+    route = [i for i in items if i['phase'] == 'route' and i['state'] in ('ouvert', 'à vérifier')]
+    parents = {i.get('parent') for i in items if i.get('parent')}
+    feuilles = [(rang, i) for rang, i in enumerate(route) if i['id'] not in parents]
+    if not feuilles:
+        return None
+    return min(feuilles, key=lambda pa: (pa[1].get('priority') is None,
+                                         pa[1].get('priority') or 0, pa[0]))[1]
+
+
 RULES = """
 project_method is the project's lasting reference: seven phases (vision, exigences, architecture,
 route = roadmap, developpement, qualite = quality rules, livraison = delivery criteria). Active
@@ -46,7 +82,9 @@ When the request is to take over an existing project (« Reprendre l'existant »
 reference: lots is an empty list, and acceptance says how the user can check the reference against
 the documents. Name the source file in every element. In route, write one line per major chantier and
 one per sub-chantier, the sub-chantier text prefixed by its parent; the order expresses priority, and
-write "Priorité n" when a document states one. Put real prerequisites in dependencies. Mark a route
+write "Priorité n" when a document states one. Put real prerequisites in dependencies; for a route step that cannot start before another
+route element, also write « Dépend de M<n> » inside its own text (that element's id), and
+write « Priorité n » only when a project document states one. Mark a route
 step or delivery criterion acquis only when a project document or test already shows it done, and end
 its text with that source in brackets; never use terminer for work done before the import.
 Historical achievements are not AI Coordinator missions: keep the two apart. Never mark as acquis
@@ -74,6 +112,7 @@ def reference(framings, outcome=lambda framing_id: None):
                     parent = target if (action == 'ajouter' and target in items) else None
                     items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
                                   'parent': parent,
+                                  'priority': priorite_de(text), 'depends': dependances_de(text),
                                   'state': _state(outcome(framing['id'])) if target == HERE else
                                   PAST if target == PAST else 'ouvert'}
                 continue
@@ -81,7 +120,8 @@ def reference(framings, outcome=lambda framing_id: None):
                 continue  # a removed element comes back only by being added again
             item['history'].append(trace)
             if action == 'modifier':
-                item.update(text=text, state='ouvert')
+                item.update(text=text, state='ouvert',
+                            priority=priorite_de(text), depends=dependances_de(text))
             elif action == 'retirer':
                 item['state'] = 'retiré'
             else:
@@ -256,6 +296,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
 
     by_framing = {r['framing_id']: r for r in runs}
     known = {f['id']: f for f in framings}
+    labels = {i['id']: short(i['text']) for i in items}
 
     def mission(run):
         state = {'delivered': ('Livrée et prouvée', 'ok') if proven(run) == 'prouvé' else ('Livrée, à vérifier', 'wait'),
@@ -280,10 +321,18 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                  else 'Aucune : décision validée, modifiable par un nouveau cadrage.',
                  PAST: 'Aucune : réalisé avant l’import, d’après le document cité. Aucune mission ne l’a vérifié.',
                  'à vérifier': 'Des tests réussis et un contrôle sans réserve.'}.get(item['state'], 'Aucune.')
+        # Priorité et dépendances : déclarées par une source, restituées telles quelles ;
+        # une dépendance vers un élément inconnu n'est pas montrée comme connue.
+        faits = [('Contenu', item['text'])]
+        if item.get('priority') is not None:
+            faits.append(('Priorité', str(item['priority'])))
+        depends = [d for d in item.get('depends', ()) if d in labels]
+        if depends:
+            faits.append(('Dépend de', '\n'.join(f"{d} · {labels[d]}" for d in depends)))
         return {'id': item['id'], 'label': short(item['text']), 'state': state, 'tone': tone,
                 'value': value if item['phase'] == 'route' else None,
                 'runs': [r['id'] for r in linked], 'children': list(children),
-                'lines': [('Contenu', item['text']), ('Origine et décisions', '\n'.join(past)),
+                'lines': [*faits, ('Origine et décisions', '\n'.join(past)),
                           ('Prochaine validation', after)]}
 
     nodes, claimed = [], set()

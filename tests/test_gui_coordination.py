@@ -530,6 +530,39 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIs(self.win.stack.currentWidget(), self.win.missions_view)
         self.assertGreater(self.win.missions_view._events, 0)
 
+    def test_structure_propose_des_cartes_contextuelles_sans_ia(self) -> None:
+        from ai_coordinator_gui.widgets.action_card import ActionCard
+
+        service = self.vm.coordination
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        base = self.agent.frame
+        self.agent.frame = lambda c, p: base(c, p) | {"questions": [], "method": [
+            "vision | ajouter | - | But",
+            "route | ajouter | - | Étape ouverte Priorité 2",
+            "route | ajouter | - | Étape prioritaire Priorité 1, Dépend de M2"]}
+        framing = service.reflect(key, str(self.root), "Établis le projet")
+        service.validate(framing, key, "auto")
+        self.win._update_workspace()
+        view = self.win.structure_view
+        self.win.navigate_to("structure")
+        view._toggle_all()
+        # Prochaine étape : la priorité déclarée passe devant l'ordre d'écriture.
+        self.assertIn("Prochaine étape : Étape prioritaire", view.analysis.text())
+        item = next(i for i in view._items() if view._node(i)["id"] == "M3")
+        view.tree.setCurrentItem(item)
+        lignes = dict(view._node(item)["lines"])
+        self.assertEqual(lignes["Priorité"], "1")
+        self.assertTrue(lignes["Dépend de"].startswith("M2 · "))
+        cartes = view.detail.widget().findChildren(ActionCard)
+        self.assertTrue(cartes)
+        self.assertIn("Analyser les travaux restants", cartes[0].title.text())
+        avant = len(self.prompts)
+        cartes[0].click()
+        texte = self.view.idee_edit.toPlainText()
+        self.assertTrue(texte.startswith("Auditer le projet"))
+        self.assertIn("Élément concerné : Étape prioritaire", texte)
+        self.assertEqual(len(self.prompts), avant)  # prépare seulement : aucun appel IA
+
     def test_ajouter_un_projet_importe_ou_cree_sans_ia(self) -> None:
         from ai_coordinator_gui.widgets.add_project import AddProjectDialog
 
