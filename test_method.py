@@ -73,6 +73,37 @@ def test_a_second_reprise_without_change_makes_no_ai_call(desk):
     assert second == premier and len(prompts) == 1   # actualisation locale, aucun appel IA
 
 
+def _cadrage(lignes, ident='f1', at='2026-01-01T00:00:00+00:00'):
+    return {'id': ident, 'decision': 'approved', 'decided_at': at,
+            'payload': {'method': lignes}}
+
+
+def test_real_hierarchy_from_method_lines():
+    items = method.reference([_cadrage(['route | ajouter | - | Parent',
+                                        'route | ajouter | M1 | Enfant'])])
+    assert items[1]['parent'] == 'M1' and items[0]['parent'] is None
+    gardees, refusees = method.settle(['route | ajouter | M1 | Petit-enfant'], items)
+    assert gardees == ['route | ajouter | M1 | Petit-enfant'] and not refusees
+    nodes = method.outline(items, [], lambda run: None)
+    dev = next(n for n in nodes if n['id'] == 'developpement')
+    parent = next(c for c in dev['children'] if c['id'] == 'M1')
+    assert [c['id'] for c in parent['children']] == ['M2']
+    assert any(caption == 'Sous-chantiers' for caption, _ in parent['lines'])
+
+
+def test_progress_includes_history_and_separates_missions(desk):
+    service = desk(Scripted('dev'))
+    payload = framing(method=['route | ajouter | - | Parent',
+                              'route | ajouter | M1 | Enfant',
+                              'route | ajouter | acquis | Déjà fait [TASKS.md]'])
+    identifiant = desk.store.add_framing(service.project, 'demande', payload)
+    desk.store.decide_framing(identifiant, 'approved', 'test', 'accord')
+    av = service.structure(service.project)['avancement']
+    # Feuilles seules : M2 (enfant ouvert) et M3 (acquis), pas le parent M1.
+    assert (av['total'], av['historiques'], av['prouvees'], av['ouvertes']) == (2, 1, 0, 1)
+    assert av['projet_pct'] == 50 and av['missions_pct'] == 0
+
+
 def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
     root, prompts = desk.root, []
     lines = ['vision | ajouter | - | Une calculatrice', 'route | ajouter | - | Addition',

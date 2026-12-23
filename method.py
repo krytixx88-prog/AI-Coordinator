@@ -71,7 +71,9 @@ def reference(framings, outcome=lambda framing_id: None):
             if action == 'ajouter' or item is None:
                 if action in ('ajouter', 'modifier'):
                     key = f'M{len(items) + 1}'
+                    parent = target if (action == 'ajouter' and target in items) else None
                     items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
+                                  'parent': parent,
                                   'state': _state(outcome(framing['id'])) if target == HERE else
                                   PAST if target == PAST else 'ouvert'}
                 continue
@@ -99,9 +101,13 @@ def settle(lines, items):
             phase, action, target, text = parts
             valid = phase in WRITABLE and action in ACTIONS and text and len(kept) < MAX_CHANGES
             if valid and action == 'ajouter':
-                target = target.lower()
-                if target != HERE and not (target == PAST and phase in OPEN_STATES):
-                    target = '-'
+                # Cible existante = parent réel (sous-chantier), pas un simple préfixe.
+                if target.upper() in known:
+                    target = target.upper()
+                else:
+                    target = target.lower()
+                    if target != HERE and not (target == PAST and phase in OPEN_STATES):
+                        target = '-'
                 kept.append(f'{phase} | ajouter | {target} | {text}')
                 continue
             if valid and target in known and target not in used:
@@ -289,11 +295,28 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                                            for n, c in enumerate(children, 1)))] if children else []
             children = []
         elif key == 'developpement':
-            for item in (i for i in items if i['phase'] == 'route' and i['state'] != 'retiré'):
+            route = [i for i in items if i['phase'] == 'route' and i['state'] != 'retiré']
+            noeuds = {}
+            for item in route:
                 node = leaf(item)
                 node['children'] = [mission(r) for r in runs if r['id'] in node['runs']]
                 claimed.update(node['runs'])
-                children.append(node)
+                noeuds[item['id']] = node
+            enfants: dict[str, list[str]] = {}
+            for item in route:      # hiérarchie réelle : un enfant sous son parent
+                parent = item.get('parent')
+                if parent and parent in noeuds:
+                    noeuds[parent]['children'].append(noeuds[item['id']])
+                    enfants.setdefault(parent, []).append(item['id'])
+                else:
+                    children.append(noeuds[item['id']])
+            for ident, sous in enfants.items():   # état du parent sans écraser les enfants
+                etats: dict[str, int] = {}
+                for enfant in sous:
+                    etats[noeuds[enfant]['state']] = etats.get(noeuds[enfant]['state'], 0) + 1
+                noeuds[ident]['lines'].append(
+                    ('Sous-chantiers', f"{len(sous)} : " + ', '.join(
+                        f"{nombre} {etat}" for etat, nombre in sorted(etats.items()))))
             children += [mission(r) for r in runs if r['id'] not in claimed and r['state'] != 'cancelled']
         elif key == 'qualite':
             last = max((r for r in runs if r['state'] == 'delivered'), key=lambda r: r['created_at'], default=None)

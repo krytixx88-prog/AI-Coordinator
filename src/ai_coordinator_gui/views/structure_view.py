@@ -224,22 +224,34 @@ class StructureView(QWidget):
                          "La structure n'est pas disponible pour ce projet : son dossier n'est pas renseigné.",
                          "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
             return
-        done, total = data["done"], data["total"]
-        # Un pourcentage n'est affiché que pour ce qu'AI Coordinator a prouvé ;
-        # les réalisations historiques sont comptées à part, jamais inventées.
-        self.figure.setText(
-            f"{round(100 * done / total)} % prouvé par AI Coordinator" if total else "Inconnu")
-        self.bar.setVisible(bool(total))
-        self.bar.setValue(round(100 * done / total) if total else 0)
+        av = data.get("avancement") or {}
+        projet, missions = av.get("projet_pct"), av.get("missions_pct")
+        # Le pourcentage n'existe que sur un périmètre explicite : les étapes
+        # feuilles du référentiel, acquis historiques justifiés compris. Les
+        # missions AI Coordinator restent un compteur séparé.
+        if projet is not None:
+            self.figure.setText(f"{projet} % du projet")
+            self.bar.setVisible(True)
+            self.bar.setValue(projet)
+        else:
+            self.figure.setText("Inconnu")
+            self.bar.setVisible(False)
         settled = sum(node["tone"] == "set" for node in data["nodes"])
         seen = [node["state"] for node in data["nodes"]]
         self.phases.setText(", ".join([f"{len(seen)} phases", plural(settled, "établie")] + [
             f"{seen.count(state)} {word}{'s' * (state != 'À confirmer' and seen.count(state) > 1)}"
             for state, word in (("À confirmer", "à confirmer"), ("Détecté", "détectée"), ("Absent", "absente"))
             if state in seen]))
-        past = f"{plural(data['past'], 'étape')} déjà réalisée{'s' * (data['past'] > 1)}" if data["past"] else ""
-        self.steps.setText(", ".join(filter(None, (
-            f"{plural(done, 'étape prouvée')} sur {total}" if total else "", past))) or "Aucune feuille de route validée")
+        if projet is not None:
+            self.steps.setText(", ".join(filter(None, (
+                f"sur {av['total']} étape(s) du référentiel",
+                f"{missions} % prouvé par AI Coordinator ({plural(av['prouvees'], 'étape')})",
+                f"{plural(av['historiques'], 'étape')} déjà réalisée selon vos documents"
+                if av["historiques"] else "",
+                f"{plural(av['ouvertes'], 'étape')} restante" if av["ouvertes"] else "",
+            ))))
+        else:
+            self.steps.setText("Aucune feuille de route validée")
         ecarts = data.get("incoherences") or ()
         lignes = [data["analysis"]] if data["analysis"] else []
         if data.get("next"):
@@ -321,6 +333,20 @@ class StructureView(QWidget):
         self.expand_btn.setVisible(any(i.childCount() for i in self._items()))
         self.expand_btn.setText("Tout replier" if self._all_open() else "Tout déplier")
 
+    @staticmethod
+    def _actions_pour(node: dict) -> list[tuple[str, str]]:
+        """Actions réellement possibles pour cet état, sans doublon."""
+        etat = node.get("state", "")
+        if etat in ("À réaliser", "À confirmer", "En cours"):
+            return [("Analyser les travaux restants", "audit")]
+        if etat == "À vérifier":
+            return [("Vérifier les acquis", "tests")]
+        if etat == "Déjà réalisé":
+            return [("Consulter les sources", "documentation")]
+        if etat in ("Bloqué", "Obstacle"):
+            return [("Examiner le blocage", "audit")]
+        return []
+
     def _show(self, item: QTreeWidgetItem | None) -> None:
         body = QFrame()
         body.setObjectName("OutlineCard")
@@ -346,6 +372,15 @@ class StructureView(QWidget):
                 button.setIcon(icon("missions", PALETTE["nav_active"]))
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.clicked.connect(lambda _checked=False, key=run_id: self.mission_requested.emit(key))
+                column.addSpacing(8)
+                column.addWidget(button)
+            # Une action prépare la demande existante ; aucun appel IA avant envoi.
+            for titre, action_id in self._actions_pour(node)[:2]:
+                button = QPushButton(titre)
+                button.setObjectName("SoftButton")
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.clicked.connect(
+                    lambda _checked=False, key=action_id: self.action_requested.emit(key))
                 column.addSpacing(8)
                 column.addWidget(button)
         column.addStretch()

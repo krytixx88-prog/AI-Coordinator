@@ -443,9 +443,22 @@ class CoordinationService:
         framings = self.store.framings(project_id) if project_id else []
         runs = self.runs.runs(project_id) if project_id else []
         items = self.method(project_id)["items"]
-        steps = [i for i in items if i["phase"] == "route" and i["state"] != "retiré"]
-        past = sum(i["state"] == method.PAST for i in steps)
-        steps = [i for i in steps if i["state"] != method.PAST]
+        # Seules les feuilles comptent : un parent et ses enfants ne sont pas
+        # comptés deux fois. Les acquis historiques sont mesurés à part des
+        # missions AI Coordinator, jamais présentés comme des preuves de mission.
+        route = [i for i in items if i["phase"] == "route" and i["state"] != "retiré"]
+        parents = {i.get("parent") for i in route if i.get("parent")}
+        feuilles = [i for i in route if i["id"] not in parents]
+        past = sum(i["state"] == method.PAST for i in feuilles)
+        prouvees = sum(i["state"] == "terminé" for i in feuilles)
+        total_feuilles = len(feuilles)
+        avancement = {
+            "projet_pct": round(100 * (past + prouvees) / total_feuilles) if total_feuilles else None,
+            "missions_pct": round(100 * prouvees / total_feuilles) if total_feuilles else None,
+            "prouvees": prouvees, "historiques": past,
+            "ouvertes": total_feuilles - past - prouvees, "total": total_feuilles,
+        }
+        steps = [i for i in feuilles if i["state"] != method.PAST]
         last, analysis = (framings[-1] if framings else None), ""
         if last is not None:
             author = self.runs.author(last["id"])
@@ -470,7 +483,8 @@ class CoordinationService:
         return {"nodes": method.outline(items, runs, self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed),
-                "done": sum(i["state"] == "terminé" for i in steps), "total": len(steps), "past": past,
+                "done": prouvees, "total": len(steps), "past": past,
+                "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),
                 "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": next((method.short(i["text"], 120) for i in steps if i["state"] != "terminé"), ""),
