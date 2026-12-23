@@ -249,7 +249,7 @@ class TestGuiV03Contracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             vm = build_viewmodel(Path(tmp) / "projects.json")
             win = MainWindow(vm)
-            self.assertEqual(win.windowTitle(), "AI Coordinator — V0.3")
+            self.assertEqual(win.windowTitle(), "AI Coordinator")
             self.assertFalse(win.dashboard_view.blockers_row.is_expanded())
             win.navigate_to("quality", animate=False)
             win.navigate_to("dashboard", animate=False)

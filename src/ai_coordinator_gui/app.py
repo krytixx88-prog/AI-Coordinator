@@ -58,10 +58,25 @@ def build_viewmodel(store_path: Path | None = None) -> CoordinatorViewModel:
     )
 
 
+def _prepare_windows() -> None:
+    """Verrou lu par l'installateur, et bibliothèques de l'exécutable réservées à lui-même."""
+    if os.name != "nt":
+        return
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32")
+    # Gardé ouvert par Windows jusqu'à la fin du programme.
+    kernel.CreateMutexW(None, False, "AI-Coordinator-Ouvert")
+    if getattr(sys, "frozen", False):
+        # Sans cela, Git, Python et les agents lancés par l'application hériteraient de ses DLL.
+        kernel.SetDllDirectoryW(None)
+        ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID("AICoordinator.V1")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="ai-coordinator-gui",
-        description="Interface graphique native Windows (PySide6) V0.3 pour AI Coordinator.",
+        description="Interface graphique native Windows (PySide6) pour AI Coordinator.",
     )
     parser.add_argument(
         "--projects-store",
@@ -85,6 +100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .main_window import MainWindow
     from .theme import build_stylesheet, load_manrope_fonts
 
+    _prepare_windows()
     app = QApplication(sys.argv[:1])
     app.setApplicationName("AI Coordinator")
     app.setOrganizationName("AI Coordinator")

@@ -90,12 +90,14 @@ class DisclosureRow(QWidget):
             item = self.body_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()  # la suppression réelle attend la boucle d'événements
                 widget.deleteLater()
             elif item.layout() is not None:
                 sub = item.layout()
                 while sub.count():
                     si = sub.takeAt(0)
                     if si.widget() is not None:
+                        si.widget().hide()
                         si.widget().deleteLater()
 
     def set_entries(self, details: dict[str, str]) -> None:

@@ -1,0 +1,148 @@
+"""Projects without Git, new projects and the reference that links missions."""
+import sys
+from pathlib import Path
+
+import pytest
+
+import local_history
+import method
+from ai_coordinator_gui.services.coordination import CoordinationService
+from coordinator import Store
+from test_orchestrator import Scripted, step
+
+
+@pytest.fixture
+def desk(tmp_path):
+    store = Store(tmp_path / 'c.db')
+
+    def make(*agents):
+        service = CoordinationService(store, tmp_path / 'donnees', list(agents))
+        service.project = store.add_project('P', 'local')
+        return service
+    root = tmp_path / 'projet'
+    root.mkdir()
+    make.root, make.store = root, store
+    return make
+
+
+def framing(**changes):
+    return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'tools', 'method')} | {
+        'objective': 'But', 'acceptance': ['add'], 'lots': ['A']} | changes
+
+
+def build(cwd, prompt):
+    (cwd / 'calc.py').write_text('def add(a, b):\n    return a + b\n', encoding='utf-8')
+    (cwd / 'tests').mkdir(exist_ok=True)
+    (cwd / 'tests/test_calc.py').write_text(
+        'import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n'
+        '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n', encoding='utf-8')
+
+
+def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
+    root, prompts = desk.root, []
+    lines = ['vision | ajouter | - | Une calculatrice', 'route | ajouter | - | Addition',
+             'livraison | ajouter | - | Les additions sont justes', 'inconnue | ajouter | - | x']
+
+    def frame(cwd, prompt):
+        prompts.append(prompt)
+        return framing(method=lines if len(prompts) == 1 else ['route | terminer | M2 | test', 'livraison | terminer | M3 | test'])
+    service = desk(Scripted('dev', build=build, frame=frame, plan=[step(0)]), Scripted('relecteur'))
+    assert not service.versioned(str(root))
+    service.enable_history(str(root))
+    first = service.reflect(service.project, str(root), 'Une calculatrice')
+    assert 'Référentiel vide' in prompts[0] and list(root.iterdir()) == []
+    payload = desk.store.framings(service.project)[-1]['payload']
+    assert len(payload['method']) == 3 and any('inconnue' in a for a in payload['assumptions'])
+    assert service.method(service.project)['items'] == []  # nothing before the approval
+    assert service.commands(service.project, str(root)) == 'auto'
+    run = service.confirm(first, service.project, str(root), 'auto')
+    service._active[run][0].join(60)
+    done = service.runs.run(run)
+    assert done['state'] == 'delivered', service.runs.events(run)
+    assert 'unittest' in done['tests']['results'][0]['command'] and done['tests']['results'][0]['status'] == 'passed'
+    assert list(root.iterdir()) == []
+    (root / 'notes.txt').write_text('ajouté par moi', encoding='utf-8')
+    service.engine.integrate(run)
+    assert (root / 'calc.py').is_file() and (root / 'notes.txt').is_file() and not (root / '.git').exists()
+    # The next request knows what was decided, and a delivered mission finishes the step.
+    second = service.reflect(service.project, str(root), 'Terminer')
+    assert 'M2 (ouvert) : Addition' in prompts[1] and 'delivered' in prompts[1]
+    assert {i['state'] for i in service.method(service.project)['items']} == {'ouvert'}
+    run = service.confirm(second, service.project, str(root), 'auto')
+    service._active[run][0].join(60)
+    text = Path(service.export_method(service.project, 'P')).read_text(encoding='utf-8')
+    assert '## Historique des décisions' in text and 'Une calculatrice' in text
+
+
+def test_a_failure_in_tests_created_by_the_mission_is_corrected(desk):
+    writes = []
+
+    def broken_then_good(cwd, prompt):
+        build(cwd, prompt)
+        writes.append(1)
+        if len(writes) == 1:
+            (cwd / 'calc.py').write_text('def add(a, b):\n    return 0\n', encoding='utf-8')
+    service = desk(Scripted('dev', build=broken_then_good, frame=lambda c, p: framing(), plan=[step(0)]),
+                   Scripted('relecteur'))
+    service.enable_history(str(desk.root))
+    run = service.confirm(service.reflect(service.project, str(desk.root), 'x'), service.project, str(desk.root), 'auto')
+    service._active[run][0].join(60)
+    assert service.runs.run(run)['state'] == 'delivered' and service.runs.run(run)['corrections'] == 1
+
+
+def test_private_history_excludes_secrets_and_large_files_and_never_loses_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_history, 'HOME', tmp_path / 'h')
+    monkeypatch.setattr(local_history, 'MAX_FILE', 1000)
+    root = tmp_path / 'p'
+    root.mkdir()
+    for name, text in {'a.py': 'x = 1\n', '.env': 'CLE=1', 'gros fichier.bin': 'z' * 2000}.items():
+        (root / name).write_text(text, encoding='utf-8')
+    local_history.enable(root)
+    assert local_history.record(root) == ['gros fichier.bin']
+    tracked = local_history._git(root, 'ls-files').split('\n')
+    assert 'a.py' in tracked and '.env' not in tracked and local_history.record(root) == []
+    local_history._git(root, 'branch', 'mission')
+    (root / 'a.py').write_text('x = 2\n', encoding='utf-8')
+    local_history.record(root)
+    tree = local_history._git(root, 'rev-parse', 'HEAD').strip()
+    # A mission changing the same line must not overwrite the user's version.
+    other = tmp_path / 'clone'
+    import subprocess
+    run = lambda *a: subprocess.run(['git', '-C', str(other), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', *a],
+                                    check=True, capture_output=True)
+    subprocess.run(['git', 'clone', '-q', '-b', 'mission', local_history.source(root), str(other)], check=True,
+                   capture_output=True)
+    (other / 'a.py').write_text('x = 3\n', encoding='utf-8')
+    run('commit', '-qam', 'm')
+    local_history._git(root, 'fetch', '-q', str(other), '+refs/heads/mission:refs/heads/mission')
+    with pytest.raises(ValueError):
+        local_history.merge(root, 'mission')
+    assert (root / 'a.py').read_text(encoding='utf-8') == 'x = 2\n'
+    assert local_history._git(root, 'rev-parse', 'HEAD').strip() == tree
+    (root / '.git').mkdir()
+    assert not local_history.active(root)  # the user's own Git takes over
+
+
+def approved(number, *lines):
+    return {'id': f'f{number}', 'idea': f'demande {number}', 'decision': 'approved', 'decided_at': f'2026-01-0{number}',
+            'payload': {'method': list(lines)}}
+
+
+def test_requirements_change_only_with_a_trace_and_steps_need_a_proof():
+    rows = [approved(1, 'exigences | ajouter | - | Hors ligne', 'route | ajouter | - | Étape'),
+            approved(2, 'exigences | modifier | M1 | En ligne aussi. Raison : demande', 'route | terminer | M2 | test'),
+            {**approved(3, 'exigences | retirer | M1 | plus utile'), 'decision': 'correction'}]
+    items = method.reference(rows, lambda framing: 'à vérifier')
+    assert items[0]['text'].startswith('En ligne') and len(items[0]['history']) == 2 and items[0]['state'] == 'ouvert'
+    assert items[1]['state'] == 'à vérifier' and method.reference(rows, lambda f: 'prouvé')[1]['state'] == 'terminé'
+    kept, refused = method.settle(['route | retirer | M9 | inconnu', 'exigences | retirer | M1 | plus utile',
+                                   'developpement | ajouter | - | triche'], items)
+    assert kept == ['exigences | retirer | M1 | plus utile'] and len(refused) == 2
+    assert 'avant' in method.describe(['exigences | modifier | M1 | Autre'], items)[0]
+
+
+def test_phases_are_measured_not_declared():
+    items = method.reference([approved(1, *(f'{p} | ajouter | - | x' for p in method.WRITABLE))])
+    states = {label: state for label, state, _ in method.phases(items, [], lambda r: 'prouvé')}
+    assert states['Vision'] == 'établie' and states['Contrôle qualité'] == 'à établir'
+    assert states['Livraison'] == 'en cours' and states['Développement'] == 'à établir'

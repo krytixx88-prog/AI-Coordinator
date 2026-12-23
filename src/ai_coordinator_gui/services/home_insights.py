@@ -30,7 +30,7 @@ def build_project_home_summary(
         detail=(
             "Aucune donnée fictive affichée"
             if not scoping_available
-            else "Lecture des chantiers en attente du connecteur métier."
+            else "Établissez la feuille de route du projet pour suivre ses étapes."
         ),
     )
 

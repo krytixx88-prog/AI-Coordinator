@@ -26,6 +26,7 @@ from uuid import uuid4
 from agents import READ, WRITE, AgentError, check_schema
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
+from local_history import active, merge, prefix, record, source
 from reflection import git, head
 
 from ai_coordinator.executor.config import CommandSpec
@@ -80,7 +81,9 @@ difficulty : `simple` seulement pour un changement mécanique et sans ambiguït�
 changes_files : false uniquement pour une analyse qui ne modifie rien.
 tools : décisions prises avec le catalogue de l'utilisateur. Un outil « écarter » ne doit être
 ni utilisé ni ajouté ; « proposer » attend son accord : ne construis rien qui en dépende.
-L'application lance elle-même les outils « utiliser »."""
+L'application lance elle-même les outils « utiliser ».
+referentiel : décisions durables du projet, déjà validées. Reporte dans les consignes celles
+qui concernent l'étape (architecture, règles de qualité)."""
 
 BUILD_RULES = COMMON + """Tu réalises une étape d'une mission validée. Modifie directement les
 fichiers du dossier de travail, avec le minimum de changements nécessaires, dans le style
@@ -100,7 +103,8 @@ evidence : ce chemin, avec fichiers et fonctions lus. alertes : faits mesurés p
 l'application, à examiner un par un. issues : `blocking` seulement pour un défaut démontrable qui doit
 être corrigé avant livraison. verdict : `changes` si et seulement s'il existe un défaut
 `blocking`. criteria : reprends chaque critère ; `unverified` si seule une exécution réelle
-pourrait le prouver et que les tests fournis ne la montrent pas."""
+pourrait le prouver et que les tests fournis ne la montrent pas. referentiel : décisions durables
+du projet ; une contradiction introduite par ce travail est un défaut."""
 
 FIX_RULES = COMMON + """Le travail d'une mission validée a été contrôlé et des défauts ont été
 trouvés. Corrige leur cause racine dans les fichiers du dossier de travail. N'affaiblis et
@@ -159,6 +163,7 @@ TRANSIENT_DELAYS = (60.0, 120.0, 240.0)  # bounded: each try may cost some quota
 RESUME_MARGIN_S = 60.0   # the provider's clock and ours may differ
 RELAPSE_S = 300.0        # a limit met again this soon was not really lifted
 MAX_RESUMES = 3
+AUTO = ['auto']           # the application's own suggestion, looked up after each change
 
 
 class RunStore:
@@ -646,7 +651,7 @@ class Orchestrator:
         """Git in a private clone: no hooks, no prompt, explicit identity."""
         env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_TERMINAL_PROMPT': '0'}
         done = subprocess.run(
-            ['git', '-C', str(where), '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.longpaths=true',
+            ['git', *prefix(where), '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.longpaths=true',
              '-c', 'user.name=AI Coordinator', '-c', 'user.email=ai-coordinator@localhost',
              '-c', 'commit.gpgsign=false', *args],
             input=stdin, capture_output=True, timeout=300, env=env,
@@ -664,7 +669,7 @@ class Orchestrator:
                 raise Suspended('L’espace de travail de cette mission a disparu.')
             remove_tree(self._dir(run['id']))
             repo.parent.mkdir(parents=True)
-            self._git(self.work, 'clone', '--quiet', '--no-checkout', run['root'], str(repo))
+            self._git(self.work, 'clone', '--quiet', '--no-checkout', source(run['root']), str(repo))
             self._git(repo, 'remote', 'remove', 'origin')
             self._git(repo, 'checkout', '--quiet', '-B', run['branch'], run['base_sha'])
         self._reset(repo, run['head_sha'])
@@ -770,7 +775,8 @@ class Orchestrator:
         step = self._step(run_id, 'planning')
         lots = len(payload['lots'])
         with self._running(step):
-            _, result = self._ask(run_id, step, PLAN_RULES + self._brief(payload), repo, control,
+            _, result = self._ask(run_id, step, PLAN_RULES + self._brief(
+                payload, referentiel=self._reference(run_id)), repo, control,
                                   schema=PLAN_SCHEMA, coordinator=True,
                                   check=lambda r: check_plan(r.data['steps'], lots))
             self.runs.save_plan(run_id, sorted(result.data['steps'], key=lambda s: s['lot']))
@@ -881,6 +887,9 @@ class Orchestrator:
 
     # ------------------------------------------------------------- control
 
+    def _reference(self, run_id):
+        return (self.runs.run(run_id)['tools'] or {}).get('reference', '')
+
     @staticmethod
     def _checks(run):
         return (run['tools'] or {}).get('checks', [])
@@ -921,7 +930,9 @@ class Orchestrator:
             self._git(repo, 'worktree', 'add', '--quiet', '--detach', str(folder), sha)
         self._reset(folder, sha)
         run = self.runs.run(run_id)
-        planned = [(argv, None) for argv in run['commands']] + [
+        commands = [found for argv in run['commands']
+                    for found in (detect_commands(folder) if argv == AUTO else [argv])]
+        planned = [(argv, None) for argv in commands] + [
             (check['argv'], check['name']) for check in self._checks(run)]
         return run_commands(folder, planned, control.event)
 
@@ -930,7 +941,7 @@ class Orchestrator:
         sha, folder = head(root), self.work / ('mesure-' + uuid4().hex[:8])
         self.work.mkdir(parents=True, exist_ok=True)
         try:
-            self._git(self.work, 'clone', '--quiet', '--no-checkout', str(root), str(folder))
+            self._git(self.work, 'clone', '--quiet', '--no-checkout', source(root), str(folder))
             self._git(folder, 'checkout', '--quiet', '--detach', sha)
             results = run_commands(folder, [(argv, None) for argv in commands], stop_event)
         except Stopped:
@@ -983,7 +994,7 @@ class Orchestrator:
         steps = self.runs.steps(run_id)
         builders = {s['agent'] for s in steps if s['kind'] in ('development', 'correction') and s['agent']}
         prompt = REVIEW_RULES + self._brief(
-            payload, difference=self._diff(run), alertes=self._alerts(run), tests_avant=run['baseline'],
+            payload, referentiel=self._reference(run_id), difference=self._diff(run), alertes=self._alerts(run), tests_avant=run['baseline'],
             tests_apres=(run['tests'] or {}).get('results'),
             resumes=[(s['detail'] or {}).get('text', '')[:4000] for s in steps if s['lot'] is not None])
         with self._running(step):
@@ -1035,7 +1046,7 @@ class Orchestrator:
         """Defects a correction can address; earlier test failures are not among them."""
         before = {r['command']: r['status'] for r in run['baseline'] or []}
         found = [f'{r["command"]} échoue.' for r in (run['tests'] or {}).get('results', [])
-                 if r['status'] != 'passed' and before.get(r['command']) == 'passed']
+                 if r['status'] != 'passed' and before.get(r['command'], 'passed') == 'passed']
         review = run['review'] or {}
         found += [f'{i["file"]} : {i["description"]}' for i in review.get('issues', [])
                   if i['severity'] == 'blocking']
@@ -1049,7 +1060,8 @@ class Orchestrator:
     def _reserves(run):
         return [f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
-                if r['status'] != 'passed' and not r.get('tool')]
+                if r['status'] != 'passed' and not r.get('tool')
+                and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     def _correct(self, run_id, payload, problems, control):
         run = self.runs.run(run_id)
@@ -1092,7 +1104,10 @@ class Orchestrator:
             path.write_text(self.report(run_id, payload, [f for f in files if f], forced=forced),
                             encoding='utf-8')
             self.runs.update_run(run_id, report=str(path))
-            message = (f'Livré dans la branche {run["branch"]}. Vos fichiers actuels sont inchangés.'
+            where = ('Livré. Cliquez sur « Intégrer au projet » pour l’ajouter à votre dossier, inchangé jusque-là.'
+                     if active(run['root']) else
+                     f'Livré dans la branche {run["branch"]}. Vos fichiers actuels sont inchangés.')
+            message = (where
                        if changed else 'Analyse terminée. Aucun fichier modifié.')
             self.runs.update_step(step['id'], detail={'text': message})
         return 'delivered', message
@@ -1143,6 +1158,12 @@ class Orchestrator:
         root = run['root']
         if run['state'] != 'delivered':
             raise ValueError('La mission n’est pas livrée.')
+        if active(root):
+            # No Git for this user: their latest changes are recorded, then joined to the result.
+            record(root)
+            merge(root, run['branch'])
+            self.runs.event(run_id, 'Résultat ajouté au dossier du projet à la demande de l’utilisateur.')
+            return
         if git(root, 'status', '--porcelain', '--untracked-files=no'):
             raise ValueError('Le projet contient des modifications en cours : enregistrez-les d’abord.')
         if git(root, 'branch', '--show-current') != run['base_branch']:
@@ -1178,6 +1199,8 @@ class Orchestrator:
                   for r in results] or ['Aucune commande autorisée : **résultat non testé**.']
         if results and all(r.get('tool') for r in results):
             lines.append('Aucun test du projet autorisé : seuls les outils du catalogue ont été lancés.')
+        if payload.get('method'):
+            lines += ['', '## Évolution du référentiel', ''] + [f'- {l}' for l in payload['method']]
         choices = (run['tools'] or {}).get('choices', [])
         if choices:
             lines += ['', '## Outils du catalogue', ''] + [f'- {c.replace(" | ", " : ", 1).replace(" | ", ". ", 1)}'

@@ -146,7 +146,7 @@ def test_the_coordinator_weighs_the_catalogue_and_the_answer_is_enforced(world):
 
     def frame(cwd, prompt):
         prompts.append(prompt)
-        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique')} | {
+        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'method')} | {
             'objective': 'But', 'acceptance': ['ok'], 'lots': ['A'], 'tools': ['T1 | écarter | hors sujet']}
     desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef', frame=frame)])
     desk.reflect(world.project, str(world.root), 'Contrôler le code : cherche les défauts')
@@ -160,7 +160,7 @@ def test_an_unreadable_catalogue_is_said_and_does_not_block(world):
 
     def frame(cwd, prompt):
         prompts.append(prompt)
-        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique')} | {
+        return {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'method')} | {
             'objective': 'But', 'acceptance': ['ok'], 'lots': ['A']}
     broken = world.tmp / 'casse.db'
     broken.write_bytes(b'pas une base' * 200)

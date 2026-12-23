@@ -2,6 +2,8 @@
 import subprocess
 from pathlib import PurePosixPath
 
+from local_history import prefix
+
 DEFAULT_PATHS = ('AGENTS.md', 'docs/CAHIER_DES_CHARGES.md', 'docs/ROADMAP.md',
                  'docs/ARCHITECTURE.md', 'TASKS.md')
 
@@ -12,7 +14,7 @@ def collect_sources(root, paths=DEFAULT_PATHS, *, max_chars=30000):
     if not isinstance(max_chars, int) or not 1 <= max_chars <= 30000:
         raise ValueError('Invalid source budget')
     def git(*args):
-        return subprocess.run(['git', '-C', str(root), *args], capture_output=True,
+        return subprocess.run(['git', *prefix(root), *args], capture_output=True,
                               timeout=10, check=True)
     revision = git('rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
     sources, missing = {}, []

@@ -41,6 +41,7 @@ class DashboardView(QWidget):
     mission_requested = Signal(str)
     tools_requested = Signal()
     cleanup_requested = Signal()
+    reference_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -242,7 +243,7 @@ class DashboardView(QWidget):
         tech_col.addWidget(self.tech_detail)
         r_cols.addLayout(tech_col, 1)
 
-        # Colonne droite : Avancement métier (honnête, non raccordé)
+        # Colonne droite : Avancement métier
         biz_col = QVBoxLayout()
         biz_col.setSpacing(6)
         biz_eye = QLabel("AVANCEMENT MÉTIER")
@@ -274,6 +275,7 @@ class DashboardView(QWidget):
         disclosures = QVBoxLayout()
         disclosures.setSpacing(0)
 
+        self.method_row = DisclosureRow("Méthode du projet")
         self.missions_row = DisclosureRow("Missions et résultats")
         self.tools_row = DisclosureRow("Outils")
         self.cleanup_row = DisclosureRow("Nettoyage local")
@@ -282,7 +284,7 @@ class DashboardView(QWidget):
         self.agents_row = DisclosureRow("Agents et quotas", meta="Non raccordé", default_expanded=False)
         self.tech_row = DisclosureRow("Détails techniques", meta="", default_expanded=False)
 
-        for row in (self.missions_row, self.tools_row, self.cleanup_row):
+        for row in (self.method_row, self.missions_row, self.tools_row, self.cleanup_row):
             disclosures.addWidget(row)
         disclosures.addWidget(self.priorities_row)
         disclosures.addWidget(self.blockers_row)
@@ -392,7 +394,7 @@ class DashboardView(QWidget):
         else:
             self.tech_detail.setText("Configuration · Dépôt · Vérification · Nettoyage")
 
-        # Avancement métier (honnête : non raccordé tant que le dépôt principal n'est pas relié)
+        # Avancement métier (complété par update_workspace d'après la feuille de route)
         bp = home.business_progress
         self.biz_value.setText(f"{bp.label} (—)" if bp.percent is None else f"{bp.percent} %")
         self.biz_detail.setText(bp.detail)
@@ -483,10 +485,33 @@ class DashboardView(QWidget):
         """Missions, outils et quarantaine du projet, lus dans les registres réels."""
         from .missions_view import RUN_STATES
 
-        for widget in (self.actions_box, self.missions_row, self.tools_row, self.cleanup_row):
+        for widget in (self.actions_box, self.method_row, self.missions_row, self.tools_row, self.cleanup_row):
             widget.setVisible(data is not None)
         if data is None:
             return
+        # L'avancement suit la feuille de route validée : seule une mission contrôlée la fait progresser.
+        steps = [i for i in data["method"]["items"] if i["phase"] == "route" and i["state"] != "retiré"]
+        if steps:
+            done = sum(i["state"] == "terminé" for i in steps)
+            self.biz_value.setText(f"{done} / {len(steps)} étapes prouvées")
+            waiting = next((i["text"] for i in steps if i["state"] != "terminé"), "")
+            self.biz_detail.setText(f"Prochaine étape : {waiting}" if waiting else "Feuille de route terminée.")
+
+        phases = data["method"]["phases"]
+        ready = sum(state == "établie" for _, state, _ in phases)
+        self.method_row.set_title("Méthode du projet", meta=f"{ready} phase(s) établie(s) sur {len(phases)}",
+                                  meta_color=PALETTE["status_ok"] if ready == len(phases)
+                                  else PALETTE["text_muted"])
+        self.method_row.clear_body()
+        self._note(self.method_row, "\n".join(
+            f"{'✓' if state == 'établie' else '○'}  {label} : {state}{', ' + proof if proof else ''}"
+            for label, state, proof in phases))
+        if data["method"]["items"]:
+            self._link(self.method_row, "Ouvrir le référentiel", lambda: self.reference_requested.emit())
+        else:
+            self._link(self.method_row, "Établir les fondations du projet",
+                       lambda: self.action_requested.emit("fondations"))
+
         runs = data["runs"]
         waiting = sum(r["state"] in ("attention", "suspended") for r in runs)
         self.missions_row.set_title(

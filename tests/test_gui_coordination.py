@@ -51,7 +51,7 @@ class CoordinationGuiTests(unittest.TestCase):
         def frame(cwd, prompt):
             self.prompts.append(prompt)
             self.gate.wait(20)
-            payload = {f: [] for f in Store.FRAMING_FIELDS + ("proposal", "critique", "tools")}
+            payload = {f: [] for f in Store.FRAMING_FIELDS + ("proposal", "critique", "tools", "method")}
             return payload | {"objective": "Clarifier add", "proposal": ["Réécrire add"],
                               "acceptance": ["add fonctionne"], "lots": ["Réécrire add"],
                               "questions": self.questions}

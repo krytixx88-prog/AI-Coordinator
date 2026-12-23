@@ -26,6 +26,9 @@ class CoordinationService:
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
         self._reflection = threading.Event()
+        import local_history
+
+        local_history.HOME = self.data_dir / "historiques"
         self.runs.recover()
 
     # ------------------------------------------------------------- agents
@@ -69,6 +72,7 @@ class CoordinationService:
 
         self._reflection.clear()
         start = time.time()
+        self.refresh_history(root)
         facts = self.action_facts(project_id, root, idea)
         try:
             tools = self.tools(project_id, root)
@@ -78,7 +82,7 @@ class CoordinationService:
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
         framing_id, agent = reflect(
             self.store, project_id, root, idea, self.pool, parent_id=parent_id,
-            cancel=self._reflection, tools=tools, facts=facts)
+            cancel=self._reflection, tools=tools, facts=facts, method=self.method(project_id))
         self.runs.set_author(framing_id, agent, time.time() - start)
         return framing_id
 
@@ -110,7 +114,8 @@ class CoordinationService:
             saved = {}
         argv = saved.get(project_id)
         if argv is None:
-            argv = detect_commands(root)
+            # Un projet encore sans tests : ceux que la mission créera seront cherchés après coup.
+            argv = detect_commands(root) or [["auto"]]
         return " && ".join(self._join(a) for a in argv)
 
     @staticmethod
@@ -147,6 +152,8 @@ class CoordinationService:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
             self.store.decide_framing(framing_id, "approved", "Utilisateur",
                                       "Confirmé dans l'interface")
+        self.refresh_history(root)
+        tools["reference"] = self.method(project_id)["text"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed)
         self.start(run_id)
@@ -186,6 +193,64 @@ class CoordinationService:
         self._active[run_id] = (thread, control)
         thread.start()
 
+    # ------------------------------------------- méthode et historique local
+
+    @staticmethod
+    def versioned(root: str) -> bool:
+        from local_history import versioned
+
+        return versioned(root)
+
+    @staticmethod
+    def enable_history(root: str) -> None:
+        """Avec l'accord de l'utilisateur : son dossier ne change pas."""
+        from local_history import enable
+
+        enable(root)
+
+    @staticmethod
+    def refresh_history(root: str) -> list[str]:
+        """Sans Git, enregistre l'état du dossier avant de le lire ; sinon ne fait rien."""
+        from local_history import active, record
+
+        return record(root) if active(root) else []
+
+    @staticmethod
+    def _proven(run: dict) -> str:
+        """Une livraison ne prouve quelque chose que testée et contrôlée sans réserve."""
+        review, tests = run["review"] or {}, (run["tests"] or {}).get("results", [])
+        real = [t for t in tests if not t.get("tool")]
+        clean = (review.get("verdict") == "approved" and real and all(t["status"] == "passed" for t in tests)
+                 and all(c["status"] == "met" for c in review.get("criteria", [])))
+        return "prouvé" if clean else "à vérifier"
+
+    def method(self, project_id: str | None) -> dict:
+        """Référentiel du projet, rejoué depuis les cadrages validés, et état des sept phases."""
+        import method
+        from orchestrator import lot_title
+
+        framings = self.store.framings(project_id) if project_id else []
+        runs = self.runs.runs(project_id) if project_id else []
+        by_framing = {r["framing_id"]: r for r in runs}
+
+        def outcome(framing_id: str) -> str | None:
+            run = by_framing.get(framing_id)
+            return self._proven(run) if run and run["state"] == "delivered" else None
+
+        items = method.reference(framings, outcome)
+        return {"items": items, "phases": method.phases(items, runs, self._proven),
+                "text": method.as_text(items, runs, lot_title)}
+
+    def export_method(self, project_id: str, name: str) -> Path:
+        import method
+
+        state = self.method(project_id)
+        path = self.data_dir / "rapports" / f"referentiel-{project_id[:8]}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(method.as_markdown(name, state["items"], state["phases"],
+                                           self.store.framings(project_id)), encoding="utf-8")
+        return path
+
     # ------------------------------------------------- actions du projet
 
     def _read(self, name: str) -> dict:
@@ -208,6 +273,7 @@ class CoordinationService:
         if not parsed:
             raise ValueError("Aucune commande de tests indiquée.")
         self._reflection.clear()
+        self.refresh_history(root)
         measure = self.engine.measure(root, parsed, self._reflection)
         self._remember(project_id, parsed)
         self._save("mesures.json", project_id, measure)
@@ -238,7 +304,7 @@ class CoordinationService:
             tools, error = [], f"Catalogue illisible : {exc}"
         found = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(found),
-                "held": self.quarantine.held(root)}
+                "held": self.quarantine.held(root), "method": self.method(project_id)}
 
     # --------------------------------------------------- nettoyage local
 

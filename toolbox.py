@@ -82,7 +82,9 @@ def offers(catalogue, project_id, root, technologies):
         text = f'{tool["usage"] or ""} {tool["categorie"] or ""}'.lower()
         matches = ((checker is not None and (wanted is None or wanted & technologies))
                    or any(t in text.split() for t in technologies))
-        if tool['id'] not in linked and not matches and tool['statut'] != 'rejete':
+        # Nothing recognised yet, as in a new project: every known checker can be weighed.
+        possible = checker is not None and not technologies
+        if tool['id'] not in linked and not matches and not possible and tool['statut'] != 'rejete':
             continue
         argv = command(tool['url_canonique'], root)
         found.append({
@@ -91,7 +93,7 @@ def offers(catalogue, project_id, root, technologies):
             'licence': tool['licence'], 'couts': tool['couts'],
             'compatible_windows': tool['compatible_windows'], 'present': argv is not None,
             'utilisable': argv is not None and tool['statut'] == 'valide',
-            'lie_au_projet': tool['id'] in linked})
+            'lie_au_projet': tool['id'] in linked, 'adapte': bool(matches)})
     found.sort(key=lambda t: (not t['utilisable'], t['decision_utilisateur'] != 'rejete',
                               not t['lie_au_projet'], t['nom'].lower()))
     return found[:MAX_OFFERS]
@@ -117,7 +119,7 @@ def settle(choices, offered):
         settled[tool['nom']] = f'{tool["nom"]} | {decision} | {reason.strip()}'
     for tool in offered:
         # Silence is not a decision: a tool the user validated runs unless set aside with a reason.
-        if tool['utilisable'] and tool['nom'] not in settled:
+        if tool['utilisable'] and tool['adapte'] and tool['nom'] not in settled:
             settled[tool['nom']] = f'{tool["nom"]} | {USE} | Validé dans votre catalogue, appliqué par défaut.'
     return list(settled.values())
 

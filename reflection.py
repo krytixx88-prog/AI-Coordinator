@@ -19,6 +19,7 @@ from pathlib import Path
 from agents import READ, AgentError
 from framing import analyze
 from framing_sources import collect_sources
+from local_history import prefix
 
 OPINION_SCHEMA = {
     'type': 'object', 'additionalProperties': False,
@@ -38,7 +39,7 @@ de la demande, clairement, pour un lecteur non technique."""
 
 def git(root, *args, binary=False):
     try:
-        done = subprocess.run(['git', '-C', str(root), *args], capture_output=True,
+        done = subprocess.run(['git', *prefix(root), *args], capture_output=True,
                               timeout=120, check=True,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.SubprocessError):
@@ -62,10 +63,11 @@ def snapshot(root, revision):
         archive = Path(tmp) / 'source.tar'
         target = Path(tmp) / 'projet'
         target.mkdir()
-        git(root, 'archive', '--format=tar', '-o', str(archive), revision)
-        with tarfile.open(archive) as tar:
-            tar.extractall(target, filter='data')
-        archive.unlink()
+        if files:  # a new project has none, and an empty archive cannot be read back
+            git(root, 'archive', '--format=tar', '-o', str(archive), revision)
+            with tarfile.open(archive) as tar:
+                tar.extractall(target, filter='data')
+            archive.unlink()
         yield target, files
 
 
@@ -152,7 +154,7 @@ def _call(pool, agent, work, cancel=None):
 
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
-            facts=None):
+            facts=None, method=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id)."""
     revision = head(root)
     agent = pool.coordinator()
@@ -162,7 +164,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     with snapshot(root, revision) as (folder, files):
         framing_id = _call(pool, agent, lambda: analyze(
             store, project_id, idea, sources, [], _AgentProvider(agent, folder, cancel),
-            parent_id=parent_id, repair=True, tools=tools,
+            parent_id=parent_id, repair=True, tools=tools, method=method,
             snapshot={'revision': revision, 'files': files, 'absent': absent}), cancel)
     return framing_id, agent.id
 

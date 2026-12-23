@@ -1,0 +1,112 @@
+"""Private Git history for a folder that does not use Git; nothing is written in the folder.
+
+Every engine keeps working through Git. For such a project the history lives in the
+application's data, and the current state is recorded before each analysis.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+HOME = Path.home() / '.ai-coordinator' / 'historiques'
+BRANCH = 'principal'
+MAX_FILE = 20_000_000
+EXCLUDED = ('__pycache__/', '*.py[co]', '.pytest_cache/', '.mypy_cache/', '.ruff_cache/', '.tox/', 'node_modules/',
+            '.venv/', 'venv/', 'env/', 'DerivedDataCache/', 'Intermediate/', 'Binaries/', 'htmlcov/', '.coverage',
+            '.env', '.env.*', '*.pem', '*.key', '*.pfx', '*.p12', '*.kdbx', 'id_rsa*', 'id_ed25519*',
+            'credentials.json', 'secrets.json', 'Thumbs.db', 'desktop.ini', '~$*')
+
+
+def folder(root):
+    name = os.path.normcase(str(Path(root).resolve()))
+    return HOME / hashlib.sha256(name.encode('utf-8', 'surrogatepass')).hexdigest()[:24]
+
+
+def active(root):
+    """The project's own Git always wins, including when it is created later."""
+    return not (Path(root) / '.git').exists() and (folder(root) / 'HEAD').is_file()
+
+
+def prefix(root):
+    """Git arguments that select the right history for this folder."""
+    if active(root):
+        return ['-C', str(root), '--git-dir', str(folder(root)), '--work-tree', str(root)]
+    return ['-C', str(root)]
+
+
+def source(root):
+    """Where a copy can be cloned from."""
+    return str(folder(root)) if active(root) else str(root)
+
+
+def _git(root, *args, stdin=None):
+    done = subprocess.run(
+        ['git', *prefix(root), '-c', 'core.hooksPath=' + os.devnull, '-c', 'user.name=AI Coordinator',
+         '-c', 'user.email=ai-coordinator@localhost', '-c', 'commit.gpgsign=false', *args],
+        input=stdin, capture_output=True, timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if done.returncode:
+        raise ValueError('Historique local impossible : ' + done.stderr.decode('utf-8', 'replace').strip()[-300:])
+    return done.stdout.decode('utf-8', 'surrogateescape')
+
+
+def versioned(root):
+    """True when the folder already has a history: its own, a parent's, or a private one."""
+    if active(root):
+        return True
+    done = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], capture_output=True,
+                          timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    return done.returncode == 0
+
+
+def enable(root):
+    """Create the private history, with the user's agreement. The folder is not changed."""
+    root = Path(root).resolve(strict=True)
+    if (root / '.git').exists():
+        raise ValueError('Ce projet utilise déjà Git : faites-y un premier enregistrement (commit).')
+    target = folder(root)
+    if not (target / 'HEAD').is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(['git', 'init', '--quiet', '--bare', '-b', BRANCH, str(target)], capture_output=True,
+                              timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if done.returncode:
+            raise ValueError('Création de l’historique local impossible.')
+        for key, value in (('core.bare', 'false'), ('core.worktree', str(root)), ('core.autocrlf', 'false'),
+                           ('core.longpaths', 'true')):
+            _git(root, 'config', key, value)
+        (target / 'info').mkdir(exist_ok=True)
+        (target / 'info' / 'exclude').write_text('\n'.join(EXCLUDED) + '\n', encoding='utf-8')
+
+
+def record(root):
+    """Save the folder's current state; returns what was left out because of its size or nature."""
+    root, left = Path(root).resolve(), []
+    for name in filter(None, _git(root, 'ls-files', '-o', '-m', '-z', '--exclude-standard').split('\0')):
+        path = root / name
+        # A trailing slash is another Git repository; a very large file is a resource, not code.
+        if name.endswith('/') or (path.is_file() and path.stat().st_size > MAX_FILE):
+            left.append(name.rstrip('/'))
+    if left:
+        with open(folder(root) / 'info' / 'exclude', 'a', encoding='utf-8', errors='surrogateescape') as out:
+            for name in left:
+                out.write('/' + ''.join('\\' + c if c in '\\*?[]!# ' else c for c in name) + '\n')
+    _git(root, 'add', '-A', '--', '.')
+    empty = subprocess.run(['git', *prefix(root), 'rev-parse', '--verify', 'HEAD'], capture_output=True, timeout=30,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).returncode != 0
+    if empty or _git(root, 'status', '--porcelain', '--untracked-files=no').strip():
+        _git(root, 'commit', '--quiet', '--allow-empty', '-m', 'État du projet')
+    return left
+
+
+def merge(root, branch):
+    """Bring a delivered branch into the folder, or change nothing at all."""
+    try:
+        _git(root, 'merge', '--quiet', '--no-edit', branch)
+    except ValueError:
+        try:
+            _git(root, 'merge', '--abort')
+        except ValueError:
+            pass  # refused before it started
+        raise ValueError('Vos changements récents touchent les mêmes lignes que la mission. '
+                         'Rien n’a été modifié.') from None

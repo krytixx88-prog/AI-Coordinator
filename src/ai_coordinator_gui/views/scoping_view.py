@@ -7,6 +7,7 @@ confirme. La mission démarre alors sans autre manipulation.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -30,7 +31,8 @@ DEEPEN = ("Approfondis ta réflexion : vérifie tes hypothèses dans le code, co
           "solutions et signale ce que tu avais sous-estimé.")
 VERDICTS = {"favorable": "Favorable", "reserve": "Avec réserves", "defavorable": "Défavorable"}
 MAIN = (("proposal", "Ce que je propose"), ("critique", "Points de vigilance"),
-        ("lots", "Travail prévu"), ("tools", "Outils"), ("acceptance", "Comment nous saurons que c'est réussi"),
+        ("lots", "Travail prévu"), ("tools", "Outils"),
+        ("method", "Fondations du projet"), ("acceptance", "Comment nous saurons que c'est réussi"),
         ("questions", "J'ai besoin de votre décision"),
         ("missing_sources", "Informations indispensables manquantes"))
 DETAILS = (("lots", "Travail détaillé"), ("requirements", "Exigences"), ("assumptions", "Hypothèses et existant"),
@@ -114,7 +116,7 @@ class ScopingView(QWidget):
         self.commandes_edit.setPlaceholderText("Aucun : le résultat sera livré sans avoir été testé")
         self.commandes_edit.setToolTip(
             "Commande exécutée avec vos droits Windows sur une copie du projet. "
-            "Séparez plusieurs commandes par &&.")
+            "Séparez plusieurs commandes par &&. « auto » lance les tests que la mission aura créés.")
         tests.addWidget(self.commandes_edit, 1)
         confirm.addLayout(tests)
         actions = QHBoxLayout()
@@ -244,6 +246,10 @@ class ScopingView(QWidget):
                 values = [service.lot_title(v) for v in values]
             if key == "tools":
                 values = [_tool(v) for v in values]
+            if key == "method" and service is not None:
+                from method import describe
+
+                values = describe(values, service.method(self._projet.coordination_id)["items"])
             marks = [f"{i}. {v}" if key in ("lots", "questions") else f"• {v}"
                      for i, v in enumerate(values, 1)]
             column.addWidget(_text("\n".join(marks)))
@@ -314,14 +320,14 @@ class ScopingView(QWidget):
 
     def preparer(self, action_id: str) -> None:
         """Prépare la demande d'une action. Aucune IA n'est appelée avant « Envoyer »."""
-        from workspace import ACTIONS, action_of, request
+        from workspace import ACTIONS, FOUNDATIONS, action_of, request
 
         if self._projet is None or self._vm.coordination is None:
             return
         if self._runner.busy():
             self._signaler(activite="Une réflexion est en cours : attendez sa fin ou annulez-la.")
             return
-        action = next(a for a in ACTIONS if a.id == action_id)
+        action = next(a for a in (*ACTIONS, FOUNDATIONS) if a.id == action_id)
         written = self.idee_edit.toPlainText().strip()
         if written and action_of(written) is None and QMessageBox.question(
                 self, action.label, "Remplacer le texte que vous étiez en train d'écrire ?"
@@ -329,12 +335,35 @@ class ScopingView(QWidget):
             return
         self._nouvelle_demande()
         self.idee_edit.setPlainText(request(action))
+        if action_id in ("tests", "outils") and not self._suivi_possible():
+            return
         if action_id == "tests":
             self._mesurer()
         elif action_id == "outils":
             self._rechercher()
         else:
             self._pret()
+        if action_id == "fondations":  # l'utilisateur complète la phrase
+            self.idee_edit.moveCursor(QTextCursor.MoveOperation.End)
+
+    def _suivi_possible(self) -> bool:
+        """Sans Git, propose un historique privé ; le dossier du projet ne change pas."""
+        service, root = self._vm.coordination, self._projet.root_path
+        try:
+            if service.versioned(root):
+                return True
+            if QMessageBox.question(
+                    self, "Projet sans Git", "Ce dossier n'utilise pas Git. AI Coordinator peut garder un "
+                    "historique privé sur cet ordinateur, hors de votre dossier et sans compte GitHub. Il "
+                    "permet de travailler sur une copie et de revenir en arrière.\n\nL'activer pour ce projet ?"
+            ) != QMessageBox.StandardButton.Yes:
+                self._signaler(erreur="Un historique est nécessaire pour protéger votre dossier.")
+                return False
+            service.enable_history(root)
+        except (OSError, ValueError) as exc:
+            self._signaler(erreur=str(exc))
+            return False
+        return True
 
     def _pret(self, note: str = "") -> None:
         self._signaler(activite=(note + " " if note else "") + "Modifiez la demande si besoin, puis envoyez-la.")
@@ -389,6 +418,8 @@ class ScopingView(QWidget):
     def _envoyer(self, message: str) -> None:
         if not message:
             self._signaler(erreur="Décrivez d'abord votre demande.")
+            return
+        if not self._suivi_possible():
             return
         previous = self._dernier
         follow_up = previous is not None and previous["decision"] in (None, "correction")

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import __version__
 from .models import DashboardSummary
 from .motion import fade_in
 from .viewmodels import CoordinatorViewModel
@@ -53,7 +55,7 @@ class MainWindow(QMainWindow):
         self._view_anim = None
         self._updating_combo = False
 
-        self.setWindowTitle("AI Coordinator — V0.3")
+        self.setWindowTitle("AI Coordinator")
         self.resize(1240, 800)
         self.setMinimumSize(960, 640)
 
@@ -126,6 +128,7 @@ class MainWindow(QMainWindow):
 
         self.dashboard_view.action_requested.connect(self._prepare_action)
         self.dashboard_view.mission_requested.connect(self._open_mission)
+        self.dashboard_view.reference_requested.connect(self._open_reference)
         for view in (self.dashboard_view, self.scoping_view):
             view.tools_requested.connect(self._open_tools)
             view.cleanup_requested.connect(self._open_cleanup)
@@ -148,7 +151,7 @@ class MainWindow(QMainWindow):
 
         status_bar = QStatusBar()
         self.setStatusBar(status_bar)
-        status_bar.showMessage(f"AI Coordinator V0.3 · Police active : {self._font_family}")
+        status_bar.showMessage(f"AI Coordinator {__version__} · Police active : {self._font_family}")
 
         self.navigate_to("dashboard", animate=False)
         self.refresh_all()
@@ -182,6 +185,11 @@ class MainWindow(QMainWindow):
     def _prepare_action(self, action_id: str) -> None:
         self.navigate_to("scoping")
         self.scoping_view.preparer(action_id)
+
+    def _open_reference(self) -> None:
+        project = self._vm.get_active_project()
+        path = self._vm.coordination.export_method(project.coordination_id, project.name)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _open_tools(self) -> None:
         project = self._vm.get_active_project()

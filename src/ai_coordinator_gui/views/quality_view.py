@@ -225,6 +225,7 @@ class QualityView(QWidget):
             item = self.summary_grid_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
 
     def _populate_summary_grid(self, entries: list[tuple[str, str, str | None]]) -> None:

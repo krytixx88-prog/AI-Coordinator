@@ -96,7 +96,7 @@ def cite_files(payload, refs, snapshot):
     payload['sources'] = kept
     payload['assumptions'] += ['Source citée introuvable, écartée : ' + u for u in unknown]
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None):
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -150,12 +150,17 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         if tools:
             rules += TOOL_RULES
             request['offered_tools'] = {f'T{i}': t for i, t in enumerate(tools, 1)}
+        if method is not None:
+            from method import RULES as METHOD_RULES
+            rules += METHOD_RULES
+            request['project_method'] = method['text']
         data = json.dumps(request, ensure_ascii=False)
     if len(data) > (120000 if snapshot is not None else 48000):
         raise ValueError('Source budget exceeded; select relevant excerpts')
     fields = set(Store.FRAMING_FIELDS)
     if snapshot is not None:
         fields |= {'proposal', 'critique'} | ({'tools'} if tools else set())
+        fields |= {'method'} if method is not None else set()
     schema = {'type': 'object', 'additionalProperties': False,
               'required': sorted(fields),
               'properties': {key: {'type': 'string'} if key == 'objective'
@@ -193,6 +198,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     if 'tools' in payload:
         from toolbox import settle
         payload['tools'] = settle(payload['tools'], tools)
+    if 'method' in payload:
+        from method import settle as settle_method
+        payload['method'], refused = settle_method(payload['method'], method['items'])
+        payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
     ):

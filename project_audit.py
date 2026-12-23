@@ -16,7 +16,8 @@ class Source:
     exclusion: str = ''
 
 def _git(root, *args):
-    return subprocess.run(['git', '-C', str(root), *args], capture_output=True,
+    from local_history import prefix
+    return subprocess.run(['git', *prefix(root), *args], capture_output=True,
                           check=True, timeout=30).stdout
 
 def inventory(root):

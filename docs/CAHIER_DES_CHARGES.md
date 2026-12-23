@@ -22,6 +22,24 @@ Exigences validées :
 - **Nettoyage** : vérifiable, réversible, validé avant suppression.
 - **Contraintes** : identité visuelle et parcours principal préservés, moteurs existants réutilisés, aucune dépense.
 
+Fondations méthodologiques, demandées par l'utilisateur le 23 décembre 2026 — [METHODE.md](METHODE.md) :
+- **Cadre commun** : vision, cahier des charges, architecture, feuille de route, développement, contrôle qualité, livraison.
+- **Adaptation** : projets nouveaux et existants ; architecture, arborescence, technologies, outillage et documentation proportionnés au projet.
+- **Git et GitHub facultatifs** : fonctionnement local possible.
+- **Traçabilité** : décisions datées et motivées, évolution maîtrisée des exigences et de la feuille de route, continuité entre les missions.
+- **Livraison fiable** : critères définis à l'avance et prouvés, jamais déclarés.
+- **Limites** : mécanismes existants réutilisés, aucun moteur parallèle.
+
+## Clôture définitive de la V1
+La V1 est close quand toutes ces conditions sont remplies, puis validées par l'utilisateur. État et preuves : [VALIDATION_V1.md](VALIDATION_V1.md).
+1. Les huit lots de finalisation sont réalisés et testés.
+2. Une mission réelle va de la demande à la livraison, sur un projet jetable puis sur FICSIT AI, après confirmation du cadrage par l'utilisateur.
+3. La méthode est démontrée en réel sur un projet nouveau sans Git et sur un projet existant.
+4. Claude, Codex et leur coordination sont validés par des appels réels.
+5. L'exécutable et l'installateur remplissent les critères de [PACKAGING_V1.md](PACKAGING_V1.md), avec le logo choisi par l'utilisateur.
+6. Aucune exigence n'est « non satisfaite » dans la matrice, sauf renoncement explicite de l'utilisateur.
+7. `main` ne reçoit la V1 qu'après cette validation finale.
+
 Réalisation : [COORDINATION.md](COORDINATION.md). Connexions constatées : [CONNEXIONS_AGENTS.md](CONNEXIONS_AGENTS.md). Les exigences ci-dessous restent en vigueur.
 
 ## Exigences initiales

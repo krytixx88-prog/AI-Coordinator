@@ -42,13 +42,20 @@ ACTIONS = (
 )
 
 
+# Not one of the eight: offered while the project's method is still empty.
+FOUNDATIONS = Action('fondations', 'Établir les fondations du projet',
+                     "définis la vision, les exigences, l'architecture, la feuille de route, les règles de "
+                     "qualité et les critères de livraison, en te limitant à ce qui est utile ici. Pour un "
+                     "projet nouveau, mon idée est : ")
+
+
 def request(action):
     return f'{action.label} : {action.request}'
 
 
 def action_of(idea):
     """The action a request started from, as long as its opening words were kept."""
-    return next((a for a in ACTIONS if idea.strip().startswith(a.label)), None)
+    return next((a for a in (*ACTIONS, FOUNDATIONS) if idea.strip().startswith(a.label)), None)
 
 
 def _date(stamp):
@@ -158,6 +165,7 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
         'optimiser': (('fichiers prioritaires', lambda: _priorities(root)), ('tests', lambda: _tests(root, measure))),
         'documentation': (('documents', lambda: _documents(root)), ('changements récents', lambda: _recent(root))),
         'nettoyage': (('éléments locaux', lambda: _cleanup(root)),),
+        'fondations': (('fichiers prioritaires', lambda: _priorities(root)), ('documents', lambda: _documents(root))),
         'outils': (('recherche publique', lambda: _search(search)),),
     }[action.id]
     found = {'faits mesurés : technologies': ', '.join(technologies) or 'non reconnues'}
