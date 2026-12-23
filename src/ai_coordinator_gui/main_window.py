@@ -215,5 +215,17 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(self._vm.last_store_warning)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        if self.catalog_view.collection_running():
+            event.ignore()
+            self.statusBar().showMessage(
+                "Collecte en cours : attendez sa fin avant de fermer."
+            )
+            return
+        if self.catalog_view.collection_running():
+            event.ignore()
+            self.statusBar().showMessage(
+                "Collecte en cours : attendez sa fin avant de fermer."
+            )
+            return
         self.quality_view.shutdown()
         super().closeEvent(event)
