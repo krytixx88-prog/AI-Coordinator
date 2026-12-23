@@ -77,12 +77,12 @@ def test_legacy_migration(tmp_path):
     assert Store(path).mission_events('m')[0]['reason'] == 'migration_baseline'
     assert len(store.mission_events('m')) == 1
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 1
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
 
 def test_future_schema_rejected(tmp_path):
     path = tmp_path / 'future.db'
     with sqlite3.connect(path) as db:
-        db.execute('PRAGMA user_version=2')
+        db.execute('PRAGMA user_version=3')
     with pytest.raises(ValueError):
         Store(path)
 
@@ -96,3 +96,54 @@ def test_journal_failure_rolls_back(tmp_path):
         store.transition(m,'pending','assigned')
     assert store.missions(p)[0]['state'] == 'pending'
     assert len(store.mission_events(m)) == 1
+
+def framing_payload():
+    payload = {field: [] for field in Store.FRAMING_FIELDS}
+    payload['objective'] = 'Build a drone'
+    payload['requirements'] = ['Preserve existing design']
+    payload['missing_sources'] = ['Current game validation']
+    return payload
+
+def test_framing_persistence_and_isolation(tmp_path):
+    path = tmp_path / 'state.db'
+    store = Store(path)
+    a = store.add_project('A','owner/a')
+    b = store.add_project('B','owner/b')
+    payload = framing_payload()
+    key = store.add_framing(a, 'A drone companion', payload)
+    reopened = Store(path)
+    assert reopened.framings(a)[0]['id'] == key
+    assert reopened.framings(a)[0]['payload'] == payload
+    assert reopened.framings(b) == []
+    assert reopened.missions(a) == []
+
+def test_invalid_framing(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    p = store.add_project('A','owner/a')
+    payload = framing_payload()
+    with pytest.raises(ValueError):
+        store.add_framing(p, ' ', payload)
+    with pytest.raises(ValueError):
+        store.add_framing(p, 'Idea', {})
+    payload['requirements'] = 'not a list'
+    with pytest.raises(ValueError):
+        store.add_framing(p, 'Idea', payload)
+    assert store.framings(p) == []
+
+def test_framing_unknown_project(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_framing('unknown', 'Idea', framing_payload())
+
+def test_v1_to_v2_preserves_journal(tmp_path):
+    path = tmp_path / 'state.db'
+    store = Store(path)
+    p = store.add_project('A','owner/a')
+    m = store.add_mission(p,'Test')
+    with store.transaction() as db:
+        db.execute('DROP TABLE framings')
+        db.execute('PRAGMA user_version=1')
+    migrated = Store(path)
+    assert migrated.missions(p)[0]['id'] == m
+    assert len(migrated.mission_events(m)) == 1
+    assert migrated.framings(p) == []
