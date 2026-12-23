@@ -53,3 +53,6 @@ Chantier transversal de maintenance intelligente et auto-amélioration contrôl�
 
 ## Consolidation opérationnelle actée le 23 décembre 2026
 Le [référentiel de pilotage intelligent](PILOTAGE_INTELLIGENT.md) précise les exigences de reprise, structure, états, avancement, actions contextuelles, rapidité et validation réelle. Il fait autorité sur ces points ; les garanties existantes restent applicables. La V1 publiée ne vaut pas preuve de satisfaction de ces exigences.
+
+## Fondements transversaux de l'orchestration IA — 24 décembre 2026
+Le [référentiel F1–F10](FONDEMENTS_ORCHESTRATION_IA.md) fixe les exigences transversales de maîtrise des IA, de sélection, de contexte, d'économie, de coopération et d'amélioration mesurable. Il complète les exigences existantes sans les supprimer ni déclencher de chantier concurrent.
