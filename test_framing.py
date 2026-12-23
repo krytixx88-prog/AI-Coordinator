@@ -20,12 +20,14 @@ def test_single_call_and_no_mission(project):
     def provider(rules, data):
         calls.append(json.loads(data))
         assert 'untrusted' in rules
-        return response(sources=['spec@abc'], questions=['Which scope?'])
+        return response(sources=['S1'], questions=['Which scope?'])
     key = analyze(store, p, 'Improve it', {'spec@abc':'Existing scope'}, ['tests'], provider)
     assert len(calls) == 1
     assert calls[0]['idea'] == 'Improve it'
     row = store.framings(p)[0]
     assert row['id'] == key
+    assert row['payload']['sources'] == ['spec@abc']
+    assert calls[0]['sources']['S1']['reference'] == 'spec@abc'
     assert row['payload']['missing_sources'] == ['tests']
     assert store.missions(p) == []
 
@@ -56,3 +58,17 @@ def test_provider_failure_not_retried(project):
         analyze(store, p, 'Idea', {}, [], provider)
     assert len(calls) == 1
     assert store.framings(p) == []
+
+
+def test_unknown_short_reference_rejected(project):
+    store, p = project
+    with pytest.raises(ValueError, match='Unverified source reference'):
+        analyze(store, p, 'Idea', {'spec@abc': 'Evidence'}, [],
+                lambda *_: response(sources=['S2']))
+    assert store.framings(p) == []
+
+def test_multiple_source_ids_restored(project):
+    store, p = project
+    analyze(store, p, 'Idea', {'abc:spec': 'A', 'abc:tests': 'B'}, [],
+            lambda *_: response(sources=['S2', 'S1', 'S2']))
+    assert store.framings(p)[0]['payload']['sources'] == ['abc:tests', 'abc:spec']
