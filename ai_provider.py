@@ -115,6 +115,12 @@ class OpenAICompatibleProvider:
     __str__ = __repr__
 
     def __call__(self, rules, data):
+        return self._complete(rules, data)
+
+    def structured(self, rules, data, schema):
+        return self._complete(rules, data, schema)
+
+    def _complete(self, rules, data, schema=None):
         if (not isinstance(rules, str) or not isinstance(data, str)
                 or not rules.strip() or not data.strip()):
             raise ValueError('rules and data must be non-empty strings')
@@ -127,7 +133,9 @@ class OpenAICompatibleProvider:
             'temperature': 0,
             'stream': False,
             'max_tokens': self.max_output_tokens,
-            'response_format': {'type': 'json_object'},
+            'response_format': ({'type': 'json_object'} if schema is None else
+                                {'type': 'json_schema', 'json_schema': {
+                                    'name': 'framing', 'strict': True, 'schema': schema}}),
         }
         request = urllib.request.Request(
             self.base_url + '/chat/completions',
