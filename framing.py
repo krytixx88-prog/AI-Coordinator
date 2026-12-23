@@ -10,6 +10,8 @@ Write in the language of the idea. Every requirement must describe a concrete
 behavior or constraint relevant to the requested deliverable. Distinguish explicit
 requirements, justified implicit needs (label these), and unverified assumptions.
 Do not assume documented candidates are installed, available or validated.
+Catalogue observations may be incomplete or stale; never recommend rejected tools.
+Do not treat catalogue entries as permission to install or execute anything.
 Identify task-specific contradictions, risks, dependencies, alternatives and missing
 evidence. Ask only questions whose answers materially change the deliverable and
 are not already settled by the sources. Use an empty questions list otherwise.
@@ -20,7 +22,7 @@ objective directly. Do not invent capabilities, evidence or completed tests.
 For the sources output list, use only exact short source IDs (S1, S2, etc.) from the current sources map. Never cite previous framing references or filenames as IDs.
 Return only JSON with the requested fields. Never execute or assign work."""
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False):
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -51,6 +53,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     missing = list(dict.fromkeys(missing_sources))
     if not sources and not missing:
         missing.append('No project sources supplied')
+    if catalogue is not None:
+        from framing_catalogue import catalogue_evidence
+        sources = {**sources, **catalogue_evidence(catalogue, project_id)}
     refs = {f'S{i}': ref for i, ref in enumerate(sources, 1)}
     evidence = {key: {'reference': ref, 'text': sources[ref]}
                 for key, ref in refs.items()}
