@@ -20,8 +20,8 @@ objective directly. Do not invent capabilities, evidence or completed tests.
 For the sources output list, use only exact short source IDs (S1, S2, etc.) from the current sources map. Never cite previous framing references or filenames as IDs.
 Return only JSON with the requested fields. Never execute or assign work."""
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None):
-    """One bounded provider call. No automatic retries or mission creation.
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False):
+    """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
     """
@@ -63,12 +63,39 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         data = json.dumps(request, ensure_ascii=False)
     if len(data) > 48000:
         raise ValueError('Source budget exceeded; select relevant excerpts')
-    raw = provider(RULES, data)
-    if not isinstance(raw, str) or len(raw) > 24000:
-        raise ValueError('Invalid provider response size')
-    payload = json.loads(raw)
-    if not isinstance(payload, dict) or set(payload) != set(Store.FRAMING_FIELDS):
-        raise ValueError('Invalid provider response fields')
+    fields = set(Store.FRAMING_FIELDS)
+    schema = {'type': 'object', 'additionalProperties': False,
+              'required': sorted(fields),
+              'properties': {key: {'type': 'string'} if key == 'objective'
+                             else {'type': 'array', 'items': {'type': 'string'}}
+                             for key in fields}}
+    def request(rules):
+        structured = getattr(provider, 'structured', None)
+        raw = structured(rules, data, schema) if callable(structured) else provider(rules, data)
+        if not isinstance(raw, str) or len(raw) > 24000:
+            raise ValueError('Invalid provider response size')
+        return json.loads(raw)
+    payload = request(RULES)
+    def invalid_fields(value):
+        if not isinstance(value, dict):
+            return 'expected object'
+        missing_fields = sorted(fields - set(value))
+        extra_count = len(set(value) - fields)
+        wrong = sorted(k for k in fields & set(value) if k == 'objective' and
+                       (not isinstance(value[k], str) or not value[k].strip()))
+        wrong += sorted(k for k in fields & set(value) if k != 'objective' and
+                        (not isinstance(value[k], list) or any(
+                            not isinstance(x, str) or not x.strip() for x in value[k])))
+        if missing_fields or extra_count or wrong:
+            return f'missing={missing_fields}; extra_count={extra_count}; invalid={wrong}'
+        return ''
+    error = invalid_fields(payload)
+    if error and repair:
+        payload = request(RULES + '\nPrevious response had invalid fields: ' + error +
+                          '. Return the complete required object, with no extra fields.')
+        error = invalid_fields(payload)
+    if error:
+        raise ValueError('Invalid provider response fields: ' + error)
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
     ):
