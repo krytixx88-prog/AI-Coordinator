@@ -95,7 +95,7 @@ Référence : [UX_UI_V1.md](UX_UI_V1.md) et ses maquettes. « Rendu » : image p
 | Importer un projet | Réel | Dossier choisi, synthèse sans IA affichée, annulation sans ajout | `add_project.py` | Enregistrement après import : testé |
 | Créer un projet | Réel | Projet d'essai créé, demande de fondations préparée en moins d'une seconde, non envoyée | `add_project.py` | |
 | Aucun texte coupé en taille réduite | Réel | Projet, Structure, Outils et Paramètres à la souris, les autres en rendu | `theme.py` | |
-| Conformité aux maquettes | Réel | Captures comparées aux cinq références, écarts justifiés dans UX_UI_V1.md | `docs/design/reference/` | Accord visuel de l'utilisateur |
+| Conformité aux maquettes | Réel | Captures comparées aux cinq références, écarts justifiés dans UX_UI_V1.md | `docs/design/reference/`, `docs/design/captures/` | Accord visuel de l'utilisateur |
 
 ## Lot 7 — Exécutable, installateur et logo
 Critères détaillés : [PACKAGING_V1.md](PACKAGING_V1.md).

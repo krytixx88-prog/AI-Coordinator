@@ -88,6 +88,8 @@ Claude : relire branche active et code réel (dashboard_view.py, main_window.py,
 Critères : navigation sans ambiguïté ; sélection commune ; import et nouveau projet testés ; arbre fidèle aux preuves ; huit actions accessibles et sans IA avant envoi ; missions et commandes réellement raccordées ; aucun écran cassé à taille normale/réduite ; tests de non-régression et essais réels Windows à la souris/clavier ; captures des trois écrans et de l'ajout de projet ; actualiser VALIDATION_V1.md et TASKS.md. Publier sur developpement uniquement, sans fusion main ni tag avant accord. Ne pas ajouter de fonctionnalités hors périmètre. Les imperfections non bloquantes sont documentées, pas transformées en nouveau chantier.
 
 ## 7. Réalisation du 23 décembre 2026 (1.0.0rc3)
+Captures des écrans finalisés : [design/captures/](design/captures/README.md).
+
 Écarts assumés avec les maquettes :
 
 | Maquette | Application | Raison |
