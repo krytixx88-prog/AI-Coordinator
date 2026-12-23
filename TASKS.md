@@ -16,3 +16,5 @@ Lot 2.2 partiel : framing.py orchestre un appel fournisseur injecté, budget car
 Validation utilisateur lot 2.2 partiel : Windows/Python 3.14, commit b42d7fe, 21 passed in 0.31s. Contrat et garde-fous testés avec fournisseurs simulés ; collecte réelle et analyse sémantique réelle non validées.
 
 Lot 2.2 collecte : framing_sources.py lit les objets Git du HEAD local figé, références SHA:chemin, budget borné et absences explicites. Aucun fetch, changement de branche ou exécution de code projet. Sélection des chemins par appelant, vérification de l'alignement distant et pertinence sémantique encore nécessaires. Six tests supplémentaires (27 au total), non exécutés. Adaptateur IA réel à traiter séparément.
+
+Validation utilisateur : commit c556cfc, Windows/Python 3.14, 27 passed in 1.44s. Collecteur Git testé sur dépôt temporaire ; actualité distante, sélection sémantique et fournisseur réel restent ouverts.
