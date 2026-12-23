@@ -108,3 +108,6 @@ Imperfection non bloquante : le compte rendu de la dernière veille, dans Outils
 
 ## Additif normatif — pilotage depuis Structure
 Appliquer [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md), sections 3, 5 et 6 : palette sémantique commune, états de travail et validation distincts, arborescence et progression sourcées, cartes d'actions contextuelles conformes à Projet, détail et prochaine étape. Les anciennes captures restent des références graphiques, pas une preuve de conformité fonctionnelle. Cible à réaliser et valider.
+
+## Fondements permanents
+Appliquer [UX1–UX10](FONDEMENTS_IHM.md) à toute évolution et revue de conformité ; identité graphite et références validées conservées.
