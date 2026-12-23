@@ -31,3 +31,6 @@ Chaque lot exige des tests ciblés ; distinguer tests unitaires et intégration 
 Chantier transversal validé : automatisation du cadrage intelligent (PROTOCOLE_CADRAGE.md), à planifier après audit du socle et avant attribution automatique des missions. Les sept phases existantes restent inchangées.
 
 Chantier transversal de maintenance intelligente et auto-amélioration contrôlée : voir docs/MAINTENANCE_INTELLIGENTE.md. Cadrage documenté, implémentation à planifier après catalogue/veille et prérequis d'isolation et de validation. Les phases existantes restent inchangées.
+
+## Mise en conformité opérationnelle prioritaire
+[R1–R6 — référentiel de pilotage intelligent](PILOTAGE_INTELLIGENT.md) : sélection des sources, manifeste, réutilisation, compréhension structurée, pilotage et états cohérents, validation réelle. Cible actée, réalisation non attestée. Suspendre les enrichissements post-V1 jusqu'à mesure de l'utilité ; conserver les validations différées et versions publiées.
