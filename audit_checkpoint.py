@@ -1,8 +1,64 @@
 """Durable audit checkpoints. No automatic execution or retry."""
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
+
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
+
+
+class CheckpointLock:
+    """Exclusive inter-process lock for one checkpoint.
+
+    A sidecar ``<checkpoint>.lock`` file is locked with ``msvcrt.locking`` on
+    Windows and ``flock`` elsewhere. The operating system releases the lock
+    when the process ends, even after an interruption or a brutal kill, so a
+    stale lock file never blocks the next runner.
+    """
+
+    def __init__(self, path):
+        self.path = Path(str(path) + '.lock')
+        self._file = None
+
+    def __enter__(self):
+        self._file = open(self.path, 'a+b')
+        try:
+            if self._file.seek(0, 2) == 0:
+                self._file.write(b'\0')
+                self._file.flush()
+            self._file.seek(0)
+            if os.name == 'nt':
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self._file.close()
+            self._file = None
+            raise RuntimeError('Checkpoint is used by another runner') from None
+        return self
+
+    def __exit__(self, *exc):
+        if self._file is not None:
+            try:
+                self._file.seek(0)
+                if os.name == 'nt':
+                    msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            finally:
+                self._file.close()
+                self._file = None
+        return False
+
+
+def verrou_checkpoint(path):
+    """Context manager protecting one checkpoint against a second runner."""
+    return CheckpointLock(path)
 
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True,
@@ -55,7 +111,10 @@ class AuditCheckpoint:
         return json.loads(row[0])
 
     def save(self, run_id, identifier, result):
-        payload = canonical(result)
+        try:
+            payload = canonical(result)
+        except TypeError:
+            raise ValueError('Result is not JSON-serializable') from None
         if len(payload.encode('utf-8')) > 100000:
             raise ValueError('Result exceeds checkpoint budget')
         with self.transaction() as db:

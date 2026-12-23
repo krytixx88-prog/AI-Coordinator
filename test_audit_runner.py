@@ -1,4 +1,5 @@
 ﻿import json
+import os
 import tempfile
 import subprocess
 import sqlite3
@@ -17,7 +18,118 @@ class Provider:
             'sources':['S999' if self.fail else 'S1']}],
             'risks':[], 'uncertainties':[]})
 
+class EchecProvider:
+    def structured(self, rules, data, schema):
+        raise RuntimeError('Bearer sk-secret123456789 ' + 'x' * 500)
+
+
 class RunnerTests(unittest.TestCase):
+    def _depot(self, folder):
+        root = Path(folder)/'repo'
+        root.mkdir()
+
+        def git(*args):
+            subprocess.check_output(['git','-C',str(root),*args])
+        git('init')
+        git('config','user.name','Test')
+        git('config','user.email','test@example.invalid')
+        (root/'README.md').write_bytes(b'a'*100)
+        git('add','--','README.md')
+        git('commit','-m','fixture')
+        return root
+
+    def test_checkpoint_inside_project_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            for chemin in (root/'audit.sqlite', root/'sous'/'audit.sqlite'):
+                with self.assertRaises(ValueError):
+                    run_audit(root, chemin, Provider(), model_id='test')
+            if os.name == 'nt':      # comparaison de chemins insensible à la casse
+                casse = Path(str(root).upper())/'audit.sqlite'
+                with self.assertRaises(ValueError):
+                    run_audit(root, casse, Provider(), model_id='test')
+
+    def test_invalid_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            for calls in (0, 101, True, 1.5):
+                with self.assertRaises(ValueError):
+                    run_audit(root, Path(folder)/'a.db', Provider(),
+                              model_id='t', max_calls=calls)
+            with self.assertRaises(ValueError):
+                run_audit(root, Path(folder)/'a.db', Provider(), model_id=' ')
+
+    def test_checkpoint_path_with_spaces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'mes audits'/'audit checkpoint.sqlite'
+            db.parent.mkdir()
+            result = run_audit(root, db, Provider(), model_id='test',
+                               max_calls=1, max_bytes=40)
+            self.assertIn(result['status'], ('paused', 'complete'))
+
+    def test_error_journal_records_step_and_bounded_diagnostic(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            result = run_audit(root, db, EchecProvider(), model_id='test',
+                               max_calls=1, max_bytes=40)
+            self.assertEqual(result['status'], 'error')
+            with closing(sqlite3.connect(db)) as conn:
+                etape, diag, type_err = conn.execute(
+                    'SELECT step, diagnostic, error_type FROM audit_errors').fetchone()
+        self.assertEqual((etape, type_err), ('analyse', 'RuntimeError'))
+        self.assertLessEqual(len(diag), 300)
+        self.assertNotIn('sk-secret', diag)
+        self.assertNotIn('x' * 20, diag)             # le texte de l'exception n'est jamais lu
+        self.assertEqual(diag, 'analyse : échec à l’exécution du fournisseur '
+                               'ou du stockage (RuntimeError)')
+
+    def test_unmarked_secret_and_raw_ai_response_are_never_recorded(self):
+        class FuiteProvider:
+            def structured(self, rules, data, schema):
+                raise RuntimeError('hunter2-abcdef123456 '
+                                   '{"findings": ["réponse IA brute"], "cle": "zzz"}')
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            result = run_audit(root, db, FuiteProvider(), model_id='test',
+                               max_calls=1, max_bytes=40)
+            self.assertEqual(result['status'], 'error')
+            with closing(sqlite3.connect(db)) as conn:
+                diag = conn.execute('SELECT diagnostic FROM audit_errors').fetchone()[0]
+        for fuite in ('hunter2', 'abcdef123456', 'findings', 'réponse IA brute', 'zzz'):
+            self.assertNotIn(fuite, diag)
+        self.assertEqual(diag, 'analyse : échec à l’exécution du fournisseur '
+                               'ou du stockage (RuntimeError)')
+
+    def test_error_journal_records_the_save_step(self):
+        from unittest.mock import patch
+        from audit_checkpoint import AuditCheckpoint
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            with patch.object(AuditCheckpoint, 'save',
+                              side_effect=ValueError('écriture refusée')):
+                result = run_audit(root, db, Provider(), model_id='test',
+                                   max_calls=1, max_bytes=40)
+            self.assertEqual(result['status'], 'error')
+            with closing(sqlite3.connect(db)) as conn:
+                etape, diag = conn.execute(
+                    'SELECT step, diagnostic FROM audit_errors').fetchone()
+        self.assertEqual(etape, 'enregistrement')
+        self.assertNotIn('écriture refusée', diag)    # jamais str(exc)
+        self.assertEqual(diag, 'enregistrement : valeur refusée par les contrôles (ValueError)')
+
+    def test_runner_refuses_a_locked_checkpoint(self):
+        from audit_checkpoint import CheckpointLock
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            with CheckpointLock(db):
+                with self.assertRaises(RuntimeError):
+                    run_audit(root, db, Provider(), model_id='test')
+
     def test_resume_and_errors(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)/'repo'
