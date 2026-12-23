@@ -249,6 +249,29 @@ def test_a_wrong_command_is_replaced_before_any_agent_call(world):
         chain.set_commands(run_id, [TEST])
 
 
+def test_checks_import_the_copy_even_with_an_editable_install(world, monkeypatch):
+    monkeypatch.delenv('PYTHONPATH', raising=False)  # as in the real application
+    # An editable install leaves a .pth file that points at the original sources.
+    source, site = world.root / 'src', world.tmp / 'site'
+    source.mkdir()
+    site.mkdir()
+    (source / 'paquet.py').write_text('VALEUR = 1\n', encoding='utf-8')
+    (site / 'x.pth').write_text(str(source), encoding='utf-8')
+    (world.root / 'controle.py').write_text(
+        f'import site\nsite.addsitedir({str(site)!r})\nimport paquet\nprint(paquet.VALEUR, paquet.__file__)\n',
+        encoding='utf-8')
+    sh(world.root, 'add', '--', 'src/paquet.py', 'controle.py')
+    sh(world.root, 'commit', '-m', 'src')
+    def build(cwd, prompt):
+        (cwd / 'src/paquet.py').write_text('VALEUR = 2\n', encoding='utf-8')
+    chain, run_id = world(Scripted('dev', build=build), Scripted('relecteur'),
+                          commands=([sys.executable, 'controle.py'],))
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert run['baseline'][0]['output'].startswith('1 ')
+    assert run['tests']['results'][0]['output'].startswith('2 ')
+
+
 def test_standard_library_tests_do_not_require_pytest(world):
     assert orchestrator.detect_commands(world.root)[0][1:] == ['-m', 'pytest', '-q']
     (world.root / 'test_calc.py').write_text('import unittest', encoding='utf-8')

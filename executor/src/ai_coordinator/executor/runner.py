@@ -135,6 +135,7 @@ def _build_env(spec: CommandSpec) -> dict[str, str]:
         val = os.environ.get(key)
         if val is not None:
             env[key] = val
+    env.update(spec.env_extra)
     env.setdefault("PYTHONUTF8", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")

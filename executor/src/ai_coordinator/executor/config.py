@@ -93,6 +93,7 @@ class CommandSpec:
     cwd: str = "."
     timeout_s: float = 300.0
     env_allowlist: tuple[str, ...] = ()
+    env_extra: tuple[tuple[str, str], ...] = ()  # fixees par l'appelant, jamais lues du TOML
 
     def resolved_cwd(self, repo_path: Path) -> Path:
         """Resout le repertoire de travail et garantit qu'il reste dans repo_path."""

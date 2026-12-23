@@ -810,9 +810,13 @@ class Orchestrator:
             self._git(repo, 'worktree', 'add', '--quiet', '--detach', str(folder), sha)
         self._reset(folder, sha)
         results = []
+        # The project's own environment is often installed in editable mode: it points at the
+        # original folder. The copy must come first, or the tests would check the old code.
+        paths = [str(p) for p in (folder / 'src', folder) if p.is_dir()]
         for index, argv in enumerate(self.runs.run(run_id)['commands']):
             done = run_allowlisted_command(
-                CommandSpec(id=f'verification-{index + 1}', argv=tuple(argv), timeout_s=TEST_TIMEOUT_S),
+                CommandSpec(id=f'verification-{index + 1}', argv=tuple(argv), timeout_s=TEST_TIMEOUT_S,
+                            env_extra=(('PYTHONPATH', os.pathsep.join(paths)),)),
                 repo_path=folder, stop_event=control.event, max_output_bytes=16000)
             if done.status == 'interrupted':
                 raise Stopped
