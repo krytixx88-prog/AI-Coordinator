@@ -10,7 +10,7 @@ Configuration comes from the environment only (never from source):
   local Ollama endpoint ``http://127.0.0.1:11434/v1`` (free, no paid service).
 - ``AI_COORDINATOR_MODEL``: model name, required.
 - ``AI_COORDINATOR_API_KEY``: optional bearer token, never logged.
-- ``AI_COORDINATOR_TIMEOUT_S``: request timeout in seconds (1..300).
+- ``AI_COORDINATOR_TIMEOUT_S``: socket-operation timeout in seconds (1..300), not a total deadline.
 - ``AI_COORDINATOR_MAX_OUTPUT_TOKENS``: output cap sent to the provider.
 - ``AI_COORDINATOR_MAX_RESPONSE_CHARS``: accepted JSON content size.
 """
@@ -55,7 +55,24 @@ def _clean_url(url):
         raise ValueError('AI_COORDINATOR_BASE_URL must be an http(s) URL')
     if parts.username or parts.password:
         raise ValueError('credentials are not allowed in AI_COORDINATOR_BASE_URL')
+    if parts.query or parts.fragment:
+        raise ValueError('query and fragment are not allowed in base URL')
+    if parts.scheme == 'http' and parts.hostname not in ('localhost', '127.0.0.1', '::1'):
+        raise ValueError('Remote providers require HTTPS')
     return url.rstrip('/')
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _bounded(value, minimum, maximum, name, integer=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(name + ' must be numeric')
+    if not minimum <= value <= maximum or (integer and int(value) != value):
+        raise ValueError(name + ' outside allowed bounds')
+    return int(value) if integer else value
 
 
 class OpenAICompatibleProvider:
@@ -77,16 +94,20 @@ class OpenAICompatibleProvider:
         self.timeout_s = (timeout_s if timeout_s is not None
                           else _env_number('AI_COORDINATOR_TIMEOUT_S',
                                            DEFAULT_TIMEOUT_S, 1.0, MAX_TIMEOUT_S))
-        self.max_output_tokens = int(
+        self.max_output_tokens = (
             max_output_tokens if max_output_tokens is not None
             else _env_number('AI_COORDINATOR_MAX_OUTPUT_TOKENS',
                              DEFAULT_MAX_OUTPUT_TOKENS, 1, MAX_OUTPUT_TOKENS))
-        self.max_response_chars = int(
+        self.max_response_chars = (
             max_response_chars if max_response_chars is not None
             else _env_number('AI_COORDINATOR_MAX_RESPONSE_CHARS',
                              DEFAULT_MAX_RESPONSE_CHARS, 100,
                              DEFAULT_MAX_RESPONSE_CHARS))
-        self._opener = opener or urllib.request.urlopen
+        self.timeout_s = _bounded(self.timeout_s, 1, MAX_TIMEOUT_S, 'timeout')
+        self.max_output_tokens = _bounded(self.max_output_tokens, 1, MAX_OUTPUT_TOKENS, 'output tokens', True)
+        self.max_response_chars = _bounded(self.max_response_chars, 1, DEFAULT_MAX_RESPONSE_CHARS, 'response chars', True)
+        self._opener = opener or urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _NoRedirect()).open
 
     def __repr__(self):
         return (f'OpenAICompatibleProvider(model={self.model!r}, '
