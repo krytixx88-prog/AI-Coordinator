@@ -1,6 +1,6 @@
 # Maintenance intelligente et auto-amélioration contrôlée
 
-Statut : cadrage cible, non implémenté. S'applique à AI Coordinator et aux projets explicitement autorisés. Complète VEILLE_OUTILS.md et PROTOCOLE_CADRAGE.md sans remplacer les phases historiques.
+Statut : cadrage cible, non implémenté. Première mise en œuvre proposée, à valider : [ESPACE_PROJET.md](ESPACE_PROJET.md). S'applique à AI Coordinator et aux projets explicitement autorisés. Complète VEILLE_OUTILS.md et PROTOCOLE_CADRAGE.md sans remplacer les phases historiques.
 
 ## Fonctionnement
 Inventorier les outils réellement utilisés, leurs versions, dépendances, licences, usages et projets associés. Comparer aux sources officielles et au catalogue. Détecter mises à jour, vulnérabilités, redondances, code potentiellement mort, branches potentiellement inutilisées et opportunités d'amélioration. Une absence d'activité ne prouve jamais l'inutilité. Signaler données inconnues, limites et faux positifs possibles.

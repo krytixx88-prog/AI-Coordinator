@@ -12,6 +12,13 @@ Exigences validées :
 - **Autorisations** : nouvel outil, envoi de données à un fournisseur non autorisé et dépense exigent un accord explicite.
 - **Livraison** : la première version est opérationnelle quand une demande réelle suit tout le parcours, avec un gain de temps constaté. Les tests automatisés ne suffisent pas.
 
+Évolution demandée, **cadrage à valider avant toute implémentation** — [ESPACE_PROJET.md](ESPACE_PROJET.md) :
+- **Espace projet** : demande libre, missions, résultats et outils compatibles du projet sélectionné, au même endroit.
+- **Huit actions** : auditer, contrôler le code, vérifier les tests, consolider le dépôt, optimiser, vérifier la documentation, nettoyer, rechercher des outils. Elles alimentent le parcours existant, sans exécution parallèle.
+- **Outils** : choix selon les technologies, besoins, capacités, autorisations et ressources. Recherche publique avec licence, sécurité, maturité, compatibilité, maintenance et coûts vérifiés avant toute proposition au catalogue.
+- **Nettoyage** : vérifiable, réversible, validé avant suppression.
+- **Contraintes** : identité visuelle et parcours principal préservés, moteurs existants réutilisés, aucune dépense.
+
 Réalisation : [COORDINATION.md](COORDINATION.md). Connexions constatées : [CONNEXIONS_AGENTS.md](CONNEXIONS_AGENTS.md). Les exigences ci-dessous restent en vigueur.
 
 ## Exigences initiales

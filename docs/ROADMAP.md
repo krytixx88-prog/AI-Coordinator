@@ -7,8 +7,9 @@
 | 3. Exécution automatique | Développé, validé en réel avec SubQ sur un projet jetable |
 | 4. Contrôle et autocorrection | Développé et testé ; correction réelle par une IA à observer |
 | 5. Suivi opérationnel | Développé ; estimations actives après trois mesures par type d'étape |
-| 6. Pilote FICSIT AI | À faire, avec l'accord explicite de l'utilisateur |
-| 7. Livraison Windows | Lanceur et installeur écrits ; installeur non exécuté, nettoyage à décider |
+| 6. Pilote FICSIT AI | Préparé ; première demande à formuler par l'utilisateur dans l'interface |
+| 7. Livraison Windows | Lanceur validé, nettoyage du Bureau fait ; installeur écrit, non exécuté |
+| 8. Espace projet et catalogue | Cadrage à valider : [ESPACE_PROJET.md](ESPACE_PROJET.md). Non commencé |
 
 Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaîne, où l'application pilote les agents. Il reste une option pour qu'une IA distante pilote l'application.
 
