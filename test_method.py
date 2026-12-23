@@ -454,3 +454,9 @@ def test_the_survey_follows_the_tracking_document_and_says_what_was_left_out(des
     service.reflect(service.project, str(root), idee)
     survey = prompts[1].split('"releve": "')[1].split('", "')[0]
     assert 'Écran | En cours' in survey and 'Moteur' not in survey and 'PLAN.md' not in survey   # only what changed
+
+
+def test_the_next_step_inherits_the_priority_of_its_chantier():
+    kept, _ = method.settle(['route | ajouter | @b ; priorité 2 | Deuxième', 'route | ajouter | @a ; priorité objectif n°1 | Premier',
+                             'route | ajouter | @r ; dans @a | Reste du premier'], [])
+    assert method.next_step(method.reference([_cadrage(kept)]))['text'] == 'Reste du premier'

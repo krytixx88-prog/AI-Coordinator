@@ -7,6 +7,8 @@
 | 1. Base saine | Testé le 24/12 | A1 à A4 et D2 corrigés ; 6 essais échouaient avant, réussissent après ; suite : 398 réussis, 1 ignoré, 9 sous-tests |
 | 2. Contrat de reprise | Testé le 24/12 | Réponse simulée à trois niveaux, avec bloqué, à tester et suspendu, juste dans Structure ; 628 éléments d'anciens cadrages relus à l'identique ; suite : 401 réussis, 1 ignoré, 9 sous-tests |
 | 3. Relevé et omissions | Testé le 24/12 | FICSIT AI `efe570b` : 378 lignes relevées sans IA en 0,6 s, dont 53 des 54 chantiers et sous-chantiers de la référence (98 %) ; oublis et écarts dits dans la proposition ; actualisation limitée aux lignes nouvelles ou modifiées ; Structure signale les documents changés ; suite : 402 réussis, 1 ignoré, 9 sous-tests |
+| 4. Mesure R6 | **Démontré le 24/12**, une fois avec la version finale | Voir [Mesure R6](#mesure-r6-du-24-décembre) ; suite : 404 réussis, 1 ignoré, 9 sous-tests |
+| 7. Agents supplémentaires | Étudié, rien d'essayé | [Étude ChatGPT et préparation de Codex](ETUDE_CHATGPT.md) ; forfait Codex épuisé jusqu'au 26/12 à 23 h 39 |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
 
@@ -98,6 +100,34 @@ Durées : temps de travail de Claude dans cette session, essais compris, sans le
 **Ordre conseillé :** 1, 2, 3, 4, puis 5, 6, 8, 9. Le lot 7 s'insère dès qu'un agent est disponible : Codex après le 26 décembre à 23 h 39. Les lots 5 et 2 peuvent avancer en parallèle après le lot 1, car ils ne touchent pas les mêmes fichiers.
 
 **Point d'arrêt :** si le lot 4 manque ses cibles, corriger la cause mesurée avant le lot 8. Si le lot 8 ne montre aucun gain de temps humain, simplifier avant tout ajout.
+
+### Mesure R6 du 24 décembre
+Vraie IA (Claude, par abonnement), copie de FICSIT AI au commit `efe570b`, comparée au référentiel indépendant de 106 éléments. L'application ne lit jamais ce référentiel. Le rapprochement est relu à la main.
+
+| Critère | Cible | Obtenu |
+|---|---|---|
+| Chantiers | 80 % | 20 sur 20 (9 sur 20 avant les lots 1 à 4) |
+| Sous-chantiers | 80 % | 34 sur 34, dont 10 sans état (F1 à F5, V-1 à V-5) |
+| Dépendances | 80 % | 7 sur 8 ; manque « garder la copie Mission3 » |
+| Validations historiques | 80 % | 11 sur 12 ; manque la version 0.5.0 installée |
+| Travaux restants | 80 % | 11 sur 12 ; le nombre de capacités manquantes n'est pas repris |
+| Priorités | 100 % | 6 sur 6 |
+| Prochaines étapes | 80 % | 8 sur 8, dans l'ordre |
+| Pièges à ne pas annoncer comme faits | 100 % | 6 sur 6 |
+| Inventions | 0 | Aucune vue ; tous les nombres cités existent dans les documents |
+| Lignes relevées oubliées | dites | 0 sur 339 ; 308 reprises, 31 écartées avec raison |
+| Première reprise | 5 min | 4 min 22 s, un appel |
+| Reprise inchangée | 60 s, aucun appel | 0,1 s, aucun appel |
+| Reprise après deux lignes modifiées | — | 35 s, un appel ; 3 modifications, le reste intact |
+
+Causes de lenteur mesurées puis corrigées, de 503 s à 262 s : la réponse était rédigée deux fois (61 000 jetons produits pour 16 000 utiles), l'effort de réflexion était trop élevé une fois le relevé fourni, et des documents partaient en double. Un effort encore plus faible prenait environ 2 min mais perdait des règles d'ordre et des dépendances : écarté.
+
+Limites :
+- La durée varie d'un appel à l'autre : 284 s et 331 s avec des réglages proches. Les 5 minutes ne sont pas garanties.
+- Les réglages ont été ajustés sur ce seul projet. Un autre projet reste à mesurer.
+- 11 documents longs ne sont relevés qu'en partie ; l'application les nomme.
+- L'analyse signale deux priorités concurrentes sans dire que TASKS les numérote.
+
 
 ## 5. Règles d'exécution
 - Un seul agent écrit dans un fichier à la fois. `framing_sources.py` et `reflection.py` sont visés par la branche `feature/r2-source-sections`, encore active : la terminer ou la geler avant les lots 1 et 3. Ses idées (sections, intention, révision unique) et ses tests sont réutilisables, son fichier actuel ne l'est pas.

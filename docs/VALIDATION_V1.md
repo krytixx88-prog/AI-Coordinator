@@ -196,3 +196,11 @@ Aucune n'est présentée comme acquise.
 4. **Nettoyage d'un projet réel** et retrait des anciens dossiers du Bureau : au choix de l'utilisateur.
 5. **Autre PC, ou compte sans Python** : installation non essayée.
 6. **Validation de la 1.0.1 par l'utilisateur** : `main` et `v1.0.0` restent inchangés jusque-là.
+
+## Reprise fidèle d'un projet — 24 décembre 2026
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Reprendre FICSIT AI fidèlement | Réel | [Mesure R6](PLAN_COORDINATION.md#mesure-r6-du-24-décembre) : 20 chantiers sur 20, 262 s, aucune invention vue | `framing_sources.py`, `method.py`, `reflection.py` | Un seul projet mesuré ; durée variable ; pas encore dans la version installée |
+| Ne rien relire quand rien n'a changé | Réel | 0,1 s, aucun appel | `coordination.py` | |
+| Ne traiter que les lignes modifiées | Réel | Deux lignes changées : 35 s, trois modifications exactes | `framing_sources.py` | |
+| Dire ce qui a été écarté ou oublié | Réel | 31 lignes écartées avec raison, 11 documents incomplets nommés | `method.py` | |

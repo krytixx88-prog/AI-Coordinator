@@ -18,7 +18,7 @@ from pathlib import Path
 
 from agents import READ, AgentError
 from framing import analyze
-from framing_sources import collect_project
+from framing_sources import collect_project, inventaire, selection
 from local_history import prefix
 
 OPINION_SCHEMA = {
@@ -185,11 +185,18 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     """
     revision = head(root)
     agent = pool.coordinator()
-    donnees = collect_project(root, precedents=precedents)
+    surveyed = bool((method or {}).get('releve'))
+    if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
+        deja = set(method.get('releve_documents', ()))
+        autres = [c for c in selection(inventaire(root)[1]) if c not in deja]
+        donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=6000)
+        donnees['manifeste'] = donnees['etat']['courants']
+    else:
+        donnees = collect_project(root, precedents=precedents)
     sources, absent = donnees['sources'], donnees['missing']
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
-    if donnees.get('structure') and not (method or {}).get('releve'):
+    if donnees.get('structure') and not surveyed:
         # Extraction déterministe : l'IA comprend et rapproche, elle n'a pas à
         # retrouver seule les titres, tableaux et listes déjà écrits.
         sources['structure déterministe des documents (titres, tableaux, listes)'] = donnees['structure']
@@ -198,7 +205,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     with snapshot(root, revision) as (folder, files):
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
-                store, project_id, idea, sources, [], _AgentProvider(selected, folder, cancel),
+                store, project_id, idea, sources, [],
+                _AgentProvider(selected.lighter() if surveyed else selected, folder, cancel),
                 parent_id=parent_id, repair=True, tools=tools, method=method,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
             cancel, select=lambda excluded: pool.coordinator(exclude=excluded))

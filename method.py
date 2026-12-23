@@ -110,9 +110,16 @@ def next_step(items):
     feuilles = [(rang, i) for rang, i in enumerate(route) if i['id'] not in parents]
     if not feuilles:
         return None
-    return min(feuilles, key=lambda pa: (pa[1].get('priority') is None and
-                                         (2 if not pa[1].get('priority_text') else 1),
-                                         pa[1].get('priority') or 0, pa[0]))[1]
+    connus = {i['id']: i for i in items}
+
+    def ordre(paire):
+        # Un travail sans priorité propre porte celle du chantier qui le contient.
+        item = paire[1]
+        while item.get('priority') is None and not item.get('priority_text') and item.get('parent') in connus:
+            item = connus[item['parent']]
+        return (0 if item.get('priority') is not None else 1 if item.get('priority_text') else 2,
+                item.get('priority') or 0, paire[0])
+    return min(feuilles, key=ordre)[1]
 
 
 RULES = """
@@ -161,21 +168,28 @@ in critique."""
 
 
 TAKEOVER = """
-releve is the application's own survey of the project's documents: every heading, table row, step and
-bullet, each with an id such as R12, in document order; the title rows (#) give the section. It is
-complete unless releve_incomplet names a document: do not open the surveyed documents again to look
-for other lines, and open code or tests only to settle a contradiction. Account for every R line:
+releve is the application's own survey of the project's documents: headings, table rows, steps and
+bullets, each with an id such as R12, in document order; the title rows (#) give the section. The survey
+already did the searching: answer from it directly, without opening files, except one that settles a
+contradiction. releve_incomplet names documents of which only secondary prose was left out: the
+application tells the user, do not open them. Account for every R line:
 - taken: in the target of the method line that carries it, add its ids: "@k3 ; dans @k ; à tester ; R12, R40".
   The same chantier described in several places is one method line carrying all its ids. The application
   adds the exact source itself: write no source in brackets for these lines;
 - set aside: one line "route | écarter | R50-R75, R80 | reason", grouping ids that share the same reason
   (history already closed, technical detail of a chantier already taken, explanation, not work).
+Work through the survey in order and write the lines as you go, without drafting them first.
+Be economical: one method line per piece of work, never one per explanation. A rule, limit, measure or
+technical detail joins the line it concerns by its id, or is set aside with its neighbours in one range.
+Outside route, at most 12 lines in all: vision, requirements, architecture, quality, delivery.
 Never set aside an open, blocked, suspended or remaining item, a priority, a prerequisite, or a result
 validated in real use. Such results are lines of their own (acquis, with "preuve ..." saying how they were
 validated); something placed, coded or announced but not validated is never acquis. A chantier that lists numbered lots
 or cases gets one line per lot or case, « dans » that chantier. What the documents rank as next steps carries
 "priorité 1", "priorité 2"... in that order, and a rule such as "A before B" is written on both lines: priorité on A, après on B.
-Keep each text under 30 words: name first, then what is done and what remains. When the reference is not
+Steps said to be cumulative or in order each come « après » the previous one. What is blocked is bloqué, on
+a line of its own when only one case of a lot is blocked, with the cause.
+Keep each text under 18 words: name first, then what remains, blocks or must come first. When the reference is not
 empty, releve holds only new or edited lines: change the elements concerned with modifier, add the
 new ones, set aside what is already there. Keep proposal, critique and the other fields short."""
 

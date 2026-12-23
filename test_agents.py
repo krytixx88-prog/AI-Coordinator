@@ -258,3 +258,18 @@ def test_temporary_failure_cache_honors_provider_retry_after(tmp_path):
     assert pool.status('a').state == 'unavailable' and len(probes) == 1
     time.sleep(0.07)
     assert pool.status('a').ready and len(probes) == 2
+
+
+def test_a_long_answer_is_written_once_and_only_an_empty_list_may_be_left_out(monkeypatch, tmp_path):
+    schema = {'type': 'object', 'additionalProperties': False, 'required': ['objective', 'risks'],
+              'properties': {'objective': {'type': 'string'}, 'risks': {'type': 'array', 'items': {'type': 'string'}}}}
+    seen, answer = [], ['{"objective": "x"}']
+    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (
+        seen.append(argv), (0, json.dumps({'type': 'result', 'result': answer[0]}), ''))[1])
+    agent = ClaudeAgent('x')
+    light = agent.lighter()
+    assert light.run('x', cwd=tmp_path, schema=schema).data == {'objective': 'x', 'risks': []}
+    assert '--json-schema' not in seen[-1] and light.effort == agent.write_effort and not agent.once
+    answer[0] = '{"risks": []}'
+    with pytest.raises(AgentError, match='objective'):
+        light.run('x', cwd=tmp_path, schema=schema)

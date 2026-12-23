@@ -169,7 +169,8 @@ class CoordinationService:
             from framing_sources import empreinte, relever
 
             releve = relever(root, precedents, connus=connus)
-            methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"]}
+            methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
+                        "releve_documents": releve["documents"]}
             empreintes = [*connus, *map(empreinte, releve["elements"].values())]
         manifeste_sortie: dict = {}
         framing_id, agent = reflect(

@@ -17,6 +17,7 @@ directory. Tests are run by the orchestrator, with commands the user approved.
 from __future__ import annotations
 
 import glob
+import copy
 import json
 import math
 import os
@@ -335,6 +336,10 @@ class Agent:
         """Return (text, data or None, extra cost, usage)."""
         raise NotImplementedError
 
+    def lighter(self):
+        """The same agent for work whose facts are already gathered: less reflection, when it can."""
+        return self
+
     def run(self, prompt, *, cwd, mode=READ, schema=None, timeout=1200.0, cancel=None):
         if mode == WRITE and not self.can_write:
             raise AgentError('failed', f'{self.label} ne modifie pas de fichiers.')
@@ -361,6 +366,8 @@ class ClaudeAgent(Agent):
         self.effort = effort
         self.write_effort = write_effort
         self._limits = None  # last ``rate_limit_info`` reported by a real call
+        self._origin = self
+        self.once = False    # long answers: plain JSON, checked here, instead of a draft then a copy
         self._memory = None
 
     def remember_in(self, path):
@@ -387,6 +394,12 @@ class ClaudeAgent(Agent):
             return AgentStatus('unavailable', 'Connexion facturée à l’usage refusée : '
                                'utilisez la connexion par abonnement.')
         return self.read_limits(self._limits)
+
+    def lighter(self):
+        same = copy.copy(self)
+        same.effort = self.write_effort    # 'low' was measured: faster, but it lost order rules and dependencies
+        same.once = True
+        return same
 
     def read_limits(self, info, now=None):
         """Availability from the limits Claude attached to its last answer."""
@@ -422,7 +435,10 @@ class ClaudeAgent(Agent):
                 '--permission-mode', 'acceptEdits' if mode == WRITE else 'dontAsk',
                 '--model', self.model,
                 '--effort', self.write_effort if mode == WRITE else self.effort]
-        if schema is not None:
+        if schema is not None and self.once:
+            prompt += ('\n\n--- FORMAT ---\nYour whole reply is one JSON object matching this schema, written once, with no '
+                       'text around it. Do not draft it beforehand.\n' + json.dumps(schema))
+        elif schema is not None:
             argv += ['--json-schema', json.dumps(schema)]
         code, out, err = run_process(argv, stdin=prompt, cwd=cwd, timeout=timeout, cancel=cancel)
         try:
@@ -435,7 +451,7 @@ class ClaudeAgent(Agent):
         limits = [m['rate_limit_info'] for m in messages
                   if m.get('type') == 'rate_limit_event' and isinstance(m.get('rate_limit_info'), dict)]
         if limits:
-            self._limits = limits[-1]
+            self._limits = self._origin._limits = limits[-1]
             if self._memory is not None:
                 try:
                     self._memory.write_text(json.dumps(self._limits), encoding='utf-8')
@@ -457,7 +473,14 @@ class ClaudeAgent(Agent):
         # total_cost_usd is a list-price estimate, not a bill. Only the explicit
         # "no overage" flag proves that the subscription covered the call.
         covered = bool(limits) and all(info.get('isUsingOverage') is False for info in limits)
-        return text, answer.get('structured_output'), 0.0 if covered else None, usage
+        data = answer.get('structured_output')
+        if schema is not None and self.once:
+            # An empty list left out must not cost the whole answer; anything else is still refused.
+            data = extract_object(text)
+            for key in set(schema.get('required', ())) - set(data):
+                if schema['properties'][key].get('type') == 'array':
+                    data[key] = []
+        return text, data, 0.0 if covered else None, usage
 
 
 class CodexAgent(Agent):

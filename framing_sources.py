@@ -148,8 +148,9 @@ def extraire_structure(texte, *, max_chars=6000):
     return '\n'.join(sortie)
 
 
-RELEVE_MAX = 60000         # characters transmitted for the whole survey
-RELEVE_ENTREE = 300
+RELEVE_MAX = 52000         # characters transmitted for the whole survey
+RELEVE_ENTREE = 240       # prose and headings
+RELEVE_ETAT = 600         # rows and steps that follow work: their end often says what blocks
 # Header of a table that follows work: its rows come before the prose of the other documents.
 SUIVI = re.compile(r'\b(?:[ée]tats?|statuts?|status|state|avancement|progress|lots?|[ée]tapes?|steps?|phases?|'
                    r'jalons?|milestones?|chantiers?|t[âa]ches?|tasks?|priorit\w+)\b', re.I)
@@ -258,7 +259,8 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
             if (chemin, e['ligne']) in vus or not garder(e):
                 continue
             texte = ' '.join(e['texte'].split())
-            texte = texte if len(texte) <= RELEVE_ENTREE else texte[:RELEVE_ENTREE].rsplit(' ', 1)[0] + '…'
+            limite = RELEVE_ETAT if e.get('suivi') else RELEVE_ENTREE
+            texte = texte if len(texte) <= limite else texte[:limite].rsplit(' ', 1)[0] + '…'
             if connus and empreinte({'source': chemin, 'texte': texte}) in connus:
                 continue
             if len(texte) + 12 > reste:
@@ -270,7 +272,7 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     rang = {c: n for n, c in enumerate(dict.fromkeys(c for c, _ in passes))}
     trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
     elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
-    return {'revision': revision, 'elements': elements, 'laisses': list(dict.fromkeys(laisses))}
+    return {'revision': revision, 'elements': elements, 'documents': list(rang), 'laisses': list(dict.fromkeys(laisses))}
 
 
 def texte_releve(elements):
