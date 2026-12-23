@@ -77,12 +77,12 @@ def test_legacy_migration(tmp_path):
     assert Store(path).mission_events('m')[0]['reason'] == 'migration_baseline'
     assert len(store.mission_events('m')) == 1
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 3
 
 def test_future_schema_rejected(tmp_path):
     path = tmp_path / 'future.db'
     with sqlite3.connect(path) as db:
-        db.execute('PRAGMA user_version=3')
+        db.execute('PRAGMA user_version=4')
     with pytest.raises(ValueError):
         Store(path)
 
@@ -141,9 +141,53 @@ def test_v1_to_v2_preserves_journal(tmp_path):
     p = store.add_project('A','owner/a')
     m = store.add_mission(p,'Test')
     with store.transaction() as db:
+        db.execute('DROP TABLE framing_missions')
+        db.execute('DROP TABLE framing_decisions')
         db.execute('DROP TABLE framings')
         db.execute('PRAGMA user_version=1')
     migrated = Store(path)
     assert migrated.missions(p)[0]['id'] == m
     assert len(migrated.mission_events(m)) == 1
     assert migrated.framings(p) == []
+
+def test_approved_framing_creates_pending_once(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    p = store.add_project('A','owner/a')
+    payload = framing_payload()
+    payload.update(missing_sources=[], acceptance=['Tests pass'], lots=['First','Second'])
+    key = store.add_framing(p,'Idea',payload)
+    with pytest.raises(ValueError):
+        store.create_framing_missions(key)
+    store.decide_framing(key,'approved','user','Reviewed')
+    assert store.missions(p) == []
+    ids = store.create_framing_missions(key)
+    assert store.create_framing_missions(key) == ids
+    assert [m['state'] for m in store.missions(p)] == ['pending','pending']
+    assert [m['title'] for m in store.missions(p)] == ['First','Second']
+    with pytest.raises(ValueError):
+        store.decide_framing(key,'rejected','user','Changed')
+
+def test_unresolved_framing_cannot_be_approved(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    p = store.add_project('A','owner/a')
+    key = store.add_framing(p,'Idea',framing_payload())
+    with pytest.raises(ValueError):
+        store.decide_framing(key,'approved','user','Reviewed')
+    store.decide_framing(key,'correction','user','Missing evidence')
+    with pytest.raises(ValueError):
+        store.create_framing_missions(key)
+    assert store.missions(p) == []
+
+def test_v2_to_v3_preserves_drafts(tmp_path):
+    path = tmp_path / 'state.db'
+    store = Store(path)
+    p = store.add_project('A','owner/a')
+    key = store.add_framing(p,'Idea',framing_payload())
+    with store.transaction() as db:
+        db.execute('DROP TABLE framing_missions')
+        db.execute('DROP TABLE framing_decisions')
+        db.execute('PRAGMA user_version=2')
+    reopened = Store(path)
+    assert reopened.framings(p)[0]['id'] == key
+    with pytest.raises(ValueError):
+        reopened.create_framing_missions(key)
