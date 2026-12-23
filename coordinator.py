@@ -9,7 +9,7 @@ class Store:
         with self.transaction() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise ValueError('Unsupported database schema version')
             db.execute('CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, repository TEXT NOT NULL, branch TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS missions(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL, state TEXT NOT NULL DEFAULT \'pending\')')
@@ -28,6 +28,63 @@ class Store:
                     idea TEXT NOT NULL, payload TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
                 db.execute('PRAGMA user_version=2')
+
+            if version < 3:
+                db.execute("""CREATE TABLE framing_decisions(
+                    framing_id TEXT PRIMARY KEY REFERENCES framings(id),
+                    decision TEXT NOT NULL CHECK(decision IN ('approved','rejected','correction')),
+                    actor TEXT NOT NULL, reason TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+                db.execute("""CREATE TABLE framing_missions(
+                    framing_id TEXT NOT NULL REFERENCES framings(id),
+                    lot_index INTEGER NOT NULL, mission_id TEXT NOT NULL UNIQUE REFERENCES missions(id),
+                    PRIMARY KEY(framing_id,lot_index))""")
+                db.execute('PRAGMA user_version=3')
+
+    def decide_framing(self, framing_id, decision, actor, reason):
+        """Record one explicit decision on an immutable draft."""
+        if decision not in ('approved', 'rejected', 'correction'):
+            raise ValueError('Invalid decision')
+        if any(not isinstance(v, str) or not v.strip() for v in (actor, reason)):
+            raise ValueError('Actor and reason required')
+        with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT payload FROM framings WHERE id=?', (framing_id,)).fetchone()
+            if row is None:
+                raise ValueError('Unknown framing')
+            if db.execute('SELECT 1 FROM framing_decisions WHERE framing_id=?', (framing_id,)).fetchone():
+                raise ValueError('Framing already decided')
+            payload = json.loads(row[0])
+            if decision == 'approved' and (payload['questions'] or payload['missing_sources']
+                                           or not payload['acceptance']):
+                raise ValueError('Resolve open questions and missing sources; define acceptance')
+            db.execute('INSERT INTO framing_decisions(framing_id,decision,actor,reason) VALUES(?,?,?,?)',
+                       (framing_id, decision, actor, reason))
+
+    def create_framing_missions(self, framing_id):
+        """Explicitly create pending missions once, preserving the approved draft."""
+        with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("""SELECT f.project_id,f.payload,d.decision FROM framings f
+                LEFT JOIN framing_decisions d ON d.framing_id=f.id WHERE f.id=?""",
+                (framing_id,)).fetchone()
+            if row is None or row[2] != 'approved':
+                raise ValueError('Approved framing required')
+            existing = db.execute('SELECT mission_id FROM framing_missions WHERE framing_id=? ORDER BY lot_index',
+                                  (framing_id,)).fetchall()
+            if existing:
+                return [r[0] for r in existing]
+            project_id, raw, _ = row
+            payload = json.loads(raw)
+            titles = payload['lots'] or [payload['objective']]
+            ids = []
+            for index, title in enumerate(titles):
+                key = str(uuid4())
+                db.execute('INSERT INTO missions(id,project_id,title) VALUES(?,?,?)', (key,project_id,title))
+                self._event(db,key,None,'pending','framing_approved')
+                db.execute('INSERT INTO framing_missions VALUES(?,?,?)', (framing_id,index,key))
+                ids.append(key)
+            return ids
 
     FRAMING_FIELDS = (
         'objective', 'sources', 'requirements', 'assumptions', 'exclusions',
