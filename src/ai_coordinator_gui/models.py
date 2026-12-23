@@ -65,6 +65,7 @@ class ProjectRecord:
     git_branch: str = ""
     git_commit: str = ""
     git_remote: str = ""
+    coordination_id: str = ""   # identifiant du projet dans le Store de cadrage
     created_at: str = ""
     updated_at: str = ""
 
@@ -87,6 +88,7 @@ class ProjectRecord:
             "git_branch": self.git_branch,
             "git_commit": self.git_commit,
             "git_remote": self.git_remote,
+            "coordination_id": self.coordination_id,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -110,6 +112,7 @@ class ProjectRecord:
             git_branch=str(raw.get("git_branch", "")).strip(),
             git_commit=str(raw.get("git_commit", "")).strip(),
             git_remote=str(raw.get("git_remote", "")).strip(),
+            coordination_id=str(raw.get("coordination_id", "")).strip(),
             created_at=str(raw.get("created_at", "")).strip(),
             updated_at=str(raw.get("updated_at", "")).strip(),
         )

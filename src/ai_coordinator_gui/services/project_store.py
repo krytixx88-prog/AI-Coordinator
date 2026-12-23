@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import os
@@ -285,6 +286,22 @@ class ProjectStore:
             intent_drafts=drafts,
         )
         return updated
+
+    def set_coordination_id(self, project_id: str, coordination_id: str | None) -> None:
+        """Retient l'identifiant du projet dans le Store de cadrage, sans copier ses données."""
+        records, _ = self.load()
+        raw, _ = self._read_raw()
+        last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
+        drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
+        found = False
+        for i, rec in enumerate(records):
+            if rec.project_id == project_id:
+                records[i] = replace(rec, coordination_id=(coordination_id or "").strip())
+                found = True
+        if not found:
+            raise ProjectStoreError(f"Projet introuvable : {project_id}")
+        self._write_raw(records, last_selected_project_id=last_id if isinstance(last_id, str) else None,
+                        intent_drafts=drafts)
 
     def remove_project(self, project_id: str) -> None:
         records, _ = self.load()
