@@ -77,12 +77,12 @@ def test_legacy_migration(tmp_path):
     assert Store(path).mission_events('m')[0]['reason'] == 'migration_baseline'
     assert len(store.mission_events('m')) == 1
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 3
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
 
 def test_future_schema_rejected(tmp_path):
     path = tmp_path / 'future.db'
     with sqlite3.connect(path) as db:
-        db.execute('PRAGMA user_version=4')
+        db.execute('PRAGMA user_version=5')
     with pytest.raises(ValueError):
         Store(path)
 
@@ -141,6 +141,7 @@ def test_v1_to_v2_preserves_journal(tmp_path):
     p = store.add_project('A','owner/a')
     m = store.add_mission(p,'Test')
     with store.transaction() as db:
+        db.execute('DROP TABLE framing_revisions')
         db.execute('DROP TABLE framing_missions')
         db.execute('DROP TABLE framing_decisions')
         db.execute('DROP TABLE framings')
@@ -184,6 +185,7 @@ def test_v2_to_v3_preserves_drafts(tmp_path):
     p = store.add_project('A','owner/a')
     key = store.add_framing(p,'Idea',framing_payload())
     with store.transaction() as db:
+        db.execute('DROP TABLE framing_revisions')
         db.execute('DROP TABLE framing_missions')
         db.execute('DROP TABLE framing_decisions')
         db.execute('PRAGMA user_version=2')
@@ -191,3 +193,50 @@ def test_v2_to_v3_preserves_drafts(tmp_path):
     assert reopened.framings(p)[0]['id'] == key
     with pytest.raises(ValueError):
         reopened.create_framing_missions(key)
+
+
+def test_revision_history_and_missions(tmp_path):
+    path = tmp_path / 'state.db'
+    store = Store(path)
+    p = store.add_project('A','owner/a')
+    old = store.add_framing(p,'Idea',framing_payload())
+    store.decide_framing(old,'correction','user','Missing evidence')
+    payload = framing_payload()
+    payload.update(missing_sources=[], acceptance=['Tests pass'])
+    new = store.add_framing(p,'Idea',payload,parent_id=old)
+    with pytest.raises(ValueError):
+        store.add_framing(p,'Idea',payload,parent_id=old)
+    with pytest.raises(ValueError):
+        store.create_framing_missions(old)
+    store.decide_framing(new,'approved','user','Reviewed')
+    rows = Store(path).framings(p)
+    assert rows[0]['decision'] == 'correction'
+    assert rows[0]['reason'] == 'Missing evidence'
+    assert rows[1]['parent_id'] == old
+    assert rows[1]['decision'] == 'approved'
+    assert len(store.create_framing_missions(new)) == 1
+
+def test_revision_requires_same_project_and_correction(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    a = store.add_project('A','owner/a')
+    b = store.add_project('B','owner/b')
+    old = store.add_framing(a,'Idea',framing_payload())
+    with pytest.raises(ValueError):
+        store.add_framing(a,'Idea',framing_payload(),parent_id=old)
+    store.decide_framing(old,'correction','user','Review')
+    with pytest.raises(ValueError):
+        store.add_framing(b,'Idea',framing_payload(),parent_id=old)
+    assert store.framings(b) == []
+
+def test_v3_to_v4_preserves_decision(tmp_path):
+    path = tmp_path / 'state.db'
+    store = Store(path)
+    p = store.add_project('A','owner/a')
+    old = store.add_framing(p,'Idea',framing_payload())
+    store.decide_framing(old,'correction','user','Review')
+    with store.transaction() as db:
+        db.execute('DROP TABLE framing_revisions')
+        db.execute('PRAGMA user_version=3')
+    reopened = Store(path)
+    assert reopened.framings(p)[0]['decision'] == 'correction'
+    reopened.add_framing(p,'Idea',framing_payload(),parent_id=old)
