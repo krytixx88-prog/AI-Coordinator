@@ -9,7 +9,7 @@ class Store:
         with self.transaction() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version > 3:
+            if version > 4:
                 raise ValueError('Unsupported database schema version')
             db.execute('CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, repository TEXT NOT NULL, branch TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS missions(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL, state TEXT NOT NULL DEFAULT \'pending\')')
@@ -40,6 +40,12 @@ class Store:
                     lot_index INTEGER NOT NULL, mission_id TEXT NOT NULL UNIQUE REFERENCES missions(id),
                     PRIMARY KEY(framing_id,lot_index))""")
                 db.execute('PRAGMA user_version=3')
+
+            if version < 4:
+                db.execute("""CREATE TABLE framing_revisions(
+                    child_id TEXT PRIMARY KEY REFERENCES framings(id),
+                    parent_id TEXT NOT NULL UNIQUE REFERENCES framings(id))""")
+                db.execute('PRAGMA user_version=4')
 
     def decide_framing(self, framing_id, decision, actor, reason):
         """Record one explicit decision on an immutable draft."""
@@ -92,7 +98,7 @@ class Store:
         'missing_sources',
     )
 
-    def add_framing(self, project_id, idea, payload):
+    def add_framing(self, project_id, idea, payload, *, parent_id=None):
         """Persist a draft only; never create or assign a mission."""
         if not isinstance(idea, str) or not idea.strip():
             raise ValueError('Idea required')
@@ -108,15 +114,30 @@ class Store:
                 raise ValueError('Invalid framing field: ' + field)
         key = str(uuid4())
         with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if parent_id is not None:
+                parent = db.execute("""SELECT f.project_id,d.decision FROM framings f
+                    LEFT JOIN framing_decisions d ON d.framing_id=f.id WHERE f.id=?""",
+                    (parent_id,)).fetchone()
+                if parent != (project_id, 'correction'):
+                    raise ValueError('Parent must request correction in the same project')
+                if db.execute('SELECT 1 FROM framing_revisions WHERE parent_id=?', (parent_id,)).fetchone():
+                    raise ValueError('Parent already revised')
             db.execute('INSERT INTO framings(id,project_id,idea,payload) VALUES(?,?,?,?)',
                        (key, project_id, idea, json.dumps(payload, ensure_ascii=False)))
+            if parent_id is not None:
+                db.execute('INSERT INTO framing_revisions VALUES(?,?)', (key,parent_id))
         return key
 
     def framings(self, project_id):
         with self.transaction() as db:
             db.row_factory = sqlite3.Row
             rows = [dict(row) for row in db.execute(
-                'SELECT * FROM framings WHERE project_id=? ORDER BY rowid', (project_id,))]
+                """SELECT f.*, r.parent_id, d.decision, d.actor, d.reason,
+                    d.created_at AS decided_at FROM framings f
+                    LEFT JOIN framing_revisions r ON r.child_id=f.id
+                    LEFT JOIN framing_decisions d ON d.framing_id=f.id
+                    WHERE f.project_id=? ORDER BY f.rowid""", (project_id,))]
             for row in rows:
                 row['payload'] = json.loads(row['payload'])
             return rows
