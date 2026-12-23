@@ -4,3 +4,5 @@ Lot 1 : persistance projets/missions, transitions atomiques et récupération ex
 Cadrage intelligent : protocole documenté et obligatoire dans AGENTS.md ; automatisation, tests et validation réelle à faire. Voir docs/PROTOCOLE_CADRAGE.md.
 
 Lot 1 — mise à jour : migration SQLite v0→v1, journal atomique création/transitions/reprise et confirmation explicite workers_stopped=True implémentés. Dix tests présents, non exécutés lors de cette livraison. Validation Windows/Python 3.12 et arrêt réel des workers restent ouverts ; aucun worker connecté. La confirmation est déclarative, pas une preuve d'arrêt. Commits 2b91d56 et 1705b5a.
+
+Validation utilisateur du 23/12/2026 : Windows, environnement Python 3.14, pytest 9.2.0, 10 passed in 0.32s. SHA local non communiqué. Socle testé ; Python 3.12 et arrêt réel des workers restent à valider. L'arrêt des workers sera traité avec les adaptateurs réels.
