@@ -82,7 +82,7 @@ class Store:
                 return [r[0] for r in existing]
             project_id, raw, _ = row
             payload = json.loads(raw)
-            titles = payload['lots'] or [payload['objective']]
+            titles = payload['lots']
             ids = []
             for index, title in enumerate(titles):
                 key = str(uuid4())
