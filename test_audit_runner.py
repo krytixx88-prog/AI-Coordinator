@@ -1,7 +1,8 @@
-import json
+﻿import json
 import tempfile
 import subprocess
 import sqlite3
+from contextlib import closing
 import unittest
 from pathlib import Path
 from audit_runner import run_audit
@@ -37,7 +38,7 @@ class RunnerTests(unittest.TestCase):
             result = run(bad)
             self.assertEqual(result['status'],'error')
             self.assertEqual(result['completed'],0)
-            with sqlite3.connect(db) as conn:
+            with closing(sqlite3.connect(db)) as conn:
                 self.assertEqual(conn.execute('SELECT error_type FROM audit_errors').fetchall(),
                                  [('ValueError',)])
             good = Provider()
@@ -52,3 +53,4 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(good.calls,3)
             self.assertEqual(first['run_id'],last['run_id'])
             self.assertEqual((root/'README.md').read_bytes(),b'a'*100)
+
