@@ -248,6 +248,27 @@ def test_project_reference_checked_against_store(tmp_path):
     assert cat.projets(tool) == [project]
 
 
+def test_github_url_variants_are_deduplicated(cat):
+    variantes = ['https://github.com/OpenHands/OpenHands',
+                 'https://github.com/openhands/openhands',
+                 'https://www.github.com/OpenHands/OpenHands/',
+                 'http://github.com/OpenHands/OpenHands']
+    assert {url_canonique(u) for u in variantes} == {
+        'https://github.com/openhands/openhands'}
+    ids = {cat.ajouter('OpenHands', u) for u in variantes}
+    assert len(ids) == 1
+    assert len(cat.lister()) == 1
+
+
+def test_legacy_url_row_is_still_deduplicated(cat):
+    with sqlite3.connect(cat.path) as db:      # ligne écrite avant la normalisation
+        db.execute("INSERT INTO tools(id,nom,url_canonique,cree_le,maj_le) "
+                   "VALUES('legacy','Ancien','https://github.com/OpenHands/OpenHands','d','d')")
+    assert cat.ajouter('OpenHands', 'https://github.com/openhands/openhands') == 'legacy'
+    assert cat.outil_par_url('https://github.com/openhands/openhands')['id'] == 'legacy'
+    assert len(cat.lister()) == 1
+
+
 def test_unknown_fields_and_tools_are_refused(cat):
     with pytest.raises(ValueError, match='Unknown tool fields'):
         cat.ajouter('Outil', 'https://github.com/o/t', couleur='rouge')
@@ -268,5 +289,8 @@ def test_text_is_data_not_code(cat):
 
 
 def test_canonical_url_rules():
-    assert url_canonique('HTTPS://GitHub.com/Org/Tool/') == 'https://github.com/Org/Tool'
+    # GitHub ne distingue pas la casse : tout est minuscule.
+    assert url_canonique('HTTPS://GitHub.com/Org/Tool/') == 'https://github.com/org/tool'
+    # Ailleurs, le chemin garde sa casse.
+    assert url_canonique('https://example.org/Case/Path') == 'https://example.org/Case/Path'
     assert url_canonique('https://example.org:443/a?x=1#y') == 'https://example.org/a?x=1'

@@ -40,10 +40,16 @@ def url_canonique(url: str) -> str:
     if parts.username or parts.password:
         raise ValueError('Credentials are not allowed in a tool URL')
     scheme = parts.scheme.lower()
+    hote = parts.hostname.lower()
     port = parts.port
+    chemin = parts.path.rstrip('/')
+    if hote in ('github.com', 'www.github.com'):
+        # GitHub ne distingue ni la casse, ni www, ni http pour un dépôt.
+        hote, scheme, port = 'github.com', 'https', None
+        chemin = chemin.lower()
     defaut = 80 if scheme == 'http' else 443
-    netloc = parts.hostname.lower() + (f':{port}' if port and port != defaut else '')
-    return urlunsplit((scheme, netloc, parts.path.rstrip('/'), parts.query, ''))
+    netloc = hote + (f':{port}' if port and port != defaut else '')
+    return urlunsplit((scheme, netloc, chemin, parts.query, ''))
 
 
 def verificateur_projets(store):
@@ -169,10 +175,9 @@ class Catalogue:
             # Verrou d'écriture dès la lecture : deux ajouts du même outil ne
             # peuvent pas se croire tous deux absents.
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
-                             (canonique,)).fetchone()
-            if row is not None:
-                return fusionner(db, row[0])
+            existant = self._trouver_url(db, canonique)
+            if existant is not None:
+                return fusionner(db, existant)
             ident = str(uuid4())
             date = maintenant()
             try:
@@ -233,11 +238,25 @@ class Catalogue:
             row = db.execute('SELECT * FROM tools WHERE id=?', (tool_id,)).fetchone()
         return None if row is None else dict(row)
 
+    def _trouver_url(self, db, canonique):
+        """Identifiant de l'outil pour cette URL, même écrite avant normalisation."""
+        row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
+                         (canonique,)).fetchone()
+        if row is not None:
+            return row[0]
+        for ident, stockee in db.execute('SELECT id, url_canonique FROM tools'):
+            try:
+                if url_canonique(stockee) == canonique:
+                    return ident
+            except ValueError:
+                continue
+        return None
+
     def outil_par_url(self, url):
+        canonique = url_canonique(url)
         with self.transaction() as db:
-            row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
-                             (url_canonique(url),)).fetchone()
-        return None if row is None else self.outil(row[0])
+            ident = self._trouver_url(db, canonique)
+        return None if ident is None else self.outil(ident)
 
     def lister(self, statut=None, categorie=None, projet=None):
         if statut is not None and statut not in STATUTS:

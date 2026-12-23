@@ -45,6 +45,14 @@ class QuotaEpuise(VeilleErreur):
     """The API quota or the local request budget is exhausted."""
 
 
+class SourceIntrouvable(VeilleErreur):
+    """The requested GitHub object does not exist (HTTP 404)."""
+
+
+class AccesRefuse(VeilleErreur):
+    """GitHub refused this source (HTTP 403) without an exhausted quota."""
+
+
 def depot_github(url):
     """(owner, repo) for a GitHub repository URL, else None."""
     parts = urlsplit(url)
@@ -81,11 +89,15 @@ class ClientGitHub:
             return
         restant = headers.get('X-RateLimit-Remaining')
         reset = headers.get('X-RateLimit-Reset')
-        if restant is not None:
-            self.restant = int(restant)
-            self.epuise = self.restant <= 0
-        if reset is not None:
-            self.reinitialisation = int(reset)
+        try:
+            if restant is not None:
+                self.restant = int(restant)
+                self.epuise = self.restant <= 0
+            if reset is not None:
+                self.reinitialisation = int(reset)
+        except (TypeError, ValueError):
+            # En-tête illisible : quota inconnu, pas une panne de la veille.
+            return
 
     def requete(self, url):
         if self.epuise:
@@ -117,10 +129,14 @@ class ClientGitHub:
             if exc.fp is not None:
                 exc.close()
             if exc.code in (403, 429):
-                raise QuotaEpuise(f'quota ou accès GitHub refusé (HTTP {exc.code})') from None
+                # 403 couvre aussi un dépôt interdit : seule une vraie limite
+                # de quota doit arrêter toute la collecte.
+                if exc.code == 429 or self.epuise:
+                    raise QuotaEpuise(f'quota GitHub épuisé (HTTP {exc.code})') from None
+                raise AccesRefuse(f'accès GitHub refusé (HTTP {exc.code})') from None
             if exc.code == 404:
                 self.catalogue.cache_ecrire(url, None, 404, None)
-                raise VeilleErreur('source introuvable (HTTP 404)') from None
+                raise SourceIntrouvable('source introuvable (HTTP 404)') from None
             raise VeilleErreur(f'erreur GitHub (HTTP {exc.code})') from None
         except (TimeoutError, socket.timeout):
             raise VeilleErreur('délai GitHub dépassé') from None
@@ -142,6 +158,8 @@ def _mesures_depot(client, owner, repo):
     try:
         depot = client.requete(base)
         sources.append(base)
+        if not isinstance(depot, dict):
+            raise VeilleErreur('réponse dépôt invalide')
         mesures.update({
             'licence': ((depot.get('license') or {}).get('spdx_id') or None),
             'activite': depot.get('pushed_at') or None,
@@ -152,10 +170,15 @@ def _mesures_depot(client, owner, repo):
     except QuotaEpuise:
         raise
     except VeilleErreur as exc:
+        # Sans dépôt lisible, la release et les avis dépenseraient le quota
+        # pour la même erreur : une seule requête par outil en échec.
         erreurs.append({'source': base, 'erreur': str(exc)})
+        return mesures, erreurs, sources, alertes
     try:
         release = client.requete(base + '/releases/latest')
         sources.append(base + '/releases/latest')
+        if not isinstance(release, dict):
+            raise VeilleErreur('réponse release invalide')
         mesures['version_observee'] = release.get('tag_name') or None
         mesures['release_publiee'] = release.get('published_at')
     except QuotaEpuise:

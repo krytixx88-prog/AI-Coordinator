@@ -189,6 +189,48 @@ def test_differential_between_collections(cat):
     assert evolution['licence'] == {'avant': 'MIT', 'apres': 'Apache-2.0'}
 
 
+def test_malformed_api_payload_is_reported_not_crashing(cat):
+    catalogue, _ = cat
+    api = _API({DEPOT: []})                    # liste au lieu d'un objet dépôt
+    rapport = collecter(catalogue, _client(catalogue, api))
+    assert rapport['erreurs']
+    assert 'invalide' in rapport['erreurs'][0]['erreur']
+
+
+def test_malformed_quota_header_is_ignored(cat):
+    catalogue, _ = cat
+    client = _client(catalogue, _API({}))
+    client._lire_quota({'X-RateLimit-Remaining': 'abc', 'X-RateLimit-Reset': 'def'})
+    assert client.restant is None and client.epuise is False
+
+
+def test_forbidden_source_does_not_stop_other_tools(tmp_path):
+    catalogue = Catalogue(tmp_path / 'c.db')
+    catalogue.ajouter('Aaa', 'https://github.com/o/bloque')   # traité en premier
+    autre = catalogue.ajouter('Bbb', 'https://github.com/x/y')
+    api = _API({'https://api.github.com/repos/x/y': _depot(),
+                'https://api.github.com/repos/x/y/releases/latest': _release(),
+                'https://api.github.com/repos/x/y/security-advisories': [],
+                'https://api.github.com/repos/o/bloque': {'__http__': (403, {})}})
+    rapport = collecter(catalogue, _client(catalogue, api))
+    assert rapport['outils'][autre]['mesures']['version_observee'] == 'v1.2.3'
+    assert any(e['outil'] == 'Aaa' for e in rapport['erreurs'])
+
+
+def test_not_found_spends_one_request(cat):
+    catalogue, _ = cat
+    api = _API({})                            # tout en 404
+    collecter(catalogue, _client(catalogue, api))
+    assert len(api.appels) == 1
+
+
+def test_304_without_cache_is_an_explicit_error(cat):
+    catalogue, _ = cat
+    api = _API({DEPOT: {'__http__': (304, {})}})
+    rapport = collecter(catalogue, _client(catalogue, api))
+    assert rapport['erreurs'] and '304' in rapport['erreurs'][0]['erreur']
+
+
 def test_token_never_appears_in_report_or_repr(cat):
     catalogue, _ = cat
     api = _API({DEPOT: {'__http__': (403, {})}})
