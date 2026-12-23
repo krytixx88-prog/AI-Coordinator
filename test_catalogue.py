@@ -27,16 +27,48 @@ def test_schema_version_and_tables(cat):
             'veille_cache', 'veille_journal', 'veille_collectes'} <= tables
 
 
-def test_v1_database_migrates_and_keeps_tools(tmp_path):
+SCHEMA_V1 = """
+CREATE TABLE tools(
+    id TEXT PRIMARY KEY, nom TEXT NOT NULL, url_canonique TEXT NOT NULL UNIQUE,
+    categorie TEXT, usage TEXT, licence TEXT, version_observee TEXT,
+    version_installee TEXT, date_verification TEXT, activite TEXT,
+    compatible_windows INTEGER CHECK (compatible_windows IN (0, 1) OR compatible_windows IS NULL),
+    couts TEXT,
+    statut TEXT NOT NULL DEFAULT 'candidat'
+        CHECK (statut IN ('candidat', 'evalue', 'valide', 'rejete')),
+    justification TEXT, cree_le TEXT NOT NULL, maj_le TEXT NOT NULL);
+CREATE TABLE tool_projects(
+    tool_id TEXT NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL, PRIMARY KEY(tool_id, project_id));
+CREATE TABLE evaluations(
+    tool_id TEXT NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
+    critere TEXT NOT NULL CHECK (critere IN
+        ('utilite', 'compatibilite', 'licence', 'cout', 'maintenance', 'securite')),
+    note INTEGER CHECK (note IS NULL OR note BETWEEN 1 AND 5),
+    justification TEXT, date TEXT NOT NULL, PRIMARY KEY(tool_id, critere));
+PRAGMA user_version=1;
+"""
+
+
+def test_real_v1_database_migrates_and_keeps_all_data(tmp_path):
     path = tmp_path / 'v1.db'
-    cat = Catalogue(path)
-    tool = cat.ajouter('Ancien', 'https://github.com/o/t', licence='MIT')
-    with sqlite3.connect(path) as db:      # état v1 : pas de tables de veille
-        for table in ('veille_cache', 'veille_journal', 'veille_collectes'):
-            db.execute(f'DROP TABLE {table}')
-        db.execute('PRAGMA user_version=1')
+    with sqlite3.connect(path) as db:
+        db.executescript(SCHEMA_V1)
+        db.execute("INSERT INTO tools(id,nom,url_canonique,licence,version_observee,"
+                   "statut,justification,cree_le,maj_le) VALUES"
+                   "('x','Ancien','https://github.com/o/t','MIT','v1','valide','Audité','d','d')")
+        db.execute("INSERT INTO tool_projects(tool_id,project_id) VALUES('x','projet-1')")
+        db.execute("INSERT INTO evaluations(tool_id,critere,note,justification,date) "
+                   "VALUES('x','utilite',4,'Utile','d')")
+    with sqlite3.connect(path) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 1
     reopened = Catalogue(path)
-    assert reopened.outil(tool)['licence'] == 'MIT'
+    row = reopened.outil('x')
+    assert (row['nom'], row['licence'], row['version_observee'], row['statut']) == (
+        'Ancien', 'MIT', 'v1', 'valide')
+    assert reopened.projets('x') == ['projet-1']
+    assert reopened.evaluations('x')['utilite']['note'] == 4
+    assert reopened.historique('x') == []
     with sqlite3.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 2
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
