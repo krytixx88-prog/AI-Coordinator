@@ -4,7 +4,7 @@ setlocal
 cd /d "%~dp0src"
 for %%P in ("%LOCALAPPDATA%\AI-Coordinator-GUI\venv" "%~dp0..\AI-Coordinator-GUI\.venv") do (
   if exist "%%~P\Scripts\pythonw.exe" (
-    start "" "%%~P\Scripts\pythonw.exe" -m ai_coordinator_gui
+    start "" "%%~P\Scripts\pythonw.exe" -m ai_coordinator_gui %*
     exit /b 0
   )
 )

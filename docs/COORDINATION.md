@@ -16,6 +16,8 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
    à la précédente, avec tout l'historique. Les sources citées sont vérifiées.
 2. **Confirmation.** Un seul clic. Elle est impossible tant qu'une question ou une information
    indispensable reste ouverte. L'utilisateur voit et approuve les commandes de test.
+   Ces tests sont d'abord lancés sur le projet non modifié, avant tout appel à une IA : s'ils échouent
+   déjà, la mission se met en pause et propose de modifier la commande ou de continuer.
 3. **Plan.** Une étape par lot validé : consigne complète, fichiers, dépendances, difficulté. Le plan est
    refusé s'il ne couvre pas exactement les lots ou contient une boucle.
 4. **Réalisation.** Dans un clone privé. Deux étapes sans fichier commun peuvent avancer ensemble ; un
@@ -37,15 +39,17 @@ raison : la qualité n'est jamais abaissée en silence.
 ## Interruptions
 Suspendre, fermer l'application ou perdre le processus conserve les étapes terminées. La reprise repart
 du dernier commit enregistré. Un verrou du système empêche deux exécutions de la même mission.
+« Modifier les tests » remplace la commande d'une mission en pause, puis la reprend.
 Si les vérifications ne sont pas concluantes, rien n'est livré sans décision de l'utilisateur.
 
 ## Affichage
 La progression est la part d'étapes terminées. Le temps restant vient des durées observées et reste
 « Inconnu » avec moins de trois mesures par type d'étape. Le coût est constaté ou dit non vérifiable.
+Une étape exécutée dont les tests échouent affiche « Échec constaté », jamais « Terminé ».
 
 ## Données locales
 Dans `%LOCALAPPDATA%\AI-Coordinator-GUI` : `coordinator.db` (cadrages, missions), `missions.db`
-(exécutions), `agents.json` (autorisations), `verifications.json` (commandes approuvées), `travail\`
+(exécutions), `agents.json` (autorisations), `quota-claude.json` (dernier quota communiqué), `verifications.json` (commandes approuvées), `travail\`
 (clones temporaires), `rapports\`. Les clones des missions arrêtées sont conservés.
 
 ## Limites connues

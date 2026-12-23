@@ -231,8 +231,28 @@ def test_failure_present_before_the_run_is_a_reserve(world):
     sh(world.root, 'commit', '-m', 'échec ancien')
     dev = Scripted('dev', build=good)
     chain, run_id = world(dev, Scripted('relecteur'))
+    assert chain.execute(run_id) == 'suspended' and dev.calls == []  # no quota spent yet
+    assert 'échouent déjà' in world.runs.run(run_id)['message']
     assert chain.execute(run_id) == 'attention'
     assert 'comme avant' in world.runs.run(run_id)['message'] and dev.calls.count('write') == 1
+
+
+def test_a_wrong_command_is_replaced_before_any_agent_call(world):
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'), commands=([sys.executable, '-m', 'outil_absent'],))
+    assert chain.execute(run_id) == 'suspended' and dev.calls == []
+    assert 'outil_absent' in world.runs.run(run_id)['message']
+    chain.set_commands(run_id, [TEST])
+    assert chain.execute(run_id) == 'delivered'
+    assert world.runs.run(run_id)['tests']['results'][0]['status'] == 'passed'
+    with pytest.raises(ValueError):
+        chain.set_commands(run_id, [TEST])
+
+
+def test_standard_library_tests_do_not_require_pytest(world):
+    assert orchestrator.detect_commands(world.root)[0][1:] == ['-m', 'pytest', '-q']
+    (world.root / 'test_calc.py').write_text('import unittest', encoding='utf-8')
+    assert orchestrator.detect_commands(world.root)[0][1:] == ['-m', 'unittest', 'discover', '-s', '.']
 
 
 def test_without_command_the_report_says_untested(world):
@@ -262,6 +282,8 @@ def test_only_a_confirmed_framing_can_run(world):
 def test_lot_titles_are_short():
     assert orchestrator.lot_title('Fusion des doublons. Écart : ajouter() (x.py:17)') == 'Fusion des doublons'
     assert orchestrator.lot_title('Passer en V2.5 du moteur') == 'Passer en V2.5 du moteur'
+    assert orchestrator.lot_title('Créer `relances`. Écart : rien') == 'Créer `relances`'
+    assert orchestrator.lot_title('mot ' * 60).endswith('mot…')
 
 
 def test_plan_order_and_estimate():

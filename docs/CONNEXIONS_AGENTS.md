@@ -6,7 +6,7 @@ a été effectué ; le reste vient de la documentation officielle ou de l'aide d
 | Agent | Accès | État constaté | Rôle dans AI Coordinator |
 |---|---|---|---|
 | Codex 0.166 | Abonnement ChatGPT | Connecté. Quota hebdomadaire épuisé jusqu'au 26/12 à 23 h 39 : le service refuse l'appel, aucune réponse d'IA obtenue | Coordinateur, réalisation, contrôle |
-| Claude Code 2.1.353 | Abonnement Claude | Installé, **non connecté**. Options de lancement acceptées ; aucune réponse d'IA obtenue | Coordinateur, réalisation, contrôle |
+| Claude Code 2.1.353 | Abonnement Claude Pro | Connecté. Réflexion, plan, écriture, contrôle et correction constatés, sans facturation supplémentaire | Coordinateur, réalisation, contrôle |
 | SubQ Savant 1.4 | Modèle gratuit d'OpenCode 2.6 | Réponses, JSON structuré, lecture et modification de fichiers constatés, coût annoncé 0 | Désactivé par défaut : service tiers |
 | Ollama 0.40 | Modèles locaux | Service et modèles détectés | Analyses simples, sans modification |
 | Antigravity (`agy` 1.1.7) | Compte Google | Installé, non connecté | Non raccordé |
@@ -19,9 +19,14 @@ a été effectué ; le reste vient de la documentation officielle ou de l'aide d
   `codex app-server`, sans appel à un modèle. Un forfait épuisé est refusé. Si le compte possède des
   crédits payants, ou si cette information manque, l'agent est suspendu dès 90 % d'utilisation.
   La consommation d'un appel en cours n'est pas plafonnée : la marge réduit ce risque sans l'annuler.
-- Claude : une connexion par clé API est refusée. L'option « usage credits » du compte n'est pas lisible
-  depuis la CLI : **elle doit être désactivée par l'utilisateur** dans claude.ai > Settings > Usage.
-  L'interface affiche donc la dépense de Claude comme non vérifiable.
+- Claude : une connexion par clé API est refusée. Chaque réponse contient un `rate_limit_event` avec le
+  quota réel et `isUsingOverage`. L'application compte 0 € seulement si ce champ vaut `false`, arrête
+  l'agent s'il vaut `true` et affiche « non vérifiable » s'il manque. Constaté le 23/12/2026 :
+  `isUsingOverage: false`, `overageStatus: rejected`, crédits d'utilisation désactivés sur le compte.
+  Si les crédits payants étaient activés, l'agent serait suspendu dès 90 % de quota ; un appel en cours
+  n'est pas plafonné. Gardez l'option désactivée dans claude.ai > Settings > Usage.
+- Claude utilise l'alias `opus` : réflexion élevée pour cadrer, planifier et contrôler, moyenne pour
+  écrire. Le modèle qui a réellement répondu est inscrit au journal (`claude-opus-5-5` lors de l'essai).
 - OpenCode : seuls les modèles dont le nom finit par `-free` sont acceptés ; tout coût non nul arrête l'agent.
 
 ## Droits des agents
@@ -31,7 +36,8 @@ commandes confinées. Les agents tournent avec les droits Windows de l'utilisate
 sont celles de chaque outil, pas une isolation par le système.
 
 SubQ : l'écriture dans le dossier a réussi, l'accès hors du dossier et le terminal ont été refusés
-(constaté). Pour Claude et Codex, le même essai reste à faire.
+(constaté). Claude : lecture et écriture hors du dossier refusées par `--restricted`, ni terminal ni web
+(constaté avec des fichiers témoins). Pour Codex, le même essai reste à faire.
 
 Sources : [Claude Code sans interface](https://code.claude.com/docs/en/headless),
 [authentification Claude](https://code.claude.com/docs/en/authentication),

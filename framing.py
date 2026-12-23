@@ -48,6 +48,7 @@ questions: only decisions that belong to the user and change the result; give yo
 recommended answer in each. Otherwise choose the reasonable option yourself and record
 it in assumptions. conversation holds the user's previous requests and replies in order:
 honour all of them, the latest prevailing, and do not ask again what they settled.
+objective: at most two short sentences saying what the user will obtain, without findings.
 lots: each lot is one self-contained change that another agent can carry out and verify
 alone, in execution order. Begin each lot with a short plain-language title ending with
 a period, then its details. Prefer few lots; a small change is a single lot. Tests belong

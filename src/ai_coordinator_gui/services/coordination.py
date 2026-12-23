@@ -131,14 +131,27 @@ class CoordinationService:
             self.store.decide_framing(framing_id, "approved", "Utilisateur",
                                       "Confirmé dans l'interface")
         run_id = self.engine.create(framing_id, root, parsed)
+        self._remember(project_id, parsed)
+        self.start(run_id)
+        return run_id
+
+    def _remember(self, project_id: str, commands: list[list[str]]) -> None:
         try:
             saved = json.loads(self._commands_path().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
-        saved[project_id] = parsed
+        saved[project_id] = commands
         self._commands_path().write_text(json.dumps(saved, indent=2), encoding="utf-8")
+
+    def run_commands(self, run_id: str) -> str:
+        return " && ".join(self._join(a) for a in self.runs.run(run_id)["commands"])
+
+    def change_commands(self, run_id: str, text: str) -> None:
+        """Remplace les tests d'une mission en pause, puis la reprend."""
+        parsed = self.parse_commands(text)
+        self.engine.set_commands(run_id, parsed)
+        self._remember(self.runs.run(run_id)["project_id"], parsed)
         self.start(run_id)
-        return run_id
 
     def executing(self, run_id: str) -> bool:
         entry = self._active.get(run_id)

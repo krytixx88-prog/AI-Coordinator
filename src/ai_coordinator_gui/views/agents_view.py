@@ -45,7 +45,10 @@ class AgentsView(QWidget):
         line = QHBoxLayout()
         line.addWidget(QLabel("Coordinateur principal"))
         self.coordinator = QComboBox()
-        self.coordinator.setMinimumWidth(430)
+        # Le thème fixe une largeur minimale qui l'emporte sur setMinimumWidth.
+        self.coordinator.setStyleSheet(
+            f"QComboBox {{ min-width: 400px; background: {PALETTE['bg_input']};"
+            f" border: 1px solid {PALETTE['border_strong']}; }}")
         self.coordinator.activated.connect(self._coordinateur)
         line.addWidget(self.coordinator)
         line.addStretch()

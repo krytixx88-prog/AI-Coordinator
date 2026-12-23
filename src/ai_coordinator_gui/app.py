@@ -67,6 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        from PySide6.QtCore import QLibraryInfo, QTranslator
         from PySide6.QtGui import QFont
         from PySide6.QtWidgets import QApplication
     except ImportError:
@@ -82,6 +83,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("AI Coordinator")
     app.setOrganizationName("AI Coordinator")
+    # Boutons standards de Qt (Oui, Annuler…) en français, comme le reste de l'interface.
+    translator = QTranslator(app)
+    if translator.load("qtbase_fr", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(translator)
 
     family, _loaded = load_manrope_fonts(extra_dirs=(default_data_dir() / "fonts",))
     font = QFont(family, 10)

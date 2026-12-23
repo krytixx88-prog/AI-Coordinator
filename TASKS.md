@@ -67,6 +67,7 @@ Essai réel de bout en bout, moteur seul, SubQ gratuit, projet jetable « liste 
 - vérifié ensuite à la main sur la branche livrée : comportement conforme, 15 tests réussis, projet d'origine inchangé.
 
 Non démontré :
+(État avant la validation avec Claude, voir la section suivante.)
 - aucune réponse d'IA obtenue de Claude (non connecté) ni de Codex (quota épuisé jusqu'au 26/12 à 23 h 39) ;
 - contrôle réellement indépendant : l'essai n'avait qu'un agent, le rapport le signale ;
 - correction automatique, parallélisme et repli entre agents : testés avec des agents simulés, pas encore observés avec une vraie IA ;
@@ -75,3 +76,28 @@ Non démontré :
 - pilote FICSIT AI : non commencé, accord explicite requis. Gain de temps réel à mesurer à cette occasion.
 
 Inventaire pour nettoyage, rien supprimé : worktrees `-Catalog`, `-GUI-Integration`, `-gui-project-discovery`, `-gui-scoping` intégrés et propres ; `-audit-orchestration` a trois commits non fusionnés mais son moteur (`audit_checkpoint.py`, `audit_runner.py` et leurs tests) est identique ; `-local-agent-bridge` contient un document non intégré. `AI-Coordinator-Executor-V2.5.2` et `-GUI-V03` : sources identiques au dépôt. `AI-Coordinator-GUI\.venv` reste nécessaire tant que `installer.ps1` n'a pas été exécuté.
+
+## Validation réelle avec Claude dans l'interface Windows, 23 décembre 2026
+Application ouverte par `Lancer AI Coordinator.cmd`, pilotée à la souris et au clavier dans sa vraie fenêtre. Données de test séparées, projet jetable « bibliothèque » (3 fichiers, 2 tests). Claude Pro, Opus. FICSIT AI non ouvert.
+
+| Vérifié | Preuve observée |
+|---|---|
+| Aucune facturation | `isUsingOverage: false` sur les appels examinés, crédits désactivés sur le compte, 0,00 € affiché |
+| Demande libre | 63 s ; une question utile, confirmation bloquée tant qu'elle est ouverte |
+| Reformulation | 90 s ; prend en compte 28 jours au lieu des 21 de la notice, et le signale |
+| Approfondissement | 124 s ; trois oublis réels trouvés et intégrés |
+| Mission 1 | plan 102 s, lots 68 s et 62 s, tests, contrôle 47 s, livraison ; 4,7 min actives |
+| Suspension, fermeture, reprise | aucun processus restant, projet intact, reprise après réouverture |
+| Intégration | avance rapide de `main` après confirmation |
+| Mission 2 avec échec provoqué | contrôle externe inconnu de Claude en échec, correction en 22 s, tests puis contrôle réussis |
+| Blocages | mauvaise commande de test, aucune IA disponible, avis indépendant impossible : raison claire, aucun appel |
+
+Résultats livrés essayés à la main, cas limites compris : conformes (36 puis 56 tests réussis dans le projet jetable).
+
+Quota : la fenêtre de 5 h est passée de 41 % à 64 % pour les quatre cadrages, les deux missions, les essais d'isolation et la session de développement elle-même ; la part exacte de l'application n'est pas isolée.
+
+Défauts trouvés par cet essai et corrigés : `pytest` proposé à un projet `unittest` ; tests mesurés après le plan ; commande de test non modifiable ; titre de mission trop long ; échec affiché « Terminé » ; contrôle dit « indépendant » à tort ; état périmé dans la liste ; agent désactivé mal expliqué ; choix du coordinateur tronqué ; boutons en anglais ; quota perdu au redémarrage. L'affichage « Échec constaté » et le quota conservé sont couverts par des tests automatiques, pas encore observés dans la fenêtre réelle.
+
+Tests : 281 réussis, 1 ignoré, 9 sous-tests (Windows, Python 3.12.10).
+
+Reste non démontré : Codex (quota épuisé jusqu'au 26/12 à 23 h 39), contrôle et avis réellement indépendants, repli entre deux IA et parallélisme avec de vraies IA, épuisement réel du quota Claude, `installer.ps1`, estimation du temps restant (pas assez de mesures), pilote FICSIT AI et gain de temps.

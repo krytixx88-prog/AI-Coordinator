@@ -83,6 +83,18 @@ class CoordinationGuiTests(unittest.TestCase):
         self.view.envoyer_btn.click()
         self.attendre(lambda: not self.view._runner.busy())
 
+    def test_un_echec_n_est_jamais_affiche_comme_une_reussite(self) -> None:
+        from ai_coordinator_gui.views.missions_view import StepRow
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        step = {"state": "completed", "title": "Tests", "agent": "local", "attempts": 1}
+        result = {"command": "x", "code": 1, "output": "", "status": "failed"}
+        for detail, expected in (({"results": [result]}, "Échec constaté"),
+                                 ({"verdict": "changes"}, "Corrections demandées"),
+                                 ({"results": [{**result, "status": "passed"}]}, "Terminé")):
+            row.update_step({**step, "detail": detail}, "AI Coordinator", 1)
+            self.assertEqual(row.status.text(), expected)
+
     def test_parcours_complet(self) -> None:
         self.win.navigate_to("scoping", animate=False)
         self.envoyer("Rends add plus claire")

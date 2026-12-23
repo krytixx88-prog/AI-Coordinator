@@ -76,6 +76,7 @@ class AgentResult:
     duration_s: float
     cost: float | None  # extra spending; None when it cannot be verified
     usage: dict = field(default_factory=dict)
+    model: str = ''  # model that really answered, when the tool reports it
 
 
 def child_env(extra=None):
@@ -214,6 +215,10 @@ def _when(timestamp):
     return datetime.fromtimestamp(timestamp).strftime('%d/%m/%Y à %H:%M')
 
 
+_EFFORTS = {'low': 'légère', 'medium': 'moyenne', 'high': 'élevée', 'xhigh': 'très élevée',
+            'max': 'maximale'}
+
+
 class Agent:
     id = label = provider = access = ''
     advanced = False      # suited to complex reasoning and changes
@@ -236,19 +241,34 @@ class Agent:
         if schema is not None:
             data = data if data is not None else extract_object(text)
             check_schema(data, schema)
-        return AgentResult(self.id, text, data, time.monotonic() - start, cost, usage)
+        return AgentResult(self.id, text, data, time.monotonic() - start, cost, usage,
+                           str(usage.get('model') or ''))
 
 
 class ClaudeAgent(Agent):
     id, label, provider = 'claude', 'Claude', 'Anthropic'
     access = 'Abonnement Claude, via Claude Code'
     advanced = subscription = True
-    note = ("Désactivez « usage credits » dans claude.ai > Settings > Usage : "
-            "cette option n'est pas lisible depuis la CLI.")
+    note = ("Gardez « usage credits » désactivé dans claude.ai > Settings > Usage. "
+            "Chaque réponse indique si elle a été facturée : l'application s'arrête dans ce cas.")
+    CREDIT_MARGIN = 0.9  # with paid credits on the account, stop well before them
 
-    def __init__(self, executable=None, model=None):
+    def __init__(self, executable=None, model='opus', effort='high', write_effort='medium'):
         self.executable = executable or shutil.which('claude')
         self.model = model
+        self.effort = effort
+        self.write_effort = write_effort
+        self._limits = None  # last ``rate_limit_info`` reported by a real call
+        self._memory = None
+
+    def remember_in(self, path):
+        """Keep the last reported limits across restarts; expired windows are ignored."""
+        self._memory = Path(path)
+        try:
+            saved = json.loads(self._memory.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return
+        self._limits = saved if isinstance(saved, dict) else None
 
     def status(self):
         if not self.executable:
@@ -264,30 +284,78 @@ class ClaudeAgent(Agent):
         if 'claude.ai' not in method.lower() and 'oauth' not in method.lower():
             return AgentStatus('unavailable', 'Connexion facturée à l’usage refusée : '
                                'utilisez la connexion par abonnement.')
-        return AgentStatus('ready', 'Connecté par abonnement.',
-                           'Non communiqué par la CLI')
+        return self.read_limits(self._limits)
+
+    def read_limits(self, info, now=None):
+        """Availability from the limits Claude attached to its last answer."""
+        ready = f'Connecté par abonnement. Modèle : {self.model}, réflexion {_EFFORTS.get(self.effort, self.effort)}.'
+        if not info:
+            return AgentStatus('ready', ready, 'Communiqué après le premier appel')
+        now = now or time.time()
+        windows = {k: w for k, w in (info.get('unifiedWindows') or {}).items()
+                   if (w.get('resetsAt') or 0) > now}
+        names = {'five_hour': '5 h', 'seven_day': 'semaine'}
+        quota = ' · '.join(f"{names.get(k, k)} : {100 * (w.get('utilization') or 0):.0f} % utilisé"
+                           for k, w in windows.items()) or 'Renouvelé depuis le dernier appel'
+        paid = {'rejected': False, 'allowed': True, 'allowed_warning': True}.get(
+            info.get('overageStatus'))
+        reset = info.get('resetsAt')
+        if info.get('status') == 'rejected' and (reset or 0) > now:
+            return AgentStatus('quota', f'Forfait épuisé. Disponible le {_when(reset)}.',
+                               quota, reset, paid)
+        near = [w for w in windows.values() if (w.get('utilization') or 0) >= self.CREDIT_MARGIN]
+        if near and paid is not False:
+            reset = max(w['resetsAt'] for w in near)
+            return AgentStatus('quota', 'Suspendu avant des crédits payants. Disponible le '
+                               f'{_when(reset)}.', quota, reset, paid)
+        return AgentStatus('ready', ready, quota, None, paid)
 
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+        known = self.read_limits(self._limits)
+        if not known.ready:
+            raise AgentError('quota', known.detail, reset_at=known.reset_at)
         tools = 'Read,Grep,Glob' + (',Edit,Write' if mode == WRITE else '')
-        argv = [self.executable, '-p', '--output-format', 'json', '--restricted',
+        argv = [self.executable, '-p', '--output-format', 'json', '--verbose', '--restricted',
                 '--strict-mcp-config', '--no-session-persistence', '--tools', tools,
-                '--permission-mode', 'acceptEdits' if mode == WRITE else 'dontAsk']
-        if self.model:
-            argv += ['--model', self.model]
+                '--permission-mode', 'acceptEdits' if mode == WRITE else 'dontAsk',
+                '--model', self.model,
+                '--effort', self.write_effort if mode == WRITE else self.effort]
         if schema is not None:
             argv += ['--json-schema', json.dumps(schema)]
         code, out, err = run_process(argv, stdin=prompt, cwd=cwd, timeout=timeout, cancel=cancel)
         try:
-            answer = json.loads(out)
+            messages = json.loads(out)
         except ValueError:
             raise _failure(err or out, 'Réponse illisible de Claude.') from None
-        if isinstance(answer, list):
-            answer = next((x for x in reversed(answer) if x.get('type') == 'result'), {})
+        messages = [m for m in (messages if isinstance(messages, list) else [messages])
+                    if isinstance(m, dict)]
+        answer = next((m for m in reversed(messages) if m.get('type') == 'result'), {})
+        limits = [m['rate_limit_info'] for m in messages
+                  if m.get('type') == 'rate_limit_event' and isinstance(m.get('rate_limit_info'), dict)]
+        if limits:
+            self._limits = limits[-1]
+            if self._memory is not None:
+                try:
+                    self._memory.write_text(json.dumps(self._limits), encoding='utf-8')
+                except OSError:
+                    pass  # only a convenience: the next call reports the limits again
+        if any(info.get('isUsingOverage') for info in limits):
+            raise AgentError('cost', 'Claude a utilisé des crédits payants : agent arrêté. '
+                             'Désactivez « usage credits » dans claude.ai.')
         text = str(answer.get('result') or '')
-        if code or answer.get('is_error'):
-            raise _failure(text or err, 'Claude a échoué.')
-        # total_cost_usd is an estimate, not a bill, on a subscription.
-        return text, answer.get('structured_output'), None, answer.get('usage') or {}
+        if code or answer.get('is_error') or not answer:
+            problem = _failure(text or err, 'Claude a échoué.')
+            state = self.read_limits(self._limits)
+            if state.state == 'quota':
+                problem = AgentError('quota', state.detail, reset_at=state.reset_at)
+            raise problem
+        models = answer.get('modelUsage') or {}
+        main = max(models, key=lambda m: models[m].get('outputTokens') or 0, default='')
+        usage = {**(answer.get('usage') or {}), 'model': main}
+        # total_cost_usd is a list-price estimate, not a bill. Only the explicit
+        # "no overage" flag proves that the subscription covered the call.
+        covered = bool(limits) and all(info.get('isUsingOverage') is False for info in limits)
+        return text, answer.get('structured_output'), 0.0 if covered else None, usage
 
 
 class CodexAgent(Agent):
@@ -541,6 +609,9 @@ class AgentPool:
         self.agents = {a.id: a for a in (agents if agents is not None else default_agents())}
         self._cache = {}
         self._lock = threading.RLock()
+        for agent in self.agents.values():
+            if isinstance(agent, ClaudeAgent):
+                agent.remember_in(self.path.with_name('quota-claude.json'))
 
     def settings(self):
         try:
@@ -614,7 +685,9 @@ class AgentPool:
         if chosen:
             raise AgentError('quota' if state.state == 'quota' else 'failed',
                              f'{self.agents[chosen].label} : {state.detail}', reset_at=state.reset_at)
-        details = '\n'.join(f'• {a.label} : {self.status(a.id).detail}'
+        enabled = self.settings()['enabled']
+        details = '\n'.join(f'• {a.label} : ' + (
+                                self.status(a.id).detail if enabled[a.id] else 'désactivé dans Agents.')
                             for a in self.agents.values() if a.advanced)
         raise AgentError('failed', 'Aucun coordinateur avancé disponible.\n' + details +
                          '\nVous pouvez choisir un autre coordinateur dans Agents.')

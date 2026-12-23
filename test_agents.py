@@ -89,6 +89,56 @@ def test_claude_command_has_no_shell_and_reads_structured_output(monkeypatch, tm
     assert seen['argv'][seen['argv'].index('--tools') + 1] == 'Read,Grep,Glob,Edit,Write'
 
 
+def claude_answer(monkeypatch, **info):
+    info = {'status': 'allowed', 'overageStatus': 'rejected', 'isUsingOverage': False,
+            'resetsAt': time.time() + 600, **info}
+    messages = [{'type': 'rate_limit_event', 'rate_limit_info': info},
+                {'type': 'result', 'result': 'ok', 'is_error': info['status'] == 'rejected',
+                 'modelUsage': {'petit': {'outputTokens': 1}, 'grand': {'outputTokens': 9}}}]
+    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (
+        0, json.dumps({'loggedIn': True, 'authMethod': 'claude.ai'} if 'auth' in argv else messages), ''))
+    return ClaudeAgent('x')
+
+
+def test_claude_proves_no_extra_billing_and_reports_model_and_quota(monkeypatch, tmp_path):
+    windows = {'five_hour': {'utilization': 0.41, 'resetsAt': time.time() + 600}}
+    agent = claude_answer(monkeypatch, unifiedWindows=windows)
+    result = agent.run('x', cwd=tmp_path)
+    assert result.cost == 0.0 and result.model == 'grand'
+    assert agent.status().quota == '5 h : 41 % utilisé' and agent.status().paid_credits is False
+
+
+def test_claude_quota_survives_a_restart_and_a_disabled_agent_is_named(monkeypatch, tmp_path):
+    windows = {'five_hour': {'utilization': 0.5, 'resetsAt': time.time() + 600}}
+    agent = claude_answer(monkeypatch, unifiedWindows=windows)
+    AgentPool(tmp_path / 'agents.json', [agent])
+    agent.run('x', cwd=tmp_path)
+    again = AgentPool(tmp_path / 'agents.json', [ClaudeAgent('x')])
+    assert again.status('claude').quota == '5 h : 50 % utilisé'
+    again.set_enabled('claude', False)
+    with pytest.raises(AgentError, match='désactivé dans Agents'):
+        again.coordinator()
+
+
+@pytest.mark.parametrize('info,kind', [({'isUsingOverage': True}, 'cost'), ({'status': 'rejected'}, 'quota')])
+def test_claude_refuses_paid_credits_and_exhausted_plan(monkeypatch, tmp_path, info, kind):
+    agent = claude_answer(monkeypatch, **info)
+    with pytest.raises(AgentError) as caught:
+        agent.run('x', cwd=tmp_path)
+    assert caught.value.kind == kind
+    if kind == 'quota':
+        assert caught.value.reset_at and agent.status().state == 'quota'
+
+
+def test_claude_stops_before_paid_credits(monkeypatch, tmp_path):
+    windows = {'five_hour': {'utilization': 0.93, 'resetsAt': time.time() + 600}}
+    agent = claude_answer(monkeypatch, overageStatus='allowed', unifiedWindows=windows)
+    agent.run('x', cwd=tmp_path)
+    with pytest.raises(AgentError) as caught:
+        agent.run('x', cwd=tmp_path)
+    assert caught.value.kind == 'quota'
+
+
 def test_process_timeout_kills_the_whole_tree(tmp_path):
     mark = tmp_path / 'vivant'
     child = f'import time,pathlib\ntime.sleep(3)\npathlib.Path({str(mark)!r}).write_text("x")'

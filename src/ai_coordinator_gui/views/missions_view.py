@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -94,7 +96,14 @@ class StepRow(QWidget):
         layout.addWidget(self.detail)
 
     def update_step(self, step: dict, agent: str, seconds: float) -> None:
+        detail = step["detail"] or {}
         mark, text, color = STEP_STATES[step["state"]]
+        # Une étape exécutée n'est pas forcément une étape réussie.
+        if step["state"] == "completed":
+            if any(r["status"] != "passed" for r in detail.get("results", [])):
+                mark, text, color = "✗", "Échec constaté", "status_alert"
+            elif detail.get("verdict") == "changes":
+                mark, text, color = "!", "Corrections demandées", "status_wait"
         self.mark.setText(mark)
         self.mark.setStyleSheet(f"color: {PALETTE[color]}; font-size: 16px;")
         self.status.setText(text)
@@ -104,7 +113,6 @@ class StepRow(QWidget):
         self.agent.setText(" · ".join(filter(None, (
             who, duration_text(seconds) if seconds >= 1 else "",
             f"{step['attempts']} passages" if step["attempts"] > 1 else ""))))
-        detail = step["detail"] or {}
         parts = [detail.get("text", "")]
         if detail.get("files"):
             parts.append("Fichiers : " + ", ".join(detail["files"]))
@@ -202,6 +210,7 @@ class MissionsView(QWidget):
         self.buttons: dict[str, QPushButton] = {}
         for key, text, name, handler in (
                 ("resume", "Reprendre", "PrimaryButton", self._reprendre),
+                ("commands", "Modifier les tests", "", self._modifier_tests),
                 ("integrate", "Intégrer au projet", "PrimaryButton", self._integrer),
                 ("report", "Ouvrir le rapport", "", self._rapport),
                 ("force", "Livrer malgré les réserves", "", self._forcer),
@@ -246,8 +255,7 @@ class MissionsView(QWidget):
         self.choice.blockSignals(True)
         self.choice.clear()
         for run in runs:
-            when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")
-            self.choice.addItem(f"{when} · {RUN_STATES[run['state']]} · {run['title'][:90]}", run["id"])
+            self.choice.addItem(self._entree(run), run["id"])
         if not any(r["id"] == self._run_id for r in runs):
             self._run_id = runs[0]["id"] if runs else None
         self.choice.setCurrentIndex(max(0, self.choice.findData(self._run_id)) if runs else -1)
@@ -257,6 +265,10 @@ class MissionsView(QWidget):
         self.title.setVisible(bool(runs))
         self.empty.setVisible(not runs)
         self._tick()
+
+    def _entree(self, run: dict) -> str:
+        when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")
+        return f"{when} · {RUN_STATES[run['state']]} · {self._vm.coordination.lot_title(run['title'])}"
 
     def _choisir(self, index: int) -> None:
         self._run_id = self.choice.itemData(index)
@@ -269,7 +281,8 @@ class MissionsView(QWidget):
         view = service.overview(self._run_id)
         run, steps = view["run"], view["steps"]
         state = run["state"]
-        self.title.setText(run["title"])
+        self.title.setText(service.lot_title(run["title"]))
+        self.choice.setItemText(self.choice.currentIndex(), self._entree(run))
         self.metrics["progress"].setText(f"{view['progress']} %")
         self.metrics["elapsed"].setText(duration_text(view["elapsed"]))
         self.metrics["left"].setText(left_text(view))
@@ -295,7 +308,8 @@ class MissionsView(QWidget):
             amount += f" constaté · non vérifiable pour {run['spent_unknown']}"
         self.spent.setText(amount)
         busy = view["executing"]
-        shown = {"resume": needs_user or state == "queued", "force": state == "attention",
+        shown = {"resume": needs_user or state == "queued", "commands": needs_user,
+                 "force": state == "attention",
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
                  "integrate": state == "delivered" and run["head_sha"] != run["base_sha"]}
@@ -320,6 +334,14 @@ class MissionsView(QWidget):
 
     def _reprendre(self) -> None:
         self._agir(lambda: self._vm.coordination.start(self._run_id))
+
+    def _modifier_tests(self) -> None:
+        text, ok = QInputDialog.getText(
+            self, "Modifier les tests", "Commande exécutée sur une copie du projet "
+            "(vide : aucun test). La mission reprendra ensuite.", QLineEdit.EchoMode.Normal,
+            self._vm.coordination.run_commands(self._run_id))
+        if ok:
+            self._agir(lambda: self._vm.coordination.change_commands(self._run_id, text))
 
     def _suspendre(self) -> None:
         self._vm.coordination.suspend(self._run_id)

@@ -3,7 +3,7 @@
 | Lot | État |
 |---|---|
 | 1. Recadrage et faisabilité | Fait. Connexions relevées dans CONNEXIONS_AGENTS.md |
-| 2. Coordinateur intelligent | Développé, validé en réel avec SubQ. À valider avec Claude et Codex |
+| 2. Coordinateur intelligent | Développé, validé en réel avec Claude et SubQ. À valider avec Codex |
 | 3. Exécution automatique | Développé, validé en réel avec SubQ sur un projet jetable |
 | 4. Contrôle et autocorrection | Développé et testé ; correction réelle par une IA à observer |
 | 5. Suivi opérationnel | Développé ; estimations actives après trois mesures par type d'étape |

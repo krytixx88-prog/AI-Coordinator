@@ -308,8 +308,9 @@ class RunStore:
 
 
 def lot_title(lot):
-    """Short title of a lot: its first sentence."""
-    return re.split(r'(?<=[^\d\W])[.:](?=\s)|\n', lot.strip(), maxsplit=1)[0].strip()[:120]
+    """Short title of a lot or of an objective: its first sentence."""
+    title = re.split(r'(?:(?<=[^\d\W])|(?<=[`»")]))[.:](?=\s)|\n', lot.strip(), maxsplit=1)[0].strip()
+    return title if len(title) <= 120 else title[:119].rsplit(' ', 1)[0].rstrip(' ,;') + '…'
 
 
 def progress(steps):
@@ -353,7 +354,22 @@ def detect_commands(root):
         files = git(root, 'ls-files').splitlines()
     except ValueError:
         return []
-    if any(PurePosixPath(f).name.startswith('test_') and f.endswith('.py') for f in files):
+    tests = [f for f in files if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
+    if tests:
+        def read(name):
+            try:
+                return (root / name).read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                return ''
+        config = [f for f in files if PurePosixPath(f).name in (
+            'pytest.ini', 'conftest.py', 'pyproject.toml', 'setup.cfg', 'tox.ini')
+            or PurePosixPath(f).name.startswith('requirements')]
+        sources = [read(f) for f in tests[:200]]
+        # Standard-library tests need nothing installed: pytest may be absent.
+        if (all('unittest' in s for s in sources)
+                and not any('pytest' in s for s in sources + [read(f) for f in config])):
+            folders = sorted({str(PurePosixPath(f).parent) for f in tests})
+            return [[python, '-m', 'unittest', 'discover', '-s', folder] for folder in folders]
         return [[python, '-m', 'pytest', '-q']]
     if 'package.json' in files:
         try:
@@ -453,14 +469,14 @@ class Orchestrator:
                  dict(kind='planning', title='Planification et attribution')]
         steps += [dict(kind='development', lot=i, title=lot_title(lot)) for i, lot in enumerate(lots)]
         steps += [dict(kind='tests', title='Tests et vérifications'),
-                  dict(kind='review', title='Contrôle indépendant'),
+                  dict(kind='review', title='Contrôle du résultat'),
                   dict(kind='correction', title='Corrections éventuelles'),
                   dict(kind='delivery', title='Documentation et livraison')]
         for position, step in enumerate(steps):
             step['position'] = position
         self.runs.create(dict(
             id=run_id, project_id=framing['project_id'], framing_id=framing_id,
-            title=framing['payload']['objective'], root=str(root), state='queued',
+            title=lot_title(framing['payload']['objective']), root=str(root), state='queued',
             message='Prête à démarrer.', base_branch=git(root, 'branch', '--show-current'),
             base_sha=sha, head_sha=sha, branch='ai-coordinator/' + run_id[:8],
             commands=json.dumps(commands), created_at=time.time()), steps)
@@ -490,7 +506,7 @@ class Orchestrator:
                 state, message = self._deliver_all(run_id, control)
             except Stopped:
                 state, message = (('cancelled', 'Mission arrêtée. Le projet est inchangé.')
-                                  if control.final else ('suspended', 'Suspendue à votre demande.'))
+                                  if control.final else ('suspended', 'À votre demande. Le travail terminé est conservé.'))
             except Suspended as exc:
                 state, message = 'suspended', str(exc)
             except Exception as exc:
@@ -518,11 +534,20 @@ class Orchestrator:
         run = self.runs.run(run_id)
         payload = self._framing(run['framing_id'])['payload']
         repo = self._prepare(run)
+        if run['baseline'] is None and run['commands']:
+            # Free and local: done before any agent call, so a wrong command costs no quota.
+            self.runs.event(run_id, 'Mesure des tests avant modification.')
+            baseline = self._commands(run_id, run['base_sha'], control)
+            self.runs.update_run(run_id, baseline=baseline)
+            broken = [r for r in baseline if r['status'] != 'passed']
+            if broken:
+                reasons = ' '.join(f'« {r["command"]} » : {(r["output"].strip().splitlines() or ["échec"])[-1][:200]}.'
+                                   for r in broken)
+                raise Suspended(f'Avant toute modification, les tests échouent déjà. {reasons} '
+                                'Modifiez la commande si elle est fausse, ou reprenez pour '
+                                'continuer malgré cet échec.')
         if run['plan'] is None:
             self._plan(run_id, payload, repo, control)
-        if self.runs.run(run_id)['baseline'] is None and run['commands']:
-            self.runs.event(run_id, 'Mesure des tests avant modification.')
-            self.runs.update_run(run_id, baseline=self._commands(run_id, run['base_sha'], control))
         self._develop(run_id, payload, control)
         while True:
             self._test(run_id, control)
@@ -640,6 +665,9 @@ class Orchestrator:
             try:
                 result = agent.run(prompt, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost)
+                if result.model:
+                    self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
+                                    f'en {result.duration_s:.0f} s.')
                 if check is not None:
                     check(result)
                 return agent, result
@@ -788,7 +816,7 @@ class Orchestrator:
                 repo_path=folder, stop_event=control.event, max_output_bytes=16000)
             if done.status == 'interrupted':
                 raise Stopped
-            output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail, done.error)))
+            output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
             results.append({'command': ' '.join(argv), 'status': done.status, 'code': done.returncode,
                             'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:]})
         return results
@@ -850,7 +878,10 @@ class Orchestrator:
                 lines.append('Relecture par le même agent, faute d’un autre disponible : '
                              'elle n’est pas indépendante.')
             lines += [f'• {i["file"]} : {i["description"]}' for i in review['issues']]
-            self.runs.update_step(step['id'], detail={'text': '\n'.join(lines)})
+            self.runs.update_step(step['id'], detail={
+                'text': '\n'.join(lines), 'verdict': review['verdict']}, title=(
+                'Contrôle indépendant' if review['independent'] else
+                'Contrôle par la même IA (non indépendant)'))
             self.runs.event(run_id, f'Contrôle par {agent.label} : '
                             + ('approuvé.' if review['verdict'] == 'approved' else 'corrections demandées.'))
 
@@ -920,6 +951,18 @@ class Orchestrator:
             self.runs.update_step(step['id'], detail={'text': message})
         return 'delivered', message
 
+    def set_commands(self, run_id, commands):
+        """Replace the approved commands of a paused run; they are measured again."""
+        commands = [[str(a) for a in argv] for argv in commands]
+        if any(not argv or not argv[0].strip() for argv in commands):
+            raise ValueError('Commande de vérification vide.')
+        with self.runs.lock(run_id):
+            if self.runs.run(run_id)['state'] not in ('queued', 'suspended', 'attention'):
+                raise ValueError('Suspendez d’abord la mission.')
+            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None)
+            self.runs.event(run_id, 'Tests modifiés par l’utilisateur : '
+                            + (' && '.join(' '.join(a) for a in commands) or 'aucun'))
+
     def deliver_anyway(self, run_id):
         """Explicit user decision to receive a result whose checks were inconclusive."""
         with self.runs.lock(run_id):
@@ -970,7 +1013,7 @@ class Orchestrator:
         names = {i: a.label for i, a in self.pool.agents.items()} | {'local': 'AI Coordinator'}
         states = {'met': 'atteint', 'unmet': 'non atteint', 'unverified': 'non vérifié'}
         review = run['review'] or {}
-        lines = [f'# {run["title"]}', '',
+        lines = [f'# {run["title"]}', '', payload['objective'], '',
                  f'- Mission : {run_id}', f'- Branche livrée : `{run["branch"]}`',
                  f'- Départ : `{run["base_branch"]}` à `{run["base_sha"][:12]}`',
                  f'- Résultat : `{run["head_sha"][:12]}`',

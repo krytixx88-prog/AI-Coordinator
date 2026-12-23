@@ -188,7 +188,8 @@ class ScopingView(QWidget):
                 role="subtitle"))
         for index, cadrage in enumerate(chain):
             message = cadrage["idea"] if index == 0 else chain[index - 1]["reason"]
-            column.addWidget(self._bulle(message))
+            bulle = self._bulle(message)
+            column.addWidget(bulle)
             if index < len(chain) - 1:
                 old = CollapsibleTechPanel("Proposition précédente")
                 old.set_entries({"Objectif": cadrage["payload"]["objective"]})
@@ -197,6 +198,10 @@ class ScopingView(QWidget):
                 self._proposition(column, cadrage, service)
         column.addStretch()
         self.zone.setWidget(body)
+        if len(chain) > 1:
+            # Montrer le dernier échange, pas le début de la conversation.
+            QTimer.singleShot(50, bulle, lambda: self.zone.verticalScrollBar().setValue(
+                bulle.y() - 8))
         self._boutons()
 
     def _bulle(self, text: str) -> QWidget:
