@@ -66,10 +66,24 @@ class ExecutorAdapter:
         try:
             cfg = exec_mod.load_config(target)
         except exec_mod.ConfigError as exc:
+            # Un TOML sans aucune clé de l'exécuteur (pyproject.toml…) est une
+            # configuration du projet : on le signale sans effacer le chemin.
+            est_projet = False
+            try:
+                import tomllib
+                from dataclasses import fields
+
+                brut = tomllib.loads(target.read_text(encoding="utf-8"))
+                cles = {f.name for f in fields(exec_mod.ExecutorConfig)} | {"commands"}
+                est_projet = isinstance(brut, dict) and not (set(brut) & cles)
+            except Exception:
+                est_projet = False
             return ConfigValidationResult(
                 valid=False,
                 config_path=str(target),
-                error=str(exc),
+                error=("Configuration du projet, non utilisée par l'exécuteur AI Coordinator."
+                       if est_projet else str(exc)),
+                est_config_projet=est_projet,
             )
         except Exception as exc:
             return ConfigValidationResult(

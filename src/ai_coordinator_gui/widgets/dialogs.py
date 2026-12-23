@@ -146,8 +146,12 @@ class ProjectDialog(QDialog):
         else:
             lignes.append("Git : non détecté")
         lignes.append(f"Éléments inventoriés : {found.source_count}")
-        lignes.append("Configurations trouvées : " +
-                      (", ".join(found.config_candidates) if found.config_candidates else "aucune"))
+        lignes.append("Configuration de l'exécuteur : " +
+                      (", ".join(found.config_candidates) if found.config_candidates
+                       else "aucune (découverte et analyse seules)"))
+        if found.project_configs:
+            lignes.append("Configurations du projet (non utilisées par l'exécuteur) : " +
+                          ", ".join(found.project_configs))
         if found.tags:
             lignes.append("Étiquettes déduites : " + ", ".join(found.tags))
         lignes.extend(f"⚠ {avertissement}" for avertissement in found.warnings)

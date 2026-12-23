@@ -86,8 +86,45 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(found.git_branch)
         self.assertEqual(found.git_commit, _git(repo, "rev-parse", "HEAD").decode().strip())
         self.assertIn(str(repo / "executor.toml"), found.config_candidates)
+        # pyproject.toml est une configuration du projet, jamais de l'exécuteur.
+        self.assertIn(str(repo / "pyproject.toml"), found.project_configs)
+        self.assertNotIn(str(repo / "pyproject.toml"), found.config_candidates)
         self.assertGreater(found.source_count, 0)
         self.assertEqual(avant, _instantane(repo))      # aucun fichier créé ou modifié
+
+    def test_pyproject_is_never_proposed_as_executor_config(self) -> None:
+        dossier = self.tmp / "ficsit-like"
+        dossier.mkdir()
+        (dossier / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+        found = discover_project(dossier)
+        self.assertEqual(found.config_candidates, ())
+        self.assertIn(str(dossier / "pyproject.toml"), found.project_configs)
+        store = ProjectStore(self.tmp / "projects.json")
+        vm = CoordinatorViewModel(project_store=store)
+        rec = vm.add_project(name=found.name, root_path=found.root_path,
+                             tags=found.tags, description=found.description,
+                             config_path=(found.config_candidates[0]
+                                          if found.config_candidates else ""))
+        self.assertEqual(rec.config_path, "")
+        snap = ProjectLiveSnapshot(
+            project=rec,
+            validation=ConfigValidationResult(valid=False, config_path="",
+                                              error="Aucune configuration TOML fournie."))
+        self.assertEqual(snap.display_status, "discovery_only")
+
+    def test_legacy_project_toml_record_displays_discovery_only(self) -> None:
+        projet = ProjectRecord(project_id="p", name="FICSIT AI",
+                               root_path=str(self.tmp),
+                               config_path=str(self.tmp / "pyproject.toml"))
+        validation = ConfigValidationResult(
+            valid=False, config_path=projet.config_path,
+            error="Configuration du projet, non utilisée par l'exécuteur AI Coordinator.",
+            est_config_projet=True)
+        snap = ProjectLiveSnapshot(project=projet, validation=validation)
+        self.assertEqual(snap.display_status, "discovery_only")
+        self.assertFalse(snap.executor_available)
+        self.assertTrue(snap.project_usable)
+        self.assertEqual(projet.config_path, str(self.tmp / "pyproject.toml"))  # rien effacé
 
     def test_non_git_folder_is_reported_not_initialized(self) -> None:
         dossier = self.tmp / "simple"

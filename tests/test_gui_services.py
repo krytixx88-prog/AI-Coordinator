@@ -17,7 +17,7 @@ GUI_SRC = Path(__file__).resolve().parents[1] / "src"
 if str(GUI_SRC) not in sys.path:
     sys.path.insert(0, str(GUI_SRC))
 
-from ai_coordinator_gui.models import ModuleAvailability
+from ai_coordinator_gui.models import ModuleAvailability, ProjectRecord
 from ai_coordinator_gui.services.executor_adapter import ExecutorAdapter
 from ai_coordinator_gui.services.module_registry import ModuleRegistry
 from ai_coordinator_gui.services.project_store import ProjectStore, ProjectStoreError
@@ -268,6 +268,26 @@ class TestExecutorAdapterIntegration(unittest.TestCase):
         resumed = self.vm.run_executor_action(rec.project_id, action="force_resume")
         self.assertTrue(resumed.ok, msg=resumed.message)
         self.assertEqual(resumed.status, "passed")
+
+    def test_project_toml_is_not_an_executor_config(self) -> None:
+        project_toml = self.repo / "pyproject.toml"
+        project_toml.write_text("[project]\nname = 'x'\n", encoding="utf-8")
+        val = self.adapter.validate_config(project_toml)
+        self.assertFalse(val.valid)
+        self.assertTrue(val.est_config_projet)
+        self.assertIn("projet", (val.error or "").lower())
+        # Un TOML qui ressemble à l'exécuteur reste une configuration invalide à corriger.
+        broken = self.tmp / "executor_casse.toml"
+        broken.write_text('repo_path = "x"\n', encoding="utf-8")
+        val2 = self.adapter.validate_config(broken)
+        self.assertFalse(val2.valid)
+        self.assertFalse(val2.est_config_projet)
+        # Ancien enregistrement : le chemin est conservé, le statut n'est plus « invalide ».
+        rec = ProjectRecord(project_id="p", name="FICSIT AI",
+                            root_path=str(self.repo), config_path=str(project_toml))
+        snap = self.adapter.inspect_project(rec)
+        self.assertEqual(snap.display_status, "discovery_only")
+        self.assertEqual(snap.project.config_path, str(project_toml))
 
     def test_invalid_config_and_unknown_action_handled_cleanly(self) -> None:
         missing = self.vm.validate_config_path(self.tmp / "absent.toml")

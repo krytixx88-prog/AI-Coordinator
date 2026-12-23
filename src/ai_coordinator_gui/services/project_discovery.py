@@ -31,6 +31,10 @@ SUFFIXES_INDICES = {
     ".md": "documentation",
 }
 DESCRIPTION_MAX = 200
+# Seul ce nom désigne une configuration de l'exécuteur AI Coordinator ; un
+# pyproject.toml ou un autres *.toml appartient au projet et ne doit jamais
+# être proposé comme configuration de l'exécuteur.
+CONFIGS_EXECUTEUR = ("executor.toml",)
 
 
 class ProjectDiscoveryError(ValueError):
@@ -89,10 +93,10 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
         tags.add("documentation")
     if (dossier / ".git").exists():
         tags.add("git")
-    configurations = tuple(
-        str(p) for p in sorted(dossier.glob("*.toml")) if p.is_file()
-    )
-    if configurations:
+    tomls = tuple(str(p) for p in sorted(dossier.glob("*.toml")) if p.is_file())
+    configurations = tuple(p for p in tomls if Path(p).name in CONFIGS_EXECUTEUR)
+    configs_projet = tuple(p for p in tomls if Path(p).name not in CONFIGS_EXECUTEUR)
+    if tomls:
         tags.add("configuration")
 
     branche = commit = distant = None
@@ -129,6 +133,7 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
         git_commit=commit,
         git_remote=distant,
         config_candidates=configurations,
+        project_configs=configs_projet,
         source_count=nb_sources,
         languages=tuple(sorted(langues)),
         warnings=tuple(avertissements),

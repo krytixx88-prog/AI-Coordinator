@@ -157,6 +157,8 @@ class ProjectsView(QWidget):
             details["Dépôt distant"] = snap.project.git_remote
         if snap.project.config_path:
             details["Fichier de configuration"] = snap.project.config_path
+            if snap.validation.est_config_projet:
+                details["Nature du TOML"] = "Configuration du projet, non utilisée par l'exécuteur"
         details["Exécuteur"] = "Disponible" if snap.executor_available else "Non configuré"
         if snap.validation.valid:
             dirty = (

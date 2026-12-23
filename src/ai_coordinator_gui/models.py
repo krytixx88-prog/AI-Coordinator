@@ -43,7 +43,8 @@ class ProjectDiscovery:
     git_branch: str | None = None
     git_commit: str | None = None
     git_remote: str | None = None
-    config_candidates: tuple[str, ...] = ()
+    config_candidates: tuple[str, ...] = ()   # configurations de l'exécuteur AI Coordinator
+    project_configs: tuple[str, ...] = ()     # configurations du projet, jamais utilisées comme telles
     source_count: int = 0
     languages: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
@@ -131,6 +132,7 @@ class ConfigValidationResult:
     allowed_repos_count: int = 0
     poll_interval_s: float | None = None
     isolated_from_repo: bool = False
+    est_config_projet: bool = False   # TOML du projet, pas de l'exécuteur : découverte seule
 
 
 @dataclass(frozen=True)
@@ -193,9 +195,9 @@ class ProjectLiveSnapshot:
 
     @property
     def display_status(self) -> str:
-        if not self.project.config_path:
-            # Pas de TOML : découverte et analyse restent possibles, ce n'est
-            # pas une configuration invalide.
+        if not self.project.config_path or self.validation.est_config_projet:
+            # Pas de TOML d'exécuteur : découverte et analyse restent possibles,
+            # ce n'est pas une configuration invalide.
             return "discovery_only"
         if not self.validation.valid:
             return "config_error"

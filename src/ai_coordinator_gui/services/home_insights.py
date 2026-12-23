@@ -113,7 +113,9 @@ def build_project_home_summary(
 
     # Un projet existe : préparation technique calculée uniquement sur 4 faits locaux vérifiés
     cfg_ok = bool(snapshot.validation.valid)
-    sans_config = not snapshot.project.config_path
+    # Un TOML de projet (pyproject.toml) n'est pas une configuration d'exécuteur.
+    sans_config = (not snapshot.project.config_path
+                   or snapshot.validation.est_config_projet)
     repo_clean = bool(
         cfg_ok
         and snapshot.git_error is None

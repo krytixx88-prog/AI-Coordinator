@@ -52,3 +52,12 @@ les capacités non raccordées.
 - La colonne Statut du tableau est dimensionn?e sur le libell? r?el du badge, plus de texte tronqu?.
 - Nom, description, ?tiquettes et informations Git sont relus depuis le registre apr?s red?marrage ;
   une modification sans red?couverte les conserve.
+
+## Configurations du projet et de l'ex?cuteur (23/12/2026)
+- Seul `executor.toml` est propos? comme configuration de l'ex?cuteur ; tout autre `*.toml`
+  (`pyproject.toml`, `ruff.toml`?) est class? configuration du projet et affich? comme information,
+  jamais enregistr? comme configuration de l'ex?cuteur.
+- Un ancien enregistrement qui pointe vers un TOML sans aucune cl? de l'ex?cuteur n'est plus
+  ? Configuration invalide ? : il s'affiche ? D?couverte seule ?, avec le chemin conserv? et sa nature
+  pr?cis?e. Un TOML qui contient des cl?s de l'ex?cuteur reste une configuration invalide ? corriger.
+- Test de non-r?gression : `tests/test_gui_project_discovery.py` et l'int?gration de `test_gui_services.py`.
