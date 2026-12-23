@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import socket
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -72,7 +73,7 @@ class ClientGitHub:
         self.catalogue = catalogue
         self.api = api.rstrip('/')
         self._token = token if token is not None else os.environ.get('GITHUB_TOKEN')
-        self._opener = opener or urllib.request.urlopen
+        self._opener = opener or self._ouvrir_https
         self.max_requetes = max_requetes
         self.timeout_s = timeout_s
         self.requetes = 0
@@ -85,6 +86,12 @@ class ClientGitHub:
     def __repr__(self):
         return f'ClientGitHub(api={self.api!r}, requetes={self.requetes!r})'
     __str__ = __repr__
+
+    @staticmethod
+    def _ouvrir_https(request, timeout):
+        import certifi
+        context = ssl.create_default_context(cafile=certifi.where())
+        return urllib.request.urlopen(request, timeout=timeout, context=context)
 
     def _lire_quota(self, headers):
         if not headers:
