@@ -24,13 +24,20 @@ def default_data_dir() -> Path:
 
 
 def build_viewmodel(store_path: Path | None = None) -> CoordinatorViewModel:
+    from coordinator import Store
+
     target = store_path if store_path is not None else (default_data_dir() / "projects.json")
+    # Le registre de cadrage vit à côté du registre GUI, hors de tout dépôt.
+    coordination_path = Path(target).parent / "coordinator.db"
     adapter = ExecutorAdapter()
-    registry = ModuleRegistry(executor_available=adapter.is_available())
+    coordinator_store = Store(coordination_path)
+    registry = ModuleRegistry(executor_available=adapter.is_available(),
+                              scoping_available=True)
     return CoordinatorViewModel(
         project_store=ProjectStore(target),
         executor_adapter=adapter,
         module_registry=registry,
+        coordinator_store=coordinator_store,
     )
 
 

@@ -98,7 +98,7 @@ class MainWindow(QMainWindow):
         self.dashboard_view = DashboardView()
         self.projects_view = ProjectsView(self._vm)
         self.quality_view = QualityView(self._vm)
-        self.scoping_view = ScopingView(self._vm.get_module("scoping"))
+        self.scoping_view = ScopingView(self._vm)
         self.agents_view = AgentsView(self._vm.get_module("agents"))
         self.catalog_view = CatalogView(self._vm.get_module("catalog"))
 

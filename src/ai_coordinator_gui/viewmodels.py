@@ -46,11 +46,14 @@ class CoordinatorViewModel:
         project_store: ProjectStore,
         executor_adapter: ExecutorAdapter | None = None,
         module_registry: ModuleRegistry | None = None,
+        coordinator_store=None,
     ) -> None:
         self.project_store = project_store
+        self.coordinator_store = coordinator_store
         self.executor_adapter = executor_adapter or ExecutorAdapter()
         self.module_registry = module_registry or ModuleRegistry(
-            executor_available=self.executor_adapter.is_available()
+            executor_available=self.executor_adapter.is_available(),
+            scoping_available=coordinator_store is not None,
         )
         self._active_project_id: str | None = self.project_store.get_last_selected_project_id()
         self._last_store_warning: str | None = None
@@ -229,6 +232,84 @@ class CoordinatorViewModel:
             saved_intent_draft=draft,
             all_projects_count=summary.total_projects,
         )
+
+    # ------------------------------------------------------- cadrage et missions
+
+    def _projet(self, project_id: str) -> ProjectRecord:
+        for rec in self.list_projects():
+            if rec.project_id == project_id:
+                return rec
+        raise ValueError(f"Projet introuvable : {project_id}")
+
+    def _store_cadrage(self):
+        if self.coordinator_store is None:
+            raise RuntimeError("Le registre de cadrage n'est pas disponible.")
+        return self.coordinator_store
+
+    def coordination_project_id(self, project_id: str) -> str:
+        """Identifiant du projet dans le Store de cadrage, créé une fois si absent.
+
+        Le Store reste la source de vérité : le registre GUI ne garde que cet
+        identifiant. Aucune mission n'est créée ici.
+        """
+        rec = self._projet(project_id)
+        if rec.coordination_id:
+            return rec.coordination_id
+        store = self._store_cadrage()
+        identifiant = None
+        if rec.git_remote:
+            with store.transaction() as db:
+                row = db.execute('SELECT id FROM projects WHERE repository=? '
+                                 'ORDER BY rowid LIMIT 1', (rec.git_remote,)).fetchone()
+            identifiant = row[0] if row else None
+        if identifiant is None:
+            identifiant = store.add_project(
+                rec.name, rec.git_remote or rec.root_path or rec.name,
+                rec.git_branch or 'developpement')
+        self.project_store.set_coordination_id(project_id, identifiant)
+        return identifiant
+
+    def sources_cadrage(self, project_id: str, *, paths=None, max_chars: int = 30000):
+        """Lis les sources réelles du projet (objets Git du HEAD), sans le modifier."""
+        rec = self._projet(project_id)
+        if not rec.root_path:
+            raise ValueError("Aucun dossier de projet enregistré pour ce projet.")
+        from framing_sources import DEFAULT_PATHS, collect_sources
+
+        return collect_sources(rec.root_path, paths or DEFAULT_PATHS, max_chars=max_chars)
+
+    def fournisseur_cadrage(self):
+        """Fournisseur IA existant, configuré par l'environnement (aucun secret en clair)."""
+        from ai_provider import provider_from_env
+
+        return provider_from_env()
+
+    def generer_cadrage(self, project_id: str, idea: str, sources: dict,
+                        missing_sources: list, *, provider=None, repair: bool = True,
+                        parent_id: str | None = None) -> str:
+        """Génère un brouillon de cadrage via framing.py ; aucune mission créée."""
+        store = self._store_cadrage()
+        coordination_id = self.coordination_project_id(project_id)
+        provider = provider if provider is not None else self.fournisseur_cadrage()
+        from framing import analyze
+
+        return analyze(store, coordination_id, idea, sources, missing_sources,
+                       provider, parent_id=parent_id, repair=repair)
+
+    def cadrages(self, project_id: str) -> list:
+        """Brouillons de cadrage du projet, du plus ancien au plus récent."""
+        rec = self._projet(project_id)
+        if not rec.coordination_id:
+            return []
+        return self._store_cadrage().framings(rec.coordination_id)
+
+    def decider_cadrage(self, framing_id: str, decision: str, *,
+                        acteur: str = "Joueur", raison: str) -> None:
+        return self._store_cadrage().decide_framing(framing_id, decision, acteur, raison)
+
+    def creer_missions_cadrage(self, framing_id: str) -> list[str]:
+        """Crée les missions en attente d'un cadrage approuvé, une seule fois."""
+        return self._store_cadrage().create_framing_missions(framing_id)
 
     def save_intent_draft(self, project_id: str | None, text: str) -> IntentDraftResult:
         cleaned = text.strip()

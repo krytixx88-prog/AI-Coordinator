@@ -17,14 +17,20 @@ def _safe_find_spec(module_name: str) -> bool:
 class ModuleRegistry:
     """Détecte dynamiquement les modules réels sans jamais simuler de module absent."""
 
-    def __init__(self, *, executor_available: bool | None = None) -> None:
+    def __init__(self, *, executor_available: bool | None = None,
+                 scoping_available: bool = False) -> None:
         if executor_available is None:
             executor_available = _safe_find_spec("ai_coordinator.executor")
         self._executor_available = executor_available
+        self._scoping_available = scoping_available
 
     @property
     def executor_available(self) -> bool:
         return self._executor_available
+
+    @property
+    def scoping_available(self) -> bool:
+        return self._scoping_available
 
     def list_modules(self) -> tuple[ModuleDescriptor, ...]:
         exec_status = (
@@ -75,13 +81,17 @@ class ModuleRegistry:
             ModuleDescriptor(
                 module_id="scoping",
                 title="Cadrage et missions",
-                availability=ModuleAvailability.UNAVAILABLE,
+                availability=(ModuleAvailability.AVAILABLE if self._scoping_available
+                              else ModuleAvailability.UNAVAILABLE),
                 summary="Préparation, cadrage et validation des missions avant exécution.",
                 reason=(
-                    "Module du dépôt principal non accessible dans cet environnement. "
+                    "Registre de cadrage raccordé : génération, décision et création de missions "
+                    "explicites disponibles."
+                    if self._scoping_available else
+                    "Registre de cadrage non accessible dans cet environnement. "
                     "Aucune mission ni validation n'est simulée."
                 ),
-                expected_contract="ScopingAdapter / MissionValidationAdapter",
+                expected_contract="coordinator.Store / framing.analyze",
                 owner_scope="Dépôt principal AI-Coordinator",
             ),
             ModuleDescriptor(
