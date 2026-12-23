@@ -40,3 +40,6 @@ Appliquer la grille [F1–F10](FONDEMENTS_ORCHESTRATION_IA.md) aux lots existant
 
 ## Consolidation IHM
 Appliquer [UX1–UX10](FONDEMENTS_IHM.md) aux lots existants R5/R6 et à la clôture Windows de PLAN_COORDINATION. Audit des écarts avant correction, aucune refonte ni chantier concurrent.
+
+## Consolidation qualité logicielle
+Appliquer [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md) aux lots existants et à la clôture Windows de PLAN_COORDINATION. Auditer et mesurer avant correction ; aucun chantier concurrent ni refonte implicite. Stabiliser les trois socles F1–F10, UX1–UX10 et Q1–Q10.
