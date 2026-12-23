@@ -11,6 +11,7 @@ Projet d'essai, avec de vraies missions. Seuls les chemins de dossiers personnel
 | Missions | [normal](03_missions.png), [fenêtre réduite](12_missions_fenetre_reduite.png) | [03](../reference/03_pilotage_missions.webp) |
 | Ajouter un projet | [choix](04_ajout_projet.png), [importer](05_importer_projet.png), [créer](06_creer_projet.png) | [04](../reference/04_ajout_projet.webp) |
 | Navigation | sur chaque écran | [05](../reference/05_navigation.webp) |
+| Cadrage | [capture](13_cadrage.png), version 1.0.0 | sans maquette |
 | Agents IA | [capture](07_agents_ia.png) | sans maquette |
 | Outils | [capture](08_outils.png) | sans maquette |
 | Paramètres | [capture](09_parametres.png) | sans maquette |

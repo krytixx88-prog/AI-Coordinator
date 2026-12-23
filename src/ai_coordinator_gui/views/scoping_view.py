@@ -6,10 +6,14 @@ confirme. La mission démarre alors sans autre manipulation.
 
 from __future__ import annotations
 
+import re
+
+from method import plural
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -30,14 +34,20 @@ from ..workers import TaskRunner
 DEEPEN = ("Approfondis ta réflexion : vérifie tes hypothèses dans le code, compare d'autres "
           "solutions et signale ce que tu avais sous-estimé.")
 VERDICTS = {"favorable": "Favorable", "reserve": "Avec réserves", "defavorable": "Défavorable"}
-MAIN = (("proposal", "Ce que je propose"), ("critique", "Points de vigilance"),
-        ("lots", "Travail prévu"), ("tools", "Outils"),
-        ("method", "Fondations du projet"), ("acceptance", "Comment nous saurons que c'est réussi"),
-        ("questions", "J'ai besoin de votre décision"),
-        ("missing_sources", "Informations indispensables manquantes"))
-DETAILS = (("lots", "Travail détaillé"), ("requirements", "Exigences"), ("assumptions", "Hypothèses et existant"),
-           ("exclusions", "Exclusions"), ("risks", "Risques"),
-           ("dependencies", "Dépendances"), ("sources", "Sources lues"))
+DECISIONS = (("questions", "J'ai besoin de votre décision"),
+             ("missing_sources", "Informations indispensables manquantes"))
+# Tout le cadrage reste consultable : chaque champ appartient à une section dépliable.
+SECTIONS = (
+    ("Raisonnement et points de vigilance",
+     (("proposal", "Ce que je propose"), ("critique", "Points de vigilance"), ("risks", "Risques"))),
+    ("Travail prévu",
+     (("lots", "Étapes détaillées"), ("dependencies", "Dépendances"), ("exclusions", "Exclusions"))),
+    ("Critères de réussite",
+     (("acceptance", "Comment nous saurons que c'est réussi"), ("requirements", "Exigences"))),
+    ("Fondations du projet", (("method", "Changements du référentiel"),)),
+    ("Outils", (("tools", "Outils"),)),
+    ("Hypothèses et sources", (("assumptions", "Hypothèses et existant"), ("sources", "Sources lues"))),
+)
 
 
 TOOL_WORDS = {"utiliser": "lancé pendant la mission", "proposer": "à valider par vous",
@@ -47,6 +57,39 @@ TOOL_WORDS = {"utiliser": "lancé pendant la mission", "proposer": "à valider p
 def _tool(line: str) -> str:
     name, decision, reason = (part.strip() for part in line.split("|", 2))
     return f"{name}, {TOOL_WORDS[decision]}. {reason}"
+
+
+def _court(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
+
+
+def _debut(text: str) -> str:
+    """Première phrase, telle que l'IA l'a écrite ; la suite est dans la section dépliable."""
+    return _court(re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ý«])", text.strip(), maxsplit=1)[0], 220)
+
+
+def synthese(payload: dict, titles: list[str]) -> list[tuple[str, str]]:
+    """L'essentiel pour décider, extrait du cadrage enregistré. Aucune IA, rien d'inventé."""
+    lines = []
+    if payload.get("proposal"):
+        lines.append(("Approche", _debut(payload["proposal"][0])))
+    if titles:
+        lines.append(("Travail", f"{plural(len(titles), 'étape')} : " + " ; ".join(
+            _court(t.rstrip(" ."), 90) for t in titles[:4]) + (" ; …" if len(titles) > 4 else "")))
+    else:
+        lines.append(("Travail", "Aucune mission proposée"))
+    if payload.get("critique"):
+        others = len(payload["critique"]) - 1
+        lines.append(("À surveiller", _debut(payload["critique"][0]) + (
+            f" ({plural(others, 'autre point')} plus bas)" if others else "")))
+    if payload.get("acceptance"):
+        lines.append(("Contrôle", plural(len(payload["acceptance"]), "critère") + " de réussite à vérifier"))
+    if payload.get("method"):
+        lines.append(("Référentiel", plural(len(payload["method"]), "changement") + " à valider avec cette proposition"))
+    waiting = sum(v.split("|", 2)[1].strip() == "proposer" for v in payload.get("tools") or [])
+    if waiting:
+        lines.append(("Outils", plural(waiting, "outil") + " à valider par vous"))
+    return lines
 
 
 def _text(value: str, *, style: str = "", role: str = "") -> QLabel:
@@ -236,42 +279,67 @@ class ScopingView(QWidget):
         column.addWidget(_text(name, role="muted"))
         column.addWidget(_text(payload["objective"],
                                style=f"font-size: 15px; color: {PALETTE['text_primary']};"))
-        for key, title in MAIN:
-            values = payload.get(key) or []
-            if not values:
-                continue
-            color = PALETTE["status_wait"] if key in ("questions", "missing_sources") else ""
-            column.addWidget(_text(title, role="sectionTitle",
-                                   style=f"color: {color};" if color else ""))
-            if key == "lots" and service is not None:
-                values = [service.lot_title(v) for v in values]
-            if key == "tools":
-                values = [_tool(v) for v in values]
-            if key == "method" and service is not None:
-                from method import describe
-
-                values = describe(values, service.method(self._projet.coordination_id)["items"])
-            marks = [f"{i}. {v}" if key in ("lots", "questions") else f"• {v}"
-                     for i, v in enumerate(values, 1)]
-            column.addWidget(_text("\n".join(marks)))
-            if key == "tools":
-                self._lien(column, "Choisir les outils", self.tools_requested.emit)
+        for key, title in DECISIONS:
+            if payload.get(key):
+                column.addWidget(_text(title, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
+                column.addWidget(_text(self._liste(key, payload[key], service)))
+        lots = payload.get("lots") or []
+        column.addWidget(_text("L'essentiel", role="sectionTitle"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
+        grid.setColumnStretch(1, 1)
+        for row, (label, value) in enumerate(
+                synthese(payload, [service.lot_title(v) for v in lots] if service else lots)):
+            grid.addWidget(_text(label, role="muted"), row, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(_text(value), row, 1)
+        column.addLayout(grid)
         from workspace import action_of
 
         action = action_of(cadrage["idea"])
         if action is not None and action.id == "nettoyage":
             self._lien(column, "Ouvrir le nettoyage local", self.cleanup_requested.emit)
-        details = CollapsibleTechPanel("Détails du cadrage")
-        details.set_entries({title: "\n".join(f"• {v}" for v in payload.get(key) or []) or "Aucun"
-                             for key, title in DETAILS})
-        column.addWidget(details)
         for opinion in service.runs.opinions(cadrage["id"]) if service else []:
             content = opinion["content"]
             column.addWidget(_text(
                 f"Avis de {service.agent_label(opinion['agent'])} : {VERDICTS[content['verdict']]}",
                 role="sectionTitle"))
-            column.addWidget(_text("\n".join([content["summary"]]
-                                             + [f"• {p}" for p in content["points"]])))
+            column.addWidget(_text(content["summary"]))
+            if content["points"]:
+                self._section(column, "Points relevés", [("", "\n".join(f"• {p}" for p in content["points"]))],
+                              len(content["points"]))
+        details = QVBoxLayout()
+        details.setSpacing(0)
+        for title, keys in SECTIONS:
+            found = [(label, self._liste(key, payload[key], service)) for key, label in keys if payload.get(key)]
+            if not found:
+                continue
+            row = self._section(details, title, found if len(keys) > 1 else [("", found[0][1])],
+                                sum(len(payload.get(key) or []) for key, _ in keys))
+            if title == "Outils":
+                self._lien(row.body_layout, "Choisir les outils", self.tools_requested.emit)
+        column.addLayout(details)
+
+    def _liste(self, key: str, values: list[str], service) -> str:
+        if key == "tools":
+            values = [_tool(v) for v in values]
+        elif key == "method" and service is not None:
+            from method import describe
+
+            values = describe(values, service.method(self._projet.coordination_id)["items"])
+        return "\n".join(f"{i}. {v}" if key in ("lots", "questions") else f"• {v}"
+                         for i, v in enumerate(values, 1))
+
+    @staticmethod
+    def _section(column: QVBoxLayout, title: str, parts: list[tuple[str, str]], count: int) -> CollapsibleTechPanel:
+        row = CollapsibleTechPanel(title)
+        row.set_title(title, meta=plural(count, "élément"))
+        for label, text in parts:
+            if label:
+                row.body_layout.addWidget(_text(label, role="muted"))
+            row.body_layout.addWidget(_text(text))
+        column.addWidget(row)
+        return row
 
     @staticmethod
     def _lien(column: QVBoxLayout, text: str, handler) -> None:

@@ -3,18 +3,18 @@
 | Lot | État |
 |---|---|
 | 1. Recadrage et faisabilité | Fait. Connexions relevées dans CONNEXIONS_AGENTS.md |
-| 2. Coordinateur intelligent | Développé, validé en réel avec Claude et SubQ. À valider avec Codex |
+| 2. Coordinateur intelligent | Développé, validé en réel avec Claude et SubQ. Codex : essai réel différé |
 | 3. Exécution automatique | Développé, validé en réel avec SubQ sur un projet jetable |
 | 4. Contrôle et autocorrection | Développé et testé ; correction réelle par une IA à observer |
 | 5. Suivi opérationnel | Développé ; estimations actives après trois mesures par type d'étape |
-| 6. Pilote FICSIT AI | Préparé ; première demande à formuler par l'utilisateur dans l'interface |
+| 6. Pilote FICSIT AI | Cadrage prêt ; se poursuit en utilisation réelle après la livraison |
 | 7. Livraison Windows | Lanceur validé, nettoyage du Bureau fait. Remplacée par le lot 9 |
 | 8. Espace projet, catalogue actif et fiabilité | Développé et testé : [ESPACE_PROJET.md](ESPACE_PROJET.md) |
 | 8 bis. Fondations méthodologiques | Développé et testé, à la demande de l'utilisateur : [METHODE.md](METHODE.md) |
 | 9. Exécutable et installateur Windows | Fabriqués et essayés, choix définitif du logo après le 26 décembre : [PACKAGING_V1.md](PACKAGING_V1.md) |
-| 10. Ergonomie définitive | Réalisée et essayée, accord visuel de l'utilisateur attendu : [UX_UI_V1.md](UX_UI_V1.md) |
+| 10. Ergonomie définitive | Réalisée et essayée, validée par l'utilisateur : [UX_UI_V1.md](UX_UI_V1.md) |
 
-État détaillé et preuves : [VALIDATION_V1.md](VALIDATION_V1.md). La V1 est fermée aux nouvelles fonctions : seuls corrections, tests réels et finalisation restent autorisés.
+État détaillé et preuves : [VALIDATION_V1.md](VALIDATION_V1.md). **V1 livrée le 23 décembre 2026 (`v1.0.0`)**, avec des validations différées. Suite éventuelle : [INTELLIGENCE_ADAPTATIVE_POST_V1.md](INTELLIGENCE_ADAPTATIVE_POST_V1.md), seulement sur accord.
 
 Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaîne, où l'application pilote les agents. Il reste une option pour qu'une IA distante pilote l'application.
 

@@ -168,3 +168,12 @@ Défauts trouvés à la souris dans le programme installé et corrigés :
 Tests, Windows, Python 3.12.10 : 339 réussis, 1 ignoré, 9 sous-tests. Aucun appel à une IA pour ces essais ; données de l'utilisateur et FICSIT AI inchangés.
 
 Reste : accord visuel de l'utilisateur, puis les points de la fin de la [matrice](docs/VALIDATION_V1.md).
+
+## Livraison de la V1, 23 décembre 2026
+Décision de l'utilisateur : interface validée, Codex et pilote FICSIT AI non bloquants, publication sur `main` avec l'étiquette `v1.0.0`.
+
+Dernier changement : le cadrage affiche d'abord une synthèse courte et les décisions attendues ; tout le reste se déplie. L'analyse demandée à l'IA, les preuves et les critères sont inchangés.
+
+Tests, Windows, Python 3.12.10 : 340 réussis, 1 ignoré, 9 sous-tests.
+
+Validations différées : fin de la [matrice](docs/VALIDATION_V1.md).

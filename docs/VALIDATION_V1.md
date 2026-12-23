@@ -1,14 +1,14 @@
 # Matrice de conformité V1
 
-État au 23 décembre 2026, branche `developpement`. **La V1 n'est pas terminée** : elle ne le sera qu'après
-la validation finale de l'utilisateur.
+État au 23 décembre 2026, version 1.0.0. **La V1 est livrée sur décision de l'utilisateur**, avec des
+validations différées, listées à la fin : elles ne sont pas acquises et ne bloquent pas la livraison.
 
 | Signe | Sens |
 |---|---|
 | **Réel** | Constaté avec une vraie IA, un vrai service ou un vrai projet |
 | **Testé** | Tests automatisés réussis, avec des agents simulés si nécessaire |
 | **Codé** | Écrit, sans preuve suffisante |
-| **Non** | Non satisfait |
+| **Différé** | Pas encore validé en réel ; reporté après la livraison par l'utilisateur |
 
 Une ligne « Testé » n'est pas une validation réelle.
 
@@ -42,7 +42,7 @@ Une ligne « Testé » n'est pas une validation réelle.
 | Contenu d'un dossier protégé jugé élément par élément | Réel | FICSIT AI : 19 sauvegardes de compilation repérées, 1,2 Go ; `test_a_secret_protects_its_folder_but_not_everything_beside_it` | `cleanup.py` | |
 | Élément modifié, utilisé ou protégé laissé en place | Testé | `test_changed_protected_or_tracked_elements_are_left_alone`, `test_an_element_in_use_stays_in_place` | `cleanup.py` | |
 | Branches : preuve d'intégration exigée, retour possible | Testé | `test_branches_need_proof_and_come_back` | `cleanup.py` | |
-| Nettoyage d'un projet réel | Non | | | Choix de l'utilisateur, ligne par ligne, dans « Nettoyage local » |
+| Nettoyage d'un projet réel | Différé | | | Choix de l'utilisateur, ligne par ligne, dans « Nettoyage local » |
 
 ## Lot 4 — Fondations méthodologiques
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
@@ -72,15 +72,15 @@ Une ligne « Testé » n'est pas une validation réelle.
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
 | Claude : réflexion, plan, écriture, contrôle, correction | Réel | CONNEXIONS_AGENTS.md | `agents.py` | |
-| Codex : appel réel | Non | Connexion et quota lus, aucune réponse obtenue | `agents.py` | Forfait épuisé jusqu'au 26/12 à 23 h 39 |
+| Codex : appel réel | Différé | Connexion et quota lus, aucune réponse obtenue | `agents.py` | Forfait épuisé jusqu'au 26/12 à 23 h 39 ; essai par l'utilisateur |
 | SubQ, modèle gratuit | Réel | Mission complète sur un projet jetable | `agents.py` | Désactivé par défaut : service tiers |
 | Repli quand le coordinateur est épuisé | Réel | Codex choisi mais épuisé : Claude a pris le relais ; `test_quota_moves_to_another_agent_then_suspends_and_resumes` | `agents.py`, `orchestrator.py` | |
 | Deux IA différentes dans une même mission | Réel | SubQ a écrit deux modules, Claude a planifié et contrôlé | `orchestrator.py` | |
 | Étapes en parallèle avec de vraies IA | Réel | Deux modules écrits en même temps par Claude, en 33 s ; `test_independent_lots_run_together_and_merge` | `orchestrator.py` | |
 | Contrôle par une autre IA que l'auteur | Réel | Même mission : contrôle indépendant, approuvé | `orchestrator.py` | |
 | Aucune dépense supplémentaire | Réel | `isUsingOverage: false`, 0 € constaté ; clés API retirées | `agents.py` | Codex : à constater |
-| Pilote FICSIT AI de bout en bout | Non | Cadrage révisé avec la réponse de l'utilisateur (aucune limitation automatique) : une seule modification, projet inchangé | | Confirmation du cadrage par l'utilisateur |
-| Gain de temps constaté | Non | | | Se mesure sur le pilote |
+| Pilote FICSIT AI de bout en bout | Différé | Cadrage révisé avec la réponse de l'utilisateur (aucune limitation automatique) : une seule modification, projet inchangé | | Confirmation du cadrage par l'utilisateur |
+| Gain de temps constaté | Différé | | | Se mesure sur le pilote |
 
 ## Ergonomie définitive
 Référence : [UX_UI_V1.md](UX_UI_V1.md) et ses maquettes. « Rendu » : image produite sur ce poste, sans souris.
@@ -95,21 +95,22 @@ Référence : [UX_UI_V1.md](UX_UI_V1.md) et ses maquettes. « Rendu » : image p
 | Importer un projet | Réel | Dossier choisi, synthèse sans IA affichée, annulation sans ajout | `add_project.py` | Enregistrement après import : testé |
 | Créer un projet | Réel | Projet d'essai créé, demande de fondations préparée en moins d'une seconde, non envoyée | `add_project.py` | |
 | Aucun texte coupé en taille réduite | Réel | Projet, Structure, Outils et Paramètres à la souris, les autres en rendu | `theme.py` | |
-| Conformité aux maquettes | Réel | Captures comparées aux cinq références, écarts justifiés dans UX_UI_V1.md | `docs/design/reference/`, `docs/design/captures/` | Accord visuel de l'utilisateur |
+| Cadrage court par défaut, complet à la demande | Testé | Six lignes au plus et décisions toujours visibles ; vrais cadrages affichés en rendu ; `test_cadrage_court_par_defaut_et_complet_a_la_demande` | `scoping_view.py` | |
+| Conformité aux maquettes | Réel | Captures comparées aux cinq références, écarts justifiés dans UX_UI_V1.md | `docs/design/reference/`, `docs/design/captures/` | Interface validée par l'utilisateur |
 
 ## Lot 7 — Exécutable, installateur et logo
 Critères détaillés : [PACKAGING_V1.md](PACKAGING_V1.md).
 
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
-| Véritable exécutable Windows | Réel | `AI Coordinator.exe` 1.0.0rc3, ouvert sans console en 2,5 s ; `test_aucun_programme_n_ouvre_de_console` | `packaging/ai_coordinator.spec`, `packaging/lancement.py` | Non signé : avertissement Windows possible |
+| Véritable exécutable Windows | Réel | `AI Coordinator.exe` 1.0.0, ouvert sans console ; `test_aucun_programme_n_ouvre_de_console` | `packaging/ai_coordinator.spec`, `packaging/lancement.py` | Non signé : avertissement Windows possible |
 | Installateur autonome et raccourcis | Réel | Installé sans droits d'administrateur ; raccourcis Bureau et menu Démarrer créés, le premier ouvert | `packaging/installateur.iss` | Non essayé sur un autre PC |
 | Mise à jour | Réel | Refusée tant que le programme est ouvert, sans le couper ; réussie ensuite, anciens fichiers retirés | `packaging/installateur.iss` | |
 | Désinstallation | Réel | Programme, raccourcis et inscription Windows retirés ; données conservées | `packaging/installateur.iss` | |
 | Indépendance des dossiers et environnements du Bureau | Réel | Ouvert avec un PATH réduit à Windows ; aucune bibliothèque chargée hors du programme et de Windows ; aucun chemin du Bureau dans les fichiers livrés | `packaging/ai_coordinator.spec` | Compte sans Python non essayé |
 | Persistance des données | Réel | Fichiers identiques avant et après installation, mise à jour, désinstallation et réinstallation | `app.py` | |
 | Agents détectés depuis l'exécutable | Réel | Claude, SubQ et Ollama disponibles, Codex épuisé jusqu'au 26/12 ; un cadrage réel de Claude réussi | `app.py`, `agents.py` | Mission complète depuis l'exécutable : à constater sur le pilote |
-| Logo original | Codé | Proposition A choisie, intégrée à la fenêtre, aux raccourcis et à l'installateur, lisible jusqu'à 16 pixels | `packaging/logo/icone.py`, `packaging/logo/proposition-a.svg` | Validation visuelle, reportée après le 26 décembre |
+| Logo original | Différé | Proposition A choisie, intégrée à la fenêtre, aux raccourcis et à l'installateur, lisible jusqu'à 16 pixels | `packaging/logo/icone.py`, `packaging/logo/proposition-a.svg` | Logo A livré ; choix définitif après le 26 décembre |
 
 ## Lot 8 — Documentation, nettoyage et audit de clôture
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
@@ -134,10 +135,29 @@ Critères détaillés : [PACKAGING_V1.md](PACKAGING_V1.md).
 | Interface existante préservée | Réel | Parcours complet à la souris et au clavier | `src/ai_coordinator_gui/` | Remplacée par l'ergonomie définitive, ci-dessus |
 | Reprise après interruption, missions persistantes | Testé | `test_suspend_stop_and_recovery` | `orchestrator.py`, `coordinator.py` | |
 
-## Ce qui empêche la clôture
-1. Accord visuel sur les écrans finalisés ; logo définitif, reporté après le 26 décembre.
-2. Confirmation du cadrage FICSIT AI, puis mission pilote depuis le programme installé et mesure du temps gagné.
-3. Appel réel de Codex, possible après le 26 décembre à 23 h 39.
-4. Validation finale par l'utilisateur, avant toute fusion dans `main`.
+## Contrat de confiance
+Rapprochement de [CONTRAT_DE_CONFIANCE.md](CONTRAT_DE_CONFIANCE.md) avec les preuves ci-dessus, sans nouvel audit.
 
-Le nettoyage local de FICSIT AI et le retrait des anciens dossiers du Bureau restent au choix de l'utilisateur.
+| Garantie | État | Preuve | Limite |
+|---|---|---|---|
+| Intelligence | Réel | Sélection testée ; relais de Codex épuisé vers Claude | Codex jamais appelé |
+| Cohérence | Réel | Référentiel relié aux missions, avis indépendant obtenu | Contrôle par la même IA quand une seule est disponible : dit à l'écran |
+| Traçabilité | Réel | Historique, rapport de mission, auteur de chaque étape | |
+| Véracité | Testé | Échec, dépense et absence de test toujours affichés ; inconnues dites | |
+| Autonomie | Testé | Reprises et corrections bornées, suspension motivée | Correction réelle par une IA à observer |
+| Ressources | Réel | 0 € constaté, quotas lus | Quota de SubQ non communiqué par le service |
+| Protection | Réel | Travail sur copie, fichiers ignorés jamais écrasés | |
+| Réversibilité | Testé | Arrêt, reprise, quarantaine et restauration | Nettoyage d'un projet réel différé |
+| Actualisation | Réel | Veille datée et sourcée ; aucune installation automatique | |
+| Qualité | Réel | Tests avant et après, critères relus un par un | |
+| Convergence | Testé | Corrections limitées, livraison quand les critères sont atteints | |
+| Transparence | Réel | Blocages et limites affichés, cadrage court avec détails dépliables | |
+
+## Validations différées
+Aucune n'est présentée comme acquise.
+1. **Codex** : premier appel réel, par l'utilisateur, après le 26 décembre à 23 h 39.
+2. **FICSIT AI** : le pilote se poursuit en utilisation réelle. Il mesurera le temps gagné et la mission complète depuis le programme installé. Le projet n'a pas été modifié.
+3. **Logo définitif** : après le 26 décembre.
+4. **Nettoyage d'un projet réel** et retrait des anciens dossiers du Bureau : au choix de l'utilisateur.
+5. **Autre PC, ou compte sans Python** : installation non essayée.
+6. **Installation de la 1.0.0** par-dessus la version précédente : même recette que la 1.0.0rc3, essayée ; à faire une fois l'application fermée.

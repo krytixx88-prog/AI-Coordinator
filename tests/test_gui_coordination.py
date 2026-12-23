@@ -132,6 +132,34 @@ class CoordinationGuiTests(unittest.TestCase):
         self.attendre(lambda: not self.win.agents_view._runner.busy())
         self.assertGreater(self.win.agents_view.coordinator.count(), 2)
 
+    def test_cadrage_court_par_defaut_et_complet_a_la_demande(self) -> None:
+        from PySide6.QtWidgets import QLabel
+
+        from ai_coordinator_gui.views.scoping_view import SECTIONS, DECISIONS, synthese
+        from ai_coordinator_gui.widgets.collapsible_panel import CollapsibleTechPanel
+        from coordinator import Store
+
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        body = self.view.zone.widget()
+        rows = body.findChildren(CollapsibleTechPanel)
+        self.assertTrue(rows and not any(r.is_expanded() for r in rows))
+        visible = "\n".join(l.text() for l in body.findChildren(QLabel) if l.isVisibleTo(body))
+        everything = "\n".join(l.text() for l in body.findChildren(QLabel))
+        payload = self.view._dernier["payload"]
+        for question in payload["questions"]:  # une décision n'est jamais repliée
+            self.assertIn(question, visible)
+        for key in ("proposal", "critique", "acceptance", "requirements", "lots", "sources", "assumptions"):
+            for value in payload[key]:
+                self.assertIn(value, everything)
+        # Aucun champ du cadrage ne peut disparaître de l'écran.
+        shown = {k for k, _ in DECISIONS} | {k for _, keys in SECTIONS for k, _ in keys} | {"objective"}
+        self.assertLessEqual(set(Store.FRAMING_FIELDS) | {"proposal", "critique", "tools", "method"}, shown)
+        long = dict(payload, proposal=["Un choix simple. " + "Suite détaillée. " * 40], critique=["Limite A.", "Limite B."])
+        lines = dict(synthese(long, ["Première étape"]))
+        self.assertEqual(lines["Approche"], "Un choix simple.")
+        self.assertIn("1 autre point", lines["À surveiller"])
+
     def test_retours_dans_le_thread_de_l_interface(self) -> None:
         """Régression : les retours s'exécutaient dans le thread secondaire."""
         from ai_coordinator_gui.workers import TaskRunner

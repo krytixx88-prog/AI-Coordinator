@@ -1,6 +1,6 @@
 # Exécutable et installateur Windows — critères de livraison finale V1
 
-**Statut : fabriqué et essayé sur ce poste le 23 décembre 2026, version 1.0.0rc3. Logo A intégré ; choix définitif reporté après le 26 décembre.**
+**Statut : fabriqué et essayé sur ce poste le 23 décembre 2026, version 1.0.0. Logo A intégré ; choix définitif reporté après le 26 décembre.**
 
 ## Critères de livraison
 | Critère | Preuve attendue |
@@ -35,7 +35,9 @@ Changer la version dans `src/ai_coordinator_gui/__init__.py`, puis lancer `packa
 | Tests d'un projet | Lancés avec le Python du poste, sur une copie |
 | Cadrage réel avec Claude | Réussi |
 
-Ces essais datent de la 1.0.0rc2. Refaits avec la 1.0.0rc3 : installation silencieuse par-dessus la précédente, données identiques, ouverture en 2,5 s, agents détectés, navigation à la souris. Désinstallation et PATH réduit non refaits : la recette de fabrication n'a pas changé.
+Ces essais datent de la 1.0.0rc2. Refaits avec la 1.0.0rc3 : installation silencieuse par-dessus la précédente, données identiques, ouverture en 2,5 s, agents détectés et navigation à la souris (1.0.0rc3). Désinstallation et PATH réduit non refaits : la recette de fabrication n'a pas changé.
+
+Version 1.0.0 : installateur fabriqué par la même recette ; programme ouvert depuis le dossier de fabrication, sans bibliothèque extérieure. L'installation a été refusée parce que l'application était en cours d'utilisation, comme prévu ; mise à jour à faire par l'utilisateur une fois l'application fermée. Empreinte SHA-256 de l'installateur : `967632886f965dddb1711e1f77cb15974e8c2c3d4b047ccda70f4f919336ec5c`.
 
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
