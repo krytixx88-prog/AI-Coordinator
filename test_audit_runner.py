@@ -80,8 +80,28 @@ class RunnerTests(unittest.TestCase):
                     'SELECT step, diagnostic, error_type FROM audit_errors').fetchone()
         self.assertEqual((etape, type_err), ('analyse', 'RuntimeError'))
         self.assertLessEqual(len(diag), 300)
-        self.assertNotIn('sk-secret', diag)          # secret masqué
-        self.assertNotIn('x' * 500, diag)            # message d'origine borné
+        self.assertNotIn('sk-secret', diag)
+        self.assertNotIn('x' * 20, diag)             # le texte de l'exception n'est jamais lu
+        self.assertEqual(diag, 'analyse : échec à l’exécution du fournisseur '
+                               'ou du stockage (RuntimeError)')
+
+    def test_unmarked_secret_and_raw_ai_response_are_never_recorded(self):
+        class FuiteProvider:
+            def structured(self, rules, data, schema):
+                raise RuntimeError('hunter2-abcdef123456 '
+                                   '{"findings": ["réponse IA brute"], "cle": "zzz"}')
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            result = run_audit(root, db, FuiteProvider(), model_id='test',
+                               max_calls=1, max_bytes=40)
+            self.assertEqual(result['status'], 'error')
+            with closing(sqlite3.connect(db)) as conn:
+                diag = conn.execute('SELECT diagnostic FROM audit_errors').fetchone()[0]
+        for fuite in ('hunter2', 'abcdef123456', 'findings', 'réponse IA brute', 'zzz'):
+            self.assertNotIn(fuite, diag)
+        self.assertEqual(diag, 'analyse : échec à l’exécution du fournisseur '
+                               'ou du stockage (RuntimeError)')
 
     def test_error_journal_records_the_save_step(self):
         from unittest.mock import patch
@@ -98,7 +118,8 @@ class RunnerTests(unittest.TestCase):
                 etape, diag = conn.execute(
                     'SELECT step, diagnostic FROM audit_errors').fetchone()
         self.assertEqual(etape, 'enregistrement')
-        self.assertIn('écriture refusée', diag)
+        self.assertNotIn('écriture refusée', diag)    # jamais str(exc)
+        self.assertEqual(diag, 'enregistrement : valeur refusée par les contrôles (ValueError)')
 
     def test_runner_refuses_a_locked_checkpoint(self):
         from audit_checkpoint import CheckpointLock

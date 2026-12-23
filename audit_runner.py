@@ -1,30 +1,39 @@
 """Explicit, sequential audit execution. One runner per checkpoint, enforced."""
-import re
 from pathlib import Path
 
 from audit_plan import build_plan, iter_batches
 from audit_checkpoint import AuditCheckpoint, batch_id, verrou_checkpoint
 from audit_analysis import analyze_batch
 
-_SECRET = re.compile(
-    r'(?i)\b(bearer|token|api[_-]?key|secret)\b\s*[=:]?\s*[A-Za-z0-9_\-\.]{6,}')
+DIAGNOSTIC_MAX = 300
+_DIAGNOSTICS = {
+    'ValueError': 'valeur refusée par les contrôles',
+    'TypeError': 'type ou interface invalide',
+    'KeyError': 'élément attendu absent',
+    'TimeoutError': 'délai dépassé',
+    'ConnectionError': 'connexion au service impossible',
+    'OSError': 'échec d’entrée-sortie ou de connexion',
+    'KeyboardInterrupt': 'interruption demandée',
+    'RuntimeError': 'échec à l’exécution du fournisseur ou du stockage',
+}
 
 
-def _diagnostic(exc, max_chars=300):
-    """Bounded message with secrets masked.
+def _diagnostic(exc, etape, max_chars=DIAGNOSTIC_MAX):
+    """Predefined diagnostic from the exception type and the step.
 
-    Only the exception text is kept: prompts, source texts and raw AI
-    responses are never written to the error journal.
+    The exception text is never read: an arbitrary message can embed a
+    secret, a prompt or a raw AI response without any identifiable prefix.
     """
-    texte = _SECRET.sub('<masqué>', f'{type(exc).__name__}: {exc}')
-    return texte[:max_chars]
+    libelle = _DIAGNOSTICS.get(type(exc).__name__, 'échec non détaillé')
+    return f'{etape} : {libelle} ({type(exc).__name__})'[:max_chars]
 
 
 def _journal(store, run_id, identifier, etape, exc):
     with store.transaction() as db:
         db.execute('INSERT INTO audit_errors(run_id,batch_id,error_type,step,diagnostic) '
                    'VALUES (?,?,?,?,?)',
-                   (run_id, identifier, type(exc).__name__, etape, _diagnostic(exc)))
+                   (run_id, identifier, type(exc).__name__, etape,
+                    _diagnostic(exc, etape)))
 
 
 def _preparer_journal(store):
