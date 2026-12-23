@@ -12,3 +12,5 @@ Lot 2.1 : migration v2 et stockage des brouillons de cadrage isolés par projet,
 Validation lot 2.1 : utilisateur, Windows/Python 3.14, commit 816f7c0, 14 passed in 0.22s. Stockage et migration validés sur cet environnement ; analyse IA et délégation non implémentées.
 
 Lot 2.2 partiel : framing.py orchestre un appel fournisseur injecté, budget caractères entrée/sortie, références contrôlées, sources manquantes conservées, aucune relance automatique ni mission. Sept tests supplémentaires (21 au total), non exécutés. Collecte réelle des sources, adaptateur IA réel, délai d'exécution et validation sémantique restent ouverts ; les limites caractères ne garantissent pas un quota tokens. Aucun accès automatique au dépôt cible.
+
+Validation utilisateur lot 2.2 partiel : Windows/Python 3.14, commit b42d7fe, 21 passed in 0.31s. Contrat et garde-fous testés avec fournisseurs simulés ; collecte réelle et analyse sémantique réelle non validées.
