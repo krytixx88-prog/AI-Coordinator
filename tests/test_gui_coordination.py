@@ -176,6 +176,28 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(self.view.erreur_label.text(), "")
         self.assertIn("faits mesurés : changements récents", self.prompts[0])
 
+    def test_un_dossier_sans_git_demande_l_accord_puis_reste_intact(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        dossier = self.tmp / "nouveau"
+        dossier.mkdir()
+        self.vm.add_project(name="Nouveau", root_path=str(dossier))
+        self.win._update_home_and_quality()
+        self.win._prepare_action("fondations")
+        self.assertTrue(self.view.idee_edit.toPlainText().endswith("mon idée est : "))
+        question = "ai_coordinator_gui.views.scoping_view.QMessageBox.question"
+        with patch(question, return_value=QMessageBox.StandardButton.No) as demande:
+            self.view.envoyer_btn.click()
+        self.assertEqual((demande.call_count, self.prompts), (1, []))
+        self.assertFalse(self.vm.coordination.versioned(str(dossier)))
+        self.questions = []
+        with patch(question, return_value=QMessageBox.StandardButton.Yes):
+            self.view.envoyer_btn.click()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.view.erreur_label.text(), "")
+        self.assertIn("Référentiel vide", self.prompts[0])
+        self.assertEqual(list(dossier.iterdir()), [])
+
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
         commande = f'"{sys.executable}" -c "print(42)"'
         with patch("ai_coordinator_gui.views.scoping_view.QInputDialog.getText", return_value=(commande, True)):

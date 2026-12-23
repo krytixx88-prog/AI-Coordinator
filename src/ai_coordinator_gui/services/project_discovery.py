@@ -121,7 +121,7 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
             distant = None
     except Exception:
         avertissements.append(
-            "dossier sans dépôt Git : l'inventaire du moteur actuel est indisponible"
+            "dossier sans Git : un historique privé, hors du dossier, sera proposé à la première demande"
         )
     tags |= langues
     return ProjectDiscovery(

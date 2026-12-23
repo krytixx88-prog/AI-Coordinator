@@ -1,6 +1,6 @@
 # Exécutable et installateur Windows — critères de livraison finale V1
 
-**Statut : exigé par l'utilisateur le 23 décembre 2026, à réaliser en phase de finalisation, après la validation fonctionnelle. Non commencé.**
+**Statut : exigé par l'utilisateur le 23 décembre 2026, confirmé pour la finalisation. Recette écrite, exécutable non fabriqué : PyInstaller et Inno Setup sont absents du poste et demandent un accord.**
 
 ## Critères de livraison
 | Critère | Preuve attendue |
@@ -20,6 +20,13 @@
 - **Inno Setup** pour l'installateur : raccourcis, mise à jour et désinstallation, installation par utilisateur sans droits d'administrateur. Conditions de licence à relire avant usage.
 
 Rien n'est installé : ces outils demanderont un accord explicite. `installer.ps1` reste la solution de développement ; elle exige Python et ne remplit pas ces critères.
+
+## Préparé dans `packaging/`
+- `ai_coordinator.spec` et `lancement.py` : recette PyInstaller, dossier autonome sans console.
+- `installateur.iss` : installation par utilisateur en français, raccourcis, mise à jour, désinstallation qui conserve les données. L'application ouverte bloque la mise à jour au lieu d'être coupée.
+- `construire.ps1` : fabrique les deux. Il n'installe et ne télécharge rien.
+- `logo/` : trois propositions originales (A, B, C) et leur aperçu `propositions.png`. Aucune n'est intégrée.
+- L'exécutable retire ses propres bibliothèques de l'environnement transmis à Git, Python et aux agents (`app.py`).
 
 ## Points connus à traiter
 - `app.py`, `agents.py` et `catalogue.py` cherchent des fichiers à côté du code source : à rendre compatibles avec l'exécutable.

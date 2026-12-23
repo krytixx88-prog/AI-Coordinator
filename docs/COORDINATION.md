@@ -10,6 +10,8 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
 | `orchestrator.py` | Plan, réalisation, tests, contrôle, corrections, livraison, reprise |
 | `toolbox.py` | Décisions du catalogue, appliquées au cadrage et aux missions |
 | `workspace.py` | Huit actions : demande préparée et faits réunis sans IA |
+| `method.py` | Sept phases et référentiel du projet, rejoués depuis les cadrages validés : [METHODE.md](METHODE.md) |
+| `local_history.py` | Historique privé d'un dossier sans Git |
 | `cleanup.py` | Nettoyage local : analyse, quarantaine, restauration, suppression |
 | `src/ai_coordinator_gui/services/coordination.py` | Façade sans Qt pour l'interface |
 
@@ -31,7 +33,8 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
 7. **Corrections**, deux au maximum, suivies à chaque fois de nouveaux tests et d'un nouveau contrôle.
 8. **Livraison.** Une branche `ai-coordinator/…` apparaît dans le projet, avec un rapport. La branche
    courante et les fichiers ne changent que si l'utilisateur choisit « Intégrer au projet », qui
-   n'accepte qu'une avance rapide sans perte.
+   n'accepte qu'une avance rapide sans perte. Sans Git, ce même bouton ajoute le résultat au dossier, ou
+   refuse sans rien changer si vos modifications touchent les mêmes lignes.
 
 ## Contrôle renforcé
 - Le contrôleur suit le code en amont et en aval avant de signaler un défaut, et cite ce qu'il a lu.
@@ -86,10 +89,11 @@ Une étape exécutée dont les tests échouent affiche « Échec constaté », j
 ## Données locales
 Dans `%LOCALAPPDATA%\AI-Coordinator-GUI` : `coordinator.db` (cadrages, missions), `missions.db`
 (exécutions), `agents.json` (autorisations), `quota-claude.json` (dernier quota communiqué), `verifications.json` (commandes approuvées), `travail\`
-(clones temporaires), `rapports\`, `mesures.json` (derniers tests mesurés), `recherches.json` (outils trouvés), `quarantaine\`. Le catalogue est dans `%USERPROFILE%\.ai-coordinator\catalogue.db`. Les clones des missions arrêtées sont conservés.
+(clones temporaires), `rapports\`, `mesures.json` (derniers tests mesurés), `recherches.json` (outils trouvés), `quarantaine\`, `historiques\` (dossiers sans Git). Le catalogue est dans `%USERPROFILE%\.ai-coordinator\catalogue.db`. Les clones des missions arrêtées sont conservés.
 
 ## Limites connues
-- Projet Git avec au moins un commit obligatoire ; les modifications non enregistrées ne sont pas vues.
+- Dans un projet Git, au moins un commit est nécessaire et les modifications non enregistrées ne sont pas vues. Sans Git, l'état du dossier est enregistré dans un historique privé avant chaque demande.
+- Le programme Git doit être installé sur l'ordinateur, même pour un projet qui ne l'utilise pas.
 - Les tests s'exécutent avec les droits Windows de l'utilisateur, sur du code écrit par une IA.
 - Un clone n'a ni dépendances installées ni fichiers ignorés : certains projets exigent une commande adaptée.
 - La reprise automatique exige que l'application soit ouverte.

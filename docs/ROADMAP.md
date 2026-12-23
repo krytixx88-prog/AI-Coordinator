@@ -8,11 +8,12 @@
 | 4. Contrôle et autocorrection | Développé et testé ; correction réelle par une IA à observer |
 | 5. Suivi opérationnel | Développé ; estimations actives après trois mesures par type d'étape |
 | 6. Pilote FICSIT AI | Préparé ; première demande à formuler par l'utilisateur dans l'interface |
-| 7. Livraison Windows | Lanceur validé, nettoyage du Bureau fait ; installeur écrit, non exécuté |
-| 8. Espace projet, catalogue actif et fiabilité | Développé et testé : [ESPACE_PROJET.md](ESPACE_PROJET.md). Dernier développement fonctionnel de la V1 |
-| 9. Exécutable et installateur Windows | Exigé pour la livraison finale, non commencé : [PACKAGING_V1.md](PACKAGING_V1.md) |
+| 7. Livraison Windows | Lanceur validé, nettoyage du Bureau fait. Remplacée par le lot 9 |
+| 8. Espace projet, catalogue actif et fiabilité | Développé et testé : [ESPACE_PROJET.md](ESPACE_PROJET.md) |
+| 8 bis. Fondations méthodologiques | Développé et testé, à la demande de l'utilisateur : [METHODE.md](METHODE.md) |
+| 9. Exécutable et installateur Windows | Recette et logos préparés ; fabrication en attente de l'accord pour deux outils : [PACKAGING_V1.md](PACKAGING_V1.md) |
 
-La V1 est fermée aux nouvelles fonctions : seuls corrections, tests réels et finalisation restent autorisés.
+État détaillé et preuves : [VALIDATION_V1.md](VALIDATION_V1.md). La V1 est fermée aux nouvelles fonctions : seuls corrections, tests réels et finalisation restent autorisés.
 
 Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaîne, où l'application pilote les agents. Il reste une option pour qu'une IA distante pilote l'application.
 

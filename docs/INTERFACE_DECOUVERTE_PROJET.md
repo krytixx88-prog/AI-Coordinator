@@ -29,44 +29,44 @@ le logo et valider le parcours Windows avec FICSIT AI.
 Distinguer préparation technique et avancement métier. Ne pas simuler
 les capacités non raccordées.
 
-## ?tat impl?ment? (23/12/2026)
-- S?lection d'un dossier de travail dans le dialogue Projets ; le nom est propos? puis modifiable.
-- D?couverte en lecture seule (`services/project_discovery.py`) : nom du dossier, description du README,
-  ?tiquettes d?duites des fichiers r?ellement pr?sents (python, node, rust, go, dotnet, unreal, typescript,
-  cmake, docker, tests, documentation, configuration, git), branche/commit/d?p?t distant Git, configurations
-  TOML pr?sentes et nombre d'?l?ments inventori?s. Une information absente reste vide et est signal?e.
-- Dossier sans Git : la limite du moteur est affich?e, aucun d?p?t n'est initialis?.
-- Le champ responsable et la saisie manuelle d'un TOML disparaissent de l'interface ; un TOML trouv? dans le
-  dossier est seulement propos?. Les anciens enregistrements (TOML + responsable) restent lisibles et
+## État implémenté (23/12/2026)
+- Sélection d'un dossier de travail dans le dialogue Projets ; le nom est proposé puis modifiable.
+- Découverte en lecture seule (`services/project_discovery.py`) : nom du dossier, description du README,
+  étiquettes déduites des fichiers réellement présents (python, node, rust, go, dotnet, unreal, typescript,
+  cmake, docker, tests, documentation, configuration, git), branche/commit/dépôt distant Git, configurations
+  TOML présentes et nombre d'éléments inventoriés. Une information absente reste vide et est signalée.
+- Dossier sans Git : signalé, aucun dépôt n'y est créé. Un historique privé est proposé à la première demande : [METHODE.md](METHODE.md).
+- Le champ responsable et la saisie manuelle d'un TOML disparaissent de l'interface ; un TOML trouvé dans le
+  dossier est seulement proposé. Les anciens enregistrements (TOML + responsable) restent lisibles et
   modifiables sans perdre ces valeurs.
-- Aucun fichier du dossier n'est cr?? ou modifi?, aucun code n'est lanc?, aucun agent d?marr? ;
+- Aucun fichier du dossier n'est créé ou modifié, aucun code n'est lancé, aucun agent démarré ;
   l'enregistrement reste explicite.
 - Tests hors Qt : `tests/test_gui_project_discovery.py`.
 
 ## Corrections Windows (23/12/2026)
-- Les informations Git d?tect?es (branche, commit, d?p?t distant) sont enregistr?es avec le projet et
-  affich?es dans le tableau et les d?tails, m?me sans TOML.
-- Un projet sans TOML n'est plus ? Configuration invalide ? : son statut est ? D?couverte seule ?.
-  La validit? du projet et la disponibilit? de l'ex?cuteur sont distingu?es ; la d?couverte et l'analyse
-  restent utilisables, l'ex?cution reste explicitement refus?e sans configuration.
-- La colonne Statut du tableau est dimensionn?e sur le libell? r?el du badge, plus de texte tronqu?.
-- Nom, description, ?tiquettes et informations Git sont relus depuis le registre apr?s red?marrage ;
-  une modification sans red?couverte les conserve.
+- Les informations Git détectées (branche, commit, dépôt distant) sont enregistrées avec le projet et
+  affichées dans le tableau et les détails, même sans TOML.
+- Un projet sans TOML n'est plus « Configuration invalide » : son statut est « Découverte seule ».
+  La validité du projet et la disponibilité de l'exécuteur sont distinguées ; la découverte et l'analyse
+  restent utilisables, l'exécution reste explicitement refusée sans configuration.
+- La colonne Statut du tableau est dimensionnée sur le libellé réel du badge, plus de texte tronqué.
+- Nom, description, étiquettes et informations Git sont relus depuis le registre après redémarrage ;
+  une modification sans redécouverte les conserve.
 
-## Configurations du projet et de l'ex?cuteur (23/12/2026)
-- Seul `executor.toml` est propos? comme configuration de l'ex?cuteur ; tout autre `*.toml`
-  (`pyproject.toml`, `ruff.toml`?) est class? configuration du projet et affich? comme information,
-  jamais enregistr? comme configuration de l'ex?cuteur.
-- Un ancien enregistrement qui pointe vers un TOML sans aucune cl? de l'ex?cuteur n'est plus
-  ? Configuration invalide ? : il s'affiche ? D?couverte seule ?, avec le chemin conserv? et sa nature
-  pr?cis?e. Un TOML qui contient des cl?s de l'ex?cuteur reste une configuration invalide ? corriger.
-- Test de non-r?gression : `tests/test_gui_project_discovery.py` et l'int?gration de `test_gui_services.py`.
+## Configurations du projet et de l'exécuteur (23/12/2026)
+- Seul `executor.toml` est proposé comme configuration de l'exécuteur ; tout autre `*.toml`
+  (`pyproject.toml`, `ruff.toml`…) est classé configuration du projet et affiché comme information,
+  jamais enregistré comme configuration de l'exécuteur.
+- Un ancien enregistrement qui pointe vers un TOML sans aucune clé de l'exécuteur n'est plus
+  « Configuration invalide » : il s'affiche « Découverte seule », avec le chemin conservé et sa nature
+  précisée. Un TOML qui contient des clés de l'exécuteur reste une configuration invalide à corriger.
+- Test de non-régression : `tests/test_gui_project_discovery.py` et l'intégration de `test_gui_services.py`.
 
-## Accueil : dossier et v?rifications applicables (23/12/2026)
-- L'en-t?te du projet actif affiche le dossier du projet (avec branche/commit d?tect?s), jamais le chemin
-  d'un TOML. Les d?tails techniques montrent le dossier et l'?tat de l'ex?cuteur, pas le TOML.
-- Les v?rifications techniques sont s?par?es : les ?tapes applicables au projet (dossier renseign?, d?p?t
-  Git lu) comptent dans le pourcentage affich? ; celles qui exigent un ex?cuteur configur? (configuration,
-  v?rification ex?cut?e, dernier r?sultat conforme) sont list?es ? part et non compt?es.
-- Un projet sans TOML peut donc afficher une pr?paration projet compl?te tout en indiquant clairement que
-  l'ex?cuteur n'est pas configur?.
+## Accueil : dossier et vérifications applicables (23/12/2026)
+- L'en-tête du projet actif affiche le dossier du projet (avec branche/commit détectés), jamais le chemin
+  d'un TOML. Les détails techniques montrent le dossier et l'état de l'exécuteur, pas le TOML.
+- Les vérifications techniques sont séparées : les étapes applicables au projet (dossier renseigné, dépôt
+  Git lu) comptent dans le pourcentage affiché ; celles qui exigent un exécuteur configuré (configuration,
+  vérification exécutée, dernier résultat conforme) sont listées à part et non comptées.
+- Un projet sans TOML peut donc afficher une préparation projet complète tout en indiquant clairement que
+  l'exécuteur n'est pas configuré.

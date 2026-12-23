@@ -1,5 +1,5 @@
 # Protocole universel de cadrage intelligent
-Statut : règle de travail validée par l'utilisateur ; automatisation à développer. Applicable à tous les projets personnels.
+Statut : règle de travail validée par l'utilisateur ; automatisation réalisée dans l'écran Cadrage (voir COORDINATION.md). Applicable à tous les projets personnels.
 
 ## Principes
 L'utilisateur exprime librement son intention sans devoir maîtriser le vocabulaire technique. L'agent transforme cette intention en exigences exploitables, sans inventer de besoins ni élargir le périmètre. La profondeur du cadrage est proportionnelle à la complexité ; une correction simple ne nécessite pas de dossier complet.
