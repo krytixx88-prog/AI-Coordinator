@@ -26,3 +26,5 @@ Validation utilisateur Windows : 49 passed in 2.06s après pull à jour. Lot 2.3
 Chantier transversal de maintenance intelligente et auto-amélioration contrôlée : voir docs/MAINTENANCE_INTELLIGENTE.md. Cadrage documenté, implémentation à planifier après catalogue/veille et prérequis d'isolation et de validation. Les phases existantes restent inchangées.
 
 Durcissement adaptateur : paramètres directs bornés, HTTP limité à loopback, HTTPS distant obligatoire, query/fragment et redirections refusés, proxy automatique désactivé. 13 cas supplémentaires, 62 tests attendus non exécutés. Le délai reste un timeout d'opération socket, pas une échéance globale ; prévoir isolation et arrêt effectif avec lifecycle workers avant usage autonome. Filiation et essai de bout en bout restent ouverts.
+
+Validation utilisateur Windows : commit e6d9bc4, 62 passed in 2.78s. Durcissement fournisseur testé sans régression détectée. Échéance absolue et arrêt effectif restent ouverts, ainsi que filiation des corrections et essai réel de cadrage complet.
