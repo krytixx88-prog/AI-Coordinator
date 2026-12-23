@@ -34,3 +34,6 @@ Chantier transversal de maintenance intelligente et auto-amélioration contrôl�
 
 ## Mise en conformité opérationnelle prioritaire
 [R1–R6 — référentiel de pilotage intelligent](PILOTAGE_INTELLIGENT.md) : sélection des sources, manifeste, réutilisation, compréhension structurée, pilotage et états cohérents, validation réelle. Cible actée, réalisation non attestée. Suspendre les enrichissements post-V1 jusqu'à mesure de l'utilité ; conserver les validations différées et versions publiées.
+
+## Consolidation des fondements IA
+Appliquer la grille [F1–F10](FONDEMENTS_ORCHESTRATION_IA.md) aux lots existants. R1–R6 restent prioritaires ; audit code/preuves avant attribution des écarts aux lots opérationnels ou post-V1 déjà prévus. Aucun nouveau chantier autonome ni validation implicite.
