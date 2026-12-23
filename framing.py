@@ -9,7 +9,7 @@ assumptions. Identify contradictions, risks, dependencies, alternatives and miss
 evidence. Ask only material questions. Provide measurable acceptance and focused lots.
 Return only JSON with the requested fields. Never execute or assign work."""
 
-def analyze(store, project_id, idea, sources, missing_sources, provider):
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None):
     """One bounded provider call. No automatic retries or mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -30,12 +30,23 @@ def analyze(store, project_id, idea, sources, missing_sources, provider):
                              (project_id,)).fetchone()
     if project is None:
         raise ValueError('Unknown project')
+    previous = None
+    if parent_id is not None:
+        previous = next((row for row in store.framings(project_id)
+                         if row['id'] == parent_id), None)
+        if previous is None or previous['decision'] != 'correction':
+            raise ValueError('Parent must request correction in the same project')
+        previous = {k: previous[k] for k in ('id', 'idea', 'payload', 'reason')}
     missing = list(dict.fromkeys(missing_sources))
     if not sources and not missing:
         missing.append('No project sources supplied')
     data = json.dumps(dict(project=project, idea=idea, sources=sources,
                            missing_sources=missing, fields=Store.FRAMING_FIELDS),
                       ensure_ascii=False)
+    if previous is not None:
+        request = json.loads(data)
+        request['previous_framing'] = previous
+        data = json.dumps(request, ensure_ascii=False)
     if len(data) > 48000:
         raise ValueError('Source budget exceeded; select relevant excerpts')
     raw = provider(RULES, data)
@@ -53,4 +64,4 @@ def analyze(store, project_id, idea, sources, missing_sources, provider):
     ):
         raise ValueError('Invalid missing sources response')
     payload['missing_sources'] = list(dict.fromkeys(missing + payload['missing_sources']))
-    return store.add_framing(project_id, idea, payload)
+    return store.add_framing(project_id, idea, payload, parent_id=parent_id)
