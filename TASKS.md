@@ -10,3 +10,5 @@ Validation utilisateur du 23/12/2026 : Windows, environnement Python 3.14, pytes
 Lot 2.1 : migration v2 et stockage des brouillons de cadrage isolés par projet, champs structurés et validation de forme. Aucune mission créée par le cadrage. Quatorze tests présents, exécution à confirmer. Les listes textuelles constituent un premier contrat de stockage, pas une analyse IA ni une traçabilité fine des exigences. Lots 2.2 (analyse et sources) et 2.3 (validation et délégation) restent à faire.
 
 Validation lot 2.1 : utilisateur, Windows/Python 3.14, commit 816f7c0, 14 passed in 0.22s. Stockage et migration validés sur cet environnement ; analyse IA et délégation non implémentées.
+
+Lot 2.2 partiel : framing.py orchestre un appel fournisseur injecté, budget caractères entrée/sortie, références contrôlées, sources manquantes conservées, aucune relance automatique ni mission. Sept tests supplémentaires (21 au total), non exécutés. Collecte réelle des sources, adaptateur IA réel, délai d'exécution et validation sémantique restent ouverts ; les limites caractères ne garantissent pas un quota tokens. Aucun accès automatique au dépôt cible.
