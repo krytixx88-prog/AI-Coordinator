@@ -76,7 +76,8 @@ instructions : consigne complète et autonome pour un agent qui ne verra pas cet
 conversation : quoi changer, où, comportements à préserver, tests à écrire, pièges.
 files : chemins relatifs que l'étape modifiera ou créera ; deux étapes sans fichier
 commun ni dépendance peuvent être menées en parallèle.
-depends_on : numéros des lots nécessaires avant celui-ci.
+depends_on : numéros des lots dont le contenu est indispensable à celui-ci. L'ordre des lots n'est
+pas une dépendance.
 difficulty : `simple` seulement pour un changement mécanique et sans ambiguïté.
 changes_files : false uniquement pour une analyse qui ne modifie rien.
 tools : décisions prises avec le catalogue de l'utilisateur. Un outil « écarter » ne doit être

@@ -39,6 +39,26 @@ def test_doubt_protects(root):
     assert all(items[n]['category'] == PROTECTED for n in ('.venv', '.env', 'outil', 'developpement', 'nouveau.py'))
 
 
+def test_a_secret_protects_its_folder_but_not_everything_beside_it(root, tmp_path, monkeypatch):
+    monkeypatch.setattr(cleanup, 'WORTHWHILE', 2)
+    for name in ('map-1/a.bin', 'map-1/b.bin', 'acces/.env', 'moteur/pyvenv.cfg', 'jetons.pem'):
+        path = root / 'sons' / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('x', encoding='utf-8')
+    items = by_name(scan(root, requests=NO_REQUEST))
+    assert items['sons']['category'] == PROTECTED
+    assert items['sons/map-1']['category'] == items['sons/unique.wav']['category'] == CHECK
+    (root / 'sons/petit.txt').write_text('x', encoding='utf-8')
+    items = by_name(scan(root, requests=NO_REQUEST))
+    assert not {'sons/petit.txt', 'sons/acces', 'sons/moteur', 'sons/jetons.pem', '.venv/pyvenv.cfg'} & set(items)
+    area = Quarantine(tmp_path / 'q')
+    done, left = area.isolate(root, [items['sons/map-1'], {**items['sons/map-1'], 'name': 'sons/acces'},
+                                     {**items['sons/map-1'], 'name': '.venv/pyvenv.cfg'}], requests=NO_REQUEST)
+    assert len(done) == 1 and len(left) == 2 and (root / 'sons/acces/.env').exists()
+    area.restore(done[0]['id'])
+    assert (root / 'sons/map-1/b.bin').exists()
+
+
 def test_quarantine_restores_identically_and_deletes_only_on_second_decision(root, tmp_path):
     area = Quarantine(tmp_path / 'q')
     items = by_name(scan(root, requests=NO_REQUEST))

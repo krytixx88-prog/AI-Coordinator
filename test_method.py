@@ -151,6 +151,10 @@ def test_requirements_change_only_with_a_trace_and_steps_need_a_proof():
     items = method.reference(rows, lambda framing: 'à vérifier')
     assert items[0]['text'].startswith('En ligne') and len(items[0]['history']) == 2 and items[0]['state'] == 'ouvert'
     assert items[1]['state'] == 'à vérifier' and method.reference(rows, lambda f: 'prouvé')[1]['state'] == 'terminé'
+    done = [approved(1, 'route | ajouter | ici | Étape'), approved(2, 'route | ajouter | - | Suite')]
+    assert [i['state'] for i in method.reference(done, lambda f: 'prouvé')] == ['terminé', 'ouvert']
+    assert method.reference(done)[0]['state'] == 'ouvert'  # not delivered yet
+    assert method.settle(['route | ajouter | Ici | Étape'], [])[0] == ['route | ajouter | ici | Étape']
     kept, refused = method.settle(['route | retirer | M9 | inconnu', 'exigences | retirer | M1 | plus utile',
                                    'developpement | ajouter | - | triche'], items)
     assert kept == ['exigences | retirer | M1 | plus utile'] and len(refused) == 2

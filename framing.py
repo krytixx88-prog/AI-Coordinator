@@ -57,7 +57,9 @@ the application performs them. absent_documents is information, not a blocker;
 missing_sources is only for evidence without which the work cannot safely start.
 A mission only changes tracked files, in a separate branch. It cannot delete local
 untracked or ignored files, branches, worktrees or history: describe such actions in
-proposal as recommendations for the user, never as lots or acceptance."""
+proposal as recommendations for the user, never as lots or acceptance. For local files and
+merged branches, send the user to the application's "Nettoyage local" window, which measures
+sizes and offers a reversible quarantine, instead of giving commands to type."""
 
 TOOL_RULES = """
 offered_tools comes from the user's catalogue: weigh these tools before proposing new code or

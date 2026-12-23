@@ -13,6 +13,7 @@ WRITABLE = ('vision', 'exigences', 'architecture', 'route', 'qualite', 'livraiso
 ACTIONS = ('ajouter', 'modifier', 'retirer', 'terminer')
 LABELS = dict(PHASES)
 MAX_CHANGES = 40
+HERE = 'ici'               # added and delivered by the same mission
 
 RULES = """
 project_method is the project's lasting reference: seven phases (vision, exigences, architecture,
@@ -21,10 +22,11 @@ elements were approved by the user: respect them. If the request contradicts one
 propose the change, never drop it silently.
 method: the changes this request makes to that reference, one line each, exactly
 "phase | action | target | text". phase: vision, exigences, architecture, route, qualite or
-livraison. action: ajouter (target "-"), modifier or retirer (target = element id such as M4,
+livraison. action: ajouter (target "-", or "ici" when the lots of this framing fully deliver it), modifier or retirer (target = element id such as M4,
 text = new wording or reason), terminer (target = id, text = the proof this mission will give).
 Give the reason inside the text of every decision. Use terminer only for what the lots of this
 framing really complete; the application confirms it after a controlled delivery.
+In route, write one line per step. A step or criterion that this mission does not deliver stays "-".
 Be proportionate: a small correction changes nothing, return an empty list; a small project needs
 about 5 to 10 short elements in total, a complex one at most 25. Refer to an existing document
 instead of copying it. If the reference is empty, establish it in this framing: for an existing
@@ -35,6 +37,10 @@ Choose what fits this project and the user's computer, prefer simple and free so
 not impose Git, GitHub, a framework or a document the project does not need. In a new project the
 first lot creates only the minimal structure and something that runs, with its automatic tests;
 in Python use the standard unittest module unless another tool is already in place."""
+
+
+def _state(result, before='ouvert'):
+    return {'prouvé': 'terminé', 'à vérifier': 'à vérifier'}.get(result, before)
 
 
 def reference(framings, outcome=lambda framing_id: None):
@@ -49,7 +55,8 @@ def reference(framings, outcome=lambda framing_id: None):
             if action == 'ajouter' or item is None:
                 if action in ('ajouter', 'modifier'):
                     key = f'M{len(items) + 1}'
-                    items[key] = {'id': key, 'phase': phase, 'text': text, 'state': 'ouvert', 'history': [trace]}
+                    items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
+                                  'state': _state(outcome(framing['id'])) if target == HERE else 'ouvert'}
                 continue
             item['history'].append(trace)
             if action == 'modifier':
@@ -57,8 +64,7 @@ def reference(framings, outcome=lambda framing_id: None):
             elif action == 'retirer':
                 item['state'] = 'retiré'
             else:
-                result = outcome(framing['id'])
-                item['state'] = {'prouvé': 'terminé', 'à vérifier': 'à vérifier'}.get(result, item['state'])
+                item['state'] = _state(outcome(framing['id']), item['state'])
     return list(items.values())
 
 
@@ -74,7 +80,7 @@ def settle(lines, items):
             phase, action, target, text = parts
             valid = phase in WRITABLE and action in ACTIONS and text and len(kept) < MAX_CHANGES
             if valid and action == 'ajouter':
-                kept.append(f'{phase} | ajouter | - | {text}')
+                kept.append(f'{phase} | ajouter | {HERE if target.lower() == HERE else "-"} | {text}')
                 continue
             if valid and target in known and target not in used:
                 used.add(target)
@@ -91,7 +97,8 @@ def describe(lines, items):
     for line in lines:
         phase, action, target, text = (p.strip() for p in line.split('|', 3))
         old = known.get(target, {}).get('text', '')
-        words.append({'ajouter': f'{LABELS[phase]} : {text}',
+        words.append({'ajouter': f'{LABELS[phase]} : {text}' + (
+                          ' (réalisé par cette mission, si le contrôle le prouve)' if target == HERE else ''),
                       'modifier': f'{LABELS[phase]}, modifié : {text} (avant : {old})',
                       'retirer': f'{LABELS[phase]}, retiré : {old} (raison : {text})',
                       'terminer': f'{LABELS[phase]}, terminé si la mission le prouve : {old}'}[action])

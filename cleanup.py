@@ -22,6 +22,7 @@ from reflection import git, head
 REBUILD, CHECK, PROTECTED = 'reproductible', 'à vérifier', 'protégé'
 SCAN_SECONDS = 45.0
 RECENT_DAYS = 30
+WORTHWHILE = 5_000_000   # inside a protected folder, small unknown files are left unmentioned
 SAVED_REFS = 'refs/ai-coordinator/quarantaine/'
 
 # name: what it is and how it comes back
@@ -121,6 +122,14 @@ def _items(root):
     return found
 
 
+def _opened(path):
+    """A plain folder whose direct children can be judged one by one."""
+    leaf = path.name.lower()
+    return (path.is_dir() and not _is_link(path) and leaf not in KNOWN and not leaf.endswith('.egg-info')
+            and not SECRET.match(leaf) and (leaf == '.local' or not CONFIG.match(leaf))
+            and not any(os.path.lexists(path / name) for name in ('.git', 'pyvenv.cfg')))
+
+
 def open_requests(root):
     """Names of branches with an open pull request; None when this cannot be known."""
     remotes = git(root, 'remote').split()
@@ -172,6 +181,18 @@ def scan(root, *, requests=open_requests, seconds=SCAN_SECONDS):
         found.append({'kind': 'fichier', 'name': name.rstrip('/'), 'origin': origin, 'category': category,
                       'use': use, 'risk': risk, 'size': facts and facts['size'],
                       'mtime': facts and facts['mtime'], 'fingerprint': facts and facts['fingerprint']})
+        # One secret or one environment must not hide everything else stored beside it.
+        for child in sorted(path.iterdir()) if category == PROTECTED and facts and _opened(path) else ():
+            try:
+                facts = measure(child, deadline)
+            except OSError:
+                facts = None
+            inner = f'{name.rstrip("/")}/{child.name}'
+            category, use, risk = classify(root, inner, facts, origin)
+            if category == REBUILD or category == CHECK and facts['size'] >= WORTHWHILE:
+                found.append({'kind': 'fichier', 'name': inner, 'origin': origin, 'category': category, 'use': use,
+                              'risk': risk, 'size': facts['size'], 'mtime': facts['mtime'],
+                              'fingerprint': facts['fingerprint']})
     found += _branches(root, requests(root))
     order = {REBUILD: 0, CHECK: 1, PROTECTED: 2}
     return sorted(found, key=lambda i: (order[i['category']], -(i['size'] or 0), i['name']))
@@ -233,6 +254,9 @@ class Quarantine:
 
     def _isolate_file(self, root, item, listed):
         source = root / item['name']
+        parent = str(PurePosixPath(item['name']).parent)
+        if item['name'] not in listed and parent in listed and _opened(root / parent):
+            listed = {**listed, item['name']: listed[parent]}
         if item['name'] not in listed or not source.resolve().is_relative_to(root) or source.resolve() == root:
             raise ValueError('absent, ou désormais suivi par Git')
         facts = measure(source, time.monotonic() + SCAN_SECONDS)
