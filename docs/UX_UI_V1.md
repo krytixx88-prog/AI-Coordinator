@@ -1,0 +1,86 @@
+# Référence UX/UI finale — V1
+Décisions utilisateur du 23 décembre 2026. Cible validée avant gel. Ce document remplace uniquement les anciennes prescriptions de présentation de ESPACE_PROJET.md (liens discrets, absence de nouvel écran) ; toutes les règles métier, sécurité et confirmation restent applicables. METHODE.md, COORDINATION.md, VALIDATION_V1.md et PACKAGING_V1.md restent sources de vérité. Aucun nouveau moteur.
+
+## 1. Intention
+Poste de pilotage intuitif pour non-technicien. Comprendre immédiatement le projet actif, sa composition, son état, les actions possibles et qui travaille. Densité maîtrisée : montrer les informations nécessaires au contexte, détails à la demande. Pas de doublons, compteurs décoratifs, jargon, cartes vides, badges inutiles ni panneaux techniques permanents. Ne pas cacher une décision, un blocage ou une limite importante.
+
+## 2. Navigation permanente
+Barre latérale graphite : Projet, Structure, Missions ; séparation ; Agents IA, Outils ; séparation ; Paramètres. « Outils » remplace « Catalogue » dans les libellés utilisateur (pas de renommage technique nécessaire). Projet actif commun aux trois espaces, changement explicite, aucune mission déplacée vers un autre projet. Agents IA = qui travaille ; Outils = avec quoi. Paramètres = configuration. Supprimer les libellés ambigus, notamment « découverte seule » si obsolète ; si restriction réelle, expliquer son effet et l'action possible.
+
+## 3. Maquettes de référence (schémas desktop, non données réelles)
+### Projet — comprendre et agir
+```text
+ AI Coordinator                       Projet actif : FICSIT AI ▾
+ ┌──────────────┬─────────────────────────────────────────────────┐
+ │ Projet       │ FICSIT AI                     Changer / Ajouter │
+ │ Structure    │ Synthèse : objectif, état, branche si pertinente │
+ │ Missions     │ Avancement prouvé · prochain point important    │
+ │              │ ┌─────────────────────────────────────────────┐ │
+ │ Agents IA    │ │ Que souhaitez-vous réaliser ?               │ │
+ │ Outils       │ │ Décrivez librement votre objectif…  Envoyer │ │
+ │              │ └─────────────────────────────────────────────┘ │
+ │ Paramètres   │ Actions intelligentes                           │
+ │              │ [Auditer le projet]   [Contrôler le code]       │
+ │              │ [Vérifier les tests]  [Consolider le dépôt]     │
+ │              │ [Optimiser le projet] [Vérifier la documentation]│
+ │              │ [Nettoyer le projet]  [Rechercher des outils]   │
+ │              │ Mission active : état, progression → Missions   │
+ └──────────────┴─────────────────────────────────────────────────┘
+```
+Cartes compactes avec pictogramme et description courte ; grille responsive selon largeur. La synthèse montre les détails utiles d'un coup d'œil sans reproduire l'arbre complet. Les huit actions préparent une demande éditable, sans appel IA avant envoi ; parcours de cadrage existant, approfondir/reformuler/confirmer. Résultats et outils liés accessibles sans encombrer. Pas de Git affiché comme obligatoire.
+
+### Structure — composition et avancement
+```text
+ ┌──────────────┬─────────────────────────────────────────────────┐
+ │ Projet       │ Structure du projet · FICSIT AI                 │
+ │ Structure ●  │ Avancement prouvé / estimé / inconnu            │
+ │ Missions     │ Référentiel                     Tout déplier    │
+ │              │ ▸ Vision                         état           │
+ │ Agents IA    │ ▸ Cahier des charges             état           │
+ │ Outils       │ ▸ Architecture                   état           │
+ │              │ ▸ Feuille de route               état           │
+ │ Paramètres   │ ▾ Développement                  état           │
+ │              │   ├ Drone compagnon              état           │
+ │              │   ├ Diagnostic industriel        état           │
+ │              │   └ Moteur de routage             état           │
+ │              │ ▸ Contrôle qualité               état           │
+ │              │ ▸ Livraison                      état           │
+ │              │ Détail sélectionné : exigences, preuves,        │
+ │              │ dépendances, missions, prochaine validation    │
+ └──────────────┴─────────────────────────────────────────────────┘
+```
+Arbre dépliable, modules/sous-modules adaptés au projet, pas un arbre de fichiers ni un organigramme encombrant. Réutiliser method.py et les missions ; aucune deuxième source de vérité. Les sept phases sont conservées. Les modules FICSIT sont des exemples, jamais des valeurs codées en dur. Distinguer phase établie, exigence validée, étape réalisée, test automatisé, validation réelle. Afficher pourcentage seulement si calcul explicable à partir d'un périmètre et de preuves ; sinon état ou inconnu. Ne pas transformer une phase « établie » en 100 % de réalisation. Détail à la sélection, sources et dates, dépendances uniquement connues, liens vers missions. Référentiel incomplet explicitement signalé. Actualisation après décision/livraison sans inventer ni réécrire les décisions.
+
+### Missions — exécution et interventions
+```text
+ ┌──────────────┬─────────────────────────────────────────────────┐
+ │ Projet       │ Missions · FICSIT AI                            │
+ │ Structure    │ En cours 1 | En attente 0 | Terminées 4         │
+ │ Missions ●   │ Consolidation du moteur de routage   En cours   │
+ │              │ Progression mesurée · étapes terminées         │
+ │ Agents IA    │ Temps écoulé | restant estimé | coût constaté   │
+ │ Outils       │ Intervention nécessaire : aucune                │
+ │              │ ✓ Cadrage                 Claude                │
+ │ Paramètres   │ ✓ Planification           Claude                │
+ │              │ ✓ Lot 1                   DeepSeek              │
+ │              │ ✓ Lot 2                   SubQ                  │
+ │              │ … Tests et contrôle       Claude                │
+ │              │ ○ Documentation/livraison À attribuer          │
+ │              │ [Suspendre] [Arrêter] (Reprendre si suspendue)  │
+ │              │ Activité récente : changement IA, résultats     │
+ └──────────────┴─────────────────────────────────────────────────┘
+```
+Exemples fictifs de noms et états. Afficher agents/modèles réellement mobilisés, rôle, raison du basculement, blocages, actions disponibles selon état. ETA inconnue si données insuffisantes ; coût inconnu si non mesuré ; aucune fausse réussite. Détails et journaux repliables, historique filtré par projet. Conserver les confirmations, rapports et intégration existants.
+
+## 4. Ajouter un projet
+Deux cartes explicites :
+- Importer un projet existant : sélectionner dossier, découverte locale gratuite en lecture seule, synthèse technologies/documents/état et limites ; bouton « Analyser le projet » pour analyse approfondie volontaire via cadrage existant. Proposer référentiel initial sourcé, distinguer acquis prouvés et inconnus ; confirmation avant enregistrement des décisions. Aucun appel payant ni modification implicite. Ne pas relancer une analyse coûteuse à chaque ouverture ; montrer date/version analysée.
+- Créer un nouveau projet : dossier vide et idée libre, proposer « Établir les fondations du projet » via parcours existant. Vision, exigences, architecture, feuille de route, règles qualité et critères de livraison proportionnés ; structure minimale seulement après confirmation. Pas de template imposé ni Git/GitHub obligatoire. Historique privé avec accord selon METHODE.md ; programme Git reste prérequis technique actuel.
+Ne pas confondre découverte technique et analyse intelligente. Annulation sans perte de données.
+
+## 5. Design commun
+Graphite : fond #141619, surfaces #202328 / #20242A, bordures #303640, sélection #293442, accent #789BC8, validation #75B99A. Segoe UI, pictogrammes linéaires cohérents, bordures fines, arrondis discrets, espacements multiples de 8 px. Couleurs d'état accompagnées de texte. Navigation latérale stable, contenu aéré mais compact, redimensionnement Windows sans texte tronqué ni chevauchement, défilement maîtrisé, clavier/focus lisibles. Pas de refonte de moteur ni d'effets décoratifs. Logo définitif différé après le 26 décembre ; ne bloque pas les essais ergonomiques.
+
+## 6. Exécution et clôture
+Claude : relire branche active et code réel (dashboard_view.py, main_window.py, scoping_view.py, missions_view.py, workspace.py, method.py, project_discovery.py, catalog_view.py et équivalents actuels). Réutiliser composants, modèles et services. Identifier les écarts puis livrer en lots ciblés : navigation et style ; Projet et ajout ; Structure ; Missions et libellés ; validation. Préserver les données existantes, décisions, sécurité, nettoyage réversible, agents, quotas, catalogue contraignant et parcours de confirmation. Ne pas modifier FICSIT AI. Ne pas refaire les validations déjà acquises sauf régression concernée.
+Critères : navigation sans ambiguïté ; sélection commune ; import et nouveau projet testés ; arbre fidèle aux preuves ; huit actions accessibles et sans IA avant envoi ; missions et commandes réellement raccordées ; aucun écran cassé à taille normale/réduite ; tests de non-régression et essais réels Windows à la souris/clavier ; captures des trois écrans et de l'ajout de projet ; actualiser VALIDATION_V1.md et TASKS.md. Publier sur developpement uniquement, sans fusion main ni tag avant accord. Ne pas ajouter de fonctionnalités hors périmètre. Les imperfections non bloquantes sont documentées, pas transformées en nouveau chantier.
