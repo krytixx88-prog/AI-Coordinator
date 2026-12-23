@@ -40,10 +40,16 @@ def url_canonique(url: str) -> str:
     if parts.username or parts.password:
         raise ValueError('Credentials are not allowed in a tool URL')
     scheme = parts.scheme.lower()
+    hote = parts.hostname.lower()
     port = parts.port
+    chemin = parts.path.rstrip('/')
+    if hote in ('github.com', 'www.github.com'):
+        # GitHub ne distingue ni la casse, ni www, ni http pour un dépôt.
+        hote, scheme, port = 'github.com', 'https', None
+        chemin = chemin.lower()
     defaut = 80 if scheme == 'http' else 443
-    netloc = parts.hostname.lower() + (f':{port}' if port and port != defaut else '')
-    return urlunsplit((scheme, netloc, parts.path.rstrip('/'), parts.query, ''))
+    netloc = hote + (f':{port}' if port and port != defaut else '')
+    return urlunsplit((scheme, netloc, chemin, parts.query, ''))
 
 
 def verificateur_projets(store):
@@ -169,10 +175,13 @@ class Catalogue:
             # Verrou d'écriture dès la lecture : deux ajouts du même outil ne
             # peuvent pas se croire tous deux absents.
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
-                             (canonique,)).fetchone()
-            if row is not None:
-                return fusionner(db, row[0])
+            existants = self._trouver_urls(db, canonique)
+            if len(existants) > 1:
+                # Ne jamais choisir ni fusionner une ligne historique en silence.
+                raise ValueError('Several tools share this normalized URL: '
+                                 + ', '.join(existants) + '; decide explicitly')
+            if existants:
+                return fusionner(db, existants[0])
             ident = str(uuid4())
             date = maintenant()
             try:
@@ -233,11 +242,30 @@ class Catalogue:
             row = db.execute('SELECT * FROM tools WHERE id=?', (tool_id,)).fetchone()
         return None if row is None else dict(row)
 
+    def _trouver_urls(self, db, canonique):
+        """Tous les outils dont l'URL normalisée est la même (lignes anciennes comprises)."""
+        trouves = [r[0] for r in db.execute(
+            'SELECT id FROM tools WHERE url_canonique=?', (canonique,))]
+        connus = set(trouves)
+        for ident, stockee in db.execute('SELECT id, url_canonique FROM tools'):
+            if ident in connus:
+                continue
+            try:
+                if url_canonique(stockee) == canonique:
+                    trouves.append(ident)
+                    connus.add(ident)
+            except ValueError:
+                continue
+        return trouves
+
     def outil_par_url(self, url):
+        canonique = url_canonique(url)
         with self.transaction() as db:
-            row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
-                             (url_canonique(url),)).fetchone()
-        return None if row is None else self.outil(row[0])
+            identifiants = self._trouver_urls(db, canonique)
+        if len(identifiants) > 1:
+            raise ValueError('Several tools share this normalized URL: '
+                             + ', '.join(identifiants) + '; decide explicitly')
+        return None if not identifiants else self.outil(identifiants[0])
 
     def lister(self, statut=None, categorie=None, projet=None):
         if statut is not None and statut not in STATUTS:
@@ -382,10 +410,12 @@ class Catalogue:
                 'SELECT * FROM veille_journal WHERE tool_id=? ORDER BY id', (tool_id,))]
 
     def enregistrer_collecte(self, resume, collecte_id=None):
+        """Store one collection with the date it reports (never a second one)."""
         ident = collecte_id or str(uuid4())
+        date = (resume.get('date') if isinstance(resume, dict) else None) or maintenant()
         with self.transaction() as db:
             db.execute('INSERT INTO veille_collectes(id,date,resume) VALUES(?,?,?)',
-                       (ident, maintenant(), json.dumps(resume, ensure_ascii=False)))
+                       (ident, date, json.dumps(resume, ensure_ascii=False)))
         return ident
 
     def collectes(self):

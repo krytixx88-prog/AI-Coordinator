@@ -45,6 +45,14 @@ class QuotaEpuise(VeilleErreur):
     """The API quota or the local request budget is exhausted."""
 
 
+class SourceIntrouvable(VeilleErreur):
+    """The requested GitHub object does not exist (HTTP 404)."""
+
+
+class AccesRefuse(VeilleErreur):
+    """GitHub refused this source (HTTP 403) without an exhausted quota."""
+
+
 def depot_github(url):
     """(owner, repo) for a GitHub repository URL, else None."""
     parts = urlsplit(url)
@@ -70,6 +78,8 @@ class ClientGitHub:
         self.requetes = 0
         self.restant = None
         self.reinitialisation = None
+        self.retry_after = None
+        self.limite = None          # 'primaire' | 'secondaire' | None
         self.epuise = False
 
     def __repr__(self):
@@ -81,11 +91,24 @@ class ClientGitHub:
             return
         restant = headers.get('X-RateLimit-Remaining')
         reset = headers.get('X-RateLimit-Reset')
-        if restant is not None:
-            self.restant = int(restant)
-            self.epuise = self.restant <= 0
-        if reset is not None:
-            self.reinitialisation = int(reset)
+        retry = headers.get('Retry-After')
+        try:
+            if restant is not None:
+                self.restant = int(restant)
+                if self.restant <= 0:
+                    self.epuise = True
+                    self.limite = self.limite or 'primaire'
+            if reset is not None:
+                self.reinitialisation = int(reset)
+        except (TypeError, ValueError):
+            pass                    # en-tête illisible : quota partiel, pas une panne
+        try:
+            if retry is not None:
+                self.retry_after = int(float(retry))
+                self.epuise = True  # limite secondaire : attendre avant de réessayer
+                self.limite = self.limite or 'secondaire'
+        except (TypeError, ValueError):
+            pass
 
     def requete(self, url):
         if self.epuise:
@@ -117,10 +140,23 @@ class ClientGitHub:
             if exc.fp is not None:
                 exc.close()
             if exc.code in (403, 429):
-                raise QuotaEpuise(f'quota ou accès GitHub refusé (HTTP {exc.code})') from None
+                # 403 couvre aussi un dépôt interdit : seule une vraie limite
+                # (primaire ou secondaire) doit arrêter toute la collecte.
+                if exc.code == 429 or self.epuise:
+                    if self.limite is None:
+                        self.limite = 'primaire' if self.restant == 0 else 'secondaire'
+                    self.epuise = True
+                    detail = ''
+                    if self.retry_after is not None:
+                        detail = f', réessayer dans {self.retry_after} s'
+                    elif self.reinitialisation is not None:
+                        detail = f', réinitialisation à {self.reinitialisation}'
+                    raise QuotaEpuise(
+                        f'quota GitHub épuisé (limite {self.limite}{detail})') from None
+                raise AccesRefuse(f'accès GitHub refusé (HTTP {exc.code})') from None
             if exc.code == 404:
                 self.catalogue.cache_ecrire(url, None, 404, None)
-                raise VeilleErreur('source introuvable (HTTP 404)') from None
+                raise SourceIntrouvable('source introuvable (HTTP 404)') from None
             raise VeilleErreur(f'erreur GitHub (HTTP {exc.code})') from None
         except (TimeoutError, socket.timeout):
             raise VeilleErreur('délai GitHub dépassé') from None
@@ -142,6 +178,8 @@ def _mesures_depot(client, owner, repo):
     try:
         depot = client.requete(base)
         sources.append(base)
+        if not isinstance(depot, dict):
+            raise VeilleErreur('réponse dépôt invalide')
         mesures.update({
             'licence': ((depot.get('license') or {}).get('spdx_id') or None),
             'activite': depot.get('pushed_at') or None,
@@ -152,10 +190,15 @@ def _mesures_depot(client, owner, repo):
     except QuotaEpuise:
         raise
     except VeilleErreur as exc:
+        # Sans dépôt lisible, la release et les avis dépenseraient le quota
+        # pour la même erreur : une seule requête par outil en échec.
         erreurs.append({'source': base, 'erreur': str(exc)})
+        return mesures, erreurs, sources, alertes
     try:
         release = client.requete(base + '/releases/latest')
         sources.append(base + '/releases/latest')
+        if not isinstance(release, dict):
+            raise VeilleErreur('réponse release invalide')
         mesures['version_observee'] = release.get('tag_name') or None
         mesures['release_publiee'] = release.get('published_at')
     except QuotaEpuise:
@@ -285,6 +328,8 @@ def collecter(catalogue, client=None, decouverte=False, requetes=None,
     rapport['requetes'] = client.requetes
     rapport['quota_restant'] = client.restant
     rapport['quota_reinitialisation'] = client.reinitialisation
+    rapport['quota_limite'] = client.limite
+    rapport['quota_reessayer_dans_s'] = client.retry_after
     catalogue.enregistrer_collecte(rapport)
     return rapport
 
@@ -293,6 +338,10 @@ def resume(rapport):
     """Short human lines for a collection report."""
     lignes = [f"Collecte du {rapport['date']} : {rapport['requetes']} requête(s), "
               f"quota restant {rapport['quota_restant']}"]
+    if rapport.get('quota_limite'):
+        lignes.append(f"Limite GitHub {rapport['quota_limite']}"
+                      + (f", réessayer dans {rapport['quota_reessayer_dans_s']} s"
+                         if rapport.get('quota_reessayer_dans_s') else ""))
     if rapport.get('depuis'):
         lignes.append(f"Depuis la collecte du {rapport['depuis']}")
     for outil in rapport['outils'].values():

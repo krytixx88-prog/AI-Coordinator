@@ -248,6 +248,57 @@ def test_project_reference_checked_against_store(tmp_path):
     assert cat.projets(tool) == [project]
 
 
+def test_github_url_variants_are_deduplicated(cat):
+    variantes = ['https://github.com/OpenHands/OpenHands',
+                 'https://github.com/openhands/openhands',
+                 'https://www.github.com/OpenHands/OpenHands/',
+                 'http://github.com/OpenHands/OpenHands']
+    assert {url_canonique(u) for u in variantes} == {
+        'https://github.com/openhands/openhands'}
+    ids = {cat.ajouter('OpenHands', u) for u in variantes}
+    assert len(ids) == 1
+    assert len(cat.lister()) == 1
+
+
+def test_legacy_url_row_is_still_deduplicated_and_preserved(cat):
+    with sqlite3.connect(cat.path) as db:      # ligne écrite avant la normalisation
+        db.execute("INSERT INTO tools(id,nom,url_canonique,statut,justification,"
+                   "cree_le,maj_le) VALUES('legacy','Ancien',"
+                   "'https://github.com/OpenHands/OpenHands','valide','Audité','d','d')")
+        db.execute("INSERT INTO tool_projects(tool_id,project_id) VALUES('legacy','p1')")
+        db.execute("INSERT INTO evaluations(tool_id,critere,note,date) "
+                   "VALUES('legacy','utilite',4,'d')")
+    assert cat.ajouter('OpenHands', 'https://github.com/openhands/openhands',
+                       licence='MIT') == 'legacy'
+    row = cat.outil('legacy')
+    assert (row['statut'], row['justification'], row['licence']) == (
+        'valide', 'Audité', 'MIT')              # seul le champ vide est complété
+    assert cat.projets('legacy') == ['p1']
+    assert cat.evaluations('legacy')['utilite']['note'] == 4
+    assert cat.outil_par_url('https://github.com/openhands/openhands')['id'] == 'legacy'
+    assert len(cat.lister()) == 1
+
+
+def test_multiple_legacy_equivalents_are_preserved_and_refused(cat):
+    with sqlite3.connect(cat.path) as db:
+        db.execute("INSERT INTO tools(id,nom,url_canonique,statut,justification,"
+                   "cree_le,maj_le) VALUES('a','A','https://github.com/Org/Tool',"
+                   "'valide','ok','d','d')")
+        db.execute("INSERT INTO tools(id,nom,url_canonique,statut,cree_le,maj_le) "
+                   "VALUES('b','B','https://www.github.com/org/tool/','candidat','d','d')")
+        db.execute("INSERT INTO tool_projects(tool_id,project_id) VALUES('a','p1'),('b','p2')")
+        db.execute("INSERT INTO evaluations(tool_id,critere,note,date) "
+                   "VALUES('a','utilite',4,'d'),('b','cout',2,'d')")
+    avant = {i: (cat.outil(i), cat.projets(i), cat.evaluations(i)) for i in ('a', 'b')}
+    with pytest.raises(ValueError, match='Several'):
+        cat.ajouter('Nouveau', 'https://github.com/org/tool')
+    with pytest.raises(ValueError, match='Several'):
+        cat.outil_par_url('https://github.com/org/tool')
+    apres = {i: (cat.outil(i), cat.projets(i), cat.evaluations(i)) for i in ('a', 'b')}
+    assert apres == avant                       # rien supprimé, fusionné ni changé
+    assert len(cat.lister()) == 2
+
+
 def test_unknown_fields_and_tools_are_refused(cat):
     with pytest.raises(ValueError, match='Unknown tool fields'):
         cat.ajouter('Outil', 'https://github.com/o/t', couleur='rouge')
@@ -268,5 +319,8 @@ def test_text_is_data_not_code(cat):
 
 
 def test_canonical_url_rules():
-    assert url_canonique('HTTPS://GitHub.com/Org/Tool/') == 'https://github.com/Org/Tool'
+    # GitHub ne distingue pas la casse : tout est minuscule.
+    assert url_canonique('HTTPS://GitHub.com/Org/Tool/') == 'https://github.com/org/tool'
+    # Ailleurs, le chemin garde sa casse.
+    assert url_canonique('https://example.org/Case/Path') == 'https://example.org/Case/Path'
     assert url_canonique('https://example.org:443/a?x=1#y') == 'https://example.org/a?x=1'

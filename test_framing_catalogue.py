@@ -1,4 +1,7 @@
 import json
+
+import pytest
+
 from catalogue import Catalogue, verificateur_projets
 from coordinator import Store
 from framing import analyze
@@ -30,6 +33,20 @@ def test_project_catalogue_isolation(tmp_path):
     assert store.framings(p)[0]['payload']['sources'] == list(evidence)
     assert cat.lister() == before
     assert not store.missions(p)
+
+def test_invalid_limits_are_refused(tmp_path):
+    cat = Catalogue(tmp_path / 'catalogue.db')
+    for kw in ({'max_tools': 0}, {'max_tools': 101}, {'max_chars': 255},
+               {'max_chars': 16001}):
+        with pytest.raises(ValueError):
+            catalogue_evidence(cat, 'p', **kw)
+
+
+def test_unknown_project_gives_an_empty_snapshot(tmp_path):
+    cat = Catalogue(tmp_path / 'catalogue.db')
+    body = json.loads(next(iter(catalogue_evidence(cat, 'inconnu').values())))
+    assert body['tools'] == [] and body['truncated'] is False
+
 
 def test_catalogue_budget(tmp_path):
     cat = Catalogue(tmp_path / 'catalogue.db')
