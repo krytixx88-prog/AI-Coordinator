@@ -17,8 +17,8 @@ Une ligne « Testé » n'est pas une validation réelle.
 |---|---|---|---|---|
 | Demande libre, missions, résultats et outils au même endroit | Testé | `test_parcours_complet`, écran contrôlé sur une copie des données de l'utilisateur | `dashboard_view.py`, `main_window.py` | |
 | Huit actions qui préparent une demande, sans IA avant l'envoi | Testé | `test_une_action_prepare_la_demande_sans_appeler_d_ia` | `workspace.py`, `scoping_view.py` | |
-| Faits réunis sans IA et transmis | Réel (deux actions sur huit) | Journal de TASKS.md | `workspace.py` | Audit et contrôle du code observés avec une vraie IA ; six à essayer |
-| Tests mesurés avant la demande, après accord | Testé | `test_les_tests_sont_mesures_avant_la_demande` | `orchestrator.py`, `coordination.py` | |
+| Faits réunis sans IA et transmis | Réel | Les huit actions ont tourné avec Claude : deux sur de vrais projets, six sur un projet jetable ; constats exacts, projet intact ; `test_the_remote_default_pointer_is_not_a_branch` | `workspace.py`, `reflection.py` | Cadrages observés ; les missions proposées n'ont pas été lancées |
+| Tests mesurés avant la demande, après accord | Réel | Programme installé, à la souris : 1 réussi et 1 ignoré, transmis à Claude ; `test_les_tests_sont_mesures_avant_la_demande` | `orchestrator.py`, `coordination.py` | |
 | Aucun parcours d'exécution parallèle | Testé | Même cadrage et même confirmation que la demande libre | `coordination.py` | |
 
 ## Lot 2 — Catalogue actif et recherche d'outils
@@ -38,11 +38,11 @@ Une ligne « Testé » n'est pas une validation réelle.
 |---|---|---|---|---|
 | Analyse en lecture seule | Réel | FICSIT AI analysé en 4,9 s, non modifié | `cleanup.py` | |
 | Travail récent, secrets et environnements protégés | Testé | `test_doubt_protects` ; défaut trouvé sur FICSIT AI puis corrigé | `cleanup.py` | |
-| Choix ligne par ligne, quarantaine, restauration à l'identique | Testé | `test_quarantine_never_claims_more_than_it_did`, `test_quarantine_restores_identically_and_deletes_only_on_second_decision` | `cleanup.py` | Fichiers réels sur disque, projet d'essai |
+| Choix ligne par ligne, quarantaine, restauration à l'identique | Testé | `test_quarantine_never_claims_more_than_it_did`, `test_quarantine_restores_identically_and_deletes_only_on_second_decision` ; dossier de 6 Mo, cache et branche isolés puis rendus sur le projet jetable | `cleanup.py` | |
 | Contenu d'un dossier protégé jugé élément par élément | Réel | FICSIT AI : 19 sauvegardes de compilation repérées, 1,2 Go ; `test_a_secret_protects_its_folder_but_not_everything_beside_it` | `cleanup.py` | |
 | Élément modifié, utilisé ou protégé laissé en place | Testé | `test_changed_protected_or_tracked_elements_are_left_alone`, `test_an_element_in_use_stays_in_place` | `cleanup.py` | |
 | Branches : preuve d'intégration exigée, retour possible | Testé | `test_branches_need_proof_and_come_back` | `cleanup.py` | |
-| Nettoyage d'un projet réel | Non | | | Attend le choix de l'utilisateur sur FICSIT AI |
+| Nettoyage d'un projet réel | Non | | | Choix de l'utilisateur, ligne par ligne, dans « Nettoyage local » |
 
 ## Lot 4 — Fondations méthodologiques
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
@@ -79,7 +79,7 @@ Une ligne « Testé » n'est pas une validation réelle.
 | Étapes en parallèle avec de vraies IA | Réel | Deux modules écrits en même temps par Claude, en 33 s ; `test_independent_lots_run_together_and_merge` | `orchestrator.py` | |
 | Contrôle par une autre IA que l'auteur | Réel | Même mission : contrôle indépendant, approuvé | `orchestrator.py` | |
 | Aucune dépense supplémentaire | Réel | `isUsingOverage: false`, 0 € constaté ; clés API retirées | `agents.py` | Codex : à constater |
-| Pilote FICSIT AI de bout en bout | Non | Cadrage réel fait en 3 min, projet inchangé | | Confirmation du cadrage par l'utilisateur |
+| Pilote FICSIT AI de bout en bout | Non | Cadrage révisé avec la réponse de l'utilisateur (aucune limitation automatique) : une seule modification, projet inchangé | | Confirmation du cadrage par l'utilisateur |
 | Gain de temps constaté | Non | | | Se mesure sur le pilote |
 
 ## Lot 7 — Exécutable, installateur et logo
@@ -87,21 +87,23 @@ Critères détaillés : [PACKAGING_V1.md](PACKAGING_V1.md).
 
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
-| Véritable exécutable Windows | Codé | Recette écrite, jamais lancée | `packaging/ai_coordinator.spec` | Accord pour PyInstaller 6.22.3 |
-| Installateur autonome, mise à jour, désinstallation | Codé | Script écrit, jamais compilé | `packaging/installateur.iss` | Accord pour Inno Setup 6.7.3 |
-| Indépendance des dossiers et environnements du Bureau | Non | Le lanceur actuel utilise encore `AI-Coordinator-GUI` | `Lancer AI Coordinator.cmd` | Se prouve sur l'exécutable installé |
-| Persistance des données | Réel | Projets, cadrage et brouillon relus après mise à jour du code | `app.py` | À refaire avec l'installateur |
-| Agents détectés depuis l'exécutable | Non | | `app.py` | Après fabrication |
-| Logo original validé | Non | Trois propositions | `packaging/logo/` | Choix de l'utilisateur |
+| Véritable exécutable Windows | Réel | `AI Coordinator.exe` 1.0.0rc2, ouvert sans console en 2,3 s | `packaging/ai_coordinator.spec`, `packaging/lancement.py` | Non signé : avertissement Windows possible |
+| Installateur autonome et raccourcis | Réel | Installé sans droits d'administrateur ; raccourcis Bureau et menu Démarrer créés, le premier ouvert | `packaging/installateur.iss` | Non essayé sur un autre PC |
+| Mise à jour | Réel | Refusée tant que le programme est ouvert, sans le couper ; réussie ensuite, anciens fichiers retirés | `packaging/installateur.iss` | |
+| Désinstallation | Réel | Programme, raccourcis et inscription Windows retirés ; données conservées | `packaging/installateur.iss` | |
+| Indépendance des dossiers et environnements du Bureau | Réel | Ouvert avec un PATH réduit à Windows ; aucune bibliothèque chargée hors du programme et de Windows ; aucun chemin du Bureau dans les fichiers livrés | `packaging/ai_coordinator.spec` | Compte sans Python non essayé |
+| Persistance des données | Réel | Fichiers identiques avant et après installation, mise à jour, désinstallation et réinstallation | `app.py` | |
+| Agents détectés depuis l'exécutable | Réel | Claude, SubQ et Ollama disponibles, Codex épuisé jusqu'au 26/12 ; un cadrage réel de Claude réussi | `app.py`, `agents.py` | Mission complète depuis l'exécutable : à constater sur le pilote |
+| Logo original | Codé | Proposition A choisie, intégrée à la fenêtre, aux raccourcis et à l'installateur, lisible jusqu'à 16 pixels | `packaging/logo/icone.py`, `packaging/logo/proposition-a.svg` | Validation visuelle de l'utilisateur |
 
 ## Lot 8 — Documentation, nettoyage et audit de clôture
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
 | Documents cohérents avec le code | Testé | Liens vérifiés, états périmés corrigés, accents perdus restaurés | `docs/`, `README.md`, `TASKS.md` | |
 | Branches contrôlées | Réel | Sept intégrées ; `audit/orchestration` et `feature/local-agent-bridge` ont des commits propres | | Suppression à décider par l'utilisateur |
-| Nettoyage du Bureau | Réel | Six copies de travail retirées, trois dossiers archivés | TASKS.md | `AI-Coordinator-GUI` reste nécessaire jusqu'à l'installateur |
+| Nettoyage du Bureau | Réel | Six copies de travail retirées, trois dossiers archivés | TASKS.md | `AI-Coordinator-GUI` ne sert plus qu'au développement ; retrait à décider par l'utilisateur |
 | `main` inchangé avant validation | Réel | Aucun envoi sur `main` | | |
-| Audit de clôture | Réel | Action « Auditer le projet » lancée sur AI Coordinator : trois défauts démontrés et corrigés | TASKS.md | À compléter après les lots 6 et 7 |
+| Audit de clôture | Réel | Action « Auditer le projet » lancée sur AI Coordinator : trois défauts démontrés et corrigés ; un quatrième trouvé pendant la validation des actions | TASKS.md | Pilote et Codex à ajouter |
 
 ## Exigences permanentes
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
@@ -118,8 +120,9 @@ Critères détaillés : [PACKAGING_V1.md](PACKAGING_V1.md).
 | Reprise après interruption, missions persistantes | Testé | `test_suspend_stop_and_recovery` | `orchestrator.py`, `coordinator.py` | |
 
 ## Ce qui empêche la clôture
-1. Accord pour PyInstaller et Inno Setup, puis fabrication et essais.
-2. Choix du logo.
-3. Réponse à la question du cadrage FICSIT AI et confirmation, puis mission pilote et mesure du temps gagné.
-4. Appel réel de Codex, possible après le 26 décembre à 23 h 39.
-5. Validation finale par l'utilisateur, avant toute fusion dans `main`.
+1. Validation visuelle du logo A.
+2. Confirmation du cadrage FICSIT AI, puis mission pilote depuis le programme installé et mesure du temps gagné.
+3. Appel réel de Codex, possible après le 26 décembre à 23 h 39.
+4. Validation finale par l'utilisateur, avant toute fusion dans `main`.
+
+Le nettoyage local de FICSIT AI et le retrait des anciens dossiers du Bureau restent au choix de l'utilisateur.

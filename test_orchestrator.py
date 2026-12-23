@@ -290,6 +290,19 @@ def test_local_state_lists_names_but_never_content(world):
     assert 'mot-de-passe' not in state
 
 
+def test_the_remote_default_pointer_is_not_a_branch(world):
+    from reflection import local_state
+    from workspace import _branches
+    base = sh(world.root, 'rev-parse', 'HEAD')
+    sh(world.root, 'commit', '-q', '--allow-empty', '-m', 'ailleurs')
+    sh(world.root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    sh(world.root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    sh(world.root, 'reset', '-q', '--hard', base)
+    for text in (local_state(world.root), _branches(world.root)):
+        names = [line.split(' ')[0] for line in text.splitlines()]
+        assert 'origin/main' in names and 'origin' not in names
+
+
 def test_same_named_test_files_are_run_apart(world):
     for folder in ('a', 'b/c'):
         (world.root / folder).mkdir(parents=True)

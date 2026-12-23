@@ -11,7 +11,7 @@
 | 7. Livraison Windows | Lanceur validé, nettoyage du Bureau fait. Remplacée par le lot 9 |
 | 8. Espace projet, catalogue actif et fiabilité | Développé et testé : [ESPACE_PROJET.md](ESPACE_PROJET.md) |
 | 8 bis. Fondations méthodologiques | Développé et testé, à la demande de l'utilisateur : [METHODE.md](METHODE.md) |
-| 9. Exécutable et installateur Windows | Recette et logos préparés ; fabrication en attente de l'accord pour deux outils : [PACKAGING_V1.md](PACKAGING_V1.md) |
+| 9. Exécutable et installateur Windows | Fabriqués et essayés, logo A en attente de validation visuelle : [PACKAGING_V1.md](PACKAGING_V1.md) |
 
 État détaillé et preuves : [VALIDATION_V1.md](VALIDATION_V1.md). La V1 est fermée aux nouvelles fonctions : seuls corrections, tests réels et finalisation restent autorisés.
 

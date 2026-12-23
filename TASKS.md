@@ -139,3 +139,19 @@ Défauts trouvés par l'audit de clôture et corrigés, un test chacun : une int
 Tests, Windows, Python 3.12.10 : 330 réussis, 1 ignoré, 9 sous-tests. Quota Claude de la fenêtre de 5 h : 2 % avant les essais, 27 % à la fin, développement et audit compris.
 
 Reste, avec les blocages exacts : voir la fin de la matrice.
+
+## Packaging et six actions restantes, 23 décembre 2026
+Logo A intégré, exécutable et installateur fabriqués et essayés : voir [PACKAGING_V1.md](docs/PACKAGING_V1.md).
+
+| Action essayée avec Claude, projet jetable | Durée | Constat exact |
+|---|---|---|
+| Consolider le dépôt | 92 s | Branche terminée reconnue, travail non intégré repéré |
+| Vérifier la documentation | 73 s | Deux fonctions décrites mais absentes du code |
+| Nettoyer le projet | 77 s | Ancienne copie du code repérée ; éléments locaux renvoyés vers Nettoyage local |
+| Optimiser le projet | 88 s | Double boucle repérée, mesure avant et après proposée |
+| Rechercher des outils | 82 s | Cinq outils publics hors sujet écartés, un seul conseillé |
+| Vérifier les tests, depuis le programme installé | environ 1 min | Un seul test actif sur deux, comportements non vérifiés listés |
+
+Défaut trouvé et corrigé : le pointeur `origin/HEAD` était présenté à l'IA comme une branche nommée « origin ». Le cadrage FICSIT AI révisé en garde la trace : cette branche n'existe pas, sans effet sur la mission proposée.
+
+Tests : 331 réussis, 1 ignoré, 9 sous-tests. Forfait Claude, fenêtre de 5 h : 27 % au début, 41 % après les six actions et la révision FICSIT AI.

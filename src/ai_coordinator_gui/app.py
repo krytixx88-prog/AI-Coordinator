@@ -88,7 +88,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         from PySide6.QtCore import QLibraryInfo, QTranslator
-        from PySide6.QtGui import QFont
+        from PySide6.QtGui import QFont, QIcon
         from PySide6.QtWidgets import QApplication
     except ImportError:
         sys.stderr.write(
@@ -104,6 +104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("AI Coordinator")
     app.setOrganizationName("AI Coordinator")
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets" / "logo.ico")))
     # Boutons standards de Qt (Oui, Annuler…) en français, comme le reste de l'interface.
     translator = QTranslator(app)
     if translator.load("qtbase_fr", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):

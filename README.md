@@ -4,8 +4,8 @@ Application Windows qui transforme une demande libre en travail réalisé, test�
 agents IA, avec vos abonnements existants et sans dépense supplémentaire.
 
 ## Démarrer
-1. Double-cliquez sur `Lancer AI Coordinator.cmd`. Si aucun environnement n'est trouvé, exécutez
-   `installer.ps1` (Python 3.12 requis ; télécharge PySide6).
+1. Lancez l'installateur `AI-Coordinator-…-Installation.exe`, puis ouvrez **AI Coordinator** depuis le Bureau.
+   Git doit être installé. Pour le développement : `Lancer AI Coordinator.cmd` ou `installer.ps1`.
 2. Dans **Agents**, vérifiez qu'un agent avancé est disponible. Claude : `claude auth login`.
    Codex : connexion dans l'application Codex.
 3. Dans **Projets**, ajoutez le dossier de votre projet, avec ou sans Git.

@@ -110,9 +110,10 @@ def _tests(root, measure):
 def _branches(root):
     lines = []
     names = git(root, 'for-each-ref', '--no-merged=HEAD', '--sort=-committerdate', '--count=30',
-                '--format=%(refname:short)%09%(committerdate:short)%09%(contents:subject)',
+                '--format=%(if)%(symref)%(then)%(else)%(refname:short)%09%(committerdate:short)'
+                '%09%(contents:subject)%(end)',
                 'refs/heads', 'refs/remotes').splitlines()
-    for row in names:
+    for row in filter(None, names):
         name, date, subject = (row.split('\t', 2) + ['', ''])[:3]
         try:
             behind, ahead = git(root, 'rev-list', '--left-right', '--count', f'HEAD...{name}').split()

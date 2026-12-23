@@ -1,5 +1,8 @@
 ; Installateur Inno Setup : par utilisateur, sans droits d'administrateur.
-#define Version "1.0.0"
+; La version vient de construire.ps1.
+#ifndef Version
+  #error Lancer packaging\construire.ps1
+#endif
 [Setup]
 AppId={{6B0E7C1D-6E0B-4D0C-9C55-7B1C5C1E2A41}
 AppName=AI Coordinator
@@ -15,6 +18,8 @@ AppMutex=AI-Coordinator-Ouvert
 OutputDir=..\dist
 OutputBaseFilename=AI-Coordinator-{#Version}-Installation
 UninstallDisplayIcon={app}\AI Coordinator.exe
+SetupIconFile=..\src\ai_coordinator_gui\assets\logo.ico
+WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 

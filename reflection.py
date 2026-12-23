@@ -110,7 +110,9 @@ def local_state(root, limit=60, seconds=15):
         return [f'{name} : {_size(root / name, deadline)}'
                 for name in ask('-c', 'core.quotePath=false', 'ls-files', '-o', '--directory', *args)]
 
-    refs = ('--format=%(refname:short) %(objectname:short) %(committerdate:short) %(upstream:track)',
+    # origin/HEAD only points at another branch: Git would show it as a branch named « origin ».
+    refs = ('--format=%(if)%(symref)%(then)%(else)%(refname:short) %(objectname:short) '
+            '%(committerdate:short) %(upstream:track)%(end)',
             'refs/heads', 'refs/remotes')
     return '\n\n'.join([
         section('Branches déjà contenues dans la version courante :',
