@@ -1,0 +1,316 @@
+"""Persistent catalogue of public tools, in its own SQLite storage.
+
+The coordinator store stays authoritative for projects and missions: this
+catalogue keeps only ``project_id`` references, never a copy of their names or
+other business data, and never opens or migrates the coordinator database.
+
+No network access, no download and no installation happen here. A tool row is
+only what a human or a later collector has written; unknown characteristics
+stay NULL instead of being guessed.
+"""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+from uuid import uuid4
+
+CRITERES = ('utilite', 'compatibilite', 'licence', 'cout', 'maintenance', 'securite')
+STATUTS = ('candidat', 'evalue', 'valide', 'rejete')
+CHAMPS = ('nom', 'url', 'categorie', 'usage', 'licence', 'version_observee',
+          'version_installee', 'date_verification', 'activite',
+          'compatible_windows', 'couts', 'statut', 'justification')
+DOCUMENTE = Path(__file__).resolve().parent / 'docs' / 'VEILLE_OUTILS.md'
+
+
+def maintenant() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def url_canonique(url: str) -> str:
+    """Canonical form used for de-duplication: lower scheme/host, no fragment."""
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError('Tool URL required')
+    parts = urlsplit(url.strip())
+    if parts.scheme.lower() not in ('http', 'https') or not parts.hostname:
+        raise ValueError('Tool URL must be http(s)')
+    if parts.username or parts.password:
+        raise ValueError('Credentials are not allowed in a tool URL')
+    scheme = parts.scheme.lower()
+    port = parts.port
+    defaut = 80 if scheme == 'http' else 443
+    netloc = parts.hostname.lower() + (f':{port}' if port and port != defaut else '')
+    return urlunsplit((scheme, netloc, parts.path.rstrip('/'), parts.query, ''))
+
+
+def _texte(valeur, nom, obligatoire=False):
+    if valeur is None and not obligatoire:
+        return None
+    if not isinstance(valeur, str) or not valeur.strip():
+        raise ValueError(f'Invalid {nom}')
+    return valeur.strip()
+
+
+class Catalogue:
+    """CRUD, de-duplication, project links and evaluations for public tools."""
+
+    VERSION = 1
+
+    def __init__(self, path):
+        self.path = path
+        with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version > self.VERSION:
+                raise ValueError('Unsupported catalogue schema version')
+            db.execute("""CREATE TABLE IF NOT EXISTS tools(
+                id TEXT PRIMARY KEY,
+                nom TEXT NOT NULL,
+                url_canonique TEXT NOT NULL UNIQUE,
+                categorie TEXT,
+                usage TEXT,
+                licence TEXT,
+                version_observee TEXT,
+                version_installee TEXT,
+                date_verification TEXT,
+                activite TEXT,
+                compatible_windows INTEGER CHECK (compatible_windows IN (0, 1) OR compatible_windows IS NULL),
+                couts TEXT,
+                statut TEXT NOT NULL DEFAULT 'candidat'
+                    CHECK (statut IN ('candidat', 'evalue', 'valide', 'rejete')),
+                justification TEXT,
+                cree_le TEXT NOT NULL,
+                maj_le TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS tool_projects(
+                tool_id TEXT NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
+                project_id TEXT NOT NULL,
+                PRIMARY KEY(tool_id, project_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS evaluations(
+                tool_id TEXT NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
+                critere TEXT NOT NULL CHECK (critere IN
+                    ('utilite', 'compatibilite', 'licence', 'cout', 'maintenance', 'securite')),
+                note INTEGER CHECK (note IS NULL OR note BETWEEN 1 AND 5),
+                justification TEXT,
+                date TEXT NOT NULL,
+                PRIMARY KEY(tool_id, critere))""")
+            db.execute('PRAGMA user_version=1')
+
+    @contextmanager
+    def transaction(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        try:
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute('PRAGMA journal_mode=WAL')
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------------ tools
+
+    def ajouter(self, nom, url, **champs):
+        """Insert a tool, or complete the existing one with the same URL.
+
+        De-duplication is by canonical URL. An existing non-empty value is
+        never overwritten: verified data is not replaced by a later guess.
+        """
+        nom = _texte(nom, 'tool name', obligatoire=True)
+        canonique = url_canonique(url)
+        champs = self._valider_champs(champs)
+        champs.pop('url_canonique', None)      # l'URL est déjà fixée par `canonique`
+        champs.setdefault('statut', 'candidat')
+        with self.transaction() as db:
+            row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
+                             (canonique,)).fetchone()
+            if row is not None:
+                for cle, valeur in champs.items():
+                    if valeur is not None:
+                        db.execute(f'UPDATE tools SET {cle}=COALESCE({cle}, ?) WHERE id=?',
+                                   (valeur, row[0]))
+                db.execute('UPDATE tools SET maj_le=? WHERE id=?', (maintenant(), row[0]))
+                return row[0]
+            ident = str(uuid4())
+            date = maintenant()
+            db.execute(
+                'INSERT INTO tools(id,nom,url_canonique,categorie,usage,licence,'
+                'version_observee,version_installee,date_verification,activite,'
+                'compatible_windows,couts,statut,justification,cree_le,maj_le) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (ident, nom, canonique, champs.get('categorie'), champs.get('usage'),
+                 champs.get('licence'), champs.get('version_observee'),
+                 champs.get('version_installee'), champs.get('date_verification'),
+                 champs.get('activite'), champs.get('compatible_windows'),
+                 champs.get('couts'), champs['statut'], champs.get('justification'),
+                 date, date))
+            return ident
+
+    def modifier(self, tool_id, **champs):
+        """Update provided fields only; unknown or invalid values are refused.
+
+        A decision status (``valide`` or ``rejete``) must come with its own
+        justification in the same call, so a new decision never reuses an old one.
+        """
+        champs = self._valider_champs(champs)
+        if not champs:
+            raise ValueError('Nothing to update')
+        with self.transaction() as db:
+            row = db.execute('SELECT statut, justification FROM tools WHERE id=?',
+                             (tool_id,)).fetchone()
+            if row is None:
+                raise ValueError('Unknown tool')
+            if ('statut' in champs and champs['statut'] in ('valide', 'rejete')
+                    and not (champs.get('justification') or '').strip()):
+                raise ValueError('A justification is required for validated or rejected tools')
+            assignments = ', '.join(f'{cle}=?' for cle in champs)
+            try:
+                db.execute(f'UPDATE tools SET {assignments}, maj_le=? WHERE id=?',
+                           (*champs.values(), maintenant(), tool_id))
+            except sqlite3.IntegrityError:
+                raise ValueError('Tool URL already in catalogue') from None
+
+    def outil(self, tool_id):
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute('SELECT * FROM tools WHERE id=?', (tool_id,)).fetchone()
+        return None if row is None else dict(row)
+
+    def outil_par_url(self, url):
+        with self.transaction() as db:
+            row = db.execute('SELECT id FROM tools WHERE url_canonique=?',
+                             (url_canonique(url),)).fetchone()
+        return None if row is None else self.outil(row[0])
+
+    def lister(self, statut=None, categorie=None, projet=None):
+        if statut is not None and statut not in STATUTS:
+            raise ValueError('Invalid status')
+        query = 'SELECT t.* FROM tools t'
+        params = []
+        if projet is not None:
+            query += ' JOIN tool_projects p ON p.tool_id=t.id AND p.project_id=?'
+            params.append(_texte(projet, 'project id', obligatoire=True))
+        where = []
+        if statut is not None:
+            where.append('t.statut=?')
+            params.append(statut)
+        if categorie is not None:
+            where.append('t.categorie=?')
+            params.append(_texte(categorie, 'category', obligatoire=True))
+        if where:
+            query += ' WHERE ' + ' AND '.join(where)
+        query += ' ORDER BY t.nom COLLATE NOCASE, t.id'
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute(query, params)]
+
+    def _valider_champs(self, champs):
+        inconnus = set(champs) - set(CHAMPS)
+        if inconnus:
+            raise ValueError('Unknown tool fields: ' + ', '.join(sorted(inconnus)))
+        out = {}
+        for cle, valeur in champs.items():
+            if cle == 'url':
+                if valeur is not None:
+                    out['url_canonique'] = url_canonique(valeur)
+            elif cle in ('nom',):
+                out[cle] = _texte(valeur, cle, obligatoire=True)
+            elif cle == 'statut':
+                if valeur is None:
+                    continue
+                if valeur not in STATUTS:
+                    raise ValueError('Invalid status')
+                out[cle] = valeur
+            elif cle == 'compatible_windows':
+                if valeur not in (None, True, False, 0, 1):
+                    raise ValueError('compatible_windows is a boolean')
+                out[cle] = None if valeur is None else int(bool(valeur))
+            else:
+                out[cle] = _texte(valeur, cle)
+        return out
+
+    # --------------------------------------------------------------- projects
+
+    def associer(self, tool_id, project_id):
+        project_id = _texte(project_id, 'project id', obligatoire=True)
+        with self.transaction() as db:
+            if db.execute('SELECT 1 FROM tools WHERE id=?', (tool_id,)).fetchone() is None:
+                raise ValueError('Unknown tool')
+            db.execute('INSERT OR IGNORE INTO tool_projects(tool_id,project_id) VALUES(?,?)',
+                       (tool_id, project_id))
+
+    def dissocier(self, tool_id, project_id):
+        with self.transaction() as db:
+            db.execute('DELETE FROM tool_projects WHERE tool_id=? AND project_id=?',
+                       (tool_id, project_id))
+
+    def projets(self, tool_id):
+        with self.transaction() as db:
+            return [r[0] for r in db.execute(
+                'SELECT project_id FROM tool_projects WHERE tool_id=? ORDER BY project_id',
+                (tool_id,))]
+
+    def outils_projet(self, project_id):
+        return self.lister(projet=project_id)
+
+    # ------------------------------------------------------------ evaluations
+
+    def evaluer(self, tool_id, critere, note=None, justification=None):
+        """Record one criterion; a candidate becomes 'evalue' after its first note."""
+        if critere not in CRITERES:
+            raise ValueError('Unknown criterion')
+        if note is not None and (not isinstance(note, int) or isinstance(note, bool)
+                                 or not 1 <= note <= 5):
+            raise ValueError('A note is an integer from 1 to 5')
+        justification = _texte(justification, 'justification')
+        with self.transaction() as db:
+            if db.execute('SELECT 1 FROM tools WHERE id=?', (tool_id,)).fetchone() is None:
+                raise ValueError('Unknown tool')
+            db.execute('INSERT INTO evaluations(tool_id,critere,note,justification,date) '
+                       'VALUES(?,?,?,?,?) ON CONFLICT(tool_id,critere) DO UPDATE SET '
+                       'note=excluded.note, justification=excluded.justification, date=excluded.date',
+                       (tool_id, critere, note, justification, maintenant()))
+            db.execute("UPDATE tools SET statut='evalue', maj_le=? WHERE id=? AND statut='candidat'",
+                       (maintenant(), tool_id))
+
+    def evaluations(self, tool_id):
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute('SELECT critere,note,justification,date FROM evaluations '
+                              'WHERE tool_id=? ORDER BY critere', (tool_id,))
+            return {row['critere']: dict(row) for row in rows}
+
+    def resume_evaluation(self, tool_id):
+        """Known notes and their plain mean; no invented weighting."""
+        evals = self.evaluations(tool_id)
+        notes = [row['note'] for row in evals.values() if row['note'] is not None]
+        return {'criteres_connus': len(notes),
+                'moyenne': round(sum(notes) / len(notes), 2) if notes else None,
+                'manquants': [c for c in CRITERES if c not in evals],
+                'evaluations': evals}
+
+    # ------------------------------------------------------- documented seeds
+
+    def importer_documentes(self, chemin=None):
+        """Add the candidates documented in VEILLE_OUTILS.md, with their shown data only.
+
+        Only name, URL and usage are written. Licence, version, category,
+        compatibility and costs stay NULL: the document says nothing verified.
+        """
+        chemin = Path(chemin) if chemin is not None else DOCUMENTE
+        if not chemin.exists():
+            raise FileNotFoundError(f'Documented catalogue not found: {chemin}')
+        lus, ajoutes, deja = 0, 0, 0
+        for ligne in chemin.read_text(encoding='utf-8').splitlines():
+            cellules = [c.strip() for c in ligne.strip().strip('|').split('|')]
+            if len(cellules) != 3 or not cellules[1].startswith('http'):
+                continue
+            nom, url, usage = cellules
+            lus += 1
+            avant = self.outil_par_url(url)
+            self.ajouter(nom, url, usage=usage)
+            if avant is None:
+                ajoutes += 1
+            else:
+                deja += 1
+        return {'lus': lus, 'ajoutes': ajoutes, 'deja': deja}
