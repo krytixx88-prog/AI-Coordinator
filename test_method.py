@@ -1,5 +1,5 @@
 """Projects without Git, new projects and the reference that links missions."""
-import sys
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -74,6 +74,18 @@ def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
     assert '## Historique des décisions' in text and 'Une calculatrice' in text
 
 
+def test_what_the_history_leaves_out_is_said_in_the_framing(desk, monkeypatch):
+    monkeypatch.setattr(local_history, 'MAX_FILE', 1000)
+    (desk.root / 'plan.bin').write_text('z' * 2000, encoding='utf-8')
+    prompts = []
+    service = desk(Scripted('dev', build=build, frame=lambda c, p: prompts.append(p) or framing()))
+    service.enable_history(str(desk.root))
+    for _ in range(2):  # still said once the file is already set aside
+        service.reflect(service.project, str(desk.root), 'x')
+        payload = desk.store.framings(service.project)[-1]['payload']
+        assert any('plan.bin' in a for a in payload['assumptions']) and 'plan.bin' in prompts[-1]
+
+
 def test_a_failure_in_tests_created_by_the_mission_is_corrected(desk):
     writes = []
 
@@ -98,7 +110,12 @@ def test_private_history_excludes_secrets_and_large_files_and_never_loses_work(t
     for name, text in {'a.py': 'x = 1\n', '.env': 'CLE=1', 'gros fichier.bin': 'z' * 2000}.items():
         (root / name).write_text(text, encoding='utf-8')
     local_history.enable(root)
-    assert local_history.record(root) == ['gros fichier.bin']
+    (root / 'autre').mkdir()
+    subprocess.run(['git', 'init', '-q', str(root / 'autre')], check=True)
+    (root / 'autre/b.py').write_text('y = 1\n', encoding='utf-8')
+    subprocess.run(['git', '-C', str(root / 'autre'), 'add', '.'], check=True)
+    assert sorted(local_history.record(root)) == ['autre', 'gros fichier.bin']
+    assert sorted(local_history.left_out(root)) == ['autre', 'gros fichier.bin']
     tracked = local_history._git(root, 'ls-files').split('\n')
     assert 'a.py' in tracked and '.env' not in tracked and local_history.record(root) == []
     local_history._git(root, 'branch', 'mission')
@@ -107,7 +124,6 @@ def test_private_history_excludes_secrets_and_large_files_and_never_loses_work(t
     tree = local_history._git(root, 'rev-parse', 'HEAD').strip()
     # A mission changing the same line must not overwrite the user's version.
     other = tmp_path / 'clone'
-    import subprocess
     run = lambda *a: subprocess.run(['git', '-C', str(other), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', *a],
                                     check=True, capture_output=True)
     subprocess.run(['git', 'clone', '-q', '-b', 'mission', local_history.source(root), str(other)], check=True,

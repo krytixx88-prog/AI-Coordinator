@@ -82,7 +82,7 @@ class CoordinationService:
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
         framing_id, agent = reflect(
             self.store, project_id, root, idea, self.pool, parent_id=parent_id,
-            cancel=self._reflection, tools=tools, facts=facts, method=self.method(project_id))
+            cancel=self._reflection, tools=tools, facts=facts, method=self._method_for(project_id, root))
         self.runs.set_author(framing_id, agent, time.time() - start)
         return framing_id
 
@@ -240,6 +240,20 @@ class CoordinationService:
         items = method.reference(framings, outcome)
         return {"items": items, "phases": method.phases(items, runs, self._proven),
                 "text": method.as_text(items, runs, lot_title)}
+
+    def _method_for(self, project_id: str, root: str) -> dict:
+        """Référentiel transmis à la réflexion, avec ce que l'historique local laisse de côté."""
+        from local_history import active, left_out
+
+        state = self.method(project_id)
+        left = left_out(root) if active(root) else []
+        if left:
+            shown = ", ".join(left[:8]) + (f" et {len(left) - 8} autre(s)" if len(left) > 8 else "")
+            note = ("Non lus ni modifiables ici, car ce sont des projets Git distincts ou des fichiers de plus "
+                    f"de 20 Mo : {shown}. Un projet distinct s'ajoute séparément dans Projets.")
+            state["notes"] = [note]
+            state["text"] += "\n" + note
+        return state
 
     def export_method(self, project_id: str, name: str) -> Path:
         import method

@@ -79,6 +79,15 @@ def enable(root):
         (target / 'info' / 'exclude').write_text('\n'.join(EXCLUDED) + '\n', encoding='utf-8')
 
 
+def left_out(root):
+    """Everything set aside so far: other Git projects and very large files."""
+    try:
+        lines = (folder(root) / 'info' / 'set-aside').read_text(encoding='utf-8', errors='surrogateescape').splitlines()
+    except OSError:
+        return []
+    return [name for name in dict.fromkeys(lines) if (Path(root) / name).exists()]
+
+
 def record(root):
     """Save the folder's current state; returns what was left out because of its size or nature."""
     root, left = Path(root).resolve(), []
@@ -88,6 +97,8 @@ def record(root):
         if name.endswith('/') or (path.is_file() and path.stat().st_size > MAX_FILE):
             left.append(name.rstrip('/'))
     if left:
+        with open(folder(root) / 'info' / 'set-aside', 'a', encoding='utf-8', errors='surrogateescape') as out:
+            out.write('\n'.join(left) + '\n')
         with open(folder(root) / 'info' / 'exclude', 'a', encoding='utf-8', errors='surrogateescape') as out:
             for name in left:
                 out.write('/' + ''.join('\\' + c if c in '\\*?[]!# ' else c for c in name) + '\n')

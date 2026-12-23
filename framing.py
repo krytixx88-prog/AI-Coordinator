@@ -202,6 +202,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         from method import settle as settle_method
         payload['method'], refused = settle_method(payload['method'], method['items'])
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
+        payload['assumptions'] += method.get('notes', [])
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
     ):
