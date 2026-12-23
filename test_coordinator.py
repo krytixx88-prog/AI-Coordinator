@@ -45,7 +45,54 @@ def test_recovery(tmp_path):
     m = store.add_mission(p,'Test')
     store.transition(m,'pending','assigned')
     store = Store(path)
-    assert store.recover_interrupted() == 1
-    assert store.recover_interrupted() == 0
+    assert store.recover_interrupted(workers_stopped=True) == 1
+    assert store.recover_interrupted(workers_stopped=True) == 0
     assert store.missions(p)[0]['state'] == 'suspended'
     store.transition(m,'suspended','assigned')
+
+def test_journal_and_recovery_guard(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    p = store.add_project('A','owner/a')
+    m = store.add_mission(p,'Test')
+    store.transition(m,'pending','assigned')
+    with pytest.raises(ValueError):
+        store.recover_interrupted()
+    with pytest.raises(ValueError):
+        store.transition(m,'pending','cancelled')
+    assert store.recover_interrupted(workers_stopped=True) == 1
+    assert store.recover_interrupted(workers_stopped=True) == 0
+    assert [(e['previous_state'], e['new_state'], e['reason']) for e in store.mission_events(m)] == [
+        (None,'pending','created'), ('pending','assigned','transition'),
+        ('assigned','suspended','interrupted')]
+
+def test_legacy_migration(tmp_path):
+    path = tmp_path / 'legacy.db'
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, repository TEXT NOT NULL, branch TEXT NOT NULL)')
+        db.execute("CREATE TABLE missions(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending')")
+        db.execute("INSERT INTO projects VALUES('p','A','owner/a','developpement')")
+        db.execute("INSERT INTO missions VALUES('m','p','Test','running')")
+    store = Store(path)
+    assert store.missions('p')[0]['state'] == 'running'
+    assert Store(path).mission_events('m')[0]['reason'] == 'migration_baseline'
+    assert len(store.mission_events('m')) == 1
+    with sqlite3.connect(path) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 1
+
+def test_future_schema_rejected(tmp_path):
+    path = tmp_path / 'future.db'
+    with sqlite3.connect(path) as db:
+        db.execute('PRAGMA user_version=2')
+    with pytest.raises(ValueError):
+        Store(path)
+
+def test_journal_failure_rolls_back(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    p = store.add_project('A','owner/a')
+    m = store.add_mission(p,'Test')
+    with store.transaction() as db:
+        db.execute("CREATE TRIGGER reject_event BEFORE INSERT ON mission_events BEGIN SELECT RAISE(ABORT,'test'); END")
+    with pytest.raises(sqlite3.IntegrityError):
+        store.transition(m,'pending','assigned')
+    assert store.missions(p)[0]['state'] == 'pending'
+    assert len(store.mission_events(m)) == 1
