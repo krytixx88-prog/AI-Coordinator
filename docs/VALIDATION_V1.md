@@ -162,5 +162,4 @@ Aucune n'est présentée comme acquise.
 3. **Logo définitif** : après le 26 décembre.
 4. **Nettoyage d'un projet réel** et retrait des anciens dossiers du Bureau : au choix de l'utilisateur.
 5. **Autre PC, ou compte sans Python** : installation non essayée.
-6. **Installation de la 1.0.1** par-dessus la version précédente : même recette que la 1.0.0rc3, essayée ; à faire une fois l'application fermée.
-7. **Validation de la 1.0.1 par l'utilisateur** : `main` et `v1.0.0` restent inchangés jusque-là.
+6. **Validation de la 1.0.1 par l'utilisateur** : `main` et `v1.0.0` restent inchangés jusque-là.
