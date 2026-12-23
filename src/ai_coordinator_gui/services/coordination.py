@@ -232,7 +232,8 @@ class CoordinationService:
         """Ce que l'Accueil montre du projet : missions, outils et quarantaine réels."""
         runs = self.runs.runs(project_id) if project_id else []
         try:
-            tools, error = (self.tools(project_id, root) if project_id else []), ""
+            # Un projet jamais cadré n'a pas encore d'identifiant, mais ses outils se voient déjà.
+            tools, error = self.tools(project_id or "nouveau", root), ""
         except (sqlite3.Error, OSError, ValueError) as exc:
             tools, error = [], f"Catalogue illisible : {exc}"
         found = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []

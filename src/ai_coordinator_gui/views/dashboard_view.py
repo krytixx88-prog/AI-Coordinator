@@ -301,6 +301,7 @@ class DashboardView(QWidget):
             item = layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()  # la suppression réelle attend la boucle d'événements
                 widget.deleteLater()
 
     def _on_learn_more(self) -> None:
