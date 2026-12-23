@@ -1,0 +1,159 @@
+import json
+import socket
+import urllib.error
+
+import pytest
+
+from ai_provider import OpenAICompatibleProvider, ProviderError, provider_from_env
+from coordinator import Store
+from framing import analyze
+
+
+class _Answer:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self, n=-1):
+        return self.body if n == -1 else self.body[:n]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _envelope(content):
+    return json.dumps({'choices': [{'message': {'content': content}}]}).encode()
+
+
+def _provider(opener, **kw):
+    kw.setdefault('model', 'test-model')
+    kw.setdefault('base_url', 'http://127.0.0.1:11434/v1')
+    return OpenAICompatibleProvider(opener=opener, **kw)
+
+
+def test_successful_call_returns_json_and_sends_bounded_request():
+    seen = {}
+
+    def opener(request, timeout=None):
+        seen['request'], seen['timeout'] = request, timeout
+        return _Answer(_envelope('{"a": 1}'))
+
+    provider = _provider(opener, api_key='sk-secret', timeout_s=5,
+                         max_output_tokens=123)
+    assert json.loads(provider('rules', '{"x": 1}')) == {'a': 1}
+    assert seen['timeout'] == 5
+    assert seen['request'].get_header('Authorization') == 'Bearer sk-secret'
+    assert 'sk-secret' not in repr(provider)
+    body = json.loads(seen['request'].data)
+    assert body['stream'] is False
+    assert body['max_tokens'] == 123
+    assert body['response_format'] == {'type': 'json_object'}
+    assert body['messages'][0]['role'] == 'system'
+
+
+def test_no_authorization_header_without_key():
+    def opener(request, timeout=None):
+        assert request.get_header('Authorization') is None
+        return _Answer(_envelope('{}'))
+
+    _provider(opener, api_key='')('rules', 'data')
+
+
+def test_timeout_is_reported_once_without_retry():
+    calls = []
+
+    def opener(request, timeout=None):
+        calls.append(1)
+        raise socket.timeout('slow')
+
+    with pytest.raises(ProviderError, match='timed out'):
+        _provider(opener)('rules', 'data')
+    assert len(calls) == 1
+
+
+def test_http_error_hides_secret_and_body():
+    def opener(request, timeout=None):
+        raise urllib.error.HTTPError('http://provider', 429, 'quota', {}, None)
+
+    with pytest.raises(ProviderError) as exc:
+        _provider(opener, api_key='sk-secret')('rules', 'data')
+    assert '429' in str(exc.value)
+    assert 'sk-secret' not in str(exc.value)
+
+
+def test_unreachable_provider():
+    def opener(request, timeout=None):
+        raise urllib.error.URLError('refused')
+
+    with pytest.raises(ProviderError, match='unreachable'):
+        _provider(opener)('rules', 'data')
+
+
+@pytest.mark.parametrize('raw', [b'not json', b'{}', b'{"choices": []}',
+                                 b'{"choices": [{"message": {}}]}'])
+def test_invalid_envelope_rejected(raw):
+    with pytest.raises(ProviderError):
+        _provider(lambda request, timeout=None: _Answer(raw))('rules', 'data')
+
+
+@pytest.mark.parametrize('content', ['not json', '[1, 2]', '"text"'])
+def test_non_object_content_rejected(content):
+    with pytest.raises(ProviderError):
+        _provider(lambda request, timeout=None: _Answer(_envelope(content)))('rules', 'data')
+
+
+def test_oversized_content_rejected():
+    provider = _provider(lambda request, timeout=None: _Answer(_envelope('x' * 11)),
+                         max_response_chars=10)
+    with pytest.raises(ProviderError, match='too large'):
+        provider('rules', 'data')
+
+
+def test_model_is_required(monkeypatch):
+    monkeypatch.delenv('AI_COORDINATOR_MODEL', raising=False)
+    with pytest.raises(ValueError, match='MODEL'):
+        OpenAICompatibleProvider()
+
+
+@pytest.mark.parametrize('url', ['ftp://provider', 'http://user:pass@provider'])
+def test_unsafe_base_url_rejected(url):
+    with pytest.raises(ValueError):
+        _provider(lambda request, timeout=None: _Answer(_envelope('{}')), base_url=url)
+
+
+def test_interruption_propagates_without_retry():
+    calls = []
+
+    def opener(request, timeout=None):
+        calls.append(1)
+        raise KeyboardInterrupt()
+
+    with pytest.raises(KeyboardInterrupt):
+        _provider(opener)('rules', 'data')
+    assert len(calls) == 1
+
+
+def test_provider_from_environment(monkeypatch):
+    monkeypatch.setenv('AI_COORDINATOR_BASE_URL', 'http://127.0.0.1:11434/v1')
+    monkeypatch.setenv('AI_COORDINATOR_MODEL', 'qwen3:1.7b')
+    monkeypatch.setenv('AI_COORDINATOR_API_KEY', 'sk-secret')
+    provider = provider_from_env()
+    assert provider.model == 'qwen3:1.7b'
+    assert 'sk-secret' not in repr(provider)
+
+
+def test_adapter_plugs_into_framing(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    project = store.add_project('A', 'owner/a')
+    payload = {field: [] for field in Store.FRAMING_FIELDS}
+    payload['objective'] = 'Clarify the request'
+
+    def opener(request, timeout=None):
+        return _Answer(_envelope(json.dumps(payload)))
+
+    key = analyze(store, project, 'Improve it', {'spec@abc': 'Existing scope'},
+                  [], _provider(opener))
+    assert store.framings(project)[0]['id'] == key
+    assert store.missions(project) == []

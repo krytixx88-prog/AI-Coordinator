@@ -1,0 +1,158 @@
+"""Real AI provider for framing: official OpenAI-compatible HTTP API, stdlib only.
+
+The provider is a callable ``(rules, data) -> JSON text`` compatible with
+``framing.analyze``. It performs exactly one bounded HTTP request and never
+creates or assigns a mission.
+
+Configuration comes from the environment only (never from source):
+
+- ``AI_COORDINATOR_BASE_URL``: OpenAI-compatible base URL. Default is the
+  local Ollama endpoint ``http://127.0.0.1:11434/v1`` (free, no paid service).
+- ``AI_COORDINATOR_MODEL``: model name, required.
+- ``AI_COORDINATOR_API_KEY``: optional bearer token, never logged.
+- ``AI_COORDINATOR_TIMEOUT_S``: request timeout in seconds (1..300).
+- ``AI_COORDINATOR_MAX_OUTPUT_TOKENS``: output cap sent to the provider.
+- ``AI_COORDINATOR_MAX_RESPONSE_CHARS``: accepted JSON content size.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+
+DEFAULT_BASE_URL = 'http://127.0.0.1:11434/v1'
+DEFAULT_TIMEOUT_S = 60.0
+MAX_TIMEOUT_S = 300.0
+DEFAULT_MAX_OUTPUT_TOKENS = 2000
+MAX_OUTPUT_TOKENS = 16000
+DEFAULT_MAX_RESPONSE_CHARS = 24000
+MAX_INPUT_CHARS = 200000
+
+
+class ProviderError(RuntimeError):
+    """Provider failure; the message never contains a secret or raw response."""
+
+
+def _env_number(name, default, minimum, maximum):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f'{name} must be a number') from None
+    if not minimum <= value <= maximum:
+        raise ValueError(f'{name} must be between {minimum} and {maximum}')
+    return value
+
+
+def _clean_url(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ('http', 'https') or not parts.hostname:
+        raise ValueError('AI_COORDINATOR_BASE_URL must be an http(s) URL')
+    if parts.username or parts.password:
+        raise ValueError('credentials are not allowed in AI_COORDINATOR_BASE_URL')
+    return url.rstrip('/')
+
+
+class OpenAICompatibleProvider:
+    """One bounded chat completion, parsed to a JSON object string.
+
+    Errors are raised as ``ProviderError`` without retry and without echoing
+    the endpoint, the credentials or the provider body.
+    """
+
+    def __init__(self, base_url=None, model=None, api_key=None, timeout_s=None,
+                 max_output_tokens=None, max_response_chars=None, opener=None):
+        self.base_url = _clean_url(
+            base_url or os.environ.get('AI_COORDINATOR_BASE_URL') or DEFAULT_BASE_URL)
+        self.model = model or os.environ.get('AI_COORDINATOR_MODEL')
+        if not self.model:
+            raise ValueError('AI_COORDINATOR_MODEL is required')
+        self._api_key = (api_key if api_key is not None
+                         else os.environ.get('AI_COORDINATOR_API_KEY'))
+        self.timeout_s = (timeout_s if timeout_s is not None
+                          else _env_number('AI_COORDINATOR_TIMEOUT_S',
+                                           DEFAULT_TIMEOUT_S, 1.0, MAX_TIMEOUT_S))
+        self.max_output_tokens = int(
+            max_output_tokens if max_output_tokens is not None
+            else _env_number('AI_COORDINATOR_MAX_OUTPUT_TOKENS',
+                             DEFAULT_MAX_OUTPUT_TOKENS, 1, MAX_OUTPUT_TOKENS))
+        self.max_response_chars = int(
+            max_response_chars if max_response_chars is not None
+            else _env_number('AI_COORDINATOR_MAX_RESPONSE_CHARS',
+                             DEFAULT_MAX_RESPONSE_CHARS, 100,
+                             DEFAULT_MAX_RESPONSE_CHARS))
+        self._opener = opener or urllib.request.urlopen
+
+    def __repr__(self):
+        return (f'OpenAICompatibleProvider(model={self.model!r}, '
+                f'timeout_s={self.timeout_s!r})')
+    __str__ = __repr__
+
+    def __call__(self, rules, data):
+        if (not isinstance(rules, str) or not isinstance(data, str)
+                or not rules.strip() or not data.strip()):
+            raise ValueError('rules and data must be non-empty strings')
+        if len(rules) + len(data) > MAX_INPUT_CHARS:
+            raise ProviderError('input too large for the AI provider')
+        body = {
+            'model': self.model,
+            'messages': [{'role': 'system', 'content': rules},
+                         {'role': 'user', 'content': data}],
+            'temperature': 0,
+            'stream': False,
+            'max_tokens': self.max_output_tokens,
+            'response_format': {'type': 'json_object'},
+        }
+        request = urllib.request.Request(
+            self.base_url + '/chat/completions',
+            data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
+            headers={'Content-Type': 'application/json'}, method='POST')
+        if self._api_key:
+            request.add_header('Authorization', 'Bearer ' + self._api_key)
+        try:
+            with self._opener(request, timeout=self.timeout_s) as answer:
+                raw = answer.read(self.max_response_chars * 4 + 1024)
+        except (TimeoutError, socket.timeout):
+            raise ProviderError('AI provider timed out') from None
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            if exc.fp is not None:
+                exc.close()
+            raise ProviderError(f'AI provider refused the request (HTTP {code})') from None
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                raise ProviderError('AI provider timed out') from None
+            raise ProviderError('AI provider unreachable') from None
+        except OSError:
+            raise ProviderError('AI provider exchange interrupted') from None
+        if len(raw) > self.max_response_chars * 4:
+            raise ProviderError('AI provider response too large')
+        try:
+            envelope = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            raise ProviderError('AI provider response is not readable JSON') from None
+        try:
+            content = envelope['choices'][0]['message']['content']
+        except (KeyError, IndexError, TypeError):
+            raise ProviderError('AI provider response has no content') from None
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderError('AI provider response is empty')
+        if len(content) > self.max_response_chars:
+            raise ProviderError('AI provider response too large')
+        try:
+            payload = json.loads(content)
+        except ValueError:
+            raise ProviderError('AI provider content is not JSON') from None
+        if not isinstance(payload, dict):
+            raise ProviderError('AI provider content is not a JSON object')
+        return json.dumps(payload, ensure_ascii=False)
+
+
+def provider_from_env():
+    """Build the configured provider; raises ValueError if no model is set."""
+    return OpenAICompatibleProvider()
