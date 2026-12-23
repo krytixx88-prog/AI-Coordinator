@@ -72,3 +72,36 @@ def test_multiple_source_ids_restored(project):
     analyze(store, p, 'Idea', {'abc:spec': 'A', 'abc:tests': 'B'}, [],
             lambda *_: response(sources=['S2', 'S1', 'S2']))
     assert store.framings(p)[0]['payload']['sources'] == ['abc:tests', 'abc:spec']
+
+
+def test_opt_in_shape_repair(project):
+    store, p = project
+    calls = []
+    def provider(rules, data):
+        calls.append(rules)
+        return '{}' if len(calls) == 1 else response()
+    analyze(store, p, 'Idea', {}, [], provider, repair=True)
+    assert len(calls) == 2
+    assert 'missing=' in calls[1]
+    assert len(store.framings(p)) == 1
+    assert store.missions(p) == []
+
+def test_shape_repair_is_bounded(project):
+    store, p = project
+    calls = []
+    def provider(*args):
+        calls.append(1)
+        return '{}'
+    with pytest.raises(ValueError, match='missing='):
+        analyze(store, p, 'Idea', {}, [], provider, repair=True)
+    assert len(calls) == 2
+    assert store.framings(p) == []
+
+def test_structured_provider_receives_schema(project):
+    store, p = project
+    class Provider:
+        def structured(self, rules, data, schema):
+            assert schema['additionalProperties'] is False
+            assert set(schema['required']) == set(Store.FRAMING_FIELDS)
+            return response()
+    analyze(store, p, 'Idea', {}, [], Provider())
