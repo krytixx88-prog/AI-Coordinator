@@ -16,7 +16,19 @@ Identify task-specific contradictions, risks, dependencies, alternatives and mis
 evidence. Ask only questions whose answers materially change the deliverable and
 are not already settled by the sources. Use an empty questions list otherwise.
 Acceptance must describe observable outcomes, including relevant failure cases.
-Lots must implement the requested deliverable, not repeat general project phases.
+Before proposing work, inventory the relevant existing implementation from code
+and tests, not just documentation. In assumptions, label each relevant capability
+as EXISTING (with source ID and concrete function or behavior), PARTIAL, MISSING,
+or UNVERIFIED. Existing code is not proof of successful runtime validation.
+Requirements must preserve existing behavior and distinguish requested changes.
+Lots must address only evidenced gaps or necessary validation, not reimplement
+existing features. Each lot must state its gap and evidence. If the requested
+behavior already exists, return an empty lots list and explain this in objective.
+If evidence is insufficient, request targeted verification rather than invent work.
+Dependencies must name actual prerequisites, not merely source IDs.
+Ask about runtime conditions only when they materially affect the requested change;
+handle ordinary first-run, optional credentials and empty results as test cases.
+Acceptance must allow a valid no-change report when no differences exist.
 Before returning, check that requirements, acceptance and lots all address the
 objective directly. Do not invent capabilities, evidence or completed tests.
 For the sources output list, use only exact short source IDs (S1, S2, etc.) from the current sources map. Never cite previous framing references or filenames as IDs.
