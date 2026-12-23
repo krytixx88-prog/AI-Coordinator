@@ -69,7 +69,7 @@ raison : la qualité n'est jamais abaissée en silence.
 | Sortie trop volumineuse | Repli immédiat ; limite propre à cette demande, sans rendre l'agent indisponible pour les suivantes |
 | Agent/modèle absent ou indisponible | Repli vers un agent autorisé ; sinon suspension avec le diagnostic |
 | Authentification perdue | Repli vers un agent déjà autorisé ; sinon suspension, sans tentative de connexion |
-| Panne temporaire ou timeout | Repli immédiat, un appel au plus par agent pour cette étape ; pas de longue attente ni de doublon |
+| Panne temporaire ou timeout | Repli immédiat, un appel au plus par agent pour cette étape ; pas de longue attente ni de doublon. Si personne ne peut prendre le relais après une panne temporaire : un nouvel essai pendant la réflexion, trois reprises automatiques espacées (1, 2, 4 min) pour une mission |
 | `Retry-After` / reset communiqué | Aucun nouvel appel à cet agent avant l'heure indiquée ; échéance conservée dans son état |
 | Crédits payants ou coût détecté | Agent écarté ; aucune relance de cet agent |
 | Annulation | Arrêt sans basculement ; le travail déjà validé reste conservé |
@@ -93,8 +93,8 @@ après, application ouverte. Le forfait est relu juste avant : s'il n'est pas re
 risquent d'être utilisés, rien ne démarre. Trois reprises au maximum ; une limite rencontrée de nouveau dans
 les cinq minutes l'arrête. « Ne pas reprendre seule » la désactive pour la mission.
 
-Une panne temporaire sans reset de quota n'est pas relancée automatiquement : après son éventuel
-`Retry-After`, l'utilisateur peut reprendre, et l'état de disponibilité est vérifié avant tout appel.
+Une panne temporaire suit les mêmes garde-fous, dans la limite des trois reprises et après l'éventuel
+`Retry-After` ; l'état de disponibilité est vérifié avant tout appel. Un timeout attend l'utilisateur.
 Suspendre, fermer l'application ou perdre le processus conserve les étapes terminées. La reprise repart
 du dernier commit enregistré. Un verrou du système empêche deux exécutions de la même mission.
 « Modifier les tests » remplace la commande d'une mission en pause, puis la reprend.

@@ -11,6 +11,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -138,8 +139,11 @@ class _AgentProvider:
         return json.dumps(result.data, ensure_ascii=False)
 
 
+OUTAGE_WAIT_S, OUTAGE_WAIT_MAX_S = 15.0, 60.0  # one more try, only when no other agent can take over
+
+
 def _call(pool, agent, work, cancel=None, *, select):
-    failures = {}
+    failures, waited = {}, False
     last_error = None
     while agent is not None:
         if cancel is not None and cancel.is_set():
@@ -149,7 +153,7 @@ def _call(pool, agent, work, cancel=None, *, select):
         except AgentError as exc:
             if exc.kind == 'cancelled':
                 raise
-            last_error = exc
+            last_error, exc_agent = exc, agent.id
             pool.report_failure(agent.id, exc)
             failures[agent.id] = str(exc)
             try:
@@ -157,6 +161,13 @@ def _call(pool, agent, work, cancel=None, *, select):
                 agent = candidate if candidate is not None and candidate.id not in failures else None
             except AgentError:
                 agent = None
+            if agent is None and exc.kind == 'transient' and not waited:
+                delay = max(OUTAGE_WAIT_S, (exc.retry_at or 0) - time.time())
+                if delay <= OUTAGE_WAIT_MAX_S:
+                    waited = True
+                    if (cancel or threading.Event()).wait(delay):
+                        raise AgentError('cancelled', 'Réflexion interrompue.') from None
+                    agent = pool.agents[exc_agent]
     details = ' ; '.join(f'{pool.agents[i].label} : {message}'
                          for i, message in failures.items())
     if last_error is None:

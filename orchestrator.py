@@ -120,9 +120,10 @@ class Stopped(Exception):
 class Suspended(Exception):
     """The run cannot continue without the user or without waiting."""
 
-    def __init__(self, message, resume_at=None):
+    def __init__(self, message, resume_at=None, *, passing=False):
         super().__init__(message)
         self.resume_at = resume_at
+        self.passing = passing  # an outage, not a plan limit: tried again soon, a few times
 
 
 def run_commands(folder, planned, stop_event):
@@ -572,7 +573,7 @@ class Orchestrator:
                                   if control.final else ('suspended', 'À votre demande. Le travail terminé est conservé.'))
             except Suspended as exc:
                 state, message = 'suspended', str(exc)
-                resume_at = self._resume_time(run_id, exc.resume_at)
+                resume_at = self._resume_time(run_id, exc.resume_at, exc.passing)
             except Exception as exc:
                 state = 'suspended'
                 message = f'Erreur inattendue : {type(exc).__name__}: {str(exc)[:300]}'
@@ -595,16 +596,16 @@ class Orchestrator:
                     self.runs.event(run_id, 'Espace de travail temporaire à nettoyer plus tard.')
             return state
 
-    def _resume_time(self, run_id, reset_at):
-        """When to resume alone after a plan limit, or None when the user must decide."""
+    def _resume_time(self, run_id, reset_at, passing=False):
+        """When to resume alone after a limit or an outage, or None when the user must decide."""
         run = self.runs.run(run_id)
         if not reset_at or not run['auto_resume']:
             return None
-        if run['resumes'] >= MAX_RESUMES or (
+        if run['resumes'] >= MAX_RESUMES or (not passing and
                 run['resumed_at'] and time.time() - run['resumed_at'] < RELAPSE_S):
             self.runs.event(run_id, 'Limite rencontrée de nouveau : reprise automatique arrêtée.')
             return None
-        return reset_at + RESUME_MARGIN_S
+        return reset_at + RESUME_MARGIN_S * (2 ** run['resumes'] if passing else 1)
 
     def _deliver_all(self, run_id, control):
         run = self.runs.run(run_id)
@@ -723,7 +724,7 @@ class Orchestrator:
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
              complex_task=True, avoid=(), coordinator=False, check=None, reset=None):
         """Call each eligible agent at most once; never wait on a failed provider."""
-        failures = {}
+        failures, kinds = {}, set()
         while True:
             if control.event.is_set():
                 raise Stopped
@@ -732,7 +733,8 @@ class Orchestrator:
                          self.pool.choose(complex_task=complex_task, write=mode == WRITE,
                                           avoid=avoid, exclude=tuple(failures)))
             except AgentError as exc:
-                raise Suspended(str(exc), exc.reset_at) from None
+                raise Suspended(str(exc), exc.reset_at or exc.retry_at,
+                                passing=not exc.reset_at) from None
             if agent is None:
                 tried = ' '.join(f'{self.pool.agents[i].label} : {m}' for i, m in failures.items())
                 settings = self.pool.settings()
@@ -752,6 +754,8 @@ class Orchestrator:
                 if retry_at and (not reset_at or retry_at < reset_at):
                     message += ' Reprise fournisseur au plus tôt le ' + time.strftime(
                         '%d/%m/%Y à %H:%M', time.localtime(retry_at)) + '.'
+                if not reset_at and 'transient' in kinds:
+                    raise Suspended(message, retry_at or time.time(), passing=True)
                 raise Suspended(message, reset_at)
             self.runs.update_step(step['id'], agent=agent.id)
             self.runs.event(run_id, f'{step["title"]} : confié à {agent.label}.')
@@ -771,6 +775,7 @@ class Orchestrator:
                     self.runs.add_spent(run_id, agent.label, None)
                 self.pool.report_failure(agent.id, exc)
                 failures[agent.id] = str(exc)
+                kinds.add(exc.kind)
                 self.runs.event(run_id, f'{agent.label} n’a pas abouti ({exc.kind}) : {exc}')
                 if reset is not None:
                     reset()

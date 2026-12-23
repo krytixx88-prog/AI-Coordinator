@@ -279,3 +279,73 @@ def test_second_opinion_does_not_downgrade_to_an_incompetent_agent(world):
     with pytest.raises(AgentError, match='Aucune autre IA autorisée'):
         reflection.second_opinion(framing, world.root, pool, author='auteur')
     assert weak.calls == []
+
+
+@pytest.mark.parametrize('text, kind', [
+    ('API response: 429 rate limit reached', 'quota'),
+    ('Error: response status 429, usage limit reached', 'quota'),
+    ('response body: credit balance is too low, limit', 'credits'),
+    ('output token limit reached', 'output_limit'), ('response was truncated', 'output_limit')])
+def test_a_refusal_quoting_a_response_is_not_an_output_limit(text, kind):
+    assert _failure(text, 'x').kind == kind
+
+
+def test_an_outage_of_the_only_agent_resumes_alone_a_few_times(world):
+    outage = [AgentError('transient', '503') for _ in range(9)]
+    dev = Scripted('dev', build=raising(*outage))
+    chain, run_id = world(dev)
+    desk, delays = service(world, chain), []
+    assert chain.execute(run_id) == 'suspended'
+    while world.runs.run(run_id)['resume_at']:
+        due = world.runs.run(run_id)['resume_at']
+        delays.append(round(due - time.time(), -1))
+        assert desk.resume_due(now=due + 1) == [run_id]
+        desk._active[run_id][0].join(60)
+    assert delays == [60, 120, 240]  # bounded, then the user decides
+    assert dev.calls.count('write') == 4 and dev.calls.count('plan') == 1
+
+
+def test_framing_retries_once_when_nobody_can_take_over(world, monkeypatch):
+    monkeypatch.setattr(reflection, 'OUTAGE_WAIT_S', 0.0)
+    pool, tries = AgentPool(world.tmp / 'seul.json', [Scripted('a')]), []
+
+    def work(agent):
+        tries.append(agent.id)
+        raise AgentError('transient', '503')
+
+    with pytest.raises(AgentError):
+        reflection._call(pool, pool.agents['a'], work, select=lambda excluded: pool.coordinator(exclude=excluded))
+    assert tries == ['a', 'a']
+
+
+def test_takeover_is_reused_only_for_itself_and_other_requests_read_everything(world):
+    from workspace import RESUME, request
+    prompts = []
+
+    def frame(cwd, prompt):
+        prompts.append(prompt)
+        fields = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
+        return fields | {'objective': 'x', 'acceptance': ['a'], 'method': ['route | ajouter | - | Chantier A [TASKS.md]']}
+
+    (world.root / 'TASKS.md').write_text('# Suivi\n- chantier-temoin\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'TASKS.md')
+    sh(world.root, 'commit', '-m', 'suivi')
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef', frame=frame)])
+    project, root = world.store.add_project('Q', 'repo'), str(world.root)
+    ordinary = desk.reflect(project, root, 'Corrige une faute')
+    takeover = desk.reflect(project, root, request(RESUME))
+    assert takeover != ordinary and len(prompts) == 2          # a request is never taken for a takeover
+    assert desk.reflect(project, root, request(RESUME)) == takeover and len(prompts) == 2
+    desk.reflect(project, root, 'Quels chantiers restent ?')
+    assert all('chantier-temoin' in p for p in prompts)        # another question reads the content again
+    assert desk.reflect(project, root, request(RESUME)) == takeover and len(prompts) == 3
+    (world.root / 'NOTES.md').write_text('# Notes\n- nouveau-fait\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'NOTES.md')
+    sh(world.root, 'commit', '-m', 'notes')
+    desk.reflect(project, root, request(RESUME))               # not approved: nothing known is left out
+    assert 'nouveau-fait' in prompts[-1] and 'chantier-temoin' in prompts[-1]
+    world.store.decide_framing(world.store.framings(project)[-1]['id'], 'approved', 'U', 'ok')
+    (world.root / 'NOTES.md').write_text('# Notes\n- autre-fait\n', encoding='utf-8')
+    sh(world.root, 'commit', '-am', 'notes')
+    desk.reflect(project, root, request(RESUME))               # approved: only what changed is read again
+    assert 'autre-fait' in prompts[-1] and 'chantier-temoin' not in prompts[-1]

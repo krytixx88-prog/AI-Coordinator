@@ -232,8 +232,10 @@ _CREDITS = re.compile(r'insufficient[ _](?:credits?|quota)|credit balance|paymen
                       r'|credits_depleted|check your plan and billing', re.I)
 _QUOTA = re.compile(r'usage[ _]limit|rate[ _]limit|quota|too many requests|hit your (?:usage )?limit'
                     r'|limit reached|\b429\b', re.I)
+# « limit » alone is not enough: "response 429, rate limit reached" is a quota.
 _OUTPUT_LIMIT = re.compile(
-    r'(?:output|response).{0,40}(?:too (?:large|long)|limit|maximum|truncat)'
+    r'(?:output|response).{0,40}(?:too (?:large|long)|truncat)'
+    r'|output[_ -](?:tokens?[_ -]|length[_ -])?(?:limit|maximum)'
     r'|(?:max(?:imum)?[_ -]output[_ -](?:tokens?|length))|too many output tokens',
     re.I)
 _UNAVAILABLE = re.compile(

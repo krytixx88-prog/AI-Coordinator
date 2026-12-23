@@ -1,6 +1,10 @@
 # Plan : comprendre fidèlement, coordonner sans copier-coller
 
-Établi le 23 décembre 2026 sur `developpement` (`c6ee447`). Applique [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md) ; aucun moteur nouveau. **Rien de ce plan n'est encore codé.**
+Établi le 23 décembre 2026 sur `developpement` (`c6ee447`). Applique [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md) ; aucun moteur nouveau. Le constat ci-dessous date d'avant les travaux ; leur avancement est ici :
+
+| Lot | État | Preuve |
+|---|---|---|
+| 1. Base saine | Testé le 24/12 | A1 à A4 et D2 corrigés ; 6 essais échouaient avant, réussissent après ; suite : 398 réussis, 1 ignoré, 9 sous-tests |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
 

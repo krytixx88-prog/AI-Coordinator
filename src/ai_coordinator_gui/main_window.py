@@ -275,7 +275,7 @@ class MainWindow(QMainWindow):
         def done(resumed: object) -> None:
             if resumed:
                 self.missions_view.recharger()
-                self.statusBar().showMessage("Forfait de nouveau disponible : mission reprise.")
+                self.statusBar().showMessage("Agent de nouveau disponible : mission reprise.")
 
         self._resume_runner.start(self._vm.coordination.resume_due, done,
                                   lambda message: self.statusBar().showMessage(message))

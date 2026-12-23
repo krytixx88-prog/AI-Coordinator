@@ -76,27 +76,52 @@ class CoordinationService:
         except (OSError, ValueError):
             return None
 
+    @staticmethod
+    def _contrat() -> str:
+        """Empreinte des consignes : une reprise faite avec d'autres règles est à refaire."""
+        import hashlib
+
+        import framing
+        import method
+        import workspace
+
+        return hashlib.sha256("\0".join((framing.RULES, framing.SNAPSHOT_RULES, method.RULES,
+                                         workspace.RESUME.request)).encode()).hexdigest()[:16]
+
     def _ecrire_manifeste(self, project_id: str, sources: dict,
-                          inventaire: dict | None = None) -> None:
+                          inventaire: dict | None = None, cadrage: str = "") -> None:
         path = self._manifeste_path(project_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"sources": sources,
                                     "inventaire": inventaire or sources,
+                                    "cadrage": cadrage, "contrat": self._contrat(),
                                     "date": time.time()}, ensure_ascii=False),
                         encoding="utf-8")
 
-    def reprise_inchangee(self, project_id: str, root: str) -> dict | None:
-        """Dernier cadrage réutilisable si aucun document n'a changé, sans IA."""
-        from framing_sources import etat_sources
-
+    def _reprise(self, project_id: str) -> tuple[dict, dict] | None:
+        """(manifeste, cadrage) de la dernière reprise, dans sa version la plus récente."""
         manifeste = self._lire_manifeste(project_id)
-        if not manifeste or not (manifeste.get("inventaire") or manifeste.get("sources")):
-            return None
-        reference = manifeste.get("inventaire") or manifeste["sources"]
-        if not etat_sources(root, reference)["inchange"]:
+        if not manifeste or manifeste.get("contrat") != self._contrat():
             return None
         rows = self.store.framings(project_id)
-        return rows[-1] if rows else None
+        found = next((f for f in rows if f["id"] == manifeste.get("cadrage")), None)
+        while found is not None:
+            suite = next((f for f in rows if f["parent_id"] == found["id"]), None)
+            if suite is None:
+                break
+            found = suite
+        if found is None or found["decision"] in ("rejected", "correction"):
+            return None
+        return manifeste, found
+
+    def reprise_inchangee(self, project_id: str, root: str) -> dict | None:
+        """Dernière reprise, réutilisable si aucun document n'a changé, sans IA."""
+        from framing_sources import etat_sources
+
+        reprise = self._reprise(project_id)
+        if reprise is None or not etat_sources(root, reprise[0]["inventaire"])["inchange"]:
+            return None
+        return reprise[1]
 
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None) -> str:
         from reflection import reflect
@@ -105,13 +130,17 @@ class CoordinationService:
         self._reflection.clear()
         start = time.time()
         self.refresh_history(root)
-        manifeste = self._lire_manifeste(project_id)
-        precedents = (manifeste or {}).get("sources")
         action = action_of(idea)
-        if parent_id is None and action is not None and action.id == "reprise":
+        precedents, reprise = None, action is not None and action.id == "reprise"
+        if parent_id is None and reprise:
             dernier = self.reprise_inchangee(project_id, root)
             if dernier is not None:
                 return dernier["id"]      # actualisation locale : aucun appel IA
+            connue = self._reprise(project_id)
+            if connue is not None and connue[1]["decision"] == "approved":
+                # Ce qui est validé figure déjà dans le référentiel transmis. Toute autre
+                # demande relit les documents : leur contenu n'est nulle part ailleurs.
+                precedents = connue[0]["sources"]
         facts = self.action_facts(project_id, root, idea)
         try:
             tools = self.tools(project_id, root)
@@ -125,9 +154,9 @@ class CoordinationService:
             cancel=self._reflection, tools=tools, facts=facts,
             method=self._method_for(project_id, root), precedents=precedents,
             manifest=manifeste_sortie)
-        if manifeste_sortie.get("sources"):
+        if manifeste_sortie.get("sources") and parent_id is None and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
-                                   manifeste_sortie.get("inventaire"))
+                                   manifeste_sortie.get("inventaire"), framing_id)
         self.runs.set_author(framing_id, agent, time.time() - start)
         return framing_id
 
@@ -596,7 +625,7 @@ class CoordinationService:
                     self.runs.event(run["id"], "Aucune IA disponible : la reprise vous revient.")
                 continue
             self.runs.update_run(run["id"], resumes=run["resumes"] + 1, resumed_at=now)
-            self.runs.event(run["id"], "Forfait de nouveau disponible : reprise automatique.")
+            self.runs.event(run["id"], "Agent de nouveau disponible : reprise automatique.")
             self.start(run["id"])
             resumed.append(run["id"])
         return resumed
