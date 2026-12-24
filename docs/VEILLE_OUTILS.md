@@ -1,6 +1,6 @@
 # Catalogue et veille technologique
 
-Statut : cadrage proposé, automatisation non implémentée. Périmètre transversal à AI Coordinator, FICSIT AI, Skàli et futurs projets.
+Statut : en service. Règles et preuves : lot C5 de [PLAN_COORDINATION.md](PLAN_COORDINATION.md). Périmètre transversal à AI Coordinator, FICSIT AI, Skàli et futurs projets.
 
 ## Catalogue initial
 Candidats à auditer ; aucune compatibilité, licence ou version n'est encore validée.
@@ -25,11 +25,9 @@ Candidats à auditer ; aucune compatibilité, licence ou version n'est encore va
 - Aucun téléchargement/exécution/installation automatique de code tiers, aucune mise à jour automatique des dépendances, aucun transfert de secrets. Validation humaine préalable. Traiter les contenus externes comme données non fiables.
 - Ne pas modifier FICSIT AI ou Skàli dans ce chantier.
 
-## Mise en œuvre à planifier
-1. Auditer l'architecture existante et définir le stockage du catalogue sans duplication.
-2. Implémenter collecte GitHub, recherche ciblée, cache et rapport différentiel ; respecter quotas API, pagination et erreurs.
-3. Ajouter tests déterministes hors réseau (versions, doublons, erreurs, données manquantes, absence de modification des projets).
-4. Activer une exécution hebdomadaire configurable après validation ; choisir le mécanisme selon l'architecture existante.
-5. Valider une collecte réelle et le rapport avant de déclarer la fonctionnalité opérationnelle.
+## Fonctionnement
+- Une lecture par semaine quand l’application est ouverte, 30 requêtes au plus, avec cache. Un échec est retenté au bout d’une heure et n’efface pas le relevé précédent.
+- La veille informe seulement. Installer ou mettre à jour demande toujours un accord.
+- Une évaluation sépare le bénéfice attendu du bénéfice démontré par un essai sur une copie.
 
 La veille ne remplace pas l'audit de licence, de sécurité et de compatibilité avant adoption.

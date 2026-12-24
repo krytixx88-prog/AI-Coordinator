@@ -1,0 +1,67 @@
+"""Telemetry stays local, bounded and silent, and finds a mission that worked outside any step."""
+import json
+import time
+from uuid import uuid4
+
+import telemetrie
+from orchestrator import RunStore
+
+
+def test_the_journal_is_bounded_and_keeps_no_personal_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(telemetrie, 'FILE_BYTES', 2000)
+    log = telemetrie.Journal(tmp_path)
+    log.note('demarrage', version='1')
+    for n in range(300):
+        log.note('erreur', message=f'{telemetrie.Path.home()}\\projet a.b@exemple.fr ghp_' + 'a' * 36, n=n)
+        if n % 50 == 0:
+            time.sleep(0.05)
+    log.close()
+    files = list(tmp_path.glob('journal*.jsonl'))
+    text = ''.join(f.read_text(encoding='utf-8') for f in files)
+    assert len(files) <= telemetrie.FILES and all(f.stat().st_size < 3000 for f in files)
+    assert 'exemple.fr' not in text and 'ghp_' not in text and str(telemetrie.Path.home()) not in text
+    assert telemetrie.journal(tmp_path)[-1]['n'] == 299
+
+
+def test_a_full_queue_never_waits(tmp_path, monkeypatch):
+    monkeypatch.setattr(telemetrie.Journal, '_write', lambda self: None)
+    log, began = telemetrie.Journal(tmp_path), time.monotonic()
+    for _ in range(5000):
+        log.note('x')
+    assert log.lost == 5000 - telemetrie.WAITING and time.monotonic() - began < 1
+
+
+def mission(store, framing, **values):
+    run = uuid4().hex
+    store.create({'id': run, 'state': 'running', 'message': '', 'created_at': time.time(), 'project_id': 'p', 'framing_id': framing, 'title': 'Titre privé', 'root': 'C:/x', 'base_branch': 'main',
+                        'base_sha': 'a' * 40, 'head_sha': 'a' * 40, 'branch': 'b', 'commands': '[]', 'tools': None},
+                       [{'kind': 'baseline', 'title': 'Tests', 'position': 0}, {'kind': 'development', 'title': 'Secret du client', 'lot': 0, 'position': 1}])
+    store.update_run(run, **values)
+    return run
+
+
+def test_the_mission_stuck_without_a_step_is_found_and_reported_once(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    stuck = mission(store, 'f1', state='suspended', active_s=738.0, message='Les tests échouaient déjà.')
+    good = mission(store, 'f2', state='delivered', active_s=90.0)
+    store.update_step(store.steps(good)[0]['id'], duration_s=85.0, state='completed')
+    store.event(stuck, 'Secret du client : confié à Claude')
+    paths = telemetrie.review(tmp_path)
+    assert [p.stem for p in paths] == [f'mission-{stuck[:8]}'] and telemetrie.review(tmp_path) == []
+    data = json.loads(paths[0].with_suffix('.json').read_text(encoding='utf-8'))
+    assert [a['code'] for a in data['anomalies']] == ['travail_hors_etape', 'suspendue_sans_reprise']
+    assert data['hors_etape_s'] == 738 and 'client' not in json.dumps(data) and 'privé' not in json.dumps(data)
+
+
+def test_versions_are_compared_only_with_enough_missions(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    log = telemetrie.Journal(tmp_path / 'telemetrie')
+    for version in ('1.0', '2.0'):
+        log.note('demarrage', version=version)
+        time.sleep(0.03)
+        for n in range(3):
+            mission(store, version + str(n), state='delivered', active_s=100.0 if version == '1.0' else 10.0)
+        time.sleep(0.03)
+        said = telemetrie.compare(tmp_path)['conclusion']
+        assert 'Une seule version' in said if version == '1.0' else 'hors_etape_s : 100.0 → 10.0' in said
+    log.close()

@@ -1,4 +1,4 @@
-"""Deux fenêtres de l'espace projet : nettoyage local réversible et choix des outils."""
+"""Fenêtre de nettoyage local réversible, et éléments de tableau partagés."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -24,9 +23,6 @@ from ..theme import PALETTE
 from ..workers import TaskRunner
 
 DATA = Qt.ItemDataRole.UserRole
-TOOL_STATES = {"valide": "Validé", "rejete": "Refusé", "candidat": "À décider", "evalue": "À décider"}
-CRITERIA = {"licence": "Licence", "maintenance": "Maintenance", "securite": "Sécurité", "cout": "Coût",
-            "compatibilite": "Compatibilité"}
 
 
 def _label(text: str = "", role: str = "muted") -> QLabel:
@@ -247,96 +243,3 @@ class CleanupDialog(_TaskDialog):
             self.status.setText(f"« {record['name']} » a été supprimé.")
 
         self._run("Suppression…", lambda: self._service.quarantine.delete(record["id"]), done)
-
-
-class ToolsDialog(QDialog):
-    """Décisions sur les outils : elles s'imposent ensuite au coordinateur et aux missions."""
-
-    def __init__(self, service, project_id: str, root: str, parent=None) -> None:
-        super().__init__(parent)
-        self._service, self._project, self._root = service, project_id, root
-        self.setWindowTitle("Outils du projet")
-        self.resize(900, 600)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 20)
-        layout.setSpacing(10)
-        layout.addWidget(_label(
-            "Un outil validé et présent sur ce poste est lancé pendant les missions. Un outil refusé "
-            "n'est plus jamais proposé ni ajouté. Valider n'installe rien.", "subtitle"))
-        self.tree = _tree(["Outil", "Décision", "Sur ce poste", "Usage"], [220, 100, 110])
-        self.tree.currentItemChanged.connect(lambda *_: self._details())
-        layout.addWidget(self.tree, 2)
-        self.details = _label("", "")
-        self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.details.setMinimumHeight(150)
-        self.details.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(self.details, 1)
-        row = QHBoxLayout()
-        self.buttons: dict[str, QPushButton] = {}
-        for key, text in (("candidat", "Garder à étudier"), ("valide", "Valider"), ("rejete", "Refuser")):
-            button = QPushButton(text)
-            button.clicked.connect(lambda _checked=False, k=key: self._decide(k))
-            row.addWidget(button)
-            self.buttons[key] = button
-        row.addStretch()
-        close = QPushButton("Fermer")
-        close.clicked.connect(self.reject)
-        row.addWidget(close)
-        layout.addLayout(row)
-        self.refresh()
-
-    def refresh(self) -> None:
-        self.tree.clear()
-        report = self._service.last_search(self._project) or {"candidats": []}
-        for found in report["candidats"]:
-            self._add([found["nom"], "Trouvé", "Non", found["usage"]], {**found, "nouveau": True})
-        for tool in self._service.tools(self._project, self._root):
-            self._add([tool["nom"], TOOL_STATES[tool["decision_utilisateur"]],
-                       "Oui" if tool["present"] else "Non", tool["usage"] or ""], tool)
-        self.tree.setCurrentItem(self.tree.topLevelItem(0))
-        self._details()
-
-    def _add(self, texts: list[str], data: dict) -> None:
-        row = QTreeWidgetItem(texts)
-        row.setData(0, DATA, data)
-        row.setToolTip(3, texts[3])
-        self.tree.addTopLevelItem(row)
-
-    def _current(self) -> dict | None:
-        row = self.tree.currentItem()
-        return row.data(0, DATA) if row else None
-
-    def _details(self) -> None:
-        tool = self._current()
-        for key, button in self.buttons.items():
-            button.setEnabled(tool is not None)
-            button.setVisible(key != "candidat" or bool(tool and tool.get("nouveau")))
-        if tool is None:
-            self.details.setText("Aucun outil connu pour ce projet.")
-            return
-        lines = [tool["url"]]
-        if tool.get("nouveau"):
-            for key, value in (tool.get("evaluation") or {}).items():
-                note = "note inconnue" if value["note"] is None else f"{value['note']}/5"
-                lines.append(f"{CRITERIA.get(key, key)} : {value['justification']} ({note})")
-        else:
-            windows = {True: "oui", False: "non", 1: "oui", 0: "non"}.get(tool["compatible_windows"], "inconnu")
-            lines += [f"Licence : {tool['licence'] or 'inconnue'}", f"Coût : {tool['couts'] or 'inconnu'}",
-                      f"Compatible Windows : {windows}", f"Raison : {tool['raison'] or '—'}"]
-        self.details.setText("\n".join(lines))
-
-    def _decide(self, decision: str) -> None:
-        tool = self._current()
-        reason = "Ajouté depuis la recherche"
-        if decision != "candidat":
-            reason, ok = QInputDialog.getText(
-                self, "Valider l'outil" if decision == "valide" else "Refuser l'outil",
-                f"Pourquoi ? Votre raison sera donnée au coordinateur ({tool['nom']}).")
-            if not ok:
-                return
-            reason = reason.strip() or "Décision de l'utilisateur, sans précision"
-        try:
-            self._service.decide_tool(self._project, tool["url"], decision, reason)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Décision impossible", str(exc))
-        self.refresh()

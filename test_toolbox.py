@@ -47,7 +47,7 @@ def test_a_validated_local_program_becomes_a_real_command(catalogue, tmp_path, m
     monkeypatch.setattr(toolbox, 'project_python', lambda root: None)
     monkeypatch.setattr(shutil, 'which', lambda name: 'C:/outils/ruff.exe' if name == 'ruff' else None)
     checks = mission_tools({'tools': ['Ruff | utiliser | x']}, catalogue, tmp_path)['checks']
-    assert checks == [{'name': 'Ruff', 'argv': ['C:/outils/ruff.exe', 'check', '--no-cache', '.']}]
+    assert checks == [{'name': 'Ruff', 'argv': ['C:/outils/ruff.exe', 'check', '--no-cache', '.'], 'url': RUFF, 'only': '.py'}]
 
 
 def test_offers_only_relevant_tools(catalogue, tmp_path):
@@ -79,3 +79,58 @@ def test_search_sends_general_words_and_never_repeats_a_known_tool(catalogue):
     assert report['candidats'][0]['evaluation']['cout']['note'] is None
     assert catalogue.outil_par_url('https://github.com/a/neuf') is None  # the user decides
     assert all('language%3Apython' in u for u in client.urls if '/search/' in u)
+
+
+def test_relevance_comes_from_local_facts(catalogue, tmp_path, monkeypatch):
+    monkeypatch.setattr(toolbox, 'command', lambda url, root: None)
+    catalogue.importer_documentes()
+    (tmp_path / 'pyproject.toml').write_text('dependencies = ["langgraph>=1"]')
+    say = lambda langs: {t['nom']: toolbox.fit(t, langs, toolbox.named_in(tmp_path))[0]
+                         for t in offers(catalogue, 'p', tmp_path, langs, every=True)}
+    found = say(('python',))
+    assert (found['LangGraph'], found['CrewAI'], found['Ruff'], found['Semgrep']) == (
+        toolbox.USED, toolbox.USELESS, toolbox.FIT, toolbox.STUDY)
+    assert say(('typescript',))['Ruff'] == toolbox.USELESS
+    (tmp_path / 'requirements-dev.txt').write_text('flake8\n')
+    assert say(('python',))['Ruff'] == toolbox.STUDY
+
+
+def test_reports_are_counted_or_unknown():
+    assert toolbox.findings(RUFF, 'x\nFound 12 errors.\n') == 12
+    assert toolbox.findings('https://github.com/pycqa/bandit', 'severity):\n Low: 4\n Medium: 2\n High: 1\nconf\n Medium: 9\n High: 9') == 3
+    assert toolbox.findings(RUFF, 'unexpected') is None
+
+
+def test_a_refused_reading_hides_nothing_and_is_tried_again(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from coordinator import Store
+    desk = CoordinationService(Store(tmp_path / 'p.db'), tmp_path / 'd', [])
+    catalogue = desk.catalogue()
+    ident = catalogue.outil_par_url(RUFF)['id']
+    assert desk.watch_due()
+    save = lambda date, measures: catalogue.enregistrer_collecte({'date': date, 'outils': {ident: {'nom': 'Ruff', 'mesures': measures}}})
+    save('2026-01-01T00:00:00+00:00', {'licence': 'MIT'})
+    save('2099-01-01T00:00:00+00:00', {})
+    assert desk.watched(catalogue)[ident]['licence'] == 'MIT' and desk.watch_due()
+    save('2099-01-02T00:00:00+00:00', {'licence': 'MIT'})
+    assert not desk.watch_due()
+
+
+def test_a_refusal_binds_until_the_user_reconsiders_and_changes_are_shown(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from coordinator import Store
+    (tmp_path / 'a.py').write_text('x = 1\n')
+    desk = CoordinationService(Store(tmp_path / 'p.db'), tmp_path / 'd', [])
+    catalogue, root = desk.catalogue(), str(tmp_path)
+    ident = catalogue.outil_par_url(RUFF)['id']
+    seen = lambda v: catalogue.enregistrer_collecte({'date': f'2026-12-0{v}T00:00:00+00:00', 'outils': {
+        ident: {'nom': 'Ruff', 'mesures': {'licence': 'MIT', 'version_observee': f'0.{v}'}}}})
+    seen(1)
+    desk.decide_tool('p', RUFF, 'rejete', root=root)
+    ruff = lambda: next(t for t in desk.tool_choices('p', root) if t['nom'] == 'Ruff')
+    assert ruff()['change'] == []
+    seen(2)
+    assert ruff()['change'] == ['version publiée : 0.1 → 0.2'] and ruff()['decision_utilisateur'] == 'rejete'
+    assert settle(['T1 | utiliser | x'], [ruff()])[0].startswith('Ruff | écarter')
+    desk.decide_tool('p', RUFF, 'candidat', root=root)
+    assert ruff()['decision_utilisateur'] == 'candidat'

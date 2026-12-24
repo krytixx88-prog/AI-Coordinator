@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Callable, Any
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
@@ -20,11 +21,18 @@ class TaskWorker(QObject):
 
     @Slot()
     def run(self) -> None:
+        import telemetrie
+
+        began, name = time.monotonic(), getattr(self._fn, "__qualname__", "").replace(".<locals>", "")
         try:
             result = self._fn()
         except Exception as exc:
+            telemetrie.note("action_echouee", action=name, erreur=type(exc).__name__, message=str(exc),
+                            duree_s=round(time.monotonic() - began, 1))
             self.failed.emit(str(exc) or type(exc).__name__)
             return
+        if time.monotonic() - began > 2:
+            telemetrie.note("action", action=name, duree_s=round(time.monotonic() - began, 1))
         self.finished.emit(result)
 
 

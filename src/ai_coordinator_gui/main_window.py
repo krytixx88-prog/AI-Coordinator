@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -17,7 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import telemetrie
+
 from . import __version__
+from .hints import explain
 from .models import DashboardSummary
 from .theme import PALETTE
 from .viewmodels import CoordinatorViewModel
@@ -30,7 +35,7 @@ from .views.quality_view import QualityView
 from .views.scoping_view import ScopingView
 from .views.settings_view import SettingsView
 from .views.structure_view import StructureView
-from .views.workspace_dialogs import CleanupDialog, ToolsDialog
+from .views.workspace_dialogs import CleanupDialog
 from .widgets.add_project import AddProjectDialog
 from .widgets.graphite_canvas import GraphiteCanvas
 from .widgets.icons import icon
@@ -99,7 +104,7 @@ class MainWindow(QMainWindow):
         self.scoping_view = ScopingView(self._vm)
         self.agents_view = AgentsView(self._vm)
         self.missions_view = MissionsView(self._vm)
-        self.catalog_view = CatalogView(self._vm.get_module("catalog"))
+        self.catalog_view = CatalogView(self._vm)
         self.structure_view = StructureView()
         self.settings_view = SettingsView(self._vm)
 
@@ -125,13 +130,13 @@ class MainWindow(QMainWindow):
         for view in (self.dashboard_view, self.projects_view):
             view.add_requested.connect(self._add_project)
         self.projects_view.project_opened.connect(self._open_project)
-        self.catalog_view.tools_requested.connect(self._open_tools)
+        self.catalog_view.request_prepared.connect(self._prepare_text)
         for view in (self.dashboard_view, self.structure_view):
             view.action_requested.connect(self._prepare_action)
             view.mission_requested.connect(self._open_mission)
         self.structure_view.reference_requested.connect(self._open_reference)
         for view in (self.dashboard_view, self.scoping_view):
-            view.tools_requested.connect(self._open_tools)
+            view.tools_requested.connect(lambda: self.navigate_to("catalog"))
             view.cleanup_requested.connect(self._open_cleanup)
 
         # Reprise après le retour du forfait : lue une fois par minute, hors de l'interface.
@@ -164,8 +169,21 @@ class MainWindow(QMainWindow):
         status_bar.messageChanged.connect(lambda text: status_bar.setVisible(bool(text)))
         status_bar.hide()  # seulement quand il y a quelque chose à dire
 
+        # L'interface devait répondre toutes les demi-secondes : un retard est un gel réel, ou une mise en veille du PC.
+        self._beat, self._beat_timer = time.monotonic(), QTimer(self)
+        self._beat_timer.setInterval(500)
+        self._beat_timer.timeout.connect(self._listen)
+        self._beat_timer.start()
+
         self.navigate_to("dashboard")
         self.refresh_all()
+        explain(self)
+
+    def _listen(self) -> None:
+        now = time.monotonic()
+        late, self._beat = now - self._beat - 0.5, now
+        if 0.3 < late < 60:
+            telemetrie.note("interface_lente", page=self._page, retard_s=round(late, 2))
 
     def navigate_to(self, page_key: str) -> None:
         widget = self._pages.get(page_key)
@@ -174,6 +192,7 @@ class MainWindow(QMainWindow):
         if self._page == "dashboard" and page_key != "dashboard":
             self.dashboard_view.keep_draft()
         self._page = page_key
+        telemetrie.note("page", page=page_key)
         self.stack.setCurrentWidget(widget)
         self.sidebar.set_active_page(page_key)
         if page_key in ("dashboard", "structure") and self._latest_summary is not None:
@@ -199,6 +218,10 @@ class MainWindow(QMainWindow):
         self.navigate_to("scoping")
         if self.scoping_view.soumettre(text):
             self.dashboard_view.set_draft("")
+
+    def _prepare_text(self, text: str) -> None:
+        self.navigate_to("scoping")
+        self.scoping_view.preparer_texte(text)
 
     def _prepare_action(self, action_id: str, idea: str = "") -> None:
         self.navigate_to("scoping")
@@ -226,20 +249,6 @@ class MainWindow(QMainWindow):
         project = self._vm.get_active_project()
         path = self._vm.coordination.export_method(project.coordination_id, project.name)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-
-    def _open_tools(self) -> None:
-        project = self._vm.get_active_project()
-        if project is None or self._vm.coordination is None:
-            return
-        try:
-            dialog = ToolsDialog(self._vm.coordination, self._vm.coordination_project_id(project.project_id),
-                                 project.root_path, self)
-        except Exception as exc:  # catalogue illisible : dit, sans fermer l'application
-            self.statusBar().showMessage(f"Outils indisponibles : {exc}")
-            return
-        dialog.exec()
-        self.catalog_view.refresh()
-        self._update_workspace()
 
     def _open_cleanup(self) -> None:
         project = self._vm.get_active_project()
@@ -292,7 +301,16 @@ class MainWindow(QMainWindow):
                 self.missions_view.recharger()
                 self.statusBar().showMessage("Agent de nouveau disponible : mission reprise.")
 
-        self._resume_runner.start(self._vm.coordination.resume_due, done,
+        service = self._vm.coordination
+
+        def work() -> object:
+            resumed = service.resume_due()
+            telemetrie.review(service.data_dir)   # rapport local si une mission s'est arrêtée anormalement
+            if service.watch_due():   # une fois par semaine : versions, licences et sécurité des outils connus
+                service.watch_tools()
+            return resumed
+
+        self._resume_runner.start(work, done,
                                   lambda message: self.statusBar().showMessage(message))
 
     def _open_mission(self, run_id: str) -> None:
@@ -359,19 +377,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(self._vm.last_store_warning)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
-        if self.catalog_view.collection_running():
-            event.ignore()
-            self.statusBar().showMessage(
-                "Veille en cours : attendez sa fin avant de fermer."
-            )
-            return
         self.dashboard_view.keep_draft()
         # Les missions sont suspendues proprement ; elles pourront reprendre.
         self.statusBar().showMessage("Fermeture : suspension des activités en cours…")
         self.statusBar().repaint()
         self._resume_timer.stop()
         self._watch_timer.stop()
-        stopped = [self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown()]
+        stopped = [self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
+                   self.catalog_view.shutdown()]
         if self._vm.coordination is not None:
             stopped.append(self._vm.coordination.shutdown())
         if not all(stopped):

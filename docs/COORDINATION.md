@@ -47,15 +47,16 @@ Les règles sont appliquées par le programme, pas laissées à l'appréciation 
 
 | Décision dans le catalogue | Effet |
 |---|---|
-| Validé et présent sur ce poste | Lancé avant et après les changements, sauf si le coordinateur l'écarte avec une raison |
-| Validé mais absent, ou pas encore décidé | Peut seulement être proposé |
+| Autorisé et présent sur ce poste | Lancé si la mission modifie des fichiers qu'il sait contrôler, sauf si le coordinateur l'écarte avec une raison |
+| Autorisé mais absent, ou pas encore décidé | Peut seulement être proposé |
 | Refusé | Écarté du cadrage. S'il est ajouté aux dépendances, la mission doit le retirer |
 
 Une décision modifiée après le cadrage est relue au lancement. Un outil qui échoue après les changements,
 mais réussissait avant, déclenche une correction. Quatre contrôles sont connus : compileall, Ruff, Bandit et
 Gitleaks. Leurs commandes sont écrites dans `toolbox.py` ; rien de lu sur Internet ne devient une commande.
-Seul compileall, fourni avec Python, est validé d'office. Rien n'est installé. Les autres outils du catalogue
-orientent la réflexion, mais l'application ne sait pas les lancer.
+Seul compileall, fourni avec Python, est autorisé d'office. Installer demande un accord et se fait hors du projet. Un outil qui
+signalait déjà des points avant la mission ne la bloque que s'il en signale davantage après. Les autres outils orientent la
+réflexion : les adopter passe par une mission.
 
 ## Sélection et repli
 Chaque étape reçoit un niveau minimal, puis va au plus petit modèle suffisant. Aucune IA n'est appelée
@@ -83,7 +84,8 @@ personne, la mission attend avec sa raison : le niveau n'est jamais abaissé en 
 
 **Observations.** Dix derniers résultats par modèle, lecture et écriture séparées. Un travail accepté puis réfuté par
 les contrôles devient un échec, seulement si son auteur est certain. Deux échecs de suite en sept jours font passer
-le modèle derrière les autres. « Oublier les observations », dans Agents IA, efface tout.
+le modèle derrière les autres. Un résultat compte 60 jours, et ne compte plus si le modèle
+derrière le même nom a changé ; il reste conservé. « Oublier les observations », dans le diagnostic avancé d'Agents IA, efface tout.
 
 | Erreur | Réaction |
 |---|---|

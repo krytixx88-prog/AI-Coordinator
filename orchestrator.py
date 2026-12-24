@@ -28,6 +28,7 @@ from audit_checkpoint import CheckpointLock
 from coordinator import Store
 from local_history import active, merge, prefix, record, source
 from reflection import git, head
+from toolbox import findings
 
 from ai_coordinator.executor.config import CommandSpec
 from ai_coordinator.executor.report import redact_secrets
@@ -1390,7 +1391,12 @@ class Orchestrator:
                     continue   # nothing broken nearby: only the whole suite proves it
                 results.append({**result, 'command': ' '.join(argv), **({'partial': True} if partial else {})})
                 break
-        return results + (run_commands(folder, tools, control.event, watch) if tools else [])
+        # A tool runs only when the mission changed files it can check.
+        files = self._git(folder, 'diff', '--name-only', run['base_sha'], run['head_sha']).splitlines()
+        useful = [t for t, check in zip(tools, self._checks(run)) if any(f.endswith(check.get('only', '')) for f in files)]
+        for argv, name in (t for t in tools if t not in useful):
+            self.runs.event(run['id'], f'{name} non lancé : aucun fichier concerné n’a été modifié.')
+        return results + (run_commands(folder, useful, control.event, watch) if useful else [])
 
     def _related(self, run, folder):
         """Test files that were changed or that name a changed file; [] when the suite is small anyway."""
@@ -1566,6 +1572,11 @@ class Orchestrator:
                     found.append(f'{r["command"]} échoue. Nouveaux échecs : {", ".join(r["nouveaux"][:20])}.')
             elif old['status'] in ('passed', 'ready'):
                 found.append(f'{r["command"]} échoue.')
+            elif r.get('tool'):
+                url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == r['tool']), None)
+                now, then = findings(url, r['output']), findings(url, old.get('output', ''))
+                if now is not None and then is not None and now > then:
+                    found.append(f'{r["tool"]} signale {now - then} point(s) de plus qu’avant la mission.')
         review = run['review'] or {}
         found += [f'{i["file"]} : {i["description"]}' for i in review.get('issues', [])
                   if i['severity'] == 'blocking']

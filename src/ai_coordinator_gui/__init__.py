@@ -5,5 +5,5 @@ graphite mate validée, la divulgation progressive et la séparation stricte
 entre interface et logique métier.
 """
 
-__version__ = "1.1.0rc3"
+__version__ = "1.1.0rc4"
 __all__ = ["__version__"]

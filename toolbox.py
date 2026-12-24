@@ -7,7 +7,10 @@ Commands live in this file only. Nothing read on the Internet can become a comma
 """
 from __future__ import annotations
 
+import os
+import re
 import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +32,30 @@ CHECKERS = {
         'Gitleaks', 'Repère les secrets enregistrés par erreur', None, 'gitleaks',
         ['dir', '.', '--redact', '--no-banner']),
 }
+# What the end of each checker's report counts; unread when the wording is unknown.
+COUNTS = {
+    'https://github.com/astral-sh/ruff': r'Found (\d+) error',
+    'https://github.com/pycqa/bandit': r'Medium: (\d+)\s+High: (\d+)',
+    'https://github.com/gitleaks/gitleaks': r'leaks found: (\d+)'}
+# Official packages only, always installed apart from the project and after the user's agreement.
+INSTALLERS = {
+    'https://github.com/astral-sh/ruff': ('pip', 'ruff'),
+    'https://github.com/pycqa/bandit': ('pip', 'bandit'),
+    'https://github.com/gitleaks/gitleaks': ('winget', 'winget install --id Gitleaks.Gitleaks --source winget')}
+# Tools that already do a checker's work, by the name found in the project's own files.
+SAME_ROLE = {'https://github.com/astral-sh/ruff': ('flake8', 'pylint'),
+             'https://github.com/gitleaks/gitleaks': ('trufflehog', 'detect-secrets')}
+_AGENTS = 'Sert à faire travailler des IA : AI Coordinator s’en charge déjà.'
+# url: (for AI Coordinator itself or for projects, what it would bring)
+PROFILES = {
+    'https://github.com/openhands/openhands': ('interne', _AGENTS),
+    'https://github.com/langchain-ai/langgraph': ('interne', _AGENTS),
+    'https://github.com/crewaiinc/crewai': ('interne', _AGENTS),
+    'https://github.com/berriai/litellm': ('interne', 'Répartit des appels vers des API payantes, que AI Coordinator n’utilise pas.'),
+    'https://github.com/ollama/ollama': ('interne', 'Fait tourner des IA sur ce PC : se règle dans Agents IA.'),
+    'https://github.com/semgrep/semgrep': ('projet', 'Repère des défauts et des failles dans de nombreux langages.'),
+    'https://github.com/features/actions': ('projet', 'Lance les tests sur GitHub à chaque envoi.')}
+USED, FIT, STUDY, USELESS = 'déjà exploité', 'pertinent', 'à évaluer', 'non nécessaire'
 BUILT_IN = 'https://docs.python.org/3/library/compileall.html'
 
 GITHUB_LANGUAGES = {'python': 'python', 'typescript': 'typescript', 'javascript': 'javascript',
@@ -45,6 +72,10 @@ def project_python(root):
     return shutil.which('python')
 
 
+def tools_folder():
+    return Path(os.environ.get('AI_COORDINATOR_OUTILS', str(Path.home() / '.ai-coordinator' / 'outils')))
+
+
 def command(url, root):
     """Trusted argv when the checker is present on this computer, else None."""
     checker = CHECKERS.get(url)
@@ -55,7 +86,8 @@ def command(url, root):
     if url == BUILT_IN:
         return [python, '-m', program, *args] if python else None
     local = Path(python).with_name(program + '.exe') if python else None
-    found = str(local) if local and local.is_file() else shutil.which(program)
+    own = tools_folder() / program / 'Scripts' / (program + '.exe')
+    found = (str(local) if local and local.is_file() else str(own) if own.is_file() else shutil.which(program))
     return [found, *args] if found else None
 
 
@@ -71,7 +103,86 @@ def prepare(catalogue):
                     justification='Fourni avec Python : ni installation, ni frais, ni envoi de données.')
 
 
-def offers(catalogue, project_id, root, technologies):
+def _run(argv, timeout=600):
+    done = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if done.returncode:
+        raise RuntimeError((done.stderr or done.stdout).strip()[-400:] or 'Commande refusée.')
+    return done.stdout.strip()
+
+
+def install(url, root):
+    """Put an official Python package in its own folder; the project and its environment stay untouched."""
+    kind, package = INSTALLERS[url]
+    python, folder = project_python(root), tools_folder() / CHECKERS[url][3]
+    if kind != 'pip':
+        raise ValueError('Cet outil a son propre installateur.')
+    if python is None:
+        raise RuntimeError('Python est introuvable sur ce PC : il est nécessaire pour cet outil.')
+    if not (folder / 'Scripts' / 'python.exe').is_file():
+        _run([python, '-m', 'venv', str(folder)])
+    _run([str(folder / 'Scripts' / 'python.exe'), '-m', 'pip', 'install', '--upgrade', '--no-input',
+          '--disable-pip-version-check', package])
+    return version(url, root)
+
+
+def version(url, root):
+    argv = command(url, root)
+    if argv is None or url == BUILT_IN:
+        return None
+    found = re.search(r'\d+(?:\.\d+)+', _run([argv[0], 'version' if CHECKERS[url][3] == 'gitleaks' else '--version'], 60))
+    return found.group(0) if found else None
+
+
+def findings(url, output):
+    """Number of problems a checker reports, None when it cannot be read."""
+    found = re.findall(COUNTS.get(url, r'(?!)'), output)
+    return sum(int(n) for n in ((found[-1],) if isinstance(found[-1], str) else found[0])) if found else None
+
+
+def named_in(root):
+    """Where the project itself names tools: its dependencies, settings and automations only."""
+    root, texts = Path(root), {}
+    files = [root / n for n in ('pyproject.toml', 'setup.cfg', 'package.json', '.pre-commit-config.yaml', 'tox.ini')]
+    files += [*sorted(root.glob('requirements*.txt'))[:5], *sorted((root / '.github' / 'workflows').glob('*.y*ml'))[:10]]
+    for path in files:
+        try:
+            texts[path.relative_to(root).as_posix()] = path.read_text(encoding='utf-8', errors='replace')[:200_000].lower()
+        except OSError:
+            continue
+    return texts
+
+
+def fit(tool, technologies, texts, trial=None):
+    """(status, reason) of a tool for this project, from local facts only."""
+    url, technologies = tool['url'], {t.lower() for t in technologies}
+    checker, profile = CHECKERS.get(url), PROFILES.get(url)
+    word = lambda name: next((f for f, text in texts.items() if re.search(rf'(?<![\w-]){re.escape(name)}(?![\w-])', text)), None)
+    if url.endswith('/features/actions'):
+        place = next((f for f in texts if f.startswith('.github/workflows')), None)
+    else:
+        place = word(tool['nom'].split('/')[-1].lower())
+    if place:
+        return USED, f'Le projet l’utilise déjà ({place}).'
+    if checker:
+        wanted = checker[2]
+        if wanted and technologies and not wanted & technologies:
+            return USELESS, f'Ne concerne que {", ".join(sorted(wanted)).capitalize()}, absent de ce projet.'
+        other = next((n for n in SAME_ROLE.get(url, ()) if word(n)), None)
+        if other:
+            return STUDY, f'{other} remplit déjà ce rôle dans le projet.'
+        if tool['utilisable']:
+            return USED, checker[1] + '. AI Coordinator le lance quand une mission modifie des fichiers concernés.'
+        if trial and trial.get('findings') is not None:
+            return FIT, f'{checker[1]}. Essai sur ce projet : {trial["findings"]} point(s) signalé(s) en {trial["duration_s"]:.0f} s.'
+        return FIT, checker[1] + '. Le projet contient des fichiers qu’il sait contrôler.' if wanted else \
+            checker[1] + '. Utile à tout projet partagé ou publié.'
+    if profile and profile[0] == 'interne':
+        return USELESS, profile[1] + ' Aucune trace dans les dépendances du projet.'
+    return STUDY, (profile[1] if profile else 'Découvert par la recherche.') + ' Son intérêt pour ce projet reste à établir.'
+
+
+def offers(catalogue, project_id, root, technologies, every=False):
     """Bounded tools relevant to this project, refused ones included so they stay refused."""
     technologies = {t.lower() for t in technologies}
     linked = {t['id'] for t in catalogue.outils_projet(project_id)}
@@ -84,19 +195,20 @@ def offers(catalogue, project_id, root, technologies):
                    or any(t in text.split() for t in technologies))
         # Nothing recognised yet, as in a new project: every known checker can be weighed.
         possible = checker is not None and not technologies
-        if tool['id'] not in linked and not matches and not possible and tool['statut'] != 'rejete':
+        if not every and tool['id'] not in linked and not matches and not possible and tool['statut'] != 'rejete':
             continue
         argv = command(tool['url_canonique'], root)
         found.append({
             'nom': tool['nom'], 'url': tool['url_canonique'], 'usage': tool['usage'],
             'decision_utilisateur': tool['statut'], 'raison': tool['justification'],
+            'id': tool['id'], 'version_installee': tool['version_installee'],
             'licence': tool['licence'], 'couts': tool['couts'],
             'compatible_windows': tool['compatible_windows'], 'present': argv is not None,
             'utilisable': argv is not None and tool['statut'] == 'valide',
             'lie_au_projet': tool['id'] in linked, 'adapte': bool(matches)})
     found.sort(key=lambda t: (not t['utilisable'], t['decision_utilisateur'] != 'rejete',
                               not t['lie_au_projet'], t['nom'].lower()))
-    return found[:MAX_OFFERS]
+    return found if every else found[:MAX_OFFERS]
 
 
 def settle(choices, offered):
@@ -135,7 +247,8 @@ def mission_tools(payload, catalogue, root):
         if decision == USE and tool and tool['statut'] == 'valide':
             argv = command(tool['url_canonique'], root)
             if argv:
-                checks.append({'name': name, 'argv': argv})
+                checks.append({'name': name, 'argv': argv, 'url': tool['url_canonique'],
+                               'only': '.py' if CHECKERS[tool['url_canonique']][2] else ''})
     return {'checks': checks, 'choices': payload.get('tools', []),
             'forbidden': sorted(t['nom'].split('/')[-1] for t in tools.values() if t['statut'] == 'rejete')}
 

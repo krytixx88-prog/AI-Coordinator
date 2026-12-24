@@ -65,6 +65,12 @@ def depot_github(url):
     return morceaux[0], morceaux[1].removesuffix('.git')
 
 
+def depot_a_lire(url):
+    """Same, without GitHub's own presentation pages, which would waste a request."""
+    depot = depot_github(url)
+    return None if depot and depot[0].lower() == 'features' else depot
+
+
 class ClientGitHub:
     """One bounded, cached request at a time against the official API."""
 
@@ -266,7 +272,7 @@ def collecter(catalogue, client=None, decouverte=False, requetes=None,
                'outils': {}, 'nouveaux': [], 'licences_changees': [],
                'alertes': [], 'erreurs': []}
     for outil in catalogue.lister():
-        depot = depot_github(outil['url_canonique'])
+        depot = depot_a_lire(outil['url_canonique'])
         if depot is None:
             rapport['outils'][outil['id']] = {
                 'nom': outil['nom'], 'depot': None,

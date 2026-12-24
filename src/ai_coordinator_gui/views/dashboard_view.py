@@ -427,7 +427,8 @@ class DashboardView(QWidget):
         self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else
                                f"Outils du projet : {data['candidates']} à décider" if data["candidates"] else
                                f"Outils du projet : {plural(used, 'actif')}")
-        self.tools_btn.setToolTip(data["tools_error"])
+        if data["tools_error"]:
+            self.tools_btn.setToolTip(data["tools_error"])
         held = len(data["held"])
         self.cleanup_btn.setText(f"Nettoyage local : {held} en quarantaine" if held else "Nettoyage local")
 

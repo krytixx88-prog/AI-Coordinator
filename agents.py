@@ -39,6 +39,7 @@ if _EXECUTOR.is_dir() and str(_EXECUTOR) not in sys.path:
     sys.path.append(str(_EXECUTOR))
 
 import ressources  # noqa: E402
+import telemetrie
 from ai_coordinator.executor.report import redact_secrets  # noqa: E402
 from ai_coordinator.executor.windows_job import WindowsJobObject  # noqa: E402
 
@@ -1157,7 +1158,10 @@ class AgentPool:
             return known[0]
         state = self.agents[agent_id].status()
         with self._lock:
+            before = self._cache.get(agent_id)
             self._cache[agent_id] = (state, now + self.TTL_S)
+        if before is None or before[0].state != state.state:
+            telemetrie.note('agent', agent=agent_id, etat=state.state, utilise=state.used, retour=state.reset_at)
         return state
 
     def report_failure(self, agent_id, error):

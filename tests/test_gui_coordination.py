@@ -378,10 +378,10 @@ class CoordinationGuiTests(unittest.TestCase):
         self.sh(self.root, "add", "--", "test_calc.py")
         self.sh(self.root, "commit", "-m", "tests")
         self.win.refresh_all()
-        self.assertIn("à confirmer", quality.tests_state.text())
+        self.assertIn("Reconnus dans le projet", quality.tests_state.text())
         self.assertIn("pytest", quality.tests_edit.text())
         quality.tests_save_btn.click()
-        self.assertIn("Configurés", quality.tests_state.text())
+        self.assertIn("Le coordinateur les lance", quality.tests_state.text())
         quality.tests_edit.setText(f'"{sys.executable}" -c "print(1)"')
         quality.tests_run_btn.click()
         self.attendre(lambda: not quality._tests.busy())
@@ -389,8 +389,8 @@ class CoordinationGuiTests(unittest.TestCase):
 
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
         commande = f'"{sys.executable}" -c "print(42)"'
-        with patch("ai_coordinator_gui.views.scoping_view.QInputDialog.getText", return_value=(commande, True)):
-            self.win.dashboard_view.action_buttons["tests"].click()
+        self.vm.coordination.save_checks(self.vm.coordination_project_id(self.vm.active_project_id), commande)
+        self.win.dashboard_view.action_buttons["tests"].click()   # aucune commande demandée
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("1 commande(s) réussie(s) sur 1", self.view.activite_label.text())
         self.view.envoyer_btn.click()
@@ -430,18 +430,37 @@ class CoordinationGuiTests(unittest.TestCase):
         self.attendre(lambda: not dialog._runner.busy())
         self.assertEqual((cache / "a.pyc").read_bytes(), b"x")
 
-    def test_un_refus_dans_la_fenetre_des_outils_s_impose(self) -> None:
-        from ai_coordinator_gui.views.workspace_dialogs import ToolsDialog
+    def test_les_outils_sont_justifies_par_le_coordinateur_et_decides_par_l_utilisateur(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QMessageBox
 
+        page, service = self.win.catalog_view, self.vm.coordination
         project = self.vm.coordination_project_id(self.vm.active_project_id)
-        dialog = ToolsDialog(self.vm.coordination, project, str(self.root))
-        self.addCleanup(dialog.deleteLater)
-        self.assertEqual(dialog._current()["nom"], "compileall")
-        with patch("ai_coordinator_gui.views.workspace_dialogs.QInputDialog.getText",
-                   return_value=("Inutile", True)):
-            dialog.buttons["rejete"].click()
-        tool = next(t for t in self.vm.coordination.tools(project, str(self.root)) if t["nom"] == "compileall")
-        self.assertEqual((tool["decision_utilisateur"], tool["utilisable"]), ("rejete", False))
+        attendre = lambda: self.attendre(lambda: not page._runner.busy())
+        self.win.show()
+        self.win.navigate_to("catalog")
+        attendre()
+        choisir = lambda nom: page.tree.setCurrentItem(page.tree.findItems(nom, Qt.MatchFlag.MatchExactly)[0])
+        choisir("compileall")
+        self.assertIn("Déjà exploité. ", page.details.text())
+        page.buttons["rejete"].click()                # sans justification à fournir
+        attendre()
+        lire = lambda: next(t for t in service.tools(project, str(self.root)) if t["nom"] == "compileall")
+        self.assertEqual((lire()["decision_utilisateur"], lire()["utilisable"]), ("rejete", False))
+        self.assertTrue(page.buttons["candidat"].isVisible())
+        page.buttons["candidat"].click()              # un refus se reconsidère
+        attendre()
+        self.assertEqual(lire()["decision_utilisateur"], "candidat")
+        page.buttons["evaluer"].click()               # essai réel sur une copie
+        attendre()
+        self.assertIn("Démontré par un essai sur une copie", page.details.text())
+        choisir("Ruff")
+        self.assertFalse(page._current()["present"])
+        with patch("ai_coordinator_gui.views.catalog_view.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.No) as asked:
+            page.buttons["installer"].click()
+        self.assertIn("ne l'autorise pas", asked.call_args.args[2])
+        self.assertEqual(self.prompts, [])
 
     def test_les_huit_actions_restent_modifiables_et_n_appellent_personne(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -449,8 +468,7 @@ class CoordinationGuiTests(unittest.TestCase):
         scoping = "ai_coordinator_gui.views.scoping_view."
         for action, button in self.win.dashboard_view.action_buttons.items():
             self.win.navigate_to("dashboard")
-            with patch(scoping + "QInputDialog.getText", return_value=("", False)), \
-                    patch(scoping + "QMessageBox.question", return_value=QMessageBox.StandardButton.No):
+            with patch(scoping + "QMessageBox.question", return_value=QMessageBox.StandardButton.No):
                 button.click()
             self.attendre(lambda: not self.view._runner.busy())
             self.assertIs(self.win.stack.currentWidget(), self.view, action)

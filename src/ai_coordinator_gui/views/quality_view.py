@@ -102,12 +102,16 @@ class QualityView(QWidget):
         self.tests_run_btn = QPushButton("Lancer maintenant")
         self.tests_run_btn.setToolTip("Valide puis lance ces tests sur une copie temporaire du projet, sans IA.")
         self.tests_run_btn.clicked.connect(self._run_tests)
-        buttons.addWidget(self.tests_save_btn)
         buttons.addWidget(self.tests_run_btn)
         buttons.addStretch()
-        for widget in (name, self.tests_state, self.tests_edit, self.tests_result):
+        for widget in (name, self.tests_state, self.tests_result):
             card.addWidget(widget)
         card.addLayout(buttons)
+        # Le coordinateur choisit et adapte les tests ; cette commande ne sert qu'au dépannage
+        self.tests_diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
+        self.tests_diagnostic.body_layout.addWidget(self.tests_edit)
+        self.tests_diagnostic.body_layout.addWidget(self.tests_save_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        card.addWidget(self.tests_diagnostic)
         layout.addWidget(self.tests_card)
 
         # Contrôles programmés, facultatifs : masqués tant qu'ils ne sont pas configurés
@@ -144,6 +148,7 @@ class QualityView(QWidget):
         self.force_btn.clicked.connect(self.prompt_force_resume)
 
         self.stop_btn = QPushButton("Arrêter")
+        self.stop_btn.setToolTip("Interrompt la vérification en cours.")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self._on_stop_requested)
 
@@ -390,9 +395,9 @@ class QualityView(QWidget):
         self.tests_edit.setToolTip(checks["commands"])
         self.tests_edit.setPlaceholderText("Commande de tests, par exemple : python -m pytest -q")
         self.tests_state.setText(
-            "Configurés : chaque mission les lance avant la livraison." if checks["approved"] and known else
-            "Détectés dans le projet, à confirmer. Ils ne se lancent pas sans votre accord." if known else
-            "Aucun test reconnu. Une mission cherchera ceux qu'elle aura créés, ou indiquez une commande.")
+            "Le coordinateur les lance et les analyse dans chaque mission, avant la livraison." if checks["approved"] and known else
+            "Reconnus dans le projet. Le coordinateur les lancera dans les missions que vous confirmez." if known else
+            "Aucun test reconnu. Une mission lancera ceux qu'elle aura créés.")
         measure = checks["measure"]
         if measure is None:
             text = "Aucun résultat mesuré ici."
@@ -416,7 +421,7 @@ class QualityView(QWidget):
     def _run_tests(self) -> None:
         project, text = self._snapshot.project, self.tests_edit.text().strip()
         if not text:
-            self.tests_result.setText("Indiquez d'abord une commande de tests.")
+            self.tests_result.setText("Aucun test reconnu dans ce projet : rien à lancer.")
             return
         key = self._vm.coordination_project_id(project.project_id)
 

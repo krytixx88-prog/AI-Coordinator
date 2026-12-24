@@ -1,265 +1,241 @@
-"""Outils : catalogue, choix pour le projet et veille publique."""
+"""Outils : ce qui sert au projet ouvert, justifié par le coordinateur et décidé par l'utilisateur.
 
-from veille import resume
-import os
-from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, Slot
-from ..workers import TaskWorker
+Quatre faits restent distincts : l'intérêt pour ce projet, l'autorisation, l'installation et la
+disponibilité réelle. La veille informe ; elle n'installe ni ne met à jour aucun outil.
+"""
 
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QTableWidget, QTableWidgetItem,
-    QAbstractItemView, QHeaderView, QPlainTextEdit,
-)
+from __future__ import annotations
 
+from datetime import datetime
 
-STATUSES = {"candidat": "À étudier", "evalue": "Évalué", "valide": "Validé", "rejete": "Rejeté"}
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QPushButton, QScrollArea, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from ..widgets.disclosure_row import DisclosureRow
+from ..workers import TaskRunner
+from .workspace_dialogs import DATA, _label, _tree
+
+DECISIONS = {"valide": "Autorisé", "rejete": "Refusé", "candidat": "À décider", "evalue": "À décider"}
+CRITERIA = {"licence": "Licence", "maintenance": "Maintenance", "securite": "Sécurité", "cout": "Coût",
+            "compatibilite": "Compatibilité"}
+ORDER = ("pertinent", "à évaluer", "déjà exploité", "non nécessaire")
 
 
 class CatalogView(QWidget):
-    tools_requested = Signal()
+    request_prepared = Signal(str)
 
-    def __init__(self, descriptor):
+    def __init__(self, viewmodel=None) -> None:
         super().__init__()
-        self.catalogue = None
-        self.tools = []
+        self._vm, self._runner = viewmodel, TaskRunner(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 24, 16)
-        layout.setSpacing(16)
-
-        header = QHBoxLayout()
+        layout.setSpacing(12)
         title = QLabel("Outils")
         title.setProperty("role", "pageTitle")
-        header.addWidget(title)
-        header.addStretch()
-
-        self.choose_btn = QPushButton("Choisir les outils du projet")
-        self.choose_btn.setObjectName("PrimaryButton")
-        self.choose_btn.clicked.connect(self.tools_requested)
-        header.addWidget(self.choose_btn)
-        self.collect_thread = None
-        self.collect_worker = None
-        self.collect_button = QPushButton("Lancer la veille")
-        self.collect_button.clicked.connect(self.start_collection)
-        header.addWidget(self.collect_button)
-        layout.addLayout(header)
-
-        self.status = QLabel()
-        self.status.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(_label(
+            "Le coordinateur dit ce qui sert à ce projet et pourquoi ; vous décidez. Un outil autorisé et présent est lancé "
+            "quand une mission modifie des fichiers qu'il sait contrôler."))
+        self.status = _label()
         layout.addWidget(self.status)
+        self.tree = _tree(["Outil", "Pour ce projet", "Votre décision", "Sur ce PC", "Rôle"], [230, 140, 130, 110])
+        self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.tree.currentItemChanged.connect(lambda *_: self._details())
+        layout.addWidget(self.tree, 3)
+        self.details = _label("", "")
+        self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.details.setAlignment(Qt.AlignmentFlag.AlignTop)
+        zone = QScrollArea()
+        zone.setWidgetResizable(True)
+        zone.setFrameShape(QScrollArea.Shape.NoFrame)
+        zone.setWidget(self.details)
+        layout.addWidget(zone, 2)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(
-            ["Outil", "Usage", "Statut", "Licence", "Version"]
-        )
-        self.table.setEditTriggers(
-            QAbstractItemView.EditTrigger.NoEditTriggers
-        )
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-        self.table.setSelectionMode(
-            QAbstractItemView.SelectionMode.SingleSelection
-        )
-        self.table.verticalHeader().hide()
-        columns = self.table.horizontalHeader()
-        columns.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        columns.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        columns.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.itemSelectionChanged.connect(self.show_details)
-        layout.addWidget(self.table, 2)
+        self.comment = QLineEdit()
+        self.comment.setPlaceholderText("Commentaire facultatif, transmis au coordinateur avec votre décision")
+        layout.addWidget(self.comment)
+        row = QHBoxLayout()
+        self.buttons: dict[str, QPushButton] = {}
+        for key, text, hint, action in (
+                ("evaluer", "Évaluer pour ce projet", "Lit les faits publics de l'outil et, s'il est présent, l'essaie sur une "
+                 "copie du projet. Gratuit, sans IA ; votre projet n'est pas modifié.", self._evaluer),
+                ("installer", "Installer", "Installe la version officielle à part du projet, après votre confirmation.", self._installer),
+                ("valide", "Autoriser", "Le coordinateur pourra utiliser cet outil dans vos missions. N'installe rien.",
+                 lambda: self._decide("valide")),
+                ("rejete", "Refuser", "L'outil ne sera ni proposé ni ajouté. Vous pourrez revenir sur ce choix.",
+                 lambda: self._decide("rejete")),
+                ("candidat", "Reconsidérer", "Lève votre refus : le coordinateur pourra de nouveau proposer cet outil.",
+                 lambda: self._decide("candidat")),
+                ("integrer", "Intégrer au projet", "Prépare une demande que vous relisez avant l'envoi. "
+                 "La modification passe ensuite par une mission.", self._integrer)):
+            button = QPushButton(text)
+            button.setToolTip(hint)
+            button.clicked.connect(lambda _checked=False, act=action: act())
+            row.addWidget(button)
+            self.buttons[key] = button
+        row.addStretch()
+        layout.addLayout(row)
 
-        label = QLabel("Détails et évaluations")
-        label.setProperty("role", "sectionTitle")
-        layout.addWidget(label)
+        self.diagnostic = DisclosureRow("Diagnostic avancé")
+        self.watch_btn = QPushButton("Relire les informations publiques")
+        self.watch_btn.setObjectName("LinkButton")
+        self.watch_btn.setToolTip("Déjà fait seul chaque semaine. Lit GitHub gratuitement, sans rien installer.")
+        self.watch_btn.clicked.connect(self._veille)
+        self.diagnostic.body_layout.addWidget(self.watch_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.raw = QPlainTextEdit()
+        self.raw.setReadOnly(True)
+        self.raw.setMaximumHeight(200)
+        self.diagnostic.body_layout.addWidget(self.raw)
+        layout.addWidget(self.diagnostic)
 
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
-        layout.addWidget(self.details, 1)
-
-        label = QLabel("Dernière veille")
-        label.setProperty("role", "sectionTitle")
-        layout.addWidget(label)
-
-        self.watch = QPlainTextEdit()
-        self.watch.setReadOnly(True)
-        layout.addWidget(self.watch, 1)
-
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
         self.refresh()
 
-    def refresh(self):
-        self.catalogue = None
-        self.tools = []
-        self.table.setRowCount(0)
-        self.details.clear()
-        self.watch.clear()
+    def shutdown(self) -> bool:
+        return self._runner.shutdown()
 
-        path = Path(os.environ.get(
-            "AI_COORDINATOR_CATALOGUE",
-            str(Path.home() / ".ai-coordinator" / "catalogue.db")
-        ))
+    def _place(self) -> tuple[str, str] | None:
+        project = self._vm.get_active_project() if self._vm and self._vm.coordination else None
+        return (self._vm.coordination_project_id(project.project_id), project.root_path) if project else None
 
-        if not path.is_file():
-            self.status.setText("Liste des outils non initialisée.")
+    def refresh(self) -> None:
+        if not self.isVisible() or self._runner.busy():
+            return
+        place = self._place()
+        if place is None:
+            self.tree.clear()
+            self._details()
+            self.status.setText("Choisissez un projet pour voir les outils qui lui conviennent.")
+            return
+        self._lancer("" if self.tree.topLevelItemCount() else "Lecture des outils…", self._lire(place), self._montrer)
+
+    def _lire(self, place, before=None):
+        """Lecture hors de l'interface ; ``before`` est l'action à faire d'abord."""
+        service = self._vm.coordination
+
+        def work():
+            note = before() if before else ""
+            catalogue = service.catalogue()
+            seen = max((row["date"] for row in service.watched(catalogue).values()), default=None)
+            return service.tool_choices(*place), catalogue.derniere_collecte(), seen, note
+        return work
+
+    def _lancer(self, activity: str, work, done) -> None:
+        def failed(message: str) -> None:
+            self.status.setText(message)
+            self._details()
+
+        if self._runner.start(work, done, failed):
+            if activity:
+                self.status.setText(activity)
+            for button in (*self.buttons.values(), self.watch_btn):
+                button.setEnabled(False)
+
+    def _montrer(self, result: object) -> None:
+        from veille import resume
+
+        tools, report, seen, note = result
+        kept = (self._current() or {}).get("url")
+        tools.sort(key=lambda t: (ORDER.index(t["pertinence"]), t["nom"].lower()))
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        for tool in tools:
+            row = QTreeWidgetItem([
+                tool["nom"], tool["pertinence"].capitalize(),
+                DECISIONS[tool["decision_utilisateur"]] + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
+                "Présent" if tool["present"] else "Non installé" if tool["installable"] else "—", tool["usage"] or ""])
+            row.setData(0, DATA, tool)
+            row.setToolTip(1, tool["analyse"])
+            row.setToolTip(4, tool["usage"] or "")
+            self.tree.addTopLevelItem(row)
+            if tool["url"] == kept:
+                self.tree.setCurrentItem(row)
+        if self.tree.currentItem() is None and tools:
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        self.tree.blockSignals(False)
+        when = datetime.fromisoformat(seen).astimezone().strftime("%d/%m/%Y") if seen else None
+        self.status.setText(note or (f"Informations publiques lues le {when}, relues chaque semaine."
+                                     if when else "Informations publiques pas encore lues."))
+        self.raw.setPlainText(resume(report["resume"]) if report else "Aucune veille enregistrée.")
+        self._details()
+
+    def _current(self) -> dict | None:
+        row = self.tree.currentItem()
+        return row.data(0, DATA) if row else None
+
+    def _details(self) -> None:
+        tool = self._current()
+        self.watch_btn.setEnabled(True)
+        decision = tool["decision_utilisateur"] if tool else ""
+        study = tool["evaluation"] if tool else None
+        shown = {"evaluer": bool(tool), "installer": bool(tool and tool["installable"] and not tool["present"]
+                                                         and decision != "rejete" and tool["pertinence"] != "non nécessaire"),
+                 "valide": decision in ("candidat", "evalue"), "rejete": bool(tool) and decision != "rejete",
+                 "candidat": decision == "rejete",
+                 "integrer": bool(study and decision != "rejete" and tool["pertinence"] in ("pertinent", "à évaluer"))}
+        for key, button in self.buttons.items():
+            button.setVisible(shown[key])
+            button.setEnabled(True)
+        self.comment.setVisible(bool(tool))
+        if tool is None:
+            self.details.setText("")
+            return
+        seen, lines = tool["veille"], [f"{tool['pertinence'].capitalize()}. {tool['analyse']}"]
+        if study:
+            lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", study["texte"]]
+            lines += [f"{CRITERIA.get(key, key)} : {value['justification']}" for key, value in study["criteres"].items()]
+        if tool["change"]:
+            lines += ["", "Depuis votre décision : " + " ; ".join(tool["change"]) + "."]
+        lines += ["", f"Votre décision : {DECISIONS[decision].lower()}" + (f" ({tool['raison']})" if decision in ("valide", "rejete") and tool["raison"] else ""),
+                  f"Sur ce PC : {'présent' if tool['present'] else 'absent'}" + (f", version {tool['version_installee']}" if tool["version_installee"] else "")
+                  + (f" · version publiée : {seen['version_observee']}" if seen.get("version_observee") else ""),
+                  f"Licence : {tool['licence'] or seen.get('licence') or 'inconnue'} · Coût : {tool['couts'] or 'inconnu'}", tool["url"]]
+        self.details.setText("\n".join(lines))
+
+    def _agir(self, activity: str, before) -> None:
+        place = self._place()
+        if place is not None:
+            self._lancer(activity, self._lire(place, before), self._montrer)
+
+    def _evaluer(self) -> None:
+        tool, place = self._current(), self._place()
+
+        def work() -> str:
+            self._vm.coordination.evaluate_tool(*place, tool["url"])
+            return f"{tool['nom']} : évaluation terminée."
+        self._agir(f"Évaluation de {tool['nom']} sur une copie du projet…", work)
+
+    def _installer(self) -> None:
+        tool, (_, root) = self._current(), self._place()
+        kind, what = tool["installable"]
+        how = (f"Le paquet officiel « {what} » sera téléchargé depuis PyPI, dans un dossier réservé à AI Coordinator. "
+               "Votre projet n'est pas modifié." if kind == "pip" else
+               f"L'installateur officiel s'ouvre dans une fenêtre visible : {what}")
+        if QMessageBox.question(self, f"Installer {tool['nom']}", how + "\n\nInstaller cet outil ne l'autorise pas dans vos "
+                                "missions : ce choix reste séparé.\n\nInstaller ?") != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            from ..services.catalog_reader import CatalogReader
-            catalogue = CatalogReader(path)
-            tools = catalogue.lister()
-            report = catalogue.derniere_collecte()
+        def work() -> str:
+            got = self._vm.coordination.install_tool(root, tool["url"])
+            return f"{tool['nom']} {got} est installé et répond." if got else "Suivez l'installation dans sa fenêtre."
+        self._agir(f"Installation de {tool['nom']}…", work)
 
-            self.catalogue = catalogue
-            self.tools = tools
-            self.table.setRowCount(len(tools))
+    def _decide(self, decision: str) -> None:
+        tool, (project, root), words = self._current(), self._place(), self.comment.text().strip()
+        self.comment.clear()
 
-            for row, tool in enumerate(tools):
-                for col, key in enumerate((
-                    "nom", "usage", "statut",
-                    "licence", "version_observee"
-                )):
-                    value = tool.get(key)
-                    if key == "statut":
-                        value = STATUSES.get(value, value)
-                    self.table.setItem(row, col, QTableWidgetItem(
-                        str(value) if value is not None else "Non renseigné"
-                    ))
+        def work() -> str:
+            self._vm.coordination.decide_tool(project, tool["url"], decision, words, root)
+            return ""
+        self._agir("", work)
 
-            self.status.setText(f"{len(tools)} outils enregistrés")
-            if tools and self.table.currentRow() < 0:
-                self.table.selectRow(0)
-            self.watch.setPlainText(
-                resume(report['resume'])
-                if report else "Aucune veille enregistrée."
-            )
+    def _integrer(self) -> None:
+        self.request_prepared.emit(self._vm.coordination.integration_request(self._current()))
 
-        except Exception as exc:
-            self.catalogue = None
-            self.tools = []
-            self.table.setRowCount(0)
-            self.status.setText(
-                f"Outils indisponibles : {type(exc).__name__}"
-            )
-
-    def show_details(self):
-        row = self.table.currentRow()
-        if self.catalogue is None or not 0 <= row < len(self.tools):
-            self.details.clear()
-            return
-
-        tool = self.tools[row]
-        try:
-            data = {
-                "outil": tool,
-                "evaluations": self.catalogue.evaluations(tool["id"]),
-                "historique": self.catalogue.historique(tool["id"]),
-            }
-            self.details.setPlainText(
-                self.format_details(data)
-            )
-        except Exception as exc:
-            self.details.setPlainText(
-                f"Lecture impossible : {type(exc).__name__}"
-            )
-
-    @staticmethod
-    def format_details(data):
-        tool = data["outil"]
-        fields = (
-            ("Nom", "nom"),
-            ("Usage", "usage"),
-            ("Source", "url_canonique"),
-            ("Statut", "statut"),
-            ("Licence", "licence"),
-            ("Version observée", "version_observee"),
-            ("Version installée", "version_installee"),
-            ("Compatibilité Windows", "compatible_windows"),
-            ("Coûts", "couts"),
-            ("Dernière vérification", "date_verification"),
-            ("Justification", "justification"),
-        )
-        lines = []
-        for label, key in fields:
-            value = tool.get(key)
-            if value is None:
-                value = "Non renseigné"
-            elif key == "statut":
-                value = STATUSES.get(value, value)
-            lines.append(f"{label} : {value}")
-
-        lines.extend(["", "Évaluations"])
-        for criterion, entry in data["evaluations"].items():
-            lines.append(
-                f"{criterion} : {entry.get('note')} - "
-                f"{entry.get('justification') or ''}"
-            )
-        if not data["evaluations"]:
-            lines.append("Aucune évaluation.")
-
-        lines.extend(["", "Historique"])
-        for entry in data["historique"]:
-            lines.append(" · ".join(f"{k} : {v}" for k, v in dict(entry).items() if v not in (None, "")))
-        if not data["historique"]:
-            lines.append("Aucun changement enregistré.")
-
-        return "\n".join(lines)
-
-
-    def collection_running(self):
-        return self.collect_thread is not None
-
-    @Slot()
-    def start_collection(self):
-        if self.collection_running():
-            return
-
-        path = Path(os.environ.get(
-            "AI_COORDINATOR_CATALOGUE",
-            str(Path.home() / ".ai-coordinator" / "catalogue.db")
-        ))
-        if not path.is_file():
-            self.status.setText("Liste des outils non initialisée.")
-            return
-
-        def collect():
-            from catalogue import Catalogue
-            from veille import ClientGitHub, collecter
-            catalogue = Catalogue(path)
-            return collecter(
-                catalogue,
-                ClientGitHub(catalogue, max_requetes=30),
-                decouverte=False,
-                appliquer=False
-            )
-
-        self.collect_button.setEnabled(False)
-        self.status.setText("Veille en cours…")
-        self.collect_thread = QThread(self)
-        self.collect_worker = TaskWorker(collect)
-        self.collect_worker.moveToThread(self.collect_thread)
-        self.collect_thread.started.connect(self.collect_worker.run)
-        self.collect_worker.finished.connect(self.collection_finished)
-        self.collect_worker.failed.connect(self.collection_failed)
-        self.collect_worker.finished.connect(self.collect_thread.quit)
-        self.collect_worker.failed.connect(self.collect_thread.quit)
-        self.collect_thread.finished.connect(self.collect_worker.deleteLater)
-        self.collect_thread.finished.connect(self.collection_cleanup)
-        self.collect_thread.start()
-
-    @Slot(object)
-    def collection_finished(self, report):
-        self.refresh()
-        self.status.setText(
-            f"Veille terminée : {len(report.get('erreurs', []))} erreur(s)."
-        )
-
-    @Slot(str)
-    def collection_failed(self, error):
-        self.status.setText("Échec de la veille.")
-
-    @Slot()
-    def collection_cleanup(self):
-        self.collect_thread.deleteLater()
-        self.collect_thread = None
-        self.collect_worker = None
-        self.collect_button.setEnabled(True)
+    def _veille(self) -> None:
+        def work() -> str:
+            missing = len(self._vm.coordination.watch_tools()["erreurs"])
+            return "Informations publiques relues." + (f" {missing} source(s) sans réponse, laissée(s) inconnue(s)." if missing else "")
+        self._agir("Lecture des informations publiques…", work)

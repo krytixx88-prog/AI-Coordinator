@@ -14,7 +14,6 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..theme import PALETTE
+from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
@@ -215,7 +215,8 @@ class ScopingView(QWidget):
             "Séparez plusieurs commandes par &&. « auto » lance les tests que la mission aura créés.")
         self.commandes_edit.textChanged.connect(self._etat)
         tests.addWidget(self.commandes_edit, 1)
-        technique.addLayout(tests)
+        self.tests_diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
+        self.tests_diagnostic.body_layout.addLayout(tests)
         more = QHBoxLayout()
         self.approfondir_btn = QPushButton("Approfondir l'analyse")
         self.approfondir_btn.clicked.connect(lambda: self._envoyer(self._avec_choix(DEEPEN)))
@@ -226,6 +227,7 @@ class ScopingView(QWidget):
         more.addWidget(self.valider_btn)
         more.addStretch()
         technique.addLayout(more)
+        technique.addWidget(self.tests_diagnostic)
         for button in (self.avis_btn, self.confirmer_btn, self.approfondir_btn, self.valider_btn):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -593,6 +595,18 @@ class ScopingView(QWidget):
         self._envoyer(text)
         return self._runner.busy()
 
+    def preparer_texte(self, text: str) -> None:
+        """Demande rédigée par une autre page, à relire. Aucune IA n'est appelée avant « Envoyer »."""
+        if self._projet is None or self._runner.busy():
+            self._signaler(activite="Une réflexion est en cours : attendez sa fin ou annulez-la.")
+            return
+        if self.idee_edit.toPlainText().strip() and QMessageBox.question(
+                self, "Nouvelle demande", "Remplacer le texte que vous étiez en train d'écrire ?") != QMessageBox.StandardButton.Yes:
+            return
+        self._nouvelle_demande()
+        self.idee_edit.setPlainText(text)
+        self._pret()
+
     def preparer(self, action_id: str, idea: str = "") -> None:
         """Prépare la demande d'une action. Aucune IA n'est appelée avant « Envoyer »."""
         from workspace import PREPARED, action_of, request
@@ -646,12 +660,9 @@ class ScopingView(QWidget):
     def _mesurer(self) -> None:
         service, root = self._vm.coordination, self._projet.root_path
         project = self._vm.coordination_project_id(self._projet.project_id)
-        text, ok = QInputDialog.getText(
-            self, "Lancer les tests d'abord ?", "Commande lancée avec vos droits Windows sur une copie "
-            "du projet, sans IA. Annulez pour continuer sans mesure.", QLineEdit.EchoMode.Normal,
-            service.commands(project, root))
-        if not ok or not text.strip():
-            self._pret("Tests non mesurés.")
+        text = service.commands(project, root)
+        if text == "auto":
+            self._pret("Aucun test reconnu : la demande portera sur les tests à créer.")
             return
 
         def done(measure: object) -> None:

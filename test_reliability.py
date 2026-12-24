@@ -188,6 +188,30 @@ def test_catalogue_tools_really_run_and_refused_ones_are_corrected(world):
     assert '## Outils du catalogue' in report and 'aucun test du projet' in report.lower()
 
 
+def test_a_tool_runs_only_when_concerned_and_only_its_new_findings_block(world):
+    """Old findings of a tool are not the mission's; one more is, and is corrected."""
+    writes = []
+
+    def build(cwd, prompt):
+        writes.append(prompt)
+        good(cwd, prompt)
+        (cwd / 'extra.py').write_text('BAD = 1\n' if len(writes) == 1 else 'ok = 1\n', encoding='utf-8')
+    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'))
+    count = ('import pathlib, sys; n = 5 + sum("BAD" in p.read_text() for p in pathlib.Path(".").glob("*.py")); '
+             'print(f"Found {n} errors."); sys.exit(1)')
+    framing = world.store.add_framing(world.project, 'idée', {f: [] for f in Store.FRAMING_FIELDS} | {
+        'objective': 'x', 'lots': ['A'], 'acceptance': ['add']})
+    world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    run_id = chain.create(framing, world.root, [], {'choices': [], 'forbidden': [], 'checks': [
+        {'name': 'Ruff', 'argv': [sys.executable, '-c', count], 'url': 'https://github.com/astral-sh/ruff', 'only': '.py'},
+        {'name': 'Pour Go', 'argv': [sys.executable, '-c', 'raise SystemExit(1)'], 'only': '.go'}]})
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert run['corrections'] == 1 and '1 point(s) de plus' in writes[1]
+    assert [r['tool'] for r in run['tests']['results']] == ['Ruff']
+    assert any('Pour Go non lancé' in e['message'] for e in world.runs.events(run_id))
+
+
 def test_an_analysis_does_not_run_the_same_tests_twice(world, monkeypatch):
     calls = []
     real = orchestrator.run_commands

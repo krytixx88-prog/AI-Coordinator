@@ -212,13 +212,13 @@ système parallèle.
 
 | Lot | Exigences | État |
 |---|---|---|
-| C1 Missions | Cause du blocage à 11 % ; étape active, agent, modèle et activité réels ; attente, relais, suspension et blocage distincts ; demande complète ; durées cohérentes | En validation |
-| C2 Tests autonomes | Choix, lancement, adaptation et analyse des tests par le coordinateur ; échecs anciens, nouveaux et instables distingués ; commandes dans « Diagnostic avancé » | En validation |
-| C3 Ressources IA (SW2) | Référentiel central unique ; quotas gratuits, abonnements, IA locales, API payantes désactivées ; détection, installation assistée, connexion guidée, vérification ; retour des agents redevenus disponibles | À faire |
-| C4 Observations | Disponibilités, capacités et performances actualisées d'après les missions réelles ; ancienneté prise en compte ; réinitialisation dans le diagnostic avancé, avec confirmation | À faire |
-| C5 Outils | Veille sobre (versions, licences, sécurité) distincte des mises à jour ; pertinence par projet : déjà exploité, pertinent, à évaluer, non nécessaire ; « Évaluer pour ce projet », « Intégrer au projet » par le moteur de missions ; bénéfices estimés et démontrés séparés | À faire |
-| C6 Télémétrie | Événements réels locaux, asynchrones, bornés, sans secret ni envoi ; corrélation, anomalies, rapports, reproduction, comparaison entre versions | À faire |
-| C7 Ergonomie | Actions techniques hors des écrans courants ; infobulles sur les actions non évidentes | À faire |
+| C1 Missions | Cause du blocage à 11 % ; étape active, agent, modèle et activité réels ; attente, relais, suspension et blocage distincts ; demande complète ; durées cohérentes | **Livré**, mission réelle avec Claude ; reprise de la mission de l’utilisateur après installation |
+| C2 Tests autonomes | Choix, lancement, adaptation et analyse des tests par le coordinateur ; échecs anciens, nouveaux et instables distingués ; commandes dans « Diagnostic avancé » | **Livré**, mission réelle avec un échec ancien ; tests réels de FICSIT AI sur une copie : 10 s de préparation puis 314 s après modification, 1 700 tests réussis (IA simulées) |
+| C3 Ressources IA (SW2) | Référentiel central unique ; quotas gratuits, abonnements, IA locales, API payantes désactivées ; détection, installation assistée, connexion guidée, vérification ; retour des agents redevenus disponibles | **Livré**, lectures réelles des 5 accès ; installation et connexion assistées testées sans être lancées réellement |
+| C4 Observations | Disponibilités, capacités et performances actualisées d'après les missions réelles ; ancienneté prise en compte ; réinitialisation dans le diagnostic avancé, avec confirmation | **Livré**, testé |
+| C5 Outils | Veille sobre (versions, licences, sécurité) distincte des mises à jour ; pertinence par projet : déjà exploité, pertinent, à évaluer, non nécessaire ; « Évaluer pour ce projet », « Intégrer au projet » par le moteur de missions ; bénéfices estimés et démontrés séparés. Le coordinateur justifie, le commentaire de l’utilisateur est facultatif ; un refus peut être reconsidéré si le contexte change, sans être contourné ; pertinence, autorisation, installation et disponibilité distinctes ; installation assistée ; outil lancé seulement si la mission le justifie | **Livré**, essayé sur une copie de FICSIT AI ; Ruff, Bandit et Gitleaks jamais installés réellement ; veille refusée ce jour par la limite gratuite de GitHub |
+| C6 Télémétrie | Événements réels locaux, asynchrones, bornés, sans secret ni envoi ; corrélation, anomalies, rapports, reproduction, comparaison entre versions | **Livré**, cause de la mission bloquée à 11 % retrouvée sur une copie ; comparaison entre versions à alimenter par l’usage |
+| C7 Ergonomie | Actions techniques hors des écrans courants ; infobulles sur les actions non évidentes | **Livré**, testé ; ressenti à confirmer par l’utilisateur |
 
 **C1, cause prouvée.** Mission réelle `31111c0a`, 24/12, 8 h 58 à 9 h 10 : la mesure des tests du projet avant modification a duré
 12 min 18 s sans appartenir à aucune étape. L'écran affichait donc 11 % sans étape active. La mission s'est ensuite suspendue
@@ -229,6 +229,28 @@ car 2 tests sur 1 690 échouaient déjà. Ces 2 tests ont une limite de 5 s : il
 tests liés aux fichiers changés, puis toute la suite. Chaque échec est rejoué sur la version d'origine, puis seul : il est dit
 nouveau, déjà présent ou instable. Seuls les nouveaux sont corrigés ; les autres figurent dans le message final et le rapport.
 Une commande qui ne fonctionne pas est remplacée par celle que le projet révèle, après vérification.
+
+**Preuve réelle C1 et C2, 24/12.** Projet jetable contenant un test déjà en échec : mission livrée en 96 s, cadrage compris, 3 appels
+à Claude, 0 € annoncé. L’écran a suivi 18 activités tirées des événements de Claude et des tests. L’ancien échec est nommé, non bloquant ;
+le contrôle caché réussit ; le projet d’origine est intact.
+
+**C3 et C4, règles.** [ressources_ia.json](../ressources_ia.json) est la seule liste d’IA, lue par le moteur de sélection et par la page Agents IA :
+39 accès, dont 5 raccordés, 9 raccordables, 19 à étudier et 6 incompatibles ou en double. Un résultat observé compte 60 jours et ne
+compte plus si le modèle derrière le même nom a changé ; il reste conservé. États et quotas sont relus seuls, les modèles proposés une fois par jour,
+sans appel à une IA. « Vérifier » pose une petite question sans contenu de projet ; une mission réussie en dispense.
+
+**C5, règles.** La page Outils concerne le projet ouvert. Quatre faits restent distincts : intérêt pour ce projet, autorisation, présence sur
+le PC, version publiée. L’intérêt vient des langages, des dépendances et des essais ; le coordinateur le justifie. Un refus s’impose tant que
+l’utilisateur ne le lève pas ; un changement de langage, de version ou de licence est seulement signalé. L’installation se fait hors du projet, après accord.
+Un outil autorisé n’est lancé que si la mission modifie des fichiers qu’il sait contrôler, et seuls ses nouveaux constats bloquent.
+« Intégrer au projet » prépare une demande qui suit le parcours normal : cadrage, confirmation, mission.
+
+**C6, règles.** [telemetrie.py](../telemetrie.py) lit missions, étapes, appels et messages dans `missions.db` et n’ajoute qu’un journal local de 3 fichiers
+de 1 Mo au plus : démarrages, pages, actions lentes ou échouées, interface figée, changements d’état des agents, erreurs. Écriture dans un fil séparé,
+file de 500 lignes qui abandonne plutôt que d’attendre ; noter prend 1 à 2 µs. Ni demande, ni réponse, ni code, ni secret, ni nom de projet dans le journal ;
+les messages de mission, masqués, figurent dans les rapports. Un rapport est créé seul après un arrêt anormal (20 gardés), sans IA ni envoi.
+Rejoué sur une copie de la mission `31111c0a` : « 737 s de travail n’appartiennent à aucune étape », en moins de 20 ms.
+Commande de développement : `python telemetrie.py <dossier de données> [mission]`.
 
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.

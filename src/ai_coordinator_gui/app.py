@@ -113,7 +113,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(build_stylesheet())
 
+    import telemetrie
+
+    from . import __version__
+
     vm = build_viewmodel(args.projects_store)
+    telemetrie.start(vm.coordination.data_dir / "telemetrie", __version__)
     window = MainWindow(vm)
     window.show()
-    return int(app.exec())
+    try:
+        return int(app.exec())
+    finally:
+        telemetrie.stop()

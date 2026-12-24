@@ -28,6 +28,7 @@ class CoordinationService:
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
         self._reflection = threading.Event()
+        self._watch_tried = 0.0
         import local_history
 
         local_history.HOME = self.data_dir / "historiques"
@@ -67,7 +68,7 @@ class CoordinationService:
         seen = self.pool.observed(agent.id).values()
         ok, count = sum(s[0] for s in seen), sum(s[1] for s in seen)
         if ok:
-            return f"Prouvé sur vos missions : {plural(ok, 'réussite')} sur {count} depuis {self.pool.FRESH_DAYS} jours.", True
+            return f"Prouvé ici, missions et vérifications : {plural(ok, 'réussite')} sur {count} depuis {self.pool.FRESH_DAYS} jours.", True
         check = self._read("verifications-agents.json").get(agent.id)
         if check:
             when = time.strftime("%d/%m à %H:%M", time.localtime(check["at"]))
@@ -98,6 +99,10 @@ class CoordinationService:
         known = {c for sheet in ressources.raccordes() for c in (sheet["installation"]["commande"], sheet["installation"]["connexion"])}
         if not command or command not in known:
             raise ValueError("Commande inconnue du référentiel.")
+        CoordinationService._visible(command)
+
+    @staticmethod
+    def _visible(command: str) -> None:
         subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command", command],
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
@@ -110,6 +115,8 @@ class CoordinationService:
         if not self.pool.settings()["enabled"].get(agent_id):
             raise ValueError("Autorisez d'abord cette IA.")
         choice = self.pool.agents[agent_id]
+        if choice.models:   # le modèle le plus léger suffit à prouver que l'accès répond
+            choice = choice.using(min(choice.models, key=lambda m: m.level).name)
         schema = {"type": "object", "additionalProperties": False, "required": ["defaut", "correction"],
                   "properties": {"defaut": {"type": "string"}, "correction": {"type": "string"}}}
         text = ("Cette fonction Python doit rendre la moyenne d'une liste, et 0 si la liste est vide.\n"
@@ -717,9 +724,132 @@ class CoordinationService:
         return tuple(t for t in discover_project(root).tags if t not in ("git", "configuration"))
 
     def tools(self, project_id: str, root: str) -> list[dict]:
-        from toolbox import offers
+        return self._tools(project_id, root)
 
-        return offers(self.catalogue(), project_id, root, self.technologies(root))
+    def _tools(self, project_id: str, root: str, every: bool = False) -> list[dict]:
+        """Outils avec quatre faits distincts : pertinence ici, décision, installation, disponibilité réelle."""
+        import toolbox
+
+        catalogue, technologies = self.catalogue(), self.technologies(root)
+        texts, tried, decided = toolbox.named_in(root), self._read("evaluations-outils.json"), self._read("decisions-outils.json")
+        rows = toolbox.offers(catalogue, project_id, root, technologies, every)
+        for row in rows:
+            study = tried.get(f"{project_id}:{row['url']}")
+            row["pertinence"], row["analyse"] = toolbox.fit(row, technologies, texts, (study or {}).get("essai"))
+            row["evaluation"] = study if every else None
+            if every:
+                row["veille"] = self.watched(catalogue).get(row["id"], {})
+                row["installable"] = toolbox.INSTALLERS.get(row["url"])
+                before, now = decided.get(row["url"]) or {}, self._context(row, technologies)
+                row["change"] = [f"{name} : {before['contexte'][name]} → {value}" for name, value in now.items()
+                                 if value and before.get("projet") == project_id
+                                 and before["contexte"].get(name) not in (None, value)]
+        return rows
+
+    @staticmethod
+    def _context(row: dict, technologies) -> dict:
+        """Ce qui peut justifier de revoir une décision, jamais de la contourner."""
+        seen = row.get("veille") or {}
+        return {"langages": ", ".join(sorted(technologies)), "version publiée": seen.get("version_observee"),
+                "licence": seen.get("licence")}
+
+    # ---- veille : ce que l'on apprend, sans rien installer ni mettre à jour
+    WATCH_EVERY_S = 7 * 86400
+
+    @staticmethod
+    def watched(catalogue) -> dict:
+        """Dernier relevé réussi de chaque outil : une lecture refusée n'efface pas la précédente."""
+        return {i: {**o["mesures"], "date": report["date"]} for report in catalogue.collectes()
+                for i, o in json.loads(report["resume"])["outils"].items() if o.get("mesures")}
+
+    def watch_due(self) -> bool:
+        from datetime import datetime, timezone
+
+        last = max((seen["date"] for seen in self.watched(self.catalogue()).values()), default=None)
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() if last else None
+        return time.time() - self._watch_tried > 3600 and (age is None or age > self.WATCH_EVERY_S)
+
+    def watch_tools(self, client=None) -> dict:
+        """Lecture publique et bornée : versions, licences, activité et avis de sécurité du catalogue."""
+        from veille import ClientGitHub, collecter
+
+        self._watch_tried = time.time()
+        catalogue = self.catalogue()
+        return collecter(catalogue, client or ClientGitHub(catalogue, max_requetes=30))
+
+    # ---- évaluer, installer, intégrer : le coordinateur justifie, l'utilisateur décide
+    def tool_choices(self, project_id: str, root: str) -> list[dict]:
+        found = (self.last_search(project_id) or {}).get("candidats", [])
+        new = [{"nom": c["nom"], "url": c["url"], "usage": c["usage"], "decision_utilisateur": "candidat", "present": False,
+                "utilisable": False, "pertinence": "à évaluer", "analyse": "Trouvé par la recherche. Son intérêt reste à établir.",
+                "veille": c.get("mesures") or {}, "licence": None, "couts": None, "raison": None, "installable": None, "change": [],
+                "version_installee": None, "nouveau": True, "compatible_windows": None,
+                "evaluation": self._read("evaluations-outils.json").get(f"{project_id}:{c['url']}")} for c in found]
+        return new + self._tools(project_id, root, every=True)
+
+    def evaluate_tool(self, project_id: str, root: str, url: str, client=None) -> dict:
+        """Analyse d'un outil pour ce projet : faits publics, faits locaux, essai sur une copie. Aucune IA."""
+        import toolbox
+        from veille import ClientGitHub, QuotaEpuise, _mesures_depot, depot_a_lire
+
+        tool = next(t for t in self.tool_choices(project_id, root) if t["url"] == url)
+        catalogue, repo, notes, unread = self.catalogue(), depot_a_lire(url), {}, ""
+        if repo:
+            try:
+                measures, errors, _, alerts = _mesures_depot(client or ClientGitHub(catalogue, max_requetes=3), *repo)
+                notes = toolbox.assess(measures, alerts, errors) if measures else {}
+            except QuotaEpuise:
+                pass
+            unread = "" if notes else "\nLicence, activité et sécurité non lues : GitHub ne répond pas ou sa limite gratuite est atteinte. À relancer plus tard."
+        argv, trial = toolbox.command(url, root), None
+        if argv:
+            self._reflection.clear()
+            self.refresh_history(root)
+            done = self.engine.measure(root, [argv], self._reflection)["results"][0]
+            count = 0 if done["status"] == "passed" else toolbox.findings(url, done["output"])
+            trial = {"status": done["status"], "duration_s": done["duration_s"], "findings": count,
+                     "extrait": done["output"][-1500:]}
+        technologies = self.technologies(root)
+        fit, why = toolbox.fit(tool, technologies, toolbox.named_in(root), trial)
+        if trial and trial["findings"] is not None:
+            shown = (f"Démontré par un essai sur une copie du projet : {trial['findings']} point(s) signalé(s) en {trial['duration_s']:.0f} s."
+                     + ("" if trial["findings"] else " Son intérêt serait surtout préventif."))
+        elif trial:
+            shown = "L'essai n'a pas donné de résultat lisible : rien n'est démontré."
+        else:
+            shown = ("Rien n'est encore démontré : " + ("l'outil doit d'abord être installé pour être essayé." if tool["installable"]
+                                                        else "un essai demande une mission."))
+        advice = {toolbox.USED: "Rien à faire : il sert déjà.", toolbox.USELESS: "Je ne le recommande pas pour ce projet.",
+                  toolbox.STUDY: "Je ne recommande pas de l'adopter sans une étude dans une mission.",
+                  toolbox.FIT: "Je le recommande." if trial and trial["findings"] else
+                  "Il peut convenir ; son bénéfice reste à démontrer." if not trial else "Il peut être autorisé, sans urgence."}[fit]
+        study = {"at": time.time(), "pertinence": fit, "essai": trial, "criteres": notes, "langages": sorted(technologies),
+                 "texte": f"{advice}\nBénéfice attendu : {why}\n{shown}{unread}"}
+        if not tool.get("nouveau"):
+            for name, value in notes.items():
+                catalogue.evaluer(tool["id"], name, value["note"], value["justification"])
+        self._save("evaluations-outils.json", f"{project_id}:{url}", study)
+        return study
+
+    def install_tool(self, root: str, url: str) -> str | None:
+        """Après l'accord de l'utilisateur : installe à part du projet, puis vérifie que l'outil répond."""
+        import toolbox
+
+        kind, what = toolbox.INSTALLERS[url]
+        if kind == "winget":
+            self._visible(what)
+            return None
+        got, catalogue = toolbox.install(url, root), self.catalogue()
+        catalogue.modifier(catalogue.outil_par_url(url)["id"], version_installee=got)
+        return got
+
+    @staticmethod
+    def integration_request(tool: dict) -> str:
+        study = tool.get("evaluation") or {}
+        return (f"Intégrer {tool['nom']} au projet ({tool['url']}). Vérifie d'abord qu'il est utile ici et compatible avec "
+                "l'architecture, compare-le à ce qui existe déjà, puis propose la plus petite intégration, réversible et testée. "
+                "N'installe rien et n'ajoute aucune dépendance sans mon accord."
+                + (f"\n\nÉvaluation déjà faite :\n{study['texte']}" if study else ""))
 
     def tool_searches(self, root: str) -> dict:
         """Mots techniques qui seront envoyés à GitHub, à montrer avant l'envoi."""
@@ -739,7 +869,7 @@ class CoordinationService:
         self._save("recherches.json", project_id, report)
         return report
 
-    def decide_tool(self, project_id: str, url: str, decision: str, reason: str) -> None:
+    def decide_tool(self, project_id: str, url: str, decision: str, reason: str = "", root: str = "") -> None:
         """Décision de l'utilisateur : ``candidat`` (ajouter), ``valide`` ou ``rejete``."""
         catalogue = self.catalogue()
         report = self.last_search(project_id) or {"candidats": []}
@@ -757,7 +887,13 @@ class CoordinationService:
             for criterion, value in (found.get("evaluation") or {}).items():
                 catalogue.evaluer(tool["id"], criterion, value["note"], value["justification"])
         if decision != "candidat":
-            catalogue.modifier(tool["id"], statut=decision, justification=reason)
+            words = {"valide": "Autorisé", "rejete": "Refusé"}.get(decision, "Décidé") + " par l'utilisateur"
+            catalogue.modifier(tool["id"], statut=decision, justification=reason.strip() or words)
+        elif tool["statut"] in ("valide", "rejete"):   # décision reprise à zéro, à sa demande
+            catalogue.modifier(tool["id"], statut="candidat", justification="À reconsidérer, à la demande de l'utilisateur")
+        technologies = self.technologies(root) if root else ()
+        self._save("decisions-outils.json", url, {"projet": project_id, "decision": decision, "at": time.time(), "contexte":
+                   self._context({"veille": self.watched(catalogue).get(tool["id"])}, technologies) if root else {}})
         catalogue.associer(tool["id"], project_id)
         if found is not None:
             report["candidats"].remove(found)
@@ -877,6 +1013,9 @@ class CoordinationService:
                 return {"kind": "attente", "title": "Attend une IA disponible et assez compétente", "live": False,
                         "action": "Aucune", "lines": [message, "La mission repartira seule dès qu'une IA autorisée le permettra."]}
             asked = message.startswith("À votre demande")
+            if message.startswith("Avant toute modification, les tests échouent déjà"):   # mission d'une version antérieure
+                message = ("Des tests échouaient déjà avant la mission. Ils ne la bloquent plus : cliquez sur Reprendre, "
+                           "le coordinateur les distinguera de ses propres erreurs.")
             return {"kind": "suspension" if asked else "blocage", "live": False, "action": "Reprendre",
                     "title": "Suspendue" if asked else "Arrêtée par un obstacle", "lines": [message]}
         if state == "attention":

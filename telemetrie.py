@@ -1,0 +1,319 @@
+"""Local telemetry: what really happened, kept small, read by plain rules and never sent anywhere.
+
+Missions, steps, calls and messages are already recorded in ``missions.db``: they are read from there,
+not copied. The journal adds only what no database holds: starts, pages, slow or failed background
+actions, frozen interface, agents that change state, unexpected errors. No request, answer, code or
+project name is written. A report is made for a mission that shows an anomaly, without any AI.
+
+    python telemetrie.py <data folder> [mission id]
+"""
+import json
+import os
+import queue
+import re
+import sqlite3
+import statistics
+import sys
+import threading
+import time
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+from ai_coordinator.executor.report import redact_secrets
+
+FILE_BYTES, FILES, WAITING, REPORTS = 1_000_000, 3, 500, 20
+HOME = re.compile(re.escape(str(Path.home())).replace(r'\\', r'[\\/]+'), re.I)
+OUTSIDE_S, SILENT_S, FEW = 60, 600, 3
+_journal = None
+
+
+def clean(value):
+    """Short text without secret, address or personal folder."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    text = HOME.sub('~', redact_secrets(str(value)))
+    return re.sub(r'[\w.+-]+@[\w-]+\.[\w.-]+', '<adresse>', text)[:300]
+
+
+class Journal:
+    """Bounded lines written by one background thread; a full queue drops, it never waits."""
+
+    def __init__(self, folder):
+        self.path = Path(folder) / 'journal.jsonl'
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.lost, self._queue = 0, queue.Queue(WAITING)
+        self._thread = threading.Thread(target=self._write, name='telemetrie', daemon=True)
+        self._thread.start()
+
+    def note(self, kind, **facts):
+        try:
+            self._queue.put_nowait({'at': round(time.time(), 2), 'type': kind, **facts})
+        except queue.Full:
+            self.lost += 1
+
+    def close(self):
+        try:
+            self._queue.put(None, timeout=1)
+            self._thread.join(2)
+        except queue.Full:
+            pass
+
+    def _write(self):
+        while (row := self._queue.get()) is not None:
+            try:
+                if self.lost:
+                    row['perdus'], self.lost = self.lost, 0
+                line = json.dumps({k: clean(v) for k, v in row.items()}, ensure_ascii=False)
+                if self.path.is_file() and self.path.stat().st_size > FILE_BYTES:
+                    for n in range(FILES - 1, 0, -1):
+                        old = self.path.with_suffix(f'.{n - 1}.jsonl') if n > 1 else self.path
+                        if old.is_file():
+                            os.replace(old, self.path.with_suffix(f'.{n}.jsonl'))
+                with self.path.open('a', encoding='utf-8') as out:
+                    out.write(line + '\n')
+            except Exception:
+                pass   # telemetry must never disturb the application
+
+
+def start(folder, version):
+    """Begin the journal of this session and record unexpected errors with their place in the code."""
+    global _journal
+    _journal = Journal(folder)
+    note('demarrage', version=version, systeme=sys.platform)
+    before, before_thread = sys.excepthook, threading.excepthook
+
+    def crash(kind, value, trace):
+        place = traceback.extract_tb(trace)[-1:] if trace else []
+        note('erreur', nom=kind.__name__, message=value,
+             lieu=' '.join(f'{Path(p.filename).name}:{p.lineno} {p.name}' for p in place))
+
+    def seen(kind, value, trace):
+        crash(kind, value, trace)
+        before(kind, value, trace)
+
+    def seen_thread(args):
+        crash(args.exc_type, args.exc_value, args.exc_traceback)
+        before_thread(args)
+    sys.excepthook, threading.excepthook = seen, seen_thread
+
+
+def note(kind, **facts):
+    if _journal is not None:
+        _journal.note(kind, **facts)
+
+
+def stop():
+    global _journal
+    if _journal is not None:
+        note('arret')
+        _journal.close()
+        _journal = None
+
+
+def journal(folder):
+    rows, path = [], Path(folder) / 'journal.jsonl'
+    for file in [*(path.with_suffix(f'.{n}.jsonl') for n in range(FILES - 1, 0, -1)), path]:
+        try:
+            lines = file.read_text(encoding='utf-8').splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue   # line cut by a brutal stop
+    return rows
+
+
+# ------------------------------------------------------------------ reading the missions
+
+def _rows(db, query, *values):
+    return [dict(r) for r in db.execute(query, values)]
+
+
+def _open(path):
+    db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def _load(db, run_id):
+    run = _rows(db, 'SELECT * FROM runs WHERE id=?', run_id)[0]
+    return (run, *(_rows(db, f'SELECT * FROM {table} WHERE run_id=? ORDER BY id', run_id) for table in ('steps', 'calls', 'events')))
+
+
+def version_at(rows, when):
+    return next((r.get('version') for r in reversed(rows) if r['type'] == 'demarrage' and r['at'] <= when), None)
+
+
+def outside(run, steps, now):
+    """Working time that belonged to no step: the user saw a mission without any activity."""
+    active = run['active_s'] + (now - run['running_since'] if run['running_since'] else 0)
+    known = sum(s['duration_s'] + (now - s['running_since'] if s['running_since'] else 0) for s in steps if s['kind'] != 'framing')
+    return max(0.0, active - known)
+
+
+def anomalies(run, steps, calls, events, usual, session, now=None):
+    """[(code, blocking, what is established, how to reproduce or check)] from recorded facts only."""
+    now, found = now or time.time(), []
+    add = lambda *row: found.append(dict(zip(('code', 'bloquant', 'constat', 'verifier'), row)))
+    lost = outside(run, steps, now)
+    if lost > OUTSIDE_S:
+        add('travail_hors_etape', run['state'] in ('suspended', 'failed'),
+            f'{lost:.0f} s de travail n’appartiennent à aucune étape : l’écran n’a montré ni étape active ni activité.',
+            'Rejouer la même version du projet et comparer le temps de travail de la mission à la somme de ses étapes.')
+    if run['state'] == 'suspended' and not run.get('waiting') and not run['resume_at']:
+        add('suspendue_sans_reprise', True, 'Suspendue sans reprise automatique prévue. Message : ' + clean(run['message']),
+            'Lire les derniers événements : la cause est-elle dite, et une action est-elle proposée ?')
+    if run['state'] == 'running':
+        for s in steps:
+            quiet = now - (s.get('seen_at') or s['running_since'] or now)
+            if s['state'] == 'running' and quiet > SILENT_S:
+                add('silence', True, f'Étape {s["kind"]} sans signe de vie depuis {quiet:.0f} s.', 'Vérifier que le programme de l’agent tourne encore.')
+    failed = [c for c in calls if c['outcome'] != 'ok']
+    if failed:
+        kinds = sorted({f'{c["agent"]} : {c["outcome"]}' for c in failed})
+        add('appels_echoues', False, f'{len(failed)} appel(s) sur {len(calls)} sans résultat utile ({", ".join(kinds)}), '
+            f'{sum(c["duration_s"] for c in failed):.0f} s perdues.', 'Rejouer l’étape avec le même agent et la même taille de contexte.')
+    if run['corrections'] >= 2:
+        add('corrections_repetees', False, f'{run["corrections"]} corrections pour une mission.', 'Comparer les défauts relevés à chaque contrôle.')
+    for s in steps:
+        past = usual.get(s['kind'], [])
+        if len(past) >= 5 and s['duration_s'] > 120 and s['duration_s'] > 3 * statistics.median(past):
+            add('etape_lente', False, f'Étape {s["kind"]} : {s["duration_s"]:.0f} s, contre {statistics.median(past):.0f} s d’habitude.',
+                'Mesurer de nouveau sur le même PC et dans le même mode d’alimentation.')
+    for kind, code in (('erreur', 'erreur_inattendue'), ('interface_lente', 'interface_figee')):
+        rows = [r for r in session if r['type'] == kind]
+        if rows:
+            last = rows[-1]
+            add(code, kind == 'erreur', f'{len(rows)} fois pendant la mission. Dernière : ' + ', '.join(
+                f'{k} {v}' for k, v in last.items() if k not in ('at', 'type')), 'Refaire la même action sur le même écran.')
+    return found
+
+
+def report(folder, run_id, now=None):
+    """Everything a developer needs about one mission, without its request, code or answers."""
+    folder, now = Path(folder), now or time.time()
+    rows = journal(folder / 'telemetrie')
+    with _closing(_open(folder / 'missions.db')) as db:
+        run, steps, calls, events = _load(db, run_id)
+        usual = {}
+        for r in _rows(db, "SELECT kind,duration_s FROM steps WHERE state='completed' AND duration_s>0 AND run_id<>? "
+                           'ORDER BY id DESC LIMIT 400', run_id):
+            usual.setdefault(r['kind'], []).append(r['duration_s'])
+    end = run['finished_at'] or (events[-1]['at'] if events and run['state'] != 'running' else now)
+    session = [r for r in rows if run['created_at'] <= r['at'] <= end]
+    zero = run['created_at']
+    return {
+        'format': 1, 'cree_le': datetime.fromtimestamp(now).isoformat(timespec='seconds'),
+        'version': version_at(rows, zero), 'mission': run_id, 'etat': run['state'], 'debut': datetime.fromtimestamp(zero).isoformat(timespec='seconds'),
+        'travail_s': round(run['active_s'], 1), 'hors_etape_s': round(outside(run, steps, now), 1),
+        'anomalies': anomalies(run, steps, calls, events, usual, session, now),
+        'reproduire': {'version_du_projet': run['base_sha'], 'commandes_de_tests': clean(run['commands']),
+                       'etapes_prevues': [s['kind'] for s in steps]},
+        'etapes': [{'type': s['kind'], 'etat': s['state'], 'duree_s': round(s['duration_s'], 1), 'essais': s['attempts'],
+                    'agent': s['agent'], 'modele': s.get('model'), 'raison': clean(s.get('reason'))} for s in steps],
+        'appels': [{'a_s': round(c['at'] - zero), 'agent': c['agent'], 'modele': c['model'], 'duree_s': round(c['duration_s'], 1),
+                    'caracteres_envoyes': c['sent_chars'], 'jetons_produits': c['tokens_out'], 'resultat': c['outcome']} for c in calls],
+        'evenements': [{'a_s': round(e['at'] - zero), 'message': _masked(e['message'], steps)} for e in events][-200:],
+        'application': session[-200:]}
+
+
+def _masked(message, steps):
+    """Mission messages name the user's own steps: only their number is useful here."""
+    for number, s in enumerate(steps, 1):
+        if s['kind'] == 'development' and len(s['title']) > 3:
+            message = message.replace(s['title'], f'<étape {number}>')
+    return clean(message)
+
+
+class _closing:
+    def __init__(self, db):
+        self.db = db
+
+    def __enter__(self):
+        return self.db
+
+    def __exit__(self, *_):
+        self.db.close()
+
+
+def compare(folder):
+    """{version: medians} of ended missions, with a verdict only when both sides have enough of them."""
+    folder, groups = Path(folder), {}
+    rows = journal(folder / 'telemetrie')
+    with _closing(_open(folder / 'missions.db')) as db:
+        for run in _rows(db, "SELECT id,created_at FROM runs WHERE state NOT IN ('running') ORDER BY created_at"):
+            data, steps, calls, _ = _load(db, run['id'])
+            groups.setdefault(version_at(rows, run['created_at']) or 'antérieure', []).append({
+                'travail_s': data['active_s'], 'hors_etape_s': outside(data, steps, time.time()), 'appels': len(calls),
+                'appels_echoues': sum(c['outcome'] != 'ok' for c in calls), 'livree': data['state'] == 'delivered'})
+    out = {v: {'missions': len(g), 'livrees': sum(r['livree'] for r in g),
+               **{k: round(statistics.median(r[k] for r in g), 1) for k in ('travail_s', 'hors_etape_s', 'appels', 'appels_echoues')}}
+           for v, g in groups.items()}
+    names, verdict = list(out), 'Une seule version mesurée : aucune comparaison possible.'
+    if len(names) > 1:
+        old, new = out[names[-2]], out[names[-1]]
+        verdict = (f'Trop peu de missions pour conclure ({old["missions"]} et {new["missions"]}, il en faut {FEW} de chaque côté).'
+                   if min(old['missions'], new['missions']) < FEW else
+                   ' ; '.join(f'{k} : {old[k]} → {new[k]}' for k in ('hors_etape_s', 'appels_echoues', 'travail_s'))
+                   + '. Le temps de travail dépend aussi de la taille des missions.')
+    return {'versions': out, 'conclusion': verdict}
+
+
+def markdown(data, versions):
+    lines = [f'# Diagnostic de la mission {data["mission"][:8]}', '',
+             f'Créé le {data["cree_le"]} par AI Coordinator {data["version"] or "(version non enregistrée)"}. État : {data["etat"]}. '
+             'Faits enregistrés sur ce PC, analysés sans IA et jamais transmis.', '', '## Anomalies']
+    lines += [f'- **{a["code"]}**{" (bloquant)" if a["bloquant"] else ""} : {a["constat"]}\n  - À vérifier : {a["verifier"]}'
+              for a in data['anomalies']] or ['- Aucune.']
+    lines += ['', '## Reproduire', *(f'- {k} : {v}' for k, v in data['reproduire'].items()), '', '## Étapes']
+    lines += [f'- {s["type"]} : {s["etat"]}, {s["duree_s"]} s' + (f', {s["agent"]} {s["modele"] or ""}' if s['agent'] else '') for s in data['etapes']]
+    lines += ['', '## Événements', *(f'- +{e["a_s"]} s : {e["message"]}' for e in data['evenements'])]
+    return '\n'.join([*lines, '', '## Entre versions', versions['conclusion'], '', 'Détail complet dans le fichier JSON du même nom.', ''])
+
+
+def write(folder, run_id, now=None):
+    """Write the two files of a report and keep only the latest ones."""
+    data, place = report(folder, run_id, now), Path(folder) / 'telemetrie' / 'rapports'
+    place.mkdir(parents=True, exist_ok=True)
+    data['versions'] = compare(folder)
+    path = place / f'mission-{run_id[:8]}.md'
+    path.with_suffix('.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
+    path.write_text(markdown(data, data['versions']), encoding='utf-8')
+    for old in sorted(place.glob('mission-*.md'), key=lambda p: p.stat().st_mtime, reverse=True)[REPORTS:]:
+        old.with_suffix('.json').unlink(missing_ok=True)
+        old.unlink()
+    return path
+
+
+def review(folder):
+    """Reports for missions that stopped with an anomaly since the last look. Cheap: only their state is read."""
+    folder = Path(folder)
+    memory = folder / 'telemetrie' / 'vues.json'
+    try:
+        seen = json.loads(memory.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        seen = {}
+    with _closing(_open(folder / 'missions.db')) as db:
+        now = {r['id']: f'{r["state"]} {r["resumes"]} {r["active_s"]:.0f}' for r in _rows(
+            db, "SELECT id,state,resumes,active_s FROM runs WHERE state<>'running' ORDER BY created_at DESC LIMIT 30")}
+    written = []
+    for run_id in (i for i, state in now.items() if seen.get(i) != state):
+        if report(folder, run_id)['anomalies']:
+            written.append(write(folder, run_id))
+    if now != seen:
+        memory.parent.mkdir(parents=True, exist_ok=True)
+        memory.write_text(json.dumps(now), encoding='utf-8')
+    return written
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    if len(sys.argv) > 2:
+        with _closing(_open(Path(sys.argv[1]) / 'missions.db')) as base:
+            ident = _rows(base, 'SELECT id FROM runs WHERE id LIKE ?', sys.argv[2] + '%')[0]['id']
+        print(json.dumps(report(sys.argv[1], ident), ensure_ascii=False, indent=1))
+    else:
+        print(json.dumps(compare(sys.argv[1]), ensure_ascii=False, indent=1))
