@@ -460,3 +460,11 @@ def test_the_next_step_inherits_the_priority_of_its_chantier():
     kept, _ = method.settle(['route | ajouter | @b ; priorité 2 | Deuxième', 'route | ajouter | @a ; priorité objectif n°1 | Premier',
                              'route | ajouter | @r ; dans @a | Reste du premier'], [])
     assert method.next_step(method.reference([_cadrage(kept)]))['text'] == 'Reste du premier'
+
+
+def test_a_file_named_without_its_folder_is_not_missing_and_titles_hide_sources():
+    item = {'id': 'M1', 'state': 'prévu', 'history': [],
+            'text': 'Déplacer route.py puis planner/terrain.py et vieux.py [TASKS.md:3]'}
+    found = method.incoherences([item], [], ['src/app/route.py', 'src/planner/terrain.py', 'TASKS.md'])
+    assert [e['detail'] for e in found] == ['« vieux.py » cité mais absent du dépôt']
+    assert method.short('Bâtir une usine [docs/A.md:3, TASKS.md:13]') == 'Bâtir une usine'

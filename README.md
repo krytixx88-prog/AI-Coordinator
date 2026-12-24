@@ -11,6 +11,7 @@ agents IA, avec vos abonnements existants et sans dépense supplémentaire.
 3. Dans **Projet**, cliquez sur **Ajouter** : importez un dossier existant, avec ou sans Git, ou créez un projet.
 4. Décrivez ce que vous voulez, ou choisissez une des huit actions, puis envoyez. Répondez aux questions et
    confirmez : rien ne commence avant.
+   Pour faire contrôler puis livrer un travail déjà fait dans une branche Git, écrivez « Reprends la branche … ».
 5. Suivez la mission et récupérez le résultat dans **Missions** ; l'avancement prouvé est dans **Structure**.
    **Outils** réunit les outils du projet et la veille.
 

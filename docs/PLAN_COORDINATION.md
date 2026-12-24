@@ -12,6 +12,7 @@
 | 6. Travail d'un autre agent | **Démontré le 24/12** | Vraie branche cassée `a741f87` refusée en 42 s avec son erreur de syntaxe, sans appel ; branche saine livrée en 30 s, un appel ; branche de départ intacte |
 | 8. Démonstration | **Partiel** : voir [Démonstration](#démonstration-du-24-décembre) | Chaîne, basculement et reprise démontrés ; deux IA avancées et gain de temps humain non démontrés |
 | 7. Agents supplémentaires | Étudié, rien d'essayé | [Étude ChatGPT et préparation de Codex](ETUDE_CHATGPT.md) ; forfait Codex épuisé jusqu'au 26/12 à 23 h 39 |
+| 9. Clôture | **Préparé**, non validé | [Essais à faire ensemble](#lot-9--essais-à-faire-ensemble) ; installateur 1.1.0rc1 fabriqué, non installé |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
 
@@ -153,6 +154,18 @@ Ce que cela ne prouve pas :
 - Ollama local n'aide pas comme coordinateur : cadrage plus pauvre et six minutes perdues.
 
 Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; il l'est une seule (128 s à 68 s, 16 000 jetons à 7 000).
+
+
+### Lot 9 — essais à faire ensemble
+Ils demandent la présence de l'utilisateur. La version installée reste la 1.0.1 jusque-là.
+
+1. Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.
+2. Dans Projet, demander « Reprendre l'existant » sur FICSIT AI, en lecture seule, puis comparer Structure à ce que vous savez du projet.
+3. Confirmer une petite correction à la souris et mesurer votre temps actif : c'est la mesure qui manque au lot 8.
+4. Demander « Reprends la branche … » sur un projet à vous.
+5. Refaire une chaîne avec Codex après le 26/12 à 23 h 39.
+6. Essayer ChatGPT pour ordinateur selon [l'étude](ETUDE_CHATGPT.md).
+7. Choisir le logo définitif, puis décider du numéro de version et de la fusion.
 
 
 ## 5. Règles d'exécution

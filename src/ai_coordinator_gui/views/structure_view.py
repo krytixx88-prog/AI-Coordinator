@@ -250,11 +250,11 @@ class StructureView(QWidget):
             if state in seen]))
         if projet is not None:
             self.steps.setText(", ".join(filter(None, (
-                f"sur {av['total']} étape(s) du référentiel",
-                f"{missions} % prouvé par AI Coordinator ({plural(av['prouvees'], 'étape')})",
-                f"{plural(av['historiques'], 'étape')} déjà réalisée selon vos documents"
+                f"sur {plural(av['total'], 'étape')}",
+                f"{missions} % prouvé par AI Coordinator",
+                f"{plural(av['historiques'], 'réalisée')} selon vos documents"
                 if av["historiques"] else "",
-                f"{plural(av['ouvertes'], 'étape')} restante" if av["ouvertes"] else "",
+                f"{plural(av['ouvertes'], 'restante')}" if av["ouvertes"] else "",
             ))))
         else:
             self.steps.setText("Aucune feuille de route validée")

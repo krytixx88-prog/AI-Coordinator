@@ -2,6 +2,11 @@
 ## Prochains travaux : plan de compréhension et de coordination, 23 décembre 2026
 [Plan en neuf lots](docs/PLAN_COORDINATION.md) : **référence courante de l'avancement et des preuves par lot**. Le constat suivant est historique (avant démarrage du plan), et non un état actuel. Référentiel indépendant de FICSIT AI établi au commit `efe570b` : 106 éléments, citations vérifiées. La reprise faite par Claude avant R1 à R4 retrouve 9 chantiers sur 20 : cibles R6 non atteintes. Trois défauts reproduits dans la reprise et le classement des pannes (A1 à A3), à corriger au lot 1. FICSIT AI n'a été que lu ; aucun appel à une IA depuis l'application.
 
+### Nuit du 24 décembre 2026
+Lots 1 à 6 terminés, lot 8 partiel, lot 9 préparé. Résultats, mesures et limites : [PLAN_COORDINATION](docs/PLAN_COORDINATION.md). FICSIT AI, `main` et la demande de fusion n° 1 inchangés.
+
+Décisions attendues : autoriser ou non un autre modèle gratuit à la place de SubQ, retiré par OpenCode ; suite à donner au constat que l'application est plus lente que Claude seul sur une petite tâche.
+
 ## Fiabilité du cadrage et du basculement, 23 décembre 2026
 Erreurs fournisseur distinguées (quota, limite de sortie, indisponibilité, authentification, panne temporaire et timeout), délais `Retry-After`/reset préservés, attentes répétées évitées et sélection limitée aux agents autorisés et compétents. Le cadrage bascule sans perdre le snapshot ni le contexte ; l'orchestration conserve ses checkpoints, suspend avec diagnostic lorsqu'aucun remplaçant n'est disponible et garde les protections de reprise sans dépense payante. Un changement utilisateur d'autorisation ou de coordinateur invalide le cache de disponibilité correspondant. Voir [COORDINATION.md](docs/COORDINATION.md).
 

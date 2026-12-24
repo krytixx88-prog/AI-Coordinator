@@ -476,6 +476,8 @@ def incoherences(items, runs, tracked=None, local_propre=None):
     sa preuve, son élément et l'action existante qui peut le consolider.
     """
     suivis = {str(p).replace('\\', '/') for p in (tracked or ())}
+    # A document often names a file without its folder: any tracked file ending that way is the one.
+    fins = {'/'.join(p.split('/')[n:]) for p in suivis for n in range(p.count('/') + 1)}
     par_cadrage = {r.get('framing_id'): r for r in runs or ()}
     trouves = []
     for item in items:
@@ -485,7 +487,7 @@ def incoherences(items, runs, tracked=None, local_propre=None):
             for chemin in CHEMIN_CITE.findall(texte):
                 if chemin.startswith(('http', 'www')):
                     continue
-                if suivis and chemin not in suivis:
+                if suivis and chemin.removeprefix('./') not in fins:
                     trouves.append({'type': 'source_absente', 'element': item['id'],
                                     'detail': f"« {chemin} » cité mais absent du dépôt",
                                     'action': 'documentation'})
@@ -516,7 +518,8 @@ def plural(count, words):
 
 def short(text, limit=80):
     """Name of an element: what precedes the colon when it says something, else its first words."""
-    text = text.split(' Raison : ', 1)[0].strip()
+    # Sources stay in the detail: a title only names the element.
+    text = re.sub(r'\s*\[[^\[\]]*\.\w+(?::\d+)?[^\[\]]*\]\.?$', '', text.split(' Raison : ', 1)[0].strip()).strip() or text
     head = text.split(' : ', 1)[0].strip()
     if len(head) <= 48 and head != text and not any(c.isdigit() for c in head[-3:]):
         return head
