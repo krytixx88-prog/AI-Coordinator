@@ -316,7 +316,7 @@ def test_a_tool_runs_only_when_concerned_and_only_its_new_findings_block(world):
 def test_an_analysis_does_not_run_the_same_tests_twice(world, monkeypatch):
     calls = []
     real = orchestrator.run_commands
-    monkeypatch.setattr(orchestrator, 'run_commands', lambda *a: (calls.append(1), real(*a))[1])
+    monkeypatch.setattr(orchestrator, 'run_commands', lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     chain, run_id = world(Scripted('dev', plan=[step(0, changes_files=False)], frame=lambda c, p: 'constat'))
     assert chain.execute(run_id) == 'delivered' and len(calls) == 1
 
@@ -890,17 +890,16 @@ def test_a_background_failure_never_keeps_a_planned_control_from_starting(world)
     assert desk.each_minute()[:2] == ([], run_id)
 
 
-@pytest.mark.parametrize('fails_at, expected, calls', [
-    ((2,), 'delivered', 1),            # an incident after the work: the same command then passes
-    ((1,), 'delivered', 1),            # the same incident before the work: nothing to ask the user
-    ((2, 3, 4, 5, 6, 7), 'attention', 3)])   # a real defect stays one: asked to be corrected, never hidden
-def test_a_command_that_fails_once_then_passes_is_an_incident_not_a_defect(world, fails_at, expected, calls):
+@pytest.mark.parametrize('fails, expected, calls', [
+    ('n == 1 and work', 'delivered', 1),         # an incident after the work: the same command then passes
+    ('n == 1 and not work', 'delivered', 1),     # the same incident before the work: nothing to ask the user
+    ('work', 'attention', 3)])   # a real defect stays one: asked to be corrected, never hidden
+def test_a_command_that_fails_once_then_passes_is_an_incident_not_a_defect(world, fails, expected, calls):
     """Outside pytest no test is named: one failure cost a correction and a second control."""
-    count = world.tmp / 'passages'
-    count.write_text('0')
     (world.root / 'verifie.py').write_text(
-        f'import sys\nfrom pathlib import Path\nc = Path(r"{count}")\nn = int(c.read_text()) + 1\nc.write_text(str(n))\n'
-        f'sys.exit("connexion perdue" if n in {fails_at} else 0)\n', encoding='utf-8')
+        'import sys\nfrom pathlib import Path\nc, work = Path("passages"), Path("note.txt").exists()\n'
+        'n = int(c.read_text()) + 1 if c.exists() else 1\nc.write_text(str(n))\n'
+        f'sys.exit("connexion perdue" if {fails} else 0)\n', encoding='utf-8')
     sh(world.root, 'add', '--', 'verifie.py')
     sh(world.root, 'commit', '-m', 'verifie')
     lines = iter('abcdefgh')

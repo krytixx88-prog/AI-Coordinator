@@ -33,8 +33,8 @@ a été effectué ; le reste vient de la documentation officielle ou de l'aide d
 Un agent lit, et modifie si l'étape l'exige, un dossier isolé. Il n'a ni terminal ni accès réseau par
 ses outils. Codex utilise son bac à sable `read-only` ou `workspace-write`, qui peut lancer des
 commandes confinées. Les agents tournent avec les droits Windows de l'utilisateur : ces restrictions
-sont celles de chaque outil, pas une isolation par le système. Les tests du projet, y compris ceux qu'une IA
-vient d'écrire, sont lancés par l'application avec ces mêmes droits, sur une copie : ce n'est pas un bac à sable.
+sont celles de chaque outil, pas une isolation par le système. Les tests et les commandes demandées par une IA, eux,
+sont enfermés par Windows sur une copie jetable, sans réseau : [preuves et limites](VALIDATION_V1.md#confinement-du-25-décembre-2026).
 
 SubQ : l'écriture dans le dossier a réussi, l'accès hors du dossier et le terminal ont été refusés
 (constaté). Claude : lecture et écriture hors du dossier refusées par `--restricted`, ni terminal ni web

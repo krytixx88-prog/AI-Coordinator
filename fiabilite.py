@@ -84,7 +84,7 @@ def examine(run, steps, calls, files, tracked, *, problems=(), reserves=(), tip=
             add(CHECK, f'Le compte rendu de « {title} » est incomplet.', 'Texte plus long que la limite conservée.')
 
     criteria = review.get('criteria', [])
-    open_ = [c for c in criteria if c['status'] == 'unverified']
+    open_ = [c for c in criteria if c['status'] in ('unverified', 'contradictory')]
     for c in open_:
         add(CHECK, 'Critère non vérifié.', c['criterion'])
     if any('tronqu' in c['evidence'].lower() for c in criteria) or 'tronqu' in review.get('summary', '').lower():

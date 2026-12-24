@@ -12,6 +12,9 @@ from pathlib import Path
 
 HOME = Path.home() / '.ai-coordinator' / 'historiques'
 BRANCH = 'principal'
+# Settings of a repository that would start a program: refused on every call, whatever its files say.
+SAFE_GIT = ('-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull, '-c', 'protocol.ext.allow=never',
+            '-c', 'submodule.recurse=false')
 MAX_FILE = 20_000_000
 EXCLUDED = ('__pycache__/', '*.py[co]', '.pytest_cache/', '.mypy_cache/', '.ruff_cache/', '.tox/', 'node_modules/',
             '.venv/', 'venv/', 'DerivedDataCache/', 'Intermediate/', 'Binaries/', 'htmlcov/', '.coverage',
@@ -44,7 +47,7 @@ def source(root):
 def _git(root, *args, stdin=None):
     try:
         done = subprocess.run(
-            ['git', *prefix(root), '-c', 'core.hooksPath=' + os.devnull, '-c', 'user.name=AI Coordinator',
+            ['git', *prefix(root), *SAFE_GIT, '-c', 'user.name=AI Coordinator',
              '-c', 'user.email=ai-coordinator@localhost', '-c', 'commit.gpgsign=false', *args],
             input=stdin, capture_output=True, timeout=600,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

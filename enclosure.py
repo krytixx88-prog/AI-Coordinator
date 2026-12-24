@@ -1,0 +1,310 @@
+"""Everything an AI may have written runs in here, whoever wrote it.
+
+Windows itself holds the walls (AppContainer): a process and all its children have an identity of their own,
+that no file of the user accepts. They reach a throwaway copy of the project, read-only mirrors of the tools
+that run it, and no network. Nothing depends on what an AI was told. When the walls cannot be built, nothing
+is run: there is no way around.
+"""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+import threading
+import time
+import zipfile
+from pathlib import Path
+from uuid import uuid4
+
+from enclosure_start import NODE_START, PYTHON_START
+from local_history import SAFE_GIT, prefix
+
+MIRRORS = Path(os.environ.get('AI_COORDINATOR_MIRRORS') or Path.home() / '.ai-coordinator' / 'moteurs')
+MAX_MIRROR = 3_000_000_000
+EVERY_BOX = '*S-1-15-2-1'      # any application container: read-only, on the mirrors alone
+_lock, _known = threading.RLock(), {}
+
+
+class NoWalls(OSError):
+    """The confinement could not be built: the command was not run."""
+
+
+def remove_tree(path):
+    """Delete a private workspace; Git marks its objects read-only on Windows. Links are removed, never followed."""
+    def retry(function, target, _):
+        os.chmod(target, stat.S_IWRITE)
+        function(target)
+    if Path(path).is_dir():
+        shutil.rmtree(path, onexc=retry)
+
+
+def _quiet(argv, **options):
+    return subprocess.run(argv, capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                          **{'timeout': 120, 'stdin': subprocess.DEVNULL, **options})
+
+
+def _grant(path, who, rights):
+    done = _quiet([str(Path(os.environ.get('SYSTEMROOT', r'C:\Windows')) / 'System32' / 'icacls.exe'), str(path),
+                   '/grant', f'{who}:(OI)(CI){rights}', '/q'])
+    if done.returncode:
+        raise NoWalls(f'droits refusés sur {path}')
+
+
+def _measure(folder):
+    """Count, size and latest change of a tool's folder: enough to know that a mirror is out of date."""
+    files = size = 0
+    latest, waiting = 0.0, [str(folder)]
+    while waiting:
+        with os.scandir(waiting.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name != '__pycache__' and not entry.is_junction():
+                        waiting.append(entry.path)
+                elif not entry.name.endswith('.pyc'):
+                    seen = entry.stat(follow_symlinks=False)
+                    files, size, latest = files + 1, size + seen.st_size, max(latest, seen.st_mtime)
+        if size > MAX_MIRROR:
+            raise NoWalls(f'outil trop volumineux pour être isolé : {folder}')
+    return f'{files}-{size}-{latest}'
+
+
+def _open_to_boxes(folder):
+    """Windows and its programs can already be read from any container."""
+    places = [os.environ.get(k) for k in ('SYSTEMROOT', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432')]
+    return any(p and Path(folder).is_relative_to(p) for p in places)
+
+
+def mirror(folder, finish=None, salt=''):
+    """Read-only copy of a tool, made once and again only when the tool changes. The original is not touched."""
+    folder = Path(folder).resolve()
+    with _lock:
+        kept = _known.get((folder, salt))
+        if kept and time.monotonic() - kept[0] < 300 and kept[1].is_dir():
+            return kept[1]
+        name = hashlib.sha256(os.path.normcase(folder).encode()).hexdigest()[:10]
+        state = hashlib.sha256((_measure(folder) + PYTHON_START + salt).encode()).hexdigest()[:10]
+        target = MIRRORS / f'{name}-{state}'
+        if not target.is_dir():
+            MIRRORS.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(MIRRORS).free < 5_000_000_000:
+                raise NoWalls('moins de 5 Go libres pour isoler les outils')
+            making = MIRRORS / f'{name}-{uuid4().hex[:8]}.tmp'
+            making.mkdir()
+            _grant(making, EVERY_BOX, 'RX')
+            shutil.copytree(folder, making, dirs_exist_ok=True,
+                            ignore=lambda d, names: [n for n in names if os.path.isjunction(os.path.join(d, n))])
+            if finish:
+                finish(making)
+            try:
+                making.rename(target)
+            except OSError:
+                if not target.is_dir():
+                    raise
+                remove_tree(making)     # another copy of the application was quicker
+            for old in MIRRORS.glob(name + '-*'):
+                if old != target and not old.name.endswith('.tmp'):
+                    try:
+                        remove_tree(old)
+                    except OSError:
+                        pass            # still in use
+        _known[folder, salt] = (time.monotonic(), target)
+        return target
+
+
+def _start_file(made):
+    packages = made / 'Lib' / 'site-packages'
+    if packages.is_dir():
+        (packages / '_enceinte.py').write_text(PYTHON_START, encoding='utf-8')
+        (packages / '_enceinte.pth').write_text('import _enceinte\n', encoding='utf-8')
+
+
+def _python(exe):
+    """The same Python, environment included, from mirrors."""
+    base = _known.get(('base', exe))
+    if base is None:
+        done = _quiet([str(exe), '-I', '-S', '-c', 'import sys; print(sys.base_prefix)'], cwd=exe.anchor, timeout=30)
+        base = Path(done.stdout.decode('utf-8', 'replace').strip())
+        if done.returncode or not (base / 'python.exe').is_file():
+            raise NoWalls(f'Python illisible : {exe}')
+        _known['base', exe] = base
+    home = mirror(base, _start_file)
+    if not (exe.parent.parent / 'pyvenv.cfg').is_file():
+        return home / 'python.exe'
+
+    def finish(made):
+        config = made / 'pyvenv.cfg'
+        text = re.sub(r'(?m)^home\s*=.*$', lambda _: f'home = {home}', config.read_text(encoding='utf-8', errors='replace'))
+        config.write_text(re.sub(r'(?m)^(executable|command)\s*=.*\n?', '', text), encoding='utf-8')
+        # Python's own launcher obeys ``home``; those of other tools (uv) name the original Python inside their file.
+        own = [p for n in ('python.exe', 'venvlauncher.exe') if (p := base / 'Lib/venv/scripts/nt' / n).is_file()]
+        if own:
+            shutil.copyfile(own[0], made / 'Scripts' / 'python.exe')
+        for link in (made / 'Lib' / 'site-packages').glob('*.pth'):   # libraries borrowed from another environment
+            lines = link.read_text(encoding='utf-8', errors='replace').splitlines()
+            link.write_text('\n'.join(str(mirror(line.strip())) if Path(line.strip()).name == 'site-packages'
+                                      and Path(line.strip()).is_dir() else line for line in lines) + '\n', encoding='utf-8')
+        _start_file(made)
+    return mirror(exe.parent.parent, finish, salt=f'{home} 2') / 'Scripts' / 'python.exe'
+
+
+class Enclosure:
+    """One identity and one throwaway copy for the commands of one check. Use as a context manager."""
+
+    def __init__(self, folder, root=None):
+        """``root``: the user's own folder, whose installed Node packages are lent read-only."""
+        self.root, self.origin, self.sid, self.name = root, Path(folder), None, 'AICoordinator.' + uuid4().hex
+        self.home = self.origin.parent / ('enceinte-' + uuid4().hex[:8])
+        self.copy, self.own = self.home / 'projet', self.home / 'personnel'
+
+    def __enter__(self):
+        if os.name != 'nt':
+            raise NoWalls('disponible seulement sous Windows')
+        sid, text = ctypes.c_void_p(), ctypes.c_wchar_p()
+        self._sweep()
+        try:
+            self.home.mkdir(parents=True)
+            (MIRRORS / 'profils').mkdir(parents=True, exist_ok=True)
+            (MIRRORS / 'profils' / self.name).touch()
+            words = [ctypes.c_wchar_p(self.name)] * 3
+            if ctypes.WinDLL('userenv').CreateAppContainerProfile(*words, None, 0, ctypes.byref(sid)):
+                raise NoWalls('identité isolée refusée par Windows')
+            self.sid = sid
+            ctypes.WinDLL('advapi32').ConvertSidToStringSidW(sid, ctypes.byref(text))
+            _grant(self.home, '*' + text.value, 'M')    # before the copy, which inherits it
+            # Windows itself sends the temporary files of a container to the second one.
+            for path in (self.own / 'temp', self.own / 'Packages' / self.name.lower() / 'AC' / 'Temp', self.own / 'Roaming'):
+                path.mkdir(parents=True)
+            (self.own / 'node.js').write_text(NODE_START, encoding='utf-8')
+            self._copy()
+            self._packages()
+        except BaseException as exc:
+            self.close()
+            if isinstance(exc, (OSError, subprocess.SubprocessError)) and not isinstance(exc, NoWalls):
+                raise NoWalls(str(exc)) from None
+            raise
+        return self
+
+    def _copy(self):
+        """A repository of its own, never linked to the first: same commit, same history, other files."""
+        env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_TERMINAL_PROMPT': '0'}
+        if not (self.origin / '.git').exists():
+            shutil.copytree(self.origin, self.copy, symlinks=True)
+            return
+        sha = _quiet(['git', '-C', str(self.origin), *SAFE_GIT, 'rev-parse', 'HEAD']).stdout.decode().strip()
+        for args in (['clone', '--quiet', '--no-hardlinks', '--no-checkout', str(self.origin), str(self.copy)],
+                     ['-C', str(self.copy), 'checkout', '--quiet', '--detach', sha]):
+            done = _quiet(['git', *SAFE_GIT, '-c', 'core.longpaths=true', *args], env=env, timeout=300)
+            if done.returncode:
+                raise NoWalls('copie du projet impossible : ' + done.stderr.decode('utf-8', 'replace').strip()[-200:])
+
+    def _packages(self):
+        installed = Path(self.root or self.origin) / 'node_modules'
+        if (self.copy / 'package.json').is_file() and installed.is_dir() and not (self.copy / 'node_modules').exists():
+            import _winapi
+            _winapi.CreateJunction(str(mirror(installed)), str(self.copy / 'node_modules'))
+
+    def command(self, argv):
+        """(the same command with mirrored tools, its environment)."""
+        argv = [str(word) for word in argv]
+        windows = os.environ.get('SYSTEMROOT', r'C:\Windows')
+        env = {'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),
+               'PYTHONUNBUFFERED': '1', 'PYTHONDONTWRITEBYTECODE': '1',
+               'HOME': str(self.own), 'USERPROFILE': str(self.own), 'HOMEDRIVE': self.own.drive, 'HOMEPATH': str(self.own)[2:],
+               'APPDATA': str(self.own / 'Roaming'), 'LOCALAPPDATA': str(self.own),
+               **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.own / 'temp'))}
+        tools = []
+        if Path(argv[0]).is_absolute() or not ('/' in argv[0] or '\\' in argv[0]):   # else: inside the copy
+            found = shutil.which(argv[0])
+            if not found:
+                raise NoWalls(f'outil introuvable : {argv[0]}')
+            exe = Path(found)
+            if re.fullmatch(r'python[\d.]*', exe.stem.lower()):
+                argv[0] = str(_python(exe))
+            elif (exe.parent.parent / 'pyvenv.cfg').is_file():
+                python = _python(exe.parent / 'python.exe')
+                argv[0] = str(python.parent / exe.name)
+                if zipfile.is_zipfile(exe):      # a launcher naming the original Python: its content is run instead
+                    argv.insert(0, str(python))
+            elif not _open_to_boxes(exe):
+                argv[0] = str(mirror(exe.parent) / exe.name)
+            tools.append(str(Path(argv[0]).parent))
+        script = Path(argv[0]).parent / f'node_modules/npm/bin/{Path(argv[0]).stem.lower()}-cli.js'
+        if Path(argv[0]).suffix.lower() in ('.cmd', '.bat'):
+            argv[:1] = [str(Path(argv[0]).parent / 'node.exe'), str(script)] if script.is_file() else [
+                windows + r'\System32\cmd.exe', '/d', '/c', argv[0]]
+        node = tools[0] if tools and Path(argv[0]).stem.lower() in ('node', 'npm', 'npx') else None
+        if node is None and (self.copy / 'package.json').is_file() and (seen := shutil.which('node')):
+            node = str(Path(seen).parent if _open_to_boxes(seen) else mirror(Path(seen).parent))
+        if node:
+            tools.append(node)
+            exe = Path(node) / 'node.exe'
+            if ('node', exe) not in _known:      # older ones do not know this word: their test runner is not usable here
+                _known['node', exe] = not _quiet([str(exe), '--test-isolation=none', '--version'], timeout=30).returncode
+            env['NODE_OPTIONS'] = ' '.join(['--preserve-symlinks', '--preserve-symlinks-main',
+                                            f'--require="{(self.own / "node.js").as_posix()}"']
+                                           + ['--test-isolation=none'] * _known['node', exe])
+            env['npm_config_cache'] = str(self.own / 'npm')
+        kept = [p for p in os.environ.get('PATH', '').split(os.pathsep) if p and _open_to_boxes(p)]
+        env['PATH'] = os.pathsep.join(dict.fromkeys([*tools, windows + r'\System32', windows, *kept]))
+        return argv, env
+
+    def close(self):
+        if self.sid:
+            ctypes.WinDLL('userenv').DeleteAppContainerProfile(ctypes.c_wchar_p(self.name))
+            ctypes.WinDLL('advapi32').FreeSid(self.sid)
+            self.sid = None
+        (MIRRORS / 'profils' / self.name).unlink(missing_ok=True)
+        for _ in range(5):     # a file may stay open for an instant after the last process ended
+            try:
+                return remove_tree(self.home)
+            except OSError:
+                time.sleep(0.3)
+
+    def __exit__(self, *_):
+        self.close()
+
+    @staticmethod
+    def _sweep():
+        """Identities left by a sudden stop, a day old at least."""
+        try:
+            for mark in (MIRRORS / 'profils').iterdir():
+                if mark.stat().st_mtime < time.time() - 86400:
+                    ctypes.WinDLL('userenv').DeleteAppContainerProfile(ctypes.c_wchar_p(mark.name))
+                    mark.unlink()
+        except OSError:
+            pass
+
+
+# ------------------------------------------------------------------ integrity
+
+def fingerprint(root):
+    """What allows a truthful « your files are unchanged »: content of the project's files and Git's own settings.
+
+    Folders Git ignores (dependencies, caches) are left out; ignored files at the root, .env among them, are not.
+    """
+    root = Path(root)
+    done = _quiet(['git', *prefix(root), *SAFE_GIT, 'ls-files', '-z', '-co', '--exclude-standard'])
+    if done.returncode:
+        raise OSError('fichiers du projet illisibles')
+    names = {n for n in done.stdout.decode('utf-8', 'replace').split('\0') if n}
+    names |= {p.name for p in root.iterdir() if p.is_file()}
+    inside = root / '.git'
+    if inside.is_dir():
+        names |= {'.git/' + n for n in ('HEAD', 'config', 'info/attributes', 'info/exclude')}
+        names |= {'.git/hooks/' + p.name for p in (inside / 'hooks').glob('*')}
+    seen = {}
+    for name in names:
+        try:
+            with open(root / name, 'rb') as file:
+                seen[name] = hashlib.file_digest(file, 'sha256').hexdigest()
+        except OSError:
+            seen[name] = ''
+    return seen
+
+
+def differences(before, after):
+    return sorted(n for n in before.keys() | after.keys() if before.get(n, '') != after.get(n, ''))

@@ -99,6 +99,43 @@ class _StartupInfoW(ctypes.Structure):
     ]
 
 
+class _StartupInfoExW(ctypes.Structure):
+    _fields_ = [("StartupInfo", _StartupInfoW), ("lpAttributeList", ctypes.c_void_p)]
+
+
+class _SecurityCapabilities(ctypes.Structure):
+    _fields_ = [
+        ("AppContainerSid", ctypes.c_void_p),
+        ("Capabilities", ctypes.c_void_p),
+        ("CapabilityCount", ctypes.c_uint32),
+        ("Reserved", ctypes.c_uint32),
+    ]
+
+
+EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+_ATTRIBUTE_HANDLE_LIST = 0x00020002
+_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+_JOB_OBJECT_BASIC_UI_RESTRICTIONS = 4
+_JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
+_CONTAINED_PROCESSES = 256
+
+
+def _attributes(k32: Any, container: Any, handles: Sequence[Any]) -> tuple[Any, tuple[Any, ...]]:
+    """Attribute list: AppContainer identity without any capability (no network), only these handles inherited."""
+    size = ctypes.c_size_t()
+    k32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
+    buffer = ctypes.create_string_buffer(size.value)
+    caps = _SecurityCapabilities(container, None, 0, 0)
+    inherited = (wintypes.HANDLE * len(handles))(*handles)
+    done = k32.InitializeProcThreadAttributeList(buffer, 2, 0, ctypes.byref(size))
+    for word, value in ((_ATTRIBUTE_SECURITY_CAPABILITIES, caps), (_ATTRIBUTE_HANDLE_LIST, inherited)):
+        done = done and k32.UpdateProcThreadAttribute(
+            buffer, 0, ctypes.c_size_t(word), ctypes.byref(value), ctypes.c_size_t(ctypes.sizeof(value)), None, None)
+    if not done:
+        raise JobLaunchError(f"Identite isolee refusee (code={_last_error_code()}).")
+    return buffer, (caps, inherited)
+
+
 class _ProcessInformation(ctypes.Structure):
     _fields_ = [
         ("hProcess", wintypes.HANDLE),
@@ -191,6 +228,19 @@ class WindowsJobObject:
                 raise RuntimeError("WindowsJobObject disponible uniquement sous Windows.")
             self._k32 = _load_kernel32()
         return self._k32
+
+    def restrict(self) -> bool:
+        """For a confined command: no clipboard, no foreign window, no session change, a bounded number of processes."""
+        k32 = self._ensure_kernel32()
+        everything = ctypes.c_uint32(0xFF)
+        info = _JobObjectExtendedLimitInformation()
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | _JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+        info.BasicLimitInformation.ActiveProcessLimit = _CONTAINED_PROCESSES
+        return bool(
+            k32.SetInformationJobObject(self._handle, _JOB_OBJECT_BASIC_UI_RESTRICTIONS,
+                                        ctypes.byref(everything), ctypes.sizeof(everything))
+            and k32.SetInformationJobObject(self._handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                                            ctypes.byref(info), ctypes.sizeof(info)))
 
     def create(self) -> bool:
         """Cree le Job Object et active JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE."""
@@ -348,6 +398,7 @@ def spawn_in_job_suspended(
     cwd: str,
     env: dict[str, str],
     job: WindowsJobObject,
+    container: Any = None,
 ) -> JobBoundProcess:
     """Lance un processus Windows suspendu, le rattache au Job Object puis le reprend.
 
@@ -397,7 +448,8 @@ def spawn_in_job_suspended(
             raise JobLaunchError(f"Ouverture de NUL impossible (code={_last_error_code()}).")
         k32.SetHandleInformation(nul_handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
 
-        si = _StartupInfoW()
+        extended = _StartupInfoExW()
+        si = extended.StartupInfo
         si.cb = ctypes.sizeof(si)
         si.dwFlags = STARTF_USESTDHANDLES
         si.hStdInput = nul_handle
@@ -408,6 +460,14 @@ def spawn_in_job_suspended(
         cmdline_buf = ctypes.create_unicode_buffer(cmdline_str)
         env_buf = _build_windows_env_block(env)
         flags = CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
+        kept = None      # must outlive the call
+        if container is not None:
+            if not job.restrict():
+                raise JobLaunchError(f"Restrictions du processus refusees (code={_last_error_code()}).")
+            attributes, kept = _attributes(k32, container, (nul_handle, out_write, err_write))
+            si.cb = ctypes.sizeof(extended)
+            extended.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
+            flags |= EXTENDED_STARTUPINFO_PRESENT
 
         ok = k32.CreateProcessW(
             None,
@@ -418,7 +478,7 @@ def spawn_in_job_suspended(
             flags,
             ctypes.byref(env_buf),
             cwd,
-            ctypes.byref(si),
+            ctypes.cast(ctypes.byref(extended), ctypes.POINTER(_StartupInfoW)),
             ctypes.byref(pi),
         )
         if not ok:

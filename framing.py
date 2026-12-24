@@ -17,6 +17,8 @@ Identify task-specific contradictions, risks, dependencies, alternatives and mis
 evidence. Ask only questions whose answers materially change the deliverable and
 are not already settled by the sources. Use an empty questions list otherwise.
 Acceptance must describe observable outcomes, including relevant failure cases.
+A computed value in an example must be recounted against the requirements before
+you write it; if you cannot be certain of it, state the rule instead of the value.
 Before proposing work, inventory the relevant existing implementation from code
 and tests, not just documentation. In assumptions, label each relevant capability
 as EXISTING (with source ID and concrete function or behavior), PARTIAL, MISSING,
@@ -38,7 +40,11 @@ Return only JSON with the requested fields. Never execute or assign work."""
 SNAPSHOT_RULES = """
 Your working directory is a read-only snapshot of the project at the given revision.
 Explore it before answering: read the code and tests relevant to the idea, not only
-the documentation. In sources, cite S-IDs or exact relative file paths you actually read.
+the documentation. Every round of reading sends everything again: ask for all the searches
+you can foresee in one round, then for all the readings in the next. Search first, then read
+only the lines you need around the matches (offset and limit), never a whole file longer than
+300 lines unless the idea is about all of it. Stop as soon as every claim you make has its proof;
+do not open what cannot change the framing. In sources, cite S-IDs or exact relative file paths you actually read.
 Be an independent critical thinker. Anticipate technical and functional difficulties,
 omissions, contradictions and regressions, and challenge the idea when it is weak.
 proposal: the recommended approach, why it beats the alternatives you considered, and

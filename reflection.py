@@ -18,7 +18,7 @@ from pathlib import Path
 
 from agents import READ, AgentError
 from framing import analyze
-from framing_sources import collect_project, inventaire, selection
+from framing_sources import utile_a, collect_project, inventaire, selection
 from local_history import prefix
 
 OPINION_SCHEMA = {
@@ -229,13 +229,12 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         donnees['manifeste'] = donnees['etat']['courants']
     else:
         donnees = collect_project(root, precedents=precedents)
-    sources, absent = donnees['sources'], donnees['missing']
+    regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut
+    sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(idea, texte)
+               for nom, texte in donnees['sources'].items()}
+    absent = donnees['missing']
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
-    if donnees.get('structure') and not surveyed:
-        # Extraction déterministe : l'IA comprend et rapproche, elle n'a pas à
-        # retrouver seule les titres, tableaux et listes déjà écrits.
-        sources['structure déterministe des documents (titres, tableaux, listes)'] = donnees['structure']
     sources['inventaire local en lecture seule'] = local_state(root)
     sources.update(facts or {})
     with snapshot(root, revision) as (folder, files):

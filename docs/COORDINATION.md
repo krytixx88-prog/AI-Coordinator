@@ -178,6 +178,6 @@ Dans `%LOCALAPPDATA%\AI-Coordinator-GUI` : `coordinator.db` (cadrages, missions)
 ## Limites connues
 - Dans un projet Git, au moins un commit est nécessaire et les modifications non enregistrées ne sont pas vues. Sans Git, l'état du dossier est enregistré dans un historique privé avant chaque demande.
 - Le programme Git doit être installé sur l'ordinateur, même pour un projet qui ne l'utilise pas.
-- Les tests s'exécutent avec les droits Windows de l'utilisateur, sur du code écrit par une IA.
-- Un clone n'a ni dépendances installées ni fichiers ignorés : certains projets exigent une commande adaptée.
+- Les tests s'exécutent dans une enceinte Windows, sans réseau ni accès aux fichiers de l'utilisateur ; ceux qui en ont besoin sont signalés. Les outils des IA, eux, gardent leur propre barrière.
+- Un clone n'a ni fichiers ignorés ni dépendances installées, sauf l'environnement Python et les paquets Node du projet, prêtés en lecture seule : certains projets exigent une commande adaptée.
 - La reprise automatique exige que l'application soit ouverte.

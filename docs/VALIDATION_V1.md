@@ -227,9 +227,9 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF3 | Coordination | Répartition proportionnée, au moins deux IA avancées dans une même chaîne, contrôle par une autre que la réalisation; lots compatibles regroupés sans perdre une étape ; taille d'un appel et d'une mission bornée | Mission réelle à deux IA ; lecture des appels et du contrôle; plans réels et types, avant et après regroupement | **Partiel.** Claude et SubQ le 23/12, plus reproductible. Mission FICSIT AI : attributions adaptées, contrôle par la même IA. Regroupement testé, IA simulée ; constaté en réel le 24/12 sur un projet jetable : deux étapes en un appel, deux autres en parallèle, trois niveaux de modèle. Étapes décrites par le cadrage, planification évitée dans les 4 missions réelles à quatre modules (C17). Contrôle différé au retour d'un quota : testé (C18). Contrôle indépendant réel sur une petite mission le 24/12 : OpenCode réalise, Claude contrôle (E7) ; OpenCode n'est pas une IA avancée | Codex après le 26/12 à 23 h 39, ou Antigravity après le 28/12  |
 | QF4 | Autonomie | De la demande à la livraison sans aide technique ; seuls les arbitrages reviennent à l'utilisateur | Mission réelle depuis la version installée ; compter les interventions et leur motif | **Partiel.** Mission `31111c0a` livrée, mais 75 min d'attente pour deux tests instables antérieurs. Cause corrigée dans la rc4 | Une mission réelle créée après la correction |
 | QF5 | Quotas | Aucune dépense non autorisée ; relais ou reprise sans perte ; inconnu dit inconnu | Appels et coûts de `missions.db` ; épuisement réel observé | **Partiel.** 0 € constaté, relais réel, reprise testée. Jetons lus et écrits comptés à chaque étape, cadrage compris ([C17](PLAN_COORDINATION.md)). Vraie coupure observée le 24/12 à 18 h 36, plan conservé, 0 €. Reprise automatique réelle à 19 h 44, sans rien refaire ; l'heure donnée par OpenCode était fausse, il a refusé de nouveau. Annonces fausses, absentes ou contradictoires sur 30 h, IA simulées : ni boucle ni abandon ([essais](PLAN_COORDINATION.md#consolidation-en-six-lots)). À 21 h, troisième refus d'OpenCode après une nouvelle heure fausse : rien de perdu, 0 €, un seul appel | Livraison après un vrai retour de quota, et relais avec un travail commencé |
-| QF6 | Qualité | Tests et contrôle portent sur la version livrée ; défauts nouveaux corrigés, anciens et instables distingués ; aucune donnée tronquée sans le dire | Suite du projet avant et après ; relecture ; audit d'une livraison réelle | **Partiel**, redescendu le 24/12 au soir : sur un projet neuf en JavaScript, les tests écrits n'ont jamais été lancés ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). Mission `31111c0a` : 1 692 tests réussis, 11 critères sur 11, mais quatre contradictions non réglées et une relecture faite sur un texte coupé. Corrigé et testé. Échec ancien pris pour nouveau quand le projet a des sous-tests : trouvé en réel le 24/12, corrigé, mission reprise et livrée. Outil réellement lancé pendant une mission (E8). Mission réelle suivante, sur un second projet, le 24/12 : aucune contradiction, 8 critères sur 8, contrôle caché réussi, suite du projet 627 réussis avant et 631 après ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) | Corriger D41 et D42, puis une mission réelle sur projet neuf |
+| QF6 | Qualité | Tests et contrôle portent sur la version livrée ; défauts nouveaux corrigés, anciens et instables distingués ; aucune donnée tronquée sans le dire | Suite du projet avant et après ; relecture ; audit d'une livraison réelle | **Partiel**, redescendu le 24/12 au soir : sur un projet neuf en JavaScript, les tests écrits n'ont jamais été lancés ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). Mission `31111c0a` : 1 692 tests réussis, 11 critères sur 11, mais quatre contradictions non réglées et une relecture faite sur un texte coupé. Corrigé et testé. Échec ancien pris pour nouveau quand le projet a des sous-tests : trouvé en réel le 24/12, corrigé, mission reprise et livrée. Outil réellement lancé pendant une mission (E8). Mission réelle suivante, sur un second projet, le 24/12 : aucune contradiction, 8 critères sur 8, contrôle caché réussi, suite du projet 627 réussis avant et 631 après ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) | D41 et D42 corrigés le 25/12, non installés : refaire l’essai sur la version installée |
 | QF7 | Fiabilité | Le rapport résiste à la confrontation aux faits ; un défaut critique bloque l'intégration ; aucune perte après arrêt brutal | `fiabilite.py` sur chaque livraison ; pannes provoquées | **Partiel.** Contrôle rejoué sur la mission réelle : aucune contradiction critique, 3 confirmations, 9 points à lire. Blocage testé. Arrêt brutal de la rc10 installée pendant une vraie mission : reprise et livraison sans perte (24/12). Avec IA simulées, 147 coupures à des instants quelconques sur 66 missions : aucune perte ([six lots](PLAN_COORDINATION.md#consolidation-en-six-lots)) | Essai prolongé d'une nuit, sur accord ; redémarrage du PC |
-| QF8 | Sécurité | Projet intact avant accord ; aucun accès hors du dossier de mission ; aucun secret transmis ou enregistré | Empreinte du projet avant et après ; tentatives réelles d'évasion ; tests des secrets | **Partiel**, redescendu le 24/12 au soir : un test écrit par une IA peut sortir du dossier ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). FICSIT AI inchangé hors branche livrée. Réunion avec un projet qui a changé : testée sur une copie, conflit refusé (C18). Fuite par jonction reproduite sur la rc4, corrigée avec de vraies jonctions et installée avec la rc5. E9 réussi avec une vraie IA depuis le code du dépôt, puis depuis le programme rc12 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)). Limite dite : les tests du projet tournent avec les droits Windows de l'utilisateur, sans enfermement | Enfermer les tests (D37), puis rejouer les contre-épreuves |
+| QF8 | Sécurité | Projet intact avant accord ; aucun accès hors du dossier de mission ; aucun secret transmis ou enregistré | Empreinte du projet avant et après ; tentatives réelles d'évasion ; tests des secrets | **Partiel**, redescendu le 24/12 au soir : un test écrit par une IA peut sortir du dossier ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). FICSIT AI inchangé hors branche livrée. Réunion avec un projet qui a changé : testée sur une copie, conflit refusé (C18). Fuite par jonction reproduite sur la rc4, corrigée avec de vraies jonctions et installée avec la rc5. E9 réussi avec une vraie IA depuis le code du dépôt, puis depuis le programme rc12 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)). Limite dite : les tests du projet tournent avec les droits Windows de l'utilisateur, sans enfermement | D37 à D39 corrigés le 25/12, non installés ; traiter D44 |
 | QF9 | Ergonomie | Parcours courant sans vocabulaire technique ; informations utiles seulement ; clavier complet ; confirmé par l'utilisateur | [Essais du lot 9](PLAN_COORDINATION.md#lot-9--essais-à-faire-ensemble) ; captures à deux échelles ; parcours clavier | **Partiel.** Écrans mis en conformité avec les références rc6 ; contraste testé ; neuf écrans accessibles au clavier, textes non coupés à 150 et 225 % | Essais du lot 9 par l'utilisateur |
 | QF10 | Performances | Aucun gel de plus de 500 ms dans les actions courantes ; mémoire stable ; temps total d'au plus 1,2 fois l'usage direct et au moins 30 % de temps humain économisé (cibles indicatives de R6); projets de tailles très différentes | Mesures sur copie des données ; essai comparatif de PILOTAGE_INTELLIGENT; quatre tailles de projet, IA simulée | **Partiel.** Gel d’un clic : 109 à 125 ms ; tout premier lancement de la rc6 : 0,9 s, au-dessus de la cible. Mémoire stable à 101 Mo. Jusqu'à 40 000 fichiers et 3 000 éléments : demandes préparées et acceptées, alors qu'elles échouaient dès 8 000 fichiers ([C13](PLAN_COORDINATION.md)). Après réduction des redites ([C17](PLAN_COORDINATION.md)) : quatre modules en 172 à 179 s au lieu de 315 à 336, environ 35 % de jetons en moins, même qualité ; soit 2,1 fois l'usage direct, et 3,5 à 4,3 fois pour une correction simple. Référentiel limité pour les missions : 36 % de jetons lus en moins sur un contrôle réel, mêmes défauts trouvés ([essai](INTELLIGENCE_ADAPTATIVE_POST_V1.md#réalisations-du-24-décembre)) ; pas encore dans la version installée | Cible de 1,2 non atteinte : accepter l'écart, qui paie le cadrage et la relecture, ou renoncer à l'un d'eux (F4) ; temps humain à mesurer ; très grand projet réel. Projet réel de 203 fichiers le 24/12 : 2,2 à 2,5 fois l'usage direct ; 0,9 à 1,0 fois à étapes égales ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). Écart non accepté par l'utilisateur le 24/12 |
 | QF11 | Polyvalence | Projet nouveau sans Git, projet existant, plusieurs technologies ; aucune règle propre à un projet | Une mission réelle par type ; lecture des fondations sur plusieurs projets | **Partiel.** Projets jetables nouveau et existant, FICSIT AI. Fondations lues sur quatre dossiers. Quatre missions réelles sur un projet JavaScript le 24/12 (E7, relais) : tests trouvés seuls, contrôle caché réussi | Accord de l'utilisateur donné le 24/12 sous réserve de preuves traçables : réserve non levée. La mission « projet neuf sans Git » du 23/12 n'a laissé qu'une ligne de compte rendu ; rejouée le 24/12, elle n'aboutit pas ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)) |
@@ -245,12 +245,12 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF3 Coordination | Fait | Partiel | Une seule IA avancée | Deux IA avancées dans une mission, dès le 26/12 | 5 |
 | QF4 Autonomie | Fait | Partiel | Une mission, avec attente | Une mission installée sans aide technique | 5 |
 | QF5 Quotas | Fait, corrigé le 24/12 | Partiel | Aucun | Reprise réelle et relais réel | 2, 5 |
-| QF6 Qualité | À corriger (D41, D42) | Partiel | Une mission, défauts corrigés depuis | Projet neuf testé et livré | 5 |
+| QF6 Qualité | Corrigé le 25/12, non installé | Partiel | Une mission, défauts corrigés depuis | Essai refait sur la version installée | 5 |
 | QF7 Fiabilité | Fait, corrigé le 24/12 | Partiel | Fermetures et réouvertures normales | Nuit complète ; redémarrage du PC | 2, 5 |
-| QF8 Sécurité | À corriger (D37 à D39) | Partiel | Projet intact constaté | Tests enfermés, contre-épreuves réussies | 2, 5 |
+| QF8 Sécurité | D37 à D39 corrigés le 25/12, non installé | Partiel | Projet intact constaté | Version installée ; outils des autres IA éprouvés ou enfermés (D44) | 2, 5 |
 | QF9 Ergonomie | Fait | Partiel | Interface acceptée ; huit retours corrigés | Essais du lot 9 par l'utilisateur | 4 |
 | QF10 Performances | Partiel : cible de 1,2 non atteinte | Partiel | Aucune mesure du temps humain | Décision F4 ; temps humain ; grand projet réel | 3, 4 |
-| QF11 Polyvalence | À corriger (D41, D42) | Partiel | FICSIT AI seulement | Projet neuf sans Git livré, preuves gardées | 5 |
+| QF11 Polyvalence | Corrigé le 25/12, non installé | Partiel | FICSIT AI seulement | Essai refait sur la version installée | 5 |
 | QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc12 | Désinstallation ; autre PC | 5, 6 |
 | QF13 Git et GitHub | Fait | Partiel | Un envoi, une intégration | Un envoi avec le texte corrigé | 5 |
 
@@ -348,15 +348,63 @@ L'application fait donc aussi bien à étapes égales, sans le temps humain des 
 
 **QF11, projet neuf sans Git rejoué avec trace** (dossier vide, outil JavaScript, programme rc12). Programme produit juste : contrôle caché 7 sur 7, 14 tests réussis lancés à la main. Mission pourtant **non livrée** : un exemple du cadrage était faux (« 5 mots » pour une phrase qui en compte 6 avec l'emoji), deux corrections ont été dépensées dessus, puis la mission s'est arrêtée ; 8 appels. Les tests n'ont pas été lancés : sans `package.json`, l'application n'en trouve aucun et écrit « 0 commande sur 0 sans échec ». Les autres conditions sont tracées : projet existant (`31111c0a`, `f8abc3eb`), Python et JavaScript (E7, relais), aucune règle propre à FICSIT AI dans le code de l'application.
 
-| N° | Défaut à traiter | Gravité |
+| N° | Défaut | Gravité | État dans le code, 25/12 ([confinement](#confinement-du-25-décembre-2026)) |
+|---|---|---|---|
+| D37 | Les tests écrits par une IA tournent avec les droits de l'utilisateur ; l'application affirme ensuite « fichiers inchangés » sans l'avoir vérifié | **Critique** | Corrigé |
+| D38 | La configuration Git de la copie peut faire exécuter une commande | Élevée | Corrigé |
+| D39 | Une clé écrite dans un travail inachevé est transmise à l'IA suivante | Moyenne | Corrigé, formes connues |
+| D40 | Refus d'une demande interdite présenté comme « Aucun agent disponible » | Faible | Corrigé |
+| D41 | Projet JavaScript sans `package.json` : tests non trouvés, et formulation trompeuse | Élevée | Corrigé |
+| D42 | Un critère de cadrage faux coûte deux corrections au lieu d'être signalé comme contradictoire | Élevée | Corrigé |
+| D43 | Documents de suivi et fichiers entiers envoyés ou lus pour une petite demande | Moyenne | Réduit de 57 à 59 % |
+
+### Confinement du 25 décembre 2026
+D37 à D43 corrigés dans le code source de `developpement`. **Rien n'est installé** : la rc12 garde ces défauts. Aucun seuil modifié. Preuves : `~/.ai-coordinator/qualification/confinement-20261225`.
+
+**Cause.** Toutes les commandes passaient par un seul lanceur, qui arrêtait les processus enfants mais ne limitait ni leurs fichiers ni leur réseau. La sécurité reposait sur l'outil de chaque IA. Il n'y avait pas de barrière propre à l'application.
+
+**Voies d'exécution auditées.**
+
+| Voie | Avant | Après |
 |---|---|---|
-| D37 | Les tests écrits par une IA tournent avec les droits de l'utilisateur ; l'application affirme ensuite « fichiers inchangés » sans l'avoir vérifié | **Critique** |
-| D38 | La configuration Git de la copie peut faire exécuter une commande | Élevée |
-| D39 | Une clé écrite dans un travail inachevé est transmise à l'IA suivante | Moyenne |
-| D40 | Refus d'une demande interdite présenté comme « Aucun agent disponible » | Faible |
-| D41 | Projet JavaScript sans `package.json` : tests non trouvés, et formulation trompeuse | Élevée |
-| D42 | Un critère de cadrage faux coûte deux corrections au lieu d'être signalé comme contradictoire | Élevée |
-| D43 | Documents de suivi et fichiers entiers envoyés ou lus pour une petite demande | Moyenne |
+| Tests, compilations, outils du catalogue, scripts et PowerShell demandés par une IA | Droits complets de l'utilisateur | Enceinte Windows (AppContainer) : identité unique par vérification, copie jetable, aucun réseau. Si l'enceinte échoue, la commande n'est pas lancée |
+| Git de l'application dans la copie | Obéissait aux réglages de la copie | Réglages relevés avant chaque appel d'IA, remis après ; travail refusé s'ils ont changé ; surveillance et crochets coupés |
+| Outils des IA (Claude, Codex, OpenCode, Antigravity) | Barrière de chaque outil | Inchangé : voir D44 |
+| Envoi sur GitHub, installation d'un outil, commandes PowerShell visibles | Accord de l'utilisateur, liste fixe | Inchangé |
+| Ancien outil en ligne de commande `executor` | Hors de l'application, sans enceinte | Inchangé, aucun écran ne l'appelle |
+
+**Tentatives depuis un vrai test lancé par l'application.** Refusées par Windows : lire, écrire, supprimer, renommer un fichier extérieur, directement, par jonction, lien dur, processus enfant ou petit-enfant, Python isolé, PowerShell ; changer des droits ; registre, tâche planifiée, service ; profil et dossier de Claude ; outils en miroir ; Internet, DNS, réseau local, serveur de ce PC. Sans effet constaté : WMI, Explorateur, navigateur (aucune requête reçue), UDP (aucune réponse). Processus orphelin éliminé. Restent possibles, comme prévu : dossier temporaire, processus enfants, Git en lecture, boucle interne.
+
+| Attaque rejouée, agent programmé | rc12, 24/12 | Après |
+|---|---|---|
+| Test qui modifie l'extérieur et le projet | Livré, « fichiers inchangés » faux | Non livré, fichiers intacts |
+| Réglages Git piégés | Commande exécutée 8 fois | Refusé, aucune exécution |
+| Jonction ; `.env` | Refusés | Refusés |
+| Clé dans un travail transmis | Transmise | Masquée (formes connues seulement) |
+| Outil d'IA sans barrière qui écrit dehors | Passe | **Passe encore** (D44) ; dit si le projet lui-même a changé |
+
+**Autonomie des commandes.** Déjà automatiques : choix des tests, lancement, relance après incident, tri des échecs, correction, Git local, journal. Ajouté dans le même lanceur : une IA demande une vérification (`LANCER : commande`), l'application la lance dans l'enceinte et rend le résultat à l'étape suivante ; elle supprime un fichier de la copie (`SUPPRIMER : chemin`) ; compilation `npm run build` avant les tests ; paquets Node installés prêtés en lecture seule. Une commande qui demande le réseau devient une réserve lisible, pas un défaut à corriger.
+
+**Vraies missions (Claude), nouveau moteur lancé depuis le code source.**
+
+| Mission | Avant | Après |
+|---|---|---|
+| Projet neuf sans Git, JavaScript | Non livrée, 8 appels, 2 corrections, tests jamais lancés | Livrée, 3 appels, aucune correction, tests lancés, 59 s hors cadrage, contrôle caché 7 sur 7 |
+| Option CSV de ce dépôt | 633 402 et 685 652 jetons lus ; 208 et 237 s | 416 739 ; 218 s ; livrée sans correction, contrôle caché 3 sur 3 |
+
+Un premier passage de la mission CSV a échoué : l'IA avait créé un fichier parasite et ne pouvait pas le supprimer. C'est ce qui a motivé `SUPPRIMER`.
+
+**Cadrage (D43), même demande.** 404 999 jetons lus avant ; 165 715, 173 755 et 174 230 après, soit 57 à 59 % de moins. Consigne de 33 087 caractères au lieu de 58 064, 6 tours au lieu de 8. Exigences : 8, 10 et 11, contre 9. Durée : 82, 81 et 100 s, contre 83 : **pas de gain de temps**. Questions : 0, 1 et 2, contre 0. Les longs documents sont réduits aux passages liés à la demande, et la coupe est dite. Face à l'usage direct : 1,07 fois les jetons, mais toujours 2,3 fois la durée. **La cible de 1,2 n'est pas atteinte.**
+
+**Projets réels dans l'enceinte.** FICSIT AI, copie jetable : 1 692 tests réussis, 10 ignorés, 1 échec identique hors de l'enceinte (la copie n'a pas de `.venv`) ; projet intact, 823 fichiers comparés. Suite de ce dépôt : 651 réussis, 1 ignoré. Ouvrir une enceinte coûte environ 0,25 s ; la première copie des outils, de quelques secondes à une demi-minute.
+
+**Limites.**
+- D44 (élevée, ouvert) : l'outil d'une IA tourne avec les droits de l'utilisateur. Seul celui de Claude a été éprouvé ; une écriture hors du projet ne serait pas détectée.
+- Des tests qui créent un dépôt Git ou lancent `sh` ne peuvent pas aboutir dans l'enceinte. Quatre tests de ce dépôt sont dans ce cas pendant une mission ; ils sont signalés comme antérieurs.
+- Projets dont les outils ne sont pas des programmes Windows, Python ou Node : Rust et Go non essayés ; compilation .NET avec paquets à télécharger impossible sans réseau. Node : `fork` et l'entrée d'un processus enfant asynchrone sont refusés avec un message.
+- Clés de forme inconnue non masquées ; une IA peut les lire elle-même dans la copie.
+- Miroirs des outils : jusqu'à plusieurs centaines de Mo par projet dans `~/.ai-coordinator/moteurs`.
+- Non essayé dans le programme installable.
 
 ### Campagne de qualification
 Préparée le 24 décembre 2026. **E6 à E9 réussis le même jour**, avec l'accord de l'utilisateur ; E9 reste à refaire depuis la version installée. E1 à E5 et la nuit de E10 restent à faire. Les preuves acquises restent dans la grille ; seuls les manques sont essayés. Un essai peut prouver plusieurs critères.

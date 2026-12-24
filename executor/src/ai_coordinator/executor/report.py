@@ -15,15 +15,21 @@ _TOKEN_PATTERNS = (
     re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"(https?://)[^/@\s]+:[^/@\s]+@"),
+    # Recognisable keys of other providers, and private keys.
+    re.compile(r"\b(?:sk-(?:ant-|proj-|or-)?[A-Za-z0-9_-]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
+               r"|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}|[rs]k_live_[A-Za-z0-9]{16,})"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
 )
 
 
 def redact_secrets(text: str) -> str:
-    """Masque les jetons GitHub et identifiants HTTP dans les journaux sauvegardes."""
+    """Masque les cles reconnaissables et les identifiants HTTP : journaux, resultats et consignes envoyees aux IA."""
     out = text
     out = _TOKEN_PATTERNS[0].sub("[JETON_MASQUE]", out)
     out = _TOKEN_PATTERNS[1].sub("[JETON_MASQUE]", out)
     out = _TOKEN_PATTERNS[2].sub(r"\1[IDENTIFIANTS_MASQUES]@", out)
+    for pattern in _TOKEN_PATTERNS[3:]:
+        out = pattern.sub("[JETON_MASQUE]", out)
     return out
 
 

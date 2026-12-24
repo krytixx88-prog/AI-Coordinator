@@ -503,6 +503,7 @@ def run_allowlisted_command(
     max_output_bytes: int = 8192,
     stream_join_timeout_s: float = _DEFAULT_STREAM_JOIN_S,
     on_output: Any = None,
+    container: Any = None,
 ) -> CommandResult:
     """Execute une commande de test validee avec memoire bornee, confinement pre-exec et arret non bloquant."""
     cwd_path = spec.resolved_cwd(repo_path)
@@ -567,6 +568,7 @@ def run_allowlisted_command(
                 cwd=str(cwd_path),
                 env=env,
                 job=job,
+                **({"container": container} if container is not None else {}),
             )
         except JobLaunchError as exc:
             job.close()

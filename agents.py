@@ -653,6 +653,7 @@ class Agent:
         if mode == WRITE and not self.can_write:
             raise AgentError('failed', f'{self.label} ne modifie pas de fichiers.')
         start = time.monotonic()
+        prompt = redact_secrets(prompt)     # one door for every provider
         text, data, cost, usage = self._run(prompt, str(cwd), mode, schema, timeout, cancel)
         if schema is not None:
             data = data if data is not None else extract_object(text)

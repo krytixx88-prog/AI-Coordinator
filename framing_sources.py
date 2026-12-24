@@ -367,6 +367,51 @@ def _decouper(data: bytes, max_seg: int = SEGMENT_MAX):
     return out
 
 
+TEXTE_ENTIER = 4000      # en deçà, un document est donné entier
+PART_UTILE = 3000        # au-delà, ce qui touche à la demande, et la liste de ce qui reste à ouvrir au besoin
+
+
+def _mots(texte):
+    plat = unicodedata.normalize('NFKD', texte.lower()).encode('ascii', 'ignore').decode()
+    return {m[:7] for m in re.findall(r'[a-z0-9_]{4,}', plat)}
+
+
+def utile_a(demande, texte):
+    """Les passages d'un long document qui touchent à la demande, dans leur ordre, et les titres des autres.
+
+    Rien n'est écarté en silence : l'IA dispose du dossier et peut ouvrir ce qui n'est pas montré.
+    """
+    if len(texte) <= TEXTE_ENTIER:
+        return texte
+    blocs, titre = [], ''
+    for ligne in texte.splitlines():
+        if re.match(r'#{1,6} ', ligne):
+            titre = ligne.strip()
+            blocs.append([titre, ''])
+        elif not blocs or len(blocs[-1][1]) + len(ligne) > 600:
+            blocs.append([titre, ligne])
+        else:
+            blocs[-1][1] += '\n' + ligne
+    mots, contenu = _mots(demande), [_mots(t + ' ' + c) for t, c in blocs]
+    present = {m: sum(m in c for c in contenu) for m in mots}
+    note = [sum(1 / present[m] for m in mots & c) for c in contenu]      # un mot rare désigne mieux qu'un mot partout
+    gardes, place = {0}, PART_UTILE - len(blocs[0][1])
+    for n in sorted(range(1, len(blocs)), key=lambda n: -note[n]):
+        if note[n] and len(blocs[n][1]) <= place:
+            gardes.add(n)
+            place -= len(blocs[n][1])
+    lignes, dernier = [], None
+    for n in sorted(gardes):
+        titre, corps = blocs[n]
+        lignes += [titre] * (titre != dernier) + [corps.strip('\n')]
+        dernier = titre
+    montres = {blocs[n][0] for n in gardes}
+    autres = list(dict.fromkeys(t[:90] for t, _ in blocs if t and t not in montres))
+    return '\n'.join(l for l in lignes if l) + (
+        f'\n[Extrait : {len(gardes)} passages sur {len(blocs)}, choisis pour cette demande. Ouvre le fichier si une décision en dépend.'
+        + (' Titres non montrés : ' + ' ; '.join(autres)[:1200] if autres else '') + ']')
+
+
 def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
     """Bounded, progressive collection with a manifest and optional reuse.
 
