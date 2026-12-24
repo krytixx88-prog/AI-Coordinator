@@ -45,6 +45,8 @@ Version 1.1.0rc1, candidate du 24 décembre 2026 : même recette. Ouverte depuis
 
 Version 1.1.0rc2, candidate du 24 décembre 2026 : même recette. Ajoute le suivi de la demande en cours dans Projet. Ouverte sur une copie des données : 8,5 s à la toute première ouverture après fabrication, aucune bibliothèque extérieure, fermeture normale. Installée par-dessus la rc1 le même jour : 243 fichiers conformes, données identiques, première ouverture 7,6 s. Empreinte SHA-256 : `6f1cce2251d8f522b2e9d330deb156bc77c47793dd4c9ed865c852423ba608ea`.
 
+Version 1.1.0rc3, candidate du 24 décembre 2026 : même recette. Ajoute la sélection et la bascule par modèle. Ouverte sur une copie des données : fenêtre en 2,2 s, base des missions passée de la version 2 à la 3 sans perte, fermeture normale. Pas encore installée ; revenir ensuite à la rc2 demande la sauvegarde des données. Empreinte SHA-256 : `1e12eac9ad7852d16b50bdc7e8c78292432da327a1cca8d5171c960697cafd5c`.
+
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
 ## Limites
