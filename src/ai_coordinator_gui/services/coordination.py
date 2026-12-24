@@ -107,13 +107,13 @@ class CoordinationService:
 
     def _ecrire_manifeste(self, project_id: str, sources: dict,
                           inventaire: dict | None = None, cadrage: str = "",
-                          releve: list[str] = ()) -> None:
+                          releve: list[str] = (), *, evidence: dict | None = None) -> None:
         path = self._manifeste_path(project_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"sources": sources,
                                     "inventaire": inventaire or sources,
                                     "cadrage": cadrage, "releve": list(releve), "contrat": self._contrat(),
-                                    "date": time.time()}, ensure_ascii=False),
+                                    "date": time.time(), "evidence": evidence or {}}, ensure_ascii=False),
                         encoding="utf-8")
 
     def _reprise(self, project_id: str) -> tuple[dict, dict] | None:
@@ -206,9 +206,11 @@ class CoordinationService:
             cancel=self._reflection, tools=tools, facts=facts,
             method=methode, precedents=precedents,
             manifest=manifeste_sortie)
-        if manifeste_sortie.get("sources") and parent_id is None and reprise:
+        if manifeste_sortie.get("inventaire") and parent_id is None and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
-                                   manifeste_sortie.get("inventaire"), framing_id, empreintes)
+                                   manifeste_sortie.get("inventaire"), framing_id, empreintes,
+                                   evidence={"revision": manifeste_sortie.get("revision"),
+                                             "segments_lus": manifeste_sortie.get("segments_lus", {})})
         self.runs.set_author(framing_id, agent, time.time() - start)
         return framing_id
 
