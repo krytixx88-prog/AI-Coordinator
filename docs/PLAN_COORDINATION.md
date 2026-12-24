@@ -487,7 +487,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 
 Suite complète après ces corrections : 606 réussis, 1 ignoré (lien symbolique), aucun échec.
 
-**Périmètre lu le 24/12 :** tous les endroits du code où une erreur est absorbée, l'enregistrement des fichiers, la lecture des erreurs des quatre IA, la transmission du travail, les liens et les états des documents. Laissé tel quel, sans perte possible : une réunion d'étapes refusée pour une autre raison qu'un conflit est refaite, au prix d'un appel IA. **Pas encore relu dans ce lot :** calcul des quotas entre IA, catalogue d'outils, installation et désinstallation.
+**Périmètre lu le 24/12 :** tous les endroits du code où une erreur est absorbée, l'enregistrement des fichiers, la lecture des erreurs des quatre IA, la transmission du travail, les liens et les états des documents. Laissé tel quel, sans perte possible : une réunion d'étapes refusée pour une autre raison qu'un conflit est refaite, au prix d'un appel IA. **Pas encore relu dans ce lot :** catalogue d'outils et veille. Relus ensuite sans défaut trouvé : choix de l'IA et quotas, installateur.
 
 **Sept points approfondis le 24/12**, à la demande de l'utilisateur. Nature des preuves : tests, ou missions avec IA simulées, sauf mention « réel ».
 
@@ -497,7 +497,7 @@ Suite complète après ces corrections : 606 réussis, 1 ignoré (lien symboliqu
 | Sécurité | QF8 ; Q7 | Dossier privé, fichiers protégés et clés retirées : testés ; évasion refusée en réel (E9). **Limite :** les tests d'un projet, y compris ceux qu'une IA vient d'écrire, tournent avec vos droits Windows. La copie Git protège l'historique, elle n'enferme pas un programme | Pas d'enfermement par Windows ; E9 depuis la version installée |
 | Compréhension | QF1 | Exigences dispersées, contradictions, omissions : E6 réussi en réel sur douze énoncés piégés ; lecture par lots testée | Un second projet complexe réel |
 | Maturité | QF1, QF6 | 29 éléments faits de FICSIT AI confrontés à leurs sources : toutes existent, six preuves trop faibles (D20). Travaux anciens et missions comptés à part | — |
-| Endurance | QF7, QF10 ; Q10 | Douze minutes avec 147 coupures brutales : 66 missions livrées, aucune perte, aucun doublon, aucun processus ni fichier oublié. Pages de l'application, sur une copie des données réelles : 0,08 s au plus par clic, 0,6 s à l'ouverture. Mesure continue en un seul processus : en cours | Nuit complète, avec l'interface |
+| Endurance | QF7, QF10 ; Q10 | Douze minutes avec 147 coupures brutales : 66 missions livrées, aucune perte, aucun doublon, aucun processus ni fichier oublié. Pages de l'application, sur une copie des données réelles : 0,08 s au plus par clic, 0,6 s à l'ouverture. En continu, un seul processus : 162 missions, mémoire de 45 à 50 Mo, fils et poignées stables, 54 ko de données par mission. 300 missions anciennes ajoutent 0,05 s de calcul à une nouvelle | Nuit complète, avec l'interface |
 | Efficacité | QF10 | Comparaison réelle déjà faite (C17) : même qualité, 2,1 fois le temps d'un usage direct. Rien de neuf mesuré : l'essai E5 coûte trop de quota avant les essais prévus | E5 ; temps humain ; décision F4 |
 | Architecture | Q8 | Cinq modules et trois fonctions sans aucun usage retirés, dont deux scripts d'essai qui appelaient un fournisseur sans passer par vos autorisations. Restent non raccordés : audit par lots (`audit_runner.py`), ancien parcours de cadrage de `viewmodels.py`, utilisé par ses seuls tests | Raccorder ou retirer ces deux mécanismes |
 
