@@ -1808,6 +1808,10 @@ class Orchestrator:
             alerts.append(f'{count("-") - count("+")} test(s) de moins qu’avant.')
         if any(re.match(r'\+.*(?:pytest\.mark\.(?:skip|xfail)|unittest\.skip|\.skip\()', l) for l in lines):
             alerts.append('Un test est désormais ignoré.')
+        extra = sorted({f for s in self.runs.steps(run['id']) for f in (s['detail'] or {}).get('unplanned', [])})
+        alerts += [f'Fichier modifié sans avoir été prévu par le plan : {f}' for f in extra[:20]]
+        if len(extra) > 20:
+            alerts.append(f'{len(extra) - 20} autre(s) fichier(s) non prévu(s) par le plan.')
         return alerts
 
     def _forbidden(self, run):

@@ -491,7 +491,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | D21 | Heure de retour fausse donnée par une IA : l'historique disait « reprise automatique arrêtée » alors que la mission repart seule | QF5, UX8 | Dit exactement, reprise vérifiée : `test_an_announced_hour_that_was_wrong_is_waited_again_and_said_so` ; vu en réel à 19 h 44 |
 | D20 | Travail ancien dont la preuve est « simulé », « hors jeu » ou « lot clôturé », affiché « Déjà réalisé » | QF1, UX5 | Affiché « À vérifier », compté à part ; le texte de vos documents n'est pas réécrit : `test_done_with_a_simulated_proof_is_never_shown_as_validated` |
 
-Suite complète après ces corrections : 617 réussis, 1 ignoré (lien symbolique), aucun échec.
+Suite complète après ces corrections : 618 réussis, 1 ignoré (lien symbolique), aucun échec.
 
 **Périmètre lu le 24/12 :** tous les endroits du code où une erreur est absorbée, l'enregistrement des fichiers, la lecture des erreurs des quatre IA, la transmission du travail, les liens et les états des documents. Laissé tel quel, sans perte possible : une réunion d'étapes refusée pour une autre raison qu'un conflit est refaite, au prix d'un appel IA. Relus ensuite : choix de l'IA et quotas (D22 à D25), veille (D26), catalogue et installateur, sans défaut trouvé pour ces deux derniers.
 

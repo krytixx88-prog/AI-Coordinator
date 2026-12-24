@@ -196,6 +196,22 @@ def test_what_a_provider_announces_wrongly_neither_loops_nor_gives_up(world, mon
     assert world.runs.run(run_id)['state'] == 'delivered' and world.runs.run(run_id)['resumes'] == 0
 
 
+def test_the_reviewer_is_told_of_files_the_plan_did_not_foresee(world):
+    seen = []
+
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        (cwd / 'surprise.py').write_text('x = 1\n', encoding='utf-8')
+    reviewer = Scripted('relecteur')
+    original = reviewer._run
+    reviewer._run = lambda prompt, *a: (seen.append(prompt), original(prompt, *a))[1]
+    chain, run_id = world(Scripted('dev', build=build), reviewer)
+    assert chain.execute(run_id) == 'delivered'
+    told = [p for p in seen if '"alertes"' in p]
+    assert told and 'Fichier modifié sans avoir été prévu par le plan : surprise.py' in told[-1]
+    assert 'prévu par le plan : calc.py' not in told[-1]
+
+
 def test_a_long_mission_crosses_as_many_limits_as_it_needs(world, monkeypatch):
     real, ahead, done = time.time, [0.0], []
     monkeypatch.setattr(time, 'time', lambda: real() + ahead[0])

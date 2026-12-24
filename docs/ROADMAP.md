@@ -28,6 +28,8 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 4. Écart de temps avec l'usage direct à accepter ou non (F4, QF10).
 5. Essais différés : nuit complète, redémarrage du PC, désinstallation, autre PC.
 
+Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12, réalisation soumise à accord.
+
 ## Phases historiques
 1. Socle Python, SQLite, projets et missions.
 2. Adaptateurs réels et vérification des CLI.
