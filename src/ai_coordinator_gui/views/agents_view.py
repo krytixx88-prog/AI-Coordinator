@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.facts import jauge, quotas
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 
@@ -178,6 +179,9 @@ class AgentsView(QWidget):
         name = QLabel(f"{agent['label']} · {agent['provider']}" + (f"  ·  {agent['mode']}" if agent["mode"] else ""))
         name.setProperty("role", "sectionTitle")
         text.addWidget(name)
+        gauges = quotas(agent["quota"])
+        for gauge in gauges:
+            text.addWidget(jauge(*gauge))
         for value in (agent["detail"], agent.get("proof", "")):
             if value:
                 text.addWidget(_texte(value, "muted"))
@@ -189,12 +193,17 @@ class AgentsView(QWidget):
         line.addLayout(text, 1)
         side = QVBoxLayout()
         state, color = STATES[agent["state"]]
+        if agent["id"] and not agent["enabled"] and agent["state"] == "ready":
+            state, color = "Non activé", "text_muted"      # disponible, mais le coordinateur ne l'emploie pas
         status = QLabel(state)
         status.setStyleSheet(f"color: {PALETTE[color]}; font-weight: 600;")
         quota = QLabel(f"Quota : {agent['quota']}")
         quota.setProperty("role", "muted")
+        status.setMinimumWidth(112)       # même largeur partout : les jauges restent comparables d'une fiche à l'autre
+        status.setAlignment(Qt.AlignmentFlag.AlignRight)
         side.addWidget(status, 0, Qt.AlignmentFlag.AlignRight)
-        side.addWidget(quota, 0, Qt.AlignmentFlag.AlignRight)
+        if not gauges:
+            side.addWidget(quota, 0, Qt.AlignmentFlag.AlignRight)
         if agent["action"]:
             action = QPushButton(agent["action"]["text"])
             action.setToolTip(agent["action"]["hint"])

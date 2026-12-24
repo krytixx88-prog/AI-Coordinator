@@ -97,7 +97,41 @@ def cite_files(payload, refs, snapshot):
     payload['sources'] = kept
     payload['assumptions'] += ['Source citée introuvable, écartée : ' + u for u in unknown]
 
-SIZE_RULES = """\nMission size: group in one lot the small changes that touch the same files or subject, and split a lot whose parts\ntouch unrelated areas or could not be checked by reading one difference. At most 8 lots. When the request needs more,\nkeep the part that others depend on and that gives a complete, verifiable result; list every remaining part, in order,\nin proposal as the next missions, and as route lines of the method when there is one. Never drop one silently."""
+SIZE_RULES = """\nMission size: group in one lot the small changes that touch the same files or subject, and split a lot whose parts\ntouch unrelated areas or could not be checked by reading one difference. No fixed number of lots: as many as one complete, verifiable result\nneeds. The source « taille conseillée », when given, is computed from the plan left, the tests and past durations: go\nbeyond it only for lots that cannot be delivered apart, and say so in critique. When the request needs more, keep the part that others depend on and that gives a complete, verifiable result; list every remaining part, in order,\nin proposal as the next missions, and as route lines of the method when there is one. Never drop one silently."""
+
+COVERAGE_RULES = """\ncoverage: the application checks that nothing asked for is lost between missions. One line per entry of requirements,
+"number | lot n[, m]" with the lots that deliver it entirely (both numbered from 1, in order); "number | partie n | what remains"
+when these lots deliver only a part; "number | suite | what remains to be done" for a next mission; "number | règle" for a
+constraint every lot respects. When lots is empty, coverage is empty. The application writes what remains in the project's reference."""
+
+
+def suivre(payload, coverage):
+    """(route lines for what later missions must do, notes) : every requirement has a lot, a next mission or is said lost."""
+    demandes, etapes = payload['requirements'], len(payload['lots'])
+    if not demandes or not etapes:
+        return [], []
+    vus, suites, notes = set(), [], []
+    for line in coverage:
+        parts = [p.strip() for p in line.split('|', 2)]
+        numero = re.fullmatch(r'(?:E|R)?(\d+)', parts[0], re.I)
+        if numero is None or len(parts) < 2 or not 1 <= int(numero[1]) <= len(demandes):
+            continue
+        n, genre = int(numero[1]), parts[1].lower()
+        cites = [int(x) for x in re.findall(r'\d+', genre)]
+        reste = parts[2].replace('|', '/') if len(parts) == 3 else ''
+        if genre.startswith('suite') or genre.startswith('partie') and cites and max(cites) <= etapes:
+            vus.add(n)
+            suites.append(reste or demandes[n - 1])
+        elif genre.startswith(('règle', 'regle')) or genre.startswith('lot') and cites and 1 <= min(cites) and max(cites) <= etapes:
+            vus.add(n)
+    if not vus:
+        return [], ['L’IA n’a pas dit quelle étape répond à chaque exigence : à vérifier avant de valider.']
+    for n, texte in enumerate(demandes, 1):
+        if n not in vus:
+            suites.append(texte)
+            notes.append(f'Exigence sans étape, gardée pour une mission suivante : {texte[:160]}')
+    suites = list(dict.fromkeys(' '.join(s.replace('|', '/').split()) for s in suites))
+    return [f'route | ajouter | - | Reste à faire : {s}' for s in suites], notes
 
 
 def names(paths, limit=60):
@@ -154,7 +188,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     rules, max_answer = RULES, 24000
     if snapshot is not None:
         from decisions import RULES as CHOICE_RULES
-        rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES + SIZE_RULES, 60000
+        rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES + SIZE_RULES + COVERAGE_RULES, 60000
         request = json.loads(data)
         request.update(revision=snapshot['revision'], absent_documents=names(snapshot['absent']),
                        conversation=conversation(store, project_id, parent_id))
@@ -167,8 +201,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             request['project_method'] = method['text']
             if method.get('releve'):
                 from framing_sources import texte_releve
-                from method import FOUNDING, TAKEOVER
-                rules += TAKEOVER + (FOUNDING if any(e['genre'] == 'section' for e in method['releve'].values()) else '')
+                from method import TAKEOVER
+                rules += TAKEOVER
                 request['releve'] = texte_releve(method['releve'])
                 request['releve_incomplet'] = names(method.get('releve_incomplet', []))
         data = json.dumps(request, ensure_ascii=False)
@@ -176,7 +210,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         raise ValueError('Source budget exceeded; select relevant excerpts')
     fields = set(Store.FRAMING_FIELDS)
     if snapshot is not None:
-        fields |= {'proposal', 'critique', 'choices'} | ({'tools'} if tools else set())
+        fields |= {'proposal', 'critique', 'choices', 'coverage'} | ({'tools'} if tools else set())
         fields |= {'method'} if method is not None else set()
     schema = {'type': 'object', 'additionalProperties': False,
               'required': sorted(fields),
@@ -193,8 +227,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # Unusable choices never cost a second call nor the framing: the free reply remains.
         value = request(rules)
         if snapshot is not None and isinstance(value, dict):
-            lines = value.get('choices')
-            value['choices'] = [x for x in lines if isinstance(x, str) and x.strip()] if isinstance(lines, list) else []
+            for field in ('choices', 'coverage'):
+                lines = value.get(field)
+                value[field] = [x for x in lines if isinstance(x, str) and x.strip()] if isinstance(lines, list) else []
         return value
     payload = ask(rules)
     def invalid_fields(value):
@@ -219,6 +254,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         raise ValueError('Invalid provider response fields: ' + error)
     if snapshot is not None:
         cite_files(payload, refs, snapshot)
+    suites, constats = suivre(payload, payload.pop('coverage', []))
     if 'choices' in payload:
         from decisions import settle as settle_choices
         payload['questions'] = [re.sub(r'^Q\d+\s*[.:|)-]\s*(?=\S)', '', q) for q in payload['questions']]
@@ -231,9 +267,13 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         from method import notes_releve, settle as settle_method
         notes = notes_releve(payload['method'], method.get('releve'), method.get('releve_incomplet', ()))
         payload['method'], refused = settle_method(payload['method'], method['items'], releve=method.get('releve'))
+        payload['method'] += method.get('lignes', [])       # requirements read statement by statement beforehand
         payload['assumptions'] = notes + payload['assumptions']
+        connus = [i['text'] for i in method['items'] if i['state'] != 'retiré'] + payload['method']
+        payload['method'] += [s for s in suites if not any(s.split(' : ', 1)[1].lower() in c.lower() for c in connus)]
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
         payload['assumptions'] += method.get('notes', [])
+    payload['assumptions'] += constats
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
     ):

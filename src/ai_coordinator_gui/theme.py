@@ -1,63 +1,66 @@
-"""Système visuel graphite de la V1 : docs/UX_UI_V1.md, section 5."""
+"""Système visuel graphite : docs/UX_UI_V1.md, section 5, et couleurs de docs/design/reference/rc6."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 PALETTE = {
-    "bg_canvas": "#141619",
-    "bg_window": "#141619",
-    "bg_sidebar": "#141619",
-    "bg_surface": "#202328",
-    "bg_surface_alt": "#20242A",
-    "bg_elevated": "#20242A",
-    "bg_input": "#20242A",
-    "bg_selection": "#293442",
+    "bg_canvas": "#191C21",
+    "bg_window": "#191C21",
+    "bg_sidebar": "#191C21",
+    "bg_surface": "#242932",
+    "bg_surface_alt": "#242932",
+    "bg_elevated": "#2B313C",
+    "bg_input": "#20242C",
+    "bg_selection": "#354B65",
     # Filets & bordures
-    "hairline": "#303640",
-    "hairline_input": "#303640",
-    "border": "#303640",
-    "border_subtle": "#262B32",
-    "border_strong": "#3E434A",
-    "border_focus": "#789BC8",
+    "hairline": "#363D49",
+    "hairline_input": "#434B58",
+    "border": "#3A414E",
+    "border_subtle": "#2E343E",
+    "border_strong": "#4C5563",
+    "track": "#434956",
+    "border_focus": "#8DB5E5",
     # Typographie
     "text_primary": "#F1F3F5",
-    "text_secondary": "#C2C7CE",
-    "text_muted": "#9AA2AE",
-    "nav_active": "#C5D4E8",
+    "text_secondary": "#C8CED6",
+    "text_muted": "#A1AAB8",
+    "nav_active": "#DCE8F7",
+    "on_primary": "#F0F8FF",
     "icon": "#AFC3DE",
     # Accent bleu-acier contenu
-    "accent": "#789BC8",
+    "accent": "#8DB5E5",
     "primary": "#43648B",
     "primary_hover": "#50749F",
-    "accent_hover": "#8DADD6",
-    "accent_pressed": "#6687B3",
-    "accent_soft": "#293442",
+    "accent_hover": "#A8C7EC",
+    "accent_pressed": "#789FCE",
+    "accent_soft": "#2C3A4C",
     # États sobres — palette sémantique commune (PILOTAGE_INTELLIGENT, section 3)
-    "status_ok": "#75B99A",
-    "status_alert": "#D76B73",
-    "status_wait": "#D5AE65",
+    "status_ok": "#78C6A0",
+    "status_alert": "#E47878",
+    "status_wait": "#D9AC63",
     "status_fix": "#DF9259",
-    "status_hold": "#92909B",
+    "status_hold": "#ABA8B6",
     # Alias sémantiques rétrocompatibles
-    "success_fg": "#75B99A",
-    "success_bg": "#1D2B26",
-    "success_bd": "#33503F",
-    "danger_fg": "#D76B73",
-    "danger_bg": "#241517",
-    "danger_bd": "#422227",
-    "warning_fg": "#D5AE65",
-    "warning_bg": "#231E13",
-    "warning_bd": "#3F351F",
+    "success_fg": "#78C6A0",
+    "success_bg": "#20322B",
+    "success_bd": "#3A5C4B",
+    "danger_fg": "#E47878",
+    "danger_bg": "#35232A",
+    "danger_bd": "#663D45",
+    "warning_fg": "#D9AC63",
+    "warning_bg": "#332C20",
+    "warning_bd": "#5C4C2E",
     "neutral_fg": "#AEB6C2",
-    "neutral_bg": "#20242A",
-    "neutral_bd": "#303640",
-    "running_fg": "#789BC8",
-    "running_bg": "#293442",
-    "running_bd": "#3B4D66",
+    "neutral_bg": "#2B313C",
+    "neutral_bd": "#434B58",
+    "running_fg": "#8DB5E5",
+    "running_bg": "#2C3A4C",
+    "running_bd": "#4A6585",
 }
 
 CHEVRON = (Path(__file__).parent / "assets" / "chevron.png").as_posix()
+COCHE = (Path(__file__).parent / "assets" / "coche.png").as_posix()
 FONT_STACK = '"Segoe UI", "Segoe UI Variable", "Liberation Sans", sans-serif'
 MONO_STACK = '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace'
 
@@ -285,7 +288,7 @@ QFrame#IntentCard {{
 }}
 
 QFrame#NoticeStrip {{
-    background-color: rgba(26, 31, 39, 120);
+    background-color: {p['accent_soft']};
     border: none;
     border-left: 2px solid {p['accent']};
     border-radius: 0px;
@@ -386,6 +389,7 @@ QPushButton#NavButton:hover {{
 QPushButton#NavButton:checked {{
     background-color: {p['bg_selection']};
     color: {p['nav_active']};
+    font-weight: 600;
 }}
 QPushButton#NavButton:focus {{
     border-color: {p['accent']};
@@ -415,10 +419,29 @@ QPushButton:disabled {{
     border-color: {p['border_subtle']};
 }}
 
+QCheckBox::indicator {{
+    width: 16px;
+    height: 16px;
+    border: 1px solid {p['border_strong']};
+    border-radius: 4px;
+    background-color: {p['bg_input']};
+}}
+QCheckBox::indicator:hover, QCheckBox::indicator:focus {{
+    border-color: {p['accent']};
+}}
+QCheckBox::indicator:checked {{
+    background-color: {p['primary']};
+    border-color: {p['accent']};
+    image: url("{COCHE}");
+}}
+QCheckBox::indicator:disabled {{
+    border-color: {p['border_subtle']};
+}}
+
 QPushButton#PrimaryButton {{
     background-color: {p['primary']};
     border: 1px solid {p['primary']};
-    color: #F0F8FF;
+    color: {p['on_primary']};
 }}
 QPushButton#PrimaryButton:hover {{
     background-color: {p['primary_hover']};
@@ -477,6 +500,23 @@ QPushButton#LinkButton {{
     font-size: 12px;
     font-weight: 500;
 }}
+QFrame#Fact {{
+    background-color: {p['bg_elevated']};
+    border: 1px solid {p['border_subtle']};
+    border-radius: 8px;
+}}
+QPushButton#SourceLink {{
+    background-color: transparent;
+    border: none;
+    color: {p['accent']};
+    text-align: left;
+    padding: 2px 0px;
+    font-size: 12px;
+}}
+QPushButton#SourceLink:hover, QPushButton#SourceLink:focus {{
+    color: {p['accent_hover']};
+    text-decoration: underline;
+}}
 QPushButton#LinkButton:hover {{
     color: {p['accent']};
     background-color: transparent;
@@ -486,14 +526,15 @@ QPushButton#DisclosureHeader {{
     background-color: transparent;
     border: none;
     text-align: left;
-    padding: 12px 0px;
+    padding: 12px 8px;
+    border-radius: 6px;
     color: {p['text_primary']};
-    font-size: 13px;
-    font-weight: 500;
+    font-size: 14px;
+    font-weight: 600;
 }}
 QPushButton#DisclosureHeader:hover {{
     color: {p['accent_hover']};
-    background-color: transparent;
+    background-color: {p['bg_elevated']};
 }}
 
 QComboBox {{
@@ -507,14 +548,15 @@ QComboBox {{
     font-weight: 500;
 }}
 QComboBox#ProjectCombo {{
-    background-color: transparent;
-    border: 1px solid transparent;
-    padding: 2px 0px;
-    font-size: 20px;
+    background-color: {p['accent_soft']};
+    border: 1px solid {p['running_bd']};
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 18px;
     font-weight: 600;
 }}
-QComboBox#ProjectCombo:focus {{
-    border-color: {p['border_strong']};
+QComboBox#ProjectCombo:focus, QComboBox#ProjectCombo:hover {{
+    border-color: {p['accent']};
 }}
 QComboBox:hover {{
     background-color: {p['bg_selection']};
@@ -539,6 +581,15 @@ QComboBox QAbstractItemView {{
     selection-background-color: {p['bg_selection']};
     selection-color: {p['text_primary']};
     outline: none;
+    padding: 4px;
+}}
+QComboBox QAbstractItemView::item {{
+    min-height: 34px;
+    padding: 0px 8px;
+    border-radius: 6px;
+}}
+QComboBox QAbstractItemView::item:selected {{
+    background-color: {p['bg_selection']};
 }}
 
 QLineEdit, QTextEdit, QPlainTextEdit {{
@@ -630,7 +681,7 @@ QTabBar::tab:hover:!selected {{
 }}
 
 QProgressBar {{
-    background-color: #32363C;
+    background-color: {p['track']};
     border: none;
     border-radius: 3px;
     max-height: 6px;
@@ -659,3 +710,13 @@ QMessageBox {{
     background-color: {p['bg_canvas']};
 }}
 """
+
+
+def contrast(front: str, back: str) -> float:
+    """Rapport de contraste WCAG entre deux couleurs."""
+    def light(color: str) -> float:
+        parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    a, b = sorted((light(front), light(back)), reverse=True)
+    return (a + 0.05) / (b + 0.05)

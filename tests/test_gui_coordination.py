@@ -160,11 +160,78 @@ class CoordinationGuiTests(unittest.TestCase):
             for value in payload[key]:
                 self.assertIn(value, everything)
         # Aucun champ du cadrage ne peut disparaître de l'écran.
-        shown = set(VISIBLE) | {k for _, keys in SECTIONS for k, _ in keys}
+        shown = set(VISIBLE) | {"method"} | {k for _, keys in SECTIONS for k, _ in keys}
         self.assertLessEqual(set(Store.FRAMING_FIELDS) | set(Store.OPTIONAL_FRAMING_FIELDS), shown)
         self.assertIn("Rends add plus claire", visible)
         self.assertEqual(len(travail(payload, [f"Étape {n}" for n in range(9)])), 5)
         self.assertIn("5 autres étapes", travail(payload, [f"Étape {n}" for n in range(9)])[-1])
+
+    def test_les_fondations_sont_rangees_par_categorie_avec_leur_source(self) -> None:
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        from ai_coordinator_gui.widgets.disclosure_row import DisclosureRow
+
+        original = self.agent.frame
+        self.agent.frame = lambda cwd, prompt: original(cwd, prompt) | {
+            "method": ["exigences | ajouter | - | Montants en centimes [README.md:3]", "vision | ajouter | - | Une calculatrice claire"],
+            "assumptions": ["Contradiction dans vos documents : README.md dit 2, NOTES.md dit 3."]}
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        body = self.view.zone.widget()
+        rows = {r._title: r for r in body.findChildren(DisclosureRow)}
+        self.assertEqual([t for t in rows if t in ("Vision", "Cahier des charges")], ["Vision", "Cahier des charges"])
+        self.assertIn("1 à connaître", rows["Contradictions dans vos documents"].meta_label.text())
+        row = rows["Cahier des charges"]
+        self.assertEqual((row.meta_label.text(), row.body_layout.count()), ("1 nouveau", 0))
+        row.toggle_btn.click()
+        said = lambda: "\n".join(l.text() for l in row.body_widget.findChildren(QLabel))
+        self.assertIn("Montants en centimes", said())
+        self.assertNotIn("README.md:3", said())
+        row.body_widget.findChild(QPushButton).click()
+        self.assertIn("README.md:3", said())
+
+    def test_le_quota_affiche_vient_du_fournisseur_ou_n_a_pas_de_jauge(self) -> None:
+        from ai_coordinator_gui.widgets.facts import quotas
+
+        self.assertEqual(quotas("5 h : 11 % utilisé (renouvellement le 24/12/2026 à 17:40) · semaine : 53 % utilisé"),
+                         [("Quota 5 h", 11.0, "renouvellement le 24/12/2026 à 17:40"), ("Quota hebdomadaire", 53.0, "")])
+        self.assertEqual(quotas("Communiqué après le premier appel") + quotas(""), [])
+
+    def test_le_controle_affiche_les_faits_de_la_mission(self) -> None:
+        run = {"tests": {"results": [{"status": "passed", "output": "1692 passed, 10 skipped in 3s"}, {"status": "failed", "output": "14 passed in 1s"}]},
+               "review": {"summary": "Bien.", "agent": "claude", "independent": False,
+                          "issues": [{"severity": "blocking", "description": "A"}, {"severity": "minor", "description": "B"}],
+                          "criteria": [{"criterion": "C", "status": "met"}, {"criterion": "D", "status": "unverified"}]}}
+        found = self.vm.coordination.controle(run)
+        self.assertEqual((found["tests"], found["verifications"], found["lancees"], found["bloquants"], found["independant"]), (1692, 1, 2, 1, False))
+        self.assertEqual([c["criterion"] for c in found["ouverts"]], ["D"])
+        self.assertEqual(self.vm.coordination.controle({"tests": None, "review": None})["tests"], None)
+
+    def test_les_tests_lances_a_la_main_s_arretent_et_leur_detail_nomme_la_version(self) -> None:
+        import sys
+        import time
+
+        from PySide6.QtWidgets import QLabel
+
+        page = self.win.quality_view
+        self.win.show()
+        self.win.navigate_to("quality")
+        self.attendre(lambda: page._snapshot is not None)
+        page.tests_edit.setText(f'"{sys.executable}" -c "import time; time.sleep(60)"')
+        start = time.monotonic()
+        page.tests_run_btn.click()
+        self.assertTrue(page.tests_stop_btn.isVisible())
+        self.attendre(lambda: list((self.vm.coordination.data_dir / "travail").glob("mesure-*/*")))
+        page.tests_stop_btn.click()
+        self.attendre(lambda: not page._tests.busy())
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertFalse(page.tests_stop_btn.isVisible())
+        self.assertEqual(list((self.vm.coordination.data_dir / "travail").glob("mesure-*")), [])
+        page._show_details({"commit": "abcdef1234", "results": [{"status": "passed", "duration_s": 3.0, "command": "pytest --deselect a::b",
+                            "output": "SKIPPED [2] t.py:1: sans compilateur\n5 passed, 2 skipped, 1 deselected in 3.0s"}]}, None)
+        said = "\n".join(l.text() for l in page.tests_details.body_widget.findChildren(QLabel) if not l.isHidden())
+        for words in ("Version active du projet · version abcdef12", "5 réussis", "Ignorés par le projet : sans compilateur (2)", "Écartés par la commande : a::b"):
+            self.assertIn(words, said)
 
     CHOIX = ["Q1 | recommander | Garder le nom | moins de changements", "Q1 | alternative | Renommer | code à reprendre",
              "Q1 | expliquer | - | Le nom sert ailleurs dans le code."]
@@ -474,6 +541,16 @@ class CoordinationGuiTests(unittest.TestCase):
         choisir = lambda nom: page.tree.setCurrentItem(page.tree.findItems(nom, Qt.MatchFlag.MatchExactly)[0])
         choisir("compileall")
         self.assertIn("Déjà exploité. ", page.details.text())
+        self.assertIn("rien à faire", page.advice.text())
+        inutile = page._current() | {"nom": "Inutile", "url": "https://example.invalid/x", "pertinence": "non nécessaire"}
+        page._montrer(([page._current(), inutile], None, None, ""))
+        row = page.tree.findItems("Inutile", Qt.MatchFlag.MatchExactly)[0]
+        self.assertTrue(row.isHidden())               # rangé à part, jamais perdu
+        page.unneeded.click()
+        self.assertFalse(row.isHidden())
+        page.refresh()
+        attendre()
+        choisir("compileall")
         page.buttons["rejete"].click()                # sans justification à fournir
         attendre()
         lire = lambda: next(t for t in service.tools(project, str(self.root)) if t["nom"] == "compileall")
@@ -794,14 +871,14 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(len(lectures), 1)
 
     def test_couverture_suit_les_documents_quand_le_projet_change(self) -> None:
-        service, items = self.vm.coordination, [{"id": "M1", "text": "But [VISION.md:1]", "state": "ouvert"}]
+        service, items = self.vm.coordination, [{"id": "M1", "text": "But [VISION.md:1]", "state": "ouvert", "history": [{"framing": "f"}]}]
         for contenu, total in (("# Vision\n\n## But\n\nAider.\n", 1), ("# Vision\n\n## But\n\nAider.\n\n## Public\n\nTous.\n", 2)):
             (self.root / "VISION.md").write_text(contenu, encoding="utf-8")
             self.sh(self.root, "add", "--", "VISION.md")
             self.sh(self.root, "commit", "-m", "vision")
             mesure = service._couverture(None, items, str(self.root), True)
-            self.assertGreaterEqual(mesure["vision"][1], total)
-            apres = mesure["vision"][1]
+            self.assertGreaterEqual(mesure["vision"]["non_lus"], total)
+            apres = mesure["vision"]["total"]
         self.assertGreater(apres, 1)
 
     def test_fermer_quand_une_tache_vient_de_finir(self) -> None:

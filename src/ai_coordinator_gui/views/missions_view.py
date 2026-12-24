@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.facts import chiffres, constat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..workers import TaskRunner
@@ -265,6 +266,12 @@ class MissionsView(QWidget):
         # Le rapport confronté aux faits enregistrés, calculé ici, sans IA
         self.trust = DisclosureRow("Fiabilité du rapport", show_top_hairline=False)
         self.trust_text = label("", "subtitle")
+        self.result = QWidget()
+        self.result_layout = QVBoxLayout(self.result)
+        self.result_layout.setContentsMargins(0, 0, 0, 0)
+        self.result_layout.setSpacing(8)
+        self._result = None
+        body.addWidget(self.result)
         body.addWidget(self.trust_text)
         body.addWidget(self.trust)
         self._trust, self._trust_runner = None, TaskRunner(self)
@@ -461,6 +468,7 @@ class MissionsView(QWidget):
             self._activite(events)
         busy = view["executing"] or self._deep_runner.busy()
         delivered = state == "delivered" and run["head_sha"] != run["base_sha"]
+        self._controle(run, steps)
         self._fiabilite(delivered)
         trust = (self._trust or (None, None))[1] or {}
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued", "commands": needs_user,
@@ -474,6 +482,48 @@ class MissionsView(QWidget):
             button.setEnabled(key in ("suspend", "stop", "report") or not busy)
         if trust.get("bloque"):
             self.buttons["integrate"].setEnabled(False)
+
+    def _controle(self, run: dict, steps: list[dict]) -> None:
+        """Résultat du contrôle et rapport lisible sur place ; le fichier technique reste accessible."""
+        self.result.setVisible(bool(run["review"]))
+        key = (run["id"], run["updated_at"] if "updated_at" in run.keys() else run["state"], len(steps))
+        if not run["review"] or key == self._result:
+            return
+        self._result, service = key, self._vm.coordination
+        found = service.controle(run)
+        vider(self.result_layout)
+        head = QHBoxLayout()
+        head.addWidget(label("Résultat du contrôle", "sectionTitle"), 1)
+        alone = QLabel("Contrôle indépendant" if found["independant"] else "Contrôle non indépendant")
+        alone.setToolTip(f"Relu par {found['agent']}." + ("" if found["independant"] else " La même IA a réalisé tout ou partie du travail."))
+        tone = "success" if found["independant"] else "warning"
+        alone.setStyleSheet(f"color: {PALETTE[tone + '_fg']}; background: {PALETTE[tone + '_bg']}; border-radius: 8px; padding: 2px 8px; font-size: 12px;")
+        head.addWidget(alone)
+        self.result_layout.addLayout(head)
+        self.result_layout.addWidget(chiffres([
+            (f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
+            (f"{found['verifications']}/{found['lancees']}", "Vérifications réussies", "status_ok" if found["verifications"] == found["lancees"] else "status_alert")
+            if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
+            (str(found["bloquants"]), "Défaut bloquant signalé" if found["bloquants"] < 2 else "Défauts bloquants signalés", "status_alert" if found["bloquants"] else "text_primary"),
+            (str(len(found["remarques"])), "Remarque" if len(found["remarques"]) < 2 else "Remarques", "status_wait" if found["remarques"] else "text_primary")]))
+        if found["resume"]:
+            self.result_layout.addWidget(fait(found["resume"]))
+        for issue in found["graves"]:
+            self.result_layout.addWidget(constat(issue["description"], "status_alert"))
+        for issue in found["remarques"]:
+            self.result_layout.addWidget(constat(issue["description"], "status_wait"))
+        for item in found["ouverts"]:
+            self.result_layout.addWidget(constat("Critère non confirmé : " + item["criterion"], "status_wait"))
+        fichiers = list(dict.fromkeys(f for s in steps for f in (s["detail"] or {}).get("files", [])))
+        agents = [f"{s['title']} : {service.agent_label(s['agent'])}" + (f" · {s['model']}" if s.get("model") else "") for s in steps if s["agent"]]
+        for title, lines in (("Critères remplis", [c["criterion"] for c in found["remplis"]]), ("Fichiers modifiés", fichiers),
+                             ("Agents et modèles utilisés", agents),
+                             ("Traçabilité technique", [f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
+            if lines:
+                row = DisclosureRow(title, meta=str(len(lines)) if title != "Traçabilité technique" else "")
+                for value in lines:
+                    row.body_layout.addWidget(fait(value, "subtitle"))
+                self.result_layout.addWidget(row)
 
     def _fiabilite(self, delivered: bool) -> None:
         run_id, service = self._run_id, self._vm.coordination

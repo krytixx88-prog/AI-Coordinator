@@ -132,7 +132,7 @@ def test_a_survey_reads_many_documents_with_few_git_processes(checkout, monkeypa
     monkeypatch.setattr(f.subprocess, 'run', lambda cmd, **k: (calls.append(cmd), real(cmd, **k))[1])
     found = f.relever(checkout)['elements']
     assert sum('cat-file' in c for c in calls) <= 3
-    assert any(e['genre'] == 'section' and 'Toujours hors ligne' in e['texte'] for e in found.values())
+    assert not any(e['genre'] == 'section' for e in found.values())      # read whole elsewhere: exigences.py
 
 
 def test_unread_documents_are_counted_not_all_named():

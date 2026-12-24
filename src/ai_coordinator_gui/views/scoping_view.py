@@ -29,6 +29,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
+from ..widgets.facts import constat, fiche
 from ..widgets.icons import icon
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -46,7 +47,6 @@ SECTIONS = (
      (("lots", "Étapes détaillées"), ("dependencies", "Dépendances"), ("exclusions", "Exclusions"))),
     ("Critères de réussite",
      (("acceptance", "Comment nous saurons que c'est réussi"), ("requirements", "Exigences"))),
-    ("Fondations du projet", (("method", "Changements du référentiel"),)),
     ("Outils", (("tools", "Outils"),)),
     ("Hypothèses et sources", (("assumptions", "Hypothèses et existant"), ("sources", "Sources lues"))),
 )
@@ -59,6 +59,12 @@ TOOL_WORDS = {"utiliser": "lancé pendant la mission", "proposer": "à valider p
 def _tool(line: str) -> str:
     name, decision, reason = (part.strip() for part in line.split("|", 2))
     return f"{name}, {TOOL_WORDS[decision]}. {reason}"
+
+
+def _etats(counts: dict[str, int]) -> str:
+    """« 3 nouveaux · 1 modifié »"""
+    many = {"Nouveau": "nouveaux", "Modifié": "modifiés", "Retiré": "retirés", "Précisé": "précisés"}
+    return " · ".join(f"{n} {many.get(state, state.lower()) if n > 1 else state.lower()}" for state, n in counts.items())
 
 
 def _court(text: str, limit: int) -> str:
@@ -192,7 +198,7 @@ class ScopingView(QWidget):
         self.avis_btn.clicked.connect(self._avis)
         self.confirmer_btn = QPushButton("Confirmer et lancer")
         self.confirmer_btn.setObjectName("PrimaryButton")
-        self.confirmer_btn.setIcon(icon("droite", "#F0F8FF", 14))
+        self.confirmer_btn.setIcon(icon("droite", PALETTE["on_primary"], 14))
         self.confirmer_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.confirmer_btn.clicked.connect(self._confirmer)
         actions.addWidget(self.avis_btn)
@@ -349,6 +355,8 @@ class ScopingView(QWidget):
                 column.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
                 column.addWidget(_text("\n".join(f"•  {v}" for v in values)))
         self._decisions(column, cadrage, service)
+        if payload.get("method") and service and self._projet.coordination_id:
+            self._fondations(column, cadrage, service)
         from workspace import action_of
 
         action = action_of(cadrage["idea"])
@@ -377,6 +385,45 @@ class ScopingView(QWidget):
                 self._lien(row.body_layout, "Choisir les outils", self.tools_requested.emit)
         details.addWidget(self.technique)
         column.addWidget(self._details)
+
+    def _fondations(self, column: QVBoxLayout, cadrage: dict, service) -> None:
+        """Une section par catégorie ; chaque élément dit s'il est nouveau et montre sa source sur place."""
+        from method import LABELS
+
+        found = service.fondations_proposees(self._projet.coordination_id, cadrage)
+        comptes: dict[str, int] = {}
+        for entry in (e for entries in found["groupes"].values() for e in entries):
+            comptes[entry["etat"]] = comptes.get(entry["etat"], 0) + 1
+        column.addWidget(_text("Fondations proposées", role="sectionTitle"))
+        column.addWidget(_text(_etats(comptes) + f" · {found['conserves']} conservés sans changement", role="subtitle"))
+        if found["contradictions"]:
+            row = DisclosureRow("Contradictions dans vos documents", meta=f"{len(found['contradictions'])} à connaître", meta_color=PALETTE["status_wait"])
+            row.toggle_btn.setToolTip("Le document le plus récent prévaut. Corrigez-moi dans votre réponse si ce n'est pas le bon choix.")
+            for said in found["contradictions"]:
+                row.body_layout.addWidget(constat(said, "status_wait"))
+            column.addWidget(row)
+        if found["a_lire"]:
+            column.addWidget(constat("Certains énoncés de vos documents n'ont pas pu être classés : ils sont gardés sous « À classer ».", "status_wait"))
+        for phase, entries in found["groupes"].items():
+            states: dict[str, int] = {}
+            for entry in entries:
+                states[entry["etat"]] = states.get(entry["etat"], 0) + 1
+            row = DisclosureRow(LABELS[phase], meta=_etats(states))
+            row.toggle_btn.clicked.connect(lambda _checked=False, r=row, es=entries: self._remplir(r, es))
+            column.addWidget(row)
+
+    @staticmethod
+    def _remplir(row: DisclosureRow, entries: list[dict]) -> None:
+        if row.body_layout.count():      # construit à la première ouverture seulement
+            return
+        for entry in entries:
+            exact = "\n".join(f"« {d['texte']} »\n{d['source']}, ligne {d['ligne']}" for d in entry["enonces"][:30])
+            if len(entry["enonces"]) > 30:
+                exact += f"\net {len(entry['enonces']) - 30} autres énoncés"
+            row.body_layout.addWidget(fiche(
+                entry["texte"], tag=entry["etat"], tone={"Nouveau": "accent", "Modifié": "status_wait", "Retiré": "status_alert", "Précisé": "status_ok"}.get(entry["etat"], "text_muted"),
+                source=", ".join(entry["sources"]) if not exact else "", detail=(lambda t="\n\n".join(
+                    filter(None, (f"Avant : {entry['avant']}" if entry["avant"] else "", exact))): t) if exact or entry["avant"] else None))
 
     def _decisions(self, column: QVBoxLayout, cadrage: dict, service) -> None:
         """Questions et choix contextuels. Aucun n'est présélectionné, et choisir ne lance rien."""

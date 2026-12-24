@@ -386,6 +386,10 @@ def _when(timestamp):
     return datetime.fromtimestamp(timestamp).strftime('%d/%m/%Y à %H:%M')
 
 
+def _renouvele(window):
+    return f' (renouvellement le {_when(window["resetsAt"])})' if window.get('resetsAt') else ''
+
+
 _EFFORTS = {'low': 'légère', 'medium': 'moyenne', 'high': 'élevée', 'xhigh': 'très élevée',
             'max': 'maximale'}
 
@@ -572,7 +576,7 @@ class ClaudeAgent(Agent):
         windows = {k: w for k, w in (info.get('unifiedWindows') or {}).items()
                    if (w.get('resetsAt') or 0) > now}
         names = {'five_hour': '5 h', 'seven_day': 'semaine'}
-        quota = ' · '.join(f"{names.get(k, k)} : {100 * (w.get('utilization') or 0):.0f} % utilisé"
+        quota = ' · '.join(f"{names.get(k, k)} : {100 * (w.get('utilization') or 0):.0f} % utilisé{_renouvele(w)}"
                            for k, w in windows.items()) or 'Renouvelé depuis le dernier appel'
         used = max((w.get('utilization') or 0 for w in windows.values()), default=None)
         paid = {'rejected': False, 'allowed': True, 'allowed_warning': True}.get(
@@ -727,7 +731,7 @@ class CodexAgent(Agent):
         reset = worst.get('resetsAt')
         names = {300: '5 h', 10080: 'semaine'}
         quota = ' · '.join(
-            f"{names.get(w.get('windowDurationMins'), 'période')} : {w.get('usedPercent', 0)} % utilisé"
+            f"{names.get(w.get('windowDurationMins'), 'période')} : {w.get('usedPercent', 0)} % utilisé{_renouvele(w)}"
             for w in windows)
         until = f' Disponible le {_when(reset)}.' if reset else ''
         if (used >= 100 or answer.get('ordinaryUsageAllowed') is False

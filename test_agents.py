@@ -106,7 +106,7 @@ def test_claude_proves_no_extra_billing_and_reports_model_and_quota(monkeypatch,
     agent = claude_answer(monkeypatch, unifiedWindows=windows)
     result = agent.run('x', cwd=tmp_path)
     assert result.cost == 0.0 and result.model == 'grand'
-    assert agent.status().quota == '5 h : 41 % utilisé' and agent.status().paid_credits is False
+    assert agent.status().quota.startswith('5 h : 41 % utilisé (renouvellement le ') and agent.status().paid_credits is False
 
 
 def test_claude_quota_survives_a_restart_and_a_disabled_agent_is_named(monkeypatch, tmp_path):
@@ -115,7 +115,7 @@ def test_claude_quota_survives_a_restart_and_a_disabled_agent_is_named(monkeypat
     AgentPool(tmp_path / 'agents.json', [agent])
     agent.run('x', cwd=tmp_path)
     again = AgentPool(tmp_path / 'agents.json', [ClaudeAgent('x')])
-    assert again.status('claude').quota == '5 h : 50 % utilisé'
+    assert again.status('claude').quota.startswith('5 h : 50 % utilisé (renouvellement le ')
     again.set_enabled('claude', False)
     with pytest.raises(AgentError, match='désactivé dans Agents'):
         again.coordinator()

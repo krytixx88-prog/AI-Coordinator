@@ -50,7 +50,8 @@ class Scripted(Agent):
             self.calls.append('opinion')
             return '', {'verdict': 'reserve', 'summary': 'À nuancer', 'points': ['x']}, 0.0, {}
         self.calls.append('frame')
-        return json.dumps(self.frame(cwd, prompt)), None, 0.0, {}
+        said = self.frame(cwd, prompt)      # a framing, or the plain text of an analysis
+        return json.dumps({'coverage': []} | said if 'coverage' in keys else said), None, 0.0, {}
 
 
 def step(lot, files=('calc.py',), depends=(), **more):
@@ -500,6 +501,21 @@ def test_light_lots_are_joined_and_nothing_else():
     assert grouped([spec(0), spec(1), spec(2, depends=(0,))], done=(0,)) == [[1, 2]]
 
 
+def test_the_pace_follows_plan_durations_and_tests():
+    pace, long, court = orchestrator.pace, {'development': [300, 400, 500]}, {'development': [30, 40, 50]}
+    assert pace(None, {}, True) == orchestrator.Pace()                  # nothing known: nothing assumed
+    spent, free = pace(.9, long, True), pace(.1, long, True, cores=8)
+    assert spent.parallel == 1 and spent.lots < orchestrator.Pace().lots < free.lots and free.parallel == 3
+    assert pace(.1, long, True, cores=4).parallel == 2 and pace(.1, court, True).join_free
+    assert pace(.1, long, False).files < free.files and 'sans test' in pace(None, {}, False).why
+    plan = [spec(0, size=900), spec(1, size=900), spec(2, size=900, depends=(0,))]
+    assert grouped(plan, rythme=spent) == [[0, 1, 2]]                   # least calls
+    assert grouped(plan, rythme=free) == [[0, 2], [1]]                  # only what must follow is joined
+    side = [spec(0, size=900), spec(1, size=900)]
+    assert [len(g) for g in orchestrator.levels(orchestrator.batches(side, True, (), free), free.parallel)] == [2]
+    assert [len(g) for g in orchestrator.levels([spec(0), spec(1, 'complex')], spent.parallel)] == [1, 1]
+
+
 def test_joined_lots_cost_one_call_and_each_stays_traceable(world):
     def build(cwd, prompt):
         good(cwd, prompt)
@@ -543,3 +559,32 @@ def test_a_lot_receives_whole_the_report_it_builds_on_even_joined_or_after_a_res
     # Lot 2 needs lot 1, carried out with lot 0: the shared report arrives whole; lot 3 only needs lot 2.
     assert set(seen[2]) >= {0} and len(seen[2][0]) > 2000 and 1 not in seen[2]
     assert len(seen[3][0]) < 700
+
+
+def test_an_old_failure_is_recognised_in_a_project_with_subtests(world):
+    """« 24 subtests passed » in the last line hid the count: an old failure then cost two useless corrections."""
+    (world.root / 'test_old.py').write_text(
+        'import unittest\n\nclass T(unittest.TestCase):\n    def test_old(self):\n        self.fail("connu")\n\n'
+        '    def test_parts(self):\n        for i in range(3):\n            with self.subTest("part", i=i):\n                self.assertNotEqual(i, 1)\n\n'
+        '    def test_fine(self):\n        for i in range(3):\n            with self.subTest(i=i):\n                pass\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'test_old.py')
+    sh(world.root, 'commit', '-m', 'échec ancien')
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered', world.runs.run(run_id)['message']
+    result = world.runs.run(run_id)['tests']['results'][0]
+    assert result['deja_avant'] == ['test_old.py::T::test_old', 'test_old.py::T::test_parts'] and not result['nouveaux']
+    assert dev.calls.count('write') == 1                         # nothing to correct: no call for it
+    assert orchestrator.tally(result)[0].startswith('2 en échec')
+
+
+def test_an_approved_result_nobody_can_improve_waits_for_the_user_not_for_an_agent(world):
+    def build(cwd, prompt):
+        if dev.calls.count('write') == 1:
+            bad(cwd, prompt)                                     # the tests refuse it, the review approves, nobody corrects
+    dev = Scripted('dev', build=build)
+    chain, run_id = world(dev, Scripted('relecteur', build=lambda c, p: None))
+    assert chain.execute(run_id) == 'attention'
+    run = world.runs.run(run_id)
+    assert 'Nouveaux échecs' in run['message'] and 'Aucun agent' not in run['message']
+    assert run['branch'] not in sh(world.root, 'branch', '--list', run['branch'])

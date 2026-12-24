@@ -105,3 +105,14 @@ def test_structured_provider_receives_schema(project):
             assert set(schema['required']) == set(Store.FRAMING_FIELDS)
             return response()
     analyze(store, p, 'Idea', {}, [], Provider())
+
+
+def test_every_requirement_goes_to_a_lot_or_to_the_next_missions():
+    from framing import suivre
+    payload = {'requirements': ['Export CSV', 'Hors ligne', 'Import', 'Graphes', 'Impression'], 'lots': ['A', 'B']}
+    lignes, notes = suivre(payload, ['1 | lot 1, 2', 'R2 | règle', '3 | partie 1 | Import des fichiers lourds', '4 | suite | Graphes animés',
+                                     '5 | lot 7', '9 | lot 1', 'n’importe quoi'])
+    assert [x.split(' : ', 1)[1] for x in lignes] == ['Import des fichiers lourds', 'Graphes animés', 'Impression']
+    assert all(x.startswith('route | ajouter | - | ') for x in lignes) and len(notes) == 1 and 'Impression' in notes[0]
+    assert suivre(payload, []) == ([], ['L’IA n’a pas dit quelle étape répond à chaque exigence : à vérifier avant de valider.'])
+    assert suivre(payload | {'lots': []}, []) == ([], [])

@@ -238,7 +238,7 @@ class DashboardView(QWidget):
         send.addWidget(self.intent_note, 1)
         self.send_btn = QPushButton("Envoyer")
         self.send_btn.setObjectName("PrimaryButton")
-        self.send_btn.setIcon(icon("haut", "#F0F8FF", 14))
+        self.send_btn.setIcon(icon("haut", PALETTE["on_primary"], 14))
         self.send_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.send_btn.clicked.connect(self._submit)

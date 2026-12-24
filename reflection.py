@@ -221,6 +221,19 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     return framing_id, agent.id
 
 
+def classer(pool, cancel=None):
+    """One question per batch of statements, answered from its text alone, by whichever allowed agent is available."""
+    def demander(regles, donnees, schema, fort):
+        with tempfile.TemporaryDirectory(prefix='lecture-', ignore_cleanup_errors=True) as vide:
+            pose = lambda a: (a.written_once() if fort else a.lighter()).run(
+                regles + '\n\n--- DONNÉES ---\n' + donnees, cwd=vide, mode=READ, schema=schema, cancel=cancel).data
+            data, _ = _call(pool, pool.coordinator(), pose, cancel, select=lambda exclus: pool.coordinator(exclude=exclus))
+        if not isinstance(data, dict) or set(schema['required']) - set(data):
+            raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
+        return data
+    return demander
+
+
 def second_opinion(framing, root, pool, *, author=None, cancel=None):
     """Ask another agent to criticise a framing; return (agent_id, opinion)."""
     author = author or pool.coordinator().id

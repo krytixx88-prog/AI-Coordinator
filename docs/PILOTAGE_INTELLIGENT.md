@@ -15,12 +15,12 @@ Séparer quatre dimensions : nature de l'élément (idée, fondation, exigence, 
 Palette commune, texte obligatoire avec la couleur :
 | Couleur | Valeur | Sens et libellés contextuels |
 |---|---|---|
-| Vert | #75B99A | Validé, Établi (fondation acceptée), preuve suffisante pour le type |
-| Bleu | #789BC8 | En cours, En étude |
-| Ambre | #D5AE65 | À tester, À confirmer, À vérifier |
+| Vert | #78C6A0 | Validé, Établi (fondation acceptée), preuve suffisante pour le type |
+| Bleu | #8DB5E5 | En cours, En étude |
+| Ambre | #D9AC63 | À tester, À confirmer, À vérifier |
 | Orange | #DF9259 | À corriger, incohérence constatée |
-| Rouge | #D76B73 | Bloqué, obstacle réel |
-| Gris violet | #92909B | Suspendu, décision volontaire |
+| Rouge | #E47878 | Bloqué, obstacle réel |
+| Gris violet | #ABA8B6 | Suspendu, décision volontaire |
 | Gris | #737B85 | À réaliser, À étudier, Inconnu (libellés distincts) |
 Les états exacts s'adaptent au type : idée à étudier/en étude/acceptée/refusée ; fondation détectée/à confirmer/établie/à réviser ; travail à réaliser/en cours/suspendu/bloqué/réalisé ; validation non vérifiée/à tester/à corriger/validée. Refusé reste neutre, hors périmètre actif ; jamais assimilé à un échec technique. Conserver les états métier existants lorsqu'ils portent une distinction utile ; mapping UI commun plutôt que migration arbitraire.
 Sur un parent afficher état principal et synthèse des validations enfants pertinentes (ex. En cours · 2 à tester · 1 bloqué). Ne pas déclarer bloqué tout le parent si un sous-chantier indépendant peut avancer. Priorité distincte, fondée sur une source ou une décision. Statuts historiques importés avec provenance et niveau de preuve : déclaré dans un document, corroboré par code, test automatisé constaté, validation réelle documentée, confirmation utilisateur. Ne pas confondre citation et vérification sémantique.
@@ -34,7 +34,7 @@ R3 : cache local hors projet, lié à identité projet, révision, empreintes de
 R4 : restituer chantiers/sous-chantiers, priorités, dépendances, validations historiques, travaux restants et prochaines étapes ; chaque élément sourcé ou explicitement inconnu. Hiérarchie réelle, pas seulement préfixes textuels. Contrôler limites de 25/40 éléments : ne pas tronquer silencieusement ; lots bornés si nécessaire, sans dupliquer. Proposer consolidation des incohérences documentaires, sans modifier le projet avant autorisation. Validation groupée des fondations avec exceptions et détails ; aucune création fictive de mission. Ne pas perdre les décisions existantes lors d'une nouvelle analyse.
 
 ## 5. Structure et pilotage — R5 étendu
-Conserver navigation et design UX_UI_V1 : arbre dépliable à gauche, détail à droite, cartes graphite #202328/#20242A, bordures #303640, accent #789BC8, pictogrammes linéaires, Segoe UI. États colorés cohérents sur Projet, Structure, Missions et cadrage ; barre fine seulement si progression mesurable. Titres lisibles, détail complet accessible, pas de texte tronqué sans accès au contenu.
+Conserver navigation et design UX_UI_V1 : arbre dépliable à gauche, détail à droite, cartes graphite #242932/#2B313C, bordures #3A414E, accent #8DB5E5, pictogrammes linéaires, Segoe UI. États colorés cohérents sur Projet, Structure, Missions et cadrage ; barre fine seulement si progression mesurable. Titres lisibles, détail complet accessible, pas de texte tronqué sans accès au contenu.
 Détail sélectionné : intitulé, état, priorité si connue, avancement justifié, résumé actuel, prochaine étape, dépendances/blocages, preuves et sources repliables, missions liées. Actions sous forme de cartes compactes conformes aux huit cartes Projet (icône, titre, description courte), pas de liste noire étrangère au design. Exemples selon contexte : Poursuivre le chantier, Analyser les travaux restants, Vérifier les acquis, Consulter les sources. Idée : Approfondir ou cadrer ; fondation : Examiner/actualiser ; à tester : Préparer la validation ; à corriger : Préparer la correction ; bloqué : Examiner le blocage ; suspendu : Préparer la reprise ; mission active : Voir la mission. Ne montrer que les actions réellement possibles, sans doublons. Une action prépare la demande avec identifiant, sources, état et périmètre, sans appel IA avant envoi ni modification avant confirmation. Réutiliser le parcours existant. Éviter une seconde mission concurrente sur le même périmètre ; expliquer conflit ou dépendance. Missions affiche les missions réellement créées et leurs étapes, pas des chantiers importés transformés en exécutions.
 Projet résume le même référentiel et prochaine action utile ; Outils distingue catalogue global, outils compatibles/autorisation par projet, présence locale et capacité réelle de lancement. Un outil simplement référencé n'est ni installé ni utilisable ; préciser pourquoi, usage et action possible. Pas de nouveau lanceur universel ni installation implicite. Paramètres garde les vérifications détectées/configurées, résultat réel et limites.
 

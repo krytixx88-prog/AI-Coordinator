@@ -174,15 +174,16 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertLess(susp_home.technical_readiness.percent or 0, 100)
 
     def test_theme_follows_the_validated_palette(self) -> None:
-        self.assertEqual(PALETTE["bg_canvas"], "#141619")
-        self.assertEqual(PALETTE["bg_surface"], "#202328")
-        self.assertEqual(PALETTE["accent"], "#789BC8")
+        # Couleurs de docs/design/reference/rc6
+        self.assertEqual(PALETTE["bg_canvas"], "#191C21")
+        self.assertEqual(PALETTE["bg_surface"], "#242932")
+        self.assertEqual(PALETTE["accent"], "#8DB5E5")
         # Palette sémantique commune (PILOTAGE_INTELLIGENT, section 3)
-        self.assertEqual(PALETTE["status_ok"], "#75B99A")
-        self.assertEqual(PALETTE["status_alert"], "#D76B73")
-        self.assertEqual(PALETTE["status_wait"], "#D5AE65")
+        self.assertEqual(PALETTE["status_ok"], "#78C6A0")
+        self.assertEqual(PALETTE["status_alert"], "#E47878")
+        self.assertEqual(PALETTE["status_wait"], "#D9AC63")
         self.assertEqual(PALETTE["status_fix"], "#DF9259")
-        self.assertEqual(PALETTE["status_hold"], "#92909B")
+        self.assertEqual(PALETTE["status_hold"], "#ABA8B6")
 
         qss = build_stylesheet()
         self.assertIn("Segoe UI", qss)
@@ -195,6 +196,19 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertNotIn(PALETTE["bg_canvas"], canvas_block)
         self.assertIn("transparent", canvas_block)
 
+
+    def test_every_text_colour_is_readable_and_no_view_brings_its_own(self) -> None:
+        import re
+        from pathlib import Path
+
+        from ai_coordinator_gui.theme import contrast
+        for front in ("text_primary", "text_secondary", "text_muted", "accent", "status_ok", "status_alert", "status_wait", "status_fix", "status_hold"):
+            for back in ("bg_canvas", "bg_surface", "bg_elevated", "bg_input"):
+                self.assertGreaterEqual(contrast(PALETTE[front], PALETTE[back]), 4.5, (front, back))
+        for front, back in (("nav_active", "bg_selection"), ("text_primary", "bg_selection"), ("on_primary", "primary")):
+            self.assertGreaterEqual(contrast(PALETTE[front], PALETTE[back]), 4.5, (front, back))
+        for path in (Path(__file__).resolve().parents[1] / "src/ai_coordinator_gui/views").glob("*.py"):
+            self.assertEqual(re.findall(r"#[0-9A-Fa-f]{6}\\b", path.read_text(encoding="utf-8")), [], path.name)
 
     def test_v03_architecture_and_separation_of_concerns(self) -> None:
         # Aucun import Qt dans models / viewmodels / services

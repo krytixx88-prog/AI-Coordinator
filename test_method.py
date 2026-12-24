@@ -502,16 +502,6 @@ def test_the_roadmap_is_one_list_and_a_parent_is_not_counted_with_its_children()
     assert 'Prérequis : M2' in method.contexte(items[2], items)
 
 
-def test_coverage_names_the_sections_no_element_cites():
-    items = method.reference(reprise('architecture | ajouter | - | Moteur local. [docs/A.md:12]',
-                                     'exigences | ajouter | - | Hors ligne. [docs/D.md 22/12]'))
-    part = lambda s, l, f, t, p: {'source': s, 'ligne': l, 'fin': f, 'texte': t, 'phase': p}
-    found = method.couverture(items, [part('docs/A.md', 10, 20, 'Moteur', 'architecture'), part('docs/A.md', 21, 30, 'Voix', 'architecture'),
-                                      part('docs/D.md', 1, 9, 'Tapis (22/12/2026)', 'exigences')])
-    assert found['architecture'][:2] == (1, 2) and found['architecture'][2][0]['texte'] == 'Voix'
-    assert found['exigences'][0] == 0      # a date alone names no section
-
-
 def test_a_huge_reference_keeps_the_rules_and_what_the_request_is_about():
     lines = ['vision | ajouter | - | But.', 'exigences | ajouter | - | Hors ligne.']
     lines += [f'route | ajouter | @c{n} | Chantier {n} du domaine général à terminer.' for n in range(200)]
@@ -523,7 +513,3 @@ def test_a_huge_reference_keeps_the_rules_and_what_the_request_is_about():
     assert len(said) < 3500 and 'Hors ligne' in said and 'Convoyeur vertical' in said and 'éléments sans rapport' in said
 
 
-def test_a_section_set_aside_with_a_reason_is_not_an_omission():
-    part = {'source': 'A.md', 'ligne': 1, 'fin': 5, 'texte': 'Histoire', 'phase': 'architecture', 'empreinte': 'e1'}
-    assert method.couverture([], [part], {'e1'})['architecture'][2][0]['ecartee']
-    assert not method.couverture([], [part])['architecture'][2][0]['ecartee']

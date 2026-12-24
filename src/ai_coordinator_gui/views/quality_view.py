@@ -29,9 +29,11 @@ from ..models import ExecutorActionResult, ProjectLiveSnapshot, ReportSummary
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.facts import constat, text as fait
 from ..widgets.status_badge import StatusBadge
 from ..widgets.pulse import Pulse, beside
 from ..workers import StoppableTaskController, TaskRunner, TaskWorker
+from .missions_view import duration_text
 
 
 class QualityView(QWidget):
@@ -104,11 +106,18 @@ class QualityView(QWidget):
         self.tests_run_btn.setToolTip("Valide puis lance ces tests sur une copie temporaire du projet, sans IA.")
         self.tests_run_btn.clicked.connect(self._run_tests)
         buttons.addWidget(self.tests_run_btn)
+        self.tests_stop_btn = QPushButton("Arrêter")
+        self.tests_stop_btn.setToolTip("Interrompt les tests et supprime leur copie temporaire. Votre projet n'est pas touché.")
+        self.tests_stop_btn.clicked.connect(self._stop_tests)
+        self.tests_stop_btn.hide()
+        buttons.addWidget(self.tests_stop_btn)
         buttons.addStretch()
         for widget in (name, self.tests_state):
             card.addWidget(widget)
         card.addLayout(beside(self.tests_result, self._tests))
         card.addLayout(buttons)
+        self.tests_details = DisclosureRow("Détail du résultat", show_top_hairline=False)
+        card.addWidget(self.tests_details)
         # Le coordinateur choisit et adapte les tests ; cette commande ne sert qu'au dépannage
         self.tests_diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
         self.tests_diagnostic.body_layout.addWidget(self.tests_edit)
@@ -408,10 +417,36 @@ class QualityView(QWidget):
             text = "Aucun résultat mesuré ici."
         else:
             failed = sum(r["status"] != "passed" for r in measure["results"])
-            text = (f"Dernier résultat : {'réussi' if not failed else f'{failed} commande(s) en échec'}, le "
+            text = (f"Dernier résultat : {'réussi' if not failed else 'des tests échouent'}, le "
                     + time.strftime("%d/%m/%Y à %H:%M", time.localtime(measure["at"]))
-                    + ("." if checks["current"] else ", sur une version plus ancienne du projet."))
+                    + (", sur la version actuelle du projet." if checks["current"] else ", sur une version plus ancienne du projet. Relancez-les pour la version actuelle."))
         self.tests_result.setText(text)
+        self._show_details(measure, service.tests_de_mission(project.coordination_id))
+
+    def _show_details(self, measure: dict | None, mission: dict | None) -> None:
+        """Ce qui a été lancé, écarté et pourquoi : version active et branche de mission ne sont jamais confondues."""
+        from orchestrator import tally
+
+        self.tests_details.clear_body()
+        for title, source in (("Version active du projet", measure), ("Dernière mission", mission)):
+            if not source or not source["results"]:
+                continue
+            spent = sum(r.get("duration_s") or 0 for r in source["results"])
+            where = f"version {source['commit'][:8]}" + (f", branche {source['branch']}" if source.get("branch") else "")
+            self.tests_details.body_layout.addWidget(fait(f"{title} · {where} · {duration_text(spent)}", "cardTitle"))
+            for result in source["results"]:
+                said, left_out, why = tally(result)
+                state, tone = ("Réussi", "status_ok") if result["status"] == "passed" else ("Échec", "status_alert")
+                self.tests_details.body_layout.addWidget(constat(f"{state}" + (f" : {said}" if said else ""), tone))
+                for name, values in (("Ignorés par le projet", why), ("Écartés par la commande", left_out)):
+                    if values:
+                        self.tests_details.body_layout.addWidget(fait(f"{name} : " + ", ".join(values), "subtitle"))
+        self.tests_details.setVisible(self.tests_details.body_layout.count() > 0)
+
+    def _stop_tests(self) -> None:
+        self.tests_stop_btn.setEnabled(False)
+        self.tests_result.setText("Arrêt des tests…")
+        self._vm.coordination.cancel_reflection()
 
     def _save_tests(self) -> None:
         project = self._snapshot.project
@@ -444,6 +479,8 @@ class QualityView(QWidget):
     def _tests_enabled(self, enabled: bool) -> None:
         for widget in (self.tests_edit, self.tests_save_btn, self.tests_run_btn):
             widget.setEnabled(enabled)
+        self.tests_stop_btn.setVisible(not enabled)
+        self.tests_stop_btn.setEnabled(not enabled)
 
     def _is_busy(self) -> bool:
         return self._thread is not None and self._thread.isRunning()

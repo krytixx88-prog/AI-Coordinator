@@ -16,6 +16,7 @@ WRITABLE = ('vision', 'exigences', 'architecture', 'route', 'qualite', 'livraiso
 ACTIONS = ('ajouter', 'modifier', 'retirer', 'terminer')
 LABELS = dict(PHASES)
 MAX_CHANGES = 40
+ENONCES_MAX = 6000          # the documents' own words given with one element pursued
 MAX_TAKEOVER = 240         # a takeover lists what the documents hold, it does not summarise it
 HERE = 'ici'               # added and delivered by the same mission
 PAST = 'acquis'            # already done before the project was imported, a document says so
@@ -199,17 +200,6 @@ empty, releve holds only new or edited lines: change the elements concerned with
 new ones, set aside what is already there. Keep proposal, critique and the other fields short."""
 
 
-FOUNDING = """
-Lines marked §vision, §exigences or §architecture are whole sections of the founding documents, each with its first
-statements; the mark is a hint, the content decides the phase. They replace the limit of 12 lines outside route:
-write one line per distinct intention, requirement, permanent rule, contract or architecture choice still in force, at
-most 60 in all, and join sections that say the same thing. Take over what the user asked and what the design is, with
-the figures and limits that define it. Set aside, with the reason, history, changelogs, procedures and what a later
-section replaces. A target still to build is stated as a target, never as done. Never turn a section into a route line
-unless it lists work the reference does not hold. Two sections that contradict each other: keep the most recent decision
-and say so in critique."""
-
-
 def _releves(texte):
     """['R12', 'R13'...] for « R12-R13, R20 »."""
     ids = []
@@ -289,6 +279,7 @@ def reference(framings, outcome=lambda framing_id: None):
                         if lu['ici']:
                             items[key]['state'] = _state(outcome(framing['id']))
                         reperes[lu['repere']] = key
+                        items[key]['repere'] = lu['repere']
                         _preciser(items[key], lu)
                         a_relier.append((items[key], lu))
                         continue
@@ -452,30 +443,6 @@ def importes(items, framings):
     return {i['id'] for i in items if dernier(i)['framing'] in reprises}
 
 
-def couverture(items, sections, lues=()):
-    """{phase: (cited, total, [sections never cited])} : local comparison with the documents themselves.
-
-    ``lues`` : fingerprints a validated takeover already examined; set aside then with a reason, not forgotten."""
-    nu = lambda t: re.sub(r'[^a-z0-9]+', ' ', ''.join(
-        c for c in unicodedata.normalize('NFD', t.lower()) if not unicodedata.combining(c))).strip()
-    cites = {}
-    for item in items:
-        if item['state'] != 'retiré':
-            for source in sources_de(item['text'])[1]:
-                trouve = re.match(r'([\w./-]+\.\w+)(?::(\d+))?\s*(.*)', source)
-                if trouve:
-                    cites.setdefault(trouve[1], []).append((int(trouve[2] or 0), nu(trouve[3])))
-    resultat = {}
-    for section in sections:
-        titre = nu(section.get('titre') or section['texte'].split(' — ')[0])
-        vue = any(section['ligne'] <= ligne <= section['fin'] if ligne else re.search('[a-z]{4}', mots) and (mots in titre or titre in mots)
-                  for ligne, mots in cites.get(section['source'], ()))
-        cite, total, oublis = resultat.get(section['phase'], (0, 0, []))
-        resultat[section['phase']] = (cite + vue, total + 1, oublis if vue else [
-            *oublis, section | {'ecartee': section.get('empreinte') in lues}])
-    return resultat
-
-
 def liens(items):
     """(elements by identifier, children by parent), built once for a whole tree."""
     enfants = {}
@@ -495,6 +462,10 @@ def contexte(item, items, runs=(), index=None):
     lignes = [f"Élément {item['id']} : {texte}", f"État : {item['state']}" + (f", preuve : {item['proof']}" if item.get('proof') else '')]
     if item.get('parent') in par_id:
         lignes.append('Dans : ' + nom(par_id[item['parent']]))
+    if item.get('enonces'):
+        from exigences import verbatim
+        lignes += ['Exigences écrites dans les documents, à respecter mot pour mot :',
+                   *verbatim({item['id']: item['enonces']}, item['text'], ENONCES_MAX)]
     attend = [par_id[d] for d in item.get('depends', ()) if d in par_id]
     for titre, liste in (('Prérequis', attend), ('Déjà réalisé, à ne pas refaire', faits), ('Reste à faire', reste)):
         if liste:
@@ -716,11 +687,11 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         mine = [i for i in items if i['phase'] == key and i['state'] != 'retiré']
         lines, children = [('Constat', proof or 'Aucun élément validé.')], [leaf(i) for i in mine]
         if couvert and key in couvert:
-            cite, total, oublis = couvert[key]
-            lines.append(('Couverture de vos documents', f'{cite} section{"s" * (cite > 1)} sur {total} '
-                          f'citée{"s" * (cite > 1)} par un élément du référentiel.' + ('' if not oublis else '\nNon citées :\n' + '\n'.join(
-                              f"{'Écartée à la reprise · ' if s.get('ecartee') else ''}{s['source']}:{s['ligne']} · {short(s.get('titre') or s['texte'].split(' — ')[0], 70)}" for s in oublis[:40])
-                              + (f'\net {len(oublis) - 40} autres' if len(oublis) > 40 else ''))))
+            c = couvert[key]
+            montre = lambda titre, ls: '' if not ls else f'\n{titre} :\n' + '\n'.join(ls[:40]) + (f'\net {len(ls) - 40} autres' if len(ls) > 40 else '')
+            lines.append(('Couverture de vos documents', f"{c['gardes']} énoncés sur {c['total']} conservés mot pour mot, {c['exclus']} exclus avec leur raison, " +
+                          (f"{c['proposes']} lus et proposés, en attente de votre validation, " if c.get('proposes') else '')
+                          + f"{c['non_lus'] - c.get('proposes', 0)} jamais lus." + montre('Jamais lus', c['a_lire'] if c['non_lus'] > c.get('proposes', 0) else []) + montre('Exclus', c['raisons'])))
         if key == 'route':      # one list for both phases: shown once, as a tree, under development
             if mine:
                 compte = {}

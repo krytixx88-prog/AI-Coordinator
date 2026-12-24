@@ -340,13 +340,67 @@ de route peut couvrir la même idée. Reprise faite ensuite : C14.
 Lecture relancée sans fin quand elle durait plus de 3 s, donc sur un grand projet : reproduite, corrigée.
 **Contrôles de C13 et C14.** Suite complète Windows/Python 3.12 en dix parts : 508 réussis, 1 ignoré (lien symbolique, C8) ; un nouveau test trop pressé sous charge, corrigé puis rejoué avec son groupe. Aucune part n'a appelé une vraie IA. FICSIT AI et `main` inchangés.
 
+**C15, lecture exhaustive des documents, 24/12.** Cause des oublis : les sections étaient coupées à 420 caractères avant d'être lues (79 sur 86 dans FICSIT AI). La troncature est supprimée.
+Chaque puce, ligne de tableau, paragraphe ou bloc devient un énoncé suivi, avec sa ligne d'origine. L'IA les classe par paquets sauvegardés un à un ; l'application contrôle ensuite, sans IA : réponse absente, exclusion sans remplaçant, règle de sécurité ou valeur chiffrée perdue. Seuls ces doutes sont relus. Ce qui reste incertain est gardé sous « À classer ». Un document inchangé n'est jamais relu.
+
+| Mesure réelle sur FICSIT AI (lecture seule) | Résultat |
+|---|---|
+| Énoncés | 1 077 : 743 conservés mot pour mot, 334 exclus avec leur raison, aucun sans réponse |
+| Appels | 5, dont 1 relecture de 54 doutes ; 7 min |
+| Exclusions relues une à une | 334 : aucune injustifiée trouvée. L'exclusion de l'escorte, douteuse à première vue, vient bien de `DECISIONS.md` ligne 91 |
+| Points perdus par la proposition précédente | Tous retrouvés : accès local avec jeton, charge de 1 000 machines, détour limité à 30 % + 4 m, consentement jamais mémorisé, comparaison avant et après, Test Lab d'abord |
+| Contradictions signalées | 12, avec document et ligne |
+
+Limite : la lecture et ma vérification viennent toutes deux de Claude ; un contrôle par une autre IA attend Codex. La proposition est déposée dans l'application, **non validée**.
+
+**C16, découpage, rythme et continuité, 24/12.** Plus de limite fixe de huit étapes : la taille conseillée dépend du forfait restant, des durées déjà observées et des tests. Regrouper économise des appels ; paralléliser fait gagner du temps : l'orchestrateur choisit selon ces mêmes faits et écrit son choix dans l'activité. Chaque exigence du cadrage reçoit une place (étape, règle, déjà partielle, suite) ; ce qui n'en a pas devient « Reste à faire » dans la feuille de route. Les critères non remplis, réserves et missions inachevées sont transmis au cadrage suivant. Testé avec IA simulées, plus l'essai réel ci-dessous.
+
+**Comparaison réelle, 24/12.** Même demande de quatre modules, exigences écrites dans le projet, même Claude, deux copies d'un projet jetable. Contrôle caché écrit avant les essais. Un seul essai par méthode, sans mesure du temps humain.
+
+| | Claude seul | AI Coordinator |
+|---|---|---|
+| Contrôle caché | 8 sur 8 | 8 sur 8 |
+| Durée | 84 s | 295 s, dont 17 s perdues par le défaut ci-dessous |
+| Appels ; jetons écrits | 1 ; 9 924 | 8 ; 37 066 (6 ; 35 753 sans le défaut) |
+| Tests lancés | Aucun : Claude ne disposait pas de commandes dans cet accès | 41 réussis, l'échec ancien reconnu |
+| Contrôle | Aucun | Relecture par la même IA, 11 critères sur 11 |
+| Choix ambigu (promotion au-delà de 50 %) | Tranché et dit dans le code | Question posée avant de commencer |
+| Projet pendant le travail | Modifié directement | Intact, résultat dans une branche |
+
+- **Aucun gain de temps ni de quota ici** : 3,3 à 3,5 fois plus long, 3,6 à 3,7 fois plus de jetons, pour la même qualité. La cible de 1,2 n'est pas atteinte. L'écart est moindre que sur une petite tâche (4 à 5,5).
+- **Constaté en réel** : deux étapes réunies en un appel, deux autres menées en même temps (13 s gagnées), trois niveaux de modèle selon la difficulté.
+- **Où part le temps** : cadrage 108 s, puis plan 77 s, soit les deux tiers. Le plan redit en partie le cadrage, déjà découpé et détaillé : c'est la prochaine économie à étudier.
+- **Défaut trouvé par l'essai, corrigé.** Quand un projet utilise des sous-tests, le bilan de pytest n'était plus lu : un échec ancien passait pour nouveau, coûtait deux appels et arrêtait la mission. Mission reprise avec le code corrigé et tout appel d'IA interdit : livrée en 2,7 s, échec ancien nommé, aucune correction. Autre correction : un résultat approuvé que personne ne sait améliorer attend la décision de l'utilisateur, au lieu d'annoncer « aucun agent disponible ».
+
+### Mise en conformité rc6 — matrice de suivi
+Établie depuis l'audit utilisateur de la rc6 et les [sept références](design/reference/rc6/README.md). Preuves : **T** test automatique (IA simulée), **É** écran regardé avec les vraies données copiées, **R** usage réel. Rien ici ne vaut avis de l'utilisateur.
+
+| Observation | Exigence | État initial | Correction | Preuve |
+|---|---|---|---|---|
+| Écrans ternes, états peu distincts | UX5, UX7 | Couleurs en partie écrites dans les écrans | Palette de la référence 07 dans `theme.py`, cases, survols et sections lisibles | T : contraste d'au moins 4,5 pour chaque texte, aucune couleur propre à un écran ; É |
+| Projet actif peu visible | UX2 | Liste ordinaire | Projet encadré ; description et fondations dépliables | É |
+| Fondations en liste brute | UX4, F1 | Une longue liste | Une section par catégorie ; nouveau, modifié, précisé, conservé ; source et texte exact sur place ; contradictions à part | T, É |
+| Origine des informations confondue | F2 | Lu et validé mélangés | « Lus et proposés, en attente de votre validation » séparé de « conservés » et « jamais lus » | T, É |
+| Exigences oubliées | F1, QF1 | Sections tronquées | C15 | T, R |
+| Rapport à ouvrir pour comprendre une mission | UX4 | Fichier Markdown | Résultat, remarques, critères, fichiers et agents dans la page ; « Contrôle non indépendant » affiché | T, É |
+| Quotas illisibles | UX8 | Une ligne de texte | Une jauge par période avec sa date de renouvellement ; sans donnée, aucune jauge | T, É |
+| Autorisation et disponibilité confondues | F5 | Un seul état | Case d'activation, état du raccordement et preuves séparés ; « Non activé » distinct | É |
+| Tableau des outils dense | UX4 | Outils inutiles au même niveau | Trois chiffres, conseil, outils non nécessaires repliés ; outil distant « Dans le projet », jamais « Non installé » | T, É |
+| Résultats de tests ambigus | Q7 | Réussi ou non | Réussis, ignorés et écartés avec raison, durée, version ; version active et branche de mission séparées ; arrêt sans risque | T, É |
+| Restauration jamais essayée | Q6 | Sauvegardes seulement | Sauvegarde d'avant rc6 restaurée dans un dossier neuf : 25 fichiers identiques, bases intègres, lue par la rc7 | Essai sur copie |
+
+Déjà en place, réutilisé sans changement : activité réelle et silence anormal signalés, reprise automatique, échecs anciens distingués, retrait d'un projet sans suppression de ses fichiers, catalogue général des IA, veille hebdomadaire.
+Reste ouvert : avis de l'utilisateur à l'écran, second contrôle indépendant.
+
+**Contrôle d'ensemble de la rc7.** Suite complète unique, Windows/Python 3.12, dix parts : 524 réussis, 1 ignoré (lien symbolique, C8), 1 échec. L'échec venait de l'IA simulée des tests, modifiée par ce chantier, et non de l'application ; corrigé, puis les 98 tests des fichiers touchés rejoués sans échec. Aucune part n'a appelé une vraie IA. FICSIT AI et `main` inchangés.
+
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.
 
 | Exigence | État | Reste à faire | Qui |
 |---|---|---|---|
 | UX9 attente visible | **Corrigé**, testé | La demande envoyée disparaissait en quittant son écran. Projet la montre avec sa durée, son accès et son échec ; la proposition y apparaît seule à la fin. À confirmer à la souris | Utilisateur |
-| UX5, UX7 hiérarchie et rendu | Non prouvé | Comparer chaque écran aux maquettes, taille réduite comprise. Connu : Structure affiche « 26 % » et « 0 % » côte à côte | Agent |
+| UX5, UX7 hiérarchie et rendu | Amélioré | Écrans comparés aux références rc6, trois regardés aussi à la taille minimale (960 × 640) ; avis à donner | Utilisateur |
 | UX10 clavier et états | Partiel | Neuf écrans : chaque commande visible est accessible par Tab et porte un nom. Parcours complet au clavier et lecteur d'écran non essayés | Agent |
 | UX1 temps humain | Non mesuré | Mesurer une demande réelle | Utilisateur |
 | Q1 performance | Mesuré | Médianes sur la copie des données : Projet 191 ms, Structure 170 ms, autres écrans moins de 10 ms, « Actualiser » 511 ms. Un seul PC, sans affichage réel | — |
@@ -356,7 +410,7 @@ Lecture relancée sans fin quand elle durait plus de 3 s, donc sur un grand proj
 | Q4 à Q6 pannes, concurrence, données | Testé | Arrêt brutal et restauration sur la version installée non démontrés | Agent |
 | Q9 compatibilité | Partiel | Mise à jour prouvée ; fenêtre minimale à deux échelles (150 et 225 %) : aucun texte simple coupé. Désinstallation et autre PC non essayés | Agent, utilisateur |
 | F3, F6, F7 plusieurs IA | Partiel | Chaîne avec deux IA avancées et relecture indépendante : Codex après le 26/12 à 23 h 39 | Quota |
-| F4 économie | Partiel | Petite tâche : 4 à 5,5 fois le temps de Claude seul, cible 1,2 | Décision |
+| F4 économie | Partiel | Petite tâche : 4 à 5,5 fois le temps de Claude seul ; quatre modules : 3,3 à 3,5 fois ; cible 1,2 | Décision |
 | F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |
 
 

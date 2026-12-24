@@ -9,10 +9,13 @@ from __future__ import annotations
 from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QScrollArea, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from ..theme import PALETTE
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.facts import chiffres, vider
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 from .workspace_dialogs import DATA, _label, _tree
@@ -21,6 +24,33 @@ DECISIONS = {"valide": "Autorisé", "rejete": "Refusé", "candidat": "À décide
 CRITERIA = {"licence": "Licence", "maintenance": "Maintenance", "securite": "Sécurité", "cout": "Coût",
             "compatibilite": "Compatibilité"}
 ORDER = ("pertinent", "à évaluer", "déjà exploité", "non nécessaire")
+
+
+PERTINENCE = {"déjà exploité": "status_ok", "pertinent": "accent", "à évaluer": "status_wait"}
+
+
+def presence(tool: dict) -> str:
+    """Où en est l'outil sur ce PC ; un service distant n'a rien à installer."""
+    if tool["present"]:
+        return "Présent"
+    if tool["installable"]:
+        return "Non installé"
+    return "Dans le projet" if tool["pertinence"] == "déjà exploité" else "Non vérifié"
+
+
+def conseil(tool: dict) -> str:
+    """Recommandation tirée des états réels, sans appel à une IA."""
+    if tool["decision_utilisateur"] == "rejete":
+        return "Vous l'avez refusé : le coordinateur ne l'utilise pas."
+    if tool["pertinence"] == "déjà exploité":
+        return "Déjà utile à ce projet : rien à faire."
+    if tool["pertinence"] == "non nécessaire":
+        return "Inutile pour ce projet aujourd'hui."
+    if not tool["evaluation"]:
+        return "Conseil : évaluer son bénéfice réel avant de l'ajouter au projet."
+    if not tool["present"] and tool["installable"]:
+        return "Conseil : l'installer pour que les missions s'en servent."
+    return "Évalué : à vous de l'autoriser ou non." if tool["decision_utilisateur"] != "valide" else "Autorisé et utilisable par les missions."
 
 
 class CatalogView(QWidget):
@@ -35,15 +65,28 @@ class CatalogView(QWidget):
         title = QLabel("Outils")
         title.setProperty("role", "pageTitle")
         layout.addWidget(title)
-        layout.addWidget(_label(
-            "Le coordinateur dit ce qui sert à ce projet et pourquoi ; vous décidez. Un outil autorisé et présent est lancé "
-            "quand une mission modifie des fichiers qu'il sait contrôler."))
+        intro = _label("Le coordinateur dit ce qui sert à ce projet et pourquoi ; vous décidez.")
+        intro.setToolTip("Un outil autorisé et présent est lancé quand une mission modifie des fichiers qu'il sait contrôler.")
+        layout.addWidget(intro)
         self.status = _label()
         layout.addLayout(beside(self.status, self._runner))
-        self.tree = _tree(["Outil", "Pour ce projet", "Votre décision", "Sur ce PC", "Rôle"], [230, 140, 130, 110])
+        self.tree = _tree(["Outil", "Pour ce projet", "Votre décision", "Sur ce PC", "Rôle"], [170, 120, 110, 110])
+        self.tree.setMinimumHeight(136)               # plusieurs lignes, même dans la plus petite fenêtre
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.tree.currentItemChanged.connect(lambda *_: self._details())
+        self.figures = QVBoxLayout()
+        layout.addLayout(self.figures)
         layout.addWidget(self.tree, 3)
+        self.unneeded = QPushButton()
+        self.unneeded.setObjectName("LinkButton")
+        self.unneeded.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.unneeded.setToolTip("Outils connus qui n'apporteraient rien à ce projet dans son état actuel.")
+        self.unneeded.clicked.connect(self._basculer)
+        self._all = False
+        layout.addWidget(self.unneeded, 0, Qt.AlignmentFlag.AlignLeft)
+        self.advice = _label("", "cardTitle")
+        layout.addWidget(self.advice)
         self.details = _label("", "")
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.details.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -146,13 +189,22 @@ class CatalogView(QWidget):
             row = QTreeWidgetItem([
                 tool["nom"], tool["pertinence"].capitalize(),
                 DECISIONS[tool["decision_utilisateur"]] + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
-                "Présent" if tool["present"] else "Non installé" if tool["installable"] else "—", tool["usage"] or ""])
+                presence(tool), tool["usage"] or ""])
             row.setData(0, DATA, tool)
             row.setToolTip(1, tool["analyse"])
             row.setToolTip(4, tool["usage"] or "")
+            for column, tone in ((1, PERTINENCE.get(tool["pertinence"])), (3, "status_ok" if tool["present"] else "text_muted")):
+                row.setForeground(column, QColor(PALETTE[tone or "text_muted"]))
             self.tree.addTopLevelItem(row)
+            row.setHidden(not self._all and tool["pertinence"] == "non nécessaire")
             if tool["url"] == kept:
                 self.tree.setCurrentItem(row)
+        count = {state: sum(t["pertinence"] == state for t in tools) for state in ORDER}
+        vider(self.figures)
+        self.figures.addWidget(chiffres([(str(count.get("déjà exploité", 0)), "Déjà exploités", "status_ok"),
+                                         (str(count.get("pertinent", 0)), "Pertinents", "accent"),
+                                         (str(count.get("à évaluer", 0)), "À évaluer", "status_wait")]))
+        self._unneeded()
         if self.tree.currentItem() is None and tools:
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self.tree.blockSignals(False)
@@ -161,6 +213,18 @@ class CatalogView(QWidget):
                                      if when else "Informations publiques pas encore lues."))
         self.raw.setPlainText(resume(report["resume"]) if report else "Aucune veille enregistrée.")
         self._details()
+
+    def _unneeded(self) -> None:
+        count = sum(self.tree.topLevelItem(i).data(0, DATA)["pertinence"] == "non nécessaire" for i in range(self.tree.topLevelItemCount()))
+        self.unneeded.setVisible(bool(count))
+        self.unneeded.setText(f"{'Masquer' if self._all else 'Afficher'} les outils non nécessaires ({count})")
+
+    def _basculer(self) -> None:
+        self._all = not self._all
+        for index in range(self.tree.topLevelItemCount()):
+            row = self.tree.topLevelItem(index)
+            row.setHidden(not self._all and row.data(0, DATA)["pertinence"] == "non nécessaire")
+        self._unneeded()
 
     def _current(self) -> dict | None:
         row = self.tree.currentItem()
@@ -182,7 +246,9 @@ class CatalogView(QWidget):
         self.comment.setVisible(bool(tool))
         if tool is None:
             self.details.setText("")
+            self.advice.setText("")
             return
+        self.advice.setText(f"{tool['nom']} · {conseil(tool)}")
         seen, lines = tool["veille"], [f"{tool['pertinence'].capitalize()}. {tool['analyse']}"]
         if study:
             lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", study["texte"]]

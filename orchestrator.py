@@ -20,10 +20,11 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from agents import ADVANCED, ECONOMY, READ, STANDARD, WRITE, AgentError, Choice, check_schema
+from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
 from local_history import active, merge, prefix, record, source
@@ -36,7 +37,39 @@ from ai_coordinator.executor.report import redact_secrets
 from ai_coordinator.executor.runner import run_allowlisted_command
 
 MAX_CORRECTIONS = 2
-MAX_PARALLEL = 2
+
+
+@dataclass(frozen=True)
+class Pace:
+    """How one mission trades calls for time. The defaults hold whenever the facts are unknown."""
+    parallel: int = 2          # steps written at the same time
+    files: int = 8             # beyond, one call would hold too much to do or to check well
+    chars: int = 6000
+    join_free: bool = True     # also join lots that could run side by side
+    lots: int = 8              # advised size of a mission, never a refusal
+    why: str = 'rythme habituel, forfait ou durées non connus'
+
+
+LONG_STEP_S, SMALL_LOT = 240, 600
+
+
+def pace(used, durations, tested, cores=None):
+    """Grouping against parallel work, from facts only: plan used (0 to 1 or None), observed durations, tests, machine."""
+    seen = durations.get('development', [])
+    long = len(seen) >= 3 and statistics.median(seen) >= LONG_STEP_S
+    if used is not None and used >= SPEND_SPARINGLY:
+        found = Pace(1, 12, 9000, True, 4, 'forfait bien entamé : le moins d’appels possible, une étape à la fois')
+    elif used is not None and used < .5 and long:
+        found = Pace(3 if (cores or os.cpu_count() or 1) >= 8 else 2, 8, 6000, False, 12,
+                     'forfait disponible et étapes longues : les étapes indépendantes avancent en même temps')
+    elif used is not None:
+        found = Pace(why='forfait suffisant : petites étapes regroupées, les autres en parallèle')
+    else:
+        found = Pace()
+    if not tested:             # nothing mechanical catches a slip: what one reading must check stays small
+        found = replace(found, files=min(found.files, 5), chars=min(found.chars, 4000), lots=min(found.lots, 6),
+                        why=found.why + ' ; sans test automatique, regroupements plus petits')
+    return found
 MAX_DIFF_CHARS = 60000
 MAX_PARTIAL_CHARS = 20000   # unfinished work handed to the next agent
 TEST_TIMEOUT_S = 1200.0
@@ -153,6 +186,9 @@ def pytest_head(argv):
     return None
 
 
+TOTAL = re.compile(r'^=*\s*((?:\d+ (?:subtests? )?\w+(?:, )?)+) in [\d.]+s', re.M)   # pytest's last line
+
+
 def failed_tests(output):
     """Names of the failed tests when the tool's own summary lists every one of them, else None."""
     count = re.search(r'^FAILED \((.+)\)', output, re.M)   # unittest
@@ -160,9 +196,10 @@ def failed_tests(output):
         names = [f'{name}' for name in re.findall(r'^(?:FAIL|ERROR): (.+)$', output, re.M)]
         expected = sum(int(n) for n in re.findall(r'(?:failures|errors)=(\d+)', count.group(1)))
     else:
-        total = re.search(r'^=*\s*((?:\d+ \w+(?:, )?)+) in [\d.]+s', output, re.M)
+        total = TOTAL.search(output)
         counts = {word.rstrip('s'): int(n) for n, word in re.findall(r'(\d+) (\w+)', total.group(1))} if total else {}
-        names = [line.split(' - ')[0].strip() for line in re.findall(r'^(?:FAILED|ERROR) (.+)$', output, re.M)]
+        names = [line.split(' - ')[0].strip() for line in
+                 re.findall(r'^(?:FAILED|ERROR|SUBFAILED.*?(?= \S+\.py::)) (.+)$', output, re.M)]
         expected = counts.get('failed', 0) + counts.get('error', 0)
     return sorted(set(names)) if names and len(names) == expected else None
 
@@ -204,7 +241,7 @@ def brief_results(results):
 def tally(result):
     """('1692 passed, 10 skipped', [tests left out of the command], [reasons of skipped tests])."""
     output = result.get('output', '')
-    count = re.findall(r'^=*\s*((?:\d+ \w+(?:, )?)+) in [\d.]+s', output, re.M)
+    count = TOTAL.findall(output)
     words = {'passed': 'réussis', 'failed': 'en échec', 'skipped': 'ignorés', 'deselected': 'écartés par la commande',
              'errors': 'en erreur', 'error': 'en erreur', 'xfailed': 'échecs attendus', 'xpassed': 'réussites inattendues'}
     said = ', '.join(f'{n} {words[w]}' for n, w in re.findall(r'(\d+) (\w+)', count[-1]) if w in words) if count else ''
@@ -681,7 +718,7 @@ def adoption(root, idea, earlier=None):
         'critique': ['Cette proposition vient de Git seul : aucune IA n’a encore lu ce travail.']}
 
 
-def levels(plan):
+def levels(plan, parallel=2):
     """Order steps by dependencies; steps of one level may run together."""
     left = {s['lot']: s for s in plan}
     done, result = set(), []
@@ -693,7 +730,7 @@ def levels(plan):
             group, used = [], set()
             for step in list(ready):
                 files = {f.replace('\\', '/').lower() for f in step['files']}
-                if not group or (len(group) < MAX_PARALLEL and files and used and not files & used):
+                if not group or (len(group) < parallel and files and used and not files & used):
                     group.append(step)
                     used |= files
                     ready.remove(step)
@@ -707,10 +744,9 @@ def levels(plan):
 
 
 NOTE_CHARS = 500           # what a lot is told of the others it does not build on
-BATCH_FILES, BATCH_CHARS = 8, 6000   # beyond, one call would hold too much to do or to check well
 
 
-def batches(plan, tested, done=()):
+def batches(plan, tested, done=(), rythme=Pace()):
     """The same plan with light, compatible lots joined: one call instead of several, nothing dropped.
 
     Joined only when each may go to the same modest level and nothing else has to come between them."""
@@ -729,8 +765,10 @@ def batches(plan, tested, done=()):
             for step in list(left):
                 own = {s['lot'] for s in batch}
                 if (light(step) and needed(step, tested=tested) == needed(first, tested=tested)
-                        and set(step['depends_on']) <= done | own and len(files | set(step['files'])) <= BATCH_FILES
-                        and sum(len(s['instructions']) for s in (*batch, step)) <= BATCH_CHARS):
+                        and set(step['depends_on']) <= done | own and len(files | set(step['files'])) <= rythme.files
+                        and sum(len(s['instructions']) for s in (*batch, step)) <= rythme.chars
+                        and (rythme.join_free or set(step['depends_on']) & own or files & set(step['files'])
+                             or len(step['instructions']) < SMALL_LOT and len(first['instructions']) < SMALL_LOT)):
                     batch.append(step)
                     files |= set(step['files'])
                     left.remove(step)
@@ -950,8 +988,15 @@ class Orchestrator:
             if run['corrections'] >= MAX_CORRECTIONS:
                 break
             if problems:
-                self._correct(run_id, payload, problems + self._finishing(run), control)
-                continue
+                try:
+                    self._correct(run_id, payload, problems + self._finishing(run), control)
+                    continue
+                except Suspended as exc:
+                    if (run['review'] or {}).get('verdict') != 'approved' or exc.waiting or exc.resume_at:
+                        raise
+                    # The review approves and nobody finds anything to change: the user reads the result, nothing is blocked.
+                    self.runs.event(run_id, f'Aucune correction trouvée, résultat conservé pour votre décision : {exc}')
+                    break
             finishing = self._finishing(run)
             if not finishing or run['corrections']:   # once: the result is already deliverable
                 break
@@ -964,7 +1009,8 @@ class Orchestrator:
         if correction['state'] != 'completed':
             self.runs.update_step(correction['id'], state='skipped',
                                   detail={'text': 'Aucune correction nécessaire.' if not problems
-                                          else 'Limite de corrections atteinte.'})
+                                          else 'Limite de corrections atteinte.' if run['corrections'] >= MAX_CORRECTIONS
+                                          else 'Le contrôle approuve le travail et aucune IA n’a trouvé de correction à faire.'})
         reserves = problems or self._reserves(run)
         if reserves:
             return 'attention', ('Vérifications non concluantes : ' + clip(' '.join(reserves), 600)
@@ -1350,18 +1396,26 @@ class Orchestrator:
     def _develop(self, run_id, payload, control):
         run = self.runs.run(run_id)
         done = [s['lot'] for s in self.runs.steps(run_id) if s['lot'] is not None and s['state'] == 'completed']
-        plan = batches(run['plan'], bool(run['commands']), done)
+        rythme = pace(self._plan_used(), self.runs.durations(run['project_id']), bool(run['commands']))
+        plan = batches(run['plan'], bool(run['commands']), done, rythme)
+        if len(run['plan']) - len(done) > 1:
+            self.runs.event(run_id, f'Organisation : {rythme.why}.')
         joined = [s for s in plan if s.get('with')]
         if joined:
             self.runs.event(run_id, 'Étapes regroupées, un seul appel chacune : ' + ' ; '.join(
                 ' et '.join(str(n + 1) for n in (s['lot'], *s['with'])) for s in joined) + '.')
-        for group in levels(plan):
+        for group in levels(plan, rythme.parallel):
             todo = [s for s in group if self._step(run_id, lot=s['lot'])['state'] != 'completed']
             if len(todo) > 1 and all(s['changes_files'] for s in todo):
                 self._parallel(run_id, payload, todo, control)
                 todo = [s for s in todo if self._step(run_id, lot=s['lot'])['state'] != 'completed']
             for spec in todo:
                 self._build(run_id, payload, spec, self._repo(run_id), control)
+
+    def _plan_used(self):
+        """Share of the plan used by the agent that would write, or None: never guessed."""
+        found = self.pool.select(level=STANDARD, write=True)
+        return self.pool.status(found.agent.id).used if found else None
 
     def _parallel(self, run_id, payload, group, control):
         """Build independent steps in separate worktrees, then merge them in order."""

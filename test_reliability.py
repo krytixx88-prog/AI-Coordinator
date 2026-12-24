@@ -1,4 +1,5 @@
 """Failures told apart, safe resume, evidence-based review and catalogue decisions."""
+import json
 import os
 import sys
 import time
@@ -423,3 +424,73 @@ def test_a_folder_replaced_by_a_junction_is_restored_without_writing_outside(wor
     assert chain.execute(run_id) == 'delivered'
     assert list(outside.iterdir()) == []
     assert sh(world.root, 'show', world.runs.run(run_id)['branch'] + ':data/a.txt').strip() == 'projet'
+
+
+def test_requirements_are_read_once_then_only_what_changed_and_reach_the_missions(world):
+    from workspace import RESUME, request
+    lus, demandes = [], []
+
+    def frame(cwd, prompt):
+        if '"enonces"' in prompt:
+            texte = json.loads(prompt.split('--- DONNÉES ---\n')[1])['enonces']
+            lus.append(texte)
+            ids = ', '.join(line.split()[0] for line in texte.splitlines() if not line.startswith('=='))
+            return {'elements': [{'ref': '@x', 'phase': 'exigences', 'texte': f'Règles, lecture {len(lus)}', 'ids': ids}],
+                    'rattachees': [], 'exclues': [], 'contradictions': []}
+        demandes.append(prompt)
+        fields = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
+        return fields | {'objective': 'x', 'acceptance': ['a'], 'method': []}
+
+    def ecrit(**fichiers):
+        for nom, contenu in fichiers.items():
+            (world.root / f'{nom}.md').write_text(contenu, encoding='utf-8')
+            sh(world.root, 'add', '--', f'{nom}.md')
+        sh(world.root, 'commit', '-m', 'docs')
+    regles = '# Exigences\n\n- La passerelle reste sur 127.0.0.1.\n- Un tapis fait 42 m au plus.\n'
+    ecrit(TASKS='# Suivi\n- chantier\n', EXIGENCES=regles)
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef', frame=frame)])
+    project, root = world.store.add_project('Q', 'repo'), str(world.root)
+    premier = desk.reflect(project, root, request(RESUME))
+    assert len(lus) == 1 and '127.0.0.1' in lus[0] and len(demandes) == 1 and 'Règles, lecture 1' in demandes[0]
+    assert desk.reflect(project, root, request(RESUME)) == premier and len(lus) == 1
+    world.store.decide_framing(premier, 'approved', 'U', 'ok')
+    items = desk.method(project)['items']
+    assert desk._couverture(project, items, root, True)['exigences'] | {'a_lire': 0, 'raisons': 0} == {
+        'total': 2, 'gardes': 2, 'exclus': 0, 'non_lus': 0, 'a_lire': 0, 'raisons': 0}
+    desk.reflect(project, root, 'Pose un tapis de 50 m')
+    assert 'Un tapis fait 42 m au plus. [EXIGENCES.md:4]' in json.loads(demandes[-1].split('--- DONNÉES ---\n')[1])['project_method']
+    ecrit(EXIGENCES=regles.replace('42 m', '40 m'))
+    avant = len(demandes)
+    second = desk.reflect(project, root, request(RESUME))      # nothing new to follow: one short call, no takeover
+    assert second != premier and len(lus) == 2 and len(demandes) == avant and '40 m' in lus[1] and '127.0.0.1' not in lus[1]
+    world.store.decide_framing(second, 'approved', 'U', 'ok')
+    desk.reflect(project, root, 'Pose un tapis de 50 m')
+    donnees = json.loads(demandes[-1].split('--- DONNÉES ---\n')[1])['project_method']
+    assert '40 m au plus' in donnees and '42 m au plus' not in donnees
+
+
+def test_what_one_mission_leaves_reaches_the_next_framing(world):
+    prompts = []
+
+    def frame(cwd, prompt):
+        prompts.append(json.loads(prompt.split('--- DONNÉES ---\n')[1])['project_method'])
+        fields = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
+        return fields | {'objective': 'x', 'acceptance': ['a'], 'lots': ['Export'], 'requirements': ['Exporter en CSV', 'Importer un CSV'],
+                         'coverage': ['1 | lot 1', '2 | suite | Importer un CSV de 2 Mo au plus']}
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef', frame=frame)])
+    project, root = world.store.add_project('Q', 'repo'), str(world.root)
+    premier = desk.reflect(project, root, 'Gère les CSV')
+    world.store.decide_framing(premier, 'approved', 'U', 'ok')
+    run = {'title': 'Export', 'state': 'delivered', 'review': {'verdict': 'approved', 'issues': [], 'criteria': [
+        {'criterion': 'Accents conservés', 'status': 'unverified', 'evidence': ''}, {'criterion': 'b', 'status': 'met', 'evidence': ''}]}}
+    assert desk._restes([run]) == ['Export : critère non confirmé : Accents conservés']
+    desk.reflect(project, root, 'Continue')
+    assert 'Importer un CSV de 2 Mo au plus' in prompts[1] and 'Importer un CSV' not in prompts[0]
+    second = world.store.framings(project)[-1]['payload']
+    assert not any('Reste à faire' in line for line in second['method'])       # already in the reference: not written twice
+
+
+def test_a_mission_the_user_stopped_is_not_brought_back():
+    run = lambda state: {'title': 'Ajouter la TVA', 'state': state, 'review': None}
+    assert CoordinationService._restes([run('cancelled'), run('delivered')]) == []
+    assert 'à reprendre' in CoordinationService._restes([run('suspended')])[0]

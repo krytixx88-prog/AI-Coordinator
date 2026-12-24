@@ -247,40 +247,20 @@ def empreinte(element):
     return hashlib.sha256((element['source'] + '\0' + element['texte']).encode()).hexdigest()[:12]
 
 
-FONDATEURS_MAX = 40000     # characters kept for the sections of the founding documents
-SECTION_MAX = 420          # one of them: its heading and what it states first
 FONDATEURS = (('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT|DECISION'),
               ('architecture', r'ARCHITECT|(^|/)ADR|SYSTEME|CONCEPTION'),
               ('vision', r'VISION|PRODUIT|PRODUCT(?!ION)|OBJECTIF'))
 
 
-def sections_fondatrices(root, documents=None):
-    """Sections of the documents that say what the project is, must do and how it is built.
-
-    A tracking survey misses them: they hold prose, not rows of work. {source, ligne, fin, niveau, texte, phase}"""
-    documents = documents if documents is not None else inventaire(root)[1]
-    trouves, retenus = [], []
+def documents_fondateurs(root, documents=None):
+    """[(path, content id, phase)] of the documents that say what the project is, must do and how it is built."""
+    documents, retenus = documents if documents is not None else inventaire(root)[1], []
     for chemin in sorted(documents, key=lambda c: (c.count('/'), c.lower())):
         nom = ''.join(c for c in unicodedata.normalize('NFD', chemin) if not unicodedata.combining(c)).upper()
         phase = next((p for p, motif in FONDATEURS if re.search(motif, nom)), None)
-        if phase is None or not chemin.lower().endswith(('.md', '.rst', '.txt')) or nom.startswith(('TEST', 'DOCS/ARCHIVE', 'ARCHIVE')):
-            continue
-        retenus.append((chemin, phase))
-    contenus = blobs(root, [documents[c][0] for c, _ in retenus])
-    for chemin, phase in retenus:
-        texte = contenus[documents[chemin][0]].decode('utf-8', 'replace')
-        releves = relever_document(texte)
-        titres = [e for e in releves if e['genre'] == 'titre']
-        utiles = [t for t in titres if t['niveau'] == 2] or titres
-        for titre, suivant in zip(utiles, [*utiles[1:], {'ligne': len(texte.splitlines()) + 1}]):
-            dedans = [e['texte'] for e in releves if titre['ligne'] < e['ligne'] < suivant['ligne']]
-            contenu = ' ; '.join([titre['texte'], *dedans])
-            contenu = ' '.join(contenu.split())
-            contenu = contenu if len(contenu) <= SECTION_MAX else contenu[:SECTION_MAX].rsplit(' ', 1)[0] + '…'
-            trouves.append({**titre, 'texte': contenu, 'titre': titre['texte'].split(' — ')[0], 'genre': 'section',
-                            'source': chemin, 'phase': phase, 'fin': suivant['ligne'] - 1,
-                            'empreinte': empreinte({'source': chemin, 'texte': contenu})})
-    return trouves
+        if phase is not None and chemin.lower().endswith(('.md', '.rst', '.txt')) and not nom.startswith(('TEST', 'DOCS/ARCHIVE', 'ARCHIVE')):
+            retenus.append((chemin, documents[chemin][0], phase))
+    return retenus
 
 
 def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
@@ -345,19 +325,7 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
             reste -= len(texte) + 12
             vus.add((chemin, e['ligne']))
             trouves.append({**e, 'texte': texte, 'source': chemin})
-    fond, place = [], FONDATEURS_MAX
-    for e in sections_fondatrices(root, documents):
-        texte = e['texte']
-        if empreinte(e) in connus:
-            continue
-        if len(texte) + 12 > place:
-            laisses.append(e['source'])
-            continue
-        place -= len(texte) + 12
-        fond.append({**e, 'texte': texte})
-    lignes_fond = {(e['source'], e['ligne']) for e in fond}   # the section replaces its bare heading
-    trouves = [e for e in trouves if (e['source'], e['ligne']) not in lignes_fond] + fond
-    rang = {c: n for n, c in enumerate(dict.fromkeys([c for c, _ in passes] + [e['source'] for e in fond]))}
+    rang = {c: n for n, c in enumerate(dict.fromkeys(c for c, _ in passes))}
     trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
     elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
     return {'revision': revision, 'elements': elements, 'documents': list(rang), 'laisses': list(dict.fromkeys(laisses))}
@@ -370,7 +338,7 @@ def texte_releve(elements):
         if e['source'] != courant:
             courant = e['source']
             lignes.append(f'== {courant}')
-        lignes.append(f"{ident} {'§' + e['phase'] + ' ' if e['genre'] == 'section' else '#' * e['niveau'] + ' ' if e['niveau'] else ''}{e['texte']}")
+        lignes.append(f"{ident} {'#' * e['niveau'] + ' ' if e['niveau'] else ''}{e['texte']}")
     return '\n'.join(lignes)
 
 

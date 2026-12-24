@@ -117,7 +117,7 @@ class ReferenceTree(QTreeWidget):
         if value is not None:
             rail = QRectF(left, rect.bottom() - 11, right - left, 4)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#32363C"))
+            painter.setBrush(QColor(PALETTE["track"]))
             painter.drawRoundedRect(rail, 2, 2)
             if value:
                 rail.setWidth(rail.width() * value / 100)
