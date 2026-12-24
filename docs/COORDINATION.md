@@ -122,11 +122,13 @@ contrôle : il reste dans les agents déjà autorisés pour la tâche.
 **Reprise automatique.** Après un forfait épuisé dont l'heure de retour est connue, elle a lieu une minute
 après, application ouverte. Le forfait est relu juste avant : s'il n'est pas revenu ou si des crédits payants
 risquent d'être utilisés, rien ne démarre. Une mission arrêtée faute d'agent repart aussi dès qu'une IA autorisée et
-assez compétente redevient disponible, même sans heure connue ; jamais si les agents ont échoué dans le travail lui-même. Trois reprises au maximum ; une limite rencontrée de nouveau dans
-les cinq minutes l'arrête. « Ne pas reprendre seule » la désactive pour la mission.
+assez compétente redevient disponible, même sans heure connue ; jamais si les agents ont échoué dans le travail lui-même. Ce qu'une IA annonce (heure de
+retour, disponibilité) peut être faux ou absent : seules les reprises sans aucune étape terminée comptent, chacune deux fois plus
+espacée que la précédente (10, 20, 40 min…). Après huit de suite, environ une journée, l'utilisateur est prévenu ; sa relance
+remet le compte à zéro. Une heure déjà passée vaut heure inconnue. « Ne pas reprendre seule » la désactive pour la mission.
 
-Une panne temporaire suit les mêmes garde-fous, dans la limite des trois reprises et après l'éventuel
-`Retry-After` ; l'état de disponibilité est vérifié avant tout appel. Un timeout attend l'utilisateur.
+Une panne temporaire est retentée trois fois (1, 2, 4 min), après l'éventuel `Retry-After`, puis suit le même
+espacement ; l'état de disponibilité est vérifié avant tout appel. Un timeout attend l'utilisateur.
 **Dossier de relais.** Constitué à partir des faits enregistrés, jamais d'un dernier message de l'IA sortante : demande, décisions, plan et étapes terminées ; raisons d'arrêt de chaque IA précédente ; douze dernières actions vues ; travail commencé, signalé comme non vérifié. La consigne en porte 20 000 caractères, et 6 000 de chacun des deux travaux plus anciens ; le travail entier est lisible dans le dossier, jamais enregistré dans le projet, sans fichier protégé. L'empreinte de chaque partie est vérifiée avant la transmission ; ce qui manque (partie absente ou modifiée, fichier binaire ou protégé) est dit à l'IA suivante et dans l'historique. Une étape finie à côté d'une autre puis coupée avant leur réunion est retrouvée et réunie ; introuvable ou en conflit, elle est refaite. Un envoi ou une intégration coupés avant d'être notés sont vérifiés, pas répétés.
 
 Suspendre, fermer l'application ou perdre le processus conserve les étapes terminées. La reprise repart

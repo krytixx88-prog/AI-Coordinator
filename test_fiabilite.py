@@ -317,3 +317,26 @@ def test_a_control_cut_again_by_a_quota_waits_three_times_at_most(world):
             desk.run_control(run_id)
         seen.append(bool(desk.planned_control(run_id)))
     assert seen == [True, True, False] and world.runs.run(run_id)['review'] == first
+
+
+def test_a_planned_control_refused_without_an_hour_is_not_forgotten(world):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    dev, other = Scripted('dev', build=good), Scripted('autre')
+    other.state = AgentStatus('unavailable', 'plus tard')
+    chain, run_id = world(dev, other)
+    chain.execute(run_id)
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [dev, other])
+    desk.engine, desk.runs, desk.pool = chain, world.runs, chain.pool
+
+    def refuse(cwd):
+        raise AgentError('quota', 'limite')          # said available, refused when asked, no hour given
+    other.review, waits = refuse, []
+    for _ in range(3):
+        other.state = AgentStatus('ready', 'ok')
+        chain.pool._cache.clear()
+        with pytest.raises(ValueError, match='précédent reste valable'):
+            desk.run_control(run_id)
+        at = desk.planned_control(run_id)
+        waits.append(at and round((at - time.time()) / 3600))
+    assert waits == [2, 4, None]                     # beyond a five-hour window, then said, never in silence
+    assert any("n'est plus programmé" in e['message'] for e in world.runs.events(run_id))

@@ -652,11 +652,13 @@ class CoordinationService:
         entry = self._active.get(run_id)
         return entry is not None and entry[0].is_alive()
 
-    def start(self, run_id: str) -> None:
+    def start(self, run_id: str, *, alone: bool = False) -> None:
         from orchestrator import Control
 
         if self.executing(run_id):
             return
+        if not alone:      # l'utilisateur relance : les reprises automatiques passées ne comptent plus
+            self.runs.update_run(run_id, resumes=0, resumed_at=None)
         control = Control()
 
         def work() -> None:
@@ -1244,7 +1246,7 @@ class CoordinationService:
     def resume_due(self, now: float | None = None) -> list[str]:
         """Reprend les missions dont le forfait est revenu, jamais avec des crédits payants."""
         from agents import ADVANCED
-        from orchestrator import MAX_RESUMES, RELAPSE_S
+        from orchestrator import next_try
 
         now = now if now is not None else time.time()
         if not self._balaye:
@@ -1264,8 +1266,7 @@ class CoordinationService:
             need, due = run["waiting"], run["resume_at"] and run["resume_at"] <= now
             if not due:
                 # Une autre IA autorisée et assez compétente peut revenir avant l'heure prévue, ou sans heure connue.
-                if (not need or run["resumes"] >= MAX_RESUMES
-                        or now - (run["resumed_at"] or 0) < RELAPSE_S or self.pool.select(**need) is None):
+                if not need or now < (next_try(run) or float("inf")) or self.pool.select(**need) is None:
                     continue
             else:
                 # Une IA trop limitée pour la mission ne justifie pas de la relancer.
@@ -1282,7 +1283,7 @@ class CoordinationService:
                 continue
             self.runs.update_run(run["id"], resumes=run["resumes"] + 1, resumed_at=now)
             self.runs.event(run["id"], "Agent de nouveau disponible : reprise automatique.")
-            self.start(run["id"])
+            self.start(run["id"], alone=True)
             resumed.append(run["id"])
         return resumed
 
@@ -1370,8 +1371,13 @@ class CoordinationService:
         try:
             done = self.engine.deepen(run_id, control)
         except ValueError:
-            later = self.control_offer(run_id)
-            self.plan_control(run_id, later[1] + 60 if later and tries < self.MAX_CONTROLES else None, tries)
+            later, stopped = self.control_offer(run_id), control is not None and control.event.is_set()
+            # Une limite sans heure annoncée n'annule pas l'accord : 2 h, puis 4 h plus tard.
+            at = later[1] + 60 if later else None if stopped else time.time() + 3600 * 2 ** tries
+            self.plan_control(run_id, at if tries < self.MAX_CONTROLES else None, tries)
+            if tries >= self.MAX_CONTROLES:
+                self.runs.event(run_id, f"Contrôle indépendant non abouti après {tries} essais : il n'est plus programmé. "
+                                        "Le contrôle précédent reste valable.")
             raise
         self.plan_control(run_id, None)
         return done

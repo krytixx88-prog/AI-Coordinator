@@ -1,3 +1,4 @@
+import http.client
 import json
 import urllib.error
 
@@ -223,6 +224,30 @@ def test_differential_between_collections(cat):
     evolution = second['outils'][tool]['evolution_depuis']
     assert evolution['version_observee'] == {'avant': 'v1.2.3', 'apres': 'v2.0.0'}
     assert evolution['licence'] == {'avant': 'MIT', 'apres': 'Apache-2.0'}
+
+
+class _Coupee(_Reponse):
+    def __init__(self, erreur):
+        super().__init__({})
+        self.erreur = erreur
+
+    def read(self, n=-1):
+        raise self.erreur
+
+
+@pytest.mark.parametrize('erreur', [ConnectionResetError(10054, 'coupée'), http.client.IncompleteRead(b'{')])
+def test_a_cut_answer_stops_one_source_only_and_is_never_a_change(cat, erreur):
+    catalogue, tool = cat
+    autre = catalogue.ajouter('Autre', 'https://github.com/o/autre')
+    base = 'https://api.github.com/repos/o/autre'
+    complet = _api_complete().reponses | {base: _depot(), base + '/releases/latest': _release(), base + '/security-advisories': []}
+    collecter(catalogue, _client(catalogue, _API(complet)))
+    coupe = complet | {DEPOT: _Coupee(erreur)}
+    second = collecter(catalogue, _client(catalogue, _API(coupe)))
+    assert second['erreurs'] and second['outils'][autre]['mesures']['licence'] == 'MIT'
+    assert 'evolution_depuis' not in second['outils'][tool]       # not read is not « licence gone »
+    third = collecter(catalogue, _client(catalogue, _API(complet)))
+    assert 'evolution_depuis' not in third['outils'][tool]        # nor a new licence once read again
 
 
 def test_malformed_api_payload_is_reported_not_crashing(cat):

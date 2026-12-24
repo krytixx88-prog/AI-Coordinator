@@ -13,6 +13,7 @@ produces a differential report. The catalogue is only completed on explicit
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import socket
@@ -173,7 +174,7 @@ class ClientGitHub:
             raise VeilleErreur(f'erreur GitHub (HTTP {exc.code})') from None
         except (TimeoutError, socket.timeout):
             raise VeilleErreur('délai GitHub dépassé') from None
-        except urllib.error.URLError:
+        except (OSError, http.client.HTTPException):      # injoignable, ou coupé pendant la réponse
             raise VeilleErreur('GitHub injoignable') from None
         try:
             texte = corps.decode('utf-8')
@@ -299,7 +300,7 @@ def collecter(catalogue, client=None, decouverte=False, requetes=None,
         precedent_outil = ((precedent or {}).get('resume', {}).get('outils', {})
                            .get(outil['id'], {}).get('mesures') or {})
         evolution = {c: {'avant': precedent_outil.get(c), 'apres': mesures.get(c)}
-                     for c in set(precedent_outil) | set(mesures)
+                     for c in set(precedent_outil) & set(mesures)      # une source non lue n'est pas un changement
                      if precedent_outil.get(c) != mesures.get(c)}
         if evolution:
             rapport['outils'][outil['id']]['evolution_depuis'] = evolution

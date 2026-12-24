@@ -308,7 +308,21 @@ class Control:
 
 RESUME_MARGIN_S = 60.0   # the provider's clock and ours may differ
 RELAPSE_S = 300.0        # a limit met again this soon was not really lifted
-MAX_RESUMES = 3
+QUICK_RESUMES = 3        # after an outage, one, two then four minutes; beyond, spaced as below
+MAX_RESUMES = 8          # in a row without any progress, about a day: then the user is told
+
+
+def next_try(run):
+    """Earliest time of another automatic resume, or None once too many brought nothing.
+
+    What a provider announces (hour of return, available or not) can be wrong or missing: resumes that
+    brought nothing are spaced twice as far each time, whatever it says.
+    """
+    if run['resumes'] >= MAX_RESUMES:
+        return None
+    return (run['resumed_at'] or 0) + RELAPSE_S * 2 ** run['resumes']
+
+
 AUTO = ['auto']           # the application's own suggestion, looked up after each change
 
 
@@ -978,6 +992,7 @@ class Orchestrator:
             self.runs.update_run(run_id, state='running', message='', running_since=time.time(),
                                  resume_at=None, waiting=None)
             resume_at = waiting = None
+            progress = self._progress(run_id)
             self.runs.event(run_id, 'Mission démarrée.' if run['plan'] is None else 'Mission reprise.')
             chosen = self.pool.settings()['coordinator']
             if chosen and not self.pool.status(chosen).ready:
@@ -990,8 +1005,10 @@ class Orchestrator:
                                   if control.final else ('suspended', 'À votre demande. Le travail terminé est conservé.'))
             except Suspended as exc:
                 state, message = 'suspended', str(exc)
+                if self._progress(run_id) > progress:      # a long mission may cross many limits: only useless resumes count
+                    self.runs.update_run(run_id, resumes=0, resumed_at=None)
                 resume_at = self._resume_time(run_id, exc.resume_at, exc.passing, exc.waiting)
-                waiting = exc.waiting
+                waiting = exc.waiting if next_try(self.runs.run(run_id)) else None
             except Exception as exc:
                 state = 'suspended'
                 message = (DISK_FULL if re.search('no space left|disk is full', str(exc), re.I) else
@@ -1017,17 +1034,24 @@ class Orchestrator:
                     self.runs.event(run_id, 'Espace de travail temporaire à nettoyer plus tard.')
             return state
 
+    def _progress(self, run_id):
+        """Finished lots: they will never be done again."""
+        return sum(s['lot'] is not None and s['state'] == 'completed' for s in self.runs.steps(run_id))
+
     def _resume_time(self, run_id, reset_at, passing=False, waiting=None):
         """When to resume alone after a limit or an outage, or None when the user must decide."""
         run = self.runs.run(run_id)
-        if not reset_at or not run['auto_resume']:
+        if not run['auto_resume']:
             return None
-        if run['resumes'] >= MAX_RESUMES or (not passing and
-                run['resumed_at'] and time.time() - run['resumed_at'] < RELAPSE_S):
-            again = waiting and run['resumes'] < MAX_RESUMES      # the announced hour was wrong, not the mission
-            self.runs.event(run_id, 'Limite rencontrée de nouveau : ' + (
+        if next_try(run) is None:
+            self.runs.event(run_id, f'{MAX_RESUMES} reprises de suite sans pouvoir avancer : reprise automatique arrêtée.')
+            return None
+        if not reset_at or (passing and run['resumes'] >= QUICK_RESUMES):
+            return None
+        if not passing and run['resumed_at'] and time.time() - run['resumed_at'] < RELAPSE_S:
+            self.runs.event(run_id, 'Limite rencontrée de nouveau : ' + (      # the announced hour was wrong, not the mission
                 'l’heure annoncée n’était pas fiable. La mission repartira seule dès qu’une IA autorisée et assez compétente le permettra.'
-                if again else 'reprise automatique arrêtée.'))
+                if waiting else 'reprise automatique arrêtée.'))
             return None
         return reset_at + RESUME_MARGIN_S * (2 ** run['resumes'] if passing else 1)
 

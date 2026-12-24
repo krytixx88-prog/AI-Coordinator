@@ -156,6 +156,68 @@ def test_an_announced_hour_that_was_wrong_is_waited_again_and_said_so(world, mon
     assert world.runs.run(run_id)['state'] == 'delivered'
 
 
+@pytest.mark.parametrize('announced, back, tries', [
+    (lambda now: None, 5, 8),                # refused without an hour
+    (lambda now: now - 60, 3, 8),            # an hour already past
+    (lambda now: now + 3600, 5, 8),          # an hour wrong each time, one hour later
+    ('ready', 5, 8),                         # said available by its own reading, refused when asked to work
+    (lambda now: None, None, 9)])            # never back: neither a loop nor a silent wait
+def test_what_a_provider_announces_wrongly_neither_loops_nor_gives_up(world, monkeypatch, announced, back, tries):
+    real, ahead = time.time, [0.0]
+    monkeypatch.setattr(time, 'time', lambda: real() + ahead[0])
+    begun = time.time()
+
+    def build(cwd, prompt):
+        if back is None or time.time() - begun < back * 3600:
+            raise AgentError('quota', 'limite', reset_at=None if announced == 'ready' else announced(time.time()))
+        good(cwd, prompt)
+    dev = Scripted('dev', build=build)
+    chain, run_id = world(dev, commands=())
+    desk = service(world, chain)
+    chain.execute(run_id)
+    while ahead[0] < 30 * 3600 and world.runs.run(run_id)['state'] != 'delivered':
+        ahead[0] += 1200
+        if announced == 'ready':
+            assert chain.pool.status('dev', refresh=True).ready
+        for one in desk.resume_due():
+            desk._active[one][0].join(60)
+    run = world.runs.run(run_id)
+    assert dev.calls.count('write') <= tries and dev.calls.count('plan') == 1
+    if back:
+        assert run['state'] == 'delivered' and ahead[0] < (2 * back + 1) * 3600
+        return
+    assert run['state'] == 'suspended' and run['waiting'] is None and run['resume_at'] is None
+    assert 'arrêtée' in ' '.join(e['message'] for e in world.runs.events(run_id))
+    dev.build = good                         # the user asks again: the past resumes no longer count
+    ahead[0] += 3600
+    desk.start(run_id)
+    desk._active[run_id][0].join(60)
+    assert world.runs.run(run_id)['state'] == 'delivered' and world.runs.run(run_id)['resumes'] == 0
+
+
+def test_a_long_mission_crosses_as_many_limits_as_it_needs(world, monkeypatch):
+    real, ahead, done = time.time, [0.0], []
+    monkeypatch.setattr(time, 'time', lambda: real() + ahead[0])
+    begun = time.time()
+
+    def build(cwd, prompt):
+        due = begun + len(done) * 5 * 3600       # one lot for each five-hour window
+        if time.time() < due:
+            raise AgentError('quota', 'limite', reset_at=due)
+        (cwd / f'l{len(done)}.txt').write_text('x', encoding='utf-8')
+        done.append(1)
+        good(cwd, prompt)
+    dev = Scripted('dev', build=build, plan=[step(i, files=(f'l{i}.txt', 'calc.py')) for i in range(6)])
+    chain, run_id = world(dev, lots=[f'Lot {i}' for i in range(6)], commands=())
+    desk = service(world, chain)
+    chain.execute(run_id)
+    while ahead[0] < 40 * 3600 and world.runs.run(run_id)['state'] != 'delivered':
+        ahead[0] += 1200
+        for one in desk.resume_due():
+            desk._active[one][0].join(60)
+    assert world.runs.run(run_id)['state'] == 'delivered' and len(done) == 6 and dev.calls.count('plan') == 1
+
+
 def test_an_unproven_defect_does_not_block_and_a_forgotten_criterion_is_said(world):
     def review(cwd):
         return {'verdict': 'changes', 'summary': 'Relu', 'criteria': [], 'issues': [

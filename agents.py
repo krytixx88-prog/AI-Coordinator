@@ -1348,7 +1348,9 @@ class AgentPool:
             until = max(now, error.retry_at) if error.retry_at is not None else (
                 now + self.TEMPORARY_FAILURE_S)
         else:
-            until = error.reset_at or error.retry_at or (now + self.FAILURE_CACHE_S)
+            until = error.reset_at or error.retry_at or 0
+            if until <= now:      # no hour, or one already past: a refusal is never read as « available »
+                until, error.reset_at, error.retry_at = now + self.FAILURE_CACHE_S, None, None
             if state == 'quota' and error.reset_at and getattr(self.agents.get(agent_id), 'blind', False):
                 with self._lock:
                     try:
