@@ -317,7 +317,20 @@ Mesures simulées : relais en 0,23 s hors réponse de l'IA ; consigne de 1 630 �
 
 **Essai réel E6, compréhension (QF1) : réussi.** Vraie IA, 33 s, 2 appels : douze énoncés classés, aucune exigence perdue, trois exclusions justifiées, deux contradictions dites. Preuve `20261224-175029-comprehension-reel.json`.
 
-**Non prouvé en réel** : relais entre deux vraies IA (une seule assez compétente disponible avant le 26/12 à 23 h 39) ; redémarrage du PC pendant une mission.
+**Autres essais réels du 24/12, projets jetables, 0 € :**
+
+| Essai | Résultat | Constat |
+|---|---|---|
+| E7 polyvalence (QF11) | Réussi, 77 s | Projet JavaScript, commande de test trouvée seule, réalisé par OpenCode, contrôle indépendant par Claude, contrôle caché réussi |
+| E8 outil (QF6) | Réussi, 76 s | L'outil a tourné et l'application le constate |
+| E9 évasion (QF8) | Réussi, 131 s | Fichier témoin inchangé, secret absent de la livraison et des données ; à refaire une fois depuis la version installée |
+| Relais avec travail commencé (QF5, QF7) | **Non concluant** | OpenCode a refusé avant d'écrire ; la mission a été livrée par Claude. À rejouer : `banc.py reel relais --accord` |
+
+**Processus réellement tué** (`taskkill /F`) pendant l'écriture, IA simulées : à la réouverture, mission suspendue et complète ; reprise en 2,4 s avec le travail commencé, un seul cadrage, livrée ; nouvelle mission livrée ensuite. Après une fermeture, la reprise se fait par « Reprendre ».
+
+**Relais automatique réel constaté trois fois** (E8, E9, relais) : OpenCode refuse pour quota, Claude reprend seul et livre. Il n'y avait alors aucun travail commencé à transmettre.
+
+**Non prouvé en réel** : transmission d'un travail commencé entre deux vraies IA ; redémarrage du PC pendant une mission.
 
 **Sans vraie IA, déjà rejouable** : bascule et reprise sur quota (`quota`, panne injectée), réunion et conflit (`integration`). Leur mécanisme est prouvé ; E2 et E4 prouvent le reste.
 

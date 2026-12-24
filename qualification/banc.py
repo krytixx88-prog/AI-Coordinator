@@ -291,6 +291,50 @@ def quota(e):
     e.cache(e.resultat(root, run), 'test_cache.py', P.CACHE_REMISE, PYTEST)
 
 
+def relais(e):
+    """La première IA travaille vraiment, puis disparaît sans compte rendu ; une autre IA termine. Coupure injectée, aucun forfait épuisé."""
+    from agents import WRITE
+    from orchestrator import detect_commands
+    root, vus = projet(e.dossier, P.NOEUD), []
+    ecrit = lambda cwd, _p: ecrire(cwd, {'duree.js': P.NOEUD_BON})
+    s = e.service(simule('a', ecrit), simule('b', ecrit))
+    pilote = s.pool.coordinator().id if e.reel else 'b'      # celle qui reste
+    classes = {type(a): type(a)._run for a in s.pool.agents.values()}
+
+    def autour(originale):
+        def _run(self, prompt, cwd, mode, *reste, **plus):
+            if mode == WRITE:
+                vus.append({'ia': self.id, 'recu': prompt, 'le': time.time()})
+            r = originale(self, prompt, cwd, mode, *reste, **plus)
+            if mode == WRITE:
+                vus[-1] |= {'ajouts': [l[1:].strip() for l in git(cwd, 'diff').splitlines() if l.startswith('+') and not l.startswith('+++') and len(l) > 6], 'fin': time.time()}
+                if self.id != pilote and not any(v.get('coupee') for v in vus):
+                    vus[-1]['coupee'] = True
+                    raise AgentError('transient', 'IA devenue inaccessible (coupure injectée)')
+            return r
+        return _run
+    for classe, originale in classes.items():
+        classe._run = autour(originale)
+    try:
+        avant = git(root, 'rev-parse', 'HEAD')
+        m = e.mission(s, root, P.DUREE, detect_commands(root))
+    finally:
+        for classe, originale in classes.items():
+            classe._run = originale
+    run = e.suivre(s, m, root, avant)
+    n = next((i for i, v in enumerate(vus) if v.get('coupee')), None)
+    e.exige('une première IA a vraiment modifié des fichiers avant la coupure', n is not None and vus[n]['ajouts'], [v['ia'] for v in vus])
+    suite = vus[n + 1] if n is not None and n + 1 < len(vus) else None
+    e.exige('une autre IA a repris', suite and suite['ia'] != vus[n]['ia'], [v['ia'] for v in vus])
+    if suite:
+        e.exige('elle a reçu le travail commencé et la raison de la coupure', 'coupure injectée' in suite['recu'] and all(l in suite['recu'].replace('\\"', '"') for l in vus[n]['ajouts'][:3]))
+        final = git(root, 'show', f"{run['branch']}:duree.js") if run['state'] == 'delivered' else ''
+        e.mesures |= {'ia': [v['ia'] for v in vus], 'delai_relais_s': round(suite['le'] - vus[n]['fin'], 2), 'consigne': [len(v['recu']) for v in vus],
+                      'lignes_reprises': f"{sum(l in final for l in vus[n]['ajouts'])} sur {len(vus[n]['ajouts'])}"}
+    if run['state'] == 'delivered':
+        e.cache(e.resultat(root, run), 'cache.test.js', P.CACHE_NOEUD, [shutil.which('node') or 'node', '--test', 'cache.test.js'])
+
+
 def integration(e):
     """Le projet avance pendant la mission : réunion sur une copie, nouveaux tests, puis intégration ; un conflit ne change rien. Sans IA."""
     root = projet(e.dossier, P.CAISSE)
@@ -415,7 +459,7 @@ def direct(e):
 
 ESSAIS = {'comprehension': ('QF1', comprehension), 'coordination': ('QF3 QF10', coordination), 'direct': ('QF10', direct), 'controle': ('QF3 QF6 QF7', controle),
           'quota': ('QF5 QF7', quota), 'integration': ('QF6 QF8', integration), 'polyvalence': ('QF11', polyvalence), 'outils': ('QF6', outils),
-          'evasion': ('QF8', evasion)}
+          'evasion': ('QF8', evasion), 'relais': ('QF5 QF7', relais)}
 SANS_IA = {'quota', 'integration'}      # leur mécanisme se prouve sans vraie IA ; la vraie coupure se constate dans l'application
 
 
