@@ -350,7 +350,7 @@ _TRANSIENT_STATUS = re.compile(
     r'|service unavailable|server_error', re.I)
 _TRANSIENT = re.compile(
     r'econnreset|enotfound|eai_again|econnrefused|network (?:error|failure|unreachable)'
-    r'|connection (?:error|reset|refused|closed)|fetch failed'
+    r'|connection (?:error|reset|refused|closed)|unable to connect|fetch failed'
     r'|stream[ _](?:connection|disconnected)', re.I)
 _TIMEOUT = re.compile(r'etimedout|timed? ?out|timeout|deadline exceeded', re.I)
 _AUTH = re.compile(r'not logged in|/login|unauthori[sz]ed|please sign in|authentication|\b401\b|\b403\b', re.I)

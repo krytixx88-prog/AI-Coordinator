@@ -22,6 +22,7 @@ from test_orchestrator import Scripted, TEST, good, sh, step, verdict, world  # 
     ('API Error: 529 overloaded, rate limited', 'transient'), ('fetch failed: ECONNRESET', 'transient'),
     ('request timed out', 'timeout'), ('ETIMEDOUT', 'timeout'),
     ('HTTP 504 Gateway Timeout', 'transient'),
+    ('Unable to connect. Is the computer able to access the url?', 'transient'),      # OpenCode, network cut on 24/12
     ('You have hit your usage limit', 'quota'), ('429 Too Many Requests', 'quota'),
     ('Credit balance is too low', 'credits'), ('insufficient_quota: check your plan and billing', 'credits'),
     ('Please sign in with /login', 'auth'), ('model is not available', 'unavailable'),
