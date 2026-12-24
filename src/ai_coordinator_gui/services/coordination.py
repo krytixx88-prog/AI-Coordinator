@@ -33,6 +33,7 @@ class CoordinationService:
         self._active: dict[str, tuple] = {}
         self._distants: dict[str, tuple] = {}       # réponse du dépôt distant par dossier
         self._avec_distant: dict[str, bool] = {}
+        self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
         self._watch_tried = 0.0
         import local_history
@@ -862,12 +863,23 @@ class CoordinationService:
     DISTANT_S = 600.0   # une réponse du dépôt distant sert dix minutes ; « Actualiser » la redemande
 
     def comparer_distant(self, root: str, *, force: bool = False) -> None:
-        """Compare la branche au dépôt distant : réseau, donc jamais depuis l'interface ; rien n'est écrit ni téléchargé."""
+        """Lance la comparaison de la branche au dépôt distant ; rien n'est écrit ni téléchargé.
+
+        Un fil à part, que la fermeture n'attend pas : ``distant`` donne la réponse quand elle arrive.
+        """
         from workspace import remote_state
 
         lu = self._distants.get(root)
-        if force or lu is None or time.monotonic() - lu[0] > self.DISTANT_S:
-            self._distants[root] = (time.monotonic(), remote_state(root))
+        if root in self._compares or not (force or lu is None or time.monotonic() - lu[0] > self.DISTANT_S):
+            return
+
+        def lire() -> None:
+            try:
+                self._distants[root] = (time.monotonic(), remote_state(root))
+            finally:
+                self._compares.discard(root)
+        self._compares.add(root)
+        threading.Thread(target=lire, daemon=True).start()
 
     def distant(self, root: str) -> tuple | None:
         """Dernière comparaison connue (état, texte), sans réseau."""

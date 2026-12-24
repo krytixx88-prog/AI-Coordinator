@@ -142,7 +142,6 @@ class MainWindow(QMainWindow):
 
         # Reprise après le retour du forfait : lue une fois par minute, hors de l'interface.
         self._resume_runner, self._read_runner, self._read_again = TaskRunner(self), TaskRunner(self), False
-        self._distant_runner = TaskRunner(self)
         self._read_stamp, self._read_at = None, time.monotonic()   # rien de lu encore
         self._resume_timer = QTimer(self)
         self._resume_timer.setInterval(60_000)
@@ -282,7 +281,7 @@ class MainWindow(QMainWindow):
         service, project = self._vm.coordination, self._vm.get_active_project()
         if service is None or project is None or not project.coordination_id:
             return None
-        return [(r["id"], r["state"], [s["state"] for s in service.runs.steps(r["id"])] if r["state"] in ACTIVE
+        return [service.distant(project.root_path)] + [(r["id"], r["state"], [s["state"] for s in service.runs.steps(r["id"])] if r["state"] in ACTIVE
                  else None) for r in service.runs.runs(project.coordination_id)]
 
     def _watch(self) -> None:
@@ -416,8 +415,7 @@ class MainWindow(QMainWindow):
                 self._read_stamp, self._read_at = stamp, time.monotonic()
             self.refresh_all(summary, reread=not fresh)
             if fresh:   # le dossier est affiché : le réseau, plus lent, complète ensuite la ligne de la branche
-                self._distant_runner.start(lambda: service.comparer_distant(project.root_path, force=not quiet),
-                                           lambda _r: self._update_workspace(reread=False), lambda _m: None)
+                service.comparer_distant(project.root_path, force=not quiet)
             if not quiet:
                 self.statusBar().showMessage("Projet relu.", 4000)
 
@@ -452,7 +450,7 @@ class MainWindow(QMainWindow):
         self._watch_timer.stop()
         self._beat_timer.stop()   # attendre une activité à la fermeture n'est pas une lenteur de l'écran
         began = time.monotonic()
-        stopped = [self._read_runner.shutdown(), self._distant_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
+        stopped = [self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
                    self.missions_view.shutdown(),
                    self.catalog_view.shutdown()]
         if self._vm.coordination is not None:

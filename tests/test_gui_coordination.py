@@ -149,7 +149,9 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(missions.buttons["publish"].isHidden())
         # L'accueil dit où en est la branche face au distant, après l'affichage du dossier.
         self.win._reread()
-        self.attendre(lambda: not self.win._read_runner.busy() and not self.win._distant_runner.busy() and bool(service.distant(str(self.root))))
+        self.attendre(lambda: not self.win._read_runner.busy() and bool(service.distant(str(self.root))))
+        self.win.navigate_to("dashboard")
+        self.win._watch()      # la réponse arrive seule sur l'accueil
         ligne = next(r for r in self.win._workspace[1]["base"]["rows"] if r[0] == "Branche")
         self.assertIn("branche jamais envoyée", ligne[2])
         box = "ai_coordinator_gui.views.missions_view.QMessageBox."
