@@ -352,16 +352,16 @@ def check_schema(value, schema, path='réponse'):
 # recognised first, so "rate limited while overloaded" never blocks an account.
 _TRANSIENT_STATUS = re.compile(
     r'\b(?:500|502|503|504|529)\b|overloaded|internal[ _]server[ _]error'
-    r'|service unavailable|server_error', re.I)
+    r'|service unavailable|server_error|\bat capacity\b', re.I)
 _TRANSIENT = re.compile(
     r'econnreset|enotfound|eai_again|econnrefused|network (?:error|failure|unreachable)'
-    r'|connection (?:error|reset|refused|closed)|unable to connect|fetch failed'
+    r'|connection (?:error|reset|refused|closed)|unable to connect|fetch failed|socket hang up'
     r'|stream[ _](?:connection|disconnected)', re.I)
 _TIMEOUT = re.compile(r'etimedout|timed? ?out|timeout|deadline exceeded', re.I)
-_AUTH = re.compile(r'not logged in|/login|unauthori[sz]ed|please sign in|authentication|\b401\b|\b403\b', re.I)
+_AUTH = re.compile(r'not logged in|/login|unauthori[sz]ed|please sign in|authentication|token (?:has|is) (?:expired|revoked)|organization has been disabled|\b401\b|\b403\b', re.I)
 _CREDITS = re.compile(r'insufficient[ _](?:credits?|quota)|credit balance|payment required|\b402\b'
                       r'|credits_depleted|check your plan and billing', re.I)
-_QUOTA = re.compile(r'usage[ _]limit|rate[ _]limit|quota|too many requests|hit your (?:usage )?limit'
+_QUOTA = re.compile(r'usage[ _]limit|rate[ _]limit|quota|too many requests|hit your (?:[\w-]+ ){0,2}limit'
                     r'|limit reached|\b429\b', re.I)
 # « limit » alone is not enough: "response 429, rate limit reached" is a quota.
 _OUTPUT_LIMIT = re.compile(
@@ -371,7 +371,7 @@ _OUTPUT_LIMIT = re.compile(
     re.I)
 _UNAVAILABLE = re.compile(
     r'(?:model|provider|agent|endpoint).{0,40}'
-    r'(?:not found|not available|unavailable|unreachable|disabled)'
+    r'(?:not found|not available|unavailable|unreachable|disabled|does not exist)'
     r'|(?:not available|unavailable).{0,40}(?:model|provider|agent|endpoint)'
     r'|HTTP\s+(?:404|410)\b',
     re.I)

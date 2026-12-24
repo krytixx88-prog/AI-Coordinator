@@ -26,7 +26,9 @@ from test_orchestrator import Scripted, TEST, bad, good, sh, step, verdict, worl
     ('You have hit your usage limit', 'quota'), ('429 Too Many Requests', 'quota'),
     ('Credit balance is too low', 'credits'), ('insufficient_quota: check your plan and billing', 'credits'),
     ('Please sign in with /login', 'auth'), ('model is not available', 'unavailable'),
-    ('maximum output tokens exceeded', 'output_limit'), ('Something odd at line 1502', 'failed')])
+    ('maximum output tokens exceeded', 'output_limit'), ("You've hit your session limit · resets 3am", 'quota'),
+    ('OAuth token has expired', 'auth'), ('socket hang up', 'transient'), ('The model x does not exist', 'unavailable'),
+    ('Selected model is at capacity. Please try a different model.', 'transient'), ('Something odd at line 1502', 'failed')])
 def test_failures_are_told_apart(text, kind):
     assert _failure(text, 'x').kind == kind
 
@@ -886,3 +888,29 @@ def test_a_background_failure_never_keeps_a_planned_control_from_starting(world)
     assert (resumed, control) == ([], run_id) and len(problems) == 2
     desk.resume_due = lambda: (_ for _ in ()).throw(RuntimeError('mission illisible'))
     assert desk.each_minute()[:2] == ([], run_id)
+
+
+@pytest.mark.parametrize('fails_at, expected, calls', [
+    ((2,), 'delivered', 1),            # an incident after the work: the same command then passes
+    ((1,), 'delivered', 1),            # the same incident before the work: nothing to ask the user
+    ((2, 3, 4, 5, 6, 7), 'attention', 3)])   # a real defect stays one: asked to be corrected, never hidden
+def test_a_command_that_fails_once_then_passes_is_an_incident_not_a_defect(world, fails_at, expected, calls):
+    """Outside pytest no test is named: one failure cost a correction and a second control."""
+    count = world.tmp / 'passages'
+    count.write_text('0')
+    (world.root / 'verifie.py').write_text(
+        f'import sys\nfrom pathlib import Path\nc = Path(r"{count}")\nn = int(c.read_text()) + 1\nc.write_text(str(n))\n'
+        f'sys.exit("connexion perdue" if n in {fails_at} else 0)\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'verifie.py')
+    sh(world.root, 'commit', '-m', 'verifie')
+    lines = iter('abcdefgh')
+
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        (cwd / 'note.txt').write_text(next(lines), encoding='utf-8')
+    dev = Scripted('dev', build=build)
+    other = Scripted('relecteur', build=build)
+    chain, run_id = world(dev, other, commands=([sys.executable, 'verifie.py'],))
+    assert chain.execute(run_id) == expected and (dev.calls + other.calls).count('write') == calls
+    said = ' '.join(e['message'] for e in world.runs.events(run_id))
+    assert ('a échoué puis réussi sans changement' in said) == (expected == 'delivered')

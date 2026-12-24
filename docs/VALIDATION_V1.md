@@ -251,7 +251,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF9 Ergonomie | Fait | Partiel | Interface acceptée ; huit retours corrigés | Essais du lot 9 par l'utilisateur | 4 |
 | QF10 Performances | Partiel : cible de 1,2 non atteinte | Partiel | Aucune mesure du temps humain | Décision F4 ; temps humain ; grand projet réel | 3, 4 |
 | QF11 Polyvalence | Fait | Partiel, conditions réunies | FICSIT AI seulement | Accord de l'utilisateur sur le statut | 5 |
-| QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc11 | Désinstallation ; autre PC | 5, 6 |
+| QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc12 | Désinstallation ; autre PC | 5, 6 |
 | QF13 Git et GitHub | Fait | Partiel | Un envoi, une intégration | Un envoi avec le texte corrigé | 5 |
 
 **Finalisation non engagée** : 1 domaine qualifié sur 13, missions de clôture 0 sur 3.
@@ -391,6 +391,19 @@ Commandes : `python qualification/banc.py repeter` ; `python qualification/banc.
 | Analyse seule | Rapprocher des documents contradictoires | E6 | Aucun fichier modifié, contradiction dite |
 | Interrompue | Mission simple coupée par un vrai quota, puis reprise par une autre IA | E2 et banc `relais` | Aucune étape terminée refaite, travail commencé transmis |
 
-À faire dans cet ordre dès le retour de Codex : Interrompue, Reprise d'un travail, Simple, Moyenne, puis Complexe après accord sur FICSIT AI.
+**Quota nécessaire.** Appels estimés d'après les missions réelles déjà mesurées (3 appels et environ 47 000 jetons lus pour une petite mission livrée du premier coup, 45 000 à 75 000 par contrôle ou correction de quatre modules) :
+
+| Mission | Déjà prouvé en réel | Reste à lancer | Appels |
+|---|---|---|---|
+| Analyse seule (E6) ; autre langage (E7) | Oui, le 24/12 | Rien, sauf changement du cadrage ou de la détection des tests | 0 |
+| Reprise d'un travail (E3) | Défauts trouvés 6 fois sur 6, par une seule IA | Une fois, contrôle par Codex ou Antigravity | 3 à 5 |
+| Interrompue (E2, `relais`) | Reprise seule ; relais non concluant | Une fois | 3 à 4 |
+| Simple (E1) | Non | Une fois, dans l'application ; sert aussi à E11 | 3 |
+| Moyenne (E5) | Non | Trois passages, arrêt au premier écart net | 9 à 18 |
+| Complexe (E4) | Non | Une fois, sur accord | 6 à 10 |
+
+Soit 24 à 40 appels au lieu des 29 à 45 d'un lancement complet, à répartir sur au moins deux périodes de forfait. Avant chaque essai : forfait sous 70 % ; un essai raté n'est rejoué qu'après avoir compris la cause.
+
+Ordre dès le retour de Codex : Interrompue, Reprise d'un travail, Simple, Moyenne, puis Complexe après accord sur FICSIT AI.
 
 Ordre conseillé : E6, E7 avec E8, E9, puis E1 ; E3 au retour de Codex ; E4 ; E5. E2 et E3 bis quand ils se présentent, E10 sur accord. Les essais du lot 9 complètent QF9 et QF12.

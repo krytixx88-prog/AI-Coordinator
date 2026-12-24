@@ -137,12 +137,13 @@ Les 54 règles (vision, exigences, architecture, qualité, livraison) sont toute
 
 **Conclusion :** rien n'est intégré. Les liens d'import ne font pas mieux que le nom ou l'historique. L'activité récente désigne mieux que le hasard, mais à peine mieux que la taille sur un des deux projets, et rien ne montre encore qu'elle éviterait un défaut.
 
-**Deux pistes écartées après mesure réelle, le 24/12 (Claude Opus, 0 €).**
+**Trois pistes écartées après mesure réelle, le 24/12 (Claude Opus, 0 €).**
 
 | Piste | Mesure | Décision |
 |---|---|---|
 | Envoyer la différence en texte plutôt qu'en JSON | 29 811 jetons au lieu de 30 412, soit 2 % | Écartée : gain trop faible |
 | Dire au contrôleur de ne pas rouvrir les fichiers déjà reçus | Médiane de 29 942 jetons au lieu de 29 755, trois passages chacun | Écartée : aucun gain |
+| Corriger les tests cassés avant le premier contrôle | Trois défauts dont un seul vu par les tests, un passage par ordre : 6 appels et 217 845 jetons au lieu de 5 et 149 796 ; livré et contrôle caché réussi dans les deux cas | Écartée : le contrôle regroupe les corrections. Rentable seulement si moins de 40 % environ des travaux aux tests cassés ont un autre défaut, ce que rien ne montre |
 
 Ces six relectures réelles portaient sur la branche à trois défauts graves du banc : les trois ont été trouvés à chaque fois. Le coût restant vient surtout du nombre d'appels et d'échanges, environ 4 000 jetons fixes à chacun ; raccourcir encore les consignes n'est plus la bonne piste.
 

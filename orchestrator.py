@@ -217,7 +217,7 @@ def failed_tests(output):
     return sorted(set(names)) if names and len(names) == expected else None
 
 
-def run_commands(folder, planned, stop_event, watch=None):
+def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S):
     """Run approved commands on a copy; ``planned`` pairs each argv with a catalogue tool or None."""
     # The project's own environment is often installed in editable mode: it points at the
     # original folder. The copy must come first, or the tests would check the old code.
@@ -233,7 +233,7 @@ def run_commands(folder, planned, stop_event, watch=None):
             seen = re.findall(rb'\[\s*(\d+)%\]', chunk)
             watch(f'{doing} : {seen[-1].decode()} % des tests passés en revue' if seen else None)
         done = run_allowlisted_command(
-            CommandSpec(id=f'verification-{index + 1}', argv=tuple(argv), timeout_s=TEST_TIMEOUT_S,
+            CommandSpec(id=f'verification-{index + 1}', argv=tuple(argv), timeout_s=limit,
                         env_extra=(('PYTHONPATH', os.pathsep.join(paths)), ('PYTHONUNBUFFERED', '1'))),
             repo_path=folder, stop_event=stop_event, max_output_bytes=16000, on_output=heard if watch else None)
         if done.status == 'interrupted':
@@ -275,6 +275,8 @@ def outcome_text(results):
             f', {r["collected"]} tests trouvés' if r.get('collected') else '')}.get(r['status'], 'échec')
         lines.append(f'{r.get("tool") or r["command"]} : {line}'
                      + (' (seulement les tests liés aux fichiers modifiés)' if r.get('partial') else ''))
+        if 'incident' in r:
+            lines.append('  A échoué une première fois, puis réussi sans changement')
         for key, words in KNOWN_FAILURES.items():
             if r.get(key):
                 lines.append(f'  {words} : {", ".join(r[key][:20])}')
@@ -1184,7 +1186,7 @@ class Orchestrator:
         commands, tools = self._planned(run, folder := self._checkout(run['id'], run['base_sha']))
 
         def probe(argv):
-            one = lambda words: run_commands(folder, [(words, None)], control.event, watch)[0]
+            one = lambda words: self._sure(run, folder, words, control, watch)
             if not pytest_head(argv):
                 return one(argv)
             result = one([*argv, '--collect-only'])
@@ -1860,7 +1862,7 @@ class Orchestrator:
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
             for words in ([[*head_, '-q', *related]] if head_ and related else []) + [argv]:
                 partial = words is not argv
-                result = run_commands(folder, [(words, None)], control.event, watch)[0]
+                result = self._sure(run, folder, words, control, watch, old)
                 if result['status'] == 'failed' and result.get('failed'):
                     self._tell_apart(run, result, argv, old, control, watch)
                 if partial and not result.get('nouveaux'):
@@ -1873,6 +1875,19 @@ class Orchestrator:
         for argv, name in (t for t in tools if t not in useful):
             self.runs.event(run['id'], f'{name} non lancé : aucun fichier concerné n’a été modifié.')
         return results + (run_commands(folder, useful, control.event, watch) if useful else [])
+
+    def _sure(self, run, folder, words, control, watch, old=None):
+        """One command; failed without naming a test, it is run once more: an incident is not a defect to pay for."""
+        first = run_commands(folder, [(words, None)], control.event, watch)[0]
+        if first['status'] == 'passed' or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
+            return first
+        usual = old and old['status'] == 'passed' and old.get('duration_s')      # a real endless loop must not cost as long twice
+        limit = min(TEST_TIMEOUT_S, max(120, 10 * usual)) if usual else TEST_TIMEOUT_S
+        again = run_commands(folder, [(words, None)], control.event, watch, limit)[0]
+        if again['status'] != 'passed':
+            return again if again.get('failed') else first
+        self.runs.event(run['id'], f'« {" ".join(words)[-80:]} » a échoué puis réussi sans changement : incident, pas un défaut.')
+        return {**again, 'incident': first['output'][-500:]}
 
     def _related(self, run, folder):
         """Test files that were changed or that name a changed file; [] when the suite is small anyway."""

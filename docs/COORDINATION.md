@@ -146,7 +146,8 @@ Le coordinateur choisit, lance et interprète les tests ; l'utilisateur n'a pas 
 se lance ; sinon il la remplace par celle que le projet révèle, vérifiée. Après modification : tests liés aux fichiers changés,
 puis suite entière. Chaque échec est rejoué sur la version d'origine puis seul, et classé nouveau, déjà présent ou
 instable. Seul un nouvel échec déclenche une correction. Rien n'est masqué : les autres sont nommés à la livraison et dans
-le rapport. Un outil qui ne nomme pas ses échecs garde l'ancienne règle : échec déjà présent, réserve et décision.
+le rapport. Une commande qui échoue sans nommer de test est relancée une fois sur la même version : un incident passager ne coûte aucun
+appel. Si elle échoue encore, échec déjà présent : réserve et décision.
 La commande reste consultable et remplaçable dans « Diagnostic avancé ».
 
 Si les vérifications ne sont pas concluantes, rien n'est livré sans décision de l'utilisateur.

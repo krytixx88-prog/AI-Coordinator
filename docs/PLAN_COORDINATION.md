@@ -454,7 +454,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | Lot | Domaines | État | Reste |
 |---|---|---|---|
 | 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | En cours | Voir le périmètre lu, ci-dessous |
-| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D34 corrigés et testés (D28 à D34 absents de la rc11, prêts dans la rc12) | Reprise et relais réels |
+| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D36 corrigés et testés (D28 à D34 dans la rc12 installée ; D35 et D36 publiés, pas encore installés) | Reprise et relais réels |
 | 3. Intelligence et efficacité | QF1, QF3, QF10 | À faire | Coût du cadrage (F4), Codex le 26/12 |
 | 4. Ergonomie et performances | QF9, QF10 | À faire | Essais du lot 9, sans refonte |
 | 5. Qualification approfondie | QF1 à QF13 | Commencé : E6 à E9 | E1 à E5, E10, trois missions |
@@ -495,10 +495,12 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | D32 | Une seule réponse inutilisable (illisible, trop longue, sans réponse à temps) de la seule IA disponible arrêtait la mission jusqu'au retour de l'utilisateur | QF4, QF5 | Un nouvel essai seul, une fois, avec la cause du refus : `test_one_unusable_answer_of_the_only_agent_is_asked_again_once_never_more` |
 | D33 | PC en veille pendant un appel ou un test : au réveil, l'outil semblait muet depuis des heures et était arrêté. Sur batterie, ce PC se met en veille après 3 min | QF5, QF7 | Temps de veille non compté ; pas de veille automatique pendant un appel ou un test : `test_a_sleeping_computer_is_not_taken_for_a_silent_tool` |
 | D34 | Travail de chaque minute en un seul bloc : un rapport impossible à écrire ou la veille des outils en panne empêchait aussi le contrôle programmé | QF3, QF7 | Tâches séparées, reprise et contrôle d'abord : `test_a_background_failure_never_keeps_a_planned_control_from_starting` |
+| D35 | Hors pytest, une commande de tests qui échouait une seule fois (connexion perdue, délai) était prise pour un défaut : une correction et un second contrôle payés, ou l'utilisateur sollicité avant la mission | QF4, QF7, QF10 | Relancée une fois sur la même version ; un second échec reste un défaut, une réussite est dite « incident » : `test_a_command_that_fails_once_then_passes_is_an_incident_not_a_defect` |
+| D36 | Six messages plausibles de fournisseurs mal compris : limite de session, connexion expirée, compte désactivé, modèle saturé ou inexistant, liaison coupée. La mission s'arrêtait au lieu d'attendre, ou n'indiquait pas la vraie cause | QF5 | Reconnus : `test_failures_are_told_apart` |
 | D21 | Heure de retour fausse donnée par une IA : l'historique disait « reprise automatique arrêtée » alors que la mission repart seule | QF5, UX8 | Dit exactement, reprise vérifiée : `test_an_announced_hour_that_was_wrong_is_waited_again_and_said_so` ; vu en réel à 19 h 44 |
 | D20 | Travail ancien dont la preuve est « simulé », « hors jeu » ou « lot clôturé », affiché « Déjà réalisé » | QF1, UX5 | Affiché « À vérifier », compté à part ; le texte de vos documents n'est pas réécrit : `test_done_with_a_simulated_proof_is_never_shown_as_validated` |
 
-Suite complète après ces corrections : 627 réussis, 1 ignoré (lien symbolique), aucun échec.
+Suite complète après ces corrections : 635 réussis, 1 ignoré (lien symbolique), aucun échec.
 
 **Périmètre lu le 24/12 :** tous les endroits du code où une erreur est absorbée, l'enregistrement des fichiers, la lecture des erreurs des quatre IA, la transmission du travail, les liens et les états des documents. Laissé tel quel, sans perte possible : une réunion d'étapes refusée pour une autre raison qu'un conflit est refaite, au prix d'un appel IA. Relus ensuite : choix de l'IA et quotas (D22 à D25), veille (D26), catalogue et installateur, sans défaut trouvé pour ces deux derniers.
 
