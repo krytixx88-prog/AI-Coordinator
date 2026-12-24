@@ -160,7 +160,7 @@ Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; i
 Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0rc2, qui garde la demande en cours visible.
 
 1. ~~Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.~~ Fait le 24 décembre : [preuve](PACKAGING_V1.md).
-2. Demande « Reprendre l'existant » sur FICSIT AI faite par l'utilisateur le 24 décembre : proposition enregistrée à 7 h 55, 145 lignes de référentiel, aucune question. Reste à la relire et à la valider, puis à comparer Structure à ce que vous savez du projet.
+2. Demande « Reprendre l'existant » sur FICSIT AI faite par l'utilisateur le 24 décembre : proposition enregistrée à 7 h 55, 145 lignes de référentiel, aucune question. Validée par l’utilisateur à 8 h 02, sans mission. Reste à comparer Structure à ce que vous savez du projet.
 3. Confirmer une petite correction à la souris et mesurer votre temps actif : c'est la mesure qui manque au lot 8.
 4. Demander « Reprends la branche … » sur un projet à vous.
 5. Refaire une chaîne avec Codex après le 26/12 à 23 h 39.
