@@ -41,7 +41,7 @@ Version 1.0.0 : installateur fabriqué par la même recette ; programme ouvert d
 
 Version 1.0.1 : même recette ; programme ouvert depuis le dossier de fabrication et piloté par l'accessibilité Windows sur un projet jetable. Installée par-dessus la version précédente le 23 décembre 2026 : données identiques. Empreinte SHA-256 : `85a715d1db1fd810fcf22e6e15bf15f4ad345c748612b18e0d892bf52e9e3fbb`.
 
-Version 1.1.0rc1, candidate du 24 décembre 2026 : même recette, **non installée**. Ouverte depuis le dossier de fabrication sur une copie des données de l'utilisateur : fenêtre en 2 s, aucune bibliothèque extérieure, fermeture normale, projets et cadrages retrouvés. Mise à jour par-dessus la 1.0.1 et essai à la souris non faits. Empreinte SHA-256 : `9b23ef4abd4b749377423261f66f3d88c2451eac2d21bdcf669c0ec8dbbdd7cc`.
+Version 1.1.0rc1, candidate du 24 décembre 2026 : même recette. Ouverte depuis le dossier de fabrication sur une copie des données de l'utilisateur : fenêtre en 2 s, aucune bibliothèque extérieure, fermeture normale, projets et cadrages retrouvés. Installée par-dessus la 1.0.1 le 24 décembre 2026 : 243 fichiers conformes, données identiques après installation ; à la première ouverture (3 s), seule la date du projet ouvert a changé. Essai à la souris non fait. Empreinte SHA-256 : `9b23ef4abd4b749377423261f66f3d88c2451eac2d21bdcf669c0ec8dbbdd7cc`.
 
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 

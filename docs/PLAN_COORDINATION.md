@@ -12,7 +12,7 @@
 | 6. Travail d'un autre agent | **Démontré le 24/12** | Vraie branche cassée `a741f87` refusée en 42 s avec son erreur de syntaxe, sans appel ; branche saine livrée en 30 s, un appel ; branche de départ intacte |
 | 8. Démonstration | **Partiel** : voir [Démonstration](#démonstration-du-24-décembre) | Chaîne, basculement et reprise démontrés ; deux IA avancées et gain de temps humain non démontrés |
 | 7. Agents supplémentaires | Étudié, rien d'essayé | [Étude ChatGPT et préparation de Codex](ETUDE_CHATGPT.md) ; forfait Codex épuisé jusqu'au 26/12 à 23 h 39 |
-| 9. Clôture | **Préparé**, non validé | [Essais à faire ensemble](#lot-9--essais-à-faire-ensemble) ; installateur 1.1.0rc1 fabriqué, non installé |
+| 9. Clôture | **Préparé**, non validé | [Essais à faire ensemble](#lot-9--essais-à-faire-ensemble) ; installateur 1.1.0rc1 installé, données retrouvées |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
 
@@ -159,7 +159,7 @@ Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; i
 ### Lot 9 — essais à faire ensemble
 Ils demandent la présence de l'utilisateur. La version installée reste la 1.0.1 jusque-là.
 
-1. Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.
+1. ~~Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.~~ Fait le 24 décembre : [preuve](PACKAGING_V1.md).
 2. Dans Projet, demander « Reprendre l'existant » sur FICSIT AI, en lecture seule, puis comparer Structure à ce que vous savez du projet.
 3. Confirmer une petite correction à la souris et mesurer votre temps actif : c'est la mesure qui manque au lot 8.
 4. Demander « Reprends la branche … » sur un projet à vous.
