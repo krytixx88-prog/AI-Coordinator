@@ -336,6 +336,10 @@ class Agent:
         """Return (text, data or None, extra cost, usage)."""
         raise NotImplementedError
 
+    def written_once(self):
+        """The same agent, asked for a long answer in one go instead of a draft then a copy."""
+        return self
+
     def lighter(self):
         """The same agent for work whose facts are already gathered: less reflection, when it can."""
         return self
@@ -395,10 +399,14 @@ class ClaudeAgent(Agent):
                                'utilisez la connexion par abonnement.')
         return self.read_limits(self._limits)
 
-    def lighter(self):
+    def written_once(self):
         same = copy.copy(self)
-        same.effort = self.write_effort    # 'low' was measured: faster, but it lost order rules and dependencies
         same.once = True
+        return same
+
+    def lighter(self):
+        same = self.written_once()
+        same.effort = self.write_effort    # 'low' was measured: faster, but it lost order rules and dependencies
         return same
 
     def read_limits(self, info, now=None):

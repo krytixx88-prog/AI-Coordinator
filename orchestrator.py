@@ -451,7 +451,7 @@ ANALYSIS = re.compile(r'\b(?:analys|audit|étud|diagnosti|compar|inventor|vérif
 def direct(payload):
     """Whether the only lot can go straight to the agent that writes: short, and a change."""
     lots = payload['lots']
-    return (len(lots) == 1 and 60 <= len(lots[0]) <= DIRECT_CHARS and len(payload['acceptance']) <= 6
+    return (len(lots) == 1 and 60 <= len(lots[0]) <= DIRECT_CHARS
             and not ANALYSIS.search(lot_title(lots[0])))
 
 
@@ -633,6 +633,10 @@ class Orchestrator:
                                  resume_at=None)
             resume_at = None
             self.runs.event(run_id, 'Mission démarrée.' if run['plan'] is None else 'Mission reprise.')
+            chosen = self.pool.settings()['coordinator']
+            if chosen and not self.pool.status(chosen).ready:
+                self.runs.event(run_id, f'{self.pool.agents[chosen].label}, votre coordinateur, est indisponible : '
+                                f'{self.pool.status(chosen).detail} Une autre IA autorisée le remplace si elle convient.')
             try:
                 state, message = self._deliver_all(run_id, control)
             except Stopped:

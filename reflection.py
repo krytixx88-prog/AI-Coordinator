@@ -206,7 +206,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
                 store, project_id, idea, sources, [],
-                _AgentProvider(selected.lighter() if surveyed else selected, folder, cancel),
+                _AgentProvider(selected.lighter() if surveyed else selected.written_once(), folder, cancel),
                 parent_id=parent_id, repair=True, tools=tools, method=method,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
             cancel, select=lambda excluded: pool.coordinator(exclude=excluded))

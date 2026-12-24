@@ -8,6 +8,9 @@
 | 2. Contrat de reprise | Testé le 24/12 | Réponse simulée à trois niveaux, avec bloqué, à tester et suspendu, juste dans Structure ; 628 éléments d'anciens cadrages relus à l'identique ; suite : 401 réussis, 1 ignoré, 9 sous-tests |
 | 3. Relevé et omissions | Testé le 24/12 | FICSIT AI `efe570b` : 378 lignes relevées sans IA en 0,6 s, dont 53 des 54 chantiers et sous-chantiers de la référence (98 %) ; oublis et écarts dits dans la proposition ; actualisation limitée aux lignes nouvelles ou modifiées ; Structure signale les documents changés ; suite : 402 réussis, 1 ignoré, 9 sous-tests |
 | 4. Mesure R6 | **Démontré le 24/12**, une fois avec la version finale | Voir [Mesure R6](#mesure-r6-du-24-décembre) ; suite : 404 réussis, 1 ignoré, 9 sous-tests |
+| 5. Coordination proportionnée | **Démontré le 24/12** pour la correction simple | 3 appels (cadrage, écriture, contrôle), 90 s, tests et contrôle conservés. Le recul d'un agent en échec répété est testé, pas démontré |
+| 6. Travail d'un autre agent | **Démontré le 24/12** | Vraie branche cassée `a741f87` refusée en 42 s avec son erreur de syntaxe, sans appel ; branche saine livrée en 30 s, un appel ; branche de départ intacte |
+| 8. Démonstration | **Partiel** : voir [Démonstration](#démonstration-du-24-décembre) | Chaîne, basculement et reprise démontrés ; deux IA avancées et gain de temps humain non démontrés |
 | 7. Agents supplémentaires | Étudié, rien d'essayé | [Étude ChatGPT et préparation de Codex](ETUDE_CHATGPT.md) ; forfait Codex épuisé jusqu'au 26/12 à 23 h 39 |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
@@ -127,6 +130,29 @@ Limites :
 - Les réglages ont été ajustés sur ce seul projet. Un autre projet reste à mesurer.
 - 11 documents longs ne sont relevés qu'en partie ; l'application les nomme.
 - L'analyse signale deux priorités concurrentes sans dire que TASKS les numérote.
+
+
+### Démonstration du 24 décembre
+Projets jetables, vraie IA, aucun coût constaté. Un contrôle caché, écrit avant les essais et jamais montré aux IA, juge chaque résultat.
+
+| Essai | Résultat | Durée | Appels |
+|---|---|---|---|
+| Correction simple | Livrée, contrôle caché réussi | 90 s | 3 |
+| Même correction, Claude seul en direct | Contrôle caché réussi | 22 s | 1 |
+| Deux modules indépendants, écrits en parallèle | Livrés, contrôle caché réussi | 167 s (237 s avant correction) | 5 |
+| Même demande, Claude seul en direct | Contrôle caché réussi | 31 s | 1 |
+| Panne de forfait **injectée** pendant l'écriture | Mission suspendue avec l'heure de retour, puis reprise sans refaire le cadrage | 104 s | 3 |
+| Deux IA : Ollama local cadre, Claude écrit | Livré ; Ollama échoue **réellement** deux fois, Claude prend la suite | 491 s | 7 |
+
+Ce que cela prouve : la chaîne, l'écriture en parallèle, le basculement et la reprise fonctionnent, et les projets de départ restent inchangés.
+
+Ce que cela ne prouve pas :
+- **Aucun gain sur une petite tâche.** Passer par l'application prend 4 à 5,5 fois plus de temps que Claude seul, pour la même qualité ici. La cible de 1,2 fois n'est pas atteinte. L'application ajoute en échange les tests lancés, une relecture et un projet intact ; Claude en direct n'avait pas lancé les tests.
+- **Le temps humain n'est pas mesuré** : le banc confirmait à la place de l'utilisateur.
+- **Pas de nouvelle chaîne avec deux IA avancées.** Celle du 23/12, Claude et SubQ, n'est plus reproductible. Seul Claude était disponible : le modèle gratuit SubQ a été retiré par OpenCode, et le forfait Codex revient le 26/12 à 23 h 39. La relecture n'était donc pas indépendante.
+- Ollama local n'aide pas comme coordinateur : cadrage plus pauvre et six minutes perdues.
+
+Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; il l'est une seule (128 s à 68 s, 16 000 jetons à 7 000).
 
 
 ## 5. Règles d'exécution

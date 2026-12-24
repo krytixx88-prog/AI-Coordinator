@@ -7,7 +7,7 @@ a été effectué ; le reste vient de la documentation officielle ou de l'aide d
 |---|---|---|---|
 | Codex 0.166 | Abonnement ChatGPT | Connecté. Quota hebdomadaire épuisé jusqu'au 26/12 à 23 h 39 : le service refuse l'appel, aucune réponse d'IA obtenue | Coordinateur, réalisation, contrôle |
 | Claude Code 2.1.353 | Abonnement Claude Pro | Connecté. Réflexion, plan, écriture, contrôle et correction constatés, sans facturation supplémentaire | Coordinateur, réalisation, contrôle |
-| SubQ Savant 1.4 | Modèle gratuit d'OpenCode 2.6 | Réponses, JSON structuré, lecture et modification de fichiers constatés, coût annoncé 0 | Désactivé par défaut : service tiers |
+| SubQ Savant 1.4 | Modèle gratuit d'OpenCode 2.6 | Réponses, JSON structuré, lecture et modification de fichiers constatés, coût annoncé 0 | **Retiré par OpenCode, constaté le 24/12** : l'application l'affiche indisponible. Tout autre modèle gratuit demande votre accord |
 | Ollama 0.40 | Modèles locaux | Service et modèles détectés | Analyses simples, sans modification |
 | Antigravity (`agy` 1.1.7) | Compte Google | Installé, non connecté | Non raccordé |
 | Kilo Code 7.11 | Compte Kilo | Connecté, aucun modèle identifié comme gratuit | Exclu : dépense possible |

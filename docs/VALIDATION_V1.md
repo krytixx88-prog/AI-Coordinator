@@ -204,3 +204,13 @@ Aucune n'est présentée comme acquise.
 | Ne rien relire quand rien n'a changé | Réel | 0,1 s, aucun appel | `coordination.py` | |
 | Ne traiter que les lignes modifiées | Réel | Deux lignes changées : 35 s, trois modifications exactes | `framing_sources.py` | |
 | Dire ce qui a été écarté ou oublié | Réel | 31 lignes écartées avec raison, 11 documents incomplets nommés | `method.py` | |
+
+## Coordination — 24 décembre 2026
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Une correction simple reste simple | Réel | 3 appels, 90 s ; `test_a_simple_correction_takes_three_calls_at_most` | `orchestrator.py` | 4 fois plus long que Claude seul |
+| Contrôler et livrer une branche existante | Réel | Branche cassée refusée, branche saine livrée ; `test_adoption.py` | `orchestrator.py`, `coordination.py` | Demande à écrire : « Reprends la branche X » |
+| Basculer vers une autre IA | Réel | Deux échecs réels d'Ollama repris par Claude | `orchestrator.py` | |
+| Reprendre après un forfait épuisé | Testé | Panne injectée, vraie IA ensuite | `orchestrator.py` | Vraie coupure non observée |
+| Agent en échec répété placé après les autres | Testé | `test_an_agent_that_keeps_failing_comes_after_the_others` | `agents.py` | |
+| Refaire une chaîne avec deux IA avancées | Différé | Démontrée le 23/12 avec SubQ, retiré depuis ; une seule IA avancée disponible le 24/12 | | Codex, ou un autre modèle gratuit avec accord |
