@@ -53,7 +53,7 @@ Version 1.1.0rc5, candidate du 24 décembre 2026 : même recette (`53d478c`). Co
 
 Version 1.1.0rc6, candidate du 24 décembre 2026 : même recette (`6c6b9f5`). Grands projets, étapes regroupées, lectures en arrière-plan, fermeture fiable. Ouverte deux fois sur une copie des données : 127 Mo, aucune bibliothèque extérieure, fermeture normale ; premier lancement, fenêtre en 4,9 s et écran figé 0,9 s ; second, aucun ralentissement relevé. SHA-256 de l'installateur : `595a08c5209e77d0c6df6e9cfe6aff029ef8bf5ee8719c26207006ae570f1452`. Installée par-dessus la rc5 le même jour : 244 fichiers conformes, toutes les tables des trois bases identiques, contrôle d'intégrité réussi, FICSIT AI inchangé, fenêtre en 1,3 s, 130 Mo. Sauvegarde : `.ai-coordinator\sauvegardes\avant-1.1.0rc6`.
 
-Version 1.1.0rc7, candidate du 24 décembre 2026 : essai du programme fabriqué à inscrire après publication. **Pas encore installée.**
+Version 1.1.0rc7, candidate du 24 décembre 2026 : même recette (`3d0f206`). Lecture exhaustive des documents, missions adaptatives, écrans conformes à l'audit rc6. Ouverte sur une copie des données : fenêtre en 1,2 s, 139 Mo, aucune bibliothèque extérieure, fermeture normale. SHA-256 de l'installateur : `ede946916fda62421d448dc06b479ba091ca319a4fb29a352642a378f58af79d`. Installée par-dessus la rc6 le même jour : sauvegarde de 26 fichiers vérifiée par empreinte, 245 fichiers conformes, toutes les tables des trois bases identiques, contrôle d'intégrité réussi, FICSIT AI inchangé, fenêtre en 1,1 s, 137 Mo. Sauvegarde : `.ai-coordinator\sauvegardes\avant-1.1.0rc7`.
 
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
