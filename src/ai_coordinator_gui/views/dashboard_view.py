@@ -183,6 +183,12 @@ class DashboardView(QWidget):
         col.addWidget(self.body)
         col.addStretch(1)
 
+        # La demande envoyée reste visible ici tant qu'elle n'a pas abouti
+        self.request_box = Progress("missions")
+        self.request_box.open_btn.clicked.connect(lambda: self.navigate_requested.emit("scoping"))
+        self.request_box.hide()
+        body.addWidget(self.request_box)
+
         # Le point qui demande de l'attention, avant tout le reste
         point = QHBoxLayout()
         point.setSpacing(16)
@@ -413,6 +419,27 @@ class DashboardView(QWidget):
         self.tools_btn.setToolTip(data["tools_error"])
         held = len(data["held"])
         self.cleanup_btn.setText(f"Nettoyage local : {held} en quarantaine" if held else "Nettoyage local")
+
+    def show_request(self, request: dict | None) -> None:
+        """Suivi de la demande : barre sans pourcentage, car la durée restante est inconnue."""
+        self.request_box.setVisible(request is not None)
+        if request is None:
+            return
+        subject = request["title"] or "Votre demande"
+        if request["project_id"] != self._project_id:
+            subject = f"{request['project']}  ·  {subject}"
+        elif not request["error"]:  # ne pas proposer une autre étape pendant que celle-ci se prépare
+            self.next_label.hide()
+            self.next_btn.hide()
+        if request["error"]:
+            self.request_box.show_state("Demande non aboutie", None, f"{subject}. {request['error']}",
+                                        "Ouvrir la demande")
+            return
+        self.request_box.show_state("Demande en cours", None, f"{subject}  ·  {request['activity']}…",
+                                    "Suivre la demande")
+        self.request_box.value.setText(f"{request['seconds'] // 60}:{request['seconds'] % 60:02d}")
+        self.request_box.bar.setRange(0, 0)
+        self.request_box.bar.show()
 
     def _point(self, text: str, action: str, handler) -> None:
         self.next_label.setText(text)

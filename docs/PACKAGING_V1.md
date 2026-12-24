@@ -43,6 +43,8 @@ Version 1.0.1 : même recette ; programme ouvert depuis le dossier de fabricatio
 
 Version 1.1.0rc1, candidate du 24 décembre 2026 : même recette. Ouverte depuis le dossier de fabrication sur une copie des données de l'utilisateur : fenêtre en 2 s, aucune bibliothèque extérieure, fermeture normale, projets et cadrages retrouvés. Installée par-dessus la 1.0.1 le 24 décembre 2026 : 243 fichiers conformes, données identiques après installation ; à la première ouverture (3 s), seule la date du projet ouvert a changé. Essai à la souris non fait. Empreinte SHA-256 : `9b23ef4abd4b749377423261f66f3d88c2451eac2d21bdcf669c0ec8dbbdd7cc`.
 
+Version 1.1.0rc2, candidate du 24 décembre 2026 : même recette, **non installée**. Ajoute le suivi de la demande en cours dans Projet. Ouverte sur une copie des données : 8,5 s à la toute première ouverture après fabrication, aucune bibliothèque extérieure, fermeture normale. Empreinte SHA-256 : `6f1cce2251d8f522b2e9d330deb156bc77c47793dd4c9ed865c852423ba608ea`.
+
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
 ## Limites

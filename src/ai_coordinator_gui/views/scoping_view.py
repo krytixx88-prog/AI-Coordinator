@@ -108,6 +108,7 @@ class ScopingView(QWidget):
     """Demande libre → réflexion → échanges → confirmation → mission."""
 
     mission_started = Signal(str)
+    demande_changed = Signal()  # commencée, chaque seconde, puis terminée
     reference_validated = Signal()
     tools_requested = Signal()
     cleanup_requested = Signal()
@@ -119,6 +120,8 @@ class ScopingView(QWidget):
         self._dernier: dict | None = None
         self._nouvelle = False
         self._debut = 0
+        self._sujet = self._activity = self._echec = ""
+        self._annulee = False
         self._choix: dict[int, str] = {}
         self._boutons_choix: dict[int, dict[str, QPushButton]] = {}
         self._notes: dict[int, QLabel] = {}
@@ -236,6 +239,12 @@ class ScopingView(QWidget):
             label.setText(text)
             label.setVisible(bool(text))
 
+    def demande(self) -> dict | None:
+        """La demande en cours, ou celle qui vient d'échouer : de quoi la suivre depuis un autre écran."""
+        if self._projet is None or not (self._runner.busy() or self._echec):
+            return None
+        return {"project_id": self._projet.project_id, "project": self._projet.name, "title": self._sujet,
+                "activity": self._activity, "seconds": max(0, self._debut - 1), "error": self._echec}
 
     def recharger(self) -> None:
         """Relit le projet actif ; ne change rien pendant une réflexion."""
@@ -247,6 +256,7 @@ class ScopingView(QWidget):
         self._projet = projet
         if change:
             self._nouvelle = False
+            self._echec = ""
             self._signaler()
             self.idee_edit.clear()
         self._afficher()
@@ -552,15 +562,17 @@ class ScopingView(QWidget):
 
     def _nouvelle_demande(self) -> None:
         self._nouvelle = True
+        self._echec = ""
         self._signaler()
+        self.demande_changed.emit()
         self.idee_edit.clear()
         self._afficher()
         self.idee_edit.setFocus()
 
     def rouvrir(self) -> None:
         """Revient à la proposition en attente ; une demande commencée est gardée en brouillon."""
-        if not self._nouvelle or self._projet is None or self._runner.busy():
-            return
+        if not self._nouvelle or self._projet is None or self._runner.busy() or self._echec:
+            return  # en cours ou échouée : la demande et son message restent affichés
         text = self.idee_edit.toPlainText().strip()
         if text:
             self._vm.save_intent_draft(self._projet.project_id, text)
@@ -673,6 +685,7 @@ class ScopingView(QWidget):
 
     def _bouton_envoyer(self) -> None:
         if self._runner.busy():
+            self._annulee = True
             self._vm.coordination.cancel_reflection()
             self._signaler(activite="Annulation…")
             return
@@ -748,18 +761,24 @@ class ScopingView(QWidget):
 
     def _lancer(self, activity: str, fn, on_done) -> None:
         self._signaler()
-        self._activity, self._debut = activity, 0
+        self._activity, self._debut, self._echec, self._annulee = activity, 0, "", False
+        suite = self._dernier is not None and self._dernier["decision"] in (None, "correction")
+        texte = self._dernier["idea"] if suite else self.idee_edit.toPlainText()
+        self._sujet = titre(texte) if texte.strip() else ""
 
         def finished(result: object) -> None:
             self._timer.stop()
             self._signaler()
             on_done(result)
+            self.demande_changed.emit()
 
         def failed(message: str) -> None:
             self._timer.stop()
             self._signaler(erreur=message)
+            self._echec = "" if self._annulee else message
             # Une demande de correction peut déjà être enregistrée : relire l'état réel.
             self._afficher()
+            self.demande_changed.emit()
 
         if self._runner.start(fn, finished, failed):
             self._tick()
@@ -770,6 +789,7 @@ class ScopingView(QWidget):
         self._signaler(
             activite=f"{self._activity}… {self._debut // 60}:{self._debut % 60:02d}")
         self._debut += 1
+        self.demande_changed.emit()
 
     def shutdown(self) -> bool:
         if self._vm.coordination is not None:

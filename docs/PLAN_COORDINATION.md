@@ -157,15 +157,35 @@ Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; i
 
 
 ### Lot 9 — essais à faire ensemble
-Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0rc1 jusque-là.
+Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0rc1 ; la 1.1.0rc2, qui garde la demande en cours visible, est prête.
 
 1. ~~Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.~~ Fait le 24 décembre : [preuve](PACKAGING_V1.md).
-2. Dans Projet, demander « Reprendre l'existant » sur FICSIT AI, en lecture seule, puis comparer Structure à ce que vous savez du projet.
+2. Demande « Reprendre l'existant » sur FICSIT AI faite par l'utilisateur le 24 décembre : proposition enregistrée à 7 h 55, 145 lignes de référentiel, aucune question. Reste à la relire et à la valider, puis à comparer Structure à ce que vous savez du projet.
 3. Confirmer une petite correction à la souris et mesurer votre temps actif : c'est la mesure qui manque au lot 8.
 4. Demander « Reprends la branche … » sur un projet à vous.
 5. Refaire une chaîne avec Codex après le 26/12 à 23 h 39.
 6. Essayer ChatGPT pour ordinateur selon [l'étude](ETUDE_CHATGPT.md).
 7. Choisir le logo définitif, puis décider du numéro de version et de la fusion.
+
+
+### Écarts aux trois référentiels, relevés le 24 décembre
+Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.
+
+| Exigence | État | Reste à faire | Qui |
+|---|---|---|---|
+| UX9 attente visible | **Corrigé**, testé | La demande envoyée disparaissait en quittant son écran. Projet la montre avec sa durée, son accès et son échec ; la proposition y apparaît seule à la fin. À confirmer à la souris | Utilisateur |
+| UX5, UX7 hiérarchie et rendu | Non prouvé | Comparer chaque écran aux maquettes, taille réduite comprise. Connu : Structure affiche « 26 % » et « 0 % » côte à côte | Agent |
+| UX10 clavier et états | Partiel | Parcours complet au clavier, états vides et données partielles | Agent |
+| UX1 temps humain | Non mesuré | Mesurer une demande réelle | Utilisateur |
+| Q1 performance | Mesuré | Médianes sur la copie des données : Projet 191 ms, Structure 170 ms, autres écrans moins de 10 ms, « Actualiser » 511 ms. Un seul PC, sans affichage réel | — |
+| Q2 réactivité | À corriger | « Actualiser » lit Git dans l'interface, bloquée une demi-seconde ; à déplacer en arrière-plan. Retard de l'interface pendant une mission non mesuré | Agent |
+| Q3 ressources | Partiel | 110 cycles de navigation en 55 s : mémoire stable à 59,7 Mo, 289 ressources ouvertes. Processeur, disque et processus des agents non mesurés | Agent |
+| Q10 endurance | Non prouvé | Essai prolongé avec agents simulés ; durée de nuit à confirmer | Agent, accord |
+| Q4 à Q6 pannes, concurrence, données | Testé | Arrêt brutal et restauration sur la version installée non démontrés | Agent |
+| Q9 compatibilité | Partiel | Mise à jour prouvée ; désinstallation, autre PC et autres échelles d'écran non essayés | Agent, utilisateur |
+| F3, F6, F7 plusieurs IA | Partiel | Chaîne avec deux IA avancées et relecture indépendante : Codex après le 26/12 à 23 h 39 | Quota |
+| F4 économie | Partiel | Petite tâche : 4 à 5,5 fois le temps de Claude seul, cible 1,2 | Décision |
+| F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |
 
 
 ## 5. Règles d'exécution

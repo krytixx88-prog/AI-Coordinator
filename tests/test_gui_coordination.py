@@ -470,6 +470,66 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.navigate_to("dashboard")
         self.assertIn("proposition attend", page.next_label.text())
 
+    def test_la_demande_en_cours_reste_suivie_depuis_projet(self) -> None:
+        home, box = self.win.dashboard_view, self.win.dashboard_view.request_box
+        self.assertTrue(box.isHidden())
+        self.gate.clear()
+        home.intent_input.setPlainText("Rends add plus claire")
+        home.send_btn.click()
+        self.win.navigate_to("structure")
+        self.win.navigate_to("dashboard")
+        self.assertTrue(box.isVisible())
+        self.assertEqual(box.title.text(), "Demande en cours")
+        self.assertIn("Rends add plus claire", box.detail.text())
+        self.assertNotIn("%", box.value.text())
+        self.assertTrue(home.next_btn.isHidden())  # aucune étape concurrente proposée
+        self.attendre(lambda: box.value.text() == "0:01")  # le temps avance sans changer d'écran
+        box.open_btn.click()
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertTrue(self.view._runner.busy())
+        self.win.navigate_to("dashboard")
+        self.gate.set()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertTrue(box.isHidden())
+        self.assertEqual(home.next_label.text(), "Une proposition attend votre réponse.")
+        home.next_btn.click()
+        self.assertEqual(self.view._dernier["idea"], "Rends add plus claire")
+
+    def test_un_echec_se_voit_depuis_projet_et_garde_la_demande(self) -> None:
+        home, box = self.win.dashboard_view, self.win.dashboard_view.request_box
+        with patch.object(self.vm, "poursuivre_cadrage", side_effect=RuntimeError("Agent absent")):
+            home.intent_input.setPlainText("Rends add plus claire")
+            home.send_btn.click()
+            self.win.navigate_to("dashboard")
+            self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(box.title.text(), "Demande non aboutie")
+        self.assertIn("Agent absent", box.detail.text())
+        self.assertTrue(box.bar.isHidden())
+        box.open_btn.click()
+        self.assertEqual(self.view.erreur_label.text(), "Agent absent")
+        self.assertEqual(self.view.idee_edit.toPlainText(), "Rends add plus claire")
+        self.view.nouvelle_btn.click() if self.view.nouvelle_btn.isVisible() else self.view._nouvelle_demande()
+        self.assertTrue(box.isHidden())
+
+    def test_une_demande_annulee_ou_d_un_autre_projet(self) -> None:
+        box = self.win.dashboard_view.request_box
+        first = self.vm.active_project_id
+        other = self.tmp / "autre"
+        other.mkdir()
+        self.gate.clear()
+        self.view.soumettre("Rends add plus claire")
+        self.vm.add_project(name="Autre", root_path=str(other))
+        second = next(p.project_id for p in self.vm.list_projects() if p.project_id != first)
+        self.win.refresh_all()
+        self.win._open_project(second)
+        self.assertIn("Projet", box.detail.text())  # le projet concerné est nommé
+        with patch.object(self.vm.coordination, "cancel_reflection"):
+            self.view.envoyer_btn.click()
+        self.gate.set()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertTrue(box.isHidden())
+        self.assertEqual(self.view._projet.project_id, second)  # pas de demande sur le mauvais projet
+
     def test_projet_actif_et_brouillon_communs_aux_ecrans(self) -> None:
         first = self.vm.active_project_id
         other = self.tmp / "autre"

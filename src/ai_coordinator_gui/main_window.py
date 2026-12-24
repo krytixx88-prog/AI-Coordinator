@@ -148,6 +148,7 @@ class MainWindow(QMainWindow):
         if self._vm.coordination is not None:
             self._watch_timer.start()
 
+        self.scoping_view.demande_changed.connect(self._follow_request)
         self.scoping_view.mission_started.connect(self._open_mission)
         self.scoping_view.reference_validated.connect(lambda: self.navigate_to("structure"))
         self.projects_view.projects_changed.connect(self.refresh_all)
@@ -257,6 +258,7 @@ class MainWindow(QMainWindow):
             self._workspace = (project.root_path, data)
         self.dashboard_view.update_workspace(data, service.lot_title if service else str,
                                              service.overview if service else None)
+        self.dashboard_view.show_request(self.scoping_view.demande())
         self.structure_view.update_structure(project, data["structure"] if data else None)
         self._seen = self._signature()
 
@@ -269,6 +271,19 @@ class MainWindow(QMainWindow):
 
     def _watch(self) -> None:
         if self._page in ("dashboard", "structure") and self._signature() != self._seen:
+            self._update_workspace(reread=False)
+
+    def _follow_request(self) -> None:
+        """Projet montre la demande en cours ; à la fin, sa proposition apparaît sans rien actualiser."""
+        request = self.scoping_view.demande()
+        self.dashboard_view.show_request(request)
+        if request is not None and not request["error"]:
+            return
+        if request is not None and request["project_id"] != self._vm.active_project_id:
+            self.statusBar().showMessage(f"{request['project']} : demande non aboutie. {request['error']}")
+            self.scoping_view.recharger()  # l'écran Demande revient au projet actif
+            self.dashboard_view.show_request(None)
+        if self._latest_summary is not None:
             self._update_workspace(reread=False)
 
     def _resume_due(self) -> None:
