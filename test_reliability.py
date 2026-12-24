@@ -638,3 +638,86 @@ def test_a_started_work_that_cannot_be_read_is_said(world):
     chain._git = lambda where, *args, **more: real(where, *args, **more) if args[:2] != ('diff', '--cached') else (_ for _ in ()).throw(RuntimeError('x'))
     assert chain.execute(run_id) == 'delivered'
     assert any('travail commencé illisible' in e['message'] for e in world.runs.events(run_id) if e['message'].startswith('Relais de'))
+
+
+@pytest.mark.parametrize('cut', ['clone', 'checkout'])
+def test_a_private_copy_cut_while_it_was_made_is_made_again(world, cut):
+    """A closure during the copy left a folder that looked ready: every later resume failed the same way."""
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    repo = chain._repo(run_id)
+    repo.parent.mkdir(parents=True)
+    if cut == 'clone':       # killed while the objects were arriving
+        sh(world.root, 'init', '-q', str(repo))
+        (repo / '.git' / 'HEAD.lock').write_text('')
+    else:                    # killed before the mission's own branch existed
+        sh(world.root, 'clone', '-q', '--no-checkout', str(world.root), str(repo))
+    assert chain.execute(run_id) == 'delivered'
+    assert 'a + b' in sh(world.root, 'show', world.runs.run(run_id)['branch'] + ':calc.py')
+
+
+def test_what_a_cut_left_behind_is_removed_at_the_next_start_and_nothing_else(world, monkeypatch):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered'
+    monkeypatch.setattr(orchestrator.tempfile, 'gettempdir', lambda: str(world.tmp / 'temp'))
+    old, waiting = time.time() - 3 * 86400, chain.work / 'autre'
+    folders = {n: world.tmp / 'temp' / n for n in ('aic-lecture-vieux', 'aic-lecture-recent', 'dossier-inconnu')}
+    folders |= {'livree': chain.work / run_id[:8], 'mesure': chain.work / 'mesure-1', 'attente': waiting}
+    for folder in folders.values():
+        folder.mkdir(parents=True)
+        (folder / 'x.txt').write_text('x')
+    for name in ('aic-lecture-vieux', 'dossier-inconnu', 'mesure', 'attente'):
+        os.utime(folders[name], (old, old))
+    chain.sweep()
+    assert {n for n, f in folders.items() if f.exists()} == {'aic-lecture-recent', 'dossier-inconnu', 'attente'}
+
+
+def test_a_full_disk_loses_nothing_and_is_said_plainly(world, monkeypatch):
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    real = chain._git
+
+    def full(where, *args, **more):
+        if args[0] == 'commit':
+            raise RuntimeError('git commit : error: file write error: No space left on device')
+        return real(where, *args, **more)
+    monkeypatch.setattr(chain, '_git', full)
+    assert chain.execute(run_id) == 'suspended'
+    message = world.runs.run(run_id)['message']
+    assert 'disque est plein' in message and 'RuntimeError' not in message
+    monkeypatch.setattr(chain, '_git', real)
+    assert chain.execute(run_id) == 'delivered'
+
+
+def test_a_mission_file_that_cannot_be_written_never_leaves_a_false_state(world, monkeypatch):
+    import sqlite3
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    real, count = world.runs.update_step, []
+
+    def full(*args, **more):
+        count.append(1)
+        if len(count) > 6:
+            raise sqlite3.OperationalError('database or disk is full')
+        return real(*args, **more)
+    monkeypatch.setattr(world.runs, 'update_step', full)
+    try:
+        assert chain.execute(run_id) == 'suspended'
+    except sqlite3.Error:
+        pass
+    monkeypatch.setattr(world.runs, 'update_step', real)
+    world.runs.recover()
+    assert world.runs.run(run_id)['state'] == 'suspended' and chain.execute(run_id) == 'delivered'
+
+
+def test_git_busy_in_the_project_is_not_taken_for_a_changed_project(world):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    chain.execute(run_id)
+    lock = world.root / '.git' / 'index.lock'
+    lock.write_text('')
+    with pytest.raises(ValueError, match='Git') as said:
+        chain.integrate(run_id)
+    assert 'a changé depuis la mission' not in str(said.value)
+    lock.unlink()
+    chain.integrate(run_id)
+    assert world.runs.run(run_id)['head_sha'] == sh(world.root, 'rev-parse', 'HEAD')

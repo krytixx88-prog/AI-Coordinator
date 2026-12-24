@@ -16,6 +16,7 @@ import sqlite3
 import stat
 import statistics
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -141,6 +142,8 @@ générales. cadrage.decisions : choix de l'utilisateur, qui priment sur toute a
 Deux sources du projet se contredisent : si une preuve citable (code, historique, essai daté) les
 départage et que le périmètre le permet, corrige celle qui a tort en citant la preuve ; sinon ne
 recopie pas la version douteuse ailleurs et signale les deux passages.
+Envisage l'usage réel : donnée absente ou abîmée, fichier occupé, coupure, action répétée, erreur de l'utilisateur, longue
+durée. Traite les cas plausibles dans le périmètre à leur cause commune ; un échec n'est jamais pris pour une absence ou une réussite.
 Corrige avant de finir tout défaut que tu vois dans ton propre travail.
 Termine par un résumé bref : ce qui a changé, pourquoi, et ce qui reste incertain."""
 
@@ -150,7 +153,8 @@ constat sur un fichier précis et distingue les faits des hypothèses. Sois conc
 REVIEW_RULES = COMMON + """Tu contrôles le travail d'un autre agent, en toute indépendance.
 Le dossier de travail contient le résultat. Vérifie le code réel et la différence fournie
 contre l'objectif et chaque critère de validation. Cherche les erreurs, les régressions et
-les écarts de périmètre. Avant de signaler un défaut, suis le code en amont (une protection
+les écarts de périmètre. Éprouve aussi les conditions inhabituelles plausibles : donnée absente ou abîmée, coupure, action
+répétée, erreur de l'utilisateur, échec passé sous silence. Avant de signaler un défaut, suis le code en amont (une protection
 existe-t-elle déjà ?) puis en aval (l'erreur est-elle traitée plus loin ?). Ne garde que ce qui
 reste non traité sur tout le chemin ; sinon, décris seulement le cas précis non couvert.
 evidence : ce chemin, avec fichiers et fonctions lus. alertes : faits mesurés par
@@ -689,6 +693,8 @@ def needed(spec, *, tested):
     return max(level, STANDARD) if spec['changes_files'] and not tested else level
 
 
+DISK_FULL = ('Le disque est plein. Le travail terminé est conservé et votre projet est intact. '
+             'Libérez de l’espace, puis cliquez sur « Reprendre ».')
 NO_BRANCH = ('Le projet n’était sur aucune branche au début de la mission : y intégrer le résultat pourrait le perdre. '
              'Rien n’a été modifié. Le travail reste dans sa branche ; demandez au coordinateur de la reprendre.')
 STABLE = re.compile(r'(?:main|master|production|release(?:/.+)?)', re.I)
@@ -988,7 +994,8 @@ class Orchestrator:
                 waiting = exc.waiting
             except Exception as exc:
                 state = 'suspended'
-                message = f'Erreur inattendue : {type(exc).__name__}: {str(exc)[:300]}'
+                message = (DISK_FULL if re.search('no space left|disk is full', str(exc), re.I) else
+                           f'Erreur inattendue : {type(exc).__name__}: {str(exc)[:300]}')
                 if self.runs.run(run_id)['auto_resume'] and not self.runs.run(run_id)['resumes']:
                     resume_at = time.time() + RESUME_MARGIN_S   # once: a real defect would only come back
             self.runs.close_steps(run_id, 'pending')
@@ -1083,6 +1090,27 @@ class Orchestrator:
                                  + ' Rien n’a été livré dans le projet.')
         return self._deliver(run_id, payload)
 
+    def sweep(self):
+        """Remove what a cut or a file still open left behind: copies nobody will read again, never unfinished work."""
+        old = time.time() - 86400      # another window may be using a recent one
+        left = [p for folder, name in ((self.work, 'mesure-*'), (Path(tempfile.gettempdir()), 'aic-lecture-*'),
+                                       (Path(tempfile.gettempdir()), 'aic-codex-*')) if folder.is_dir()
+                for p in folder.glob(name)]
+        for run in self.runs.runs():
+            if run['state'] != 'delivered' or not self._dir(run['id']).is_dir():
+                continue
+            try:
+                with self.runs.lock(run['id']):      # a second reading in progress owns its folder
+                    remove_tree(self._dir(run['id']))
+            except (OSError, RuntimeError):
+                continue
+        for path in left:
+            try:
+                if path.stat().st_mtime < old:
+                    remove_tree(path)
+            except OSError:
+                continue
+
     def _dir(self, run_id):
         return self.work / run_id[:8]
 
@@ -1169,7 +1197,13 @@ class Orchestrator:
     def _prepare(self, run):
         """Clone once; on resume, return to the last recorded commit."""
         repo = self._repo(run['id'])
-        if not (repo / '.git').is_dir():
+        ready = (repo / '.git').is_dir()
+        if ready and run['head_sha'] == run['base_sha']:
+            try:        # its branch is made last: without it, the copy was cut while being made
+                self._git(repo, 'rev-parse', '--quiet', '--verify', 'refs/heads/' + run['branch'])
+            except RuntimeError:
+                ready = False
+        if not ready:
             if run['head_sha'] != run['base_sha']:
                 raise Suspended('L’espace de travail de cette mission a disparu.')
             remove_tree(self._dir(run['id']))
@@ -2355,6 +2389,9 @@ class Orchestrator:
         try:
             self._git(root, 'merge', '--ff-only', '--quiet', run['branch'])
         except RuntimeError:
+            if os.path.exists(Path(root) / git(root, 'rev-parse', '--git-path', 'index.lock')):
+                raise ValueError('Git travaille déjà dans ce projet, ou un autre outil y a été coupé. Rien n’a été modifié. '
+                                 'Fermez l’outil qui utilise ce dossier, puis réessayez.') from None
             raise ValueError('Le projet a changé depuis la mission : le résultat doit d’abord y être réuni et '
                              'vérifié de nouveau. Rien n’a été modifié.') from None
         self.runs.event(run_id, f'Intégré dans {run["base_branch"]} à la demande de l’utilisateur. Version précédente : {before[:12]}.')

@@ -626,28 +626,6 @@ class QualityView(QWidget):
         self.commands_viewer.setPlainText(formatted_cmds)
         self.raw_viewer.setPlainText(json.dumps(data, indent=2, ensure_ascii=False))
 
-    def _format_summary(self, data: dict[str, Any]) -> str:
-        lines = [
-            f"Statut : {data.get('status', '—')}",
-            f"Mode : {data.get('mode', '—')}",
-            f"Durée : {data.get('duration_s', 0)} s",
-            f"Branche active : {data.get('active_branch', '—')}",
-            f"Modification concurrente : {'Oui' if data.get('concurrent_change_detected') else 'Non'}",
-            f"Confinement validé : {'Oui' if data.get('confinement_ok', True) else 'Non'}",
-            f"Nettoyage confirmé : {'Oui' if data.get('cleanup_ok', True) else 'Non'}",
-        ]
-        errors = data.get("errors") or []
-        warnings = data.get("warnings") or []
-        if errors:
-            lines.append("\nPoints d'erreur :")
-            for err in errors:
-                lines.append(f"  - {err}")
-        if warnings:
-            lines.append("\nAvertissements :")
-            for warn in warnings:
-                lines.append(f"  - {warn}")
-        return "\n".join(lines)
-
     def _format_commands(self, data: dict[str, Any], path: str) -> str:
         blocks = [
             f"Fichier : {path}",

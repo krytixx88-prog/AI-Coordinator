@@ -66,3 +66,9 @@ def test_real_agents_are_never_called_without_an_explicit_agreement(tmp_path, mo
     monkeypatch.setattr(banc, 'lancer', lambda *_a: pytest.fail('lancé sans accord'))
     with pytest.raises(SystemExit, match='Rien n’a été lancé'):
         banc.main(['reel', 'coordination', '--sortie', str(tmp_path)])
+
+
+def test_an_endurance_campaign_judges_the_data_left_behind(tmp_path):
+    proof = banc.endurance(0.01, False, tmp_path)
+    assert proof['reussi'], proof['criteres']
+    assert proof['nature'] == 'IA simulées' and proof['mesures']['missions'] >= 1

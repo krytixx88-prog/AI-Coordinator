@@ -256,6 +256,7 @@ class StructureView(QWidget):
                 f"sur {plural(av['total'], 'étape')}",
                 f"{plural(av['prouvees'], 'vérifiée')} par une mission" if av["prouvees"] else "aucune vérifiée par une mission",
                 f"{plural(av['historiques'], 'réalisée')} selon vos documents"
+                + (f" (dont {av['sans_essai_reel']} sans essai réel)" if av.get("sans_essai_reel") else "")
                 if av["historiques"] else "",
                 f"{plural(av['ouvertes'], 'restante')}" if av["ouvertes"] else "",
                 f"et hors feuille de route, {plural(av['hors_etapes'], 'règle vérifiée')} par une mission" if av.get("hors_etapes") else "",

@@ -531,6 +531,16 @@ NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
         'en cours': 'Se complète avec les missions livrées, testées et contrôlées.'}
 
 
+# What a document itself says was not proven in real conditions, or only closed.
+SANS_ESSAI_REEL = re.compile(r'\bsimul|\bhors[ -](jeu|production|situation|réel)|\brejeu|\bmaquette|\bclôtur|\bnon (testé|validé|vérifié)'
+                             r'|\bà (relancer|tester|valider|vérifier)', re.IGNORECASE)
+
+
+def sans_essai_reel(item):
+    """Announced done, with an origin proof that is simulated, replayed or administrative: done is not validated."""
+    return item['state'] == PAST and bool(SANS_ESSAI_REEL.search(item.get('proof') or ''))
+
+
 CHEMIN_CITE = re.compile(r'[\w./-]+\.(?:md|rst|txt|py|json|toml|ya?ml)', re.IGNORECASE)
 
 
@@ -643,6 +653,8 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         linked = [by_framing[t['framing']] for t in item['history'] if t['claims'] and t['framing'] in by_framing]
         state, tone = ITEM_STATES.get(item['state']) or OPEN_STATES.get(
             item['phase'], ('Repris de vos documents', 'info') if item['id'] in repris else ('Validé par vous', 'set'))
+        if sans_essai_reel(item):
+            state, tone = ITEM_STATES['à vérifier']
         value = {'terminé': 100, 'ouvert': 0}.get(item['state'])
         current = next((r for r in linked if r['state'] in ACTIVE), None)
         if item['state'] in OUVERTS and item['state'] != 'à vérifier' and current is not None:
@@ -658,6 +670,8 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                  'bloqué': 'La levée du blocage décrit dans vos documents.',
                  'suspendu': 'Votre décision de reprendre.',
                  'à vérifier': 'Des tests réussis et un contrôle sans réserve.'}.get(item['state'], 'Aucune.')
+        if sans_essai_reel(item):
+            after = 'Un essai réel : vos documents annoncent ce travail réalisé, avec une preuve simulée ou hors conditions réelles.'
         # Priorité et dépendances : déclarées par une source, restituées telles quelles ;
         # une dépendance vers un élément inconnu n'est pas montrée comme connue.
         texte, sources = sources_de(item['text'])

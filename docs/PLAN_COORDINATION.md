@@ -454,7 +454,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | Lot | Domaines | État | Reste |
 |---|---|---|---|
 | 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | En cours | Voir le périmètre lu, ci-dessous |
-| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D15 corrigés et testés | Reprise et relais réels |
+| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D20 corrigés et testés | Reprise et relais réels |
 | 3. Intelligence et efficacité | QF1, QF3, QF10 | À faire | Coût du cadrage (F4), Codex le 26/12 |
 | 4. Ergonomie et performances | QF9, QF10 | À faire | Essais du lot 9, sans refonte |
 | 5. Qualification approfondie | QF1 à QF13 | Commencé : E6 à E9 | E1 à E5, E10, trois missions |
@@ -479,10 +479,29 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | D13 | Contrôle indépendant prévu oublié si l'application se ferme pendant ce contrôle | QF5, QF6 | Gardé pendant l'essai, trois essais au plus, abandon dit : `test_a_planned_control_survives_a_closure_during_it` |
 | D14 | Lecture des exigences et suivi de reprise écrits sans protection : une coupure pouvait les perdre et refaire des appels IA | QF7, QF10 | Même écriture protégée que les autres fichiers |
 | D15 | Recherche impossible affichée « aucun trouvé » ; panne de Git prise pour une branche supprimée lors du contrôle de fiabilité | QF6, Q6 | Dit inconnu, ou envoi bloqué : `test_a_search_that_failed_is_not_an_absence` ; second cas sans test dédié |
+| D16 | Coupure pendant la copie privée du projet : la copie paraissait prête, chaque reprise échouait ensuite de la même façon | QF7, Q6 | Copie refaite : `test_a_private_copy_cut_while_it_was_made_is_made_again` ; trouvé par la campagne d'endurance |
+| D17 | Copies temporaires oubliées après une coupure, « à nettoyer plus tard » mais jamais nettoyées ; cinq restes réels vus sur ce PC | QF10, Q3, Q10 | Retirées une fois par ouverture, jamais un travail inachevé : `test_what_a_cut_left_behind_is_removed_at_the_next_start_and_nothing_else` |
+| D18 | Disque plein annoncé « Erreur inattendue : RuntimeError » | QF9, Q4 | Dit simplement, travail repris ensuite : `test_a_full_disk_loses_nothing_and_is_said_plainly` |
+| D19 | Git déjà occupé dans le projet annoncé « le projet a changé » | QF13, UX8 | Cause exacte dite, rien modifié : `test_git_busy_in_the_project_is_not_taken_for_a_changed_project` |
+| D20 | Travail ancien dont la preuve est « simulé », « hors jeu » ou « lot clôturé », affiché « Déjà réalisé » | QF1, UX5 | Affiché « À vérifier », compté à part ; le texte de vos documents n'est pas réécrit : `test_done_with_a_simulated_proof_is_never_shown_as_validated` |
 
-Suite complète après ces corrections : 600 réussis, 1 ignoré (lien symbolique), aucun échec.
+Suite complète après ces corrections : 606 réussis, 1 ignoré (lien symbolique), aucun échec.
 
 **Périmètre lu le 24/12 :** tous les endroits du code où une erreur est absorbée, l'enregistrement des fichiers, la lecture des erreurs des quatre IA, la transmission du travail, les liens et les états des documents. Laissé tel quel, sans perte possible : une réunion d'étapes refusée pour une autre raison qu'un conflit est refaite, au prix d'un appel IA. **Pas encore relu dans ce lot :** calcul des quotas entre IA, catalogue d'outils, installation et désinstallation.
+
+**Sept points approfondis le 24/12**, à la demande de l'utilisateur. Nature des preuves : tests, ou missions avec IA simulées, sauf mention « réel ».
+
+| Point | Critères | Constaté | Reste |
+|---|---|---|---|
+| Résilience | QF5, QF7 ; Q4 à Q6 | Processus tué à des instants quelconques : campagnes d'une minute, 33 missions et 58 coupures, aucune perte ni doublon ; elles ont révélé D16 et D17. Disque plein, base non inscriptible, Git occupé, fichiers abîmés : testés | Réseau coupé pendant un vrai appel ; redémarrage du PC |
+| Sécurité | QF8 ; Q7 | Dossier privé, fichiers protégés et clés retirées : testés ; évasion refusée en réel (E9). **Limite :** les tests d'un projet, y compris ceux qu'une IA vient d'écrire, tournent avec vos droits Windows. La copie Git protège l'historique, elle n'enferme pas un programme | Pas d'enfermement par Windows ; E9 depuis la version installée |
+| Compréhension | QF1 | Exigences dispersées, contradictions, omissions : E6 réussi en réel sur douze énoncés piégés ; lecture par lots testée | Un second projet complexe réel |
+| Maturité | QF1, QF6 | 29 éléments faits de FICSIT AI confrontés à leurs sources : toutes existent, six preuves trop faibles (D20). Travaux anciens et missions comptés à part | — |
+| Endurance | QF7, QF10 ; Q10 | Douze minutes avec 147 coupures brutales : 66 missions livrées, aucune perte, aucun doublon, aucun processus ni fichier oublié. Pages de l'application, sur une copie des données réelles : 0,08 s au plus par clic, 0,6 s à l'ouverture. Mesure continue en un seul processus : en cours | Nuit complète, avec l'interface |
+| Efficacité | QF10 | Comparaison réelle déjà faite (C17) : même qualité, 2,1 fois le temps d'un usage direct. Rien de neuf mesuré : l'essai E5 coûte trop de quota avant les essais prévus | E5 ; temps humain ; décision F4 |
+| Architecture | Q8 | Cinq modules et trois fonctions sans aucun usage retirés, dont deux scripts d'essai qui appelaient un fournisseur sans passer par vos autorisations. Restent non raccordés : audit par lots (`audit_runner.py`), ancien parcours de cadrage de `viewmodels.py`, utilisé par ses seuls tests | Raccorder ou retirer ces deux mécanismes |
+
+**Anticipation.** Principe ajouté au [pilotage intelligent](PILOTAGE_INTELLIGENT.md) et aux consignes de réalisation et de contrôle données aux IA ; le cadrage le demandait déjà. Effet sur la qualité non encore mesuré avec de vraies IA.
 
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.

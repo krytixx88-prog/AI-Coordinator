@@ -523,3 +523,12 @@ def test_new_words_keep_the_progress_of_an_element():
     avant, apres = method.reference(lues), method.reference([*lues, suite])
     assert {k: avant[1][k] for k in ('state', 'priority', 'depends')} == {k: apres[1][k] for k in ('state', 'priority', 'depends')}
     assert 'jamais avant' in apres[1]['text'] and apres[2]['state'] == 'ouvert'      # finished work whose words change is open again
+
+
+def test_done_with_a_simulated_proof_is_never_shown_as_validated():
+    items = method.reference([approved(1, *(f'route | ajouter | @{k} ; acquis ; preuve {p} | Étape {k} [P.md]' for k, p in (
+        ('a', 'validé en jeu le 22/12'), ('b', 'simulé'), ('c', 'validé hors jeu 28/28'), ('d', 'lot clôturé'))))])
+    nodes = method.outline(items, [], lambda r: 'prouvé', found={})
+    shown = {c['id']: c['state'] for n in nodes for c in n['children']}
+    assert [shown[i['id']] for i in items] == ['Déjà réalisé', 'À vérifier', 'À vérifier', 'À vérifier']
+    assert [i['state'] for i in items] == ['acquis'] * 4       # what the documents say is not rewritten

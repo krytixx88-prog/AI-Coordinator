@@ -38,6 +38,7 @@ class CoordinationService:
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
         self._watch_tried = 0.0
+        self._balaye = False        # restes d'une coupure, retirés une fois par ouverture, hors de l'écran
         import local_history
 
         local_history.HOME = self.data_dir / "historiques"
@@ -965,7 +966,7 @@ class CoordinationService:
         avancement = {
             "projet_pct": round(100 * (past + prouvees) / total_feuilles) if total_feuilles else None,
             "missions_pct": round(100 * prouvees / total_feuilles) if total_feuilles else None,
-            "prouvees": prouvees, "historiques": past,
+            "prouvees": prouvees, "historiques": past, "sans_essai_reel": sum(map(method.sans_essai_reel, feuilles)),
             "hors_etapes": sum(i["state"] == "terminé" and i["phase"] != "route" for i in items),
             "ouvertes": total_feuilles - past - prouvees, "total": total_feuilles,
         }
@@ -1246,6 +1247,9 @@ class CoordinationService:
         from orchestrator import MAX_RESUMES, RELAPSE_S
 
         now = now if now is not None else time.time()
+        if not self._balaye:
+            self._balaye = True
+            self.engine.sweep()
         resumed = []
         if any(run["state"] == "running" and run["id"] in self._active and not self.executing(run["id"])
                for run in self.runs.runs()):

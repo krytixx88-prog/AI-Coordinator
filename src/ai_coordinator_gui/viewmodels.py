@@ -368,15 +368,6 @@ class CoordinatorViewModel:
             draft_text=cleaned,
         )
 
-    def clear_intent_draft(self, project_id: str | None) -> IntentDraftResult:
-        return self.save_intent_draft(project_id, "")
-
-    def inspect_active_project(self) -> ProjectLiveSnapshot | None:
-        rec = self.get_active_project()
-        if rec is None:
-            return None
-        return self.executor_adapter.inspect_project(rec)
-
     def list_reports_for_project(self, project_id: str | None) -> tuple[ReportSummary, ...]:
         if not project_id:
             return ()

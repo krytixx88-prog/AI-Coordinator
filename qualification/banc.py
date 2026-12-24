@@ -2,6 +2,7 @@
 
     python qualification/banc.py repeter                       tous les essais, IA simulées, aucun quota
     python qualification/banc.py reel <essai> --accord         un essai, vraies IA de l'abonnement : quota consommé
+    python qualification/banc.py endurance [minutes] [--coupures]   missions en série, IA simulées ; --coupures tue le processus au hasard
     python qualification/banc.py constat <données> [mission]   preuves d'une mission de l'application, lecture seule
 
 Une répétition prouve le banc et les mécanismes, jamais la capacité d'une vraie IA : chaque preuve porte sa nature.
@@ -9,6 +10,7 @@ Une répétition prouve le banc et les mécanismes, jamais la capacité d'une vr
 import argparse
 import json
 import os
+import random
 import re
 import shutil
 import sqlite3
@@ -473,6 +475,136 @@ ESSAIS = {'comprehension': ('QF1', comprehension), 'coordination': ('QF3 QF10', 
 SANS_IA = {'quota', 'integration'}      # leur mécanisme se prouve sans vraie IA ; la vraie coupure se constate dans l'application
 
 
+# ------------------------------------------------------------------ endurance
+
+TOUS = """import glob, unittest
+class Tous(unittest.TestCase):
+    def test_tous(self):
+        for nom in glob.glob('module_*.py'):
+            espace = {}
+            exec(open(nom, encoding='utf-8').read(), espace)
+            self.assertEqual(espace['valeur'](), int(nom[7:-3]))
+"""
+
+
+def contenu(n):
+    return f'def valeur():\n    return {n}\n' + '# remplissage\n' * 400 + '# fin\n'
+
+
+def occupation():
+    """Mémoire (Mo), processeur (s), fils et poignées de ce processus."""
+    import ctypes
+    import threading
+    from ctypes import wintypes as w
+
+    class Compteurs(ctypes.Structure):
+        _fields_ = [('cb', w.DWORD), ('fautes', w.DWORD)] + [(f'c{i}', ctypes.c_size_t) for i in range(8)]
+    k, c, n = ctypes.WinDLL('kernel32'), Compteurs(), w.DWORD()
+    k.GetCurrentProcess.restype = w.HANDLE
+    k.K32GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.POINTER(Compteurs), w.DWORD]
+    k.GetProcessHandleCount.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
+    k.K32GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(c), ctypes.sizeof(c))
+    k.GetProcessHandleCount(k.GetCurrentProcess(), ctypes.byref(n))
+    return {'memoire_mo': round(c.c1 / 1e6, 1), 'processeur_s': round(time.process_time(), 1), 'fils': threading.active_count(), 'poignees': n.value}
+
+
+def ouvrier(dossier, fin):
+    """Ce que fait l'application, sans écran : retrouver, reprendre, livrer, intégrer, recommencer."""
+    def ecrit(cwd, _consigne):
+        n = len(git(cwd, 'ls-files', 'module_*.py').splitlines()) + 1
+        texte = contenu(n)
+        with open(cwd / f'module_{n}.py', 'w', encoding='utf-8', newline='\n') as f:
+            f.write(texte[:2000])
+            f.flush()
+            time.sleep(random.uniform(.05, .6))
+            f.write(texte[2000:])
+    e = Essai('endurance', 'QF7 QF10', False, dossier)
+    s, root = e.service(simule('a', ecrit), simule('b', ecrit)), dossier / 'projet'
+    suite = dossier / 'projet.id'
+    if suite.exists():
+        s.projet = suite.read_text()
+    else:
+        suite.write_text(s.projet)
+    s.runs.recover()
+    s.engine.sweep()
+    while True:
+        for run in sorted(s.runs.runs(), key=lambda x: x['created_at']):
+            if run['state'] in ('queued', 'suspended', 'attention'):
+                s.engine.execute(run['id'])
+            if s.runs.run(run['id'])['state'] == 'delivered' and not s.engine.integrated(run['id']):
+                if s.engine.evolved(run['id']):
+                    s.engine.reconcile(run['id'])
+                s.engine.integrate(run['id'])
+        if time.time() >= fin and s.runs.runs():
+            return
+        debut, n = time.time(), len(s.runs.runs()) + 1
+        demande = f'Ajouter module_{n}'
+        i = s.reflect(s.projet, str(root), demande)
+        s.store.decide_framing(i, 'approved', 'Banc', 'ok')
+        m = s.engine.create(i, str(root), [[sys.executable, '-m', 'unittest', '-q', 'test_tous']], None)
+        s.engine.execute(m)
+        s.engine.integrate(m)
+        with open(dossier / 'mesures.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'mission': n, 'duree_s': round(time.time() - debut, 2), **occupation(),
+                                'donnees_mo': round(sum(x.stat().st_size for x in (dossier / 'donnees').rglob('*') if x.is_file()) / 1e6, 2)}) + '\n')
+
+
+def endurance(minutes, coupures, sortie):
+    """Missions successives sur données jetables ; avec coupures, le processus est tué à des instants quelconques puis relancé."""
+    with tempfile.TemporaryDirectory(prefix='endurance-', ignore_cleanup_errors=True) as brut:
+        dossier = Path(brut).resolve()
+        e, root = Essai('endurance', 'QF7 QF10', False, dossier), projet(dossier, {'test_tous.py': TOUS})
+        git(root, 'config', 'core.autocrlf', 'false')
+        fin, tues, erreurs = time.time() + minutes * 60, 0, []
+        lance = lambda: subprocess.Popen([sys.executable, __file__, 'ouvrier', str(dossier), '--fin', str(fin)], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        while True:
+            p = lance()
+            try:
+                _, dit = p.communicate(timeout=random.uniform(1, 9) if coupures and time.time() < fin else max(0, fin - time.time()) + 300)
+            except subprocess.TimeoutExpired:
+                p.kill()        # le seul processus principal : ses enfants doivent disparaître d'eux-mêmes
+                p.communicate()
+                tues += 1
+                continue
+            if p.returncode == 0:
+                break
+            erreurs.append(dit[-1200:])
+            if len(erreurs) >= 5:
+                break
+        time.sleep(1)
+        db = sqlite3.connect(dossier / 'donnees/missions.db')
+        runs = db.execute('SELECT id, state, message FROM runs').fetchall()
+        dits = [m for (m,) in db.execute("SELECT message FROM events WHERE message LIKE 'Intégré dans%'")]
+        db.close()
+        sain = []
+        for base in (dossier / 'coordinator.db', dossier / 'donnees/missions.db'):
+            db = sqlite3.connect(base)
+            sain.append(db.execute('PRAGMA integrity_check').fetchone()[0])
+            db.close()
+        e.exige('aucune erreur imprévue', not erreurs, erreurs)
+        e.exige('bases intactes', sain == ['ok', 'ok'], sain)
+        e.exige('toutes les missions livrées', runs and all(s == 'delivered' for _, s, _ in runs), runs)
+        e.exige('une seule intégration dite par mission', len(dits) == len(runs), (len(dits), len(runs)))
+        faux = [n for n in range(1, len(runs) + 1) if not (root / f'module_{n}.py').is_file() or (root / f'module_{n}.py').read_text(encoding='utf-8') != contenu(n)]
+        e.exige('chaque travail présent, entier, une fois', not faux and len(list(root.glob('module_*.py'))) == len(runs), faux)
+        e.exige('projet propre et dépôt sain', not git(root, 'status', '--porcelain') and not git(root, 'fsck', '--no-dangling'), git(root, 'status', '--porcelain'))
+        reste = [str(x.relative_to(dossier)) for x in [*(dossier / 'donnees/travail').glob('*'), *(dossier / 'donnees').glob('*.tmp'), *root.glob('.git/*.lock')]]
+        e.exige('aucun espace temporaire oublié', not reste, reste)
+        vivants = subprocess.run(['powershell', '-NoProfile', '-Command', f"(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{dossier.name}*' -and $_.ProcessId -ne $PID }}).CommandLine"],
+                                 capture_output=True, text=True, errors='replace').stdout.strip()
+        e.exige('aucun processus enfant oublié', not vivants, vivants)
+        lignes = [json.loads(x) for x in (dossier / 'mesures.jsonl').read_text(encoding='utf-8').splitlines()] if (dossier / 'mesures.jsonl').exists() else []
+        e.mesures |= {'missions': len(runs), 'processus_tues': tues, 'suivi': lignes[::max(1, len(lignes) // 10)] + lignes[-1:]}
+        if not coupures:
+            e.exige('un seul processus du début à la fin', not tues, tues)
+        if not coupures and len(lignes) >= 20:      # le début charge les modules : la pente se lit ensuite
+            debut, tard = lignes[len(lignes) // 4], lignes[-1]
+            e.exige('mémoire stable', tard['memoire_mo'] - debut['memoire_mo'] < 20, (debut, tard))
+            e.exige('fils et poignées stables', tard['fils'] <= debut['fils'] + 1 and tard['poignees'] <= debut['poignees'] + 40, (debut, tard))
+        return ecrire_preuve(e, 'coupures' if coupures else 'continu', sortie)
+
+
 def version():
     texte = (RACINE / 'src/ai_coordinator_gui/__init__.py').read_text(encoding='utf-8')
     return {'version': re.search(r"__version__ = ['\"](.+?)['\"]", texte).group(1), 'commit': git(RACINE, 'rev-parse', '--short', 'HEAD'),
@@ -487,12 +619,16 @@ def lancer(nom, reel, sortie):
             essai(e)
         except Exception as x:      # une erreur du banc est un essai non réussi, jamais un essai oublié
             e.exige('essai mené à son terme', False, f'{type(x).__name__} : {x}')
-        preuve = {'essai': nom, 'prouve': qf, 'nature': 'vraies IA' if reel else 'IA simulées', 'le': datetime.now().isoformat(timespec='seconds'), **version(),
-                  'duree_s': round(time.time() - e.debut, 1), 'reussi': all(c['reussi'] for c in e.criteres.values()), 'criteres': e.criteres, 'mesures': e.mesures}
+        return ecrire_preuve(e, 'reel' if reel else 'simule', sortie)
+
+
+def ecrire_preuve(e, genre, sortie):
+    preuve = {'essai': e.nom, 'prouve': e.qf, 'nature': 'vraies IA' if e.reel else 'IA simulées', 'le': datetime.now().isoformat(timespec='seconds'), **version(),
+              'duree_s': round(time.time() - e.debut, 1), 'reussi': all(c['reussi'] for c in e.criteres.values()), 'criteres': e.criteres, 'mesures': e.mesures}
     sortie.mkdir(parents=True, exist_ok=True)
-    fichier = sortie / f'{datetime.now():%Y%m%d-%H%M%S}-{nom}-{"reel" if reel else "simule"}.json'
+    fichier = sortie / f'{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}-{e.nom}-{genre}.json'
     fichier.write_text(json.dumps(preuve, ensure_ascii=False, indent=1, default=str), encoding='utf-8')
-    print(('RÉUSSI ' if preuve['reussi'] else 'ÉCHEC  ') + f'{nom:14}{preuve["nature"]:13}{preuve["duree_s"]:6} s  {qf}')
+    print(('RÉUSSI ' if preuve['reussi'] else 'ÉCHEC  ') + f'{e.nom:14}{preuve["nature"]:13}{preuve["duree_s"]:6} s  {e.qf}')
     for critere, c in e.criteres.items():
         if not c['reussi']:
             print('        ✗', critere, ':', c.get('detail', '')[:600])
@@ -527,13 +663,19 @@ def constat(donnees, mission, sortie):
 
 def main(args=None):
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument('action', choices=('repeter', 'reel', 'constat'))
+    a.add_argument('action', choices=('repeter', 'reel', 'constat', 'endurance', 'ouvrier'))
     a.add_argument('quoi', nargs='?', help='essai (' + ', '.join(ESSAIS) + ') ou dossier de données')
     a.add_argument('mission', nargs='?')
     a.add_argument('--accord', action='store_true', help='obligatoire pour appeler de vraies IA')
+    a.add_argument('--coupures', action='store_true')
+    a.add_argument('--fin', type=float, default=0.0, help=argparse.SUPPRESS)
     a.add_argument('--sortie', type=Path, default=SORTIE)
     a = a.parse_args(args)
     sys.stdout.reconfigure(encoding='utf-8') if hasattr(sys.stdout, 'reconfigure') else None
+    if a.action == 'ouvrier':
+        return ouvrier(Path(a.quoi), a.fin)
+    if a.action == 'endurance':
+        return 0 if endurance(float(a.quoi or 1), a.coupures, a.sortie)['reussi'] else 1
     if a.action == 'constat':
         return constat(a.quoi or Path(os.environ['LOCALAPPDATA']) / 'AI-Coordinator-GUI', a.mission, a.sortie)
     if a.action == 'reel':
