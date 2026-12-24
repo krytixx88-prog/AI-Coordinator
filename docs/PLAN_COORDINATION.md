@@ -157,7 +157,7 @@ Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; i
 
 
 ### Lot 9 — essais à faire ensemble
-Ils demandent la présence de l'utilisateur. La version installée reste la 1.0.1 jusque-là.
+Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0rc1 jusque-là.
 
 1. ~~Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.~~ Fait le 24 décembre : [preuve](PACKAGING_V1.md).
 2. Dans Projet, demander « Reprendre l'existant » sur FICSIT AI, en lecture seule, puis comparer Structure à ce que vous savez du projet.
