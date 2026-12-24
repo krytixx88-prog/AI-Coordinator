@@ -61,6 +61,18 @@ def test_a_conflicting_or_protected_branch_is_refused_without_any_call(world):
     branch(world, 'protegee', workflow)
     chain, run_id, _ = adopt(world, 'protegee', dev)
     assert chain.execute(run_id) == 'suspended' and 'protégés' in world.runs.run(run_id)['message']
+
+    def link(cwd, _):   # recorded as a link, although Windows shows a plain text file
+        (cwd / 'cible').write_text('../ailleurs', encoding='utf-8')
+        blob = sh(cwd, 'hash-object', '-w', 'cible').strip()
+        (cwd / 'cible').unlink()
+        sh(cwd, 'update-index', '--add', '--cacheinfo', f'120000,{blob},lien')
+    sh(world.root, 'checkout', '-q', '-b', 'liee', 'HEAD')
+    link(world.root, '')
+    sh(world.root, 'commit', '-qm', 'travail liee')
+    sh(world.root, 'checkout', '-q', '-f', 'developpement')
+    chain, run_id, _ = adopt(world, 'liee', dev)
+    assert chain.execute(run_id) == 'suspended' and 'lien' in world.runs.run(run_id)['message']
     assert dev.calls == []
 
 

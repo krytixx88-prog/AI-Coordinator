@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMes
                                QPushButton, QScrollArea, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.pulse import beside
 from ..workers import TaskRunner
 from .workspace_dialogs import DATA, _label, _tree
 
@@ -38,7 +39,7 @@ class CatalogView(QWidget):
             "Le coordinateur dit ce qui sert à ce projet et pourquoi ; vous décidez. Un outil autorisé et présent est lancé "
             "quand une mission modifie des fichiers qu'il sait contrôler."))
         self.status = _label()
-        layout.addWidget(self.status)
+        layout.addLayout(beside(self.status, self._runner))
         self.tree = _tree(["Outil", "Pour ce projet", "Votre décision", "Sur ce PC", "Rôle"], [230, 140, 130, 110])
         self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.tree.currentItemChanged.connect(lambda *_: self._details())
@@ -191,8 +192,10 @@ class CatalogView(QWidget):
         lines += ["", f"Votre décision : {DECISIONS[decision].lower()}" + (f" ({tool['raison']})" if decision in ("valide", "rejete") and tool["raison"] else ""),
                   f"Sur ce PC : {'présent' if tool['present'] else 'absent'}" + (f", version {tool['version_installee']}" if tool["version_installee"] else "")
                   + (f" · version publiée : {seen['version_observee']}" if seen.get("version_observee") else ""),
-                  f"Licence : {tool['licence'] or seen.get('licence') or 'inconnue'} · Coût : {tool['couts'] or 'inconnu'}", tool["url"]]
-        self.details.setText("\n".join(lines))
+                  " · ".join(f"{name} : {value}" for name, value in (
+                      ("Licence", tool["licence"] or seen.get("licence")), ("Coût", tool["couts"])) if value),
+                  tool["url"]]
+        self.details.setText("\n".join(lines).replace("\n\n\n", "\n\n"))
 
     def _agir(self, activity: str, before) -> None:
         place = self._place()

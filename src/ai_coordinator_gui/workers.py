@@ -62,6 +62,8 @@ class TaskRunner(QObject):
     executer dans le thread secondaire, ce que Qt interdit pour les widgets.
     """
 
+    busy_changed = Signal(bool)
+
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._thread: QThread | None = None
@@ -86,6 +88,7 @@ class TaskRunner(QObject):
         self._worker.failed.connect(self._store_error)
         self._thread.finished.connect(self._deliver)
         self._thread.start()
+        self.busy_changed.emit(True)
         return True
 
     @Slot(object)
@@ -107,6 +110,7 @@ class TaskRunner(QObject):
         if thread is not None:
             thread.wait()
             thread.deleteLater()
+        self.busy_changed.emit(False)
         outcome, self._outcome = self._outcome, None
         if outcome is None:
             return

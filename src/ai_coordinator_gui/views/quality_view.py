@@ -30,6 +30,7 @@ from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.status_badge import StatusBadge
+from ..widgets.pulse import Pulse, beside
 from ..workers import StoppableTaskController, TaskRunner, TaskWorker
 
 
@@ -104,8 +105,9 @@ class QualityView(QWidget):
         self.tests_run_btn.clicked.connect(self._run_tests)
         buttons.addWidget(self.tests_run_btn)
         buttons.addStretch()
-        for widget in (name, self.tests_state, self.tests_result):
+        for widget in (name, self.tests_state):
             card.addWidget(widget)
+        card.addLayout(beside(self.tests_result, self._tests))
         card.addLayout(buttons)
         # Le coordinateur choisit et adapte les tests ; cette commande ne sert qu'au dépannage
         self.tests_diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
@@ -161,6 +163,9 @@ class QualityView(QWidget):
         ac_layout.addWidget(self.force_btn)
         ac_layout.addWidget(self.stop_btn)
         ac_layout.addSpacing(12)
+        self.action_pulse = Pulse()
+        self.action_pulse.hide()
+        ac_layout.addWidget(self.action_pulse)
         ac_layout.addWidget(self.action_feedback, 1)
         layout.addLayout(ac_layout)
 
@@ -455,6 +460,8 @@ class QualityView(QWidget):
         self.run_btn.setEnabled(ready and not busy and not locked)
         self.force_btn.setEnabled(ready and not busy)
         self.stop_btn.setEnabled(busy)
+        self.action_pulse.show_state(busy, "accent")
+        self.action_pulse.setVisible(busy)
 
     def _on_report_selected(self) -> None:
         row = self.reports_table.currentRow()

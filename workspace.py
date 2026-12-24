@@ -60,7 +60,11 @@ RESUME = Action('reprise', "Reprendre l'existant",
                 "source. Énumère chaque chantier, sous-chantier et travail restant, une ligne chacun, rattaché à son "
                 "parent, avec l'état, la preuve, la priorité et les prérequis donnés par les documents. N'écris rien "
                 "et ne propose aucune mission.")
-PREPARED = (*ACTIONS, FOUNDATIONS, RESUME)
+PURSUE = Action('poursuivre', 'Poursuivre ce chantier',
+                "prépare la suite de l'élément ci-dessous. Pars de son objectif, de ses prérequis et de ce qui est déjà "
+                "réalisé, sans le refaire, et respecte les exigences et les règles du référentiel. Si un prérequis "
+                "manque, dis-le et propose d'abord ce qui le débloque.\n\n")
+PREPARED = (*ACTIONS, FOUNDATIONS, RESUME, PURSUE)
 
 
 def request(action):
@@ -231,6 +235,7 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
         'optimiser': (('fichiers prioritaires', lambda: _priorities(root)), ('tests', lambda: _tests(root, measure))),
         'documentation': (('documents', lambda: _documents(root)), ('changements récents', lambda: _recent(root))),
         'nettoyage': (('éléments locaux', lambda: _cleanup(root)),),
+        'poursuivre': (('changements récents', lambda: _recent(root)), ('tests', lambda: _tests(root, measure))),
         'fondations': (('fichiers prioritaires', lambda: _priorities(root)), ('documents', lambda: _documents(root))),
         'reprise': (('éléments trouvés par leur nom', lambda: '\n'.join(
                         f'{phase} : ' + ', '.join(names) for phase, names in traces(root, 40).items())),
@@ -247,3 +252,123 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
             text = text[:FACT_CHARS] + '\n(liste tronquée)'
         found[f'faits mesurés : {name}'] = text
     return found
+
+
+# ------------------------------------------------------------- foundations
+
+SMALL, LARGE = 5, 40   # code files: below, tests are not asked for; from here, a written design is
+MANIFESTS = ('pyproject.toml', 'package.json', 'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'composer.json', 'Gemfile')
+GUIDES = re.compile(r'^(README|AGENTS|CLAUDE|CONTRIBUTING)(\.(md|rst|txt|adoc))?$', re.I)
+
+
+def _ask(root, *args):
+    try:
+        return git(root, *args)
+    except ValueError:
+        return ''
+
+
+def _packages(root, names):
+    """(where dependencies are declared, how many, required language version), read from the files themselves."""
+    import tomllib
+
+    places, count, needs = [], 0, []
+    for name in [n for n in names if '/' not in n and (n in MANIFESTS or re.match(r'requirements.*\.txt$', n))]:
+        listed = None
+        try:
+            text = (Path(root) / name).read_text(encoding='utf-8', errors='replace')
+            if name == 'pyproject.toml':
+                project = tomllib.loads(text).get('project', {})
+                listed = [*project.get('dependencies', []), *(d for g in project.get('optional-dependencies', {}).values() for d in g)]
+                needs += [f"Python {project['requires-python']}"] if project.get('requires-python') else []
+            elif name == 'package.json':
+                data = json.loads(text)
+                listed = [*data.get('dependencies', {}), *data.get('devDependencies', {})]
+                needs += [f"Node {data['engines']['node']}"] if data.get('engines', {}).get('node') else []
+            elif name.endswith('.txt'):
+                listed = [l for l in text.splitlines() if l.strip() and not l.strip().startswith(('#', '-'))]
+        except (OSError, ValueError, AttributeError, TypeError):
+            places.append(f'{name} (illisible)')
+            continue
+        if listed is None or listed:
+            places.append(name)
+            count += len(listed or ())
+    return places, count, needs
+
+
+def foundations(root, found, technologies=(), tools=(), checks=None, tree=None):
+    """What this project stands on: facts read here, and only the gaps that matter for its nature.
+
+    Each row: label, state ('ok', 'manque', 'ecart' or 'info') and text. An element neither found nor useful has no row."""
+    from local_history import active
+    from method import plural
+
+    root, checks, tree = Path(root), checks or {}, tree or {}
+    if not root.is_dir():
+        return {'nature': '', 'branch': '', 'rows': [('Dossier local', 'ecart', f'Introuvable : {root}')]}
+    names = _names(root)
+    kept = [n for n in names if not ASIDE & {p.lower() for p in PurePosixPath(n).parts[:-1]}]
+    code = [n for n in kept if PurePosixPath(n).suffix.lower() in CODE]
+    tests = [n for n in code if re.search(r'(^|/)tests?/|(^|/)test_|[._]test\.|\.spec\.', n)]
+    size = len(code) - len(tests)
+    settled = {node['id'] for node in tree.get('nodes', ()) if node['tone'] == 'set'}
+    kinds = ', '.join(t.capitalize() for t in technologies if t not in ('tests', 'documentation'))
+    nature = (f"{'Logiciel' if size >= LARGE else 'Petit logiciel'}{' ' + kinds if kinds else ''}, {plural(size, 'fichier')} de code" if size
+              else 'Projet documentaire' if kept else 'Dossier encore vide')
+    rows = [('Dossier local', 'ok', str(root))]
+
+    branch, tracked = _ask(root, 'symbolic-ref', '--short', 'HEAD'), (root / '.git').exists()
+    if tracked:
+        remote = re.sub(r'(?<=//)[^/@]+@', '', _ask(root, 'remote', 'get-url', 'origin'))
+        rows.append(('Dépôt distant', 'ok', remote) if remote else
+                    ('Dépôt distant', 'info', 'Aucun : ce projet n’existe que sur ce PC.'))
+        # Compared with the last exchange known here: nothing is asked to the network.
+        ahead = _ask(root, 'rev-list', '--count', '@{upstream}..HEAD')
+        dirty = len(_ask(root, 'status', '--porcelain', '--untracked-files=no').splitlines())
+        parts = [branch or 'Version isolée, sans branche', f"{plural(dirty, 'fichier modifié')} non enregistré{'s' if dirty > 1 else ''}" if dirty else '',
+                 f"{plural(int(ahead), 'version')} pas encore envoyée{'s' if int(ahead) > 1 else ''}" if ahead.isdigit() and int(ahead) else '']
+        rows.append(('Branche', 'ok' if branch else 'ecart', ' · '.join(filter(None, parts))))
+    elif size >= SMALL:
+        rows.append(('Historique', 'info', 'Dossier sans Git : AI Coordinator en ' + ('garde' if active(root) else 'gardera') + ' un historique privé, hors du dossier.'))
+
+    guides = [n for n in kept if '/' not in n and GUIDES.match(n)]
+    papers = [n for n in kept if n.lower().startswith('docs/') and n.lower().endswith(('.md', '.rst'))]
+    if guides or papers:
+        rows.append(('Documentation', 'ok', ' · '.join(guides + ([f"{plural(len(papers), 'document')} dans docs"] if papers else []))))
+    elif size:
+        rows.append(('Documentation', 'manque', 'Aucun README : rien n’explique le projet à qui le découvre.'))
+    for phase, label in (('exigences', 'Cahier des charges'), ('route', 'Feuille de route'), ('architecture', 'Architecture')):
+        if found.get(phase):
+            rows.append((label, 'ok', ' · '.join(found[phase][:3]) + (f" · et {plural(len(found[phase]) - 3, 'autre')}" if len(found[phase]) > 3 else '')))
+        elif phase in settled:
+            rows.append((label, 'ok', 'Validé dans Structure, sans document dans le projet.'))
+        elif size >= LARGE:
+            rows.append((label, 'manque', 'Introuvable, alors qu’un projet de cette taille en a besoin pour rester cohérent.'))
+    if tree.get('incoherences'):
+        rows.append(('Cohérence', 'ecart', f"{plural(len(tree['incoherences']), 'écart')} entre documents et code, détaillés dans Structure."))
+    if tree.get('changes'):
+        rows.append(('Référentiel', 'ecart', f"{plural(tree['changes'], 'document')} changé{'s' if tree['changes'] > 1 else ''} depuis la dernière reprise."))
+
+    places, count, needs = _packages(root, names)
+    local = next((n for n in ('.venv', 'venv', 'node_modules') if (root / n).is_dir()), '')
+    if kinds or needs or local:
+        rows.append(('Environnement', 'ok', ' · '.join(filter(None, (kinds, *needs, f'{local} présent' if local else '')))))
+    if places:
+        rows.append(('Dépendances', 'ecart' if any('illisible' in p for p in places) else 'ok',
+                     ' · '.join(places) + (f" · {plural(count, 'dépendance')}" if count else '')))
+    used = [t['nom'] for t in tools if t.get('pertinence') == 'déjà exploité' or t.get('utilisable')]
+    if used:
+        rows.append(('Outils', 'ok', ' · '.join(used)))
+
+    flows, measure = [n for n in names if n.startswith('.github/workflows/')], checks.get('measure')
+    ready = bool(checks.get('commands')) and checks['commands'] != 'auto'
+    if tests or ready:
+        text = [plural(len(tests), 'fichier') + ' de tests' if tests else '', 'lancés par le coordinateur' if ready else 'aucune façon de les lancer reconnue' if checks else '',
+                plural(len(flows), 'automatisation') + ' GitHub' if flows else '']
+        failed = bool(measure) and any(r['status'] != 'passed' for r in measure['results'])
+        if measure:
+            text.append(f"dernier résultat : {'échec' if failed else 'réussi'}" + ('' if checks.get('current') else ', sur une version plus ancienne'))
+        rows.append(('Validation', 'ecart' if failed and checks.get('current') or checks and not ready else 'ok', ' · '.join(filter(None, text))))
+    elif size >= SMALL:
+        rows.append(('Validation', 'manque', 'Aucun test : rien ne prouve qu’un changement ne casse pas l’existant.'))
+    return {'nature': nature, 'branch': branch, 'rows': rows}

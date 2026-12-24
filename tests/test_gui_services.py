@@ -324,6 +324,8 @@ class TestPySide6UISmoke(unittest.TestCase):
             win.refresh_all()
             vue = win.projects_view
             self.assertEqual(vue.table.rowCount(), 1)
+            self.assertTrue(vue.table.isColumnHidden(3))   # rien de configuré : rien à dire
+            vue.table.setColumnHidden(3, False)
             badge = vue.table.cellWidget(0, 3)
             self.assertIsNotNone(badge)
             self.assertEqual(badge.text(), "Vérifications non configurées")

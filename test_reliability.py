@@ -1,4 +1,5 @@
 """Failures told apart, safe resume, evidence-based review and catalogue decisions."""
+import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -373,3 +374,52 @@ def test_takeover_is_reused_only_for_itself_and_other_requests_read_everything(w
     sh(world.root, 'commit', '-am', 'notes')
     desk.reflect(project, root, request(RESUME))               # approved: only what changed is read again
     assert 'autre-fait' in prompts[-1] and 'chantier-temoin' not in prompts[-1]
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Les jonctions NTFS n’existent que sous Windows')
+@pytest.mark.parametrize('interrupted', [True, False])
+def test_a_junction_left_by_an_agent_never_reaches_files_outside_the_mission(world, interrupted):
+    import _winapi
+    outside = world.tmp / 'dehors'
+    outside.mkdir()
+    (outside / 'personnel.txt').write_text('CONTENU PERSONNEL', encoding='utf-8')
+    prompts = []
+
+    def linking(cwd, prompt):
+        good(cwd, prompt)
+        _winapi.CreateJunction(str(outside), str(cwd / 'lien'))
+        if interrupted:
+            raise AgentError('timeout', 'interrompu')
+
+    def finishing(cwd, prompt):
+        prompts.append(prompt)
+        assert not os.path.lexists(cwd / 'lien')
+        good(cwd, prompt)
+
+    chain, run_id = world(Scripted('a', build=linking), Scripted('b', build=finishing))
+    assert chain.execute(run_id) == 'delivered'
+    assert (outside / 'personnel.txt').read_text(encoding='utf-8') == 'CONTENU PERSONNEL'
+    assert prompts and 'CONTENU PERSONNEL' not in prompts[0]
+    assert 'lien' not in sh(world.root, 'ls-tree', '-r', '--name-only', world.runs.run(run_id)['branch'])
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Les jonctions NTFS n’existent que sous Windows')
+def test_a_folder_replaced_by_a_junction_is_restored_without_writing_outside(world):
+    import _winapi
+    outside = world.tmp / 'dehors'
+    outside.mkdir()
+    (world.root / 'data').mkdir()
+    (world.root / 'data' / 'a.txt').write_text('projet', encoding='utf-8')
+    sh(world.root, 'add', '--', 'data')
+    sh(world.root, 'commit', '-m', 'data')
+
+    def swapping(cwd, prompt):
+        (cwd / 'data' / 'a.txt').unlink()
+        (cwd / 'data').rmdir()
+        _winapi.CreateJunction(str(outside), str(cwd / 'data'))
+        raise AgentError('timeout', 'interrompu')
+
+    chain, run_id = world(Scripted('a', build=swapping), Scripted('b', build=good))
+    assert chain.execute(run_id) == 'delivered'
+    assert list(outside.iterdir()) == []
+    assert sh(world.root, 'show', world.runs.run(run_id)['branch'] + ':data/a.txt').strip() == 'projet'

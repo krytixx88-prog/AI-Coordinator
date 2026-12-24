@@ -30,6 +30,7 @@ from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
 from ..widgets.icons import icon
+from ..widgets.pulse import beside
 from ..workers import TaskRunner
 
 DEEPEN = ("Approfondis ta réflexion : vérifie tes hypothèses dans le code, compare d'autres "
@@ -154,7 +155,7 @@ class ScopingView(QWidget):
 
         self.activite_label = QLabel("")
         self.activite_label.setProperty("role", "muted")
-        layout.addWidget(self.activite_label)
+        layout.addLayout(beside(self.activite_label, self._runner))
         self.erreur_label = _text("", style=f"color: {PALETTE['status_alert']};")
         layout.addWidget(self.erreur_label)
 

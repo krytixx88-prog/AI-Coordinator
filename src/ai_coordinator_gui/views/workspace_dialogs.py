@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..theme import PALETTE
+from ..widgets.pulse import beside
 from ..workers import TaskRunner
 
 DATA = Qt.ItemDataRole.UserRole
@@ -109,7 +110,7 @@ class CleanupDialog(_TaskDialog):
         self.isolate_btn.setObjectName("PrimaryButton")
         self.isolate_btn.clicked.connect(self._isolate)
         row.addWidget(self.isolate_btn)
-        row.addWidget(self.status, 1)
+        row.addLayout(beside(self.status, self._runner), 1)
         layout.addLayout(row)
         layout.addWidget(_label("En quarantaine", "sectionTitle"))
         self.held = _tree(["Élément", "Taille", "Depuis"], [520, 90])

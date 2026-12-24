@@ -129,6 +129,9 @@ class ProjectsView(QWidget):
             largeur_statut = max(largeur_statut, badge.sizeHint().width() + 16)
             self.table.setRowHeight(row_idx, 42)
 
+        # Contrôles programmés facultatifs : sans eux, ces colonnes ne diraient rien
+        self.table.setColumnHidden(2, not any(s.report_count for s in self._snapshots))
+        self.table.setColumnHidden(3, not any(s.project.config_path for s in self._snapshots))
         if largeur_statut:      # le libellé du badge n'est plus tronqué
             self.table.setColumnWidth(3, max(160, largeur_statut))
         if self._snapshots:

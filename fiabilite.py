@@ -1,0 +1,133 @@
+"""Is the delivery report true? Its claims against recorded facts, on this PC, without any AI.
+
+Used by the final control of ``orchestrator``: nothing here decides, runs or stores anything."""
+from __future__ import annotations
+
+import re
+
+CONFIRMED, CHECK, CRITICAL = 'confirme', 'a_voir', 'critique'
+UNSETTLED = re.compile(r'désaccord|contradiction|non réglé|sans correction|à trancher', re.I)
+UNTOUCHED = re.compile(r"aucun fichier (.{0,300}?)n['’](?:a été|est)\s+(?:touché|modifié)", re.I | re.S)
+RAN_TESTS = re.compile(r"\bj['’]ai (?:bien )?(?:lancé|relancé|exécuté)[^.\n]{0,60}\btests?\b", re.I)
+PLACE = re.compile(r'[\w.\-]+(?:/[\w.\-]*)+|[\w\-]+\.\w{1,5}\b')
+CITED = re.compile(r'([\w./\-]*[\w\-]+\.\w{1,5}):\d+')
+
+
+def unsettled(text):
+    """What an agent says it saw and did not settle: the list under its own heading."""
+    found, inside = [], False
+    for line in text.splitlines():
+        item = re.match(r'(?:\d+\.|[-*])\s+(.+)', line)
+        if re.match(r'#+ |\*\*', line):
+            inside = bool(UNSETTLED.search(line))
+        elif inside and item:
+            found.append(item.group(1).replace('**', '').strip())
+    return found
+
+
+def examine(run, steps, calls, files, tracked, *, problems=(), reserves=(), tip='', idle=0.0):
+    """[(level, claim, proof)] : ``problems`` and ``reserves`` come from the existing final control."""
+    points, review, tests = [], run['review'] or {}, run['tests'] or {}
+    add = lambda level, claim, proof: points.append({'niveau': level, 'constat': claim, 'preuve': proof})
+    head = run['head_sha']
+    if head == run['base_sha']:
+        return points
+
+    # The version that was checked is the version delivered.
+    if tip and tip != head:
+        add(CRITICAL, 'La branche livrée a changé depuis le contrôle.', f'Contrôlée : {head[:8]} ; trouvée : {tip[:8]}.')
+    for part, name in ((tests, 'tests'), (review, 'contrôle')):
+        if part and part.get('commit') != head:
+            add(CRITICAL, f'Le {name} porte sur une autre version que celle livrée.' if part is review else
+                'Les tests portent sur une autre version que celle livrée.', f'{str(part.get("commit"))[:8]} au lieu de {head[:8]}.')
+    if not review:
+        add(CRITICAL, 'Aucun contrôle du résultat n’est enregistré.', 'Étape de contrôle sans résultat.')
+    for text in problems:
+        add(CRITICAL, 'Défaut non résolu.', text)
+
+    results = [r for r in tests.get('results', []) if not r.get('tool')]
+    if not results:
+        add(CHECK, 'Aucun test du projet n’a vérifié ce résultat.', 'Aucune commande de tests lancée.')
+    elif not problems and not reserves and all(r['status'] == 'passed' for r in results):
+        add(CONFIRMED, 'Les tests réussissent sur la version livrée.', f'{len(results)} commande(s) lancée(s) par l’application.')
+    for text in reserves:
+        add(CHECK, 'Un échec existait déjà avant la mission.', text)
+    for r in results:
+        for key, said in (('deja_avant', 'Échouaient déjà avant la mission'), ('instables', 'Résultat instable')):
+            if r.get(key):
+                add(CHECK, f'{said} : {len(r[key])} test(s).', ', '.join(r[key][:5]))
+    was = {r['command']: r for r in run['baseline'] or []}
+    healed = [r for r in results if r['status'] == 'passed' and was.get(r['command'], {}).get('status') == 'failed']
+    if healed:
+        add(CHECK, 'Des tests échouaient avant la mission et réussissent après.',
+            'Si la mission ne touche pas leur code, ils sont instables : leur succès ne prouve rien de plus.')
+
+    # What the agents say they changed, or left alone, against the difference itself.
+    said = {f for s in steps for f in (s['detail'] or {}).get('files', [])}
+    missing = sorted(set(files) - said) if said and not any(s['kind'] == 'correction' and s['state'] == 'completed' for s in steps) else []
+    if missing:
+        add(CHECK, 'Des fichiers modifiés n’apparaissent dans aucune étape.', ', '.join(missing[:8]))
+    elif said:
+        add(CONFIRMED, 'La liste des fichiers modifiés correspond aux différences.', f'{len(files)} fichier(s).')
+    texts = [(s['title'], (s['detail'] or {}).get('text', ''), (s['detail'] or {}).get('files', files)) for s in steps
+             if s['kind'] in ('development', 'correction', 'analysis')] + [('Contrôle', review.get('summary', ''), files)]
+    for title, text, own in texts:
+        for claim in UNTOUCHED.findall(text):
+            wrong = [f for f in own for p in PLACE.findall(claim) if f == p or (p.endswith('/') and f.startswith(p))]
+            if wrong:
+                add(CRITICAL, f'« {title} » dit ne pas avoir touché des fichiers qui sont modifiés.', ', '.join(wrong[:5]))
+        if title != 'Contrôle' and RAN_TESTS.search(text):
+            add(CHECK, f'« {title} » dit avoir lancé des tests.', 'Les agents n’ont pas de terminal : seuls les tests de l’application comptent.')
+        for item in unsettled(text):
+            add(CHECK, f'Signalé par « {title} » sans être réglé.', item)
+        if re.search(r'\[… \d+ caractères non repris\]', text) or len(text) == 20000:
+            add(CHECK, f'Le compte rendu de « {title} » est incomplet.', 'Texte plus long que la limite conservée.')
+
+    criteria = review.get('criteria', [])
+    open_ = [c for c in criteria if c['status'] == 'unverified']
+    for c in open_:
+        add(CHECK, 'Critère non vérifié.', c['criterion'])
+    if any('tronqu' in c['evidence'].lower() for c in criteria) or 'tronqu' in review.get('summary', '').lower():
+        add(CHECK, 'Le contrôle n’a pas reçu toutes les données.', 'Il signale lui-même un texte tronqué.')
+    names = set(tracked)
+    lost = sorted({p for c in criteria if c['status'] == 'met' for p in CITED.findall(c['evidence'])
+                   if p not in names and not any(n.endswith('/' + p.lstrip('./')) for n in names)})
+    if lost:
+        add(CHECK, 'Le contrôle cite comme preuve des fichiers absents de la version livrée.', ', '.join(lost[:5]))
+    met = sum(c['status'] == 'met' for c in criteria)
+    if met and not lost:
+        add(CONFIRMED, f'{met} critère(s) sur {len(criteria)} atteints, avec des preuves qui existent.', 'Fichiers cités retrouvés.')
+    if review and not review.get('independent'):
+        add(CHECK, 'Le contrôle n’est pas indépendant.', 'Une autre version de la même IA.' if review.get('other_model')
+            else 'La même IA a réalisé et contrôlé le travail.')
+    elif review:
+        add(CONFIRMED, 'Le contrôle vient d’une autre IA que la réalisation.', review.get('agent', ''))
+
+    made = {s['id'] for s in steps if s['agent'] not in ('', 'local') and s['state'] == 'completed' and s['kind'] != 'framing'}
+    if made - {c['step_id'] for c in calls if c['outcome'] == 'ok'}:
+        add(CHECK, 'Des appels à une IA manquent dans la comptabilité.', 'Étape réalisée sans appel enregistré.')
+    elif calls:
+        blind = [c for c in calls if c['tokens_out'] is None or c.get('tokens_in') is None]
+        add(CHECK if blind else CONFIRMED, 'La consommation annoncée est partielle.' if blind else 'Chaque appel est compté.',
+            f'{len(blind)} appel(s) sur {len(calls)} sans tous leurs jetons.' if blind else f'{len(calls)} appel(s).')
+    if idle > 60:
+        add(CHECK, 'Une partie du temps de travail n’appartient à aucune étape.', f'{idle:.0f} s.')
+    return points
+
+
+def critical(points):
+    return [f'{p["constat"]} {p["preuve"]}' for p in points if p['niveau'] == CRITICAL]
+
+
+def summary(points):
+    """One argued sentence, never a score."""
+    if not points:
+        return ''
+    bad, look, sure = (sum(p['niveau'] == level for p in points) for level in (CRITICAL, CHECK, CONFIRMED))
+    if bad:
+        return (f'Rapport non fiable en l’état : {bad} défaut{"s" * (bad > 1)} critique{"s" * (bad > 1)}. L’intégration est bloquée '
+                'jusqu’à correction.')
+    if look:
+        return (f'Aucune contradiction critique. {sure} vérification{"s" * (sure > 1)} confirmée{"s" * (sure > 1)} par des faits, '
+                f'{look} point{"s" * (look > 1)} à lire avant d’intégrer.')
+    return 'Chaque affirmation contrôlable du rapport est confirmée par un fait enregistré.'

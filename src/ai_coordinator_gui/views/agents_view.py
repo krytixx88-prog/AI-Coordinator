@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.pulse import beside
 from ..workers import TaskRunner
 
 STATES = {"ready": ("Disponible", "status_ok"), "quota": ("Quota épuisé", "status_wait"),
@@ -67,7 +68,7 @@ class AgentsView(QWidget):
         self.message = QLabel("")
         self.message.setProperty("role", "muted")
         self.message.setWordWrap(True)
-        layout.addWidget(self.message)
+        layout.addLayout(beside(self.message, self._runner))
         self.zone = QScrollArea()
         self.zone.setWidgetResizable(True)
         self.zone.setFrameShape(QFrame.Shape.NoFrame)

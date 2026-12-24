@@ -67,13 +67,13 @@ class Progress(QWidget):
         column.setSpacing(8)
         line = QHBoxLayout()
         line.setSpacing(8)
-        mark = QLabel()
-        mark.setPixmap(pixmap(kind, PALETTE["icon"], 18))
+        self.kind, self.mark = kind, Pulse()
+        self.mark.show_state(False, "icon", kind)
         self.title, self.value = label("", "sectionTitle"), label("", "subtitle", wrap=False)
         self.detail, self.bar = label("", "subtitle"), QProgressBar()
         self.bar.setTextVisible(False)
         self.open_btn = link()
-        line.addWidget(mark)
+        line.addWidget(self.mark)
         line.addWidget(self.title, 1)
         line.addWidget(self.value)
         text = QHBoxLayout()
@@ -84,7 +84,8 @@ class Progress(QWidget):
         column.addLayout(text)
         column.addWidget(self.bar)
 
-    def show_state(self, title: str, value: int | None, detail: str, action: str) -> None:
+    def show_state(self, title: str, value: int | None, detail: str, action: str, live: bool = False) -> None:
+        self.mark.show_state(live, "accent" if live else "icon", self.kind)
         self.title.setText(title)
         self.value.setText("" if value is None else f"{value} %")
         self.detail.setText(detail)
@@ -190,22 +191,23 @@ class DashboardView(QWidget):
         inside = QHBoxLayout(self.request_card)
         inside.setContentsMargins(12, 12, 12, 12)
         inside.setSpacing(10)
-        self.request_pulse, self.request_box = Pulse(), Progress("missions")
-        inside.addWidget(self.request_pulse, 0, Qt.AlignmentFlag.AlignTop)
+        self.request_box = Progress("attente")
         inside.addWidget(self.request_box, 1)
         self.request_box.open_btn.clicked.connect(lambda: self.navigate_requested.emit("scoping"))
         self.request_card.hide()
         body.addWidget(self.request_card)
 
         # Le point qui demande de l'attention, avant tout le reste
-        point = QHBoxLayout()
+        self.point = QWidget()
+        point = QHBoxLayout(self.point)
+        point.setContentsMargins(0, 0, 0, 0)
         point.setSpacing(16)
         self.next_label = label("", "subtitle")
         self.next_btn = link()
         self.next_btn.clicked.connect(lambda: self._next())
         point.addWidget(self.next_label, 1)
         point.addWidget(self.next_btn, 0, Qt.AlignmentFlag.AlignTop)
-        body.addLayout(point)
+        body.addWidget(self.point)
 
         self.blockers_row = DisclosureRow("Blocages")
         body.addWidget(self.blockers_row)
@@ -268,13 +270,17 @@ class DashboardView(QWidget):
         actions.addWidget(self.actions_grid)
         body.addWidget(self.actions_box)
 
-        body.addWidget(hairline())
         self.mission_box, self.progress_box = Progress("missions"), Progress("structure")
         self._run_id = ""
         self.mission_box.open_btn.clicked.connect(lambda: self.mission_requested.emit(self._run_id))
         self.progress_box.open_btn.clicked.connect(lambda: self.navigate_requested.emit("structure"))
         body.addWidget(self.mission_box)
         body.addWidget(self.progress_box)
+        # Repliées : l'essentiel est au-dessus, le contenu des phases est dans Structure
+        self.about_row = DisclosureRow("Description du projet")
+        self.base_row = DisclosureRow("Fondations du projet", show_top_hairline=False)
+        body.addWidget(self.about_row)
+        body.addWidget(self.base_row)
 
         self.related = QWidget()
         related = QHBoxLayout(self.related)
@@ -287,6 +293,25 @@ class DashboardView(QWidget):
         related.addWidget(self.cleanup_btn)
         related.addStretch()
         body.addWidget(self.related)
+        self._body, self._order = body, ()
+
+    # Ce qui compte d'abord, selon la situation réelle ; les mêmes blocs, jamais de nouveaux.
+    ORDERS = {
+        "mission": ("request_card", "mission_box", "blockers_row", "point", "intent_card", "progress_box",
+                    "about_row", "base_row", "actions_box", "related"),
+        "nouveau": ("request_card", "blockers_row", "point", "intent_card", "about_row", "base_row",
+                    "actions_box", "progress_box", "mission_box", "related"),
+        "calme": ("request_card", "blockers_row", "point", "intent_card", "progress_box", "actions_box",
+                  "about_row", "base_row", "mission_box", "related")}
+
+    def _arrange(self, situation: str) -> None:
+        order = self.ORDERS[situation]
+        if order != self._order:
+            self._order = order
+            for index, name in enumerate(order):
+                widget = getattr(self, name)
+                self._body.removeWidget(widget)
+                self._body.insertWidget(index, widget)
 
     # ---------------------------------------------------------------- demande
 
@@ -380,21 +405,23 @@ class DashboardView(QWidget):
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
                                    "Objectif non défini : il s'établit avec les fondations du projet."))
         self.next_label.show()
-        self.progress_box.show()
-        done, total = tree["done"], tree["total"]
-        self.progress_box.show_state(
-            "Avancement prouvé", round(100 * done / total) if total else None,
-            f"{plural(done, 'étape prouvée')} sur {total}, d'après les missions contrôlées"
-            + (f" ; {tree['past']} déjà réalisées avant l'import" if tree["past"] else "") if total else
-            f"{plural(tree['past'], 'étape')} de la feuille de route déjà réalisées avant l'import" if tree["past"] else
-            "Inconnu : fondations détectées, pas encore validées" if tree["found"] else
-            "Inconnu : aucune feuille de route validée", "Voir la structure")
+        av, base = tree["avancement"], data["base"]
+        self._fondations(tree, base)
+        # Même chiffre que Structure. Ce que disent les documents et ce qu'une mission a vérifié restent séparés.
+        self.progress_box.setVisible(av["projet_pct"] is not None)
+        if av["projet_pct"] is not None:
+            done = av["prouvees"] + av["historiques"]
+            self.progress_box.show_state(
+                "Avancement du projet", av["projet_pct"],
+                f"{plural(done, 'étape faite')} sur {av['total']}"
+                + (f" : {av['historiques']} d'après vos documents, " if av["historiques"] else " : ")
+                + (f"{plural(av['prouvees'], 'vérifiée')} par une mission" if av["prouvees"] else "aucune encore vérifiée par une mission"),
+                "Voir la structure")
 
-        waiting = next((r for r in runs if r["state"] in ("attention", "suspended")), None)
-        if waiting is not None:
-            self._point(f"{RUN_STATES[waiting['state']]} : {title(waiting['title'])}", "Ouvrir la mission",
-                        lambda: self.mission_requested.emit(waiting["id"]))
-        elif tree["waiting"]:
+        run = next((r for r in runs if r["state"] == "running"), None) or next((r for r in runs if r["state"] in ACTIVE), None)
+        self.point.setVisible(run is None or tree["waiting"])   # la mission en cours est déjà l'étape à suivre
+        self._arrange("mission" if run is not None else "nouveau" if tree["empty"] and not runs else "calme")
+        if tree["waiting"]:
             self._point("Une proposition attend votre réponse.", "Ouvrir la proposition",
                         lambda: self.navigate_requested.emit("scoping"))
         elif tree["empty"] and tree["found"]:
@@ -411,7 +438,7 @@ class DashboardView(QWidget):
                         else "Aucune étape n'est définie.", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
 
-        run = next((r for r in runs if r["state"] in ACTIVE), runs[0] if runs else None)
+        run = run or (runs[0] if runs else None)
         self.mission_box.setVisible(run is not None)
         if run is not None:
             self._run_id = run["id"]
@@ -419,9 +446,10 @@ class DashboardView(QWidget):
             now = view["now"]
             state = KINDS.get(now["kind"], (RUN_STATES[run["state"]],))[0]
             self.mission_box.show_state(
-                "Mission en cours" if run["state"] in ACTIVE else "Dernière mission", view["progress"],
+                ("Mission en cours" if now["kind"] in ("execution", "basculement") else "Mission en attente") if run["state"] in ACTIVE
+                else "Dernière mission", view["progress"] if run["state"] in ACTIVE else None,
                 f"{title(run['title'])}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
-                                                       if now["title"] else ""), "Ouvrir la mission")
+                                                       if now["title"] else ""), "Ouvrir la mission", now["live"])
 
         used = sum(t["utilisable"] for t in data["tools"])
         self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else
@@ -432,11 +460,54 @@ class DashboardView(QWidget):
         held = len(data["held"])
         self.cleanup_btn.setText(f"Nettoyage local : {held} en quarantaine" if held else "Nettoyage local")
 
+    TONES = {"manque": "status_wait", "ecart": "status_alert"}
+
+    def _fondations(self, tree: dict, base: dict) -> None:
+        """Description et fondations : des faits relevés, et seulement les manques utiles à ce projet."""
+        from method import plural, short
+
+        project = self._description
+        if base["branch"]:   # la branche réelle, pas celle notée à l'ajout du projet
+            path = self.hero_subtitle.text().split("  ·  ")[-1]
+            self.hero_subtitle.setText(f"{base['branch']}  ·  {path}")
+            self.branch_mark.show()
+        full = tree["vision"] or project
+        self.objective.setText(short(full, 120) if full else self.objective.text())
+        said, seen = [("Objectif", tree["vision_full"] or project), ("Nature", base["nature"]),
+                      ("Présentation du README", base["readme"])], set()
+        facts = [(name, text) for name, text in said if text and not (text in seen or seen.add(text))]
+        self._remplir(self.about_row, [(name, "ok", text) for name, text in facts])
+        self.about_row.setVisible(bool(facts))
+        gaps = [sum(state == kind for _, state, _ in base["rows"]) for kind in ("manque", "ecart")]
+        note = ", ".join(filter(None, (f"{plural(gaps[0], 'manque')}" if gaps[0] else "",
+                                       f"{plural(gaps[1], 'écart')}" if gaps[1] else "")))
+        self.base_row.set_title("Fondations du projet", meta=note,
+                                meta_color=PALETTE["status_alert" if gaps[1] else "status_wait" if gaps[0] else "text_muted"])
+        self._remplir(self.base_row, base["rows"])
+
+    def _remplir(self, row: DisclosureRow, facts: list[tuple[str, str, str]]) -> None:
+        if getattr(row, "facts", None) == facts:
+            return
+        row.facts = facts
+        row.clear_body()
+        for name, state, text in facts:
+            line = QWidget()
+            inside = QHBoxLayout(line)
+            inside.setContentsMargins(0, 0, 0, 0)
+            inside.setSpacing(12)
+            title = label(name, "muted", wrap=False)
+            title.setFixedWidth(150)
+            said = label(("Manque : " if state == "manque" else "À voir : " if state == "ecart" else "") + text, "subtitle")
+            if state in self.TONES:
+                said.setStyleSheet(f"color: {PALETTE[self.TONES[state]]};")
+            said.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            inside.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
+            inside.addWidget(said, 1)
+            row.body_layout.addWidget(line)
+
     def show_request(self, request: dict | None) -> None:
-        """Suivi de la demande : barre sans pourcentage, car la durée restante est inconnue."""
+        """Suivi de la demande : sans barre ni pourcentage, car la durée restante est inconnue."""
         self.request_card.setVisible(request is not None)
-        self.request_pulse.show_state(request is not None and not request["error"],
-                                      "status_alert" if request and request["error"] else "accent")
         if request is None:
             return
         subject = request["title"] or "Votre demande"
@@ -450,10 +521,8 @@ class DashboardView(QWidget):
                                         "Ouvrir la demande")
             return
         self.request_box.show_state("Demande en cours", None, f"{subject}  ·  {request['activity']}…",
-                                    "Suivre la demande")
+                                    "Suivre la demande", live=True)
         self.request_box.value.setText(f"{request['seconds'] // 60}:{request['seconds'] % 60:02d}")
-        self.request_box.bar.setRange(0, 0)
-        self.request_box.bar.show()
 
     def _point(self, text: str, action: str, handler) -> None:
         self.next_label.setText(text)

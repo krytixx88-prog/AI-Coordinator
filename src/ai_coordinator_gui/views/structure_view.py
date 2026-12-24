@@ -152,7 +152,7 @@ class StructureView(QWidget):
         card = QVBoxLayout(self.summary)
         card.setContentsMargins(12, 12, 12, 12)
         card.setSpacing(4)
-        self.progress = label("Avancement prouvé", "subtitle")
+        self.progress = label("Avancement du projet", "subtitle")
         self.figure = label("", "figure")
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
@@ -236,22 +236,24 @@ class StructureView(QWidget):
         # feuilles du référentiel, acquis historiques justifiés compris. Les
         # missions AI Coordinator restent un compteur séparé.
         if projet is not None:
-            self.figure.setText(f"{projet} % du projet")
+            # Déclaré par des documents et vérifié par une mission ne se confondent jamais.
+            self.progress.setText("Avancement du projet" if av["prouvees"] else "Avancement déclaré par vos documents")
+            self.figure.setText(f"{projet} %")
             self.bar.setVisible(True)
             self.bar.setValue(projet)
         else:
             self.figure.setText("Inconnu")
             self.bar.setVisible(False)
-        settled = sum(node["tone"] == "set" for node in data["nodes"])
+        settled = sum(node["tone"] in ("set", "ok") for node in data["nodes"])
         seen = [node["state"] for node in data["nodes"]]
-        self.phases.setText(", ".join([f"{len(seen)} phases", plural(settled, "établie")] + [
+        self.phases.setText(", ".join([f"{len(seen)} rubriques", plural(settled, "renseignée")] + [
             f"{seen.count(state)} {word}{'s' * (state != 'À confirmer' and seen.count(state) > 1)}"
             for state, word in (("À confirmer", "à confirmer"), ("Détecté", "détectée"), ("Absent", "absente"))
             if state in seen]))
         if projet is not None:
             self.steps.setText(", ".join(filter(None, (
                 f"sur {plural(av['total'], 'étape')}",
-                f"{missions} % prouvé par AI Coordinator",
+                f"{plural(av['prouvees'], 'vérifiée')} par une mission" if av["prouvees"] else "aucune vérifiée par une mission",
                 f"{plural(av['historiques'], 'réalisée')} selon vos documents"
                 if av["historiques"] else "",
                 f"{plural(av['ouvertes'], 'restante')}" if av["ouvertes"] else "",
@@ -288,6 +290,11 @@ class StructureView(QWidget):
                          + ("ont" if data["changes"] > 1 else "a") + " changé depuis la dernière reprise. "
                          "L'actualisation ne relit que ce qui a changé.",
                          "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
+        elif data.get("manquent"):
+            self._notice(f"{plural(data['manquent'], 'section')} de vos documents fondateurs "
+                         + ("ne sont citées" if data["manquent"] > 1 else "n'est citée") + " par aucun élément : vision, exigences "
+                         "ou architecture. La liste est dans chaque rubrique.",
+                         "Compléter", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         else:
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])
@@ -358,20 +365,22 @@ class StructureView(QWidget):
         """
         etat = node.get("state", "")
         propositions = {
-            ("À réaliser",): [dict(icon="audit", title="Analyser les travaux restants",
-                                   detail="Ce qui reste sur ce chantier, appuyé sur vos documents.", action="audit")],
+            ("À réaliser",): [dict(icon="encours", title="Poursuivre ce chantier",
+                                   detail="Reprend son objectif, ses prérequis et le travail déjà fait.", action="poursuivre")],
             ("À confirmer",): [dict(icon="audit", title="Analyser les travaux restants",
                                     detail="La proposition en attente, relue avec les sources du projet.", action="audit")],
             ("En cours",): [dict(icon="encours", title="Poursuivre ce chantier",
-                                 detail="Prépare la demande de ce chantier ; rien n'est envoyé sans vous.", action="audit")],
+                                 detail="Reprend son objectif, ses prérequis et le travail déjà fait.", action="poursuivre")],
             ("À vérifier", "À tester"): [dict(icon="tests", title="Vérifier les acquis",
-                                   detail="Lance les tests approuvés et montre le résultat mesuré.", action="tests")],
+                                   detail="Lance les tests approuvés et montre le résultat mesuré.", action="tests"),
+                              dict(icon="encours", title="Poursuivre ce chantier",
+                                   detail="Reprend son objectif, ses prérequis et le travail déjà fait.", action="poursuivre")],
             ("Déjà réalisé",): [dict(icon="documentation", title="Consulter les sources",
                                      detail="Relit les documents qui fondent cet acquis historique.", action="documentation")],
             ("Bloqué", "Obstacle"): [dict(icon="echec", title="Examiner le blocage",
                                           detail="Cherche la cause réelle et ce qui peut la lever.", action="audit")],
             ("Suspendu",): [dict(icon="suspendre", title="Préparer la reprise",
-                                 detail="Ce qu'il faut pour reprendre ce chantier sans rien perdre.", action="audit")],
+                                 detail="Ce qu'il faut pour reprendre ce chantier sans rien perdre.", action="poursuivre")],
         }
         for etats, cartes in propositions.items():
             if etat in etats:
@@ -411,7 +420,8 @@ class StructureView(QWidget):
             contexte = f"Élément concerné : {node['label']} ({node['state']}). "
             for carte in cartes:
                 card = ActionCard(carte["icon"], carte["title"], carte["detail"])
-                card.clicked.connect(lambda _checked=False, cle=carte["action"], idee=contexte:
+                idee = node.get("contexte", contexte) if carte["action"] == "poursuivre" else contexte
+                card.clicked.connect(lambda _checked=False, cle=carte["action"], idee=idee:
                                      self.action_requested.emit(cle, idee))
                 column.addSpacing(8)
                 column.addWidget(card)

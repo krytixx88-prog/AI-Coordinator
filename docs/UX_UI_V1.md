@@ -72,7 +72,7 @@ Arbre dépliable, modules/sous-modules adaptés au projet, pas un arbre de fichi
  │              │ Activité récente : changement IA, résultats     │
  └──────────────┴─────────────────────────────────────────────────┘
 ```
-Exemples fictifs de noms et états. Afficher agents/modèles réellement mobilisés, rôle, raison du basculement, blocages, actions disponibles selon état. ETA inconnue si données insuffisantes ; coût inconnu si non mesuré ; aucune fausse réussite. Détails et journaux repliables, historique filtré par projet. Conserver les confirmations, rapports et intégration existants.
+Exemples fictifs de noms et états. Afficher agents/modèles réellement mobilisés, rôle, raison du basculement, blocages, actions disponibles selon état. Pertinence (décision du 24/12) : une information n'apparaît que si elle apprend quelque chose. Coût : seulement si un service facturé à l'usage est mobilisé, « Inconnu » s'il n'est pas mesurable ; sinon il reste dans la télémétrie. Temps restant : fourchette, seulement avec assez de mesures concordantes du même projet. Pas de valeur nulle, « Aucune » ou en double ; aucune fausse réussite. Détails et journaux repliables, historique filtré par projet. Conserver les confirmations, rapports et intégration existants.
 
 ## 4. Ajouter un projet
 Deux cartes explicites :
@@ -104,7 +104,13 @@ Captures des écrans finalisés : [design/captures/](design/captures/README.md).
 
 Cadrage : une synthèse courte, les décisions attendues, puis le raisonnement, les critères, les hypothèses et les sources en sections dépliables. Aucun champ n'est retiré.
 
-Imperfection non bloquante : le compte rendu de la dernière veille, dans Outils, garde des termes techniques (« version_observee : propose »).
+Indicateur d'activité commun (`widgets/pulse.py`) : un arc qui tourne tant qu'une exécution réelle est constatée, dans Missions, Projet, Demande, Agents IA, Outils, Vérifications et Nettoyage. Il s'arrête en cas de suspension, de blocage, de silence de plus de 3 minutes ou de fin, et quand l'écran n'est pas visible. Aucun autre signe animé.
+
+Projet : l'ordre suit la situation (mission ou blocage, projet nouveau, calme) avec les mêmes composants. « Description du projet » et « Fondations du projet » sont repliées ; les fondations ne montrent que des éléments trouvés, et un manque seulement s'il compte pour ce projet.
+
+Structure : « Repris de vos documents » et « Validé par vous » ne se confondent jamais. Une rubrique remplie est « Renseignée », jamais réalisée. L'avancement précise s'il est déclaré par les documents ou vérifié par une mission. Feuille de route renvoie à Développement, seule liste des chantiers.
+
+Missions : après livraison, une phrase dit si le rapport est fiable ; le détail se déplie.
 
 ## Additif normatif — pilotage depuis Structure
 Appliquer [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md), sections 3, 5 et 6 : palette sémantique commune, états de travail et validation distincts, arborescence et progression sourcées, cartes d'actions contextuelles conformes à Projet, détail et prochaine étape. Les anciennes captures restent des références graphiques, pas une preuve de conformité fonctionnelle. Cible à réaliser et valider.

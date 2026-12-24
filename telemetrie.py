@@ -207,15 +207,16 @@ def report(folder, run_id, now=None):
     zero = run['created_at']
     return {
         'format': 1, 'cree_le': datetime.fromtimestamp(now).isoformat(timespec='seconds'),
-        'version': version_at(rows, zero), 'mission': run_id, 'etat': run['state'], 'debut': datetime.fromtimestamp(zero).isoformat(timespec='seconds'),
+        'version': version_at(rows, zero), 'version_fin': version_at(rows, end), 'mission': run_id, 'etat': run['state'], 'debut': datetime.fromtimestamp(zero).isoformat(timespec='seconds'),
         'travail_s': round(run['active_s'], 1), 'hors_etape_s': round(outside(run, steps, now), 1),
+        'cout': {'constate_eur': run['spent'], 'non_verifiable': run['spent_unknown']},
         'anomalies': anomalies(run, steps, calls, events, usual, session, now),
         'reproduire': {'version_du_projet': run['base_sha'], 'commandes_de_tests': clean(run['commands']),
                        'etapes_prevues': [s['kind'] for s in steps]},
         'etapes': [{'type': s['kind'], 'etat': s['state'], 'duree_s': round(s['duration_s'], 1), 'essais': s['attempts'],
                     'agent': s['agent'], 'modele': s.get('model'), 'raison': clean(s.get('reason'))} for s in steps],
         'appels': [{'a_s': round(c['at'] - zero), 'agent': c['agent'], 'modele': c['model'], 'duree_s': round(c['duration_s'], 1),
-                    'caracteres_envoyes': c['sent_chars'], 'jetons_produits': c['tokens_out'], 'resultat': c['outcome']} for c in calls],
+                    'caracteres_envoyes': c['sent_chars'], 'jetons_produits': c['tokens_out'], 'jetons_lus': c.get('tokens_in'), 'resultat': c['outcome']} for c in calls],
         'evenements': [{'a_s': round(e['at'] - zero), 'message': _masked(e['message'], steps)} for e in events][-200:],
         'application': session[-200:]}
 

@@ -417,8 +417,10 @@ def test_plan_order_and_estimate():
     steps = [{'kind': 'tests', 'state': 'running', 'running_since': 100.0},
              {'kind': 'review', 'state': 'completed', 'running_since': None}]
     assert estimate(steps, {'tests': [10, 20]}, now=100) is None
-    low, high = estimate(steps, {'tests': [10, 20, 30, 40]}, now=105)
+    low, high = estimate(steps, {'tests': [10, 20, 30, 40, 30]}, now=105)
     assert 0 < low < high
+    assert estimate(steps, {'tests': [10, 20, 30, 40]}, now=105) is None   # too few
+    assert estimate(steps, {'tests': [1, 2, 60, 300, 900]}, now=105) is None   # too scattered
     assert progress(steps) == 50
 
 

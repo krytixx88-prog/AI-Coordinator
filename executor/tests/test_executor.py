@@ -528,6 +528,38 @@ class TestGitSafetyAndExecution(unittest.TestCase):
             if junction_dir.exists() or exec_runner_mod._is_reparse_point(junction_dir):
                 os.rmdir(junction_dir)
 
+    @unittest.skipUnless(os.name == "nt", "Points de reanalyse NTFS.")
+    def test_refuse_windows_real_reparse_file_without_admin(self) -> None:
+        """Un vrai fichier de reanalyse, sans simulation : sa cible ne doit jamais etre lancee."""
+        import struct
+        from ctypes import wintypes
+        from ai_coordinator.executor.config import CommandSpec
+
+        exe = self.sb.repo / "outil.exe"
+        exe.write_bytes(b"MZ")
+        spec = CommandSpec(id="reparse", argv=(r".\outil.exe", "-V"))
+        exec_runner_mod._resolve_argv(spec, self.sb.repo, self.sb.repo)  # fichier ordinaire : accepte
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                           wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                           wintypes.LPVOID]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        # GENERIC_WRITE, OPEN_EXISTING, OPEN_REPARSE_POINT | BACKUP_SEMANTICS ; etiquette privee, sans privilege
+        handle = kernel.CreateFileW(str(exe), 0x40000000, 0, None, 3, 0x02200000, None)
+        data = struct.pack("<IHH", 0x42, 4, 0) + bytes(range(16)) + b"test"
+        try:
+            done = kernel.DeviceIoControl(handle, 0x900A4, data, len(data), None, 0,
+                                          ctypes.byref(wintypes.DWORD()), None)
+            self.assertTrue(done, ctypes.get_last_error())
+        finally:
+            kernel.CloseHandle(handle)
+        with self.assertRaises(OSError) as ctx:
+            exec_runner_mod._resolve_argv(spec, self.sb.repo, self.sb.repo)
+        self.assertIn("reanalyse", str(ctx.exception))
+
     def test_refuse_symlink_executable_and_ancestor_dir(self) -> None:
         outside_dir = self.sb.root / "outside_exec"
         outside_dir.mkdir(parents=True, exist_ok=True)
@@ -545,9 +577,9 @@ class TestGitSafetyAndExecution(unittest.TestCase):
         except OSError as exc:
             if getattr(exc, "winerror", None) == 1314:
                 self.skipTest(
-                    "Creation de liens symboliques refusee sous Windows sans privilege "
-                    "(WinError 1314) ; jonction NTFS reelle testee separement et cas symlink "
-                    "couverts par test_refuse_windows_junction_and_reparse_point_mocked."
+                    "Windows refuse les vrais liens symboliques a ce compte (WinError 1314). Dossier et "
+                    "fichier de reanalyse reels : test_refuse_windows_real_junction_without_admin et "
+                    "test_refuse_windows_real_reparse_file_without_admin. Lien Python d'un venv POSIX : non verifie ici."
                 )
             raise
         # 2. Lien symbolique direct vers un executable hors depot -> refuse

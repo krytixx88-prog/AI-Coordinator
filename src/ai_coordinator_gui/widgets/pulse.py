@@ -1,44 +1,54 @@
-"""Point d'état discret : il respire seulement pendant un travail réellement en cours."""
+"""Indicateur d'activité commun : il tourne pendant une exécution réelle, et seulement alors."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QVariantAnimation
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from ..theme import PALETTE
+from .icons import pixmap
+
+SIZE, FRAME_MS, TURN_MS = 18, 40, 1600   # 25 images par seconde, un tour en 1,6 s
 
 
 class Pulse(QWidget):
+    """Tourne si ``active`` ; sinon montre un point, ou le pictogramme donné. Masqué ou réduit, il ne coûte rien."""
+
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedSize(18, 18)
-        self._color, self._level, self.active = QColor(PALETTE["accent"]), 1.0, False
-        self._motion = QVariantAnimation(self)
-        self._motion.setDuration(1600)
-        self._motion.setLoopCount(-1)
-        self._motion.setEasingCurve(QEasingCurve.Type.InOutSine)
-        for at, value in ((0.0, 0.25), (0.5, 1.0), (1.0, 0.25)):
-            self._motion.setKeyValueAt(at, value)
-        self._motion.valueChanged.connect(self._beat)
+        self.setFixedSize(SIZE, SIZE)
+        self.color, self.still, self.active, self._angle = "accent", "", False, 0.0
+        self._clock = QTimer(self)
+        self._clock.setInterval(FRAME_MS)
+        self._clock.timeout.connect(self._turn)
 
-    def show_state(self, active: bool, color: str) -> None:
-        self._color, self.active = QColor(PALETTE[color]), active
-        self._follow()
+    def show_state(self, active: bool, color: str, still: str = "") -> None:
+        if (active, color, still) != (self.active, self.color, self.still):
+            self.active, self.color, self.still = active, color, still
+            self._follow()
+            self.update()
+
+    def follow(self, runner) -> None:
+        """Lié à une tâche de fond : visible et en mouvement tant qu'elle s'exécute vraiment."""
+        self.show_state(runner.busy(), "accent")
+        self.setVisible(runner.busy())
+        runner.busy_changed.connect(lambda busy: (self.show_state(busy, "accent"), self.setVisible(busy)))
+
+    def turning(self) -> bool:
+        return self._clock.isActive()
 
     def _follow(self) -> None:
-        running = self._motion.state() == QVariantAnimation.State.Running
         if self.active and self.isVisible():
-            if not running:
-                self._motion.start()
+            if not self._clock.isActive():
+                self._clock.start()
         else:
-            self._motion.stop()
-            self._level = 1.0
-        self.update()
+            self._clock.stop()
 
-    def _beat(self, value: float) -> None:
-        self._level = value
-        self.update()
+    def _turn(self) -> None:
+        if not self.window().isMinimized():
+            self._angle = (self._angle + 360 * FRAME_MS / TURN_MS) % 360
+            self.update()
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
@@ -46,17 +56,30 @@ class Pulse(QWidget):
 
     def hideEvent(self, event) -> None:  # type: ignore[override]
         super().hideEvent(event)
-        self._follow()
+        self._clock.stop()
 
     def paintEvent(self, _event) -> None:  # type: ignore[override]
         painter = QPainter(self)
+        if self.active or self.still:
+            image = pixmap("activite" if self.active else self.still, PALETTE[self.color], SIZE)
+            if self.active:
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                painter.translate(SIZE / 2, SIZE / 2)
+                painter.rotate(self._angle)
+                painter.translate(-SIZE / 2, -SIZE / 2)
+            painter.drawPixmap(0, 0, image)
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QColor(0, 0, 0, 0))
-        halo = QColor(self._color)
-        halo.setAlphaF(0.22 * self._level if self.active else 0.0)
-        painter.setBrush(halo)
-        painter.drawEllipse(1, 1, 16, 16)
-        core = QColor(self._color)
-        core.setAlphaF(0.45 + 0.55 * self._level)
-        painter.setBrush(core)
+        painter.setBrush(QColor(PALETTE[self.color]))
         painter.drawEllipse(5, 5, 8, 8)
+
+
+def beside(message: QLabel, runner) -> QHBoxLayout:
+    """Le message d'une tâche de fond, précédé de l'indicateur commun pendant qu'elle s'exécute."""
+    line, pulse = QHBoxLayout(), Pulse()
+    line.setSpacing(8)
+    line.addWidget(pulse)
+    line.addWidget(message, 1)
+    pulse.follow(runner)
+    return line

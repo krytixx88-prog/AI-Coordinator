@@ -24,6 +24,7 @@ class CoordinationService:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pool = AgentPool(self.data_dir / "agents.json", agents)
         self.runs = RunStore(self.data_dir / "missions.db")
+        self._sections: dict = {}   # sections fondatrices par dossier, relues si la version change
         self.engine = Orchestrator(store, self.runs, self.pool, self.data_dir / "travail")
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
@@ -270,6 +271,34 @@ class CoordinationService:
             return None
         return reprise[1]
 
+    def _sections_jamais_relevees(self, project_id: str, root: str) -> int:
+        """Sections fondatrices (vision, exigences, architecture) qu'aucune reprise n'a encore lues."""
+        from framing_sources import relever
+
+        manifeste = self._lire_manifeste(project_id) or {}
+        try:
+            lu = relever(root, manifeste.get("sources"), connus=manifeste.get("releve", ()))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 0
+        return sum(e["genre"] == "section" for e in lu["elements"].values())
+
+    def _couverture(self, items: list, root: str | None, relire: bool) -> dict | None:
+        """Part des documents fondateurs reprise dans le référentiel : lecture locale, aucune IA."""
+        import method
+        from framing_sources import sections_fondatrices
+        from reflection import head
+
+        if not root or not items:
+            return None
+        try:
+            version, sections = self._sections.get(root, ("", None))
+            if sections is None or relire and version != head(root):   # naviguer ne relit rien
+                version, sections = head(root), sections_fondatrices(root)
+                self._sections[root] = (version, sections)
+            return method.couverture(items, sections)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+
     def _adoption(self, project_id: str, root: str, idea: str, parent_id: str | None) -> dict | None:
         """Proposition écrite sans IA quand la demande nomme une branche existante à reprendre."""
         from orchestrator import adopted, adoption
@@ -293,7 +322,7 @@ class CoordinationService:
         precedents, connus, reprise = None, [], action is not None and action.id == "reprise"
         if parent_id is None and reprise:
             dernier = self.reprise_inchangee(project_id, root)
-            if dernier is not None:
+            if dernier is not None and not self._sections_jamais_relevees(project_id, root):
                 return dernier["id"]      # actualisation locale : aucun appel IA
             connue = self._reprise(project_id)
             if connue is not None and connue[1]["decision"] == "approved":
@@ -532,7 +561,7 @@ class CoordinationService:
             return self._proven(run) if run and run["state"] == "delivered" else None
 
         items = method.reference(framings, outcome)
-        return {"items": items, "phases": method.phases(items, runs, self._proven),
+        return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),
                 "text": method.as_text(items, runs, lot_title)}
 
     def _method_for(self, project_id: str, root: str) -> dict:
@@ -617,22 +646,52 @@ class CoordinationService:
             tools, error = [], f"Liste des outils illisible : {exc}"
         candidates = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []
         if known is not None:
-            found = known["found"]
+            found, listing, base = known["found"], known["listing"], known["base"]
         else:
             from workspace import traces
 
+            listing = self._listing(root)
             try:
                 found = traces(root)
             except OSError:
                 found = {}
+        tree = self.structure(project_id, found, root, listing)
+        if known is None:
+            base = self._foundations(project_id, root, found, tools, tree)
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),
                 "held": self.quarantine.held(root), "method": self.method(project_id),
-                "found": found, "structure": self.structure(project_id, found, root)}
+                "found": found, "listing": listing,
+                "structure": tree, "base": base}
+
+    def _foundations(self, project_id: str | None, root: str, found: dict, tools: list, tree: dict) -> dict:
+        """Fondations réellement présentes et manques utiles à ce projet : workspace.foundations."""
+        from workspace import foundations
+
+        from .project_discovery import discover_project
+
+        try:
+            seen = discover_project(root)
+            base = foundations(root, found, self.technologies(root), tools, self.checks(project_id, root), tree)
+            return base | {"readme": seen.description}
+        except (ValueError, OSError):   # dossier absent ou illisible : dit tel quel
+            return foundations(root, found) | {"readme": ""}
+
+    @staticmethod
+    def _listing(root: str) -> tuple | None:
+        """(fichiers suivis, aucun changement en attente), ou None si le dossier est illisible."""
+        from project_audit import inventory
+        from reflection import git
+
+        try:
+            _, entries = inventory(root)
+            return {e.path for e in entries}, not git(root, "status", "--short", "--untracked-files=no").strip()
+        except Exception:  # vue informative : une lecture impossible ne la casse pas
+            return None
 
     def structure(self, project_id: str | None, found: dict | None = None,
-                  root: str | None = None) -> dict:
+                  root: str | None = None, listing: tuple | None = None) -> dict:
         """Arbre du projet : validé, proposé ou seulement détecté dans les fichiers ; rien d'ajouté."""
-        import re
+        from datetime import datetime, timezone
 
         import method
         from orchestrator import lot_title
@@ -662,33 +721,40 @@ class CoordinationService:
         last, analysis = (framings[-1] if framings else None), ""
         if last is not None:
             author = self.runs.author(last["id"])
-            matches = (re.match(r"([0-9a-f]{40}):", s) for s in last["payload"]["sources"])
-            version = next((m[1][:8] for m in matches if m), "")
-            analysis = (f"Dernière analyse : {last['created_at'][:16]} UTC"
-                        + (f" par {self.agent_label(author['agent'])}" if author else "")
-                        + (f", version {version}" if version else ""))
+            when = datetime.fromisoformat(last["created_at"]).replace(tzinfo=timezone.utc).astimezone()
+            analysis = (f"Dernière analyse le {when:%d/%m/%Y à %H:%M}"
+                        + (f" par {self.agent_label(author['agent'])}" if author else ""))
         waiting = last is not None and last["decision"] is None
         proposed = last["payload"].get("method") or [] if waiting else []
         ecarts, changes = (), 0
         if root and items:
             changes = self._documents_changes(project_id, root)
-        if root:
+        relire = listing is None
+        listing = listing or (self._listing(root) if root else None)
+        couvert = self._couverture(items, root, relire)
+        if listing:
             try:
-                from project_audit import inventory
-                from reflection import git
-
-                _, entries = inventory(root)
-                propre = not git(root, "status", "--short", "--untracked-files=no").strip()
-                ecarts = method.incoherences(items, runs, {e.path for e in entries}, propre)
+                ecarts = method.incoherences(items, runs, *listing)
             except Exception:  # vue informative : une lecture impossible ne la casse pas
                 ecarts = ()
-        return {"nodes": method.outline(items, runs, self._proven, framings, lot_title,
+        nodes = method.outline(items, runs, self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
-                                        found, proposed),
+                                        found, proposed, couvert)
+        par_id, file = {}, list(nodes)
+        while file:
+            node = file.pop()
+            par_id[node["id"]] = node
+            file += node["children"]
+        for ecart in ecarts:   # dit aussi sur l'élément concerné
+            if ecart["element"] in par_id:
+                par_id[ecart["element"]]["lines"].insert(1, ("À consolider", ecart["detail"]))
+        manquent = sum(len(oublis) for _, _, oublis in (couvert or {}).values())
+        return {"nodes": nodes, "manquent": manquent,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),
                 "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
+                "vision_full": next((method.sources_de(i["text"])[0].split(" Raison : ")[0] for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": method.short(prochaine["text"], 120) if prochaine else "",
                 "analysis": analysis, "empty": not items,
                 "incoherences": ecarts, "changes": changes, "waiting": waiting}
@@ -964,10 +1030,21 @@ class CoordinationService:
         run, steps = self.runs.run(run_id), self.runs.steps(run_id)
         left, executing = None, self.executing(run_id)
         if run["state"] == "running":
-            left = estimate(steps, self.runs.durations())
+            left = estimate(steps, self.runs.durations(run["project_id"]))
         return {"run": run, "steps": steps, "progress": progress(steps),
                 "elapsed": elapsed(run), "left": left, "executing": executing,
                 "now": self._situation(run, steps, executing)}
+
+    def fiabilite(self, run_id: str) -> dict | None:
+        """Affirmations du rapport confrontées aux faits ; relu seulement si la mission ou sa branche change."""
+        import fiabilite
+
+        run = self.runs.run(run_id)
+        if run["state"] != "delivered" or run["head_sha"] == run["base_sha"]:
+            return None
+        points = self.engine.reliability(run_id)
+        return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.critical(points)),
+                "independant": bool((run["review"] or {}).get("independent"))}
 
     QUIET_S = 180.0  # au-delà, l'absence de signe est dite au lieu d'une activité supposée
 

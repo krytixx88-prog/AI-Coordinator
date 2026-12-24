@@ -27,7 +27,8 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
    refusé s'il ne couvre pas exactement les lots ou contient une boucle.
 4. **Réalisation.** Dans un clone privé. Deux étapes sans fichier commun peuvent avancer ensemble ; un
    conflit fait refaire l'étape à la suite. Les fichiers sensibles (`.env`, `.git`, workflows GitHub)
-   et les liens symboliques sont refusés.
+   et les liens (symboliques ou jonctions Windows) sont refusés. Avant chaque remise à zéro, un lien qui sort du dossier
+   de mission est retiré sans être suivi : Git effacerait sinon les fichiers qu'il désigne.
 5. **Tests**, avant et après, sur une copie propre, par l'exécuteur Windows existant.
 6. **Contrôle** par un autre agent si possible ; sinon l'écran et le rapport disent qu'il n'est pas indépendant.
 7. **Corrections**, deux au maximum, suivies à chaque fois de nouveaux tests et d'un nouveau contrôle.
@@ -41,6 +42,10 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
 - Un défaut « bloquant » sans preuve, ou dans un fichier inexistant, devient une simple remarque.
 - Un critère que le contrôle a oublié est affiché « non vérifié », jamais réussi.
 - L'application mesure et lui signale les tests supprimés ou désormais ignorés.
+- Il reçoit les comptes rendus entiers des agents et reprend chaque contradiction qu'ils n'ont pas réglée. Une coupe est toujours dite.
+- Un petit défaut prouvé et sans risque est corrigé une seule fois, puis testé et contrôlé de nouveau. Si aucune IA n'est disponible, le résultat déjà contrôlé est livré.
+- **Fiabilité du rapport** : à la livraison puis avant l'intégration, `fiabilite.py` confronte les affirmations aux différences Git, aux tests, aux appels et aux critères, sur le PC et sans IA. Chaque point est confirmé, à lire ou critique ; aucune note. Un point critique bloque l'intégration : branche modifiée depuis le contrôle, tests d'une autre version, fichier dit intact mais modifié, défaut non résolu.
+- **Approfondir le contrôle** (facultatif) : relecture par une autre IA que celles qui ont réalisé le travail. Si aucune n'est disponible, rien n'est lancé. Un échec garde le contrôle précédent ; un défaut trouvé rouvre la correction ordinaire.
 
 ## Outils du catalogue
 Les règles sont appliquées par le programme, pas laissées à l'appréciation de l'IA :
@@ -140,8 +145,9 @@ Si les vérifications ne sont pas concluantes, rien n'est livré sans décision 
 Le bloc sous le titre dit ce qui se passe vraiment : étape, IA et modèle, dernière action communiquée par l'outil (lecture,
 modification, recherche, rédaction, avancement des tests). Le point respire seulement si l'outil a donné signe de vie. Une attente
 indique sa cause et son échéance ; suspension, relais, blocage et décision sont distincts. Aucun appel n'est fait pour cela.
-La progression est la part d'étapes terminées. Le temps restant vient des durées observées et reste
-« Inconnu » avec moins de trois mesures par type d'étape. Le coût est constaté ou dit non vérifiable.
+La progression est la part d'étapes terminées. Le temps restant est une fourchette tirée des missions du même projet ; il
+n'apparaît qu'avec cinq mesures par type d'étape, sans trop d'écart entre elles. Le coût n'apparaît que si un service est facturé à
+l’usage ; le rapport de télémétrie le conserve toujours, avec le volume envoyé et produit par appel.
 Une étape exécutée dont les tests échouent affiche « Échec constaté », jamais « Terminé ».
 
 ## Mesures locales du repli

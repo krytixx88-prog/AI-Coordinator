@@ -219,6 +219,11 @@ système parallèle.
 | C5 Outils | Veille sobre (versions, licences, sécurité) distincte des mises à jour ; pertinence par projet : déjà exploité, pertinent, à évaluer, non nécessaire ; « Évaluer pour ce projet », « Intégrer au projet » par le moteur de missions ; bénéfices estimés et démontrés séparés. Le coordinateur justifie, le commentaire de l’utilisateur est facultatif ; un refus peut être reconsidéré si le contexte change, sans être contourné ; pertinence, autorisation, installation et disponibilité distinctes ; installation assistée ; outil lancé seulement si la mission le justifie | **Livré**, essayé sur une copie de FICSIT AI ; Ruff, Bandit et Gitleaks jamais installés réellement ; veille refusée ce jour par la limite gratuite de GitHub |
 | C6 Télémétrie | Événements réels locaux, asynchrones, bornés, sans secret ni envoi ; corrélation, anomalies, rapports, reproduction, comparaison entre versions | **Livré**, cause de la mission bloquée à 11 % retrouvée sur une copie ; comparaison entre versions à alimenter par l’usage |
 | C7 Ergonomie | Actions techniques hors des écrans courants ; infobulles sur les actions non évidentes | **Livré**, testé ; ressenti à confirmer par l’utilisateur |
+| C8 Sûreté des liens | Test ignoré élucidé ; aucun lien d'agent ne mène hors du dossier de mission | **Corrigé**, prouvé avec de vraies jonctions |
+| C9 Pertinence | Coût, temps restant, compteurs et colonnes affichés seulement s'ils apprennent quelque chose ; indicateur d'activité commun ; « Actualiser » sans gel long | **Livré**, mesuré sur une copie des données |
+| C10 Page Projet | Ordre selon la situation ; description et fondations repliées ; prochaine étape fiable ; actualisation seule | **Livré**, lu sur FICSIT AI |
+| C11 Rapport fiable | Audit de la mission réelle ; rapport confronté aux faits ; intégration bloquée sur défaut critique ; contrôle approfondi facultatif | **Livré**, rejoué sur la mission réelle ; contrôle par une autre IA réelle non démontré |
+| C12 Structure fidèle | Déclaré, estimé et vérifié séparés ; une seule liste des chantiers ; sources et preuves ; couverture mesurée | **Livré** ; reprise des sections manquantes à lancer |
 
 **C1, cause prouvée.** Mission réelle `31111c0a`, 24/12, 8 h 58 à 9 h 10 : la mesure des tests du projet avant modification a duré
 12 min 18 s sans appartenir à aucune étape. L'écran affichait donc 11 % sans étape active. La mission s'est ensuite suspendue
@@ -257,6 +262,48 @@ avec Claude : livrée en 92 s, 3 appels, contrôle caché réussi. Vérification
 Copie de la mission `31111c0a`, IA simulées : reprise, plan et trois étapes passés, puis vrais tests de FICSIT AI suivis en direct jusqu’à 25 % ;
 arrêt volontaire de l’essai. Restent non prouvés : mission complète sur FICSIT AI avec de vraies IA, Codex, Antigravity, installations assistées.
 
+**C8, le test ignoré.** `test_refuse_symlink_executable_and_ancestor_dir` (executor) vérifie qu'une commande de tests ne passe pas par un lien symbolique.
+Windows interdit à ce compte d'en créer (erreur 1314) : l'exclusion est légitime. Mais son motif s'appuyait sur un test qui remplace la fonction à vérifier.
+Ajout de `test_refuse_windows_real_reparse_file_without_admin`, avec un vrai fichier de réanalyse ; le dossier l'était déjà par une vraie jonction.
+Reste non vérifié ici : le lien Python d'un environnement POSIX, sans objet pour l'application Windows.
+**Défaut voisin trouvé.** Une jonction ne demande aucun privilège et `is_symlink()` ne la voit pas. Un agent interrompu qui en laissait une faisait effacer les
+fichiers extérieurs à la remise à zéro, ou y faisait écrire des fichiers du projet ; leur contenu pouvait entrer dans la mission. Reproduit sur la rc4 (3 essais
+échoués), corrigé (3 réussis). Une branche reprise contenant un lien enregistré est aussi refusée. Aucun indice que cela se soit produit chez l'utilisateur.
+
+**C9, règle.** Une information n'apparaît que si elle apprend quelque chose : [UX_UI_V1](UX_UI_V1.md). Indicateur commun : deux arcs en rotation coûtent 3 % d'un cœur,
+aucun gel ajouté, aucun dessin hors écran.
+
+**C10, page Projet.** L'ordre suit la situation : mission ou blocage d'abord, demande libre d'abord sinon. Mêmes composants, aucun écran ajouté.
+« Description » et « Fondations » sont repliées. Les fondations sont lues sur place, sans IA (0,2 à 1,2 s) ; un manque n'est signalé que si la taille
+et la nature du projet le justifient. L'écran se relit seul quand Git change ou après 10 min. La prochaine étape n'attend plus aucun prérequis inachevé.
+
+**C11, audit de la mission réelle `31111c0a`** (FICSIT AI, créée sous rc3, livrée sous rc4 le 24/12 à 10 h 44, branche non intégrée).
+| Point | Constat prouvé | Suite |
+|---|---|---|
+| Modifications | 3 enregistrements, documents et un test ; aucun fichier de code du jeu ; archive identique à l'original hors en-tête et liens | Acquis |
+| Tests | Avant : 2 échecs, 1 688 réussis en 718 s. Après : 1 692 réussis, 10 ignorés (compilateur C++, données locales) en 287 s. Les 2 échecs dépendent d'une limite de 5 s : instables, pas corrigés par la mission | Le rapport donne maintenant avant, après, exclusions et motifs |
+| Jetons | Les 80 851 sont exacts mais ne comptent que les jetons écrits, sans les lus ni le cadrage | Lus enregistrés (base des missions en version 5) ; limite dite |
+| Attributions | Sonnet juste pour le lot court, Opus justifié pour l'audit. Lot 1 entièrement décrit par le plan : un modèle standard suffirait | Consigne de planification corrigée ; gain à démontrer |
+| Contrôle | Fait par la même IA ; aucune autre IA autorisée n'était disponible | « Approfondir le contrôle » quand une autre IA revient |
+| Contradictions | Quatre signalées, aucune tranchée (cas limites 3/11 ou 5/11, `save_id`, C05-A, BT-2) | L'agent doit trancher sur preuve ou la signaler jusqu'au rapport |
+| Troncature | Compte rendu coupé à 4 000 caractères avant la relecture : une contradiction sur quatre transmise | Transmis en entier ; toute coupe est dite |
+| Autocorrection | Défaut mineur prouvé laissé dans `tests/test_documents.py` | Une finition, une seule fois, puis nouveaux tests et nouveau contrôle |
+| Autonomie | 75 min d'attente de l'utilisateur pour les deux tests instables | Corrigé dès la rc4, à constater sur une nouvelle mission |
+| Intégration | Avance rapide possible, projet intact | Conseil : trancher les quatre contradictions avant d'intégrer |
+
+**Fiabilité du rapport.** [fiabilite.py](../fiabilite.py), appelé par le contrôle final existant : le rapport est confronté aux différences Git, aux tests, aux appels et aux
+critères, sans IA ni note chiffrée. Un défaut critique bloque l'intégration. Sur la mission réelle : aucune contradiction critique, 3 confirmations, 9 points à lire.
+
+**C12, Structure.** Un élément lu dans un document s'affiche « Repris de vos documents », jamais « Validé par vous ». Une rubrique remplie est « renseignée », pas réalisée.
+L'avancement dit s'il est déclaré, estimé ou vérifié : FICSIT AI, 28 étapes sur 128 déclarées faites, aucune vérifiée par une mission. Feuille de route et Développement
+partagent la même liste. Le détail donne texte entier, sources, preuve et contradictions. « Poursuivre ce chantier » transmet objectif, prérequis, travail déjà fait et sources.
+Couverture mesurée sans IA sur les vrais documents : 2 sections fondatrices citées sur 86 (exigences 2 sur 63, architecture 0 sur 20, vision 0 sur 3). Le relevé
+ne lisait que les documents de suivi ; il transmet maintenant ces 86 sections. Limite : la mesure compte les citations, pas le sens ; un élément tiré de la feuille
+de route peut couvrir la même idée. Une nouvelle reprise reste à lancer par l'utilisateur.
+
+**Contrôles de C8 à C12, 24/12.** Suite complète Windows/Python 3.12 : 494 réussis, 1 ignoré (lien symbolique, expliqué en C8), 0 échec, en 8 parts parallèles.
+Écrans regardés sur une copie des données réelles. FICSIT AI inchangé. IA simulées dans les tests ; aucun appel réel fait pour ces lots.
+
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.
 
@@ -264,14 +311,14 @@ arrêt volontaire de l’essai. Restent non prouvés : mission complète sur FIC
 |---|---|---|---|
 | UX9 attente visible | **Corrigé**, testé | La demande envoyée disparaissait en quittant son écran. Projet la montre avec sa durée, son accès et son échec ; la proposition y apparaît seule à la fin. À confirmer à la souris | Utilisateur |
 | UX5, UX7 hiérarchie et rendu | Non prouvé | Comparer chaque écran aux maquettes, taille réduite comprise. Connu : Structure affiche « 26 % » et « 0 % » côte à côte | Agent |
-| UX10 clavier et états | Partiel | Parcours complet au clavier, états vides et données partielles | Agent |
+| UX10 clavier et états | Partiel | Neuf écrans : chaque commande visible est accessible par Tab et porte un nom. Parcours complet au clavier et lecteur d'écran non essayés | Agent |
 | UX1 temps humain | Non mesuré | Mesurer une demande réelle | Utilisateur |
 | Q1 performance | Mesuré | Médianes sur la copie des données : Projet 191 ms, Structure 170 ms, autres écrans moins de 10 ms, « Actualiser » 511 ms. Un seul PC, sans affichage réel | — |
-| Q2 réactivité | À corriger | « Actualiser » lit Git dans l'interface, bloquée une demi-seconde ; à déplacer en arrière-plan. Retard de l'interface pendant une mission non mesuré | Agent |
-| Q3 ressources | Partiel | 110 cycles de navigation en 55 s : mémoire stable à 59,7 Mo, 289 ressources ouvertes. Processeur, disque et processus des agents non mesurés | Agent |
+| Q2 réactivité | Amélioré | « Actualiser » lit le projet en arrière-plan : gel de 93 à 141 ms, contre 563 à 657. Changement de projet encore lu dans l'interface. Retard pendant une mission réelle : 0,33 à 0,39 s, deux fois en 11 min | Agent |
+| Q3 ressources | Partiel | 38 cycles de neuf écrans et une lecture en 60 s : mémoire stable à 101 Mo, 926 éléments, 29 % d'un cœur ; au repos 3,7 %. Processus des agents non mesurés | Agent |
 | Q10 endurance | Non prouvé | Essai prolongé avec agents simulés ; durée de nuit à confirmer | Agent, accord |
 | Q4 à Q6 pannes, concurrence, données | Testé | Arrêt brutal et restauration sur la version installée non démontrés | Agent |
-| Q9 compatibilité | Partiel | Mise à jour prouvée ; désinstallation, autre PC et autres échelles d'écran non essayés | Agent, utilisateur |
+| Q9 compatibilité | Partiel | Mise à jour prouvée ; fenêtre minimale à deux échelles (150 et 225 %) : aucun texte simple coupé. Désinstallation et autre PC non essayés | Agent, utilisateur |
 | F3, F6, F7 plusieurs IA | Partiel | Chaîne avec deux IA avancées et relecture indépendante : Codex après le 26/12 à 23 h 39 | Quota |
 | F4 économie | Partiel | Petite tâche : 4 à 5,5 fois le temps de Claude seul, cible 1,2 | Décision |
 | F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |

@@ -97,8 +97,12 @@ def test_priorities_and_dependencies_come_from_the_sources():
         'route | ajouter | - | Chantier B Priorité 1, Dépend de M1 [docs/ROADMAP.md]'])])
     assert [i['priority'] for i in items] == [2, 1]
     assert items[1]['depends'] == ('M1',)
-    # La prochaine étape suit la priorité déclarée, pas l'ordre d'écriture.
+    # Un prérequis inachevé passe avant ce qui l'attend, même plus prioritaire.
+    assert method.next_step(items)['id'] == 'M1'
+    # Une fois levé, la prochaine étape suit la priorité déclarée, pas l'ordre d'écriture.
+    items[0]['state'] = 'terminé'
     assert method.next_step(items)['id'] == 'M2'
+    items[0]['state'] = 'ouvert'
     nodes = method.outline(items, [], lambda run: None)
     feuille = next(c for c in next(n for n in nodes if n['id'] == 'developpement')['children']
                    if c['id'] == 'M2')
@@ -285,7 +289,7 @@ def test_requirements_change_only_with_a_trace_and_steps_need_a_proof():
 def test_phases_are_measured_not_declared():
     items = method.reference([approved(1, *(f'{p} | ajouter | - | x' for p in method.WRITABLE))])
     states = {label: state for label, state, _ in method.phases(items, [], lambda r: 'prouvé')}
-    assert states['Vision'] == 'établie' and states['Contrôle qualité'] == 'à établir'
+    assert states['Vision'] == 'renseignée' and states['Contrôle qualité'] == 'à établir'
     assert states['Livraison'] == 'en cours' and states['Développement'] == 'à établir'
 
 
@@ -345,7 +349,7 @@ def test_the_tree_says_only_what_is_proven():
     assert (first['label'], first['state'], first['runs']) == ('Lecture', 'Prouvé par une mission', ['r'])
     assert second['label'] == 'Étape 2 : écrire' and second['runs'] == [] and second['children'] == []
     assert ('Dépendances connues', 'Fichier fourni') in first['children'][0]['lines']
-    assert nodes['Vision']['children'][0]['state'] == 'Validé par vous' and nodes['Vision']['state'] == 'Établie'
+    assert nodes['Vision']['children'][0]['state'] == 'Validé par vous' and nodes['Vision']['state'] == 'Renseignée'
     quality = dict(nodes['Contrôle qualité']['lines'])
     assert quality['Contrôle du résultat'] == 'Approuvé' and quality['Validation réelle'].startswith('Non enregistrée')
     assert 'ma demande' in dict(first['lines'])['Origine et décisions']
@@ -468,3 +472,41 @@ def test_a_file_named_without_its_folder_is_not_missing_and_titles_hide_sources(
     found = method.incoherences([item], [], ['src/app/route.py', 'src/planner/terrain.py', 'TASKS.md'])
     assert [e['detail'] for e in found] == ['« vieux.py » cité mais absent du dépôt']
     assert method.short('Bâtir une usine [docs/A.md:3, TASKS.md:13]') == 'Bâtir une usine'
+
+
+def reprise(*lines):
+    return [{'id': 'f1', 'idea': "Reprendre l'existant", 'decision': 'approved', 'decided_at': '2026-12-24 08:00:00',
+             'payload': {'method': list(lines)}}]
+
+
+def test_imported_elements_are_never_shown_as_validated_by_the_user():
+    fs = reprise('vision | ajouter | - | Drone local. Raison : dit deux fois. [docs/V.md:3 ; docs/D.md:9]')
+    items = method.reference(fs)
+    vision = method.outline(items, [], lambda r: None, fs, lambda t: t, lambda r: 0)[0]
+    child, lines = vision['children'][0], dict(vision['children'][0]['lines'])
+    assert child['state'] == 'Repris de vos documents' and '1 repris de vos documents' in vision['lines'][0][1]
+    assert lines['Contenu'] == 'Drone local.' and lines['Raison'] == 'dit deux fois.'
+    assert lines['Sources'].split('\n') == ['docs/V.md:3', 'docs/D.md:9']
+
+
+def test_the_roadmap_is_one_list_and_a_parent_is_not_counted_with_its_children():
+    fs = reprise('route | ajouter | @a ; en cours | Chantier.', 'route | ajouter | @b ; dans @a ; acquis | Fait.',
+                 'route | ajouter | @c ; dans @a ; après @b | Reste.')
+    items = method.reference(fs)
+    nodes = {n['id']: n for n in method.outline(items, [], lambda r: None, fs, lambda t: t, lambda r: 0)}
+    assert not nodes['route']['children'] and 'Développement' in dict(nodes['route']['lines'])['Détail']
+    assert [c['label'] for c in nodes['developpement']['children']] == ['Chantier.']
+    assert '0 étape terminée sur 1' in nodes['developpement']['lines'][0][1]
+    said = nodes['developpement']['children'][0]['contexte']
+    assert 'à ne pas refaire : M2' in said and 'Reste à faire : M3' in said
+    assert 'Prérequis : M2' in method.contexte(items[2], items)
+
+
+def test_coverage_names_the_sections_no_element_cites():
+    items = method.reference(reprise('architecture | ajouter | - | Moteur local. [docs/A.md:12]',
+                                     'exigences | ajouter | - | Hors ligne. [docs/D.md 22/12]'))
+    part = lambda s, l, f, t, p: {'source': s, 'ligne': l, 'fin': f, 'texte': t, 'phase': p}
+    found = method.couverture(items, [part('docs/A.md', 10, 20, 'Moteur', 'architecture'), part('docs/A.md', 21, 30, 'Voix', 'architecture'),
+                                      part('docs/D.md', 1, 9, 'Tapis (22/12/2026)', 'exigences')])
+    assert found['architecture'][:2] == (1, 2) and found['architecture'][2][0]['texte'] == 'Voix'
+    assert found['exigences'][0] == 0      # a date alone names no section

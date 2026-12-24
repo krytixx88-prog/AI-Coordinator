@@ -17,7 +17,7 @@
 
 ## Outils
 - **PyInstaller 6.22.3** : dossier autonome, sans console. **Inno Setup 6.7.3** : installation par utilisateur, sans droits d'administrateur. Gratuits pour cet usage, installés avec l'accord de l'utilisateur.
-- Environnement de fabrication à part : `%USERPROFILE%\.ai-coordinator\fabrication\venv`.
+- Environnement de fabrication à part : `%USERPROFILE%\.ai-coordinator\fabrication\venv`. Les tests s'y ajoutent dans `fabrication\tests`, un environnement qui réutilise PySide6 de `venv` et pytest du `.venv` du dépôt, sans rien télécharger.
 
 ## Fabriquer
 Changer la version dans `src/ai_coordinator_gui/__init__.py`, puis lancer `packaging/construire.ps1` avec `-Python` et `-InnoSetup`. Résultat dans `dist/`, hors Git. L'icône vient de `packaging/logo/icone.py`.

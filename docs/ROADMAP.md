@@ -18,6 +18,9 @@
 
 Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaîne, où l'application pilote les agents. Il reste une option pour qu'une IA distante pilote l'application.
 
+## Qualification finale et clôture
+Les conditions pour clore le développement structurel et passer à l'amélioration continue, leur statut et l'ordre des preuves restantes sont dans la [grille de qualification](VALIDATION_V1.md#qualification-finale-du-produit). Elle guide la suite des lots existants ; aucun chantier nouveau.
+
 ## Phases historiques
 1. Socle Python, SQLite, projets et missions.
 2. Adaptateurs réels et vérification des CLI.

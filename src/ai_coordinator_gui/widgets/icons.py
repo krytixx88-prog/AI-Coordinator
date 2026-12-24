@@ -66,6 +66,7 @@ SHAPES: dict[str, str] = {
     "attente": _c(12, 12, 9) + _p("M12 8v4.5M12 16h.01"),
     "echec": _c(12, 12, 9) + _p("m9 9 6 6M15 9l-6 6"),
     "encours": _p("M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.9 2.9M15.5 15.5l2.9 2.9M5.6 18.4l2.9-2.9M15.5 8.5l2.9-2.9"),
+    "activite": _p("M21 12a9 9 0 1 1-6.2-8.56"),
     "avenir": '<circle cx="12" cy="12" r="8" fill="COULEUR"/>',
     "ignore": _c(12, 12, 9) + _p("M8 12h8"),
     "relais": _p("M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"),

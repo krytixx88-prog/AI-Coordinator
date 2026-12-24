@@ -257,6 +257,10 @@ def _type_ok(value, kind):
             'integer': isinstance(value, int) and not isinstance(value, bool)}.get(kind, True)
 
 
+# Asked of every agent, but an answer without it stays usable: the cautious value is taken.
+DEFAULTS = {'fix': False}
+
+
 def check_schema(value, schema, path='réponse'):
     """Validate the small JSON Schema subset used by this project."""
     if not _type_ok(value, schema.get('type')):
@@ -264,6 +268,9 @@ def check_schema(value, schema, path='réponse'):
     if 'enum' in schema and value not in schema['enum']:
         raise AgentError('invalid', f'{path} : valeur inattendue.')
     if isinstance(value, dict):
+        for key in schema.get('required', ()):
+            if key in DEFAULTS:
+                value.setdefault(key, DEFAULTS[key])
         missing = [k for k in schema.get('required', ()) if k not in value]
         if missing:
             raise AgentError('invalid', f'{path} : champs manquants {missing}.')

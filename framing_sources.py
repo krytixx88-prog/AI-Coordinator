@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
+import unicodedata
 import subprocess
 from pathlib import PurePosixPath
 
@@ -214,6 +215,31 @@ def empreinte(element):
     return hashlib.sha256((element['source'] + '\0' + element['texte']).encode()).hexdigest()[:12]
 
 
+FONDATEURS_MAX = 16000     # characters kept for the sections of the founding documents
+FONDATEURS = (('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT|DECISION'),
+              ('architecture', r'ARCHITECT|(^|/)ADR|SYSTEME|CONCEPTION'),
+              ('vision', r'VISION|PRODUIT|PRODUCT(?!ION)|OBJECTIF'))
+
+
+def sections_fondatrices(root, documents=None):
+    """Sections of the documents that say what the project is, must do and how it is built.
+
+    A tracking survey misses them: they hold prose, not rows of work. {source, ligne, fin, niveau, texte, phase}"""
+    documents = documents if documents is not None else inventaire(root)[1]
+    trouves = []
+    for chemin in sorted(documents, key=lambda c: (c.count('/'), c.lower())):
+        nom = ''.join(c for c in unicodedata.normalize('NFD', chemin) if not unicodedata.combining(c)).upper()
+        phase = next((p for p, motif in FONDATEURS if re.search(motif, nom)), None)
+        if phase is None or not chemin.lower().endswith(('.md', '.rst', '.txt')) or nom.startswith(('TEST', 'DOCS/ARCHIVE', 'ARCHIVE')):
+            continue
+        texte = _git(root, 'cat-file', 'blob', documents[chemin][0]).stdout.decode('utf-8', 'replace')
+        titres = [e for e in relever_document(texte) if e['genre'] == 'titre']
+        utiles = [t for t in titres if t['niveau'] == 2] or titres
+        for titre, suivant in zip(utiles, [*utiles[1:], {'ligne': len(texte.splitlines()) + 1}]):
+            trouves.append({**titre, 'genre': 'section', 'source': chemin, 'phase': phase, 'fin': suivant['ligne'] - 1})
+    return trouves
+
+
 def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     """Survey of what the project's own documents list, without any AI: {id: element}.
 
@@ -269,7 +295,19 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
             reste -= len(texte) + 12
             vus.add((chemin, e['ligne']))
             trouves.append({**e, 'texte': texte, 'source': chemin})
-    rang = {c: n for n, c in enumerate(dict.fromkeys(c for c, _ in passes))}
+    fond, place = [], FONDATEURS_MAX
+    for e in sections_fondatrices(root, documents):
+        texte = ' '.join(e['texte'].split())
+        texte = texte if len(texte) <= RELEVE_ENTREE else texte[:RELEVE_ENTREE].rsplit(' ', 1)[0] + '…'
+        if (e['source'], e['ligne']) in vus or empreinte({'source': e['source'], 'texte': texte}) in connus:
+            continue
+        if len(texte) + 12 > place:
+            laisses.append(e['source'])
+            continue
+        place -= len(texte) + 12
+        fond.append({**e, 'texte': texte})
+    trouves += fond
+    rang = {c: n for n, c in enumerate(dict.fromkeys([c for c, _ in passes] + [e['source'] for e in fond]))}
     trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
     elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
     return {'revision': revision, 'elements': elements, 'documents': list(rang), 'laisses': list(dict.fromkeys(laisses))}

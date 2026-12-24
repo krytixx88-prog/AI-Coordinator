@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -98,7 +99,7 @@ class MainWindow(QMainWindow):
         self.dashboard_view = DashboardView()
         self.project_combo = self.dashboard_view.project_combo
         self.project_combo.currentIndexChanged.connect(self._on_project_combo_changed)
-        self.dashboard_view.refresh_btn.clicked.connect(self.refresh_all)
+        self.dashboard_view.refresh_btn.clicked.connect(self._reread)
         self.projects_view = ProjectsView(self._vm)
         self.quality_view = QualityView(self._vm)
         self.scoping_view = ScopingView(self._vm)
@@ -140,7 +141,7 @@ class MainWindow(QMainWindow):
             view.cleanup_requested.connect(self._open_cleanup)
 
         # Reprise après le retour du forfait : lue une fois par minute, hors de l'interface.
-        self._resume_runner = TaskRunner(self)
+        self._resume_runner, self._read_runner, self._read_again = TaskRunner(self), TaskRunner(self), False
         self._resume_timer = QTimer(self)
         self._resume_timer.setInterval(60_000)
         self._resume_timer.timeout.connect(self._resume_due)
@@ -158,7 +159,7 @@ class MainWindow(QMainWindow):
         self.scoping_view.reference_validated.connect(lambda: self.navigate_to("structure"))
         self.projects_view.projects_changed.connect(self.refresh_all)
         self.projects_view.open_quality_requested.connect(self._open_quality_for_project)
-        self.quality_view.refresh_requested.connect(self.refresh_all)
+        self.quality_view.refresh_requested.connect(self._reread)
 
         content_col.addWidget(self.stack, 1)
         outer.addLayout(content_col, 1)
@@ -270,6 +271,8 @@ class MainWindow(QMainWindow):
         self.dashboard_view.show_request(self.scoping_view.demande())
         self.structure_view.update_structure(project, data["structure"] if data else None)
         self._seen = self._signature()
+        if reread:
+            self._read_stamp, self._read_at = self._stamp(), time.monotonic()
 
     def _signature(self) -> object:
         service, project = self._vm.coordination, self._vm.get_active_project()
@@ -279,8 +282,24 @@ class MainWindow(QMainWindow):
                  else None) for r in service.runs.runs(project.coordination_id)]
 
     def _watch(self) -> None:
-        if self._page in ("dashboard", "structure") and self._signature() != self._seen:
+        if self._page not in ("dashboard", "structure") or self.isMinimized():
+            return
+        if self._signature() != self._seen:
             self._update_workspace(reread=False)
+        # Version changée hors de l'application, ou lecture vieille de dix minutes : relire seul, sans bloquer.
+        if self.isActiveWindow() and (self._stamp() != self._read_stamp or time.monotonic() - self._read_at > 600):
+            self._reread(quiet=True)
+
+    def _stamp(self) -> tuple:
+        """Dates des repères Git du projet : quelques lectures de disque, aucune commande."""
+        project = self._vm.get_active_project()
+        folder, marks = Path(project.root_path) / ".git" if project and project.root_path else None, []
+        for name in ("HEAD", "logs/HEAD", "config") if folder else ():
+            try:
+                marks.append((folder / name).stat().st_mtime_ns)
+            except OSError:
+                marks.append(0)
+        return (str(folder), *marks)
 
     def _follow_request(self) -> None:
         """Projet montre la demande en cours ; à la fin, sa proposition apparaît sans rien actualiser."""
@@ -348,14 +367,14 @@ class MainWindow(QMainWindow):
             return
         self._open_project(self.project_combo.itemData(idx), stay=True)
 
-    def _update_home_and_quality(self) -> None:
+    def _update_home_and_quality(self, *, reread: bool = True) -> None:
         self.scoping_view.recharger()
         self.missions_view.recharger()
         if self._latest_summary is not None:
             home = self._vm.build_home_summary(self._latest_summary)
             self.dashboard_view.update_home(home)
             self.settings_view.update_home(home)
-            self._update_workspace()
+            self._update_workspace(reread=reread)
         active_id = self._vm.active_project_id
         snap = None
         if self._latest_summary is not None and active_id:
@@ -366,13 +385,51 @@ class MainWindow(QMainWindow):
         reports = self._vm.list_reports_for_project(active_id)
         self.quality_view.set_project_state(snap, reports)
 
-    def refresh_all(self) -> None:
-        summary = self._vm.refresh_dashboard()
+    def _reread(self, _checked: bool = False, *, quiet: bool = False) -> None:
+        """« Actualiser » : le dossier et Git sont lus en arrière-plan, l'écran reste utilisable."""
+        service, project, stamp = self._vm.coordination, self._vm.get_active_project(), self._stamp()
+
+        def work() -> tuple:
+            data = None
+            if service is not None and project is not None and project.root_path:
+                data = service.workspace(project.coordination_id, project.root_path, None)
+            return self._vm.refresh_dashboard(), data
+
+        def done(result: tuple) -> None:
+            self.dashboard_view.refresh_btn.setEnabled(True)
+            if self._read_again:   # un résultat est arrivé pendant la lecture
+                self._read_again = False
+                self._reread()
+                return
+            summary, data = result
+            current = self._vm.get_active_project()
+            fresh = data is not None and current is not None and current.project_id == project.project_id
+            if fresh:
+                self._workspace = (project.root_path, data)
+                self._read_stamp, self._read_at = stamp, time.monotonic()
+            self.refresh_all(summary, reread=not fresh)
+            if not quiet:
+                self.statusBar().showMessage("Projet relu.", 4000)
+
+        def failed(message: str) -> None:
+            self.dashboard_view.refresh_btn.setEnabled(True)
+            self._read_stamp, self._read_at = stamp, time.monotonic()   # ne pas réessayer en boucle
+            self.statusBar().showMessage(f"Lecture impossible : {message}")
+
+        if self._read_runner.start(work, done, failed):
+            self.dashboard_view.refresh_btn.setEnabled(False)
+            if not quiet:
+                self.statusBar().showMessage("Lecture du projet…")
+        elif not quiet:
+            self._read_again = True
+
+    def refresh_all(self, summary: DashboardSummary | None = None, *, reread: bool = True) -> None:
+        summary = summary or self._vm.refresh_dashboard()
         self._latest_summary = summary
         self._sync_project_combo()
         self.projects_view.set_snapshots(summary.snapshots)
         self.catalog_view.refresh()
-        self._update_home_and_quality()
+        self._update_home_and_quality(reread=reread)
         if self._vm.last_store_warning:
             self.statusBar().showMessage(self._vm.last_store_warning)
 
@@ -383,11 +440,20 @@ class MainWindow(QMainWindow):
         self.statusBar().repaint()
         self._resume_timer.stop()
         self._watch_timer.stop()
-        stopped = [self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
+        self._beat_timer.stop()   # attendre une activité à la fermeture n'est pas une lenteur de l'écran
+        began = time.monotonic()
+        stopped = [self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
                    self.catalog_view.shutdown()]
         if self._vm.coordination is not None:
             stopped.append(self._vm.coordination.shutdown())
+        if time.monotonic() - began > 1:
+            telemetrie.note("fermeture_longue", duree_s=round(time.monotonic() - began, 1))
         if not all(stopped):
+            self._beat = time.monotonic()
+            self._beat_timer.start()
+            if self._vm.coordination is not None:
+                self._resume_timer.start()
+                self._watch_timer.start()
             event.ignore()
             self.statusBar().showMessage("Une activité se termine encore : réessayez dans un instant.")
             return

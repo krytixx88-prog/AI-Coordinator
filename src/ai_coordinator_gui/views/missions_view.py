@@ -25,7 +25,8 @@ from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.icons import icon, pixmap
-from ..widgets.pulse import Pulse
+from ..widgets.pulse import Pulse, beside
+from ..workers import TaskRunner
 from .dashboard_view import hairline, label, link
 
 STEP_STATES = {
@@ -40,6 +41,8 @@ ACTIVE = ("queued", "running", "suspended", "attention")
 KINDS = {"execution": ("En cours", "running"), "basculement": ("Relais en cours", "running"),
          "attente": ("En attente", "warning"), "suspension": ("Suspendue", "warning"),
          "blocage": ("Bloquée", "warning"), "decision": ("Votre décision est attendue", "warning")}
+# Un point de fiabilité : ce qu'il vaut, dit en mots, jamais en note
+LEVELS = {"critique": ("À corriger", "danger_fg"), "a_voir": ("À lire", "status_wait"), "confirme": ("Confirmé", "status_ok")}
 INTEGRATED = ("Résultat ajouté", "Intégré dans")
 GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
           "Terminées": ("delivered",)}
@@ -67,15 +70,15 @@ def live_text(seconds: float) -> str:
 
 
 def left_text(overview: dict) -> str:
-    state = overview["run"]["state"]
-    if state in ("delivered", "cancelled"):
-        return "—"
-    if state != "running":
-        return "En pause"
+    """Fourchette arrondie, ou rien : une estimation peu sûre n'est pas montrée."""
     if overview["left"] is None:
-        return "Inconnu"
-    low, high = (max(1, round(v / 60)) for v in overview["left"])
-    return f"{low} min" if low == high else f"{low}–{high} min"
+        return ""
+    low, high = (v / 60 for v in overview["left"])
+    if high < 2:
+        return "Moins de 2 min"
+    unit = 5 if high >= 20 else 1
+    low, high = unit * int(low // unit), unit * -int(-high // unit)
+    return f"{low} à {high} min" if low else f"Moins de {high} min"
 
 
 class StepRow(QWidget):
@@ -88,8 +91,7 @@ class StepRow(QWidget):
         layout.setSpacing(4)
         line = QHBoxLayout()
         line.setSpacing(12)
-        self.mark = QLabel()
-        self.mark.setFixedWidth(20)
+        self.mark = Pulse()
         names = QVBoxLayout()
         names.setSpacing(1)
         self.title = QLabel()
@@ -118,7 +120,7 @@ class StepRow(QWidget):
         self.detail.hide()
         layout.addWidget(self.detail)
 
-    def update_step(self, step: dict, agent: str, seconds: float) -> None:
+    def update_step(self, step: dict, agent: str, seconds: float, live: bool = False) -> None:
         detail = step["detail"] or {}
         mark, text, color = STEP_STATES[step["state"]]
         # Une étape exécutée n'est pas forcément une étape réussie.
@@ -130,7 +132,7 @@ class StepRow(QWidget):
                 mark, text, color = "echec", "Échec constaté", "status_alert"
             elif detail.get("verdict") == "changes":
                 mark, text, color = "attente", "Corrections demandées", "status_wait"
-        self.mark.setPixmap(pixmap(mark, PALETTE[color], 18))
+        self.mark.show_state(live and step["state"] == "running", color, mark)
         self.status.setText(text)
         plain = color in ("status_ok", "text_secondary", "text_muted")
         self.status.setStyleSheet(f"color: {PALETTE['text_secondary' if plain else color]};")
@@ -177,7 +179,9 @@ class MissionsView(QWidget):
         layout.addWidget(self.heading)
         layout.addWidget(label("Pilotage des missions", "pageTitle"))
 
-        numbers = QHBoxLayout()
+        self.numbers = QWidget()
+        numbers = QHBoxLayout(self.numbers)
+        numbers.setContentsMargins(0, 0, 0, 0)
         numbers.setSpacing(8)
         self.counts: dict[str, QLabel] = {}
         for caption in GROUPS:
@@ -190,7 +194,7 @@ class MissionsView(QWidget):
             self.counts[caption] = label("0", "pageTitle")
             column.addWidget(self.counts[caption])
             numbers.addWidget(card, 1)
-        layout.addLayout(numbers)
+        layout.addWidget(self.numbers)
         self.choice = QComboBox()
         self.choice.currentIndexChanged.connect(self._choisir)
         # Le thème fixe une largeur minimale ; la liste complète suit la fenêtre.
@@ -231,35 +235,46 @@ class MissionsView(QWidget):
         line.addLayout(said, 1)
         body.addWidget(self.now)
         self.metrics: dict[str, QLabel] = {}
-        line = QHBoxLayout()
         self.metrics["progress"], self.steps_count = label("", "figure"), label("", "subtitle", wrap=False)
-        line.addWidget(self.metrics["progress"], 1)
-        line.addWidget(self.steps_count)
-        body.addLayout(line)
+        body.addWidget(self.metrics["progress"])
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         body.addWidget(self.bar)
         metrics = QHBoxLayout()
         metrics.setSpacing(16)
+        self.cells: dict[str, QWidget] = {}   # chacune n'apparaît que si elle apprend quelque chose
         for key, caption in (("elapsed", "Temps écoulé"), ("left", "Temps restant estimé"),
                              ("cost", "Coût constaté"), ("action", "Intervention requise")):
-            column = QVBoxLayout()
+            self.cells[key] = QWidget()
+            column = QVBoxLayout(self.cells[key])
+            column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(4)
             column.addWidget(label(caption, "subtitle"))
             self.metrics[key] = label("", "sectionTitle")
             column.addWidget(self.metrics[key])
             column.addStretch()
-            metrics.addLayout(column, 1)
+            metrics.addWidget(self.cells[key], 1)
         self.metrics["left"].setToolTip(
-            "Calculé à partir des durées observées ; « Inconnu » tant qu'il y en a trop peu.")
+            "Fourchette tirée des missions déjà faites sur ce projet. Absente tant qu'elle serait trop incertaine.")
         self.metrics["elapsed"].setToolTip("Temps de travail de la mission, sans le cadrage ni les pauses.")
         self.metrics["cost"].setToolTip("Dépense constatée en plus de vos abonnements.")
         body.addLayout(metrics)
         self.notice = label()
         self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.addWidget(self.notice)
+        # Le rapport confronté aux faits enregistrés, calculé ici, sans IA
+        self.trust = DisclosureRow("Fiabilité du rapport", show_top_hairline=False)
+        self.trust_text = label("", "subtitle")
+        body.addWidget(self.trust_text)
+        body.addWidget(self.trust)
+        self._trust, self._trust_runner = None, TaskRunner(self)
+        self._deep_runner, self.deep_text = TaskRunner(self), label("", "subtitle")
+        body.addLayout(beside(self.deep_text, self._deep_runner))
         body.addWidget(hairline())
-        body.addWidget(label("Déroulement de la mission", "sectionTitle"))
+        line = QHBoxLayout()
+        line.addWidget(label("Déroulement de la mission", "sectionTitle"), 1)
+        line.addWidget(self.steps_count)
+        body.addLayout(line)
         self.steps_layout = QVBoxLayout()
         self.steps_layout.setSpacing(0)
         body.addLayout(self.steps_layout)
@@ -274,6 +289,7 @@ class MissionsView(QWidget):
                 ("resume", "Reprendre", "PrimaryButton", "reprendre", self._reprendre),
                 ("manual", "Ne pas reprendre seule", "", "", self._reprise_manuelle),
                 ("integrate", "Intégrer au projet", "PrimaryButton", "depot", self._integrer),
+                ("deepen", "Approfondir le contrôle", "", "audit", self._approfondir),
                 ("report", "Ouvrir le rapport", "", "rapport", self._rapport),
                 ("force", "Livrer malgré les réserves", "", "", self._forcer),
                 ("suspend", "Suspendre", "", "suspendre", self._suspendre),
@@ -356,12 +372,14 @@ class MissionsView(QWidget):
         self.heading.setText(project.name if project else "Aucun projet")
         for caption, states in GROUPS.items():
             self.counts[caption].setText(str(sum(r["state"] in states for r in runs)))
+        self.numbers.setVisible(len(runs) > 1)   # une seule mission : sa fiche dit déjà tout
         self._numbers = {run["id"]: len(runs) - index for index, run in enumerate(runs)}
         self._events = -1
         self.content.setVisible(bool(runs))
         self.activity.setVisible(bool(runs))
         self.diagnostic.setVisible(bool(runs))
         self._shown = None
+        self._trust = None
         self.commands.setVisible(bool(runs))
         self.empty.setVisible(not runs)
         self._tick()
@@ -372,6 +390,8 @@ class MissionsView(QWidget):
 
     def _choisir(self, index: int) -> None:
         self._run_id = self.choice.itemData(index)
+        self._trust = None
+        self.deep_text.setText("")
         self._tick()
 
     def _tick(self) -> None:
@@ -398,7 +418,7 @@ class MissionsView(QWidget):
         self.choice.setItemText(self.choice.currentIndex(), self._entree(run))
         self.metrics["progress"].setText(f"{view['progress']} %")
         self.metrics["elapsed"].setText(duration_text(view["elapsed"]))
-        self.metrics["left"].setText(left_text(view))
+        self._mesure("left", left_text(view))
         self.bar.setValue(view["progress"])
         needs_user = state in ("attention", "suspended")
         planned = current["kind"] == "attente"
@@ -408,7 +428,7 @@ class MissionsView(QWidget):
                                  "border-radius: 8px; padding: 2px 8px; font-size: 12px;")
         self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")
         self.steps_count.setText(count_text(steps))
-        self.metrics["action"].setText(current["action"])
+        self._mesure("action", "" if current["action"] == "Aucune" else current["action"])
         self.now.setVisible(current["kind"] != "fin")
         self.now_title.setText(current["title"])
         self.now_text.setText("\n".join(line for line in current["lines"] if line))
@@ -430,23 +450,64 @@ class MissionsView(QWidget):
             if index < len(steps):
                 step = steps[index]
                 spent = step["duration_s"] + (now - step["running_since"] if step["running_since"] else 0)
-                row.update_step(step, service.agent_label(step["agent"]), spent)
-        amount = f"{run['spent']:.2f} €".replace(".", ",")
+                row.update_step(step, service.agent_label(step["agent"]), spent, current["live"])
+        amount = f"{run['spent']:.2f} €".replace(".", ",") if run["spent"] else ""
         if run["spent_unknown"]:
             amount = f"Inconnu ({run['spent_unknown']})"
-        self.metrics["cost"].setText(amount)
+        self._mesure("cost", amount)
         if len(events) != self._events:
             self._events = len(events)
             self._activite(events)
-        busy = view["executing"]
+        busy = view["executing"] or self._deep_runner.busy()
+        delivered = state == "delivered" and run["head_sha"] != run["base_sha"]
+        self._fiabilite(delivered)
+        trust = (self._trust or (None, None))[1] or {}
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued", "commands": needs_user,
                  "force": state == "attention",
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
-                 "integrate": state == "delivered" and not joined and run["head_sha"] != run["base_sha"]}
+                 "deepen": bool(delivered and not joined and trust and not trust["independant"]),
+                 "integrate": delivered and not joined}
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
             button.setEnabled(key in ("suspend", "stop", "report") or not busy)
+        if trust.get("bloque"):
+            self.buttons["integrate"].setEnabled(False)
+
+    def _fiabilite(self, delivered: bool) -> None:
+        run_id, service = self._run_id, self._vm.coordination
+        for widget in (self.trust, self.trust_text):
+            widget.setVisible(delivered and self._trust is not None and bool(self._trust[1]))
+        self.deep_text.setVisible(delivered and bool(self.deep_text.text()))
+        if not delivered or self._trust is not None or self._trust_runner.busy():
+            return
+        self._trust = (run_id, None)      # une lecture par affichage, hors du fil de l'écran
+
+        def montrer(found: dict | None) -> None:
+            if self._run_id != run_id or not found:
+                self._trust = None if self._run_id != run_id else self._trust
+                return
+            self._trust = (run_id, found)
+            self.trust_text.setText(found["resume"])
+            self.trust_text.setStyleSheet(f"color: {PALETTE['danger_fg']};" if found["bloque"] else "")
+            self.trust.clear_body()
+            order = list(LEVELS)
+            for point in sorted(found["points"], key=lambda p: order.index(p["niveau"])):
+                word, tone = LEVELS[point["niveau"]]
+                claim = label(f"{word} · {point['constat']}")
+                claim.setStyleSheet(f"color: {PALETTE[tone]};")
+                proof = label(point["preuve"], "muted")
+                for text in (claim, proof):
+                    text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                    self.trust.body_layout.addWidget(text)
+            self._tick()
+
+        self._trust_runner.start(lambda: service.fiabilite(run_id), montrer,
+                                 lambda _message: self.trust_text.setText("Fiabilité du rapport non vérifiée : lecture impossible."))
+
+    def _mesure(self, key: str, text: str) -> None:
+        self.metrics[key].setText(text)
+        self.cells[key].setVisible(bool(text))
 
     def _deplier(self) -> None:
         self._all_events, self._events = not self._all_events, -1
@@ -527,6 +588,30 @@ class MissionsView(QWidget):
             if self._agir(lambda: self._vm.coordination.engine.integrate(self._run_id)):
                 QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} "
                                         "contient maintenant le résultat.")
+
+    def _approfondir(self) -> None:
+        engine, run_id = self._vm.coordination.engine, self._run_id
+        ready, why = engine.independent(run_id)
+        if not ready:
+            QMessageBox.information(self, "Approfondir le contrôle", why)
+            return
+        if not self._demander("Approfondir le contrôle", f"Faire relire ce résultat par une autre IA que celle qui l'a réalisé "
+                              f"({', '.join(a.label for a in ready)}) ? Cela utilise un appel de son forfait, sans dépense en plus. "
+                              "Votre projet n'est pas modifié."):
+            return
+
+        def fini(accepted: bool) -> None:
+            self.deep_text.setText("Relu par une autre IA : résultat approuvé." if accepted
+                                   else "Un défaut a été trouvé : la mission attend votre décision.")
+            self.recharger()
+
+        def echec(message: str) -> None:
+            self.deep_text.setText(message)
+            self.recharger()
+
+        self.deep_text.setText("Une autre IA relit le résultat livré.")
+        self._deep_runner.start(lambda: engine.deepen(run_id), fini, echec)
+        self._tick()
 
     def _rapport(self) -> None:
         run = self._vm.coordination.runs.run(self._run_id)

@@ -16,7 +16,7 @@ import time
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from orchestrator import remove_tree
+from orchestrator import is_link as _is_link, remove_tree
 from reflection import git, head
 
 REBUILD, CHECK, PROTECTED = 'reproductible', 'à vérifier', 'protégé'
@@ -39,10 +39,6 @@ CONFIG = re.compile(r'^(?:\.env.*|\.vscode|\.idea|\.claude|\.codex|\.kilo.*|\.cu
 SECRET = re.compile(r'^(?:\.env.*|id_(?:rsa|ed25519|ecdsa).*|credentials?(?:\..*)?|secrets?(?:\..*)?'
                     r'|.*\.(?:pem|key|pfx|p12|kdbx))$', re.I)
 MAIN_BRANCHES = {'main', 'master', 'developpement', 'develop', 'dev', 'production', 'release'}
-
-
-def _is_link(path):
-    return os.path.islink(path) or os.path.isjunction(path)
 
 
 def measure(path, deadline=None):

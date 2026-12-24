@@ -119,7 +119,14 @@ class CoordinationGuiTests(unittest.TestCase):
         run = self.vm.coordination.runs.run(run_id)
         self.assertEqual(run["state"], "delivered", run["message"])
         self.assertEqual(self.win.missions_view.metrics["progress"].text(), "100 %")
-        self.assertEqual(self.win.missions_view.metrics["cost"].text(), "0,00 €")
+        shown = {k: not c.isHidden() for k, c in self.win.missions_view.cells.items()}
+        self.assertEqual(shown, {"elapsed": True, "left": False, "cost": False, "action": False})
+        self.assertTrue(self.win.missions_view.numbers.isHidden())
+        with self.vm.coordination.runs.transaction() as db:
+            db.execute("UPDATE runs SET spent=1.5 WHERE id=?", (run_id,))
+        self.win.missions_view.recharger()
+        self.assertFalse(self.win.missions_view.cells["cost"].isHidden())
+        self.assertEqual(self.win.missions_view.metrics["cost"].text(), "1,50 €")
         self.assertIn("a + b", self.sh(self.root, "show", run["branch"] + ":calc.py"))
         missions = self.win.missions_view
         self.assertFalse(missions.buttons["integrate"].isHidden())
@@ -330,6 +337,28 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Référentiel vide", self.prompts[0])
         self.assertEqual(list(dossier.iterdir()), [])
 
+    def test_actualiser_lit_le_projet_sans_bloquer_l_ecran(self) -> None:
+        import threading
+
+        service, button, home = self.vm.coordination, self.win.dashboard_view.refresh_btn, threading.get_ident()
+        release, seen, original = threading.Event(), [], service.tools
+
+        def slow(*args, **kwargs):
+            seen.append(threading.get_ident())
+            release.wait(20)
+            return original(*args, **kwargs)
+
+        with patch.object(service, "tools", side_effect=slow):
+            button.click()
+            self.attendre(lambda: bool(seen))
+            self.assertFalse(button.isEnabled())
+            self.win.navigate_to("missions")   # l'écran répond pendant la lecture
+            self.win.navigate_to("dashboard")
+            release.set()
+            self.attendre(button.isEnabled)
+        self.assertEqual(len(seen), 1)
+        self.assertNotEqual(seen[0], home)
+
     def test_reprendre_un_projet_existant_sans_mission(self) -> None:
         (self.root / "README.md").write_text("# Calcul", encoding="utf-8")
         self.sh(self.root, "add", "--", "README.md")
@@ -354,7 +383,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(self.view.confirmer_btn.isEnabled())
         self.view.confirmer_btn.click()
         self.assertIs(self.win.stack.currentWidget(), structure)
-        self.assertEqual((state("vision"), structure._nodes[4]["children"][0]["state"]), ("Établie", "Déjà réalisé"))
+        self.assertEqual((state("vision"), structure._nodes[4]["children"][0]["state"]), ("Renseignée", "Déjà réalisé"))
         self.assertEqual(self.vm.coordination.runs.runs(), [])
         self.win.navigate_to("scoping")
         self.assertFalse(self.view.confirmation.isVisible())
@@ -384,7 +413,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Le coordinateur les lance", quality.tests_state.text())
         quality.tests_edit.setText(f'"{sys.executable}" -c "print(1)"')
         quality.tests_run_btn.click()
-        self.attendre(lambda: not quality._tests.busy())
+        self.attendre(lambda: not quality._tests.busy() and not self.win._read_runner.busy())
         self.assertIn("réussi", quality.tests_result.text())
 
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
@@ -586,7 +615,42 @@ class CoordinationGuiTests(unittest.TestCase):
                 self.win.navigate_to(key)
         with patch.object(self.vm.coordination, "tools", return_value=[]) as read:
             self.win.dashboard_view.refresh_btn.click()
+            self.attendre(self.win.dashboard_view.refresh_btn.isEnabled)
         self.assertTrue(read.called)
+
+    def test_l_indicateur_ne_tourne_que_pendant_une_execution_reelle(self) -> None:
+        import threading
+
+        from ai_coordinator_gui.widgets.pulse import Pulse
+        from ai_coordinator_gui.workers import TaskRunner
+
+        self.win.show()
+        self.win.navigate_to("missions")
+        missions = self.win.missions_view
+        for area in (missions.content, missions.now):
+            area.show()
+        step = {"detail": None, "state": "running", "title": "Étape", "agent": "claude", "model": "", "attempts": 1}
+        missions.content.show()
+        from ai_coordinator_gui.views.missions_view import StepRow
+        row = StepRow()
+        missions.steps_layout.addWidget(row)
+        row.show()
+        for state, live, turning in (("running", True, True), ("running", False, False), ("running", True, True),
+                                     ("pending", True, False), ("completed", True, False), ("skipped", True, False)):
+            row.update_step(step | {"state": state}, "Claude", 3, live)
+            self.assertEqual(row.mark.turning(), turning, (state, live))
+        row.update_step(step, "Claude", 3, True)
+        self.win.navigate_to("settings")
+        self.assertFalse(row.mark.turning())   # écran quitté : aucun travail de dessin
+        release, runner, pulse = threading.Event(), TaskRunner(self.win), Pulse()
+        pulse.follow(runner)
+        self.assertTrue(pulse.isHidden())
+        runner.start(lambda: release.wait(20), lambda _r: None, lambda _e: None)
+        self.assertTrue(pulse.turning())
+        release.set()
+        self.attendre(lambda: not runner.busy())
+        self.assertFalse(pulse.turning())
+        self.assertTrue(pulse.isHidden())
 
     def test_structure_suit_les_decisions_et_les_preuves(self) -> None:
         view = self.win.structure_view
@@ -632,8 +696,8 @@ class CoordinationGuiTests(unittest.TestCase):
         view = self.win.structure_view
         self.win.navigate_to("structure")
         view._toggle_all()
-        # Prochaine étape : la priorité déclarée passe devant l'ordre d'écriture.
-        self.assertIn("Prochaine étape : Étape prioritaire", view.analysis.text())
+        # Un prérequis inachevé passe avant ce qui l'attend, même déclaré prioritaire.
+        self.assertIn("Prochaine étape : Étape ouverte", view.analysis.text())
         item = next(i for i in view._items() if view._node(i)["id"] == "M3")
         view.tree.setCurrentItem(item)
         lignes = dict(view._node(item)["lines"])
@@ -641,13 +705,52 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(lignes["Dépend de"].startswith("M2 · "))
         cartes = view.detail.widget().findChildren(ActionCard)
         self.assertTrue(cartes)
-        self.assertIn("Analyser les travaux restants", cartes[0].title.text())
+        self.assertIn("Poursuivre ce chantier", cartes[0].title.text())
         avant = len(self.prompts)
         cartes[0].click()
         texte = self.view.idee_edit.toPlainText()
-        self.assertTrue(texte.startswith("Auditer le projet"))
-        self.assertIn("Élément concerné : Étape prioritaire", texte)
+        self.assertTrue(texte.startswith("Poursuivre ce chantier"))
+        self.assertIn("Élément M3 : Étape prioritaire", texte)
+        self.assertIn("Prérequis : M2", texte)
         self.assertEqual(len(self.prompts), avant)  # prépare seulement : aucun appel IA
+
+    def test_page_projet_adapte_son_ordre_et_montre_des_fondations_reelles(self) -> None:
+        home = self.win.dashboard_view
+        self.win.navigate_to("dashboard")
+        self.attendre(lambda: bool(home.base_row.facts))
+        rows = {name: (state, text) for name, state, text in home.base_row.facts}
+        self.assertEqual(rows["Dossier local"][0], "ok")
+        self.assertIn(str(self.root.name), rows["Dossier local"][1])
+        self.assertFalse(home.about_row.body_widget.isVisible() or home.base_row.body_widget.isVisible())
+        calme = list(home._order)
+        home._arrange("mission")
+        self.assertNotEqual(list(home._order), calme)
+        self.assertEqual(sorted(home._order), sorted(calme))   # mêmes composants, autre ordre
+
+    def test_fiabilite_du_rapport_bloque_une_branche_modifiee(self) -> None:
+        import subprocess
+
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        base = self.agent.frame
+        self.agent.frame = lambda c, p: base(c, p) | {"questions": []}
+        framing = service.reflect(key, str(self.root), "Clarifie add encore")
+        run_id = service.confirm(framing, key, str(self.root), "auto")
+        self.attendre(lambda: not service.executing(run_id))
+        view = self.win.missions_view
+        view.ouvrir(run_id)
+        self.win.navigate_to("missions")
+        self.attendre(lambda: bool(view._trust and view._trust[1]))
+        self.assertIn("Aucune contradiction critique", view.trust_text.text())
+        self.assertTrue(view.buttons["integrate"].isEnabled())
+        self.assertEqual(view.buttons["deepen"].isHidden(), view._trust[1]["independant"])   # inutile si déjà indépendant
+        run = service.runs.run(run_id)
+        git = lambda *a: subprocess.run(["git", "-C", str(self.root), "-c", "user.name=T", "-c", "user.email=t@example.invalid", *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        git("update-ref", "refs/heads/" + run["branch"], git("commit-tree", run["head_sha"] + "^{tree}", "-p", run["head_sha"], "-m", "x"))
+        view.recharger()
+        self.attendre(lambda: bool(view._trust and view._trust[1] and view._trust[1]["bloque"]))
+        self.assertFalse(view.buttons["integrate"].isEnabled())
+        self.assertIn("non fiable", view.trust_text.text())
 
     def test_ajouter_un_projet_importe_ou_cree_sans_ia(self) -> None:
         from ai_coordinator_gui.widgets.add_project import AddProjectDialog
