@@ -12,6 +12,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import subprocess
+import time
 from typing import Any, BinaryIO, Sequence
 
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -473,3 +474,32 @@ def spawn_in_job_suspended(
         _safe_close_win(out_read)
         _safe_close_win(err_read)
         raise
+
+
+class Awake:
+    """Empeche la mise en veille automatique pendant un travail surveille, et mesure celle qui a eu lieu quand meme.
+
+    Sur Windows, l'horloge monotone avance pendant la veille : au reveil, un outil intact paraitrait
+    muet depuis des heures. L'ecran peut s'eteindre ; fermer le capot met toujours le PC en veille.
+    """
+
+    GAP_S = 30.0  # la boucle de surveillance passe plusieurs fois par seconde : un tel trou est une veille
+
+    def __enter__(self) -> "Awake":
+        self._ask(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED, pour ce seul fil
+        self._last = time.monotonic()
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self._ask(0x80000000)
+
+    def slept(self) -> float:
+        """Secondes de veille depuis le dernier appel, 0 en temps normal."""
+        now = time.monotonic()
+        gap, self._last = now - self._last, now
+        return gap if gap > self.GAP_S else 0.0
+
+    @staticmethod
+    def _ask(flags: int) -> None:
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(flags))

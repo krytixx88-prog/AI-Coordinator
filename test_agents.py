@@ -387,3 +387,34 @@ def test_one_entry_is_never_kept_at_the_cost_of_the_others(tmp_path, monkeypatch
         agents.keep_one(path, 'trois', 3)
     monkeypatch.undo()
     assert agents.load_kept(path) == {'un': 1, 'deux': 2}
+
+
+def test_a_sleeping_computer_is_not_taken_for_a_silent_tool(monkeypatch, tmp_path):
+    """On battery this PC sleeps after three minutes: awake again, the tool had « said nothing » for hours."""
+    from types import SimpleNamespace
+
+    import ai_coordinator.executor.runner as runner
+    import ai_coordinator.executor.windows_job as job
+    from ai_coordinator.executor.config import CommandSpec
+    started = time.monotonic()
+    clock = SimpleNamespace(**{k: getattr(time, k) for k in ('time', 'sleep', 'monotonic', 'strftime', 'localtime')})
+    clock.monotonic = lambda: time.monotonic() + (36000 if time.monotonic() - started > 1 else 0)   # ten hours at once
+    for module in (agents, runner, job):
+        monkeypatch.setattr(module, 'time', clock)
+    code = 'import time; time.sleep(2.5); print("fini")'
+    assert run_process([sys.executable, '-c', code], timeout=60, watch=lambda said: None, quiet=20)[1].strip() == 'fini'
+    started = time.monotonic()
+    done = runner.run_allowlisted_command(CommandSpec(id='t', argv=(sys.executable, '-c', code), timeout_s=60),
+                                          repo_path=tmp_path, stop_event=threading.Event())
+    assert done.status == 'passed'
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows')
+def test_the_computer_stays_awake_only_while_a_tool_works():
+    import ctypes
+
+    from ai_coordinator.executor.windows_job import Awake
+    asked = lambda: ctypes.windll.kernel32.SetThreadExecutionState(0x80000000) & 1   # what was asked before, then nothing
+    with Awake():
+        assert asked()
+    assert not asked()

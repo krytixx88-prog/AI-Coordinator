@@ -1250,6 +1250,25 @@ class CoordinationService:
         self.runs.update_run(run_id, auto_resume=int(enabled),
                              **({} if enabled else {"resume_at": None}))
 
+    def each_minute(self) -> tuple[list[str], str | None, list[str]]:
+        """Travail de fond : (missions reprises, contrôle à lancer, problèmes). L'échec d'une tâche n'arrête pas les autres."""
+        import telemetrie
+
+        def watch() -> None:   # une fois par semaine : versions, licences et sécurité des outils connus
+            if self.watch_due():
+                self.watch_tools()
+
+        found, problems = [], []
+        # Un rapport local est écrit si une mission s'est arrêtée anormalement.
+        for task in (self.resume_due, self.control_due, lambda: telemetrie.review(self.data_dir), watch):
+            try:
+                found.append(task())
+            except Exception as exc:
+                found.append(None)
+                problems.append(str(exc) or type(exc).__name__)
+                telemetrie.note("fond", erreur=type(exc).__name__, motif=telemetrie.clean(exc))
+        return found[0] or [], found[1], problems
+
     def resume_due(self, now: float | None = None) -> list[str]:
         """Reprend les missions dont le forfait est revenu, jamais avec des crédits payants."""
         from agents import ADVANCED

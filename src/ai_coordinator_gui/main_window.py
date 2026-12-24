@@ -319,23 +319,16 @@ class MainWindow(QMainWindow):
 
     def _resume_due(self) -> None:
         def done(found: object) -> None:
-            resumed, control = found
+            resumed, control, problems = found
             if control:
                 self.missions_view.controler(control)
             if resumed:
                 self.missions_view.recharger()
                 self.statusBar().showMessage("Agent de nouveau disponible : mission reprise.")
+            elif problems:
+                self.statusBar().showMessage(problems[0])
 
-        service = self._vm.coordination
-
-        def work() -> object:
-            resumed = service.resume_due()
-            telemetrie.review(service.data_dir)   # rapport local si une mission s'est arrêtée anormalement
-            if service.watch_due():   # une fois par semaine : versions, licences et sécurité des outils connus
-                service.watch_tools()
-            return resumed, service.control_due()
-
-        self._resume_runner.start(work, done,
+        self._resume_runner.start(self._vm.coordination.each_minute, done,
                                   lambda message: self.statusBar().showMessage(message))
 
     def _open_mission(self, run_id: str) -> None:

@@ -15,7 +15,7 @@ from typing import Any
 
 from .config import CommandSpec, FORBIDDEN_EXECUTABLES
 from .report import redact_secrets
-from .windows_job import JobLaunchError, WindowsJobObject, spawn_in_job_suspended
+from .windows_job import Awake, JobLaunchError, WindowsJobObject, spawn_in_job_suspended
 
 # Variables d'environnement systeme minimales necessaires a Python/Windows/POSIX.
 _BASE_ENV_KEYS = (
@@ -623,9 +623,12 @@ def run_allowlisted_command(
     t_out.start()
     t_err.start()
 
+    awake = Awake()
     try:
+        awake.__enter__()
         deadline = start + spec.timeout_s
         while proc.poll() is None:
+            deadline += awake.slept()
             if stop_event.is_set():
                 interrupted = True
                 ok, warns = _terminate_process(proc, graceful_stop_s, job=job)
@@ -645,6 +648,7 @@ def run_allowlisted_command(
             cleanup_ok = cleanup_ok and ok
             cleanup_warnings.extend(warns)
     finally:
+        awake.__exit__()
         if job is not None:
             job.close()
         close_handle = getattr(proc, "close_process_handle", None)

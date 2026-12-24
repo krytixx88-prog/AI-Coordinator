@@ -193,7 +193,11 @@ def test_waiting_never_loops(world):
     chain, run_id = world(dev)
     assert chain.execute(run_id) == 'suspended'
     run = world.runs.run(run_id)
-    assert run['waiting'] is None and dev.calls.count('write') == 1           # its work is refused: waiting is useless
+    assert run['resume_at'] and dev.calls.count('write') == 1                # its work is refused: asked once more
+    world.runs.update_run(run_id, resumes=1, resumed_at=time.time())
+    assert chain.execute(run_id) == 'suspended'
+    run = world.runs.run(run_id)
+    assert run['waiting'] is run['resume_at'] is None and dev.calls.count('write') == 2   # then waiting is useless
     desk = service(world, chain)
     for wrong in ({'resumes': orchestrator.MAX_RESUMES}, {'resumes': 0, 'resumed_at': time.time()},
                   {'resumed_at': None, 'auto_resume': 0}):

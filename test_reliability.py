@@ -840,3 +840,49 @@ def test_what_a_correction_had_to_repair_is_kept_and_summed_up_without_any_text(
     assert written[0]['appels'] == 1 and written[0]['aboutis'] == 1 and not written[0]['concluant']
     text = json.dumps(summary, ensure_ascii=False)
     assert 'calc.py' not in text and chain.runs.run(run_id)['title'] not in text
+
+
+def test_one_unusable_answer_of_the_only_agent_is_asked_again_once_never_more(world):
+    """An unexpected error of the program was retried alone once; a spoilt answer stopped the mission for the user."""
+    def spoilt(times):
+        agent, real, left = Scripted('seule', build=good), None, [times]
+        real = agent._run
+
+        def run(prompt, cwd, mode, schema, timeout, cancel):
+            if mode == 'write' and left[0]:
+                left[0] -= 1
+                agent.calls.append('gâché')
+                raise AgentError('invalid', 'Réponse illisible')
+            return real(prompt, cwd, mode, schema, timeout, cancel)
+        agent._run = run
+        return agent
+    agent = spoilt(1)
+    chain, run_id = world(agent, commands=())
+    desk = service(world, chain)
+    assert chain.execute(run_id) == 'suspended'
+    assert desk.resume_due(time.time() + 120) == [run_id]
+    desk._active[run_id][0].join(60)
+    assert chain.runs.run(run_id)['state'] == 'delivered' and agent.calls == ['plan', 'gâché', 'write', 'review']
+    agent = spoilt(9)
+    chain, run_id = world(agent, commands=())
+    desk = service(world, chain)
+    chain.execute(run_id)
+    for minute in range(1, 2000, 10):
+        if desk.resume_due(time.time() + 60 * minute):
+            desk._active[run_id][0].join(60)
+    assert agent.calls.count('gâché') == 2 and chain.runs.run(run_id)['state'] == 'suspended'
+
+
+def test_a_background_failure_never_keeps_a_planned_control_from_starting(world):
+    """All the work of each minute was one piece: a report that could not be written stopped the planned control too."""
+    chain, run_id = world(Scripted('dev', build=good), commands=())
+    assert chain.execute(run_id) == 'delivered'
+    chain.pool.agents['autre'] = Scripted('autre')
+    desk = service(world, chain)
+    desk.plan_control(run_id, time.time() - 1)
+    desk.watch_due = lambda: (_ for _ in ()).throw(OSError('disque'))       # neither the weekly watch nor the reports work
+    (world.tmp / 'donnees' / 'missions.db').write_text('abîmée', encoding='utf-8')
+    resumed, control, problems = desk.each_minute()
+    assert (resumed, control) == ([], run_id) and len(problems) == 2
+    desk.resume_due = lambda: (_ for _ in ()).throw(RuntimeError('mission illisible'))
+    assert desk.each_minute()[:2] == ([], run_id)

@@ -183,11 +183,12 @@ class Stopped(Exception):
 class Suspended(Exception):
     """The run cannot continue without the user or without waiting."""
 
-    def __init__(self, message, resume_at=None, *, passing=False, waiting=None):
+    def __init__(self, message, resume_at=None, *, passing=False, waiting=None, spoilt=None):
         super().__init__(message)
         self.resume_at = resume_at
         self.waiting = waiting  # what an agent must be able to do for the run to go on by itself
         self.passing = passing  # an outage, not a plan limit: tried again soon, a few times
+        self.spoilt = spoilt    # same as ``waiting``, when the only agents left gave an unusable answer: asked again once
 
 
 def pytest_head(argv):
@@ -1009,6 +1010,10 @@ class Orchestrator:
                     self.runs.update_run(run_id, resumes=0, resumed_at=None)
                 resume_at = self._resume_time(run_id, exc.resume_at, exc.passing, exc.waiting)
                 waiting = exc.waiting if next_try(self.runs.run(run_id)) else None
+                run = self.runs.run(run_id)
+                if exc.spoilt and not resume_at and run['auto_resume'] and not run['resumes']:
+                    resume_at, waiting = time.time() + RESUME_MARGIN_S, exc.spoilt
+                    self.runs.event(run_id, 'Réponse inutilisable et personne d’autre pour ce travail : un seul nouvel essai, dans une minute.')
             except Exception as exc:
                 state = 'suspended'
                 message = (DISK_FULL if re.search('no space left|disk is full', str(exc), re.I) else
@@ -1420,12 +1425,13 @@ class Orchestrator:
                 if retry_at and (not reset_at or retry_at < reset_at):
                     message += ' Reprise fournisseur au plus tôt le ' + time.strftime(
                         '%d/%m/%Y à %H:%M', time.localtime(retry_at)) + '.'
-                # Work found unusable would be refused again: only a missing agent is worth waiting for.
-                waiting = (None if kinds & set(self.pool.WORK_FAILURES)
-                           else {'level': level, 'write': mode == WRITE})
+                # Work found unusable would be refused again: asked once more, then only a missing agent is worth waiting for.
+                need = {'level': level, 'write': mode == WRITE}
+                spoilt = bool(kinds & set(self.pool.WORK_FAILURES))
+                waiting = None if spoilt else need
                 if not reset_at and 'transient' in kinds:
                     raise Suspended(message, retry_at or time.time(), passing=True, waiting=waiting)
-                raise Suspended(message, reset_at, waiting=waiting)
+                raise Suspended(message, reset_at, waiting=waiting, spoilt=need if spoilt else None)
             agent = choice.agent
             name = agent.label + (f' ({agent.model})' if agent.models and agent.model else '')
             self.runs.update_step(step['id'], activity='', seen_at=time.time(),

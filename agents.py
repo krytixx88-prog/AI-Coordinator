@@ -41,7 +41,7 @@ if _EXECUTOR.is_dir() and str(_EXECUTOR) not in sys.path:
 import ressources  # noqa: E402
 import telemetrie
 from ai_coordinator.executor.report import redact_secrets  # noqa: E402
-from ai_coordinator.executor.windows_job import WindowsJobObject  # noqa: E402
+from ai_coordinator.executor.windows_job import Awake, WindowsJobObject  # noqa: E402
 
 READ, WRITE = 'read', 'write'
 MAX_OUTPUT_BYTES = 32_000_000   # Claude streams its answer piece by piece
@@ -227,8 +227,12 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
         problem = None
         follower = _Follower(out.name, watch, describe) if watch is not None else None
         heard, look = time.monotonic(), 0.0
+        awake = Awake()
         try:
+            awake.__enter__()
             while proc.poll() is None:
+                slept = awake.slept()      # the tool slept too: that time is neither its delay nor its silence
+                deadline, heard = deadline + slept, heard + slept
                 if follower is not None and time.monotonic() >= look:
                     look = time.monotonic() + 0.5
                     if follower.read():
@@ -245,6 +249,7 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
                     break
                 time.sleep(0.1)
         finally:
+            awake.__exit__()
             if follower is not None:
                 os.close(follower.fd)
             if job is not None:

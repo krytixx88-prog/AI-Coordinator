@@ -378,4 +378,19 @@ La limite gratuite d'OpenCode est commune à ses deux modèles (vérifié : deux
 
 Commandes : `python qualification/banc.py repeter` ; `python qualification/banc.py reel <essai> --accord` ; `python qualification/banc.py constat`.
 
+
+**Missions représentatives.** Elles regroupent les essais ci-dessus par complexité, sans nouveau critère. Mesures communes, relevées par le constat : livrée ou non, interventions et leur motif, corrections, contrôle caché, appels, jetons, durée, 0 €.
+
+| Complexité | Mission type | Essai | Réussi si, en plus des critères de l'essai |
+|---|---|---|---|
+| Simple | Corriger une fonction et ses tests | E1 | 3 appels au plus, 0 correction, 0 intervention |
+| Moyenne | Quatre modules, deux étapes regroupables | E5 | Moins d'appels que d'étapes, contrôle caché réussi |
+| Moyenne, autre langage | Correction JavaScript | E7 | Tests trouvés seuls |
+| Reprise d'un travail | Branche existante avec trois défauts, tests verts | E3 | Trois défauts trouvés, 2 corrections au plus |
+| Complexe | Trois étapes liées dans un grand projet existant | E4 | Chaque critère retrouvé, aucun fichier hors plan inexpliqué |
+| Analyse seule | Rapprocher des documents contradictoires | E6 | Aucun fichier modifié, contradiction dite |
+| Interrompue | Mission simple coupée par un vrai quota, puis reprise par une autre IA | E2 et banc `relais` | Aucune étape terminée refaite, travail commencé transmis |
+
+À faire dans cet ordre dès le retour de Codex : Interrompue, Reprise d'un travail, Simple, Moyenne, puis Complexe après accord sur FICSIT AI.
+
 Ordre conseillé : E6, E7 avec E8, E9, puis E1 ; E3 au retour de Codex ; E4 ; E5. E2 et E3 bis quand ils se présentent, E10 sur accord. Les essais du lot 9 complètent QF9 et QF12.
