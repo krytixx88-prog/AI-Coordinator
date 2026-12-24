@@ -1354,7 +1354,7 @@ class Orchestrator:
             before = next(reversed(failures), '') or (left or {}).get('agent', '')
             if handed and before:
                 done = [s for s in self.runs.steps(run_id) if s['state'] == 'completed']
-                self.runs.event(run_id, (f'Relais de {before} à {name}' if before != name else f'Reprise par {name}') + f'. Transmis : la demande, vos décisions, {len(done)} étapes terminées'
+                self.runs.event(run_id, (f'Relais de {before} à {name}' if before not in (name, agent.label) else f'Reprise par {name}') + f'. Transmis : la demande, vos décisions, {len(done)} étapes terminées'
                                 + (' et le travail commencé' if mode == WRITE and (left or {}).get('difference') else '')
                                 + f' ({len(sent) / 1000:.0f} k caractères).')
             start = time.monotonic()
