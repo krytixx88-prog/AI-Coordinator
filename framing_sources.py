@@ -56,9 +56,9 @@ def _score(chemin):
     return 5
 
 
-def inventaire(root):
+def inventaire(root, revision=None):
     """(revision, {path: (oid, size)}) for tracked UTF-8 documents of HEAD."""
-    revision = _git(root, 'rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
+    revision = revision or _git(root, 'rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
     documents = {}
     for record in _git(root, 'ls-tree', '-r', '-z', '-l', revision).stdout.split(b'\0'):
         if not record:
@@ -79,14 +79,18 @@ def inventaire(root):
     return revision, documents
 
 
-def selection(documents):
+def selection(documents, intent=None):
     """Documents in reading order, independent of the project's own layout."""
-    return sorted(documents, key=lambda c: (_score(c), c.count('/'), c.lower()))
+    terms = set(re.findall(r'[^\W_]{4,}', (intent or '').casefold()))
+    return sorted(documents, key=lambda c: (
+        _score(c) != 0,
+        -len(terms & set(re.findall(r'[^\W_]{4,}', c.casefold()))),
+        _score(c), c.count('/'), c.lower()))
 
 
-def etat_sources(root, precedents=None):
+def etat_sources(root, precedents=None, *, inventory=None):
     """What changed since a previous manifest, without reading any blob content."""
-    revision, documents = inventaire(root)
+    revision, documents = inventory if inventory is not None else inventaire(root)
     courants = {chemin: oid for chemin, (oid, _) in documents.items()}
     fournis = dict(precedents or {})
     connus = {k: v for k, v in fournis.items() if k in courants}
@@ -311,7 +315,7 @@ def _decouper(data: bytes, max_seg: int = SEGMENT_MAX):
     return out
 
 
-def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
+def collect_project(root, *, max_chars=30000, paths=None, precedents=None, revision=None, intent=None):
     """Bounded, progressive collection with a manifest and optional reuse.
 
     ``paths=None`` selects documents generically. Documents whose object id is
@@ -320,9 +324,9 @@ def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
     """
     if not isinstance(max_chars, int) or not 1 <= max_chars <= 30000:
         raise ValueError('Invalid source budget')
-    revision, documents = inventaire(root)
-    ordre = list(dict.fromkeys(paths)) if paths is not None else selection(documents)
-    etat = etat_sources(root, precedents)
+    revision, documents = inventaire(root, revision) if revision else inventaire(root)
+    ordre = list(dict.fromkeys(paths)) if paths is not None else selection(documents, intent)
+    etat = etat_sources(root, precedents, inventory=(revision, documents))
     restant = max_chars
     sources, missing, manifeste, reutilises = {}, [], {}, []
     structure, reste_structure = [], 8000
