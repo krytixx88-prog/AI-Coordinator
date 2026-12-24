@@ -417,9 +417,11 @@ Comparaison réelle, même projet jetable, mêmes contrôles cachés écrits ava
 | Projet modifié pendant la mission : intégration sans issue | « Réunir puis intégrer » : réunion et tests sur une copie ; un conflit ne change rien | Testé avec de vrais dépôts |
 | Quota Claude sans âge | Heure de lecture affichée ; l'usage postérieur est dit non compris | Testé |
 
+- **Écran figé, trouvé en essayant la rc9.** 16 s sur l'accueil, une fois ; présent aussi dans la rc8. Chaque lecture recréait les fichiers de travail des bases, et l'écran attendait le disque. Une connexion reste ouverte par base : pire attente 43 ms au lieu de 884 sur 7 700 lectures concurrentes. L'écran des tests ne lit plus Git quand il est caché. Le gel exact de 16 s n'a pas été reproduit depuis.
+- **Git et GitHub.** Audit et cinq lacunes corrigées dans les fonctions existantes : [QF13](VALIDATION_V1.md#qualification-finale-du-produit).
 - **Référentiel FICSIT AI.** Proposition corrective déposée dans l'application, non approuvée : cinq éléments précisés, un ajouté ; quinze énoncés écartés à tort sont repris, dont quatorze en attente. Aucun autre élément ne change. Sauvegarde : `.ai-coordinator\sauvegardes\avant-correction-fondations`.
 - **Surcoût multimodule.** Lecture des journaux existants, sans nouvel appel : sur 172 à 179 s, le cadrage prend 84 à 91 s, la réalisation 35 à 43, la relecture 29 à 35, l'application 5 à 15. Il ne reste pas de gain local. Le seul levier est un cadrage plus court ; il demande des essais réels et attend la qualification.
-- **Contrôle d'ensemble.** Suite complète, Windows/Python 3.12, dix parts : 546 réussis, 0 échec, 1 ignoré (lien symbolique, C8). Aucune vraie IA.
+- **Contrôle d'ensemble.** Suite complète, Windows/Python 3.12, dix parts, sur la version finale : 554 réussis, 0 échec, 1 ignoré (lien symbolique, C8). Aucune vraie IA.
 - **Limites.** Contrôle différé, réunion et nouvelle extraction jamais vus avec de vraies IA depuis l'application installée.
 
 ### Mise en conformité rc6 — matrice de suivi

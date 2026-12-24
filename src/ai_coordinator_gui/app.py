@@ -119,9 +119,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     vm = build_viewmodel(args.projects_store)
     telemetrie.start(vm.coordination.data_dir / "telemetrie", __version__)
+    liberer = vm.coordination.garder_bases()
     window = MainWindow(vm)
     window.show()
     try:
         return int(app.exec())
     finally:
+        liberer()
         telemetrie.stop()

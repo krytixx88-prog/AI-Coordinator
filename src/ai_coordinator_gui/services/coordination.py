@@ -31,12 +31,31 @@ class CoordinationService:
         self.engine = Orchestrator(store, self.runs, self.pool, self.data_dir / "travail")
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
+        self._distants: dict[str, tuple] = {}       # réponse du dépôt distant par dossier
+        self._avec_distant: dict[str, bool] = {}
         self._reflection = threading.Event()
         self._watch_tried = 0.0
         import local_history
 
         local_history.HOME = self.data_dir / "historiques"
         self.runs.recover()
+
+    def garder_bases(self):
+        """Garde une connexion ouverte par base tant que l'application vit ; rend la fonction qui les ferme.
+
+        Sans elle, chaque lecture est la dernière : SQLite supprime puis recrée ses fichiers de travail,
+        et l'écran attend le disque, l'antivirus ou une autre lecture. Aucune transaction ne reste ouverte.
+        """
+        ouvertes = []
+        for path in (self.store.path, self.runs.path, self.catalogue_path):
+            if Path(path).is_file():
+                try:
+                    db = sqlite3.connect(path, timeout=10)
+                    ouvertes.append(db)
+                    db.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                except sqlite3.Error:
+                    pass    # confort seulement : chaque lecture ouvre encore la sienne
+        return lambda: [db.close() for db in ouvertes]
 
     # ------------------------------------------------------------- agents
 
@@ -525,6 +544,8 @@ class CoordinationService:
         tools["reference"] = self.method(project_id)["text"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed)
+        if (distant := self.distant(root)) and distant[0] == "ecart":
+            self.runs.event(run_id, f"Au départ de la mission, {distant[1]}. Elle part de la version de ce PC.")
         self.start(run_id)
         return run_id
 
@@ -792,7 +813,9 @@ class CoordinationService:
         from workspace import action_of, facts
 
         if action_of(idea) is None:
-            return {"taille conseillée": self._taille_conseillee(project_id, root)}
+            distant = self.distant(root)
+            return {"taille conseillée": self._taille_conseillee(project_id, root)} | (
+                {"dépôt distant": distant[1]} if distant and distant[0] == "ecart" else {})
         return facts(idea, root, technologies=self.technologies(root),
                      measure=self.last_measure(project_id, root), search=self.last_search(project_id))
 
@@ -806,6 +829,8 @@ class CoordinationService:
         ``known`` est une lecture précédente : ses outils sont repris sans relire le dossier avec Git.
         ``UNREAD`` à sa place affiche tout de suite les registres, le temps de lire le dossier.
         """
+        from workspace import compared
+
         runs = self.runs.runs(project_id) if project_id else []
         try:
             if known is not None:
@@ -816,7 +841,7 @@ class CoordinationService:
             tools, error = [], f"Liste des outils illisible : {exc}"
         candidates = (self.last_search(project_id) or {}).get("candidats", []) if project_id else []
         if known is not None:
-            found, listing, base = known["found"], known["listing"], known["base"]
+            found, listing, base = known["found"], known["listing"], known.get("local", known["base"])
         else:
             from workspace import traces
 
@@ -832,7 +857,32 @@ class CoordinationService:
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),
                 "held": self.quarantine.held(root), "method": self.method(project_id),
                 "found": found, "listing": listing,
-                "structure": tree, "base": base, "partial": partial}
+                "structure": tree, "base": compared(base, self.distant(root)), "local": base, "partial": partial}
+
+    DISTANT_S = 600.0   # une réponse du dépôt distant sert dix minutes ; « Actualiser » la redemande
+
+    def comparer_distant(self, root: str, *, force: bool = False) -> None:
+        """Compare la branche au dépôt distant : réseau, donc jamais depuis l'interface ; rien n'est écrit ni téléchargé."""
+        from workspace import remote_state
+
+        lu = self._distants.get(root)
+        if force or lu is None or time.monotonic() - lu[0] > self.DISTANT_S:
+            self._distants[root] = (time.monotonic(), remote_state(root))
+
+    def distant(self, root: str) -> tuple | None:
+        """Dernière comparaison connue (état, texte), sans réseau."""
+        return self._distants.get(root, (0, None))[1]
+
+    def a_un_distant(self, root: str) -> bool:
+        from local_history import active
+        from reflection import git
+
+        if root not in self._avec_distant:
+            try:
+                self._avec_distant[root] = not active(root) and bool(git(root, "remote"))
+            except ValueError:
+                return False
+        return self._avec_distant[root]
 
     def _foundations(self, project_id: str | None, root: str, found: dict, tools: list, tree: dict) -> dict:
         """Fondations réellement présentes et manques utiles à ce projet : workspace.foundations."""

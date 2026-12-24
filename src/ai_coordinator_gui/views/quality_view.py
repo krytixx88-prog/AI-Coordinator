@@ -343,7 +343,8 @@ class QualityView(QWidget):
     ) -> None:
         self._snapshot, self._branch = snapshot, ""
         self._reports = list(reports)
-        self._show_tests()
+        if self.isVisible():
+            self._show_tests()
         # Un historique existant reste lisible, même si la configuration a disparu.
         scheduled = snapshot is None or snapshot.display_status != "discovery_only" or bool(self._reports)
         self.scheduled.setVisible(scheduled)
@@ -366,8 +367,7 @@ class QualityView(QWidget):
             self._update_controls()
             return
 
-        branch = snapshot.validation.branch or self._branch or snapshot.project.git_branch
-        self.subtitle.setText(snapshot.project.name + (f"  ·  Branche {branch}" if branch else ""))
+        self._sous_titre()
         self.status_badge.set_status(snapshot.display_status)
 
         if snapshot.suspended:
@@ -409,6 +409,18 @@ class QualityView(QWidget):
             self.raw_viewer.setPlainText("")
 
         self._update_controls()
+
+    def _sous_titre(self) -> None:
+        snapshot = self._snapshot
+        branch = snapshot.validation.branch or self._branch or snapshot.project.git_branch
+        self.subtitle.setText(snapshot.project.name + (f"  ·  Branche {branch}" if branch else ""))
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        """Git et les commandes sont lus à l'affichage : un écran caché ne ralentit pas les autres."""
+        super().showEvent(event)
+        self._show_tests()
+        if self._snapshot is not None:
+            self._sous_titre()
 
     # ------------------------------------------------------ tests du projet
 

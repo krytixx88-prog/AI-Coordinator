@@ -12,7 +12,7 @@ import orchestrator
 from agents import READ, WRITE, Agent, AgentError, AgentPool, AgentStatus
 from coordinator import Store
 from orchestrator import Control, Orchestrator, RunStore, estimate, levels, progress
-from reflection import reflect, second_opinion
+from reflection import git, reflect, second_opinion
 
 TEST = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
 
@@ -384,6 +384,92 @@ def test_integration_never_replaces_an_ignored_file(world):
     with pytest.raises(ValueError, match='sortie.txt'):
         chain.integrate(run_id)
     assert (world.root / 'sortie.txt').read_text(encoding='utf-8') == 'à moi'
+
+
+def remote(world):
+    """A bare remote that knows the project's branch, and somebody else's copy of it."""
+    bare, other = world.tmp / 'distant.git', world.tmp / 'autre'
+    subprocess.run(['git', 'init', '-q', '--bare', '-b', 'developpement', str(bare)], check=True)
+    sh(world.root, 'remote', 'add', 'origin', str(bare))
+    sh(world.root, 'push', '-q', '-u', 'origin', 'developpement')
+    subprocess.run(['git', 'clone', '-q', str(bare), str(other)], check=True)
+    return bare, other
+
+
+def advance(folder, name):
+    (folder / name).write_text('x', encoding='utf-8')
+    sh(folder, 'add', '--', name)
+    sh(folder, 'commit', '-qm', name)
+
+
+def test_the_remote_is_compared_without_writing_anything(world):
+    from workspace import compared, foundations, remote_state
+    assert remote_state(world.root) is None
+    _bare, other = remote(world)
+    assert remote_state(world.root) == ('ok', 'identique au dépôt distant')
+    advance(other, 'ailleurs.txt')
+    sh(other, 'push', '-q')
+    refs = sh(world.root, 'for-each-ref')
+    state = remote_state(world.root)
+    assert state == ('ecart', 'le dépôt distant contient des versions absentes de ce PC') and sh(world.root, 'for-each-ref') == refs
+    row = next(r for r in compared(foundations(world.root, {}), state)['rows'] if r[0] == 'Branche')
+    assert row[1] == 'ecart' and row[2].startswith('developpement · ') and row[2].endswith(state[1])
+    sh(world.root, 'fetch', '-q')
+    assert remote_state(world.root)[1] == '1 version à récupérer du dépôt distant'
+    advance(world.root, 'ici.txt')
+    assert 'ont divergé' in remote_state(world.root)[1]
+    sh(world.root, 'remote', 'set-url', 'origin', str(world.tmp / 'absent'))
+    assert remote_state(world.root) == ('info', 'dépôt distant injoignable, comparaison impossible')
+
+
+def test_publishing_sends_only_the_mission_branch_and_never_forces(world, monkeypatch):
+    bare, other = remote(world)
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    with pytest.raises(ValueError, match='livré'):
+        chain.publish(run_id)
+    assert chain.execute(run_id) == 'delivered'
+    branch, before = chain.runs.run(run_id)['branch'], sh(bare, 'rev-parse', 'developpement')
+    assert 'pas sur GitHub' in chain.publish(run_id)
+    assert sh(bare, 'rev-parse', branch) == chain.runs.run(run_id)['head_sha'] and sh(bare, 'rev-parse', 'developpement') == before
+    # On GitHub, a pull request is opened once; its text names who did what and no folder of this PC.
+    asked, real = [], orchestrator.outside
+
+    def github(root, *argv, **more):
+        if argv[0] != 'gh':
+            return real(root, *argv, **more)
+        asked.append(argv)
+        return True, '[]' if argv[2] == 'list' else 'https://github.com/x/y/pull/7'
+    monkeypatch.setattr(orchestrator, 'outside', github)
+    monkeypatch.setattr(orchestrator, 'git', lambda root, *a, **k: 'https://github.com/x/y' if a[:2] == ('remote', 'get-url') else git(root, *a, **k))
+    assert chain.publish(run_id).endswith('https://github.com/x/y/pull/7')
+    created = asked[-1]
+    assert created[:5] == ('gh', 'pr', 'create', '--base', 'developpement') and 'dev' in created[-1] and str(world.tmp) not in created[-1]
+    # Somebody changed that branch on the remote: refused, and their work stays.
+    sh(other, 'fetch', '-q')
+    sh(other, 'checkout', '-q', branch)
+    advance(other, 'leur.txt')
+    sh(other, 'commit', '--amend', '-qm', 'réécrit')
+    sh(other, 'push', '-q', '--force', 'origin', branch)
+    theirs = sh(bare, 'rev-parse', branch)
+    sh(world.root, 'commit', '--allow-empty', '-qm', 'suite')
+    chain.reconcile(run_id)
+    with pytest.raises(ValueError, match='Rien n’a été forcé'):
+        chain.publish(run_id)
+    assert sh(bare, 'rev-parse', branch) == theirs
+    before = sh(world.root, 'rev-parse', 'HEAD')
+    chain.integrate(run_id)
+    assert before[:12] in chain.runs.events(run_id)[-1]['message']      # where to come back to
+
+
+def test_a_result_is_never_integrated_outside_a_branch(world):
+    sh(world.root, 'checkout', '-q', '--detach')
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered'
+    before = sh(world.root, 'rev-parse', 'HEAD')
+    for action in (chain.integrate, chain.reconcile, chain.publish):
+        with pytest.raises(ValueError, match='aucune branche'):
+            action(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == before
 
 
 def test_integration_refuses_to_lose_local_work(world):

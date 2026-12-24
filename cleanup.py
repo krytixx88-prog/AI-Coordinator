@@ -11,13 +11,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import time
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from orchestrator import is_link as _is_link, remove_tree
-from reflection import git, head
+from reflection import git, head, outside
 
 REBUILD, CHECK, PROTECTED = 'reproductible', 'à vérifier', 'protégé'
 SCAN_SECONDS = 45.0
@@ -126,17 +125,15 @@ def _opened(path):
             and not any(os.path.lexists(path / name) for name in ('.git', 'pyvenv.cfg')))
 
 
-def open_requests(root):
+def open_requests(root, seconds=30):
     """Names of branches with an open pull request; None when this cannot be known."""
     remotes = git(root, 'remote').split()
     if not remotes:
         return set()
+    done, text = outside(root, 'gh', 'pr', 'list', '--state', 'open', '--limit', '500', '--json', 'headRefName', timeout=seconds)
     try:
-        done = subprocess.run(['gh', 'pr', 'list', '--state', 'open', '--limit', '500', '--json', 'headRefName'],
-                              cwd=root, capture_output=True, text=True, encoding='utf-8', timeout=30,
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        return {row['headRefName'] for row in json.loads(done.stdout)} if done.returncode == 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {row['headRefName'] for row in json.loads(text)} if done else None
+    except ValueError:
         return None
 
 

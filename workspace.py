@@ -256,6 +256,45 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
 
 # ------------------------------------------------------------- foundations
 
+def remote_state(root):
+    """(state, text) of the current branch on the remote now: 'ok', 'ecart' or 'info'; None without a remote. Writes nothing."""
+    from cleanup import open_requests
+    from method import plural
+    from reflection import outside
+
+    remotes, branch = _ask(root, 'remote').split(), _ask(root, 'symbolic-ref', '--short', 'HEAD')
+    if not remotes or not branch:
+        return None
+    remote = _ask(root, 'config', f'branch.{branch}.remote') or ('origin' if 'origin' in remotes else remotes[0])
+    ref = _ask(root, 'config', f'branch.{branch}.merge') or 'refs/heads/' + branch
+    done, text = outside(root, 'git', 'ls-remote', '--heads', remote, ref, timeout=8)
+    if not done:
+        return 'info', 'dépôt distant injoignable, comparaison impossible'
+    pending = len(open_requests(root, 8) or ()) if 'github.com' in _ask(root, 'remote', 'get-url', remote) else 0
+    more = f" · {plural(pending, 'demande')} de fusion ouverte{'s' if pending > 1 else ''}" if pending else ''
+    if not text:
+        return 'info', 'branche jamais envoyée' + more
+    sha = text.split()[0]
+    counts = _ask(root, 'rev-list', '--left-right', '--count', f'HEAD...{sha}').split()
+    if not counts:      # its objects are not here: how many cannot be known without downloading
+        return 'ecart', 'le dépôt distant contient des versions absentes de ce PC' + more
+    ahead, behind = map(int, counts)
+    if behind:
+        return 'ecart', (f"{plural(behind, 'version')} à récupérer du dépôt distant"
+                         + (f", {ahead} d’ici à envoyer : les deux ont divergé" if ahead else '') + more)
+    return 'ok', (f"{plural(ahead, 'version')} pas encore envoyée{'s' if ahead > 1 else ''}" if ahead else 'identique au dépôt distant') + more
+
+
+def compared(base, remote):
+    """The same foundations, their branch row completed with what the remote answered."""
+    if not remote:
+        return base
+    rows = [(label, 'ecart' if 'ecart' in (state, remote[0]) else state,
+             ' · '.join([*(p for p in text.split(' · ') if 'pas encore envoyée' not in p), remote[1]])) if label == 'Branche' else (label, state, text)
+            for label, state, text in base['rows']]
+    return {**base, 'rows': rows}
+
+
 SMALL, LARGE = 5, 40   # code files: below, tests are not asked for; from here, a written design is
 MANIFESTS = ('pyproject.toml', 'package.json', 'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'composer.json', 'Gemfile')
 GUIDES = re.compile(r'^(README|AGENTS|CLAUDE|CONTRIBUTING)(\.(md|rst|txt|adoc))?$', re.I)
@@ -327,7 +366,9 @@ def foundations(root, found, technologies=(), tools=(), checks=None, tree=None):
         dirty = len(_ask(root, 'status', '--porcelain', '--untracked-files=no').splitlines())
         parts = [branch or 'Version isolée, sans branche', f"{plural(dirty, 'fichier modifié')} non enregistré{'s' if dirty > 1 else ''}" if dirty else '',
                  f"{plural(int(ahead), 'version')} pas encore envoyée{'s' if int(ahead) > 1 else ''}" if ahead.isdigit() and int(ahead) else '']
-        rows.append(('Branche', 'ok' if branch else 'ecart', ' · '.join(filter(None, parts))))
+        busy = any((root / '.git' / n).exists() for n in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'))
+        parts.append('fusion en cours, à terminer ou à annuler' if busy else '')
+        rows.append(('Branche', 'ok' if branch and not busy else 'ecart', ' · '.join(filter(None, parts))))
     elif size >= SMALL:
         rows.append(('Historique', 'info', 'Dossier sans Git : AI Coordinator en ' + ('garde' if active(root) else 'gardera') + ' un historique privé, hors du dossier.'))
 

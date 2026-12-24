@@ -301,6 +301,7 @@ class MissionsView(QWidget):
                 ("resume", "Reprendre", "PrimaryButton", "reprendre", self._reprendre),
                 ("manual", "Ne pas reprendre seule", "", "", self._reprise_manuelle),
                 ("integrate", "Intégrer au projet", "PrimaryButton", "depot", self._integrer),
+                ("publish", "Envoyer au dépôt distant", "", "depot", self._publier),
                 ("deepen", "Approfondir le contrôle", "", "audit", self._approfondir),
                 ("report", "Ouvrir le rapport", "", "rapport", self._rapport),
                 ("force", "Livrer malgré les réserves", "", "", self._forcer),
@@ -485,12 +486,15 @@ class MissionsView(QWidget):
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
                  "deepen": bool(delivered and not joined and trust and not trust["independant"]),
+                 "publish": bool(delivered and not joined and not any(e["message"].startswith("Envoyé sur") for e in events)
+                                 and service.a_un_distant(run["root"])),
                  "integrate": delivered and not joined}
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
             button.setEnabled(key in ("suspend", "stop", "report") or not busy)
         if trust.get("bloque"):
             self.buttons["integrate"].setEnabled(False)
+            self.buttons["publish"].setEnabled(False)
 
     def _controle(self, run: dict, steps: list[dict]) -> None:
         """Résultat du contrôle et rapport lisible sur place ; le fichier technique reste accessible."""
@@ -642,7 +646,7 @@ class MissionsView(QWidget):
             self._agir(lambda: self._vm.coordination.engine.deliver_anyway(self._run_id))
 
     def _integrer(self) -> None:
-        from orchestrator import Control
+        from orchestrator import STABLE, Control
 
         engine, run_id = self._vm.coordination.engine, self._run_id
         run = self._vm.coordination.runs.run(run_id)
@@ -666,11 +670,30 @@ class MissionsView(QWidget):
             self._deep_runner.start(lambda: (engine.reconcile(run_id, control), engine.integrate(run_id)), fini, echec)
             self._tick()
             return
+        stable = " C'est sa branche stable, celle qui sert de référence." if STABLE.fullmatch(run["base_branch"]) else ""
         if self._demander("Intégrer au projet", f"Ajouter ce résultat à la branche "
-                          f"{run['base_branch']} de votre projet ?"):
+                          f"{run['base_branch']} de votre projet ?{stable}"):
             if self._agir(lambda: self._vm.coordination.engine.integrate(self._run_id)):
                 QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} "
                                         "contient maintenant le résultat.")
+
+    def _publier(self) -> None:
+        engine, run_id = self._vm.coordination.engine, self._run_id
+        run = self._vm.coordination.runs.run(run_id)
+        if not self._demander("Envoyer au dépôt distant", f"Envoyer la branche de cette mission sur le dépôt distant et, sur GitHub, ouvrir une demande "
+                              f"de fusion vers {run['base_branch']} ? Les personnes qui ont accès au dépôt la verront. Vos branches ne changent pas."):
+            return
+
+        def fini(message: object) -> None:
+            self.recharger()
+            self.deep_text.setText(str(message))
+
+        def echec(message: str) -> None:
+            self.recharger()
+            self.deep_text.setText(message)
+        self.deep_text.setText("Envoi au dépôt distant.")
+        self._deep_runner.start(lambda: engine.publish(run_id), fini, echec)
+        self._tick()
 
     def shutdown(self) -> bool:
         """Fermeture : la relecture facultative est abandonnée, le contrôle précédent reste valable."""

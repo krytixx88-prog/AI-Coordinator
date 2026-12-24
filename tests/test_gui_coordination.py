@@ -132,6 +132,26 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("a + b", self.sh(self.root, "show", run["branch"] + ":calc.py"))
         missions = self.win.missions_view
         self.assertFalse(missions.buttons["integrate"].isHidden())
+        # Sans dépôt distant, rien à envoyer ; avec un, l'envoi demande l'accord et ne touche que la branche de la mission.
+        self.assertTrue(missions.buttons["publish"].isHidden())
+        distant = self.tmp / "distant.git"
+        self.sh(self.tmp, "init", "-q", "--bare", str(distant))
+        self.sh(self.root, "remote", "add", "origin", str(distant))
+        service = self.vm.coordination
+        service._avec_distant.clear()
+        missions.recharger()
+        self.assertFalse(missions.buttons["publish"].isHidden())
+        with patch.object(missions, "_demander", return_value=True):
+            missions.buttons["publish"].click()
+        self.attendre(lambda: not missions._deep_runner.busy())
+        self.assertIn("Envoyé sur le dépôt distant", missions.deep_text.text())
+        self.assertEqual(self.sh(distant, "for-each-ref", "--format=%(refname)").strip(), "refs/heads/" + service.runs.runs()[0]["branch"])
+        self.assertTrue(missions.buttons["publish"].isHidden())
+        # L'accueil dit où en est la branche face au distant, après l'affichage du dossier.
+        self.win._reread()
+        self.attendre(lambda: not self.win._read_runner.busy() and not self.win._distant_runner.busy() and bool(service.distant(str(self.root))))
+        ligne = next(r for r in self.win._workspace[1]["base"]["rows"] if r[0] == "Branche")
+        self.assertIn("branche jamais envoyée", ligne[2])
         box = "ai_coordinator_gui.views.missions_view.QMessageBox."
         with patch(box + "question", return_value=QMessageBox.StandardButton.Yes), patch(box + "information"):
             missions.buttons["integrate"].click()
@@ -482,6 +502,9 @@ class CoordinationGuiTests(unittest.TestCase):
 
     def test_les_tests_existants_sont_proposes_puis_confirmes(self) -> None:
         quality = self.win.quality_view
+        with patch.object(quality, "_show_tests", side_effect=AssertionError("écran caché")):
+            self.win.refresh_all()
+        self.win.navigate_to("quality")
         self.assertIn("Aucun test reconnu", quality.tests_state.text())
         self.assertTrue(quality.scheduled.isHidden())
         (self.root / "test_calc.py").write_text("import pytest\n", encoding="utf-8")
@@ -506,6 +529,19 @@ class CoordinationGuiTests(unittest.TestCase):
         self.attendre(lambda: not quality._tests.busy() and not self.win._read_runner.busy())
         self.assertIn("Dernier résultat", quality.tests_result.text())
 
+    def test_une_lecture_ne_recree_pas_les_fichiers_des_bases(self) -> None:
+        service = self.vm.coordination
+        travail = Path(str(service.runs.path) + "-wal")
+        service.runs.runs()
+        self.assertFalse(travail.exists())      # sans connexion gardée, chaque lecture les supprime
+        liberer = service.garder_bases()
+        service.runs.runs()
+        self.assertTrue(travail.exists())
+        service.store.add_project("Autre", "autre")     # aucune transaction ouverte : écrire reste possible
+        liberer()
+        service.runs.runs()
+        self.assertFalse(travail.exists())
+
     def test_les_details_techniques_disent_l_etat_reel_du_depot(self) -> None:
         from PySide6.QtWidgets import QLabel
 
@@ -518,6 +554,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn(commit[:12], lire())
         self.assertIn("facultatifs", lire())
         self.assertNotIn("—", lire())                 # aucun champ vide qui fasse croire à un défaut
+        self.win.navigate_to("quality")
         self.assertIn("Branche autre", self.win.quality_view.subtitle.text())
 
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:

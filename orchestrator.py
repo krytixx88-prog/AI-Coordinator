@@ -28,7 +28,7 @@ from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, Ag
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
 from local_history import active, merge, prefix, record, source
-from reflection import git, head
+from reflection import git, head, outside
 from toolbox import findings
 import fiabilite
 
@@ -678,6 +678,9 @@ def needed(spec, *, tested):
     return max(level, STANDARD) if spec['changes_files'] and not tested else level
 
 
+NO_BRANCH = ('Le projet n’était sur aucune branche au début de la mission : y intégrer le résultat pourrait le perdre. '
+             'Rien n’a été modifié. Le travail reste dans sa branche ; demandez au coordinateur de la reprendre.')
+STABLE = re.compile(r'(?:main|master|production|release(?:/.+)?)', re.I)
 ADOPTED = re.compile(r'^Travail existant : branche (refs/\S+), version ([0-9a-f]{40})\.$')
 
 
@@ -2096,6 +2099,8 @@ class Orchestrator:
             blocked = fiabilite.critical(self.reliability(run_id))
             if blocked:
                 raise ValueError('Intégration bloquée, rien n’a été modifié. ' + ' '.join(blocked[:3]))
+            if not run['base_branch']:
+                raise ValueError(NO_BRANCH)
             base, repo = git(run['root'], 'rev-parse', '--verify', 'refs/heads/' + run['base_branch']), self._repo(run_id)
             remove_tree(self._dir(run_id))
             repo.parent.mkdir(parents=True)
@@ -2130,6 +2135,54 @@ class Orchestrator:
             finally:
                 remove_tree(self._dir(run_id))
 
+    def publish(self, run_id):
+        """Send the mission's own branch to the project's remote and open its pull request; return its address, or why there is none.
+
+        Only this branch travels, never by force: a refusal of the remote is reported, never worked around."""
+        with self.runs.lock(run_id):
+            run = self.runs.run(run_id)
+            root, branch, base = run['root'], run['branch'], run['base_branch']
+            if run['state'] != 'delivered' or run['head_sha'] == run['base_sha']:
+                raise ValueError('Seul un résultat livré peut être envoyé.')
+            blocked = fiabilite.critical(self.reliability(run_id))
+            if blocked:
+                raise ValueError('Envoi bloqué, rien n’a été envoyé. ' + ' '.join(blocked[:3]))
+            remotes = [] if active(root) else git(root, 'remote').split()
+            if not remotes or not base:
+                raise ValueError('Ce projet n’a pas de dépôt distant ou n’est sur aucune branche. Rien n’a été envoyé.')
+            remote = 'origin' if 'origin' in remotes else remotes[0]
+            done, text = outside(root, 'git', 'push', '--quiet', remote, f'refs/heads/{branch}:refs/heads/{branch}', timeout=300)
+            if not done:
+                raise ValueError('Le dépôt distant a refusé l’envoi ou n’a pas répondu. Rien n’a été forcé. ' + clip(redact_secrets(text), 300))
+            said = f'Envoyé sur le dépôt distant : branche {branch}. '
+            if 'github.com' not in git(root, 'remote', 'get-url', remote):
+                url, why = '', 'Aucune demande de fusion : ce dépôt n’est pas sur GitHub.'
+            else:
+                done, text = outside(root, 'gh', 'pr', 'list', '--head', branch, '--state', 'open', '--json', 'url')
+                try:
+                    known = json.loads(text) if done else []
+                except ValueError:
+                    known = []
+                if not known:
+                    done, text = outside(root, 'gh', 'pr', 'create', '--base', base, '--head', branch, '--title', clip(run['title'], 200),
+                                         '--body', redact_secrets(self._request(run)))
+                url = known[0]['url'] if known else text.splitlines()[-1] if done and text else ''
+                why = f'Demande de fusion vers {base} : {url}' if url else 'Demande de fusion non ouverte : ' + (
+                    clip(redact_secrets(text), 200) or 'l’outil GitHub (gh) est absent ou non connecté.')
+            self.runs.event(run_id, said + why)
+            return said + why
+
+    def _request(self, run):
+        """Text of the pull request: recorded facts only, no path of this PC."""
+        steps, review = self.runs.steps(run['id']), run['review'] or {}
+        label = lambda i: self.pool.agents[i].label if i in self.pool.agents else i
+        return '\n'.join(['Travail préparé par AI Coordinator, à relire avant fusion.', '', '**Réalisation**',
+                          *(f"- {s['title']} : {label(s['agent'])}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
+                          '', '**Vérifications**', *('- ' + ' '.join(PurePosixPath(p.replace(chr(92), '/')).name for p in r['command'].split()) + (' : réussi' if r['status'] == 'passed' else ' : voir le rapport')
+                            for r in (run['tests'] or {}).get('results', [])),
+                          f"- Contrôle : {label(review.get('agent', ''))}, {'indépendant' if review.get('independent') else 'non indépendant'}",
+                          f"- Version contrôlée : {run['head_sha'][:12]}"])
+
     def integrate(self, run_id):
         """Fast-forward the project's branch, only when it cannot lose anything."""
         run = self.runs.run(run_id)
@@ -2152,16 +2205,19 @@ class Orchestrator:
             merge(root, run['branch'])
             self.runs.event(run_id, 'Résultat ajouté au dossier du projet à la demande de l’utilisateur.')
             return
+        if not run['base_branch']:
+            raise ValueError(NO_BRANCH)
         if git(root, 'status', '--porcelain', '--untracked-files=no'):
             raise ValueError('Le projet contient des modifications en cours : enregistrez-les d’abord.')
         if git(root, 'branch', '--show-current') != run['base_branch']:
             raise ValueError(f'Placez d’abord le projet sur la branche {run["base_branch"]}.')
+        before = git(root, 'rev-parse', 'HEAD')
         try:
             self._git(root, 'merge', '--ff-only', '--quiet', run['branch'])
         except RuntimeError:
             raise ValueError('Le projet a changé depuis la mission : le résultat doit d’abord y être réuni et '
                              'vérifié de nouveau. Rien n’a été modifié.') from None
-        self.runs.event(run_id, f'Intégré dans {run["base_branch"]} à la demande de l’utilisateur.')
+        self.runs.event(run_id, f'Intégré dans {run["base_branch"]} à la demande de l’utilisateur. Version précédente : {before[:12]}.')
 
     @staticmethod
     def _tokens(calls):
