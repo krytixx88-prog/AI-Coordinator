@@ -479,3 +479,67 @@ def test_an_agent_that_keeps_failing_comes_after_the_others(world):
     assert AgentPool(world.tmp / 'choix.json', [Scripted('a'), Scripted('b')]).choose(write=True).id == 'b'
     pool.record('a', write=True, duration_s=1.0)
     assert pool.choose(write=True).id == 'a'
+
+
+def spec(lot, difficulty='standard', files=None, depends=(), size=100, **more):
+    return step(lot, files or (f'f{lot}.py',), depends, difficulty=difficulty, **more) | {'instructions': 'x' * size}
+
+
+def grouped(plan, **more):
+    return [[s['lot'], *s.get('with', ())] for s in orchestrator.batches(plan, more.pop('tested', True), **more)]
+
+
+def test_light_lots_are_joined_and_nothing_else():
+    assert grouped([spec(0), spec(1, depends=(0,)), spec(2)]) == [[0, 1, 2]]
+    # Conception, sensitive work, another level, too much to read or a lot in between: apart.
+    assert grouped([spec(0), spec(1, 'complex'), spec(2, 'simple')]) == [[0], [1], [2]]
+    assert grouped([spec(0), spec(1, title='Migration des données')]) == [[0], [1]]
+    assert grouped([spec(0, size=4000), spec(1, size=4000)]) == [[0], [1]]
+    assert grouped([spec(0), spec(1, 'complex', depends=(0,)), spec(2, depends=(1,))]) == [[0], [1], [2]]
+    assert grouped([spec(n) for n in range(20)]) == [[*range(8)], [*range(8, 16)], [*range(16, 20)]]
+    assert grouped([spec(0), spec(1), spec(2, depends=(0,))], done=(0,)) == [[1, 2]]
+
+
+def test_joined_lots_cost_one_call_and_each_stays_traceable(world):
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        (cwd / 'autre.py').write_text('x = 1\n', encoding='utf-8')
+        assert 'Lot 1' in prompt and 'Lot 2' in prompt
+    dev = Scripted('dev', build=build, plan=[step(0, difficulty='standard'), step(1, ('autre.py',), difficulty='standard')])
+    chain, run_id = world(dev, Scripted('relecteur'), lots=('Lot A', 'Lot B'))
+    assert chain.execute(run_id) == 'delivered'
+    done = [s for s in world.runs.steps(run_id) if s['lot'] is not None]
+    assert dev.calls.count('write') == 1 and [s['state'] for s in done] == ['completed'] * 2
+    assert done[1]['detail']['files'] == ['autre.py'] and done[1]['detail']['commit'] == done[0]['detail']['commit']
+    assert missions(world) == ['completed'] * 2
+    assert not any('comptabilité' in p['constat'] for p in chain.reliability(run_id))
+
+
+def test_a_long_difference_hides_no_file():
+    parts = [f'diff --git a/{n} b/{n}\n' + 'ligne\n' * size for n, size in (('gros', 5000), ('petit', 3), ('dernier', 5))]
+    said = orchestrator.share(''.join(parts), 2000)
+    assert len(said) < 2200 and parts[1] in said and parts[2] in said and 'non transmise' in said
+
+
+def test_a_lot_receives_whole_the_report_it_builds_on_even_joined_or_after_a_resume(world):
+    seen = {}
+
+    def build(cwd, prompt):
+        lot = json.loads(prompt.split('--- DONNÉES ---\n', 1)[1])
+        seen[lot['etape']['lot']] = {n['lot']: n['résultat'] for n in lot['etapes_terminees']}
+        good(cwd, prompt)
+        (cwd / f'l{lot["etape"]["lot"]}.py').write_text('x = 1\n', encoding='utf-8')
+    plan = [step(0, ['l0.py'], difficulty='standard'), step(1, ['calc.py'], difficulty='standard'), step(2, ['l2.py'], (1,)), step(3, ['l3.py'], (2,))]
+    chain, run_id = world(Scripted('dev', build=build, plan=plan), Scripted('relecteur'), lots=('A', 'B', 'C', 'D'))
+    real = chain._build
+
+    def long_report(run_id, payload, spec, *rest, **more):
+        result = real(run_id, payload, spec, *rest, **more)
+        first = chain._step(run_id, lot=spec['lot'])
+        world.runs.update_step(first['id'], detail={**first['detail'], 'text': 'compte rendu ' * 200})
+        return result
+    chain._build = long_report
+    assert chain.execute(run_id) == 'delivered'
+    # Lot 2 needs lot 1, carried out with lot 0: the shared report arrives whole; lot 3 only needs lot 2.
+    assert set(seen[2]) >= {0} and len(seen[2][0]) > 2000 and 1 not in seen[2]
+    assert len(seen[3][0]) < 700

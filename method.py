@@ -199,6 +199,17 @@ empty, releve holds only new or edited lines: change the elements concerned with
 new ones, set aside what is already there. Keep proposal, critique and the other fields short."""
 
 
+FOUNDING = """
+Lines marked §vision, §exigences or §architecture are whole sections of the founding documents, each with its first
+statements; the mark is a hint, the content decides the phase. They replace the limit of 12 lines outside route:
+write one line per distinct intention, requirement, permanent rule, contract or architecture choice still in force, at
+most 60 in all, and join sections that say the same thing. Take over what the user asked and what the design is, with
+the figures and limits that define it. Set aside, with the reason, history, changelogs, procedures and what a later
+section replaces. A target still to build is stated as a target, never as done. Never turn a section into a route line
+unless it lists work the reference does not hold. Two sections that contradict each other: keep the most recent decision
+and say so in critique."""
+
+
 def _releves(texte):
     """['R12', 'R13'...] for « R12-R13, R20 »."""
     ids = []
@@ -441,8 +452,10 @@ def importes(items, framings):
     return {i['id'] for i in items if dernier(i)['framing'] in reprises}
 
 
-def couverture(items, sections):
-    """{phase: (cited, total, [sections never cited])} : local comparison with the documents themselves."""
+def couverture(items, sections, lues=()):
+    """{phase: (cited, total, [sections never cited])} : local comparison with the documents themselves.
+
+    ``lues`` : fingerprints a validated takeover already examined; set aside then with a reason, not forgotten."""
     nu = lambda t: re.sub(r'[^a-z0-9]+', ' ', ''.join(
         c for c in unicodedata.normalize('NFD', t.lower()) if not unicodedata.combining(c))).strip()
     cites = {}
@@ -454,19 +467,29 @@ def couverture(items, sections):
                     cites.setdefault(trouve[1], []).append((int(trouve[2] or 0), nu(trouve[3])))
     resultat = {}
     for section in sections:
-        titre = nu(section['texte'].split(' — ')[0])
+        titre = nu(section.get('titre') or section['texte'].split(' — ')[0])
         vue = any(section['ligne'] <= ligne <= section['fin'] if ligne else re.search('[a-z]{4}', mots) and (mots in titre or titre in mots)
                   for ligne, mots in cites.get(section['source'], ()))
         cite, total, oublis = resultat.get(section['phase'], (0, 0, []))
-        resultat[section['phase']] = (cite + vue, total + 1, oublis if vue else [*oublis, section])
+        resultat[section['phase']] = (cite + vue, total + 1, oublis if vue else [
+            *oublis, section | {'ecartee': section.get('empreinte') in lues}])
     return resultat
 
 
-def contexte(item, items, runs=()):
+def liens(items):
+    """(elements by identifier, children by parent), built once for a whole tree."""
+    enfants = {}
+    for i in items:
+        if i.get('parent') and i['state'] != 'retiré':
+            enfants.setdefault(i['parent'], []).append(i)
+    return {i['id']: i for i in items}, enfants
+
+
+def contexte(item, items, runs=(), index=None):
     """What pursuing this element must rest on: goal, prerequisites, work done and left. Facts of the reference only."""
-    par_id = {i['id']: i for i in items}
+    par_id, fils = index or liens(items)
     nom = lambda i: f"{i['id']} {short(sources_de(i['text'])[0], 90)} ({i['state']})"
-    enfants = [i for i in items if i.get('parent') == item['id'] and i['state'] != 'retiré']
+    enfants = fils.get(item['id'], [])
     faits, reste = [i for i in enfants if i['state'] in FAIT], [i for i in enfants if i['state'] not in FAIT]
     texte, sources = sources_de(item['text'])
     lignes = [f"Élément {item['id']} : {texte}", f"État : {item['state']}" + (f", preuve : {item['proof']}" if item.get('proof') else '')]
@@ -604,7 +627,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
     0 when nothing started, None when a delivered result still has to be checked.
     ``found`` ({phase: files}) and ``proposed`` (method lines awaiting an answer) keep a project that is
     not initialised here apart from a project without foundations."""
-    found = found or {}
+    found, index = found or {}, liens(items)
     proposals = [[p.strip() for p in line.split('|', 3)] for line in proposed]
 
     def suggestion(n, line):
@@ -684,7 +707,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         return {'id': item['id'], 'label': short(item['text']), 'state': state, 'tone': tone,
                 'value': value if item['phase'] == 'route' else None,
                 'runs': [r['id'] for r in linked], 'children': list(children),
-                'contexte': contexte(item, items, runs),
+                'contexte': contexte(item, items, runs, index),
                 'lines': [*faits, ('Origine et décisions', '\n'.join(past)),
                           ('Prochaine validation', after)]}
 
@@ -695,8 +718,8 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         if couvert and key in couvert:
             cite, total, oublis = couvert[key]
             lines.append(('Couverture de vos documents', f'{cite} section{"s" * (cite > 1)} sur {total} '
-                          f'citée{"s" * (cite > 1)} par un élément du référentiel.' + ('' if not oublis else '\nJamais citées :\n' + '\n'.join(
-                              f"{s['source']}:{s['ligne']} · {short(s['texte'].split(' — ')[0], 70)}" for s in oublis[:40])
+                          f'citée{"s" * (cite > 1)} par un élément du référentiel.' + ('' if not oublis else '\nNon citées :\n' + '\n'.join(
+                              f"{'Écartée à la reprise · ' if s.get('ecartee') else ''}{s['source']}:{s['ligne']} · {short(s.get('titre') or s['texte'].split(' — ')[0], 70)}" for s in oublis[:40])
                               + (f'\net {len(oublis) - 40} autres' if len(oublis) > 40 else ''))))
         if key == 'route':      # one list for both phases: shown once, as a tree, under development
             if mine:
@@ -776,13 +799,43 @@ def _place(item):
                                    item.get('depends') and 'après ' + ' '.join(item['depends']))))
 
 
-def as_text(items, runs, title=lambda text: text):
+REFERENCE_MAX = 45000       # a larger reference would leave no room for the request and its sources
+
+
+def _concernes(items, idea, limit):
+    """(ids kept, left out) when the reference is too large: rules first, then what the request is about."""
+    mots = lambda t: {m for m in re.findall(r'[^\W_]{4,}|\d+', t.lower())}
+    sujet, par_id = mots(idea), {i['id']: i for i in items}
+    cites = set(re.findall(r'\bM\d+\b', idea))
+    def poids(i):
+        parente = [par_id[x] for x in (i.get('parent'), *i.get('depends', ())) if x in par_id]
+        return (i['id'] in cites, i['phase'] != 'route', len(sujet & mots(i['text'])) * 2
+                + max((len(sujet & mots(p['text'])) for p in parente), default=0),
+                i['state'] in ('en cours', 'bloqué'), i['state'] not in FAIT)
+    gardes, place = set(), limit
+    for item in sorted(items, key=poids, reverse=True):
+        cout = len(item['text']) + 60
+        if cout <= place:
+            gardes.add(item['id'])
+            place -= cout
+    return gardes, [i for i in items if i['id'] not in gardes]
+
+
+def as_text(items, runs, title=lambda text: text, idea='', limit=REFERENCE_MAX):
     """Compact reference for the coordinator: active elements, then the last missions."""
-    lines = []
+    lines, laisses = [], []
+    actifs = [i for i in items if i['state'] != 'retiré']
+    if sum(len(i['text']) + 60 for i in actifs) > limit:
+        gardes, laisses = _concernes(actifs, idea, limit)
+        items = [i for i in items if i['state'] == 'retiré' or i['id'] in gardes]
     for key in WRITABLE:
         found = [i for i in items if i['phase'] == key and i['state'] != 'retiré']
         if found:
             lines += [f'[{key}]', *(f'{i["id"]} ({_place(i)}) : {i["text"]}' for i in found)]
+    if laisses:
+        faits = sum(i['state'] in FAIT for i in laisses)
+        lines.append(f'[non transmis, faute de place : {len(laisses)} éléments sans rapport apparent avec la demande, dont {faits} '
+                     'déjà réalisés. Avant d’ajouter un chantier, dis dans critique qu’il peut déjà exister.]')
     gone = [i for i in items if i['state'] == 'retiré'][-10:]
     if gone:
         lines += ['[retirés par décision]', *(f'{i["id"]} : {i["text"]}. Raison : {i["history"][-1]["text"]}'

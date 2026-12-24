@@ -97,6 +97,15 @@ def cite_files(payload, refs, snapshot):
     payload['sources'] = kept
     payload['assumptions'] += ['Source citée introuvable, écartée : ' + u for u in unknown]
 
+SIZE_RULES = """\nMission size: group in one lot the small changes that touch the same files or subject, and split a lot whose parts\ntouch unrelated areas or could not be checked by reading one difference. At most 8 lots. When the request needs more,\nkeep the part that others depend on and that gives a complete, verifiable result; list every remaining part, in order,\nin proposal as the next missions, and as route lines of the method when there is one. Never drop one silently."""
+
+
+def names(paths, limit=60):
+    """A long list of unread documents, bounded: their number matters, a thousand paths would push out what is read."""
+    paths = list(dict.fromkeys(paths))
+    return paths if len(paths) <= limit else [*paths[:limit], f'(et {len(paths) - limit} autres, non lus ici)']
+
+
 def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
@@ -145,9 +154,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     rules, max_answer = RULES, 24000
     if snapshot is not None:
         from decisions import RULES as CHOICE_RULES
-        rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES, 60000
+        rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES + SIZE_RULES, 60000
         request = json.loads(data)
-        request.update(revision=snapshot['revision'], absent_documents=snapshot['absent'],
+        request.update(revision=snapshot['revision'], absent_documents=names(snapshot['absent']),
                        conversation=conversation(store, project_id, parent_id))
         if tools:
             rules += TOOL_RULES
@@ -158,10 +167,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             request['project_method'] = method['text']
             if method.get('releve'):
                 from framing_sources import texte_releve
-                from method import TAKEOVER
-                rules += TAKEOVER
+                from method import FOUNDING, TAKEOVER
+                rules += TAKEOVER + (FOUNDING if any(e['genre'] == 'section' for e in method['releve'].values()) else '')
                 request['releve'] = texte_releve(method['releve'])
-                request['releve_incomplet'] = method.get('releve_incomplet', [])
+                request['releve_incomplet'] = names(method.get('releve_incomplet', []))
         data = json.dumps(request, ensure_ascii=False)
     if len(data) > (160000 if snapshot is not None else 48000):
         raise ValueError('Source budget exceeded; select relevant excerpts')

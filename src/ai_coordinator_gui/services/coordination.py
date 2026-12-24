@@ -24,6 +24,7 @@ class CoordinationService:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pool = AgentPool(self.data_dir / "agents.json", agents)
         self.runs = RunStore(self.data_dir / "missions.db")
+        self._changes: dict = {}    # documents modifiés, recomptés à chaque lecture du dossier
         self._sections: dict = {}   # sections fondatrices par dossier, relues si la version change
         self.engine = Orchestrator(store, self.runs, self.pool, self.data_dir / "travail")
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
@@ -282,7 +283,7 @@ class CoordinationService:
             return 0
         return sum(e["genre"] == "section" for e in lu["elements"].values())
 
-    def _couverture(self, items: list, root: str | None, relire: bool) -> dict | None:
+    def _couverture(self, project_id: str | None, items: list, root: str | None, relire: bool) -> dict | None:
         """Part des documents fondateurs reprise dans le référentiel : lecture locale, aucune IA."""
         import method
         from framing_sources import sections_fondatrices
@@ -295,7 +296,9 @@ class CoordinationService:
             if sections is None or relire and version != head(root):   # naviguer ne relit rien
                 version, sections = head(root), sections_fondatrices(root)
                 self._sections[root] = (version, sections)
-            return method.couverture(items, sections)
+            reprise = self._reprise(project_id) if project_id else None
+            lues = set(reprise[0].get("releve", ())) if reprise and reprise[1]["decision"] == "approved" else ()
+            return method.couverture(items, sections, lues)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
 
@@ -336,7 +339,7 @@ class CoordinationService:
             # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
-        methode, empreintes = self._method_for(project_id, root), []
+        methode, empreintes = self._method_for(project_id, root, idea), []
         if parent_id is None and reprise:
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
             from framing_sources import empreinte, relever
@@ -547,7 +550,7 @@ class CoordinationService:
                  and all(c["status"] == "met" for c in review.get("criteria", [])))
         return "prouvé" if clean else "à vérifier"
 
-    def method(self, project_id: str | None) -> dict:
+    def method(self, project_id: str | None, idea: str = "") -> dict:
         """Référentiel du projet, rejoué depuis les cadrages validés, et état des sept phases."""
         import method
         from orchestrator import lot_title
@@ -562,13 +565,13 @@ class CoordinationService:
 
         items = method.reference(framings, outcome)
         return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),
-                "text": method.as_text(items, runs, lot_title)}
+                "text": method.as_text(items, runs, lot_title, idea)}
 
-    def _method_for(self, project_id: str, root: str) -> dict:
+    def _method_for(self, project_id: str, root: str, idea: str = "") -> dict:
         """Référentiel transmis à la réflexion, avec ce que l'historique local laisse de côté."""
         from local_history import active, left_out
 
-        state = self.method(project_id)
+        state = self.method(project_id, idea)
         left = left_out(root) if active(root) else []
         if left:
             shown = ", ".join(left[:8]) + (f" et {len(left) - 8} autre(s)" if len(left) > 8 else "")
@@ -631,10 +634,15 @@ class CoordinationService:
         return facts(idea, root, technologies=self.technologies(root),
                      measure=self.last_measure(project_id, root), search=self.last_search(project_id))
 
+    # Ce qui se sait sans ouvrir le dossier : missions, référentiel et avancement.
+    UNREAD = {"tools": [], "tools_error": "", "found": {}, "listing": None, "partial": True,
+              "base": {"nature": "", "branch": "", "rows": [], "readme": ""}}
+
     def workspace(self, project_id: str | None, root: str, known: dict | None = None) -> dict:
         """Ce que Projet et Structure montrent : missions, outils et quarantaine réels.
 
         ``known`` est une lecture précédente : ses outils sont repris sans relire le dossier avec Git.
+        ``UNREAD`` à sa place affiche tout de suite les registres, le temps de lire le dossier.
         """
         runs = self.runs.runs(project_id) if project_id else []
         try:
@@ -655,13 +663,14 @@ class CoordinationService:
                 found = traces(root)
             except OSError:
                 found = {}
-        tree = self.structure(project_id, found, root, listing)
+        partial = bool(known and known.get("partial"))
+        tree = self.structure(project_id, found, None if partial else root, listing, reread=known is None)
         if known is None:
             base = self._foundations(project_id, root, found, tools, tree)
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),
                 "held": self.quarantine.held(root), "method": self.method(project_id),
                 "found": found, "listing": listing,
-                "structure": tree, "base": base}
+                "structure": tree, "base": base, "partial": partial}
 
     def _foundations(self, project_id: str | None, root: str, found: dict, tools: list, tree: dict) -> dict:
         """Fondations réellement présentes et manques utiles à ce projet : workspace.foundations."""
@@ -689,7 +698,7 @@ class CoordinationService:
             return None
 
     def structure(self, project_id: str | None, found: dict | None = None,
-                  root: str | None = None, listing: tuple | None = None) -> dict:
+                  root: str | None = None, listing: tuple | None = None, reread: bool = True) -> dict:
         """Arbre du projet : validé, proposé ou seulement détecté dans les fichiers ; rien d'ajouté."""
         from datetime import datetime, timezone
 
@@ -728,10 +737,11 @@ class CoordinationService:
         proposed = last["payload"].get("method") or [] if waiting else []
         ecarts, changes = (), 0
         if root and items:
-            changes = self._documents_changes(project_id, root)
-        relire = listing is None
+            if reread or (project_id, root) not in self._changes:
+                self._changes[project_id, root] = self._documents_changes(project_id, root)
+            changes = self._changes[project_id, root]
         listing = listing or (self._listing(root) if root else None)
-        couvert = self._couverture(items, root, relire)
+        couvert = self._couverture(project_id, items, root, reread)
         if listing:
             try:
                 ecarts = method.incoherences(items, runs, *listing)
@@ -748,7 +758,7 @@ class CoordinationService:
         for ecart in ecarts:   # dit aussi sur l'élément concerné
             if ecart["element"] in par_id:
                 par_id[ecart["element"]]["lines"].insert(1, ("À consolider", ecart["detail"]))
-        manquent = sum(len(oublis) for _, _, oublis in (couvert or {}).values())
+        manquent = sum(not s["ecartee"] for _, _, oublis in (couvert or {}).values() for s in oublis)
         return {"nodes": nodes, "manquent": manquent,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,

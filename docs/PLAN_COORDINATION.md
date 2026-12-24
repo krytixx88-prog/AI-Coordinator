@@ -157,7 +157,7 @@ Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; i
 
 
 ### Lot 9 — essais à faire ensemble
-Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0rc3, avec la sélection et la bascule par modèle.
+Ils demandent la présence de l'utilisateur. Protocoles des missions réelles : [VALIDATION_V1](VALIDATION_V1.md#qualification-finale-du-produit).
 
 1. ~~Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.~~ Fait le 24 décembre : [preuve](PACKAGING_V1.md).
 2. Demande « Reprendre l'existant » sur FICSIT AI faite par l'utilisateur le 24 décembre : proposition enregistrée à 7 h 55, 145 lignes de référentiel, aucune question. Validée par l’utilisateur à 8 h 02, sans mission. Reste à comparer Structure à ce que vous savez du projet.
@@ -299,10 +299,46 @@ L'avancement dit s'il est déclaré, estimé ou vérifié : FICSIT AI, 28 étape
 partagent la même liste. Le détail donne texte entier, sources, preuve et contradictions. « Poursuivre ce chantier » transmet objectif, prérequis, travail déjà fait et sources.
 Couverture mesurée sans IA sur les vrais documents : 2 sections fondatrices citées sur 86 (exigences 2 sur 63, architecture 0 sur 20, vision 0 sur 3). Le relevé
 ne lisait que les documents de suivi ; il transmet maintenant ces 86 sections. Limite : la mesure compte les citations, pas le sens ; un élément tiré de la feuille
-de route peut couvrir la même idée. Une nouvelle reprise reste à lancer par l'utilisateur.
+de route peut couvrir la même idée. Reprise faite ensuite : C14.
 
 **Contrôles de C8 à C12, 24/12.** Suite complète Windows/Python 3.12 : 494 réussis, 1 ignoré (lien symbolique, expliqué en C8), 0 échec, en 8 parts parallèles.
 Écrans regardés sur une copie des données réelles. FICSIT AI inchangé. IA simulées dans les tests ; aucun appel réel fait pour ces lots.
+
+**C13, grands projets et découpage, 24/12.** Dépôts fabriqués, IA simulée, mêmes commandes avant et après sur ce PC.
+| Projet | Avant | Après |
+|---|---|---|
+| 1 000 fichiers, 160 éléments | Demande préparée en 4 s | 4 s, 58 000 caractères |
+| 8 000 fichiers, 1 000 éléments | **Refusée** après 16 s : demande trop grande | Acceptée, 8 s |
+| 40 000 fichiers, 3 000 éléments | **Non aboutie** en 95 s | Acceptée, 23 à 27 s ; écran figé 0,3 s en naviguant, contre 1,7 s |
+
+- **Causes corrigées.** Référentiel transmis en entier ; liste sans fin des documents non lus (72 000 caractères sur 163 000) ; un processus Git par document ; copie de lecture par archive ; recherche quadratique dans Structure.
+- **Référentiel borné à 45 000 caractères.** Au-delà : règles d'abord, puis ce qui touche la demande. Le nombre d'éléments laissés est dit à l'IA. FICSIT AI, 22 000 caractères, reste transmis en entier.
+- **Regroupement.** Des lots simples, de même niveau, sans dépendance intermédiaire, partagent un appel : 8 fichiers et 6 000 caractères de consignes au plus. Conception, sujets sensibles et niveaux différents restent séparés. Chaque lot garde son état, ses fichiers et son enregistrement. Plans tirés au hasard : 2,2 appels pour 3 lots, 4,2 pour 8. Plan réel de `31111c0a` : 3 pour 3, rien de regroupable.
+- **Contrepartie.** Deux lots regroupés ne s'exécutent plus en parallèle : moins d'appels, parfois plus de temps.
+- **Missions trop grandes.** Le cadrage limite à 8 lots et liste la suite en missions ordonnées, sans rien abandonner : consigne donnée à l'IA, pas encore observée en réel.
+- **Contexte partagé.** Un lot reçoit en entier le compte rendu dont il dépend, 500 caractères des autres. Une longue différence est répartie entre les fichiers : le contrôleur les voit tous, chaque coupe est dite.
+- **Déjà acquis, conservé.** Tests et compilations une fois par version, pas par lot ; lots séparés en parallèle, deux au plus.
+- **Non démontré.** Gain avec de vraies IA, qualité d'un appel regroupé, grand projet réel.
+
+**C14, couverture des demandes du 24/12.** Confrontation documentation, code, tests, preuves réelles ; seuls les manques demandent une suite.
+| Demande | Où | Tests | Preuve réelle | Manque |
+|---|---|---|---|---|
+| Catalogue des IA, modes d'accès | `ai_referential.json`, AgentPool | `test_the_referential_is_sourced…`, `test_nothing_but_a_subscription…` | Claude, Ollama | Codex et Antigravity : forfaits épuisés |
+| Installer et connecter une IA | IA et abonnements | États et actions testés | Aucune | Installations assistées jamais essayées |
+| Télémétrie locale | `telemetrie.py` | `test_the_journal_is_bounded…` | Démarrage ralenti de la rc5 retrouvé | Une nuit complète |
+| Tests instables, sans question technique | Orchestrateur | `test_a_test_that_fails_only_in_series…` | Constat rejoué sur la mission | Mission complète (E1) |
+| Outils justifiés par projet | Outils du projet | `test_relevance_comes_from_local_facts` | FICSIT AI, copie | Veille hebdomadaire GitHub non observée |
+| Indicateurs utiles, animation commune | [UX_UI_V1](UX_UI_V1.md) | `test_l_indicateur_ne_tourne_que…` | Écrans regardés | Avis de l'utilisateur |
+| Page Projet adaptative | C10 | `test_page_projet_adapte_son_ordre…`, `test_premier_affichage…` | FICSIT AI, copie | Avis de l'utilisateur |
+| Structure : déclaré, estimé, vérifié | C12 | `test_imported_elements_are_never…`, `test_couverture_suit…` | FICSIT AI, copie | — |
+| Fiabilité du rapport, second contrôle | C11 | `test_fiabilite.py` | Rapport `31111c0a` rejoué | Second contrôle par une autre IA (E3) |
+| Grands projets, missions groupées | C13 | `test_joined_lots…`, `test_a_huge_reference…` | Aucune | E4 |
+| Qualification finale | [VALIDATION_V1](VALIDATION_V1.md) | — | Statuts datés | Trois missions, 0 sur 3 |
+
+**Référentiel FICSIT AI.** Reprise réelle sur une copie : un appel, 129 s, 39 lignes. La proposition est déposée dans l'application, **non validée** : l'utilisateur décide. Couverture avant : 2 sections sur 86 ; après validation : 60 citées, les autres écartées avec leur raison ou couvertes par un élément existant.
+**Défauts trouvés en route.** Démarrage figé 1,5 à 2 s avec la rc5 : première lecture passée en arrière-plan. Fermeture refusée après 20 s si une tâche finissait au même instant : reproduite, corrigée.
+Lecture relancée sans fin quand elle durait plus de 3 s, donc sur un grand projet : reproduite, corrigée.
+**Contrôles de C13 et C14.** Suite complète Windows/Python 3.12 en dix parts : 508 réussis, 1 ignoré (lien symbolique, C8) ; un nouveau test trop pressé sous charge, corrigé puis rejoué avec son groupe. Aucune part n'a appelé une vraie IA. FICSIT AI et `main` inchangés.
 
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.

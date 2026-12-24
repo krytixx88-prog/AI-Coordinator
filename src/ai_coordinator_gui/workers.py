@@ -17,7 +17,7 @@ class TaskWorker(QObject):
 
     def __init__(self, fn: Callable[[], Any]) -> None:
         super().__init__()
-        self._fn = fn
+        self._fn, self.over = fn, False
 
     @Slot()
     def run(self) -> None:
@@ -29,10 +29,12 @@ class TaskWorker(QObject):
         except Exception as exc:
             telemetrie.note("action_echouee", action=name, erreur=type(exc).__name__, message=str(exc),
                             duree_s=round(time.monotonic() - began, 1))
+            self.over = True   # avant le signal : une fermeture au même instant doit le voir
             self.failed.emit(str(exc) or type(exc).__name__)
             return
         if time.monotonic() - began > 2:
             telemetrie.note("action", action=name, duree_s=round(time.monotonic() - began, 1))
+        self.over = True
         self.finished.emit(result)
 
 
@@ -128,6 +130,6 @@ class TaskRunner(QObject):
         if self._worker is not None:
             self._worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
             self._worker.failed.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-        if self._outcome is not None:
+        if self._outcome is not None or self._worker is not None and self._worker.over:
             thread.quit()
         return bool(thread.wait(timeout_ms))

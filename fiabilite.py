@@ -103,7 +103,8 @@ def examine(run, steps, calls, files, tracked, *, problems=(), reserves=(), tip=
     elif review:
         add(CONFIRMED, 'Le contrôle vient d’une autre IA que la réalisation.', review.get('agent', ''))
 
-    made = {s['id'] for s in steps if s['agent'] not in ('', 'local') and s['state'] == 'completed' and s['kind'] != 'framing'}
+    made = {s['id'] for s in steps if s['agent'] not in ('', 'local') and s['state'] == 'completed' and s['kind'] != 'framing'
+            and 'avec' not in (s['detail'] or {})}
     if made - {c['step_id'] for c in calls if c['outcome'] == 'ok'}:
         add(CHECK, 'Des appels à une IA manquent dans la comptabilité.', 'Étape réalisée sans appel enregistré.')
     elif calls:

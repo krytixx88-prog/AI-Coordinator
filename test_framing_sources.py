@@ -121,3 +121,30 @@ def test_reuse_skips_unchanged_documents_and_detects_changes(checkout):
                    check=True, capture_output=True)
     etat = etat_sources(checkout, {c: o for c, o in precedents.items()})
     assert not etat['inchange'] and etat['disparus'] == ['TASKS.md']
+
+
+def test_a_survey_reads_many_documents_with_few_git_processes(checkout, monkeypatch):
+    import framing_sources as f
+    _commit(checkout, {f'docs/CHANTIER_{n}.md': f'# Suivi {n}\n\n- Chantier {n} reste a faire\n' for n in range(30)}
+            | {'docs/CAHIER.md': '# Cahier\n\n## Regle\n\nToujours hors ligne.\n'})
+    f.BLOBS.clear()
+    calls, real = [], f.subprocess.run
+    monkeypatch.setattr(f.subprocess, 'run', lambda cmd, **k: (calls.append(cmd), real(cmd, **k))[1])
+    found = f.relever(checkout)['elements']
+    assert sum('cat-file' in c for c in calls) <= 3
+    assert any(e['genre'] == 'section' and 'Toujours hors ligne' in e['texte'] for e in found.values())
+
+
+def test_unread_documents_are_counted_not_all_named():
+    from framing import names
+    assert names(['a', 'a', 'b']) == ['a', 'b']
+    said = names([f'{n}.md' for n in range(1000)])
+    assert len(said) == 61 and '940 autres' in said[-1]
+
+
+def test_reading_copy_leaves_the_project_index_alone(checkout):
+    from reflection import snapshot
+    before = (checkout / '.git' / 'index').read_bytes()
+    with snapshot(checkout, 'HEAD') as (folder, files):
+        assert files and {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()} == files
+    assert (checkout / '.git' / 'index').read_bytes() == before

@@ -341,6 +341,8 @@ class CoordinationGuiTests(unittest.TestCase):
         import threading
 
         service, button, home = self.vm.coordination, self.win.dashboard_view.refresh_btn, threading.get_ident()
+        self.attendre(lambda: self.win._workspace[1] is not None and not self.win._workspace[1]["partial"])
+        self.attendre(button.isEnabled)
         release, seen, original = threading.Event(), [], service.tools
 
         def slow(*args, **kwargs):
@@ -717,7 +719,7 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_page_projet_adapte_son_ordre_et_montre_des_fondations_reelles(self) -> None:
         home = self.win.dashboard_view
         self.win.navigate_to("dashboard")
-        self.attendre(lambda: bool(home.base_row.facts))
+        self.attendre(lambda: bool(getattr(home.base_row, "facts", None)))   # lues après l'ouverture, sans bloquer
         rows = {name: (state, text) for name, state, text in home.base_row.facts}
         self.assertEqual(rows["Dossier local"][0], "ok")
         self.assertIn(str(self.root.name), rows["Dossier local"][1])
@@ -751,6 +753,76 @@ class CoordinationGuiTests(unittest.TestCase):
         self.attendre(lambda: bool(view._trust and view._trust[1] and view._trust[1]["bloque"]))
         self.assertFalse(view.buttons["integrate"].isEnabled())
         self.assertIn("non fiable", view.trust_text.text())
+
+    def test_premier_affichage_sans_lire_le_dossier_sur_le_fil_de_l_ecran(self) -> None:
+        service, lectures = self.vm.coordination, []
+        reel = service._listing
+
+        def lire(root):
+            lectures.append(threading.get_ident())
+            return reel(root)
+
+        with patch.object(service, "_listing", side_effect=lire):
+            self.assertTrue(service.workspace(self.vm.active_project_id, str(self.root), service.UNREAD)["partial"])
+            self.assertEqual(lectures, [])
+            self.win._workspace = (None, None)
+            self.win._update_workspace()
+            self.assertEqual(lectures, [])
+            self.attendre(lambda: bool(lectures) and not self.win._workspace[1]["partial"])
+        self.assertNotIn(threading.get_ident(), lectures)
+
+    def test_une_lecture_longue_ne_se_relance_pas_sans_fin(self) -> None:
+        """Grand projet : la surveillance passe plusieurs fois pendant une lecture ; une seule suffit."""
+        service, win, lectures = self.vm.coordination, self.win, []
+        self.attendre(lambda: not win._read_runner.busy() and not win._workspace[1]["partial"])
+        reel = service.workspace
+
+        def lente(*args):
+            if args[2] is None:
+                lectures.append(1)
+                time.sleep(0.4)
+            return reel(*args)
+
+        with patch.object(service, "workspace", side_effect=lente), patch.object(win, "isActiveWindow", return_value=True):
+            win._read_stamp = None   # le projet vient de changer
+            fin = time.monotonic() + 3
+            while time.monotonic() < fin:
+                win._watch()
+                self.app.processEvents()
+                time.sleep(0.02)
+            self.attendre(win.dashboard_view.refresh_btn.isEnabled)
+        self.assertEqual(len(lectures), 1)
+
+    def test_couverture_suit_les_documents_quand_le_projet_change(self) -> None:
+        service, items = self.vm.coordination, [{"id": "M1", "text": "But [VISION.md:1]", "state": "ouvert"}]
+        for contenu, total in (("# Vision\n\n## But\n\nAider.\n", 1), ("# Vision\n\n## But\n\nAider.\n\n## Public\n\nTous.\n", 2)):
+            (self.root / "VISION.md").write_text(contenu, encoding="utf-8")
+            self.sh(self.root, "add", "--", "VISION.md")
+            self.sh(self.root, "commit", "-m", "vision")
+            mesure = service._couverture(None, items, str(self.root), True)
+            self.assertGreaterEqual(mesure["vision"][1], total)
+            apres = mesure["vision"][1]
+        self.assertGreater(apres, 1)
+
+    def test_fermer_quand_une_tache_vient_de_finir(self) -> None:
+        """Fin émise mais pas encore reçue par l'écran : la fermeture attendait 20 s, puis était refusée."""
+        runner = self.win.missions_view._deep_runner
+        runner.start(lambda: None, lambda _: None, lambda _: None)
+        time.sleep(0.5)   # la boucle d'événements n'a rien traité
+        debut = time.monotonic()
+        self.assertTrue(runner.shutdown(3000))
+        self.assertLess(time.monotonic() - debut, 2)
+
+    def test_fermer_pendant_un_second_controle(self) -> None:
+        from orchestrator import Control
+
+        view, arrete = self.win.missions_view, threading.Event()
+        view._deep_control = Control()
+        with patch.object(view._deep_control, "stop", side_effect=arrete.set):
+            view._deep_runner.start(lambda: arrete.wait(20), lambda _: None, lambda _: None)
+            debut = time.monotonic()
+            self.assertTrue(view.shutdown())
+        self.assertLess(time.monotonic() - debut, 5)
 
     def test_ajouter_un_projet_importe_ou_cree_sans_ia(self) -> None:
         from ai_coordinator_gui.widgets.add_project import AddProjectDialog

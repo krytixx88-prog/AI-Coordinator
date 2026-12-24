@@ -142,6 +142,7 @@ class MainWindow(QMainWindow):
 
         # Reprise après le retour du forfait : lue une fois par minute, hors de l'interface.
         self._resume_runner, self._read_runner, self._read_again = TaskRunner(self), TaskRunner(self), False
+        self._read_stamp, self._read_at = None, time.monotonic()   # rien de lu encore
         self._resume_timer = QTimer(self)
         self._resume_timer.setInterval(60_000)
         self._resume_timer.timeout.connect(self._resume_due)
@@ -263,8 +264,10 @@ class MainWindow(QMainWindow):
         data = None
         if service is not None and project is not None and project.root_path:
             root, known = self._workspace
-            data = service.workspace(project.coordination_id, project.root_path,
-                                     known if not reread and root == project.root_path else None)
+            if root != project.root_path:   # premier affichage : les registres tout de suite, le dossier ensuite
+                known, reread = service.UNREAD, False
+                QTimer.singleShot(0, lambda: self._reread(quiet=True))
+            data = service.workspace(project.coordination_id, project.root_path, None if reread else known)
             self._workspace = (project.root_path, data)
         self.dashboard_view.update_workspace(data, service.lot_title if service else str,
                                              service.overview if service else None)
@@ -287,7 +290,7 @@ class MainWindow(QMainWindow):
         if self._signature() != self._seen:
             self._update_workspace(reread=False)
         # Version changée hors de l'application, ou lecture vieille de dix minutes : relire seul, sans bloquer.
-        if self.isActiveWindow() and (self._stamp() != self._read_stamp or time.monotonic() - self._read_at > 600):
+        if self.isActiveWindow() and not self._read_runner.busy() and (self._stamp() != self._read_stamp or time.monotonic() - self._read_at > 600):
             self._reread(quiet=True)
 
     def _stamp(self) -> tuple:
@@ -413,14 +416,14 @@ class MainWindow(QMainWindow):
 
         def failed(message: str) -> None:
             self.dashboard_view.refresh_btn.setEnabled(True)
-            self._read_stamp, self._read_at = stamp, time.monotonic()   # ne pas réessayer en boucle
+            self._read_stamp, self._read_at, self._read_again = stamp, time.monotonic(), False   # ne pas réessayer en boucle
             self.statusBar().showMessage(f"Lecture impossible : {message}")
 
         if self._read_runner.start(work, done, failed):
             self.dashboard_view.refresh_btn.setEnabled(False)
             if not quiet:
                 self.statusBar().showMessage("Lecture du projet…")
-        elif not quiet:
+        else:   # la lecture en cours concerne peut-être un autre projet : la suivante la remplacera
             self._read_again = True
 
     def refresh_all(self, summary: DashboardSummary | None = None, *, reread: bool = True) -> None:
@@ -443,6 +446,7 @@ class MainWindow(QMainWindow):
         self._beat_timer.stop()   # attendre une activité à la fermeture n'est pas une lenteur de l'écran
         began = time.monotonic()
         stopped = [self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
+                   self.missions_view.shutdown(),
                    self.catalog_view.shutdown()]
         if self._vm.coordination is not None:
             stopped.append(self._vm.coordination.shutdown())

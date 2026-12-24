@@ -381,9 +381,6 @@ class RunStore:
                        (run_id, step_id, time.time(), agent, model, level, duration_s, sent_chars, tokens_out, outcome,
                         tokens_in))
 
-    def calls(self, run_id):
-        return self._rows('SELECT * FROM calls WHERE run_id=? ORDER BY id', (run_id,))
-
     def update_run(self, run_id, **values):
         self._update('runs', run_id, values)
 
@@ -489,6 +486,19 @@ def clip(text, limit):
         return text
     kept = text[:limit].rsplit(None, 1)[0]
     return f'{kept}\n[… {len(text) - len(kept)} caractères non repris]'
+
+
+def share(diff, limit):
+    """A long difference cut fairly: small files whole, the largest cut and named, none hidden behind the others."""
+    parts = re.split(r'(?m)^(?=diff --git )', diff)
+    parts, room, kept = [p for p in parts if p], limit, {}
+    for left, index in zip(range(len(parts), 0, -1), sorted(range(len(parts)), key=lambda i: len(parts[i]))):
+        part = parts[index]
+        if len(part) > room // left:
+            part = part[:room // left].rsplit('\n', 1)[0] + '\n[Suite de ce fichier non transmise : le lire dans le dossier.]\n'
+        kept[index] = part
+        room = max(0, room - len(part))
+    return ''.join(kept[i] for i in range(len(parts)))
 
 
 def clip_title(title, limit):
@@ -694,6 +704,45 @@ def levels(plan):
                 done.add(step['lot'])
                 del left[step['lot']]
     return result
+
+
+NOTE_CHARS = 500           # what a lot is told of the others it does not build on
+BATCH_FILES, BATCH_CHARS = 8, 6000   # beyond, one call would hold too much to do or to check well
+
+
+def batches(plan, tested, done=()):
+    """The same plan with light, compatible lots joined: one call instead of several, nothing dropped.
+
+    Joined only when each may go to the same modest level and nothing else has to come between them."""
+    done, left, result, lead = set(done), [], [], {}
+    waiting, seen = [s for s in sorted(plan, key=lambda s: s['lot']) if s['lot'] not in done], set(done)
+    while waiting:      # the user's order, as far as dependencies allow; check_plan refused any loop
+        ready = next(s for s in waiting if set(s['depends_on']) <= seen)
+        left.append(ready)
+        seen.add(ready['lot'])
+        waiting.remove(ready)
+    light = lambda s: s['changes_files'] and s['files'] and needed(s, tested=tested) < ADVANCED
+    while left:
+        first = left.pop(0)
+        batch, files = [first], set(first['files'])
+        if light(first):
+            for step in list(left):
+                own = {s['lot'] for s in batch}
+                if (light(step) and needed(step, tested=tested) == needed(first, tested=tested)
+                        and set(step['depends_on']) <= done | own and len(files | set(step['files'])) <= BATCH_FILES
+                        and sum(len(s['instructions']) for s in (*batch, step)) <= BATCH_CHARS):
+                    batch.append(step)
+                    files |= set(step['files'])
+                    left.remove(step)
+        own = {s['lot'] for s in batch}
+        lead |= dict.fromkeys(own, first['lot'])
+        done |= own
+        result.append(first if len(batch) == 1 else {
+            **first, 'with': [s['lot'] for s in batch[1:]], 'files': sorted(files),
+            'depends_on': sorted({d for s in batch for d in s['depends_on']} - own),
+            'instructions': 'Réalise ces lots dans le même passage, sans en oublier un ; ton résumé les reprend un par un.\n\n'
+            + '\n\n'.join(f'Lot {s["lot"] + 1}, {s["title"]}\n{s["instructions"]}' for s in batch)})
+    return [{**s, 'depends_on': sorted({lead[d] for d in s['depends_on'] if d in lead})} for s in result]
 
 
 def check_plan(plan, lots):
@@ -1299,7 +1348,14 @@ class Orchestrator:
                 'appelée et rien n’a été livré. Reprenez la mission pour la faire corriger, ou arrêtez-la.')
 
     def _develop(self, run_id, payload, control):
-        for group in levels(self.runs.run(run_id)['plan']):
+        run = self.runs.run(run_id)
+        done = [s['lot'] for s in self.runs.steps(run_id) if s['lot'] is not None and s['state'] == 'completed']
+        plan = batches(run['plan'], bool(run['commands']), done)
+        joined = [s for s in plan if s.get('with')]
+        if joined:
+            self.runs.event(run_id, 'Étapes regroupées, un seul appel chacune : ' + ' ; '.join(
+                ' et '.join(str(n + 1) for n in (s['lot'], *s['with'])) for s in joined) + '.')
+        for group in levels(plan):
             todo = [s for s in group if self._step(run_id, lot=s['lot'])['state'] != 'completed']
             if len(todo) > 1 and all(s['changes_files'] for s in todo):
                 self._parallel(run_id, payload, todo, control)
@@ -1333,7 +1389,8 @@ class Orchestrator:
                     self._advance(run_id, repo)
                 except RuntimeError:
                     self._reset(repo, self.runs.run(run_id)['head_sha'])
-                    self.runs.update_step(step['id'], state='pending')
+                    for n in (lot, *next(s for s in group if s['lot'] == lot).get('with', ())):
+                        self.runs.update_step(self._step(run_id, lot=n)['id'], state='pending')
                     self.runs.event(run_id, f'Lot {lot + 1} : conflit, étape refaite à la suite.')
             self._drop_worktree(repo, folders[lot])
         if failure is not None:
@@ -1352,8 +1409,13 @@ class Orchestrator:
         run = self.runs.run(run_id)
         step = self._step(run_id, lot=spec['lot'])
         base = self._git(folder, 'rev-parse', 'HEAD').strip()
-        notes = [{'lot': s['lot'], 'titre': s['title'], 'résultat': (s['detail'] or {}).get('text', '')}
-                 for s in self.runs.steps(run_id) if s['lot'] is not None and s['state'] == 'completed']
+        # What this lot builds on is given whole; of the others, enough to know they exist: their work is in the folder.
+        done = [s for s in self.runs.steps(run_id) if s['lot'] is not None and s['state'] == 'completed']
+        base_lots = {d for s in run['plan'] if s['lot'] in (spec['lot'], *spec.get('with', ())) for d in s['depends_on']}
+        base_lots |= {s['detail']['avec'] for s in done if s['lot'] in base_lots and 'avec' in (s['detail'] or {})}
+        notes = [{'lot': s['lot'], 'titre': s['title'], 'résultat': clip(
+            (s['detail'] or {}).get('text', ''), 20000 if s['lot'] in base_lots else NOTE_CHARS)}
+                 for s in done if 'avec' not in (s['detail'] or {})]
         prompt = ((BUILD_RULES if spec['changes_files'] else ANALYSIS_RULES)
                   + self._brief(payload, etape=spec, etapes_terminees=notes))
         level = needed(spec, tested=bool(run['commands']))
@@ -1377,7 +1439,15 @@ class Orchestrator:
                     'unplanned': [f for f in files if f not in planned]})
                 if integrate:
                     self._advance(run_id, folder)
-            self._mission(run, spec['lot'], 'review')
+                now = self._step(run_id, lot=spec['lot'])
+                for lot in spec.get('with', ()):   # same call, same commit: said on each, counted once
+                    own = {f.replace('\\', '/') for f in next(s for s in run['plan'] if s['lot'] == lot)['files']}
+                    self.runs.update_step(self._step(run_id, lot=lot)['id'], state='completed', agent=now['agent'], model=now['model'],
+                                          level=now['level'], reason=now['reason'], detail={
+                                              'text': f'Réalisé dans le même appel que l’étape {spec["lot"] + 1}, dont le compte rendu couvre les deux.',
+                                              'files': [f for f in files if f in own], 'commit': sha, 'avec': spec['lot']})
+            for lot in (spec['lot'], *spec.get('with', ())):
+                self._mission(run, lot, 'review')
         return self._git(folder, 'rev-parse', 'HEAD').strip()
 
     def _changes(self, folder):
@@ -1582,7 +1652,7 @@ class Orchestrator:
         names = self._git(repo, 'diff', '--stat', run['base_sha'], run['head_sha'])
         diff = self._git(repo, 'diff', run['base_sha'], run['head_sha'])
         if len(diff) > MAX_DIFF_CHARS:
-            diff = diff[:MAX_DIFF_CHARS] + '\n[Différence tronquée : lire les fichiers concernés.]'
+            diff = share(diff, MAX_DIFF_CHARS)
         return names + '\n' + diff
 
     def _review(self, run_id, payload, control, *, other=False):

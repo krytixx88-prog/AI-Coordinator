@@ -25,6 +25,8 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
    déjà, la mission se met en pause et propose de modifier la commande ou de continuer.
 3. **Plan.** Une étape par lot validé : consigne complète, fichiers, dépendances, difficulté. Le plan est
    refusé s'il ne couvre pas exactement les lots ou contient une boucle.
+   Des lots simples et compatibles sont ensuite réunis dans un même appel, sans perdre leur suivi :
+   [limites et mesures](PLAN_COORDINATION.md).
 4. **Réalisation.** Dans un clone privé. Deux étapes sans fichier commun peuvent avancer ensemble ; un
    conflit fait refaire l'étape à la suite. Les fichiers sensibles (`.env`, `.git`, workflows GitHub)
    et les liens (symboliques ou jonctions Windows) sont refusés. Avant chaque remise à zéro, un lien qui sort du dossier

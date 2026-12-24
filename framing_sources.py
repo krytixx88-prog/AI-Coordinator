@@ -13,6 +13,7 @@ import posixpath
 import re
 import unicodedata
 import subprocess
+from functools import lru_cache
 from pathlib import PurePosixPath
 
 from local_history import prefix
@@ -38,6 +39,31 @@ def _git(root, *args):
                           timeout=15, check=True)
 
 
+BLOBS: dict = {}            # {oid: bytes} : a content never changes under its Git id
+BLOBS_MAX = 400
+
+
+def blobs(root, oids):
+    """Contents of several documents through one Git process instead of one each."""
+    voulus = [o for o in dict.fromkeys(oids) if o not in BLOBS]
+    if voulus:
+        if len(BLOBS) + len(voulus) > BLOBS_MAX:
+            BLOBS.clear()
+            voulus = list(dict.fromkeys(oids))
+        flux = subprocess.run(['git', *prefix(root), 'cat-file', '--batch'], input=('\n'.join(voulus) + '\n').encode('ascii'),
+                              capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                              timeout=30, check=True).stdout
+        debut = 0
+        for oid in voulus:
+            fin = flux.index(b'\n', debut)
+            entete = flux[debut:fin].split()
+            if len(entete) != 3:
+                raise ValueError(f'Document illisible dans Git : {oid[:12]}')
+            debut = fin + 1 + int(entete[2]) + 1
+            BLOBS[oid] = flux[fin + 1:debut - 1]
+    return {o: BLOBS[o] for o in oids}
+
+
 def _score(chemin):
     """Generic role order, independent of one project's document layout.
 
@@ -57,11 +83,17 @@ def _score(chemin):
     return 5
 
 
+@lru_cache(maxsize=8)
+def _arbre(root, revision):
+    """Files of one commit: its content never changes."""
+    return _git(root, 'ls-tree', '-r', '-z', '-l', revision).stdout
+
+
 def inventaire(root):
     """(revision, {path: (oid, size)}) for tracked UTF-8 documents of HEAD."""
     revision = _git(root, 'rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
     documents = {}
-    for record in _git(root, 'ls-tree', '-r', '-z', '-l', revision).stdout.split(b'\0'):
+    for record in _arbre(str(root), revision).split(b'\0'):
         if not record:
             continue
         meta, raw_path = record.split(b'\t', 1)
@@ -215,7 +247,8 @@ def empreinte(element):
     return hashlib.sha256((element['source'] + '\0' + element['texte']).encode()).hexdigest()[:12]
 
 
-FONDATEURS_MAX = 16000     # characters kept for the sections of the founding documents
+FONDATEURS_MAX = 40000     # characters kept for the sections of the founding documents
+SECTION_MAX = 420          # one of them: its heading and what it states first
 FONDATEURS = (('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT|DECISION'),
               ('architecture', r'ARCHITECT|(^|/)ADR|SYSTEME|CONCEPTION'),
               ('vision', r'VISION|PRODUIT|PRODUCT(?!ION)|OBJECTIF'))
@@ -226,17 +259,27 @@ def sections_fondatrices(root, documents=None):
 
     A tracking survey misses them: they hold prose, not rows of work. {source, ligne, fin, niveau, texte, phase}"""
     documents = documents if documents is not None else inventaire(root)[1]
-    trouves = []
+    trouves, retenus = [], []
     for chemin in sorted(documents, key=lambda c: (c.count('/'), c.lower())):
         nom = ''.join(c for c in unicodedata.normalize('NFD', chemin) if not unicodedata.combining(c)).upper()
         phase = next((p for p, motif in FONDATEURS if re.search(motif, nom)), None)
         if phase is None or not chemin.lower().endswith(('.md', '.rst', '.txt')) or nom.startswith(('TEST', 'DOCS/ARCHIVE', 'ARCHIVE')):
             continue
-        texte = _git(root, 'cat-file', 'blob', documents[chemin][0]).stdout.decode('utf-8', 'replace')
-        titres = [e for e in relever_document(texte) if e['genre'] == 'titre']
+        retenus.append((chemin, phase))
+    contenus = blobs(root, [documents[c][0] for c, _ in retenus])
+    for chemin, phase in retenus:
+        texte = contenus[documents[chemin][0]].decode('utf-8', 'replace')
+        releves = relever_document(texte)
+        titres = [e for e in releves if e['genre'] == 'titre']
         utiles = [t for t in titres if t['niveau'] == 2] or titres
         for titre, suivant in zip(utiles, [*utiles[1:], {'ligne': len(texte.splitlines()) + 1}]):
-            trouves.append({**titre, 'genre': 'section', 'source': chemin, 'phase': phase, 'fin': suivant['ligne'] - 1})
+            dedans = [e['texte'] for e in releves if titre['ligne'] < e['ligne'] < suivant['ligne']]
+            contenu = ' ; '.join([titre['texte'], *dedans])
+            contenu = ' '.join(contenu.split())
+            contenu = contenu if len(contenu) <= SECTION_MAX else contenu[:SECTION_MAX].rsplit(' ', 1)[0] + '…'
+            trouves.append({**titre, 'texte': contenu, 'titre': titre['texte'].split(' — ')[0], 'genre': 'section',
+                            'source': chemin, 'phase': phase, 'fin': suivant['ligne'] - 1,
+                            'empreinte': empreinte({'source': chemin, 'texte': contenu})})
     return trouves
 
 
@@ -252,11 +295,13 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
 
     def lire(chemin):
         if chemin not in lus:
-            data = _git(root, 'cat-file', 'blob', documents[chemin][0]).stdout
+            data = blobs(root, [documents[chemin][0]])[documents[chemin][0]]
             lus[chemin] = data.decode('utf-8', 'replace') if b'\x00' not in data else ''
         return lus[chemin]
 
     coeur = [c for c in selection(documents) if _score(c) == 0]
+    if coeur:
+        blobs(root, [documents[c][0] for c in coeur][:BLOBS_MAX])
     ancres, cites = {}, []
     for chemin in coeur:
         for cible, section in LIEN.findall(lire(chemin)):
@@ -271,6 +316,11 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     suivis = [c for c in selection(documents) if _score(c) == 1 and c not in coeur]
     ordre = [*cites, *(c for c in suivis if c not in cites)]
     tout, tables = (lambda e: True), (lambda e: e.get('suivi'))
+    attendus = [c for c in dict.fromkeys((*coeur, *ordre)) if c not in lus and (precedents or {}).get(c) != documents[c][0]]
+    for debut in range(0, len(attendus), BLOBS_MAX // 2):      # one Git process per batch, not one per document
+        lot = attendus[debut:debut + BLOBS_MAX // 2]
+        contenus = blobs(root, [documents[c][0] for c in lot])
+        lus.update((c, d.decode('utf-8', 'replace') if b'\x00' not in (d := contenus[documents[c][0]]) else '') for c in lot)
     passes = ([(c, tout) for c in coeur]
               + [(c, lambda e, c=c: (e['genre'] != 'item') and ancres[c] & {s[1] for s in e['section']})
                  for c in cites if c in ancres]
@@ -297,16 +347,16 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
             trouves.append({**e, 'texte': texte, 'source': chemin})
     fond, place = [], FONDATEURS_MAX
     for e in sections_fondatrices(root, documents):
-        texte = ' '.join(e['texte'].split())
-        texte = texte if len(texte) <= RELEVE_ENTREE else texte[:RELEVE_ENTREE].rsplit(' ', 1)[0] + '…'
-        if (e['source'], e['ligne']) in vus or empreinte({'source': e['source'], 'texte': texte}) in connus:
+        texte = e['texte']
+        if empreinte(e) in connus:
             continue
         if len(texte) + 12 > place:
             laisses.append(e['source'])
             continue
         place -= len(texte) + 12
         fond.append({**e, 'texte': texte})
-    trouves += fond
+    lignes_fond = {(e['source'], e['ligne']) for e in fond}   # the section replaces its bare heading
+    trouves = [e for e in trouves if (e['source'], e['ligne']) not in lignes_fond] + fond
     rang = {c: n for n, c in enumerate(dict.fromkeys([c for c, _ in passes] + [e['source'] for e in fond]))}
     trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
     elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
@@ -320,7 +370,7 @@ def texte_releve(elements):
         if e['source'] != courant:
             courant = e['source']
             lignes.append(f'== {courant}')
-        lignes.append(f"{ident} {'#' * e['niveau'] + ' ' if e['niveau'] else ''}{e['texte']}")
+        lignes.append(f"{ident} {'§' + e['phase'] + ' ' if e['genre'] == 'section' else '#' * e['niveau'] + ' ' if e['niveau'] else ''}{e['texte']}")
     return '\n'.join(lignes)
 
 

@@ -406,7 +406,12 @@ class DashboardView(QWidget):
                                    "Objectif non défini : il s'établit avec les fondations du projet."))
         self.next_label.show()
         av, base = tree["avancement"], data["base"]
-        self._fondations(tree, base)
+        if data.get("partial"):
+            self.about_row.hide()
+            self.base_row.hide()
+        else:
+            self.base_row.show()
+            self._fondations(tree, base)
         # Même chiffre que Structure. Ce que disent les documents et ce qu'une mission a vérifié restent séparés.
         self.progress_box.setVisible(av["projet_pct"] is not None)
         if av["projet_pct"] is not None:
@@ -424,6 +429,8 @@ class DashboardView(QWidget):
         if tree["waiting"]:
             self._point("Une proposition attend votre réponse.", "Ouvrir la proposition",
                         lambda: self.navigate_requested.emit("scoping"))
+        elif tree["empty"] and data.get("partial"):
+            self._point("Lecture du projet…", "", lambda: None)
         elif tree["empty"] and tree["found"]:
             self._point("Des fondations existent dans les fichiers du projet : il reste à les reprendre et à les confirmer.",
                         "Reprendre l'existant", lambda: self.action_requested.emit("reprise"))
@@ -527,5 +534,5 @@ class DashboardView(QWidget):
     def _point(self, text: str, action: str, handler) -> None:
         self.next_label.setText(text)
         self.next_btn.setText(action)
-        self.next_btn.show()
+        self.next_btn.setVisible(bool(action))
         self._next = handler

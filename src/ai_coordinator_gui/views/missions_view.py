@@ -268,6 +268,7 @@ class MissionsView(QWidget):
         body.addWidget(self.trust_text)
         body.addWidget(self.trust)
         self._trust, self._trust_runner = None, TaskRunner(self)
+        self._deep_control = None
         self._deep_runner, self.deep_text = TaskRunner(self), label("", "subtitle")
         body.addLayout(beside(self.deep_text, self._deep_runner))
         body.addWidget(hairline())
@@ -589,7 +590,15 @@ class MissionsView(QWidget):
                 QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} "
                                         "contient maintenant le résultat.")
 
+    def shutdown(self) -> bool:
+        """Fermeture : la relecture facultative est abandonnée, le contrôle précédent reste valable."""
+        if self._deep_control is not None:
+            self._deep_control.stop()
+        return self._deep_runner.shutdown() and self._trust_runner.shutdown()
+
     def _approfondir(self) -> None:
+        from orchestrator import Control
+
         engine, run_id = self._vm.coordination.engine, self._run_id
         ready, why = engine.independent(run_id)
         if not ready:
@@ -610,7 +619,8 @@ class MissionsView(QWidget):
             self.recharger()
 
         self.deep_text.setText("Une autre IA relit le résultat livré.")
-        self._deep_runner.start(lambda: engine.deepen(run_id), fini, echec)
+        control = self._deep_control = Control()
+        self._deep_runner.start(lambda: engine.deepen(run_id, control), fini, echec)
         self._tick()
 
     def _rapport(self) -> None:

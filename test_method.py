@@ -510,3 +510,20 @@ def test_coverage_names_the_sections_no_element_cites():
                                       part('docs/D.md', 1, 9, 'Tapis (22/12/2026)', 'exigences')])
     assert found['architecture'][:2] == (1, 2) and found['architecture'][2][0]['texte'] == 'Voix'
     assert found['exigences'][0] == 0      # a date alone names no section
+
+
+def test_a_huge_reference_keeps_the_rules_and_what_the_request_is_about():
+    lines = ['vision | ajouter | - | But.', 'exigences | ajouter | - | Hors ligne.']
+    lines += [f'route | ajouter | @c{n} | Chantier {n} du domaine général à terminer.' for n in range(200)]
+    lines.append('route | ajouter | @z | Convoyeur vertical à raccorder.')
+    items = method.reference(reprise(*lines))
+    whole = method.as_text(items, [])
+    assert 'non transmis' not in whole and whole.count('\n') > 200
+    said = method.as_text(items, [], idea='Raccorde le convoyeur', limit=3000)
+    assert len(said) < 3500 and 'Hors ligne' in said and 'Convoyeur vertical' in said and 'éléments sans rapport' in said
+
+
+def test_a_section_set_aside_with_a_reason_is_not_an_omission():
+    part = {'source': 'A.md', 'ligne': 1, 'fin': 5, 'texte': 'Histoire', 'phase': 'architecture', 'empreinte': 'e1'}
+    assert method.couverture([], [part], {'e1'})['architecture'][2][0]['ecartee']
+    assert not method.couverture([], [part])['architecture'][2][0]['ecartee']
