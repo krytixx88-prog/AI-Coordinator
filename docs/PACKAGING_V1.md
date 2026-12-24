@@ -59,6 +59,8 @@ Version 1.1.0rc8, candidate du 24 décembre 2026 : même recette (`6877b6c`). Mi
 
 Version 1.1.0rc9, candidate du 24 décembre 2026 : même recette (`0776aed`). Retours de la rc7, extraction sans perte, Git et GitHub, écran d'accueil sans gel. Ouverte six fois sur une copie des données : aucun ralentissement relevé par la télémétrie, 137 Mo, aucune bibliothèque extérieure, fermeture en 0,1 s à chaque fois ; la rc8 et une première rc9 avaient dépassé 10 s une fois sur deux. Bases de même version : la rc8 peut encore les ouvrir. SHA-256 de l'installateur : `e15ce18c3b1b1fc959fb5a02e20e0124e0c9b59d186d42db5c00f7702219ae38`. **Installée le 24 décembre 2026** : sauvegarde de 23 fichiers sans écart, 245 fichiers installés conformes, contenu des trois bases identique avant et après, programme installé ouvert puis fermé normalement (134 Mo).
 
+Version 1.1.0rc10, candidate du 24 décembre 2026 : même recette (`1308607`). Huit corrections issues de l'utilisation réelle et continuité des missions entre IA. Ouverte six fois sur une copie des données : aucun ralentissement relevé, 136 Mo, aucune bibliothèque extérieure, fermeture en 0,1 s. SHA-256 de l'installateur : `08a685a8567537f0ba0faebee2ded12d8368b68842aba527ea51922767076754`. **Non installée.**
+
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
 ## Limites
