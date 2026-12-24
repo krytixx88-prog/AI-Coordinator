@@ -286,6 +286,19 @@ Les neuf essais du banc ont été répétés avec des IA simulées, 9 sur 9 en 3
 | E10 Robustesse | QF7, QF10 | Copie des données : arrêt brutal pendant une mission, puis nuit complète avec IA simulées | Aucune perte, reprise, mémoire stable, aucun gel de plus de 500 ms | Télémétrie locale | Accord pour la nuit |
 | E11 Envoi sur GitHub | QF13 | Après E1, sur le même projet s'il est sur GitHub : « Envoyer au dépôt distant » | Branche de la mission et demande de fusion présentes, branche stable inchangée, auteur de chaque étape lisible | Historique de la mission et lecture GitHub | Sur accord : visible des personnes ayant accès au dépôt |
 
+**Preuves d'utilisation réelle, rc9 installée, 24 décembre 2026.** Essais de l'utilisateur, relus dans les données, la télémétrie et GitHub.
+
+| Critère | Constat réel | Reste |
+|---|---|---|
+| QF6 outils | Recherche GitHub : cinq outils trouvés en 11 s, sans IA | Un outil lancé par une mission de développement (E8) |
+| QF7 persistance | Mission, état d'envoi et contrôle programmé retrouvés après fermeture et réouverture | Coupure pendant une mission ; redémarrage du PC à constater |
+| QF13 envoi (E11) | Branche de la mission et demande de fusion n° 7 vers `developpement` sur GitHub, 5,5 s ; branche stable du dépôt distant inchangée | Texte des tests déformé : corrigé dans le code et sur la demande |
+| QF13 intégration | Intégrée sur ce PC, version précédente `08a390404b15` notée ; demande de fusion toujours ouverte | Fusion distante : décision de l'utilisateur |
+| QF1 séparation des projets | Missions et référentiels de deux projets séparés dans les écrans examinés | Aucun |
+| Interface | Acceptée, sans nouvelle refonte | Aucun |
+
+Défauts trouvés par ces essais et corrigés, tests ciblés à l'appui (IA simulées) : outils montrés avant toute IA ; consolidation limitée aux écarts relevés ; fichiers écrits par le programme plus signalés absents ; « Non détecté » avant analyse ; IA libérée plus tôt utilisée pour un contrôle programmé, dont l'annulation a son propre bouton ; aucun accord par la touche Entrée ; états local et distant dits séparément ; défaut trouvé après intégration sans rouvrir la mission ; missions finies repliées, jamais bloquantes. L'annulation du contrôle, quatre secondes avant l'intégration, venait d'une question ambiguë, pas de l'intégration.
+
 **Sans vraie IA, déjà rejouable** : bascule et reprise sur quota (`quota`, panne injectée), réunion et conflit (`integration`). Leur mécanisme est prouvé ; E2 et E4 prouvent le reste.
 
 **Coût attendu.** Quatre modules ont demandé 18 000 à 25 000 jetons écrits et environ 3 min avec Claude ; E5 est donc l'essai le plus cher. Les autres coûts sont inconnus avant le premier passage. Un essai s'arrête au premier échec ; il n'est refait qu'après correction.

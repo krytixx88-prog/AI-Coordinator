@@ -159,6 +159,26 @@ class CoordinationGuiTests(unittest.TestCase):
             missions.buttons["integrate"].click()
         self.assertTrue(missions.buttons["integrate"].isHidden())  # déjà fait : plus proposé
         self.assertIn("Intégré dans", missions.notice.text())
+        self.assertIn("reste à fusionner séparément", missions.notice.text())
+        # Finie, elle se replie au retour sur la page, garde son contrôle programmé et ne bloque aucune nouvelle demande.
+        service.plan_control(run_id, time.time() + 3600)
+        self.win.navigate_to("dashboard")
+        self.win.navigate_to("missions")
+        self.assertTrue(missions.content.isHidden())
+        self.assertFalse(missions.history.isHidden())
+        self.assertIsNotNone(service.planned_control(run_id))
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        self.agent.frame = lambda c, p, base=self.agent.frame: base(c, p) | {"questions": []}
+        self.agent.build = lambda c, p: (c / "calc.py").write_text((c / "calc.py").read_text(encoding="utf-8") + "# suite\n", encoding="utf-8") and "fait"
+        framing = service.reflect(key, str(self.root), "Une autre demande")
+        suivante = service.confirm(framing, key, str(self.root), "auto")
+        self.attendre(lambda: not service.executing(suivante))
+        self.assertEqual(service.runs.run(suivante)["state"], "delivered", service.runs.run(suivante)["message"])
+        missions.recharger()
+        self.assertEqual(missions._closed.count(run_id), 1)
+        missions.ouvrir(run_id)      # le rapport reste accessible
+        self.assertFalse(missions.content.isHidden())
+        self.assertFalse(missions.buttons["report"].isHidden())
         self.win.navigate_to("agents")
         self.attendre(lambda: not self.win.agents_view._runner.busy())
         self.assertGreater(self.win.agents_view.coordinator.count(), 2)
@@ -469,7 +489,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.refresh_all()
         structure = self.win.structure_view
         state = lambda key: next(n["state"] for n in structure._nodes if n["id"] == key)
-        self.assertEqual((state("vision"), state("route")), ("Détecté", "Absent"))
+        self.assertEqual((state("vision"), state("route")), ("Détecté", "Non détecté"))
         self.assertIn("Reprendre l'existant", structure.notice_btn.text())
         self.questions = []
         foundations = ["vision | ajouter | - | Calculer [README.md]", "route | ajouter | acquis | add [calc.py]"]
@@ -977,6 +997,37 @@ class CoordinationGuiTests(unittest.TestCase):
         debut = time.monotonic()
         self.assertTrue(runner.shutdown(3000))
         self.assertLess(time.monotonic() - debut, 2)
+
+    def test_outils_trouves_montres_avant_toute_ia(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        view, service = self.win.scoping_view, self.vm.coordination
+        report = {"date": "", "requetes": [], "erreurs": [], "candidats": [{"nom": "x/outil", "url": "u", "usage": "Vérifie le code"}]}
+        avant = list(self.agent.calls)
+        with patch.object(service, "search_tools", return_value=report), patch.object(
+                QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            view.preparer("outils")
+            self.attendre(lambda: not view._runner.busy())
+        self.assertIn("• x/outil : Vérifie le code", view.activite_label.text())
+        self.assertEqual(self.agent.calls, avant)
+
+    def test_consolider_ne_porte_que_sur_les_ecarts(self) -> None:
+        from workspace import facts
+
+        view = self.win.scoping_view
+        view.preparer("consolider", "• Moteur : « a.md » cité mais absent du dépôt")
+        text = view.idee_edit.toPlainText()
+        self.assertIn("traite seulement les écarts", text)
+        self.assertTrue(text.endswith("absent du dépôt"))
+        self.assertEqual(list(facts(text, self.root)), ["faits mesurés : technologies"])   # aucun audit joint
+
+    def test_entree_ne_vaut_jamais_accord(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        box = "ai_coordinator_gui.views.missions_view.QMessageBox.question"
+        with patch(box, return_value=QMessageBox.StandardButton.No) as asked:
+            self.assertFalse(self.win.missions_view._demander("a", "b"))
+        self.assertEqual(asked.call_args.args[-1], QMessageBox.StandardButton.No)
 
     def test_fermer_pendant_un_second_controle(self) -> None:
         from orchestrator import Control

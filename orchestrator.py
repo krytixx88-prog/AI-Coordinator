@@ -21,7 +21,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
 
 from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema
@@ -74,6 +74,7 @@ MAX_DIFF_CHARS = 60000
 MAX_PARTIAL_CHARS = 20000   # unfinished work handed to the next agent
 TEST_TIMEOUT_S = 1200.0
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
+INTEGRATED = ('Résultat ajouté', 'Intégré dans')   # events saying the project has the result
 FINISHED_STEPS = ('completed', 'skipped')
 
 STRINGS = {'type': 'array', 'items': {'type': 'string'}}
@@ -2064,7 +2065,12 @@ class Orchestrator:
                 remove_tree(self._dir(run_id))
                 raise ValueError('Contrôle non abouti, le précédent reste valable. ' + str(exc)) from None
             faults = self._problems(self.runs.run(run_id))
-            if faults:
+            if faults and self.integrated(run_id):
+                # Already in the project: the delivery stays a fact, the correction is a new request.
+                self.runs.event(run_id, 'Le contrôle indépendant a trouvé un défaut dans ce résultat déjà intégré : '
+                                + clip(' '.join(faults), 600) + ' Demandez sa correction dans une nouvelle demande.')
+                remove_tree(self._dir(run_id))
+            elif faults:
                 # Back to the ordinary circuit: corrected and proven again, or decided by the user.
                 message = 'Le contrôle approfondi a trouvé un défaut : ' + clip(' '.join(faults), 600) + ' « Reprendre » le corrige.'
                 self.runs.update_run(run_id, state='attention', message=message, finished_at=None)
@@ -2074,6 +2080,15 @@ class Orchestrator:
                 Path(run['report']).write_text(self.report(run_id, payload, [f for f in files if f]), encoding='utf-8')
                 remove_tree(self._dir(run_id))
             return not faults
+
+    def integrated(self, run_id):
+        """The event saying this result joined the project, or ''."""
+        return next((e['message'] for e in reversed(self.runs.events(run_id)) if e['message'].startswith(INTEGRATED)), '')
+
+    def sent(self, run_id):
+        """The event saying this version was sent to the remote, or ''; a later joining makes it stale."""
+        last = next((e['message'] for e in reversed(self.runs.events(run_id)) if e['message'].startswith(('Envoyé sur', 'Réuni aux'))), '')
+        return last if last.startswith('Envoyé sur') else ''
 
     def evolved(self, run_id):
         """Did the project move on since the mission started from it?"""
@@ -2172,13 +2187,23 @@ class Orchestrator:
             self.runs.event(run_id, said + why)
             return said + why
 
+    @staticmethod
+    def shown_command(run, result):
+        """The command really run, exact and ready to copy, without the folders of this PC."""
+        known = [*run['commands'], *(c['argv'] for c in (run['tools'] or {}).get('checks', []))]
+        argv = next((list(a) for a in known if ' '.join(a) == result['command']), None)
+        if argv is None:
+            return redact_secrets(result['command'].replace(run['root'] + os.sep, ''))
+        inside = [str(a).replace(run['root'] + os.sep, '') for a in argv]
+        return subprocess.list2cmdline([PureWindowsPath(a).name if PureWindowsPath(a).is_absolute() else a for a in inside])
+
     def _request(self, run):
         """Text of the pull request: recorded facts only, no path of this PC."""
         steps, review = self.runs.steps(run['id']), run['review'] or {}
         label = lambda i: self.pool.agents[i].label if i in self.pool.agents else i
         return '\n'.join(['Travail préparé par AI Coordinator, à relire avant fusion.', '', '**Réalisation**',
                           *(f"- {s['title']} : {label(s['agent'])}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
-                          '', '**Vérifications**', *('- ' + ' '.join(PurePosixPath(p.replace(chr(92), '/')).name for p in r['command'].split()) + (' : réussi' if r['status'] == 'passed' else ' : voir le rapport')
+                          '', '**Vérifications**', *(f'- `{self.shown_command(run, r)}`' + (' : réussi' if r['status'] == 'passed' else ' : voir le rapport')
                             for r in (run['tests'] or {}).get('results', [])),
                           f"- Contrôle : {label(review.get('agent', ''))}, {'indépendant' if review.get('independent') else 'non indépendant'}",
                           f"- Version contrôlée : {run['head_sha'][:12]}"])

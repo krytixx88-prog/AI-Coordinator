@@ -748,6 +748,8 @@ class ScopingView(QWidget):
                      done)
 
     def _rechercher(self) -> None:
+        from method import plural, short
+
         service, root = self._vm.coordination, self._projet.root_path
         project = self._vm.coordination_project_id(self._projet.project_id)
         words = "\n".join(f"• {q}" for q in service.tool_searches(root).values())
@@ -760,10 +762,14 @@ class ScopingView(QWidget):
 
         def done(report: object) -> None:
             self._boutons()
-            note = f"{len(report['candidats'])} outil(s) trouvé(s)."
-            if report["erreurs"]:
-                note += f" Résultat partiel : {report['erreurs'][0]}."
-            self._pret(note)
+            found, partial = report["candidats"], f"\nRésultat partiel : {report['erreurs'][0]}." if report["erreurs"] else ""
+            if not found:
+                self._signaler(activite="Aucun nouvel outil trouvé. Aucune IA n'a été appelée." + partial)
+                return
+            lines = "\n".join(f"• {c['nom']} : {short(c.get('usage') or 'usage non décrit', 110)}" for c in found)
+            self._signaler(activite=f"{plural(len(found), 'outil trouvé')} sur GitHub, sans IA :\n{lines}{partial}\n\n"
+                           "Chacun peut être évalué gratuitement dans Outils. Pour une recommandation argumentée d'une IA, envoyez la demande ci-dessus."
+                           )
 
         self._lancer("Recherche publique en cours", lambda: service.search_tools(project, root), done)
 

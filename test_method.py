@@ -298,7 +298,7 @@ def test_an_existing_project_is_not_a_project_without_foundations():
     lines = ['route | ajouter | acquis | Étape 1 [docs/ROADMAP.md]', 'qualite | ajouter | - | Tests verts']
     states = lambda items, proposed=(), files=found: {n['id']: n['state'] for n in method.outline(
         items, [], lambda r: 'prouvé', found=files, proposed=proposed)}
-    assert states([])['vision'] == 'Détecté' and states([])['exigences'] == 'Absent'
+    assert states([])['vision'] == 'Détecté' and states([])['exigences'] == 'Non détecté'
     assert set(states([], files={}).values()) == {'À établir'}  # a new project has nothing to take over
     pending = states([], lines)
     assert pending['route'] == pending['developpement'] == pending['qualite'] == 'À confirmer'

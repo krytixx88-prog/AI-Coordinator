@@ -248,7 +248,8 @@ class StructureView(QWidget):
         seen = [node["state"] for node in data["nodes"]]
         self.phases.setText(", ".join([f"{len(seen)} rubriques", plural(settled, "renseignée")] + [
             f"{seen.count(state)} {word}{'s' * (state != 'À confirmer' and seen.count(state) > 1)}"
-            for state, word in (("À confirmer", "à confirmer"), ("Détecté", "détectée"), ("Absent", "absente"))
+            for state, word in (("À confirmer", "à confirmer"), ("Détecté", "détectée"), ("Absent", "absente"),
+                                ("Non détecté", "non détectée"))
             if state in seen]))
         if projet is not None:
             self.steps.setText(", ".join(filter(None, (
@@ -257,6 +258,7 @@ class StructureView(QWidget):
                 f"{plural(av['historiques'], 'réalisée')} selon vos documents"
                 if av["historiques"] else "",
                 f"{plural(av['ouvertes'], 'restante')}" if av["ouvertes"] else "",
+                f"et hors feuille de route, {plural(av['hors_etapes'], 'règle vérifiée')} par une mission" if av.get("hors_etapes") else "",
             ))))
         else:
             self.steps.setText("Aucune feuille de route validée")
@@ -283,7 +285,8 @@ class StructureView(QWidget):
                          lambda: self.action_requested.emit("fondations", ""), tone="status_wait")
         elif ecarts:
             self._notice("Le référentiel et le projet ne concordent pas partout.",
-                         "Consolider", lambda: self.action_requested.emit("documentation", ""),
+                         "Consolider", lambda: self.action_requested.emit("consolider", "\n".join(
+                             f"• {e['titre'] + ' : ' if e.get('titre') else ''}{e['detail']}" for e in ecarts)),
                          tone="status_fix")
         elif data.get("changes"):
             self._notice(f"{plural(data['changes'], 'document')} du projet "

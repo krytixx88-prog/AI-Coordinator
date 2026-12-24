@@ -534,12 +534,13 @@ NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
 CHEMIN_CITE = re.compile(r'[\w./-]+\.(?:md|rst|txt|py|json|toml|ya?ml)', re.IGNORECASE)
 
 
-def incoherences(items, runs, tracked=None, local_propre=None):
+def incoherences(items, runs, tracked=None, local_propre=None, cree=lambda nom: False):
     """Écarts démontrables entre le référentiel, les missions et l'état du dépôt.
 
     ``tracked`` : chemins suivis du projet (inventaire Git) ; ``local_propre`` :
     None si inconnu, sinon l'absence de modifications locales. Chaque écart porte
     sa preuve, son élément et l'action existante qui peut le consolider.
+    ``cree`` dit si le code nomme lui-même ce fichier : écrit en marche, il n'a pas à être dans le dépôt.
     """
     suivis = {str(p).replace('\\', '/') for p in (tracked or ())}
     # A document often names a file without its folder: any tracked file ending that way is the one.
@@ -553,7 +554,7 @@ def incoherences(items, runs, tracked=None, local_propre=None):
             for chemin in CHEMIN_CITE.findall(texte):
                 if chemin.startswith(('http', 'www')):
                     continue
-                if suivis and chemin.removeprefix('./') not in fins:
+                if suivis and chemin.removeprefix('./') not in fins and not cree(chemin):
                     trouves.append({'type': 'source_absente', 'element': item['id'],
                                     'detail': f"« {chemin} » cité mais absent du dépôt",
                                     'action': 'documentation'})
@@ -754,9 +755,12 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             elif found.get(key):
                 state, tone = 'détecté', 'info'
                 lines[0] = ('Constat', 'Présent dans le projet, pas encore repris ici.')
-            elif any(found.values()):
+            elif items:
                 state = 'absent'
-                lines[0] = ('Constat', 'Rien trouvé dans les fichiers du projet, d’après leurs noms.')
+                lines[0] = ('Constat', 'Vos documents ont été analysés : aucun élément validé dans cette rubrique.')
+            elif any(found.values()):   # names only so far: nothing proves it is missing
+                state = 'non détecté'
+                lines[0] = ('Constat', 'Rien trouvé d’après le nom des fichiers. Seule une analyse des documents dira si cela manque.')
         if found.get(key):
             lines.insert(1, ('Trouvé dans le projet', '\n'.join(found[key])))
         if state in NEXT:

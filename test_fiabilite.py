@@ -7,7 +7,7 @@ import pytest
 
 import fiabilite
 from agents import AgentError, AgentStatus
-from orchestrator import RunStore, clip, clip_title, tally
+from orchestrator import Orchestrator, RunStore, clip, clip_title, tally
 from test_orchestrator import Scripted, good, sh, verdict, world  # noqa: F401 (fixture)
 
 HEAD, BASE = 'b' * 40, 'a' * 40
@@ -167,6 +167,40 @@ def test_a_defect_found_by_the_second_reading_returns_to_the_ordinary_correction
         chain.integrate(run_id)
 
 
+def test_a_defect_found_after_the_integration_never_reopens_the_mission(world):
+    dev, other = Scripted('dev', build=good), Scripted('autre', review=lambda c: verdict('faux'))
+    other.state = AgentStatus('unavailable', 'plus tard')
+    chain, run_id = world(dev, other)
+    chain.execute(run_id)
+    chain.integrate(run_id)
+    after = sh(world.root, 'rev-parse', 'HEAD')
+    other.state = AgentStatus('ready', 'ok')
+    chain.pool._cache.clear()
+    assert chain.deepen(run_id) is False
+    run = world.runs.run(run_id)
+    assert run['state'] == 'delivered' and run['review']['independent'] and sh(world.root, 'rev-parse', 'HEAD') == after
+    assert 'déjà intégré' in chain.runs.events(run_id)[-1]['message'] and chain.integrated(run_id)
+
+
+def test_the_commands_of_a_pull_request_are_exact_without_the_folders_of_this_pc():
+    root = r'C:\Users\Moi\Mon projet - X'
+    argv = [root + r'\.venv\Scripts\python.exe', '-m', 'pytest', '--ignore=tests/a/test_b.py', '-x', r'[\\/](a|b)[\\/]', 'deux mots']
+    run = {'root': root, 'commands': [argv], 'tools': None}
+    assert Orchestrator.shown_command(run, {'command': ' '.join(argv)}) == (
+        r'.venv\Scripts\python.exe -m pytest --ignore=tests/a/test_b.py -x [\\/](a|b)[\\/] "deux mots"')
+
+
+def test_a_file_the_program_writes_itself_is_not_an_inconsistency(world):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    (world.root / 'etat.py').write_text('ETAT = "occupe.json"\n', encoding='utf-8')
+    (world.root / 'NOTES.md').write_text('"perdu.json"\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'etat.py', 'NOTES.md')
+    sh(world.root, 'commit', '-m', 'x')
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('dev')])
+    assert desk._nomme_par_le_code(str(world.root), 'occupe.json', True)
+    assert not desk._nomme_par_le_code(str(world.root), 'perdu.json', True)      # a document only
+
+
 def test_a_second_reading_cut_short_leaves_the_mission_delivered(world):
     chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
     chain.execute(run_id)
@@ -249,7 +283,13 @@ def test_a_control_agreed_beforehand_starts_when_the_plan_comes_back(world):
     desk.plan_control(run_id, back + 60)
     assert desk.control_due(back) is None                                  # not before the plan is back
     assert desk.control_due(back + 61) is None and desk.planned_control(run_id)      # still refused: it keeps waiting
+    # While waiting, somebody competent freed earlier is used, looked for once per quarter of an hour.
+    assert 'programmé' in desk.etat_controle(run_id) and other.label in desk.etat_controle(run_id)
     other.state = AgentStatus('ready', 'ok')
+    chain.pool._cache.clear()
+    desk.plan_control(run_id, back + 9000)
+    desk._revus[run_id] = back
+    assert desk.control_due(back + 10) is None and desk.control_due(back + desk.REVOIR_S) == run_id
     desk.plan_control(run_id, back + 60)
     assert desk.control_due(back + 61) == run_id
     assert desk.run_control(run_id) and desk.planned_control(run_id) is None

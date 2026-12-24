@@ -33,6 +33,8 @@ class CoordinationService:
         self._active: dict[str, tuple] = {}
         self._distants: dict[str, tuple] = {}       # réponse du dépôt distant par dossier
         self._avec_distant: dict[str, bool] = {}
+        self._nommes: dict[tuple, bool] = {}        # fichiers cités que le code nomme lui-même
+        self._revus: dict[str, float] = {}          # dernière recherche d'une IA pour un contrôle prévu
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
         self._watch_tried = 0.0
@@ -909,6 +911,20 @@ class CoordinationService:
         except (ValueError, OSError):   # dossier absent ou illisible : dit tel quel
             return foundations(root, found) | {"readme": ""}
 
+    def _nomme_par_le_code(self, root: str, nom: str, relire: bool) -> bool:
+        """Un fichier que le programme écrit en marche est nommé entre guillemets dans son code, jamais suivi par Git."""
+        from reflection import git
+
+        if "/" in nom:
+            return False
+        if relire or (root, nom) not in self._nommes:
+            try:
+                self._nommes[root, nom] = bool(git(root, "grep", "-l", "-F", "-e", f'"{nom}"', "-e", f"'{nom}'", "--",
+                                                   ":!*.md", ":!*.rst", ":!*.txt"))
+            except ValueError:   # aucun résultat
+                self._nommes[root, nom] = False
+        return self._nommes[root, nom]
+
     @staticmethod
     def _listing(root: str) -> tuple | None:
         """(fichiers suivis, aucun changement en attente), ou None si le dossier est illisible."""
@@ -947,6 +963,7 @@ class CoordinationService:
             "projet_pct": round(100 * (past + prouvees) / total_feuilles) if total_feuilles else None,
             "missions_pct": round(100 * prouvees / total_feuilles) if total_feuilles else None,
             "prouvees": prouvees, "historiques": past,
+            "hors_etapes": sum(i["state"] == "terminé" and i["phase"] != "route" for i in items),
             "ouvertes": total_feuilles - past - prouvees, "total": total_feuilles,
         }
         steps = [i for i in feuilles if i["state"] != method.PAST]
@@ -968,7 +985,7 @@ class CoordinationService:
         couvert = self._couverture(project_id, items, root, reread)
         if listing:
             try:
-                ecarts = method.incoherences(items, runs, *listing)
+                ecarts = method.incoherences(items, runs, *listing, cree=lambda nom: self._nomme_par_le_code(root, nom, reread))
             except Exception:  # vue informative : une lecture impossible ne la casse pas
                 ecarts = ()
         nodes = method.outline(items, runs, self._proven, framings, lot_title,
@@ -982,6 +999,7 @@ class CoordinationService:
         for ecart in ecarts:   # dit aussi sur l'élément concerné
             if ecart["element"] in par_id:
                 par_id[ecart["element"]]["lines"].insert(1, ("À consolider", ecart["detail"]))
+                ecart["titre"] = par_id[ecart["element"]]["label"]
         manquent = sum(c["non_lus"] for c in (couvert or {}).values())
         return {"nodes": nodes, "manquent": manquent,
                 "done": prouvees, "total": len(steps), "past": past,
@@ -1263,11 +1281,39 @@ class CoordinationService:
 
     # ---- contrôle indépendant remis au retour d'un forfait, seulement si l'utilisateur l'a demandé
     MAX_CONTROLES = 3
+    REVOIR_S = 900.0   # entre deux recherches d'une IA libérée plus tôt que prévu
 
     def control_offer(self, run_id: str) -> tuple[str, float] | None:
         """(IA, heure) du premier contrôle indépendant possible plus tard, sinon None."""
         found = self.engine.next_independent(run_id)
         return (found[0].label, found[1]) if found else None
+
+    def _relire_autres(self, now: float) -> None:
+        """Redemande l'état des IA compétentes, sauf celles dont le retour est daté : aucune analyse n'est lancée."""
+        from agents import ADVANCED
+
+        for agent in self.pool.eligible(level=ADVANCED):
+            known = self.pool.status(agent.id)
+            if not known.ready and not (known.state == "quota" and (known.reset_at or 0) > now):
+                self.pool.status(agent.id, refresh=True)
+
+    def controle_possible(self, run_id: str) -> tuple[list, str, tuple | None]:
+        """(IA prêtes, raison sinon, premier retour daté), relu à l'instant."""
+        self._relire_autres(time.time())
+        return *self.engine.independent(run_id), self.control_offer(run_id)
+
+    def etat_controle(self, run_id: str) -> str:
+        """Où en est le contrôle indépendant, en une phrase ; vide s'il est fait."""
+        if (self.runs.run(run_id)["review"] or {}).get("independent"):
+            return ""
+        at, offer = self.planned_control(run_id), self.control_offer(run_id)
+        dit = lambda t: f"le {time.strftime('%d/%m à %H:%M', time.localtime(t))}"
+        if at:
+            return (f"Contrôle indépendant programmé {dit(at)}" + (f", par {offer[0]}" if offer else "")
+                    + ". Il part plus tôt si une autre IA autorisée et assez compétente se libère. AI Coordinator doit être ouvert.")
+        ready = self.engine.independent(run_id)[0]
+        return ("Contrôle indépendant non programmé. " + (f"{ready[0].label} peut le faire maintenant." if ready else
+                f"{offer[0]} sera disponible {dit(offer[1])}." if offer else "Aucune autre IA autorisée et assez compétente n'a de retour connu."))
 
     def plan_control(self, run_id: str, at: float | None, tries: int = 0) -> None:
         """Accord de l'utilisateur pour un seul contrôle abouti, ou son retrait (``at`` à None)."""
@@ -1282,7 +1328,7 @@ class CoordinationService:
 
         now = now if now is not None else time.time()
         for run_id, plan in self._read("controles-prevus.json").items():
-            if not plan or plan["at"] > now:
+            if not plan or plan["at"] > now and now - self._revus.get(run_id, 0) < self.REVOIR_S:
                 continue
             try:
                 run = self.runs.run(run_id)
@@ -1290,6 +1336,12 @@ class CoordinationService:
                 run = None
             if run is None or run["state"] != "delivered" or (run["review"] or {}).get("independent"):
                 self.plan_control(run_id, None)
+                continue
+            if plan["at"] > now:   # en attendant, une autre IA a pu se libérer
+                self._revus[run_id] = now
+                self._relire_autres(now)
+                if self.engine.independent(run_id)[0]:
+                    return run_id
                 continue
             for agent in self.pool.eligible(level=ADVANCED):
                 self.pool.status(agent.id, refresh=True)
@@ -1320,6 +1372,11 @@ class CoordinationService:
             self._active[run_id][1].stop()
         else:
             self.engine.cancel(run_id)
+
+    def close(self, run: dict) -> bool:
+        """Plus rien à décider : intégrée, arrêtée ou livrée sans changement."""
+        return run["state"] == "cancelled" or run["state"] == "delivered" and (
+            run["head_sha"] == run["base_sha"] or bool(self.engine.integrated(run["id"])))
 
     def overview(self, run_id: str) -> dict:
         """Tout ce que l'écran de suivi affiche, issu des seuls faits enregistrés."""
@@ -1409,7 +1466,7 @@ class CoordinationService:
             return None
         points = self.engine.reliability(run_id)
         return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.critical(points)),
-                "independant": bool((run["review"] or {}).get("independent"))}
+                "independant": bool((run["review"] or {}).get("independent")), "attente": self.etat_controle(run_id)}
 
     QUIET_S = 180.0  # au-delà, l'absence de signe est dite au lieu d'une activité supposée
 

@@ -64,7 +64,10 @@ PURSUE = Action('poursuivre', 'Poursuivre ce chantier',
                 "prépare la suite de l'élément ci-dessous. Pars de son objectif, de ses prérequis et de ce qui est déjà "
                 "réalisé, sans le refaire, et respecte les exigences et les règles du référentiel. Si un prérequis "
                 "manque, dis-le et propose d'abord ce qui le débloque.\n\n")
-PREPARED = (*ACTIONS, FOUNDATIONS, RESUME, PURSUE)
+CONSOLIDATE = Action('consolider', 'Corriger ces écarts du référentiel',
+                     "traite seulement les écarts relevés ci-dessous. Pour chacun, dis avec une preuve si c'est le document, le "
+                     "référentiel ou le code qui doit changer, puis propose la plus petite correction. N'audite pas le reste.\n\n")
+PREPARED = (*ACTIONS, FOUNDATIONS, RESUME, PURSUE, CONSOLIDATE)
 
 
 def request(action):
@@ -240,6 +243,7 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
         'reprise': (('éléments trouvés par leur nom', lambda: '\n'.join(
                         f'{phase} : ' + ', '.join(names) for phase, names in traces(root, 40).items())),
                     ('documents', lambda: _documents(root)), ('tests', lambda: _tests(root, measure))),
+        'consolider': (),
         'outils': (('recherche publique', lambda: _search(search)),),
     }[action.id]
     found = {'faits mesurés : technologies': ', '.join(technologies) or 'non reconnues'}
@@ -384,7 +388,8 @@ def foundations(root, found, technologies=(), tools=(), checks=None, tree=None):
         elif phase in settled:
             rows.append((label, 'ok', 'Validé dans Structure, sans document dans le projet.'))
         elif size >= LARGE:
-            rows.append((label, 'manque', 'Introuvable, alors qu’un projet de cette taille en a besoin pour rester cohérent.'))
+            rows.append((label, 'manque', 'Non détecté d’après le nom des fichiers : à confirmer par une analyse des documents.' if tree.get('empty', True) else
+                         'Absent, alors qu’un projet de cette taille en a besoin pour rester cohérent.'))
     if tree.get('incoherences'):
         rows.append(('Cohérence', 'ecart', f"{plural(len(tree['incoherences']), 'écart')} entre documents et code, détaillés dans Structure."))
     if tree.get('changes'):

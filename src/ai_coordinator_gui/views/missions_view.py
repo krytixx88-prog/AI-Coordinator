@@ -44,7 +44,6 @@ KINDS = {"execution": ("En cours", "running"), "basculement": ("Relais en cours"
          "blocage": ("Bloquée", "warning"), "decision": ("Votre décision est attendue", "warning")}
 # Un point de fiabilité : ce qu'il vaut, dit en mots, jamais en note
 LEVELS = {"critique": ("À corriger", "danger_fg"), "a_voir": ("À lire", "status_wait"), "confirme": ("Confirmé", "status_ok")}
-INTEGRATED = ("Résultat ajouté", "Intégré dans")
 GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
           "Terminées": ("delivered",)}
 
@@ -282,6 +281,10 @@ class MissionsView(QWidget):
         self._deep_control = None
         self._deep_runner, self.deep_text = TaskRunner(self), label("", "subtitle")
         body.addLayout(beside(self.deep_text, self._deep_runner))
+        self.wait_text, self.wait_off = label("", "subtitle"), link("Annuler ce contrôle programmé")
+        self.wait_off.clicked.connect(self._annuler_controle)
+        body.addWidget(self.wait_text)
+        body.addWidget(self.wait_off, 0, Qt.AlignmentFlag.AlignLeft)
         body.addWidget(hairline())
         line = QHBoxLayout()
         line.addWidget(label("Déroulement de la mission", "sectionTitle"), 1)
@@ -349,6 +352,11 @@ class MissionsView(QWidget):
         self.empty = label("Aucune mission pour ce projet. Décrivez votre demande dans Projet, "
                            "puis confirmez la proposition.", "subtitle")
         layout.addWidget(self.empty)
+        # Ce qui est fini se replie : rapports et contrôles programmés y restent accessibles
+        self.history = DisclosureRow("Missions terminées")
+        layout.addWidget(self.history)
+        self._closed: list[str] = []
+        self._opened: str | None = None
         layout.addStretch(1)
 
         self._timer = QTimer(self)
@@ -358,6 +366,9 @@ class MissionsView(QWidget):
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
+        if self._run_id in self._closed and self._run_id != self._opened:
+            self._run_id = None   # intégrée depuis : repliée au retour sur la page
+        self._opened = None
         self.recharger()
         self._timer.start()
 
@@ -366,7 +377,7 @@ class MissionsView(QWidget):
         super().hideEvent(event)
 
     def ouvrir(self, run_id: str) -> None:
-        self._run_id = run_id
+        self._run_id = self._opened = run_id
         self.recharger()
 
     def recharger(self) -> None:
@@ -375,27 +386,55 @@ class MissionsView(QWidget):
                 if service and project and project.coordination_id else [])
         self.choice.blockSignals(True)
         self.choice.clear()
-        for run in runs:
-            self.choice.addItem(self._entree(run), run["id"])
+        closed = [r for r in runs if service.close(r)]
+        self._closed = [r["id"] for r in closed]
+        current = sorted((r for r in runs if r["id"] not in self._closed), key=lambda r: r["state"] == "delivered")   # à suivre d'abord
         if not any(r["id"] == self._run_id for r in runs):
-            self._run_id = runs[0]["id"] if runs else None
-        self.choice.setCurrentIndex(max(0, self.choice.findData(self._run_id)) if runs else -1)
+            self._run_id = current[0]["id"] if current else None
+        listed = current + [r for r in closed if r["id"] == self._run_id]
+        for run in listed:
+            self.choice.addItem(self._entree(run), run["id"])
+        self.choice.setCurrentIndex(self.choice.findData(self._run_id))
         self.choice.blockSignals(False)
-        self.choice.setVisible(len(runs) > 1)
+        self.choice.setVisible(len(listed) > 1)
+        self._historique(closed)
+        shown = self._run_id is not None
         self.heading.setText(project.name if project else "Aucun projet")
         for caption, states in GROUPS.items():
             self.counts[caption].setText(str(sum(r["state"] in states for r in runs)))
         self.numbers.setVisible(len(runs) > 1)   # une seule mission : sa fiche dit déjà tout
         self._numbers = {run["id"]: len(runs) - index for index, run in enumerate(runs)}
         self._events = -1
-        self.content.setVisible(bool(runs))
-        self.activity.setVisible(bool(runs))
-        self.diagnostic.setVisible(bool(runs))
+        self.content.setVisible(shown)
+        self.activity.setVisible(shown)
+        self.diagnostic.setVisible(shown)
         self._shown = None
         self._trust = None
-        self.commands.setVisible(bool(runs))
-        self.empty.setVisible(not runs)
+        self.commands.setVisible(shown)
+        self.empty.setText("Aucune mission en cours. Décrivez votre prochaine demande dans Projet." if runs else
+                           "Aucune mission pour ce projet. Décrivez votre demande dans Projet, puis confirmez la proposition.")
+        self.empty.setVisible(not shown)
         self._tick()
+
+    def _historique(self, closed: list[dict]) -> None:
+        service = self._vm.coordination
+        self.history.setVisible(bool(closed))
+        self.history.clear_body()
+        self.history.set_title("Missions terminées", meta=str(len(closed)))
+        for run in closed:
+            state = "Intégrée" if run["state"] == "delivered" and run["head_sha"] != run["base_sha"] else (
+                "Sans changement" if run["state"] == "delivered" else RUN_STATES[run["state"]])
+            planned = service.planned_control(run["id"])
+            line = QHBoxLayout()
+            line.addWidget(label(f"{datetime.fromtimestamp(run['created_at']):%d/%m %H:%M} · {state} · {service.lot_title(run['title'])}"
+                                 + (f" · contrôle indépendant programmé {_quand(planned)}" if planned else ""), "subtitle"), 1)
+            button = link("Ouvrir")
+            button.clicked.connect(lambda _checked=False, i=run["id"]: self.ouvrir(i))
+            line.addWidget(button)
+            holder = QWidget()
+            line.setContentsMargins(0, 0, 0, 0)
+            holder.setLayout(line)
+            self.history.body_layout.addWidget(holder)
 
     def _entree(self, run: dict) -> str:
         when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")
@@ -449,8 +488,9 @@ class MissionsView(QWidget):
         self.pulse.show_state(current["live"], "accent" if tone == "running" and current["live"] else "status_wait")
         events = service.runs.events(self._run_id)
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
-        joined = next((e["message"] for e in reversed(events) if e["message"].startswith(INTEGRATED)), "")
-        text = joined or (run["message"] if current["kind"] == "fin" else "")
+        joined, sent = service.engine.integrated(run["id"]), service.engine.sent(run["id"])
+        text = "\n".join(filter(None, (joined and joined + " C'est l'état de ce PC." or (run["message"] if current["kind"] == "fin" else ""),
+                                       sent and sent + " Sur le dépôt distant, elle reste à fusionner séparément.")))
         self.notice.setText(text.strip())
         self.notice.setVisible(bool(text.strip()))
         while len(self._rows) < len(steps):
@@ -474,19 +514,18 @@ class MissionsView(QWidget):
         busy = view["executing"] or self._deep_runner.busy()
         delivered = state == "delivered" and run["head_sha"] != run["base_sha"]
         self._controle(run, steps)
-        prevu = service.planned_control(run["id"]) if delivered and not self._deep_runner.busy() else None
-        if prevu:
-            self.deep_text.setText(f"Contrôle indépendant prévu {_quand(prevu)}, au retour du forfait. « Approfondir le contrôle » permet de l'annuler.")
-        elif self.deep_text.text().startswith("Contrôle indépendant prévu"):
-            self.deep_text.setText("")
         self._fiabilite(delivered)
         trust = (self._trust or (None, None))[1] or {}
+        waiting = trust.get("attente", "") if delivered and not self._deep_runner.busy() else ""
+        self.wait_text.setText(waiting)
+        self.wait_text.setVisible(bool(waiting))
+        self.wait_off.setVisible(bool(waiting and service.planned_control(run["id"])))
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued", "commands": needs_user,
                  "force": state == "attention",
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
-                 "deepen": bool(delivered and not joined and trust and not trust["independant"]),
-                 "publish": bool(delivered and not joined and not any(e["message"].startswith("Envoyé sur") for e in events)
+                 "deepen": bool(delivered and trust and not trust["independant"]),
+                 "publish": bool(delivered and not sent
                                  and service.a_un_distant(run["root"])),
                  "integrate": delivered and not joined}
         for key, button in self.buttons.items():
@@ -606,7 +645,8 @@ class MissionsView(QWidget):
     # ------------------------------------------------------------ actions
 
     def _demander(self, title: str, text: str) -> bool:
-        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        return QMessageBox.question(self, title, text, yes | no, no) == yes   # Entrée ne donne jamais un accord
 
     def _agir(self, action) -> bool:
         try:
@@ -702,24 +742,35 @@ class MissionsView(QWidget):
         return self._deep_runner.shutdown() and self._trust_runner.shutdown()
 
     def _approfondir(self) -> None:
-        engine, run_id = self._vm.coordination.engine, self._run_id
-        ready, why = engine.independent(run_id)
+        service, run_id = self._vm.coordination, self._run_id
+        self.deep_text.setText("Recherche d'une autre IA disponible.")
+        self._deep_runner.start(lambda: service.controle_possible(run_id), lambda found: self._proposer_controle(run_id, *found),
+                                self.deep_text.setText)
+        self._tick()
+
+    def _annuler_controle(self) -> None:
+        if self._demander("Annuler le contrôle programmé", "Ce résultat ne sera plus relu par une autre IA. Annuler ce contrôle ?"):
+            self._vm.coordination.plan_control(self._run_id, None)
+            self.recharger()
+
+    def _proposer_controle(self, run_id: str, ready: list, why: str, offer: tuple | None) -> None:
+        self.deep_text.setText("")
         if not ready:
             service, planned = self._vm.coordination, self._vm.coordination.planned_control(run_id)
-            offer = service.control_offer(run_id)
-            if planned and self._demander("Contrôle déjà prévu", f"Un contrôle indépendant est prévu {_quand(planned)}. L'annuler ?"):
-                service.plan_control(run_id, None)
-            elif not planned and offer and self._demander(
+            if planned:
+                QMessageBox.information(self, "Contrôle déjà programmé", f"Aucune autre IA n'est libre maintenant. Le contrôle reste programmé {_quand(planned)}.")
+            elif offer and self._demander(
                     "Prévoir le contrôle", f"{offer[0]} redevient disponible {_quand(offer[1])}. Lui faire relire ce résultat à ce moment-là, "
-                    "tout seul, si AI Coordinator est ouvert ? Cela utilise un appel de son forfait, sans dépense en plus."):
+                    "tout seul, si AI Coordinator est ouvert ? Une autre IA autorisée et assez compétente le fera si elle se libère avant. Cela utilise un appel de son forfait, sans dépense en plus."):
                 service.plan_control(run_id, offer[1] + 60)
-            elif not planned and not offer:
+            elif not offer:
                 QMessageBox.information(self, "Approfondir le contrôle", why)
-            self._tick()
+            self.recharger()
             return
         if not self._demander("Approfondir le contrôle", f"Faire relire ce résultat par une autre IA que celle qui l'a réalisé "
                               f"({', '.join(a.label for a in ready)}) ? Cela utilise un appel de son forfait, sans dépense en plus. "
                               "Votre projet n'est pas modifié."):
+            self._tick()
             return
         self.controler(run_id)
 
@@ -733,7 +784,7 @@ class MissionsView(QWidget):
 
         def fini(accepted: bool) -> None:
             self.deep_text.setText("Relu par une autre IA : résultat approuvé." if accepted
-                                   else "Un défaut a été trouvé : la mission attend votre décision.")
+                                   else "Un défaut a été trouvé : le détail est dans le résultat du contrôle.")
             self.recharger()
 
         def echec(message: str) -> None:
