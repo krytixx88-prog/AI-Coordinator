@@ -57,6 +57,8 @@ Version 1.1.0rc7, candidate du 24 décembre 2026 : même recette (`3d0f206`). Le
 
 Version 1.1.0rc8, candidate du 24 décembre 2026 : même recette (`6877b6c`). Missions plus courtes, temps et jetons par étape. Ouverte quatre fois sur une copie des données : fenêtre en 1,9 à 5,8 s ; la rc7, relancée au même moment sur les mêmes données, met 4,6 et 4,9 s : pas de ralentissement attribuable à la version. 137 Mo, aucune bibliothèque extérieure, fermeture normale. Les bases gardent leur version : la rc7 peut encore les ouvrir. SHA-256 de l'installateur : `4f1ac075160421059952674d2d233533015148bdc16001f33d28f0e68ffc2be2`. Installée par-dessus la rc7 le même jour : 245 fichiers conformes, 26 tables identiques, FICSIT AI inchangé, fenêtre en 5,7 s, fermeture normale. Sauvegarde : `.ai-coordinator\sauvegardes\avant-1.1.0rc8`.
 
+Version 1.1.0rc9, candidate du 24 décembre 2026 : même recette (`0776aed`). Retours de la rc7, extraction sans perte, Git et GitHub, écran d'accueil sans gel. Ouverte six fois sur une copie des données : aucun ralentissement relevé par la télémétrie, 137 Mo, aucune bibliothèque extérieure, fermeture en 0,1 s à chaque fois ; la rc8 et une première rc9 avaient dépassé 10 s une fois sur deux. Bases de même version : la rc8 peut encore les ouvrir. SHA-256 de l'installateur : `e15ce18c3b1b1fc959fb5a02e20e0124e0c9b59d186d42db5c00f7702219ae38`. **Non installée.**
+
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
 ## Limites
