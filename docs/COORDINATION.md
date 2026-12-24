@@ -127,6 +127,8 @@ les cinq minutes l'arrête. « Ne pas reprendre seule » la désactive pour la m
 
 Une panne temporaire suit les mêmes garde-fous, dans la limite des trois reprises et après l'éventuel
 `Retry-After` ; l'état de disponibilité est vérifié avant tout appel. Un timeout attend l'utilisateur.
+**Dossier de relais.** Constitué à partir des faits enregistrés, jamais d'un dernier message de l'IA sortante : demande, décisions, plan et étapes terminées ; raisons d'arrêt de chaque IA précédente ; douze dernières actions vues ; travail commencé, signalé comme non vérifié. La consigne en porte 20 000 caractères, et 6 000 de chacun des deux travaux plus anciens ; le travail entier est lisible dans le dossier, jamais enregistré dans le projet, sans fichier protégé. Une étape finie à côté d'une autre puis coupée avant leur réunion est retrouvée et réunie ; introuvable ou en conflit, elle est refaite. Un envoi ou une intégration coupés avant d'être notés sont vérifiés, pas répétés.
+
 Suspendre, fermer l'application ou perdre le processus conserve les étapes terminées. La reprise repart
 du dernier commit enregistré. Un verrou du système empêche deux exécutions de la même mission.
 Un travail interne arrêté sans prévenir ou une erreur inattendue donne lieu à une seule relance automatique ; la suivante est montrée.

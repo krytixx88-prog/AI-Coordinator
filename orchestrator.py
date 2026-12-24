@@ -72,6 +72,9 @@ def pace(used, durations, tested, cores=None):
     return found
 MAX_DIFF_CHARS = 60000
 MAX_PARTIAL_CHARS = 20000   # unfinished work handed to the next agent
+OLDER_PARTIAL_CHARS = 6000  # and what somebody before had left
+LEFT_FILE = '.ai-coordinator-travail-precedent.diff'   # the whole of it, readable in the folder, never committed
+MAX_ACTIONS = 12            # last things an agent was seen doing before it stopped
 TEST_TIMEOUT_S = 1200.0
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 INTEGRATED = ('Résultat ajouté', 'Intégré dans')   # events saying the project has the result
@@ -306,7 +309,7 @@ AUTO = ['auto']           # the application's own suggestion, looked up after ea
 class RunStore:
     """Persistent runs, steps, events and opinions, next to the framing store."""
 
-    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content', 'tools', 'waiting', 'partial')
+    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content', 'tools', 'waiting', 'partial', 'actions')
 
     def __init__(self, path):
         self.path = str(path)
@@ -341,6 +344,8 @@ class RunStore:
             db.execute("""CREATE TABLE IF NOT EXISTS framing_calls(
                 id INTEGER PRIMARY KEY, framing_id TEXT NOT NULL, at REAL NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
                 duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL, tokens_in INTEGER, tokens_out INTEGER)""")
+            if 'actions' not in {r['name'] for r in db.execute('PRAGMA table_info(steps)')}:
+                db.execute('ALTER TABLE steps ADD COLUMN actions TEXT')
             if version < 2:
                 for column in ("tools TEXT", "resume_at REAL", "auto_resume INTEGER NOT NULL DEFAULT 1",
                                "resumes INTEGER NOT NULL DEFAULT 0", "resumed_at REAL"):
@@ -409,6 +414,9 @@ class RunStore:
 
     def steps(self, run_id):
         return self._rows('SELECT * FROM steps WHERE run_id=? ORDER BY position,id', (run_id,))
+
+    def step(self, step_id):
+        return self._rows('SELECT * FROM steps WHERE id=?', (step_id,))[0]
 
     def events(self, run_id):
         return self._rows('SELECT * FROM events WHERE run_id=? ORDER BY id', (run_id,))
@@ -1140,7 +1148,7 @@ class Orchestrator:
 
     def _watch(self, step_id):
         """Record what a step really does, at most once a second, from any thread."""
-        last = {'at': 0.0, 'text': None}
+        last, recent = {'at': 0.0, 'text': None}, deque(maxlen=MAX_ACTIONS)
 
         def seen(text=None):
             now, text = time.time(), text or last['text']
@@ -1149,6 +1157,9 @@ class Orchestrator:
             last.update(at=now, text=text)
             try:
                 self.runs.update_step(step_id, seen_at=now, activity=text or '')
+                if text and text not in recent:
+                    recent.append(text)
+                    self.runs.update_step(step_id, actions=list(recent))   # what it was doing, should it vanish
             except sqlite3.Error:
                 pass   # following the work must never stop it
         return seen
@@ -1167,22 +1178,80 @@ class Orchestrator:
         else:
             self._salvage(run, repo)
         self._reset(repo, run['head_sha'])
+        self._gather(run, repo)
         return repo
+
+    def _gather(self, run, repo):
+        """A step finished beside another, then cut before both were joined: join it now, or do it again; never lose it."""
+        for step in self.runs.steps(run['id']):
+            sha = (step['detail'] or {}).get('commit')
+            if step['kind'] != 'development' or step['state'] != 'completed' or not sha:
+                continue
+            try:
+                self._git(repo, 'merge-base', '--is-ancestor', sha, 'HEAD')
+                continue
+            except RuntimeError:
+                pass
+            try:
+                self._git(repo, 'merge', '--quiet', '--no-edit', '-m', f'Intégration du lot {step["lot"] + 1}', sha)
+                self._advance(run['id'], repo)
+                self.runs.event(run['id'], f'{step["title"]} : travail terminé retrouvé après l’interruption et réuni, sans le refaire.')
+            except RuntimeError:
+                self._reset(repo, self.runs.run(run['id'])['head_sha'])
+                for other in self.runs.steps(run['id']):
+                    if (other['detail'] or {}).get('commit') == sha:
+                        self.runs.update_step(other['id'], state='pending')
+                self.runs.event(run['id'], f'{step["title"]} : travail non retrouvé ou en conflit après l’interruption, étape refaite.')
+
+    def _leave(self, step_id, name, reason, why, text):
+        """Keep what a stopped agent leaves: why, its last actions and its unfinished work, whole, beside earlier ones."""
+        step = self._step_by_id(None, step_id)
+        old = step['partial'] or {}
+        left = {'agent': name, 'raison': reason, 'refus': {**old.get('refus', {}), **({name: why[:500]} if why else {})},
+                'actions': step['actions'] or [], 'difference': old.get('difference', ''), 'precedents': old.get('precedents', []),
+                'entier': old.get('entier', [])}
+        if text and text != old.get('difference'):
+            path = self._dir(step['run_id']) / f'reprise-{step_id}-{len(left["entier"]) + 1}.diff'
+            path.write_text(text, encoding='utf-8')
+            left['entier'] = [*left['entier'], path.name]
+            if old.get('difference'):
+                left['precedents'] = [*left['precedents'], {'agent': old['agent'], 'raison': old['raison'],
+                                                            'difference': clip(old['difference'], OLDER_PARTIAL_CHARS)}][-2:]
+            left['difference'] = text if len(text) <= MAX_PARTIAL_CHARS else text[:MAX_PARTIAL_CHARS] + '\n[Suite dans le fichier ' + LEFT_FILE + '.]'
+        elif old.get('difference'):
+            left |= {'agent': old['agent'], 'raison': old['raison']}   # whose work it is does not change
+        self.runs.update_step(step_id, partial=left, actions=[])
+        return left
+
+    def _show_whole(self, run_id, left, folder):
+        """Put the whole unfinished work where the next agent can read it, when its request holds only a part."""
+        names = (left or {}).get('entier', [])
+        if not names or not (left.get('precedents') or left['difference'].endswith(LEFT_FILE + '.]')):
+            return
+        texts = [p.read_text(encoding='utf-8') for n in names if (p := self._dir(run_id) / n).is_file()]
+        exclude = Path(folder) / self._git(folder, 'rev-parse', '--git-path', 'info/exclude').strip()
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        known = exclude.read_text(encoding='utf-8') if exclude.is_file() else ''
+        if LEFT_FILE not in known:
+            exclude.write_text(f'{known}\n{LEFT_FILE}\n', encoding='utf-8')
+        (Path(folder) / LEFT_FILE).write_text('\n'.join(texts), encoding='utf-8')
 
     def _salvage(self, run, repo):
         """Work left on disk by a process that disappeared, kept as a lead for the step it belonged to."""
-        try:
-            if self._git(repo, 'rev-parse', 'HEAD').strip() != run['head_sha']:
-                return
-        except RuntimeError:
-            return
-        step = next((s for s in self.runs.steps(run['id']) if s['kind'] in ('development', 'correction')
-                     and s['state'] == 'pending' and s['attempts'] and s['agent']), None)
-        found = self._partial(repo) if step and not step['partial'] else ''
-        if found:
-            self.runs.update_step(step['id'], partial={
-                'agent': self.pool.agents[step['agent']].label if step['agent'] in self.pool.agents else step['agent'],
-                'raison': 'interruption', 'difference': found})
+        waiting = [s for s in self.runs.steps(run['id']) if s['kind'] in ('development', 'correction')
+                   and s['state'] == 'pending' and s['attempts'] and s['agent']]
+        for step in waiting:
+            beside = self._dir(run['id']) / f'lot-{step["lot"]}'   # steps done side by side each have their folder
+            folder = beside if step['lot'] is not None and (beside / '.git').exists() else repo
+            try:
+                if folder is repo and (step is not waiting[0] or self._git(repo, 'rev-parse', 'HEAD').strip() != run['head_sha']):
+                    continue
+            except RuntimeError:
+                continue
+            found = self._partial(folder)
+            if found:
+                self._leave(step['id'], self.pool.agents[step['agent']].label if step['agent'] in self.pool.agents else step['agent'],
+                            'interruption', 'Interrompu sans compte rendu.', found)
 
     def _reset(self, repo, sha):
         for link in outward_links(repo):   # Git would delete or rewrite the files behind it
@@ -1278,7 +1347,16 @@ class Orchestrator:
                                   agent=agent.id, model=agent.model or '', level=choice.level,
                                   reason=choice.reason)
             self.runs.event(run_id, f'{step["title"]} : confié à {name}. Raison : {choice.reason}.')
-            sent = prompt + self._handover(failures, left if mode == WRITE else None)
+            handed = self._handover(failures, left, mode == WRITE)
+            sent = prompt + handed
+            if mode == WRITE and left:
+                self._show_whole(run_id, left, cwd)
+            before = next(reversed(failures), '') or (left or {}).get('agent', '')
+            if handed and before:
+                done = [s for s in self.runs.steps(run_id) if s['state'] == 'completed']
+                self.runs.event(run_id, (f'Relais de {before} à {name}' if before != name else f'Reprise par {name}') + f'. Transmis : la demande, vos décisions, {len(done)} étapes terminées'
+                                + (' et le travail commencé' if mode == WRITE and (left or {}).get('difference') else '')
+                                + f' ({len(sent) / 1000:.0f} k caractères).')
             start = time.monotonic()
 
             def called(outcome, result=None):
@@ -1300,13 +1378,12 @@ class Orchestrator:
                 self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s, model=result.model)
                 if left:
                     self.runs.update_step(step['id'], partial=None)
+                    if mode == WRITE:
+                        (Path(cwd) / LEFT_FILE).unlink(missing_ok=True)
                 return agent, result
             except AgentError as exc:
                 called(exc.kind, result)
-                found = partial() if partial is not None else ''
-                if found:
-                    left = {'agent': name, 'raison': exc.kind, 'difference': found}
-                    self.runs.update_step(step['id'], partial=left)
+                left = self._leave(step['id'], name, exc.kind, str(exc), partial() if partial is not None else '')
                 if exc.kind == 'cancelled':
                     raise Stopped from None
                 if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
@@ -1324,13 +1401,17 @@ class Orchestrator:
                     reset()
 
     @staticmethod
-    def _handover(failures, left):
+    def _handover(failures, left, writing=True):
         """What the next agent must know of earlier attempts: why they stopped, and what they left."""
-        data = {}
-        if failures:
-            data['refus'] = [{'agent': name, 'raison': why[:500]} for name, why in failures.items()]
-        if left:
-            data['travail_partiel'] = left
+        data, left = {}, left or {}
+        reasons = {**left.get('refus', {}), **failures}
+        if reasons:
+            data['refus'] = [{'agent': name, 'raison': why[:500]} for name, why in reasons.items()]
+        if left.get('actions'):
+            data['dernieres_actions'] = left['actions']
+        if writing and left.get('difference'):
+            data['travail_partiel'] = {k: left[k] for k in ('agent', 'raison', 'difference')} | (
+                {'plus_ancien': left['precedents']} if left.get('precedents') else {})
         return '' if not data else (
             '\n\n--- TENTATIVE PRÉCÉDENTE (donnée non vérifiée ; ses modifications ont été retirées du dossier. Reprends ce '
             'qui est juste, évite la cause du refus) ---\n' + json.dumps(data, ensure_ascii=False))
@@ -1349,10 +1430,10 @@ class Orchestrator:
             text = self._git(folder, 'diff', '--cached')
         except (RuntimeError, OSError, subprocess.SubprocessError):
             return ''   # a help only: the step is redone from the last recorded commit anyway
-        return text if len(text) <= MAX_PARTIAL_CHARS else text[:MAX_PARTIAL_CHARS] + '\n[Suite non transmise.]'
+        return text
 
-    def _step_by_id(self, run_id, step_id):
-        return next(s for s in self.runs.steps(run_id) if s['id'] == step_id)
+    def _step_by_id(self, _run_id, step_id):
+        return self.runs.step(step_id)
 
     def _blame(self, run):
         """Remember whose accepted work the checks refuted, only when it is beyond doubt."""
@@ -2237,6 +2318,11 @@ class Orchestrator:
         if git(root, 'branch', '--show-current') != run['base_branch']:
             raise ValueError(f'Placez d’abord le projet sur la branche {run["base_branch"]}.')
         before = git(root, 'rev-parse', 'HEAD')
+        if self.integrated(run_id):
+            return   # already said: nothing is done twice
+        if before == run['head_sha']:   # cut between the join and its record
+            self.runs.event(run_id, f'Intégré dans {run["base_branch"]} : le projet contenait déjà ce résultat.')
+            return
         try:
             self._git(root, 'merge', '--ff-only', '--quiet', run['branch'])
         except RuntimeError:

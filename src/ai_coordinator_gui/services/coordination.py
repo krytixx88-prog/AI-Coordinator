@@ -1493,8 +1493,12 @@ class CoordinationService:
                 lines.append((f"{step['title']} : " if len(active) > 1 else "") + f"{who}. {doing}.")
                 if lost and lost["outcome"] not in ("ok", "cancelled") and lost["at"] >= (step["running_since"] or 0):
                     relay = True
-                    lines.append(f"Relais de {self.agent_label(lost['agent'])}"
-                                 + (f" ({lost['model']})" if lost["model"] else "") + ", qui n'a pas abouti.")
+                    before = self.agent_label(lost["agent"]) + (f" ({lost['model']})" if lost["model"] else "")
+                    why = {"quota": "forfait épuisé", "transient": "service momentanément indisponible", "auth": "connexion perdue",
+                           "timeout": "aucune réponse à temps", "invalid": "résultat inutilisable"}.get(lost["outcome"], "arrêt inattendu")
+                    done = sum(s["state"] == "completed" for s in steps)
+                    lines.append(f"Relais de {before} : {why}. Progression conservée : {done} étapes sur {sum(s['state'] != 'skipped' for s in steps)}"
+                                 + (", travail commencé transmis." if (step["partial"] or {}).get("difference") else "."))
                 silence = now - (step["seen_at"] or step["running_since"] or now)
                 if silence >= self.QUIET_S:
                     quiet = True

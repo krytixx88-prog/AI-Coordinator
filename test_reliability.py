@@ -10,7 +10,7 @@ import pytest
 
 import orchestrator
 import reflection
-from agents import AgentError, AgentPool, _failure
+from agents import AgentError, AgentPool, AgentStatus, _failure
 from ai_coordinator_gui.services.coordination import CoordinationService
 from catalogue import Catalogue
 from coordinator import Store
@@ -494,3 +494,100 @@ def test_a_mission_the_user_stopped_is_not_brought_back():
     run = lambda state: {'title': 'Ajouter la TVA', 'state': state, 'review': None}
     assert CoordinationService._restes([run('cancelled'), run('delivered')]) == []
     assert 'à reprendre' in CoordinationService._restes([run('suspended')])[0]
+
+
+class Cut(BaseException):
+    """The process disappears: nothing in the program may catch it."""
+
+
+def leaves(text, error):
+    def build(cwd, prompt):
+        (cwd / 'calc.py').write_text(text, encoding='utf-8')
+        raise error
+    return build
+
+
+def test_a_mission_goes_from_a_to_b_to_c_through_a_closed_application_without_losing_anything(world):
+    """A runs out of quota, the application disappears under B, C finishes; then a new request starts."""
+    seen, whole = [], 'def add(a, b):\n' + '    # piste de A\n' * 2000 + '    return FIN_DE_A\n'
+
+    def last(cwd, prompt):
+        left = cwd / orchestrator.LEFT_FILE
+        seen.append((prompt, left.read_text(encoding='utf-8') if left.is_file() else '', (cwd / 'calc.py').read_text()))
+        good(cwd, prompt)
+    a, b, c = (Scripted('a', build=leaves(whole, AgentError('quota', 'Forfait de A épuisé', reset_at=time.time() + 9999))),
+               Scripted('b', build=leaves('def add(a, b):\n    return PISTE_DE_B\n', Cut())), Scripted('c', build=last))
+    chain, run_id = world(a, b, c, requirements=['Garder la signature de add'])
+    with pytest.raises(Cut):
+        chain.execute(run_id)
+    assert world.runs.recover() == [run_id]                     # reopened: nothing is running, nothing is lost
+    b.state = AgentStatus('unavailable', 'parti')
+    chain.pool._cache.clear()
+    assert chain.execute(run_id) == 'delivered'
+    prompt, kept, folder = seen[0]
+    for word in ('Garder la signature de add', 'Clarifier add', 'Forfait de A épuisé', 'PISTE_DE_B', 'piste de A', 'Interrompu sans compte rendu'):
+        assert word in prompt, word
+    assert 'FIN_DE_A' in kept and 'PISTE_DE_B' in kept and 'piste' not in folder      # whole, beside a clean folder
+    assert len(prompt) < 40000 and len(whole) > orchestrator.MAX_PARTIAL_CHARS       # bounded, though the work is longer
+    run = world.runs.run(run_id)
+    assert sh(world.root, 'diff', '--name-only', run['base_sha'], run['head_sha']) == 'calc.py'       # the lead is never committed
+    assert a.calls.count('plan') + b.calls.count('plan') + c.calls.count('plan') == 1 and c.calls.count('write') == 1
+    said = [e['message'] for e in world.runs.events(run_id) if e['message'].startswith('Relais de')]
+    assert said[0].startswith('Relais de a à b') and any(' à c' in m for m in said)
+    chain.integrate(run_id)
+    chain.integrate(run_id)                                     # asked twice, done once
+    assert sum(e['message'].startswith('Intégré dans') for e in world.runs.events(run_id)) == 1
+    c.build = lambda cwd, prompt: (cwd / 'calc.py').write_text('def add(a, b):\n    return a + b  # suite\n', encoding='utf-8') and None
+    again, other = world(a, b, c)
+    assert again.execute(other) == 'delivered'
+
+
+@pytest.mark.parametrize('lost', [False, True])
+def test_a_step_finished_beside_another_survives_a_cut_before_they_are_joined(world, lost):
+    written = []
+
+    def build(cwd, prompt):
+        lot = 0 if '"etape": {"lot": 0' in prompt else 1
+        written.append(lot)
+        (cwd / f'{"xy"[lot]}.py').write_text(f'N = {lot}\n', encoding='utf-8')
+    dev = Scripted('dev', build=build, plan=[step(0, ['x.py']), step(1, ['y.py'])])
+    chain, run_id = world(dev, Scripted('relecteur'), lots=('A', 'B'))
+    real = chain._git
+
+    def cut(where, *args, **more):
+        if args[0] == 'merge':
+            raise Cut
+        return real(where, *args, **more)
+    chain._git = cut
+    with pytest.raises(Cut):
+        chain.execute(run_id)
+    chain._git = real
+    assert [s['state'] for s in world.runs.steps(run_id) if s['lot'] is not None] == ['completed', 'completed']
+    if lost:      # an incoherent record: the work it names does not exist
+        first = next(s for s in world.runs.steps(run_id) if s['lot'] == 0)
+        world.runs.update_step(first['id'], detail=first['detail'] | {'commit': 'f' * 40})
+    world.runs.recover()
+    assert chain.execute(run_id) == 'delivered'
+    branch = world.runs.run(run_id)['branch']
+    assert sh(world.root, 'show', branch + ':x.py') == 'N = 0' and sh(world.root, 'show', branch + ':y.py') == 'N = 1'
+    assert sorted(written) == ([0, 0, 1] if lost else [0, 1])       # only what is really lost is done again
+
+
+def test_an_action_cut_before_its_record_is_checked_not_repeated(world):
+    from test_orchestrator import remote
+    bare, _ = remote(world)
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    chain.execute(run_id)
+    record, branch = world.runs.event, world.runs.run(run_id)['branch']
+
+    def vanish(*_):
+        raise Cut
+    for action, word in ((chain.publish, 'Envoyé sur'), (chain.integrate, 'Intégré dans')):
+        world.runs.event = vanish
+        with pytest.raises(Cut):
+            action(run_id)
+        world.runs.event = record
+        done = sh(bare, 'rev-parse', branch), sh(world.root, 'rev-parse', 'HEAD')
+        action(run_id)
+        assert done == (sh(bare, 'rev-parse', branch), sh(world.root, 'rev-parse', 'HEAD'))
+        assert sum(e['message'].startswith(word) for e in world.runs.events(run_id)) == 1

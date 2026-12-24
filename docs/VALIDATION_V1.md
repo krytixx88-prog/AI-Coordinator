@@ -299,6 +299,26 @@ Les neuf essais du banc ont été répétés avec des IA simulées, 9 sur 9 en 3
 
 Défauts trouvés par ces essais et corrigés, tests ciblés à l'appui (IA simulées) : outils montrés avant toute IA ; consolidation limitée aux écarts relevés ; fichiers écrits par le programme plus signalés absents ; « Non détecté » avant analyse ; IA libérée plus tôt utilisée pour un contrôle programmé, dont l'annulation a son propre bouton ; aucun accord par la touche Entrée ; états local et distant dits séparément ; défaut trouvé après intégration sans rouvrir la mission ; missions finies repliées, jamais bloquantes. L'annulation du contrôle, quatre secondes avant l'intégration, venait d'une question ambiguë, pas de l'intégration.
 
+**Continuité entre IA (QF5, QF7), 24 décembre 2026.** Vrais fichiers, vrais dépôts Git et vrais tests sur projets jetables ; **IA simulées**.
+
+| Situation | Preuve |
+|---|---|
+| A vers B ; forfait épuisé en cours d'étape | `test_quota_moves_to_another_agent_then_suspends_and_resumes`, `test_each_provider_failure_class_fails_over_without_losing_the_plan` |
+| A, B puis C ; interruption brutale sans rapport ; fichiers non enregistrés ; application fermée pendant le relais ; décisions conservées ; nouvelle demande ensuite | `test_a_mission_goes_from_a_to_b_to_c_through_a_closed_application_without_losing_anything` (nouveau) |
+| Action externe coupée : envoi, intégration | `test_an_action_cut_before_its_record_is_checked_not_repeated` (nouveau) |
+| Étapes parallèles coupées ; enregistrement incohérent | `test_a_step_finished_beside_another_survives_a_cut_before_they_are_joined` (nouveau) |
+| IA disponible mais incompatible ; aucune IA puis retour | `test_complex_work_is_never_silently_given_to_a_weak_agent`, `test_resume_waits_for_the_plan_and_never_spends` |
+| Travaux concurrents, autorisations | `test_integration_*`, `test_suspend_stop_and_recovery`, `test_selection_respects_permissions_competence_and_economy` |
+| Mission finie puis nouvelle demande, dans l'application | `test_parcours_complet` |
+
+Mesures simulées : relais en 0,23 s hors réponse de l'IA ; consigne de 1 630 à 2 079 caractères pour un petit travail, 29 888 pour 34 035 caractères de travail repris de deux IA ; plan jamais refait ; aucune étape finie refaite ; un seul envoi et une seule intégration.
+
+**Défaut grave trouvé et corrigé.** Rejoué sur le moteur publié avant ce lot, donc sur celui de la rc9 : une coupure entre la fin d'une étape parallèle et sa réunion livrait la mission sans le travail de cette étape.
+
+**Essai réel E6, compréhension (QF1) : réussi.** Vraie IA, 33 s, 2 appels : douze énoncés classés, aucune exigence perdue, trois exclusions justifiées, deux contradictions dites. Preuve `20261224-175029-comprehension-reel.json`.
+
+**Non prouvé en réel** : relais entre deux vraies IA (une seule assez compétente disponible avant le 26/12 à 23 h 39) ; redémarrage du PC pendant une mission.
+
 **Sans vraie IA, déjà rejouable** : bascule et reprise sur quota (`quota`, panne injectée), réunion et conflit (`integration`). Leur mécanisme est prouvé ; E2 et E4 prouvent le reste.
 
 **Coût attendu.** Quatre modules ont demandé 18 000 à 25 000 jetons écrits et environ 3 min avec Claude ; E5 est donc l'essai le plus cher. Les autres coûts sont inconnus avant le premier passage. Un essai s'arrête au premier échec ; il n'est refait qu'après correction.
