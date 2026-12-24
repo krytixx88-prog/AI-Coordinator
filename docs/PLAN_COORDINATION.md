@@ -448,6 +448,36 @@ Reste ouvert : avis de l'utilisateur à l'écran, second contrôle indépendant.
 
 **Contrôle d'ensemble de la rc7.** Suite complète unique, Windows/Python 3.12, dix parts : 524 réussis, 1 ignoré (lien symbolique, C8), 1 échec. L'échec venait de l'IA simulée des tests, modifiée par ce chantier, et non de l'application ; corrigé, puis les 98 tests des fichiers touchés rejoués sans échec. Aucune part n'a appelé une vraie IA. FICSIT AI et `main` inchangés.
 
+### Consolidation en six lots
+Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouveau référentiel : chaque lot fait avancer les domaines de la [grille de qualification](VALIDATION_V1.md#qualification-finale-du-produit), critères inchangés.
+
+| Lot | Domaines | État | Reste |
+|---|---|---|---|
+| 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | En cours | Voir le périmètre lu, ci-dessous |
+| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D11 corrigés et testés | Reprise et relais réels |
+| 3. Intelligence et efficacité | QF1, QF3, QF10 | À faire | Coût du cadrage (F4), Codex le 26/12 |
+| 4. Ergonomie et performances | QF9, QF10 | À faire | Essais du lot 9, sans refonte |
+| 5. Qualification approfondie | QF1 à QF13 | Commencé : E6 à E9 | E1 à E5, E10, trois missions |
+| 6. Consolidation finale | QF12, clôture | Non engagé | Conditions de clôture non remplies |
+
+**Défauts trouvés et corrigés le 24/12** (dans aucune version installée ; à livrer ensemble dans la prochaine). Cause commune des défauts D1 à D6 : un échec de lecture ou d'écriture traité comme une absence, sans le dire. Des défauts D7 à D9 : un texte d'erreur lu comme une phrase et non par ses champs.
+
+| N° | Défaut | Domaine, exigence | Correction et test |
+|---|---|---|---|
+| D1 | Date de retour d'un quota oubliée au redémarrage : reprise trop tôt, puis abandonnée | QF5, F2 | `test_a_dated_refusal_survives_a_restart_only_when_the_agent_cannot_know_it` |
+| D2 | Échec d'enregistrement d'un quota passé sous silence | QF5, Q6 | Dit dans l'état de l'IA et la télémétrie : `test_a_quota_date_that_cannot_be_kept_is_said` |
+| D3 | `agents.json` illisible : les IA désactivées par l'utilisateur redevenaient actives | QF8, F5 | Dernier choix connu, sinon aucune IA : `test_an_unreadable_settings_file_never_widens_permissions` |
+| D4 | Fichier occupé au mauvais moment : l'enregistrement suivant effaçait les autres entrées, dont les contrôles prévus | QF7, Q6 | `test_one_entry_is_never_kept_at_the_cost_of_the_others` |
+| D5 | Mémoire de quota de Claude abîmée : erreur à l'ouverture ; écriture interrompue possible | QF7, Q4 | `test_a_damaged_claude_memory_is_ignored` |
+| D6 | Travail transmis incomplet sans le dire : partie absente ou modifiée, fichier binaire ou protégé, lecture impossible ; lignes doublées si le projet garde les fins de ligne Windows | QF5, QF6, F6 | Empreinte vérifiée, manques dits à l'IA suivante et à l'utilisateur : `test_what_could_not_be_handed_over_is_said_to_the_next_agent_and_to_the_user` |
+| D7 | Un délai de 502 s pris pour une panne, un identifiant contenant 403 pour une déconnexion | QF5, F5 | Lecture par champs : `test_a_provider_error_is_read_by_its_fields` |
+| D8 | Date en millisecondes ou absurde : traitement de l'erreur interrompu | QF7, Q4 | `test_a_return_date_in_milliseconds_or_absurd_never_breaks_the_mission` |
+| D9 | Codex : retour non lu, et plantage si l'erreur est un simple texte. Vérifié sans Codex réel | QF5 | `test_codex_gives_its_return_date_even_when_the_refusal_has_none` |
+| D10 | Message technique brut montré à l'utilisateur | QF9, UX8 | `test_opencode_free_limit_gives_its_return_date_and_a_readable_message` |
+| D11 | « Relais de Claude à Claude » pour une même IA | QF9 | Libellé « Reprise par » |
+
+Suite complète après ces corrections : 590 réussis, 1 ignoré (lien symbolique), aucun échec.
+
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.
 

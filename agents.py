@@ -29,7 +29,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -50,6 +50,60 @@ MAX_OUTPUT_BYTES = 32_000_000   # Claude streams its answer piece by piece
 _BLOCKED_ENV = re.compile(
     r'^(ANTHROPIC_|CLAUDE|OPENAI_|CODEX_|AI_COORDINATOR_API_KEY|GEMINI_API|GOOGLE_API|OPENROUTER_)'
     r'|_API_KEY$|_TOKEN$|_SECRET$|PASSWORD', re.IGNORECASE)
+
+
+def load_kept(path):
+    """A small JSON file: {} when it does not exist, None when it exists but cannot be read, which is recorded."""
+    path = Path(path)
+    try:
+        found = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(found, dict):
+            return found
+        reason = 'format'
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        reason = type(exc).__name__
+    telemetrie.note('fichier_illisible', fichier=path.name, motif=reason)
+    return None
+
+
+def keep(path, data, *, indent=None):
+    """Write whole or not at all. A damaged file is set aside before being replaced; OSError tells it was not kept."""
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if load_kept(path) is None:
+            path.read_bytes()      # locked, not damaged: nothing is replaced blindly
+            shutil.copy2(path, path.with_name(f'{path.name}.abime-{time.strftime("%Y%m%d-%H%M%S")}'))
+        tmp = path.with_name(f'{path.name}.{os.getpid()}-{threading.get_ident()}.tmp')
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding='utf-8')
+            for wait in (.05, .2, None):       # an antivirus may hold the file for an instant
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:
+                    if wait is None:
+                        raise
+                    time.sleep(wait)
+        finally:
+            tmp.unlink(missing_ok=True)
+    except OSError as exc:
+        telemetrie.note('non_enregistre', fichier=path.name, motif=type(exc).__name__)
+        raise
+
+
+def keep_one(path, key, value, *, indent=None):
+    """Change one entry; a file that is only locked is never replaced by this entry alone."""
+    saved = load_kept(path)
+    if saved is None:
+        Path(path).read_bytes()        # locked: refuse, the other entries are still in it
+        saved = load_kept(path) or {}
+    keep(path, {**saved, key: value}, indent=indent)
+
+
+UNKEPT = ' Cette information n’a pas pu être enregistrée : elle sera oubliée si l’application se ferme.'
 
 
 class AgentError(RuntimeError):
@@ -315,6 +369,9 @@ _UNAVAILABLE = re.compile(
     re.I)
 
 
+FARTHEST_S = 400 * 86400.0   # a date beyond is a misreading, not a plan coming back
+
+
 def _deadline(value, *, relative=False):
     value = str(value).strip().strip('"\'')
     try:
@@ -324,7 +381,11 @@ def _deadline(value, *, relative=False):
     if numeric is not None:
         if not math.isfinite(numeric) or numeric < 0:
             return None
-        return time.time() + numeric if relative else numeric
+        if relative:
+            numeric += time.time()
+        elif numeric > 1e11:      # milliseconds
+            numeric /= 1000
+        return numeric if numeric < time.time() + FARTHEST_S else None
     try:
         parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
     except ValueError:
@@ -336,7 +397,7 @@ def _deadline(value, *, relative=False):
         from datetime import timezone
         parsed = parsed.replace(tzinfo=timezone.utc)
     timestamp = parsed.timestamp()
-    return timestamp if math.isfinite(timestamp) else None
+    return timestamp if math.isfinite(timestamp) and timestamp < time.time() + FARTHEST_S else None
 
 
 def _provider_deadlines(text):
@@ -356,18 +417,99 @@ def _provider_deadlines(text):
         if match:
             retry_at = _deadline(float(match.group(1)) / 1000, relative=True)
     reset_at = None
-    match = re.search(r'(?i)["\']?(?:reset_at|resetsAt|resetAt)["\']?\s*[:=]\s*["\']?'
+    match = re.search(r'(?i)["\']?(?:resets?_?at)["\']?\s*[:=]\s*["\']?'
                       r'([^"\'},\s]+)', text)
     if match:
         reset_at = _deadline(match.group(1))
     return retry_at, reset_at
 
 
+_NOT_SAID = {'request', 'prompt', 'input', 'metadata', 'config', 'messages'}     # what we sent, never why it failed
+_SAID = {'message', 'error', 'type', 'code', 'name', 'status', 'reason', 'detail', 'title', 'description'}
+_WAITS = {'retryafter': 1, 'retryafterseconds': 1, 'retryafterms': .001, 'retrydelay': 1, 'retrydelayms': .001,
+          'resetinseconds': 1, 'resetsinseconds': 1, 'quotaresetdelay': 1}
+_DATES = {'resetat', 'resetsat', 'resettime', 'quotaresettimestamp'}
+
+
+def _told(text):
+    """(words, first message, waits, dates) of a failure given as JSON, wherever it is nested; None when it is not.
+
+    Reading the fields avoids taking any number for a status: a wait of 502 s, an identifier holding 403."""
+    decoder, start, found = json.JSONDecoder(), 0, None
+    while (start := text.find('{', start)) >= 0:
+        try:
+            found, _ = decoder.raw_decode(text, start)
+            break
+        except ValueError:
+            start += 1
+    if not isinstance(found, dict):
+        return None
+    words, messages, waits, dates = [text[:start]], [], [], []
+
+    def walk(value, depth=0):
+        if depth > 8:
+            return
+        if isinstance(value, list):
+            for item in value:
+                walk(item, depth + 1)
+        elif isinstance(value, str) and value.lstrip().startswith('{'):
+            try:
+                walk(json.loads(value), depth + 1)
+            except ValueError:
+                words.append(value)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                plain = re.sub(r'[^a-z]', '', str(key).lower())
+                if plain in _NOT_SAID:
+                    continue
+                if plain in _WAITS and (wait := _seconds(item)) is not None:
+                    waits.append(wait * _WAITS[plain])
+                elif plain in _DATES or plain in _WAITS:
+                    dates.append(item)
+                elif plain in ('status', 'statuscode', 'httpstatus', 'code') and isinstance(item, int) and 100 <= item < 600:
+                    words.append(f'HTTP {item}')
+                elif plain in _SAID and isinstance(item, str) and not item.lstrip().startswith('{'):
+                    words.append(item)
+                    if plain in ('message', 'error', 'detail'):
+                        messages.append(item)
+                elif isinstance(item, (dict, list, str)):
+                    if not isinstance(item, str) or item.lstrip().startswith('{'):
+                        walk(item, depth + 1)
+    walk(found)
+    if len(words) == 1:
+        return None
+    return ' \n'.join(words), next(iter(messages), ''), waits, dates
+
+
+def _seconds(value):
+    """30, "30", "34.07s" or "1h2m3s"; None for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+        return number if math.isfinite(number) and number >= 0 else None
+    except ValueError:
+        parts = re.fullmatch(r'(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?', value.strip())
+        if not value.strip() or not parts:
+            return None
+        return sum(float(n or 0) * unit for n, unit in zip(parts.groups(), (86400, 3600, 60, 1)))
+
+
 def _failure(text, default):
     """Classify a provider failure without echoing more than one short line."""
-    said = re.search(r'"message"\s*:\s*"((?:[^"\\]|\\.)+)"', text) if text.lstrip().startswith('{') else None
-    message = redact_secrets(' '.join((said.group(1) if said else text).split()))[:300] or default
-    retry_at, reset_at = _provider_deadlines(text)
+    if isinstance(text, (dict, list)):
+        text = json.dumps(text, ensure_ascii=False)
+    text = str(text or '')
+    told = _told(text)
+    if told:
+        text, said, waits, dates = told
+        dates = [d for d in map(_deadline, dates) if d]
+        retry_at = _deadline(max(waits), relative=True) if waits else None
+        reset_at = max(dates, default=None)
+    else:
+        said = ''
+        retry_at, reset_at = _provider_deadlines(text)
+    message = redact_secrets(' '.join((said or text).split()))[:300] or default
     if _OUTPUT_LIMIT.search(text):
         return AgentError('output_limit', message)
     if _TRANSIENT_STATUS.search(text):
@@ -527,15 +669,17 @@ class ClaudeAgent(Agent):
         self._origin = self
         self.once = False    # long answers: plain JSON, checked here, instead of a draft then a copy
         self._memory = None
+        self.unkept = False
 
     def remember_in(self, path):
         """Keep the last reported limits across restarts; expired windows are ignored."""
         self._memory = Path(path)
+        saved = load_kept(self._memory)
         try:
-            saved = json.loads(self._memory.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return
-        self._limits = saved if isinstance(saved, dict) else None
+            self.read_limits(saved)
+            self._limits = saved or None
+        except (TypeError, ValueError, AttributeError, OSError, OverflowError):
+            telemetrie.note('fichier_illisible', fichier=self._memory.name, motif='format')
 
     def status(self):
         if not self.executable:
@@ -551,7 +695,8 @@ class ClaudeAgent(Agent):
         if 'claude.ai' not in method.lower() and 'oauth' not in method.lower():
             return AgentStatus('unavailable', 'Connexion facturée à l’usage refusée : '
                                'utilisez la connexion par abonnement.')
-        return self.read_limits(self._limits)
+        state = self.read_limits(self._limits)
+        return replace(state, detail=state.detail + UNKEPT) if self.unkept else state
 
     @staticmethod
     def describe(event):
@@ -626,9 +771,10 @@ class ClaudeAgent(Agent):
             self._limits = self._origin._limits = {**limits[-1], 'lu_a': time.time()}
             if self._memory is not None:
                 try:
-                    self._memory.write_text(json.dumps(self._limits), encoding='utf-8')
+                    keep(self._memory, self._limits)
+                    self._origin.unkept = False
                 except OSError:
-                    pass  # only a convenience: the next call reports the limits again
+                    self._origin.unkept = True   # said with the status; the next call reports the limits again
         if any(info.get('isUsingOverage') for info in limits):
             raise AgentError('cost', 'Claude a utilisé des crédits payants : agent arrêté. '
                              'Désactivez « usage credits » dans claude.ai.')
@@ -787,11 +933,14 @@ class CodexAgent(Agent):
                 if event.get('type') == 'turn.completed':
                     usage = event.get('usage') or {}
                 elif event.get('type') == 'turn.failed':
-                    problem = str((event.get('error') or {}).get('message', ''))
+                    problem = event.get('error') or 'Tour interrompu.'
                 elif event.get('type') == 'error':
-                    problem = problem or str(event.get('message', ''))
+                    problem = problem or event
             if code:
-                raise _failure(problem or err, 'Codex a échoué.')
+                error = _failure(problem or err, 'Codex a échoué.')
+                if error.kind == 'quota' and not error.reset_at:
+                    error.reset_at = self.status().reset_at
+                raise error
             try:
                 text = Path(last).read_text(encoding='utf-8')
             except OSError:
@@ -861,7 +1010,7 @@ class OpenCodeAgent(Agent):
                 for key in ('input', 'output', 'reasoning'):
                     usage[key] = usage.get(key, 0) + int((part.get('tokens') or {}).get(key) or 0)
             elif event.get('type') == 'error':
-                problem = json.dumps(event.get('error'), ensure_ascii=False)
+                problem = event.get('error') or 'Erreur sans motif.'
         if cost > 0:
             raise AgentError('cost', f'Coût signalé ({cost}) : agent arrêté.')
         if problem or code:
@@ -989,7 +1138,7 @@ class AntigravityAgent(Agent):
             code, out, err = self._process(argv, stdin=line, cwd=cwd, timeout=timeout, cancel=cancel)
         result = next((e.get('result') or {} for e in json_lines(out) if e.get('event') == 'result'), {})
         if code or result.get('status') != 'SUCCESS':
-            error = _failure(str(result.get('error') or err), 'Antigravity a échoué.')
+            error = _failure(result.get('error') or err, 'Antigravity a échoué.')
             if error.kind == 'quota' and not error.reset_at:
                 error.reset_at = self.status().reset_at
             raise error
@@ -1030,6 +1179,7 @@ class AgentPool:
         self.path = Path(settings_path)
         self.agents = {a.id: a for a in (agents if agents is not None else default_agents())}
         self._cache = {}
+        self._allowed = None     # last permissions read
         self._lock = threading.RLock()
         for agent in self.agents.values():
             if isinstance(agent, ClaudeAgent):
@@ -1039,11 +1189,7 @@ class AgentPool:
     WORK_FAILURES = ('invalid', 'failed', 'timeout', 'output_limit')
 
     def _results(self):
-        try:
-            raw = json.loads(self.path.with_name('resultats-agents.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            raw = {}
-        return raw if isinstance(raw, dict) else {}
+        return load_kept(self.path.with_name('resultats-agents.json')) or {}
 
     def record(self, agent_id, *, write, duration_s=None, error=None, model=''):
         """Keep the last ten outcomes of an agent, apart for reading and writing."""
@@ -1059,12 +1205,9 @@ class AgentPool:
 
     def _save_results(self, results):
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name('resultats-agents.tmp')
-            tmp.write_text(json.dumps(results, indent=1), encoding='utf-8')
-            os.replace(tmp, self.path.with_name('resultats-agents.json'))
+            keep(self.path.with_name('resultats-agents.json'), results, indent=1)
         except OSError:
-            pass  # a preference only: the mission does not depend on it
+            pass  # a preference only, and already recorded: the mission does not depend on it
 
     def refute(self, key, why):
         """The last writing of ``key``, accepted when it was made, was found wrong by the checks."""
@@ -1134,21 +1277,18 @@ class AgentPool:
                         self._cache.pop(ident, None)
 
     def settings(self):
-        try:
-            raw = json.loads(self.path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            raw = {}
-        raw = raw if isinstance(raw, dict) else {}
+        raw = load_kept(self.path)
+        if raw is None:      # unreadable: what the user last allowed, or nothing; never the default permissions
+            raw = self._allowed or {'enabled': dict.fromkeys(self.agents, False)}
+        self._allowed = raw
         enabled = raw.get('enabled') if isinstance(raw.get('enabled'), dict) else {}
         coordinator = raw.get('coordinator')
         return {'enabled': {i: bool(enabled.get(i, a.subscription)) for i, a in self.agents.items()},
                 'coordinator': coordinator if coordinator in self.agents else None}
 
     def _save(self, settings):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(settings, indent=2), encoding='utf-8')
-        os.replace(tmp, self.path)
+        keep(self.path, settings, indent=2)
+        self._allowed = settings
 
     def set_enabled(self, agent_id, enabled):
         with self._lock:
@@ -1189,11 +1329,8 @@ class AgentPool:
 
     def _refusals(self):
         """{agent: [message, return date]}: kept on disk, a restart must not make a spent agent look available."""
-        try:
-            raw = json.loads(self.path.with_name('refus-quota.json').read_text(encoding='utf-8'))
-            return {k: v for k, v in raw.items() if isinstance(v, list) and len(v) == 2 and isinstance(v[1], (int, float))}
-        except (OSError, ValueError, AttributeError):
-            return {}
+        raw = load_kept(self.path.with_name('refus-quota.json')) or {}
+        return {k: v for k, v in raw.items() if isinstance(v, list) and len(v) == 2 and isinstance(v[1], (int, float))}
 
     def report_failure(self, agent_id, error):
         """Remember a refusal observed during a call, so another agent is chosen."""
@@ -1203,7 +1340,7 @@ class AgentPool:
         state = states.get(error.kind)
         if state is None:
             return
-        now = time.time()
+        now, detail = time.time(), str(error)
         if error.kind in ('transient', 'timeout'):
             until = max(now, error.retry_at) if error.retry_at is not None else (
                 now + self.TEMPORARY_FAILURE_S)
@@ -1212,15 +1349,12 @@ class AgentPool:
             if state == 'quota' and error.reset_at and getattr(self.agents.get(agent_id), 'blind', False):
                 with self._lock:
                     try:
-                        self.path.parent.mkdir(parents=True, exist_ok=True)
-                        tmp = self.path.with_name('refus-quota.tmp')
-                        tmp.write_text(json.dumps({**self._refusals(), agent_id: [str(error), error.reset_at]}), encoding='utf-8')
-                        os.replace(tmp, self.path.with_name('refus-quota.json'))
+                        keep_one(self.path.with_name('refus-quota.json'), agent_id, [detail, error.reset_at])
                     except OSError:
-                        pass  # only a convenience: the next refusal gives the date again
+                        detail += UNKEPT
         with self._lock:
             self._cache[agent_id] = (
-                AgentStatus(state, str(error), reset_at=error.reset_at,
+                AgentStatus(state, detail, reset_at=error.reset_at,
                             retry_at=error.retry_at), until)
 
     def eligible(self, *, write=False, level=ECONOMY, exclude=()):

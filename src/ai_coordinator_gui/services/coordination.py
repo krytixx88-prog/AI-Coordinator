@@ -768,18 +768,15 @@ class CoordinationService:
     # ------------------------------------------------- actions du projet
 
     def _read(self, name: str) -> dict:
-        try:
-            return json.loads((self.data_dir / name).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        from agents import load_kept
+
+        return load_kept(self.data_dir / name) or {}
 
     def _save(self, name: str, key: str, value) -> None:
-        saved = self._read(name)
-        saved[key] = value
-        path = self.data_dir / name
-        partial = path.with_suffix(".tmp")
-        partial.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
-        partial.replace(path)
+        from agents import keep_one
+
+        # Fichier occupé : refus, plutôt qu'effacer les autres entrées. Fichier abîmé : mis de côté.
+        keep_one(self.data_dir / name, key, value, indent=1)
 
     def measure_tests(self, project_id: str, root: str, commands: str, watch=None) -> dict:
         """Lance sur une copie les tests que l'utilisateur vient d'approuver ; aucune IA."""

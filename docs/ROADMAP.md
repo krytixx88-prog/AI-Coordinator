@@ -21,11 +21,12 @@ Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaî
 ## Qualification finale et clôture
 Les conditions pour clore le développement structurel et passer à l'amélioration continue, leur statut et l'ordre des preuves restantes sont dans la [grille de qualification](VALIDATION_V1.md#qualification-finale-du-produit). Elle guide la suite des lots existants ; aucun chantier nouveau.
 
-**État au 24 décembre 2026, version 1.1.0rc9.** Retours d'utilisation corrigés et extraction sans perte ([C18](PLAN_COORDINATION.md)) ; missions plus courtes et moins coûteuses (C17) ; mise en conformité rc6 et lecture exhaustive des documents livrées ([matrice de suivi](PLAN_COORDINATION.md#mise-en-conformité-rc6--matrice-de-suivi)). Restent, dans cet ordre :
-1. Accord de l'utilisateur sur la correction des fondations FICSIT AI et sur les essais de la [campagne](VALIDATION_V1.md#campagne-de-qualification), prête et non lancée ; puis première des trois missions de clôture (0 sur 3).
-2. Chaîne à plusieurs IA avec contrôle indépendant : Codex après le 26/12 à 23 h 39.
-3. Temps d'une mission : redites supprimées, à confirmer sur une mission FICSIT AI ; écart restant avec l'usage direct à accepter ou non (F4, QF10).
-4. Essais différés : nuit complète, désinstallation, autre PC, coupure réelle de forfait.
+**État au 24 décembre 2026, version 1.1.0rc10 installée.** Travail en cours : [consolidation en six lots](PLAN_COORDINATION.md#consolidation-en-six-lots). Maturité de chaque domaine : [grille](VALIDATION_V1.md#qualification-finale-du-produit). Restent, dans cet ordre :
+1. Reprise au retour d'un quota et relais avec un travail commencé, en réel (QF5).
+2. Première des trois missions de clôture, dans l'application installée (QF4) ; compte : 0 sur 3.
+3. Chaîne à deux IA avancées avec contrôle indépendant : Codex après le 26/12 à 23 h 39 (QF3).
+4. Écart de temps avec l'usage direct à accepter ou non (F4, QF10).
+5. Essais différés : nuit complète, redémarrage du PC, désinstallation, autre PC.
 
 ## Phases historiques
 1. Socle Python, SQLite, projets et missions.

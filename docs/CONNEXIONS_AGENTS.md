@@ -51,4 +51,4 @@ capacités, coût, quota, conditions, sources officielles, date de lecture, preu
 - Une API payante à l’usage peut être décrite, jamais raccordée : le programme refuse un tel référentiel.
 - Un nouvel accès demande une fiche, un adaptateur dans `agents.py` et un essai réel. Il reste désactivé tant que l’utilisateur ne l’autorise pas.
 - Antigravity : quota lu sans coût ; épuisé jusqu’au 28/12 à 21 h 08, aucune réponse obtenue à ce jour.
-- OpenCode gratuit : une relecture juste, puis limite gratuite atteinte.
+- OpenCode gratuit : une mission JavaScript réalisée le 24/12, contrôlée par Claude. Limite gratuite commune à ses deux modèles ; elle n'est connue qu'au refus, qui donne le délai de retour (environ 1 h constatée). L'application garde cette date.

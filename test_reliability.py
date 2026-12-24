@@ -591,3 +591,50 @@ def test_an_action_cut_before_its_record_is_checked_not_repeated(world):
         action(run_id)
         assert done == (sh(bare, 'rev-parse', branch), sh(world.root, 'rev-parse', 'HEAD'))
         assert sum(e['message'].startswith(word) for e in world.runs.events(run_id)) == 1
+
+
+@pytest.mark.parametrize('damage', ['', 'altered', 'missing'])
+def test_what_could_not_be_handed_over_is_said_to_the_next_agent_and_to_the_user(world, damage):
+    """Windows line endings arrive intact; a binary or protected file, or a damaged record, is never taken for transmitted."""
+    seen, ending = [], 'ligne\r\n' * 9000 + 'FIN_DE_A\r\n'
+
+    def first(cwd, prompt):
+        (cwd / '.gitattributes').write_text('* -text\n', encoding='utf-8')      # a project keeping its line endings as they are
+        (cwd / 'notes.txt').write_bytes(ending.encode())
+        (cwd / 'logo.png').write_bytes(b'\x89PNG\x00\x01' * 50)
+        (cwd / '.env').write_text('CLE=secret-de-test', encoding='utf-8')
+        raise AgentError('quota', 'épuisé', reset_at=time.time() + 9999)
+
+    def second(cwd, prompt):
+        left = cwd / orchestrator.LEFT_FILE
+        seen.append((prompt, left.read_bytes() if left.is_file() else b''))
+        good(cwd, prompt)
+    chain, run_id = world(Scripted('a', build=first), Scripted('b', build=second))
+    keep = chain._leave
+
+    def leave(*args):
+        left = keep(*args)
+        for path in chain._dir(run_id).glob('reprise-*.diff'):
+            path.unlink() if damage == 'missing' else path.write_bytes(path.read_bytes()[:-20]) if damage else None
+        return left
+    chain._leave = leave
+    assert chain.execute(run_id) == 'delivered'
+    prompt, whole = seen[0]
+    assert 'logo.png, fichier binaire' in prompt and '.env, fichier protégé' in prompt and 'secret-de-test' not in prompt + whole.decode()
+    relay = next(e['message'] for e in world.runs.events(run_id) if e['message'].startswith('Relais de'))
+    assert 'Non transmis : ' in relay and 'logo.png' in relay
+    if damage:
+        assert ('modifié depuis' if damage == 'altered' else 'introuvable') in prompt and b'FIN_DE_A' not in whole
+    else:
+        assert b'+ligne\r\n+ligne\r\n' in whole and b'+FIN_DE_A\r\n' in whole
+
+
+def test_a_started_work_that_cannot_be_read_is_said(world):
+    def first(cwd, prompt):
+        (cwd / 'calc.py').write_text('PISTE', encoding='utf-8')
+        raise AgentError('quota', 'épuisé', reset_at=time.time() + 9999)
+    chain, run_id = world(Scripted('a', build=first), Scripted('b', build=good))
+    real = chain._git
+    chain._git = lambda where, *args, **more: real(where, *args, **more) if args[:2] != ('diff', '--cached') else (_ for _ in ()).throw(RuntimeError('x'))
+    assert chain.execute(run_id) == 'delivered'
+    assert any('travail commencé illisible' in e['message'] for e in world.runs.events(run_id) if e['message'].startswith('Relais de'))

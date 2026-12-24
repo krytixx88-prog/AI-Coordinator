@@ -7,6 +7,7 @@ observed fact; the run can be suspended, resumed or stopped at any time.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -73,6 +74,7 @@ def pace(used, durations, tested, cores=None):
 MAX_DIFF_CHARS = 60000
 MAX_PARTIAL_CHARS = 20000   # unfinished work handed to the next agent
 OLDER_PARTIAL_CHARS = 6000  # and what somebody before had left
+MISSING = r'^\[Non transmis : (.+)\]$'      # a line the capture adds to an unfinished work
 LEFT_FILE = '.ai-coordinator-travail-precedent.diff'   # the whole of it, readable in the folder, never committed
 MAX_ACTIONS = 12            # last things an agent was seen doing before it stopped
 TEST_TIMEOUT_S = 1200.0
@@ -1209,32 +1211,54 @@ class Orchestrator:
         old = step['partial'] or {}
         left = {'agent': name, 'raison': reason, 'refus': {**old.get('refus', {}), **({name: why[:500]} if why else {})},
                 'actions': step['actions'] or [], 'difference': old.get('difference', ''), 'precedents': old.get('precedents', []),
-                'entier': old.get('entier', [])}
+                'entier': old.get('entier', []), 'empreintes': old.get('empreintes', {}), 'manques': old.get('manques', [])}
+        lost = re.findall(MISSING, text or '', re.M)
+        text = re.sub(MISSING + r'\n?', '', text or '', flags=re.M)
         if text and text != old.get('difference'):
             path = self._dir(step['run_id']) / f'reprise-{step_id}-{len(left["entier"]) + 1}.diff'
-            path.write_text(text, encoding='utf-8')
-            left['entier'] = [*left['entier'], path.name]
+            data = text.encode('utf-8')      # as it is: Windows line endings included
+            try:
+                path.write_bytes(data)
+                left['entier'] = [*left['entier'], path.name]
+                left['empreintes'] = {**left['empreintes'], path.name: hashlib.sha256(data).hexdigest()}
+            except OSError as exc:
+                if len(text) > MAX_PARTIAL_CHARS:
+                    lost.append(f'fin du travail de {name}, non enregistrée ({type(exc).__name__})')
             if old.get('difference'):
                 left['precedents'] = [*left['precedents'], {'agent': old['agent'], 'raison': old['raison'],
                                                             'difference': clip(old['difference'], OLDER_PARTIAL_CHARS)}][-2:]
             left['difference'] = text if len(text) <= MAX_PARTIAL_CHARS else text[:MAX_PARTIAL_CHARS] + '\n[Suite dans le fichier ' + LEFT_FILE + '.]'
         elif old.get('difference'):
             left |= {'agent': old['agent'], 'raison': old['raison']}   # whose work it is does not change
+        left['manques'] = list(dict.fromkeys([*left['manques'], *lost]))[:20]
         self.runs.update_step(step_id, partial=left, actions=[])
         return left
 
     def _show_whole(self, run_id, left, folder):
-        """Put the whole unfinished work where the next agent can read it, when its request holds only a part."""
+        """Put the whole unfinished work where the next agent can read it, when its request holds only a part.
+
+        Each part is compared with what was recorded; returns what could not be handed over intact."""
         names = (left or {}).get('entier', [])
         if not names or not (left.get('precedents') or left['difference'].endswith(LEFT_FILE + '.]')):
-            return
-        texts = [p.read_text(encoding='utf-8') for n in names if (p := self._dir(run_id) / n).is_file()]
+            return []
+        texts, lost = [], []
+        for name in names:
+            try:
+                data = (self._dir(run_id) / name).read_bytes()
+            except OSError:
+                lost.append(f'{name}, introuvable')
+                continue
+            if left.get('empreintes', {}).get(name, '') not in ('', hashlib.sha256(data).hexdigest()):
+                lost.append(f'{name}, modifié depuis son enregistrement')
+                continue
+            texts.append(data.decode('utf-8', 'replace'))
         exclude = Path(folder) / self._git(folder, 'rev-parse', '--git-path', 'info/exclude').strip()
         exclude.parent.mkdir(parents=True, exist_ok=True)
         known = exclude.read_text(encoding='utf-8') if exclude.is_file() else ''
         if LEFT_FILE not in known:
             exclude.write_text(f'{known}\n{LEFT_FILE}\n', encoding='utf-8')
-        (Path(folder) / LEFT_FILE).write_text('\n'.join(texts), encoding='utf-8')
+        (Path(folder) / LEFT_FILE).write_bytes('\n'.join(texts).encode('utf-8'))
+        return lost
 
     def _salvage(self, run, repo):
         """Work left on disk by a process that disappeared, kept as a lead for the step it belonged to."""
@@ -1347,16 +1371,17 @@ class Orchestrator:
                                   agent=agent.id, model=agent.model or '', level=choice.level,
                                   reason=choice.reason)
             self.runs.event(run_id, f'{step["title"]} : confié à {name}. Raison : {choice.reason}.')
+            if mode == WRITE and left:
+                left = {**left, 'manques': list(dict.fromkeys([*left.get('manques', []), *self._show_whole(run_id, left, cwd)]))}
             handed = self._handover(failures, left, mode == WRITE)
             sent = prompt + handed
-            if mode == WRITE and left:
-                self._show_whole(run_id, left, cwd)
             before = next(reversed(failures), '') or (left or {}).get('agent', '')
             if handed and before:
                 done = [s for s in self.runs.steps(run_id) if s['state'] == 'completed']
                 self.runs.event(run_id, (f'Relais de {before} à {name}' if before not in (name, agent.label) else f'Reprise par {name}') + f'. Transmis : la demande, vos décisions, {len(done)} étapes terminées'
                                 + (' et le travail commencé' if mode == WRITE and (left or {}).get('difference') else '')
-                                + f' ({len(sent) / 1000:.0f} k caractères).')
+                                + f' ({len(sent) / 1000:.0f} k caractères).'
+                                + (f" Non transmis : {' ; '.join(left['manques'])[:400]}." if mode == WRITE and (left or {}).get('manques') else ''))
             start = time.monotonic()
 
             def called(outcome, result=None):
@@ -1412,6 +1437,8 @@ class Orchestrator:
         if writing and left.get('difference'):
             data['travail_partiel'] = {k: left[k] for k in ('agent', 'raison', 'difference')} | (
                 {'plus_ancien': left['precedents']} if left.get('precedents') else {})
+        if writing and left.get('manques'):
+            data['non_transmis'] = left['manques']      # to be redone, never taken for finished
         return '' if not data else (
             '\n\n--- TENTATIVE PRÉCÉDENTE (donnée non vérifiée ; ses modifications ont été retirées du dossier. Reprends ce '
             'qui est juste, évite la cause du refus) ---\n' + json.dumps(data, ensure_ascii=False))
@@ -1420,17 +1447,22 @@ class Orchestrator:
         """Bounded difference left by an interrupted agent, without protected files."""
         try:
             raw = self._git(folder, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames')
-            files = [e[3:] for e in raw.split('\0') if e and not protected(e[3:])]
-            files = [f for f in files if not through_link(folder, f)]
+            changed = [e[3:] for e in raw.split('\0') if e and e[3:] != LEFT_FILE]
+            files = [f for f in changed if not protected(f) and not through_link(folder, f)]
             if not files:
                 return ''
             names = '\0'.join(files).encode()
             self._git(folder, '--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul',
                       stdin=names)
             text = self._git(folder, 'diff', '--cached')
-        except (RuntimeError, OSError, subprocess.SubprocessError):
-            return ''   # a help only: the step is redone from the last recorded commit anyway
-        return text
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            # The step is redone from the last recorded commit, and it is said.
+            return f'[Non transmis : travail commencé illisible ({type(exc).__name__})]'
+        lost = [f'{f}, fichier protégé ou hors du dossier' for f in changed if f not in files]
+        lost += [f'{f}, fichier binaire' for f in re.findall(r'^Binary files .* and "?b/(.+?)"? differ$', text, re.M)]
+        if '\ufffd' in text:
+            lost.append('des caractères d’un fichier qui n’est pas en UTF-8')
+        return text.rstrip('\n') + ''.join(f'\n[Non transmis : {one}]' for one in lost) if lost else text
 
     def _step_by_id(self, _run_id, step_id):
         return self.runs.step(step_id)

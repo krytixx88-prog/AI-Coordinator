@@ -301,3 +301,89 @@ def test_a_dated_refusal_survives_a_restart_only_when_the_agent_cannot_know_it(t
         assert after.status('a').reset_at == back and after.next_reset() == back
         (tmp_path / 'refus-quota.json').write_text(json.dumps({'a': ['épuisé', time.time() - 1]}), encoding='utf-8')
         assert pool().status('a').ready      # l'heure est passée : de nouveau disponible
+
+
+@pytest.mark.parametrize('error, kind, wait', [
+    ({'message': 'Rate limit reached', 'status': 429, 'retryAfterMs': 500}, 'quota', .5),
+    ({'message': 'Rate limit reached', 'status': 429, 'retry_after': 502}, 'quota', 502),            # an attempt later, not a 502
+    ({'message': 'Usage limit reached', 'status': 429, 'requestID': 'req-403-a'}, 'quota', None),    # an identifier, not a 403
+    ({'message': 'Usage limit reached', 'status': 429, 'request': {'prompt': 'le timeout de la page 503'}}, 'quota', None),
+    ({'error': {'code': 429, 'status': 'RESOURCE_EXHAUSTED', 'message': 'Quota exceeded', 'details': [{'retryDelay': '1h2m3.5s'}]}}, 'quota', 3723.5),
+    ({'message': 'Limit', 'status': 429, 'response': {'body': '{"error":{"retryAfterMs":900000}}'}}, 'quota', 900),
+    ('unexpected status 429: {"error":{"type":"usage_limit_reached","message":"Limite","resets_in_seconds":900}}', 'quota', 900),
+    ({'message': 'Overloaded, rate limited', 'status': 503}, 'transient', None),
+    ({'message': 'Unauthorized', 'status': 401}, 'auth', None),
+    ('429 {rate limit reached', 'quota', None),
+])
+def test_a_provider_error_is_read_by_its_fields(error, kind, wait):
+    from agents import _failure
+    found = _failure(error, 'x')
+    when = found.reset_at or found.retry_at
+    assert found.kind == kind and (when is None if wait is None else abs(when - time.time() - wait) < 5)
+    assert not str(found).startswith(('{', 'HTTP'))
+
+
+def test_a_return_date_in_milliseconds_or_absurd_never_breaks_the_mission():
+    from agents import _failure
+    soon = time.time() + 900
+    assert abs(_failure({'message': 'quota', 'resetAt': int(soon * 1000)}, 'x').reset_at - soon) < 2
+    for absurd in (9e15, 'demain', -1, 1e300):
+        assert _failure({'message': 'quota', 'resetAt': absurd}, 'x').reset_at is None
+
+
+def test_codex_gives_its_return_date_even_when_the_refusal_has_none(monkeypatch):
+    agent, back = CodexAgent(executable='x'), time.time() + 5000
+    states = iter([AgentStatus('ready', 'ok'), AgentStatus('quota', 'épuisé', reset_at=back)])
+    monkeypatch.setattr(agent, 'status', lambda: next(states))
+    monkeypatch.setattr(agent, '_process', lambda *a, **k: (1, json.dumps({'type': 'turn.failed', 'error': 'usage limit reached'}), ''))
+    with pytest.raises(AgentError) as refused:      # the error is a text here: it used to crash
+        agent._run('p', '.', 'read', None, 5, None)
+    assert refused.value.kind == 'quota' and refused.value.reset_at == back
+
+
+def test_a_quota_date_that_cannot_be_kept_is_said(tmp_path, monkeypatch):
+    agent = Scripted('a')
+    agent.blind = True
+    pool, seen = AgentPool(tmp_path / 'agents.json', [agent]), []
+    monkeypatch.setattr(agents.telemetrie, 'note', lambda kind, **facts: seen.append((kind, facts.get('fichier'))))
+
+    def full(*_args):
+        raise OSError(28, 'disque plein')
+    monkeypatch.setattr(agents.os, 'replace', full)
+    pool.report_failure('a', AgentError('quota', 'épuisé', reset_at=time.time() + 3600))
+    assert 'n’a pas pu être enregistrée' in pool.status('a').detail and pool.status('a').state == 'quota'
+    assert ('non_enregistre', 'refus-quota.json') in seen and not list(tmp_path.glob('*.tmp'))
+
+
+def test_an_unreadable_settings_file_never_widens_permissions(tmp_path):
+    path = tmp_path / 'agents.json'
+    pool = AgentPool(path, [Scripted('a'), Scripted('b')])
+    pool.set_enabled('a', True)
+    pool.set_enabled('b', False)
+    path.write_text('{tronqué', encoding='utf-8')
+    assert pool.settings()['enabled'] == {'a': True, 'b': False}                                       # what was last read
+    assert AgentPool(path, [Scripted('a'), Scripted('b')]).settings()['enabled'] == {'a': False, 'b': False}   # nothing allowed
+    pool.set_enabled('a', False)
+    assert json.loads(path.read_text(encoding='utf-8'))['enabled'] == {'a': False, 'b': False}
+    assert [p.read_text(encoding='utf-8') for p in tmp_path.glob('agents.json.abime-*')] == ['{tronqué']
+
+
+@pytest.mark.parametrize('saved', ('{"unifiedWindows": "x"}', '{"unifiedWindows": {"five_hour": 3}}', '{tronqué', '[]'))
+def test_a_damaged_claude_memory_is_ignored(tmp_path, saved):
+    (tmp_path / 'q.json').write_text(saved, encoding='utf-8')
+    agent = ClaudeAgent(executable='x')
+    agent.remember_in(tmp_path / 'q.json')
+    assert agent.read_limits(agent._limits).ready
+
+
+def test_one_entry_is_never_kept_at_the_cost_of_the_others(tmp_path, monkeypatch):
+    path = tmp_path / 'controles-prevus.json'
+    agents.keep_one(path, 'un', 1)
+    agents.keep_one(path, 'deux', 2)
+    real = agents.Path.read_text
+    monkeypatch.setattr(agents.Path, 'read_text', lambda self, *a, **k: (_ for _ in ()).throw(PermissionError()) if self == path else real(self, *a, **k))
+    monkeypatch.setattr(agents.Path, 'read_bytes', lambda self: (_ for _ in ()).throw(PermissionError()))
+    with pytest.raises(OSError):
+        agents.keep_one(path, 'trois', 3)
+    monkeypatch.undo()
+    assert agents.load_kept(path) == {'un': 1, 'deux': 2}
