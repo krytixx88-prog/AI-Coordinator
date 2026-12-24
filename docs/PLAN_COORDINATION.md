@@ -336,7 +336,7 @@ de route peut couvrir la même idée. Reprise faite ensuite : C14.
 | Qualification finale | [VALIDATION_V1](VALIDATION_V1.md) | — | Statuts datés | Trois missions, 0 sur 3 |
 
 **Référentiel FICSIT AI.** Reprise réelle sur une copie : un appel, 129 s, 39 lignes. La proposition est déposée dans l'application, **non validée** : l'utilisateur décide. Couverture avant : 2 sections sur 86 ; après validation : 60 citées, les autres écartées avec leur raison ou couvertes par un élément existant.
-**Défauts trouvés en route.** Démarrage figé 1,5 à 2 s avec la rc5 : première lecture passée en arrière-plan. Fermeture refusée après 20 s si une tâche finissait au même instant : reproduite, corrigée.
+**Défauts trouvés en route.** Démarrage figé 1,5 à 2 s avec la rc5 : première lecture passée en arrière-plan ; programme rc6 : 0,9 s au tout premier lancement, rien de relevé au suivant. Fermeture refusée après 20 s si une tâche finissait au même instant : reproduite, corrigée.
 Lecture relancée sans fin quand elle durait plus de 3 s, donc sur un grand projet : reproduite, corrigée.
 **Contrôles de C13 et C14.** Suite complète Windows/Python 3.12 en dix parts : 508 réussis, 1 ignoré (lien symbolique, C8) ; un nouveau test trop pressé sous charge, corrigé puis rejoué avec son groupe. Aucune part n'a appelé une vraie IA. FICSIT AI et `main` inchangés.
 
