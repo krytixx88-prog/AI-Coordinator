@@ -990,7 +990,7 @@ class Orchestrator:
                                   if control.final else ('suspended', 'À votre demande. Le travail terminé est conservé.'))
             except Suspended as exc:
                 state, message = 'suspended', str(exc)
-                resume_at = self._resume_time(run_id, exc.resume_at, exc.passing)
+                resume_at = self._resume_time(run_id, exc.resume_at, exc.passing, exc.waiting)
                 waiting = exc.waiting
             except Exception as exc:
                 state = 'suspended'
@@ -1017,14 +1017,17 @@ class Orchestrator:
                     self.runs.event(run_id, 'Espace de travail temporaire à nettoyer plus tard.')
             return state
 
-    def _resume_time(self, run_id, reset_at, passing=False):
+    def _resume_time(self, run_id, reset_at, passing=False, waiting=None):
         """When to resume alone after a limit or an outage, or None when the user must decide."""
         run = self.runs.run(run_id)
         if not reset_at or not run['auto_resume']:
             return None
         if run['resumes'] >= MAX_RESUMES or (not passing and
                 run['resumed_at'] and time.time() - run['resumed_at'] < RELAPSE_S):
-            self.runs.event(run_id, 'Limite rencontrée de nouveau : reprise automatique arrêtée.')
+            again = waiting and run['resumes'] < MAX_RESUMES      # the announced hour was wrong, not the mission
+            self.runs.event(run_id, 'Limite rencontrée de nouveau : ' + (
+                'l’heure annoncée n’était pas fiable. La mission repartira seule dès qu’une IA autorisée et assez compétente le permettra.'
+                if again else 'reprise automatique arrêtée.'))
             return None
         return reset_at + RESUME_MARGIN_S * (2 ** run['resumes'] if passing else 1)
 

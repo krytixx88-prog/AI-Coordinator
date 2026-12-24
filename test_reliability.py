@@ -138,6 +138,24 @@ def test_a_limit_met_again_at_once_or_a_refusal_stops_the_automatic_resume(world
     assert chain.execute(run_id) == 'suspended' and world.runs.run(run_id)['resume_at'] is None
 
 
+def test_an_announced_hour_that_was_wrong_is_waited_again_and_said_so(world, monkeypatch):
+    """Seen with OpenCode on 24/12: back at the hour it gave, refused at once, with a new hour one hour later."""
+    reset = time.time() + 3900
+    dev = Scripted('dev', build=raising(AgentError('quota', 'x', reset_at=reset)))
+    chain, run_id = world(dev)
+    world.runs.update_run(run_id, resumed_at=time.time(), resumes=1)
+    assert chain.execute(run_id) == 'suspended'
+    said = ' '.join(e['message'] for e in world.runs.events(run_id))
+    assert 'arrêtée' not in said and 'repartira seule' in said
+    desk = service(world, chain)
+    assert desk.resume_due() == []                       # the refusal is respected until its new hour
+    dev.build = good
+    chain.pool._cache.clear()                            # what the passing of that hour does
+    assert desk.resume_due(time.time() + 4000) == [run_id]
+    desk._active[run_id][0].join(60)
+    assert world.runs.run(run_id)['state'] == 'delivered'
+
+
 def test_an_unproven_defect_does_not_block_and_a_forgotten_criterion_is_said(world):
     def review(cwd):
         return {'verdict': 'changes', 'summary': 'Relu', 'criteria': [], 'issues': [
