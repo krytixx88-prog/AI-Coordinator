@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -127,15 +128,38 @@ def local_state(root, limit=60, seconds=15):
     ])
 
 
+def measured(measures, sent, result):
+    """What one framing call really cost, as the agent reports it; nothing is guessed."""
+    if measures is not None:
+        measures.append({'agent': result.agent_id, 'model': result.model, 'duration_s': result.duration_s, 'sent_chars': len(sent),
+                         'usage': result.usage or {}})
+
+
+SHORT_IDEA = 1500     # beyond, a request holds enough parts to deserve full reflection
+# A few words can ask for a lot: these bear on a whole project, or leave the design open.
+BROAD = re.compile(r'audit|analys|diagnos|étudi|compar|refon[dt]|refactor|architect|réorganis|restructur|nettoy|repren|repris|améliorer?\b|optimis'
+                   r'|intégration|chantier|stratég|feuille de route|documentation|(?:tout|toute|ensemble d\w) (?:le|la|l.|du)\b|\bprojet (?:entier|complet)'
+                   r'|review|redesign|clean ?up|overhaul|improve|optimi[sz]e|roadmap', re.I)
+
+
+def simple_request(idea, parent_id=None):
+    """Whether a request is short, precise and free of what makes a mistake serious: medium reflection is then enough."""
+    from orchestrator import SENSITIVE
+    from workspace import action_of
+    return (parent_id is None and len(idea.strip()) <= SHORT_IDEA and action_of(idea) is None
+            and not SENSITIVE.search(idea) and not BROAD.search(idea))
+
+
 class _AgentProvider:
     """Adapts an agent to the provider contract of ``framing.analyze``."""
 
-    def __init__(self, agent, cwd, cancel):
-        self.agent, self.cwd, self.cancel = agent, cwd, cancel
+    def __init__(self, agent, cwd, cancel, measures=None):
+        self.agent, self.cwd, self.cancel, self.measures = agent, cwd, cancel, measures
 
     def structured(self, rules, data, schema):
-        result = self.agent.run(rules + '\n\n--- DONNÉES ---\n' + data, cwd=self.cwd,
-                                mode=READ, schema=schema, cancel=self.cancel)
+        sent = rules + '\n\n--- DONNÉES ---\n' + data
+        result = self.agent.run(sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
+        measured(self.measures, sent, result)
         return json.dumps(result.data, ensure_ascii=False)
 
 
@@ -177,7 +201,7 @@ def _call(pool, agent, work, cancel=None, *, select):
 
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
-            facts=None, method=None, precedents=None, manifest=None):
+            facts=None, method=None, precedents=None, manifest=None, measures=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id).
 
     ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
@@ -186,6 +210,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     revision = head(root)
     agent = pool.coordinator()
     surveyed = bool((method or {}).get('releve'))
+    light = surveyed or simple_request(idea, parent_id)
     if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
         deja = set(method.get('releve_documents', ()))
         autres = [c for c in selection(inventaire(root)[1]) if c not in deja]
@@ -206,7 +231,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
                 store, project_id, idea, sources, [],
-                _AgentProvider(selected.lighter() if surveyed else selected.written_once(), folder, cancel),
+                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures),
                 parent_id=parent_id, repair=True, tools=tools, method=method,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
             cancel, select=lambda excluded: pool.coordinator(exclude=excluded))
@@ -221,12 +246,15 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     return framing_id, agent.id
 
 
-def classer(pool, cancel=None):
+def classer(pool, cancel=None, measures=None):
     """One question per batch of statements, answered from its text alone, by whichever allowed agent is available."""
     def demander(regles, donnees, schema, fort):
         with tempfile.TemporaryDirectory(prefix='lecture-', ignore_cleanup_errors=True) as vide:
-            pose = lambda a: (a.written_once() if fort else a.lighter()).run(
-                regles + '\n\n--- DONNÉES ---\n' + donnees, cwd=vide, mode=READ, schema=schema, cancel=cancel).data
+            def pose(a):
+                envoye = regles + '\n\n--- DONNÉES ---\n' + donnees
+                result = (a.written_once() if fort else a.lighter()).run(envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
+                measured(measures, envoye, result)
+                return result.data
             data, _ = _call(pool, pool.coordinator(), pose, cancel, select=lambda exclus: pool.coordinator(exclude=exclus))
         if not isinstance(data, dict) or set(schema['required']) - set(data):
             raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')

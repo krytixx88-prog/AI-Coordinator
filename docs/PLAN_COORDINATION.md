@@ -347,7 +347,7 @@ Chaque puce, ligne de tableau, paragraphe ou bloc devient un énoncé suivi, ave
 |---|---|
 | Énoncés | 1 077 : 743 conservés mot pour mot, 334 exclus avec leur raison, aucun sans réponse |
 | Appels | 5, dont 1 relecture de 54 doutes ; 7 min |
-| Exclusions relues une à une | 334 : aucune injustifiée trouvée. L'exclusion de l'escorte, douteuse à première vue, vient bien de `DECISIONS.md` ligne 91 |
+| Exclusions relues une à une | 334 : **une injustifiée, trouvée ensuite** en analysant les contradictions : `01-produit.md` ligne 26 cite défense, chantiers à étages et coopération ; exclue en entier alors que les chantiers à étages ne relèvent pas de la phase 6. L'exclusion de l'escorte, douteuse à première vue, vient bien de `DECISIONS.md` ligne 91 |
 | Points perdus par la proposition précédente | Tous retrouvés : accès local avec jeton, charge de 1 000 machines, détour limité à 30 % + 4 m, consentement jamais mémorisé, comparaison avant et après, Test Lab d'abord |
 | Contradictions signalées | 12, avec document et ligne |
 
@@ -371,6 +371,35 @@ Limite : la lecture et ma vérification viennent toutes deux de Claude ; un cont
 - **Constaté en réel** : deux étapes réunies en un appel, deux autres menées en même temps (13 s gagnées), trois niveaux de modèle selon la difficulté.
 - **Où part le temps** : cadrage 108 s, puis plan 77 s, soit les deux tiers. Le plan redit en partie le cadrage, déjà découpé et détaillé : c'est la prochaine économie à étudier.
 - **Défaut trouvé par l'essai, corrigé.** Quand un projet utilise des sous-tests, le bilan de pytest n'était plus lu : un échec ancien passait pour nouveau, coûtait deux appels et arrêtait la mission. Mission reprise avec le code corrigé et tout appel d'IA interdit : livrée en 2,7 s, échec ancien nommé, aucune correction. Autre correction : un résultat approuvé que personne ne sait améliorer attend la décision de l'utilisateur, au lieu d'annoncer « aucun agent disponible ».
+
+**C17, temps et jetons, 24/12.** Mesurer d'abord, puis retirer ce qui se répète. Aucun contrôle supprimé : tests avant et après, relecture par une IA et corrections restent identiques.
+
+| Constat mesuré | Changement |
+|---|---|
+| Le plan redisait le cadrage : 62 à 77 s et 7 400 à 8 600 jetons | Le cadrage décrit chaque étape (difficulté, fichiers, ordre). L'application vérifie ces lignes sans IA ; incomplètes, incohérentes ou « à préciser », elles ne servent pas et l'appel de planification a lieu |
+| Une même consigne envoyée plusieurs fois | Chaque agent reçoit son étape en entier et le titre des autres ; le texte destiné à l'utilisateur n'est plus envoyé |
+| Même réflexion pour toute demande | Réflexion moyenne si la demande est courte, précise et sans sujet sensible. Audit, nettoyage, reprise, refonte, documentation, sécurité, données : réflexion complète. Les demandes réelles de FICSIT AI la gardent toutes |
+| Réponse structurée rédigée puis recopiée | Écrite une seule fois |
+| Relecture aussi poussée pour un petit travail | Relecture moyenne seulement si le travail est courant, testé sans nouvel échec, non sensible et jamais corrigé ; complète sinon |
+| Coût du cadrage inconnu | Enregistré pour chaque demande. Page Missions : « Temps et jetons par étape » ; une valeur non communiquée est dite, jamais estimée |
+
+Comparaison réelle, même projet jetable, mêmes contrôles cachés écrits avant, rc7 et nouvelle version lancées ensemble. « Quatre modules » : 2 essais avant, 3 après ; les autres : 2 et 2. Chaque essai est donné.
+
+| Mission | Durée avant | Durée après | Jetons écrits avant | Jetons écrits après | Contrôle caché |
+|---|---|---|---|---|---|
+| Correction simple | 99 et 140 s | 76 et 94 s | 9 753 et 11 032 | 6 941 et 7 028 | Réussi partout |
+| Compteur partagé (sensible, réflexion complète) | 167 et 203 s | 126 et 180 s | 13 607 et 18 975 | 11 032 et 14 970 | Réussi partout |
+| Quatre modules | 315 et 336 s | 172, 173 et 179 s | 36 680 et 38 538 | 18 396, 24 391 et 24 990 | 8 sur 8 partout |
+
+- **Quatre modules** : 47 % de temps et environ 35 % de jetons en moins ; 6 appels deviennent 3 ou 4. Un premier essai avec cadrage complet avait mis 253 s et 27 949 jetons.
+- **Compteur** : pas de conclusion. Les deux séries se recouvrent ; le gain n'apparaît que si l'ancienne version planifiait.
+- **Qualité, critère identique** : des défauts placés dans chaque module livré sont repérés par les tests que la mission a écrits, 16 sur 17 avant, 28 sur 29 après.
+- **Relecture allégée** : quatre défauts cachés, dont trois graves, tests verts. Tous trouvés avec la même gravité, 2 fois sur 2, comme par la relecture complète ; 52 et 55 s contre 56 et 81.
+- **Parallélisme** : inchangé. Les étapes indépendantes avancent déjà ensemble quand le forfait le permet ; lancer la relecture pendant les tests a été écarté, car elle s'appuie sur leurs résultats.
+- **Face à Claude seul**, mesuré plus tôt le même jour : quatre modules, 2,1 fois plus long au lieu de 3,3 à 3,5 ; correction simple, 3,5 à 4,3 fois au lieu de 4 à 5,5. La cible de 1,2 reste non atteinte : le cadrage et la relecture, absents de l'usage direct, en sont la cause.
+- **Limites** : peu d'essais, une seule famille d'IA, projet jetable. À confirmer sur une mission FICSIT AI.
+- **Contrôle d'ensemble de la rc8.** Suite complète, Windows/Python 3.12, dix parts : 532 réussis, 0 échec, 1 ignoré. Elle couvre aussi les corrections de la rc7. Aucune part n'a appelé une vraie IA.
+- **Le test ignoré** est `test_refuse_symlink_executable_and_ancestor_dir` (C8) : ce compte Windows n'a pas le droit de créer un vrai lien symbolique. La même protection est prouvée ici avec une vraie jonction et un vrai fichier de redirection ; seul le cas du lien Python propre à Linux et macOS n'est pas vérifié.
 
 ### Mise en conformité rc6 — matrice de suivi
 Établie depuis l'audit utilisateur de la rc6 et les [sept références](design/reference/rc6/README.md). Preuves : **T** test automatique (IA simulée), **É** écran regardé avec les vraies données copiées, **R** usage réel. Rien ici ne vaut avis de l'utilisateur.
@@ -410,7 +439,7 @@ Reste ouvert : avis de l'utilisateur à l'écran, second contrôle indépendant.
 | Q4 à Q6 pannes, concurrence, données | Testé | Arrêt brutal et restauration sur la version installée non démontrés | Agent |
 | Q9 compatibilité | Partiel | Mise à jour prouvée ; fenêtre minimale à deux échelles (150 et 225 %) : aucun texte simple coupé. Désinstallation et autre PC non essayés | Agent, utilisateur |
 | F3, F6, F7 plusieurs IA | Partiel | Chaîne avec deux IA avancées et relecture indépendante : Codex après le 26/12 à 23 h 39 | Quota |
-| F4 économie | Partiel | Petite tâche : 4 à 5,5 fois le temps de Claude seul ; quatre modules : 3,3 à 3,5 fois ; cible 1,2 | Décision |
+| F4 économie | Amélioré | Quatre modules : 2,1 fois le temps de Claude seul au lieu de 3,3 à 3,5 ; correction simple : 3,5 à 4,3 fois au lieu de 4 à 5,5 ; cible 1,2 non atteinte (C17) | Décision |
 | F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |
 
 

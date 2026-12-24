@@ -44,7 +44,7 @@ SECTIONS = (
     ("Raisonnement et points de vigilance",
      (("proposal", "Ce que je propose"), ("critique", "Points de vigilance"), ("risks", "Risques"))),
     ("Travail prévu",
-     (("lots", "Étapes détaillées"), ("dependencies", "Dépendances"), ("exclusions", "Exclusions"))),
+     (("lots", "Étapes détaillées"), ("etapes", "Organisation"), ("dependencies", "Dépendances"), ("exclusions", "Exclusions"))),
     ("Critères de réussite",
      (("acceptance", "Comment nous saurons que c'est réussi"), ("requirements", "Exigences"))),
     ("Outils", (("tools", "Outils"),)),
@@ -54,6 +54,18 @@ SECTIONS = (
 
 TOOL_WORDS = {"utiliser": "lancé pendant la mission", "proposer": "à valider par vous",
               "écarter": "écarté"}
+
+
+EFFORT = {"simple": "simple", "standard": "courante", "complex": "délicate"}
+
+
+def _etape(line: str) -> str:
+    """« 1 | standard | a.py | - » en mots : difficulté, fichiers, ordre."""
+    parts = [p.strip() for p in line.split("|")]
+    if len(parts) < 4 or parts[1].lower() not in EFFORT:
+        return f"Étape {parts[0]} : à préciser avant de commencer"
+    after = "" if parts[3] in ("", "-") else f", après {parts[3]}"
+    return f"Étape {parts[0]}, {EFFORT[parts[1].lower()]}{after} : {parts[2] if parts[2] not in ('', '-') else 'aucun fichier modifié'}"
 
 
 def _tool(line: str) -> str:
@@ -380,7 +392,7 @@ class ScopingView(QWidget):
             if not found:
                 continue
             row = self._section(details, title, found if len(keys) > 1 else [("", found[0][1])],
-                                sum(len(payload.get(key) or []) for key, _ in keys))
+                                sum(len(payload.get(key) or []) for key, _ in keys if key != "etapes"))
             if title == "Outils":
                 self._lien(row.body_layout, "Choisir les outils", self.tools_requested.emit)
         details.addWidget(self.technique)
@@ -552,6 +564,8 @@ class ScopingView(QWidget):
     def _liste(self, key: str, values: list[str], service) -> str:
         if key == "tools":
             values = [_tool(v) for v in values]
+        elif key == "etapes":
+            values = [_etape(v) for v in values]
         elif key == "method" and service is not None:
             from method import describe
 

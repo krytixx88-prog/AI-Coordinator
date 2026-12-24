@@ -162,6 +162,8 @@ class CoordinationGuiTests(unittest.TestCase):
         # Aucun champ du cadrage ne peut disparaître de l'écran.
         shown = set(VISIBLE) | {"method"} | {k for _, keys in SECTIONS for k, _ in keys}
         self.assertLessEqual(set(Store.FRAMING_FIELDS) | set(Store.OPTIONAL_FRAMING_FIELDS), shown)
+        self.assertEqual(self.view._liste("etapes", ["1 | standard | a.py | -", "2 | complex | b.py | 1", "3 | à préciser | - | -"], None),
+                         "• Étape 1, courante : a.py\n• Étape 2, délicate, après 1 : b.py\n• Étape 3 : à préciser avant de commencer")
         self.assertIn("Rends add plus claire", visible)
         self.assertEqual(len(travail(payload, [f"Étape {n}" for n in range(9)])), 5)
         self.assertIn("5 autres étapes", travail(payload, [f"Étape {n}" for n in range(9)])[-1])
@@ -196,6 +198,14 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(quotas("5 h : 11 % utilisé (renouvellement le 24/12/2026 à 17:40) · semaine : 53 % utilisé"),
                          [("Quota 5 h", 11.0, "renouvellement le 24/12/2026 à 17:40"), ("Quota hebdomadaire", 53.0, "")])
         self.assertEqual(quotas("Communiqué après le premier appel") + quotas(""), [])
+
+    def test_le_cout_de_chaque_etape_est_dit_sans_rien_inventer(self) -> None:
+        service = self.vm.coordination
+        steps = [{"id": n, "kind": kind, "duration_s": s} for n, (kind, s) in enumerate((("framing", 40.0), ("planning", 0.0), ("tests", 8.0), ("review", 9.0)))]
+        call = {"step_id": 3, "tokens_in": 10, "tokens_out": 1024}
+        with patch.object(service.runs, "calls", return_value=[call]), patch.object(service.runs, "framing_calls", return_value=[]):
+            self.assertEqual(service.couts({"id": "x", "framing_id": "f"}, steps), [
+                "Proposition : 40 s, jetons non mesurés", "Vérifications : 8 s, sans IA", "Contrôle : 9 s, 1 appel, 1\u202f024 jetons produits"])
 
     def test_le_controle_affiche_les_faits_de_la_mission(self) -> None:
         run = {"tests": {"results": [{"status": "passed", "output": "1692 passed, 10 skipped in 3s"}, {"status": "failed", "output": "14 passed in 1s"}]},

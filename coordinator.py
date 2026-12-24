@@ -117,7 +117,7 @@ class Store:
         'missing_sources',
     )
     # Produced by advanced coordinators; absent from older drafts.
-    OPTIONAL_FRAMING_FIELDS = ('proposal', 'critique', 'tools', 'method', 'choices')
+    OPTIONAL_FRAMING_FIELDS = ('proposal', 'critique', 'tools', 'method', 'choices', 'etapes')
 
     def add_framing(self, project_id, idea, payload, *, parent_id=None):
         """Persist a draft only; never create or assign a mission."""

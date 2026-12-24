@@ -130,6 +130,8 @@ qui concernent l'étape (architecture, règles de qualité)."""
 BUILD_RULES = COMMON + """Tu réalises une étape d'une mission validée. Modifie directement les
 fichiers du dossier de travail, avec le minimum de changements nécessaires, dans le style
 du code existant. Limite-toi aux fichiers prévus sauf nécessité, que tu expliqueras.
+Fais seulement `etape` ; le cadrage décrit toute la mission : applique ce qu'il dit de cette étape et ses règles
+générales. cadrage.decisions : choix de l'utilisateur, qui priment sur toute autre phrase du cadrage.
 Deux sources du projet se contredisent : si une preuve citable (code, historique, essai daté) les
 départage et que le périmètre le permet, corrige celle qui a tort en citant la preuve ; sinon ne
 recopie pas la version douteuse ailleurs et signale les deux passages.
@@ -334,6 +336,10 @@ class RunStore:
                 at REAL NOT NULL, content TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS authors(
                 framing_id TEXT PRIMARY KEY, agent TEXT NOT NULL, duration_s REAL NOT NULL)""")
+            # Added without a new version number: an earlier release simply ignores it.
+            db.execute("""CREATE TABLE IF NOT EXISTS framing_calls(
+                id INTEGER PRIMARY KEY, framing_id TEXT NOT NULL, at REAL NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
+                duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL, tokens_in INTEGER, tokens_out INTEGER)""")
             if version < 2:
                 for column in ("tools TEXT", "resume_at REAL", "auto_resume INTEGER NOT NULL DEFAULT 1",
                                "resumes INTEGER NOT NULL DEFAULT 0", "resumed_at REAL"):
@@ -462,6 +468,16 @@ class RunStore:
         with self.transaction() as db:
             db.execute('INSERT OR REPLACE INTO authors VALUES(?,?,?)',
                        (framing_id, agent, duration_s))
+
+    def add_framing_calls(self, framing_id, measures):
+        with self.transaction() as db:
+            db.executemany('INSERT INTO framing_calls(framing_id,at,agent,model,duration_s,sent_chars,tokens_in,tokens_out) '
+                           'VALUES(?,?,?,?,?,?,?,?)', [
+                               (framing_id, time.time(), m['agent'], m['model'], m['duration_s'], m['sent_chars'],
+                                tokens_read(m['usage']), m['usage'].get('output_tokens', m['usage'].get('output'))) for m in measures])
+
+    def framing_calls(self, framing_id):
+        return self._rows('SELECT * FROM framing_calls WHERE framing_id=? ORDER BY id', (framing_id,))
 
     def author(self, framing_id):
         rows = self._rows('SELECT * FROM authors WHERE framing_id=?', (framing_id,))
@@ -781,6 +797,42 @@ def batches(plan, tested, done=(), rythme=Pace()):
             'instructions': 'Réalise ces lots dans le même passage, sans en oublier un ; ton résumé les reprend un par un.\n\n'
             + '\n\n'.join(f'Lot {s["lot"] + 1}, {s["title"]}\n{s["instructions"]}' for s in batch)})
     return [{**s, 'depends_on': sorted({lead[d] for d in s['depends_on'] if d in lead})} for s in result]
+
+
+def framed_plan(payload):
+    """The plan the validated framing already holds, checked here without any AI; None when it is not complete enough."""
+    lots, lines, plan = payload['lots'], payload.get('etapes') or [], []
+    if len(lines) != len(lots) or any(len(lot) < 60 for lot in lots):
+        return None
+    for number, (lot, line) in enumerate(zip(lots, lines), 1):
+        parts = [p.strip() for p in line.split('|')]
+        if len(parts) not in (4, 5) or parts[0] != str(number) or parts[1].lower() not in NEEDS:
+            return None
+        files = [] if parts[2] in ('', '-') else [f.strip(' `').replace('\\', '/').removeprefix('./') for f in parts[2].split(',') if f.strip(' `')]
+        if any(PurePosixPath(f).is_absolute() or ':' in f or '..' in PurePosixPath(f).parts or f.endswith('/') for f in files):
+            return None
+        needs = re.findall(r'\d+', parts[3])
+        if parts[3] not in ('', '-') and (not needs or re.sub(r'[\d,;\s]|lots?|et', '', parts[3], flags=re.I)):
+            return None        # words nobody checked: better plan than guess an order
+        changes = not (len(parts) == 5 and parts[4].lower().startswith('analys'))
+        if changes and not files:
+            return None
+        plan.append({'lot': number - 1, 'title': lot_title(lot), 'instructions': lot, 'files': files,
+                     'depends_on': sorted({int(n) - 1 for n in needs}), 'difficulty': parts[1].lower(), 'changes_files': changes})
+    try:
+        check_plan(plan, len(lots))
+    except AgentError:
+        return None
+    return plan
+
+
+def light_review(run, makers):
+    """Whether modest, tested and harmless work may be controlled with medium reflection. The control itself never goes."""
+    results = [r for r in (run['tests'] or {}).get('results', []) if not r.get('tool')]
+    text = ' '.join(s['title'] + ' ' + s['instructions'] for s in run['plan'] or [])
+    return bool(results and makers and all(s['level'] and s['level'] < ADVANCED for s in makers) and not run['corrections']
+                and all(r['status'] == 'passed' or 'nouveaux' in r and not r['nouveaux'] and not r.get('instables') for r in results)
+                and not SENSITIVE.search(text))
 
 
 def check_plan(plan, lots):
@@ -1173,12 +1225,13 @@ class Orchestrator:
     # -------------------------------------------------------------- agents
 
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
-             level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None):
+             level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None, light=False):
         """Call each eligible agent, or lighter model, at most once; never wait on a failed provider.
 
         A plan, an account or an outage rules the whole agent out; unusable work only rules out
         the model that did it, so a stronger one of the same agent may still take over.
         ``partial`` returns the unfinished work: the next agent gets it as an unverified lead.
+        ``light`` asks for medium reflection; an answer with a schema is always written once, never drafted then copied.
         """
         failures, kinds, out = {}, set(), list(exclude)
         complex_task = level >= ADVANCED
@@ -1231,7 +1284,8 @@ class Orchestrator:
                                    usage.get('output_tokens', usage.get('output')), outcome, tokens_read(usage))
             result = None
             try:
-                result = agent.watched(self._watch(step['id'])).run(sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
+                ready = agent if schema is None else agent.lighter() if light else agent.written_once()
+                result = ready.watched(self._watch(step['id'])).run(sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost)
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
@@ -1309,14 +1363,21 @@ class Orchestrator:
 
     @staticmethod
     def _brief(payload, **more):
-        keys = ('objective', 'proposal', 'requirements', 'assumptions', 'exclusions', 'risks',
-                'acceptance', 'lots', 'tools', 'decisions')
+        """The framing as an agent needs it: ``proposal`` tells the user what the other fields hold in full."""
+        keys = ('objective', 'requirements', 'assumptions', 'exclusions', 'risks', 'acceptance', 'lots', 'tools', 'decisions')
         return '\n\n--- DONNÉES ---\n' + json.dumps(
             {'cadrage': {k: payload[k] for k in keys if k in payload}, **more}, ensure_ascii=False)
 
     def _plan(self, run_id, payload, repo, control):
         step = self._step(run_id, 'planning')
-        lots = len(payload['lots'])
+        lots, written = len(payload['lots']), framed_plan(payload)
+        if written is not None:
+            self.runs.save_plan(run_id, written)
+            self.runs.update_step(step['id'], state='skipped', detail={
+                'text': 'Inutile : le cadrage que vous avez confirmé décrit déjà chaque étape, ses fichiers et leur ordre. '
+                        'L’application l’a contrôlé sans IA.'})
+            self.runs.event(run_id, 'Étapes déjà décrites par le cadrage : pas d’appel de planification.')
+            return
         if direct(payload):
             # One lot already written out by the framing: planning it again would only repeat it.
             text = payload['lots'][0]
@@ -1471,7 +1532,8 @@ class Orchestrator:
             (s['detail'] or {}).get('text', ''), 20000 if s['lot'] in base_lots else NOTE_CHARS)}
                  for s in done if 'avec' not in (s['detail'] or {})]
         prompt = ((BUILD_RULES if spec['changes_files'] else ANALYSIS_RULES)
-                  + self._brief(payload, etape=spec, etapes_terminees=notes))
+                  # Its own lot is in ``etape``; of the others, the title says whose work it is.
+                  + self._brief(payload | {'lots': [lot_title(lot) for lot in payload['lots']]}, etape=spec, etapes_terminees=notes))
         level = needed(spec, tested=bool(run['commands']))
         with self._running(step):
             self._mission(run, spec['lot'], 'running')
@@ -1737,7 +1799,7 @@ class Orchestrator:
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control,
                                       schema=REVIEW_SCHEMA, avoid=tuple(builders), level=level,
-                                      exclude=tuple(builders) if other else ())
+                                      exclude=tuple(builders) if other else (), light=not other and light_review(run, makers))
             self._reset(self._repo(run_id), run['head_sha'])
             review = {**self._sound(run_id, result.data, payload), 'commit': run['head_sha'], 'agent': agent.id,
                       'independent': agent.id not in builders,

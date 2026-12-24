@@ -192,12 +192,40 @@ def anomalies(run, steps, calls, events, usual, session, now=None):
     return found
 
 
+def costs(steps, calls, framing):
+    """[{etape, duree_s, part, appels, jetons_lus, jetons_produits}] : where time and tokens went; None when an agent did not say."""
+    kinds, rows, by_id = {}, [], {s['id']: s['kind'] for s in steps}
+    for s in steps:
+        kinds[s['kind']] = kinds.get(s['kind'], 0.0) + s['duration_s']
+    spent = {}
+    for c in calls:
+        spent.setdefault(by_id.get(c['step_id'], '?'), []).append(c)
+    spent['framing'] = framing or spent.get('framing', [])
+    total = sum(kinds.values())
+    add = lambda values: None if any(v is None for v in values) else sum(values)
+    for kind, seconds in kinds.items():
+        mine = spent.get(kind, [])
+        rows.append({'etape': kind, 'duree_s': round(seconds, 1), 'part': round(100 * seconds / total) if total else 0, 'appels': len(mine),
+                     # An older version did not record framing calls: unknown, never zero.
+                     **{name: None if kind == 'framing' and not mine else add([c.get(column) for c in mine])
+                        for name, column in (('jetons_lus', 'tokens_in'), ('jetons_produits', 'tokens_out'))}})
+    return rows
+
+
+def _framing(db, run):
+    try:
+        return _rows(db, 'SELECT * FROM framing_calls WHERE framing_id=? ORDER BY id', run['framing_id'])
+    except sqlite3.Error:
+        return []      # base written by an earlier version
+
+
 def report(folder, run_id, now=None):
     """Everything a developer needs about one mission, without its request, code or answers."""
     folder, now = Path(folder), now or time.time()
     rows = journal(folder / 'telemetrie')
     with _closing(_open(folder / 'missions.db')) as db:
         run, steps, calls, events = _load(db, run_id)
+        framing = _framing(db, run)
         usual = {}
         for r in _rows(db, "SELECT kind,duration_s FROM steps WHERE state='completed' AND duration_s>0 AND run_id<>? "
                            'ORDER BY id DESC LIMIT 400', run_id):
@@ -215,6 +243,7 @@ def report(folder, run_id, now=None):
                        'etapes_prevues': [s['kind'] for s in steps]},
         'etapes': [{'type': s['kind'], 'etat': s['state'], 'duree_s': round(s['duration_s'], 1), 'essais': s['attempts'],
                     'agent': s['agent'], 'modele': s.get('model'), 'raison': clean(s.get('reason'))} for s in steps],
+        'couts': costs(steps, calls, framing),
         'appels': [{'a_s': round(c['at'] - zero), 'agent': c['agent'], 'modele': c['model'], 'duree_s': round(c['duration_s'], 1),
                     'caracteres_envoyes': c['sent_chars'], 'jetons_produits': c['tokens_out'], 'jetons_lus': c.get('tokens_in'), 'resultat': c['outcome']} for c in calls],
         'evenements': [{'a_s': round(e['at'] - zero), 'message': _masked(e['message'], steps)} for e in events][-200:],
@@ -247,18 +276,20 @@ def compare(folder):
     with _closing(_open(folder / 'missions.db')) as db:
         for run in _rows(db, "SELECT id,created_at FROM runs WHERE state NOT IN ('running') ORDER BY created_at"):
             data, steps, calls, _ = _load(db, run['id'])
+            produced = [c['jetons_produits'] for c in costs(steps, calls, _framing(db, data))]
             groups.setdefault(version_at(rows, run['created_at']) or 'antérieure', []).append({
                 'travail_s': data['active_s'], 'hors_etape_s': outside(data, steps, time.time()), 'appels': len(calls),
-                'appels_echoues': sum(c['outcome'] != 'ok' for c in calls), 'livree': data['state'] == 'delivered'})
+                'appels_echoues': sum(c['outcome'] != 'ok' for c in calls), 'jetons_produits': None if None in produced else sum(produced), 'livree': data['state'] == 'delivered'})
     out = {v: {'missions': len(g), 'livrees': sum(r['livree'] for r in g),
-               **{k: round(statistics.median(r[k] for r in g), 1) for k in ('travail_s', 'hors_etape_s', 'appels', 'appels_echoues')}}
+               **{k: round(statistics.median(r[k] for r in g), 1) for k in ('travail_s', 'hors_etape_s', 'appels', 'appels_echoues')},
+               'jetons_produits': statistics.median(known) if (known := [r['jetons_produits'] for r in g if r['jetons_produits'] is not None]) else None}
            for v, g in groups.items()}
     names, verdict = list(out), 'Une seule version mesurée : aucune comparaison possible.'
     if len(names) > 1:
         old, new = out[names[-2]], out[names[-1]]
         verdict = (f'Trop peu de missions pour conclure ({old["missions"]} et {new["missions"]}, il en faut {FEW} de chaque côté).'
                    if min(old['missions'], new['missions']) < FEW else
-                   ' ; '.join(f'{k} : {old[k]} → {new[k]}' for k in ('hors_etape_s', 'appels_echoues', 'travail_s'))
+                   ' ; '.join(f'{k} : {old[k]} → {new[k]}' for k in ('hors_etape_s', 'appels_echoues', 'travail_s', 'appels', 'jetons_produits') if None not in (old[k], new[k]))
                    + '. Le temps de travail dépend aussi de la taille des missions.')
     return {'versions': out, 'conclusion': verdict}
 
@@ -271,6 +302,9 @@ def markdown(data, versions):
               for a in data['anomalies']] or ['- Aucune.']
     lines += ['', '## Reproduire', *(f'- {k} : {v}' for k, v in data['reproduire'].items()), '', '## Étapes']
     lines += [f'- {s["type"]} : {s["etat"]}, {s["duree_s"]} s' + (f', {s["agent"]} {s["modele"] or ""}' if s['agent'] else '') for s in data['etapes']]
+    said = lambda n: 'non communiqué' if n is None else f'{n}'
+    lines += ['', '## Temps et jetons par étape', '| Étape | Durée | Part | Appels | Jetons lus | Jetons produits |', '|---|---|---|---|---|---|']
+    lines += [f'| {c["etape"]} | {c["duree_s"]} s | {c["part"]} % | {c["appels"]} | {said(c["jetons_lus"])} | {said(c["jetons_produits"])} |' for c in data['couts']]
     lines += ['', '## Événements', *(f'- +{e["a_s"]} s : {e["message"]}' for e in data['evenements'])]
     return '\n'.join([*lines, '', '## Entre versions', versions['conclusion'], '', 'Détail complet dans le fichier JSON du même nom.', ''])
 

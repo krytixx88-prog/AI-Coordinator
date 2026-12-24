@@ -61,7 +61,7 @@ détectées et à confirmer, avec le dernier résultat mesuré. Les contrôles p
 fichier de contrôle de GitHub est signalé dans Structure ; ses commandes ne sont pas recopiées.
 
 ## Questions et choix (`decisions.py`)
-Écran validé : [UX_CADRAGE_V1_0_1.md](UX_CADRAGE_V1_0_1.md). Le cadrage a un champ facultatif de plus, `choices` :
+Écran validé : [UX_CADRAGE_V1_0_1.md](UX_CADRAGE_V1_0_1.md). Le cadrage a deux champs facultatifs de plus : `etapes`, une ligne par étape (difficulté, fichiers, ordre) que l'application vérifie avant de s'en servir comme plan, et `choices` :
 une ligne par choix, `Q1 | recommander | libellé | raison`, `alternative` ou `expliquer`.
 - Une ligne qui ne correspond à aucune question, trop longue ou en double est écartée et signalée dans les
   hypothèses. Une question sans choix valable se traite par la réponse libre. Un libellé n'est jamais exécuté.

@@ -51,7 +51,7 @@ class Scripted(Agent):
             return '', {'verdict': 'reserve', 'summary': 'À nuancer', 'points': ['x']}, 0.0, {}
         self.calls.append('frame')
         said = self.frame(cwd, prompt)      # a framing, or the plain text of an analysis
-        return json.dumps({'coverage': []} | said if 'coverage' in keys else said), None, 0.0, {}
+        return json.dumps({'coverage': [], 'etapes': []} | said if 'coverage' in keys else said), None, 0.0, {}
 
 
 def step(lot, files=('calc.py',), depends=(), **more):
@@ -588,3 +588,74 @@ def test_an_approved_result_nobody_can_improve_waits_for_the_user_not_for_an_age
     run = world.runs.run(run_id)
     assert 'Nouveaux échecs' in run['message'] and 'Aucun agent' not in run['message']
     assert run['branch'] not in sh(world.root, 'branch', '--list', run['branch'])
+
+
+LOT = 'Clarifier add. Écrire a + b dans calc.py, sans changer la signature ni le résultat, tests inchangés.'
+OTHER = 'Documenter add. Ajouter dans notes.md une phrase sur la fonction add, rien d’autre dans le projet.'
+
+
+def test_the_framing_is_the_plan_when_it_says_enough_and_only_then():
+    plan = lambda *lines, lots=(LOT, OTHER): orchestrator.framed_plan({'lots': list(lots), 'etapes': list(lines)})
+    good_lines = ('1 | standard | calc.py, `tests/test_calc.py` | -', '2 | simple | notes.md | lot 1')
+    first, second = plan(*good_lines)
+    assert first['files'] == ['calc.py', 'tests/test_calc.py'] and first['instructions'] == LOT and first['difficulty'] == 'standard'
+    assert second['depends_on'] == [0] and second['title'] == 'Documenter add'
+    assert plan('1 | standard | calc.py | -', '2 | complex | - | - | analyse')[1]['changes_files'] is False
+    for wrong in (good_lines[:1], ('1 | à préciser | calc.py | -', good_lines[1]), ('1 | standard | - | -', good_lines[1]),
+                  ('1 | standard | ../calc.py | -', good_lines[1]), ('1 | standard | C:/x/calc.py | -', good_lines[1]),
+                  ('1 | standard | calc.py | 2', good_lines[1]), ('1 | standard | calc.py | 7', good_lines[1]),
+                  ('1 | standard | calc.py | après la migration', good_lines[1]), tuple(reversed(good_lines)), ()):
+        assert plan(*wrong) is None, wrong
+    assert plan(*good_lines, lots=('Court.', OTHER)) is None and orchestrator.framed_plan({'lots': [LOT]}) is None
+
+
+def test_a_described_mission_spends_no_planning_call_and_loses_nothing(world):
+    prompts = []
+
+    def build(cwd, prompt):
+        prompts.append(prompt)
+        good(cwd, prompt)
+        (cwd / 'notes.md').write_text('add additionne.\n', encoding='utf-8')
+    dev, other = Scripted('dev', build=build), Scripted('relecteur')
+    chain, run_id = world(dev, other, lots=(LOT, OTHER), requirements=['Signature inchangée'], proposal=['Texte pour l’utilisateur'],
+                          etapes=['1 | standard | calc.py | -', '2 | standard | notes.md | -'])
+    assert chain.execute(run_id) == 'delivered'
+    assert 'plan' not in dev.calls + other.calls and dev.calls.count('write') == 1 and other.calls == ['review']
+    assert LOT in prompts[0] and OTHER in prompts[0] and 'Signature inchangée' in prompts[0]
+    assert 'Texte pour l’utilisateur' not in prompts[0] and prompts[0].count(LOT) == 1   # said once
+    planning = next(s for s in world.runs.steps(run_id) if s['kind'] == 'planning')
+    assert planning['state'] == 'skipped' and 'cadrage' in planning['detail']['text'] and missions(world) == ['completed'] * 2
+    chain, run_id = world(dev, other, lots=(LOT, OTHER), etapes=['1 | à préciser | calc.py | -', '2 | standard | notes.md | -'])
+    dev.plan = [step(0), step(1, files=('notes.md',))]
+    chain.execute(run_id)
+    assert 'plan' in dev.calls + other.calls                     # not enough said: the planning call stays
+
+
+def test_a_control_is_lighter_only_for_modest_tested_and_harmless_work():
+    run = {'plan': [spec(0)], 'corrections': 0, 'tests': {'results': [{'status': 'passed'}]}}
+    makers = [{'level': orchestrator.STANDARD}]
+    light = lambda **changes: orchestrator.light_review(run | changes, makers)
+    assert light()
+    assert light(tests={'results': [{'status': 'failed', 'nouveaux': [], 'instables': []}]})
+    assert not light(tests={'results': []}) and not light(corrections=1)
+    assert not light(tests={'results': [{'status': 'failed'}]}) and not light(tests={'results': [{'status': 'failed', 'nouveaux': ['x']}]})
+    assert not light(plan=[spec(0) | {'instructions': 'Change la migration de la base'}])
+    assert not orchestrator.light_review(run, [{'level': orchestrator.ADVANCED}]) and not orchestrator.light_review(run, [])
+
+
+def test_what_a_framing_cost_is_kept_apart_from_guesses(world):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    framing = world.runs.run(run_id)['framing_id']
+    world.runs.add_framing_calls(framing, [
+        {'agent': 'dev', 'model': 'm', 'duration_s': 2.0, 'sent_chars': 10, 'usage': {'input_tokens': 5, 'output_tokens': 7}},
+        {'agent': 'dev', 'model': '', 'duration_s': 1.0, 'sent_chars': 3, 'usage': {}}])
+    assert [(c['tokens_in'], c['tokens_out']) for c in world.runs.framing_calls(framing)] == [(5, 7), (None, None)]
+
+
+def test_reflection_is_medium_only_for_a_short_and_harmless_request():
+    from reflection import simple_request
+    assert simple_request('Corrige l’arrondi de la remise et ajoute un test.')
+    for broad in ('Auditer le projet', 'Refonds l’écran d’accueil', 'Réalisons un chantier de nettoyage du dossier local',
+                  "Reprendre l'existant", 'Vérifier la documentation : compare les documents au code réel'):
+        assert not simple_request(broad), broad
+    assert not simple_request('x' * 1501) and not simple_request('Change le mot de passe par défaut') and not simple_request('Corrige', 'parent')

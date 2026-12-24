@@ -105,6 +105,17 @@ when these lots deliver only a part; "number | suite | what remains to be done" 
 constraint every lot respects. When lots is empty, coverage is empty. The application writes what remains in the project's reference."""
 
 
+PARTS_RULES = """\netapes: one line per lot, in the same order, so that the application hands each lot over without planning it a second time:
+"number | simple, standard or complex | files it changes or creates, separated by commas | numbers of the lots whose content it needs, or -";
+add " | analyse" at the end for a lot that changes nothing. simple: mechanical and unambiguous. standard: current work the framing
+describes entirely, even long. complex: design remains to be done, several parts interact, or a mistake would be serious or hard to see. In doubt, the level above.
+Whoever does a lot sees the repository and this framing, except proposal and critique, and nothing else. So lots, requirements,
+assumptions and acceptance together must hold what the work needs: expected result, where, behaviour to preserve, tests, traps, and the durable project rules that apply.
+Write « à préciser » instead of the level only when you could not learn enough to describe the lot: that alone costs a separate planning call.
+Length: in proportion to the request. Write each fact once, in the field where it belongs, without repeating it in another; refer to it by its number if needed.
+Leave out empty precautions and facts nobody will act on. Never shorten by losing a requirement, a value or an uncertainty."""
+
+
 def suivre(payload, coverage):
     """(route lines for what later missions must do, notes) : every requirement has a lot, a next mission or is said lost."""
     demandes, etapes = payload['requirements'], len(payload['lots'])
@@ -188,7 +199,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     rules, max_answer = RULES, 24000
     if snapshot is not None:
         from decisions import RULES as CHOICE_RULES
-        rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES + SIZE_RULES + COVERAGE_RULES, 60000
+        rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES + SIZE_RULES + COVERAGE_RULES + PARTS_RULES, 60000
         request = json.loads(data)
         request.update(revision=snapshot['revision'], absent_documents=names(snapshot['absent']),
                        conversation=conversation(store, project_id, parent_id))
@@ -210,7 +221,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         raise ValueError('Source budget exceeded; select relevant excerpts')
     fields = set(Store.FRAMING_FIELDS)
     if snapshot is not None:
-        fields |= {'proposal', 'critique', 'choices', 'coverage'} | ({'tools'} if tools else set())
+        fields |= {'proposal', 'critique', 'choices', 'coverage', 'etapes'} | ({'tools'} if tools else set())
         fields |= {'method'} if method is not None else set()
     schema = {'type': 'object', 'additionalProperties': False,
               'required': sorted(fields),
@@ -227,7 +238,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # Unusable choices never cost a second call nor the framing: the free reply remains.
         value = request(rules)
         if snapshot is not None and isinstance(value, dict):
-            for field in ('choices', 'coverage'):
+            for field in ('choices', 'coverage', 'etapes'):
                 lines = value.get(field)
                 value[field] = [x for x in lines if isinstance(x, str) and x.strip()] if isinstance(lines, list) else []
         return value

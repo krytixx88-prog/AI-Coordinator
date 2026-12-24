@@ -517,7 +517,7 @@ class MissionsView(QWidget):
         fichiers = list(dict.fromkeys(f for s in steps for f in (s["detail"] or {}).get("files", [])))
         agents = [f"{s['title']} : {service.agent_label(s['agent'])}" + (f" · {s['model']}" if s.get("model") else "") for s in steps if s["agent"]]
         for title, lines in (("Critères remplis", [c["criterion"] for c in found["remplis"]]), ("Fichiers modifiés", fichiers),
-                             ("Agents et modèles utilisés", agents),
+                             ("Agents et modèles utilisés", agents), ("Temps et jetons par étape", service.couts(run, steps)),
                              ("Traçabilité technique", [f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
             if lines:
                 row = DisclosureRow(title, meta=str(len(lines)) if title != "Traçabilité technique" else "")

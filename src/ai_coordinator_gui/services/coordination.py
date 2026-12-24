@@ -376,7 +376,7 @@ class CoordinationService:
             # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
-        methode, empreintes, lecture = self._method_for(project_id, root, "" if reprise else idea), [], None
+        methode, empreintes, lecture, mesures = self._method_for(project_id, root, "" if reprise else idea), [], None, []
         if parent_id is None and reprise:
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
             from framing_sources import empreinte, relever
@@ -385,7 +385,7 @@ class CoordinationService:
             methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
                         "releve_documents": releve["documents"]}
             empreintes = [*connus, *map(empreinte, releve["elements"].values())]
-            lecture = self._lire_exigences(project_id, root, methode)
+            lecture = self._lire_exigences(project_id, root, methode, mesures)
             if lecture and connus and not any(e["genre"] != "titre" for e in releve["elements"].values()):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.
                 framing_id = self.store.add_framing(project_id, idea, self._proposition_exigences(root, lecture, methode))
@@ -393,22 +393,24 @@ class CoordinationService:
                 manifeste = self._lire_manifeste(project_id) or {}
                 self._ecrire_manifeste(project_id, manifeste.get("sources", {}), manifeste.get("inventaire"), framing_id, empreintes)
                 self.runs.set_author(framing_id, lecture["agent"], time.time() - start)
+                self.runs.add_framing_calls(framing_id, mesures)
                 return framing_id
         manifeste_sortie: dict = {}
         framing_id, agent = reflect(
             self.store, project_id, root, idea, self.pool, parent_id=parent_id,
             cancel=self._reflection, tools=tools, facts=facts,
             method=methode, precedents=precedents,
-            manifest=manifeste_sortie)
+            manifest=manifeste_sortie, measures=mesures)
         if manifeste_sortie.get("sources") and parent_id is None and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
                                    manifeste_sortie.get("inventaire"), framing_id, empreintes)
         if lecture:
             self._garder_exigences(project_id, framing_id, lecture)
         self.runs.set_author(framing_id, agent, time.time() - start)
+        self.runs.add_framing_calls(framing_id, mesures)
         return framing_id
 
-    def _lire_exigences(self, project_id: str, root: str, methode: dict) -> dict | None:
+    def _lire_exigences(self, project_id: str, root: str, methode: dict, mesures: list | None = None) -> dict | None:
         """Lecture exhaustive par lots ; chaque lot répondu est gardé, une interruption ne le refait pas."""
         import exigences
         from reflection import classer
@@ -417,7 +419,7 @@ class CoordinationService:
         if not restants:
             return None
         agent = self.pool.coordinator().id
-        lecture = exigences.lire(restants, methode["items"], classer(self.pool, self._reflection),
+        lecture = exigences.lire(restants, methode["items"], classer(self.pool, self._reflection, mesures),
                                  self.data_dir / "reprises" / project_id / "lecture.json")
         lignes, notes = exigences.lignes_methode(lecture), exigences.notes(lecture)
         methode["lignes"] = lignes
@@ -1184,6 +1186,23 @@ class CoordinationService:
         return {"run": run, "steps": steps, "progress": progress(steps),
                 "elapsed": elapsed(run), "left": left, "executing": executing,
                 "now": self._situation(run, steps, executing)}
+
+    ETAPES = {"framing": "Proposition", "baseline": "Tests avant modification", "planning": "Organisation", "development": "Réalisation",
+              "tests": "Vérifications", "review": "Contrôle", "correction": "Corrections", "delivery": "Livraison"}
+
+    def couts(self, run: dict, steps: list[dict]) -> list[str]:
+        """Temps et jetons de chaque étape, tels que mesurés ; une valeur non communiquée est dite, jamais estimée."""
+        from telemetrie import costs
+
+        lignes = []
+        for c in costs(steps, self.runs.calls(run["id"]), self.runs.framing_calls(run["framing_id"])):
+            if not c["duree_s"] and not c["appels"]:
+                continue
+            inconnu = c["etape"] == "framing" and not c["appels"]
+            jetons = ("jetons non mesurés" if inconnu else "sans IA" if not c["appels"] else f"{c['appels']} appel" + ("s" if c["appels"] > 1 else "") + ", "
+                      + ("jetons non communiqués" if c["jetons_produits"] is None else f"{c['jetons_produits']:,} jetons produits".replace(",", "\u202f")))
+            lignes.append(f"{self.ETAPES.get(c['etape'], c['etape'])} : {c['duree_s']:.0f} s, {jetons}")
+        return lignes
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""

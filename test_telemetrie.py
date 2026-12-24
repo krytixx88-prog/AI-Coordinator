@@ -65,3 +65,17 @@ def test_versions_are_compared_only_with_enough_missions(tmp_path):
         said = telemetrie.compare(tmp_path)['conclusion']
         assert 'Une seule version' in said if version == '1.0' else 'hors_etape_s : 100.0 → 10.0' in said
     log.close()
+
+
+def test_time_and_tokens_are_told_step_by_step_and_unknown_stays_unknown(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    run_id = mission(store, 'f1', state='delivered', active_s=90.0)
+    step = store.steps(run_id)[0]
+    store.update_step(step['id'], duration_s=90.0, state='completed')
+    store.add_call(run_id, step['id'], 'a', 'm', 2, 9.0, 100, 40, 'ok', 300)
+    read = lambda: {c['etape']: c for c in telemetrie.report(tmp_path, run_id)['couts']}[step['kind']]
+    assert (read()['part'], read()['appels'], read()['jetons_lus'], read()['jetons_produits']) == (100, 1, 300, 40)
+    store.add_call(run_id, step['id'], 'b', 'm', 2, 9.0, 100, None, 'ok', 5)
+    assert read()['jetons_produits'] is None and read()['jetons_lus'] == 305
+    text = telemetrie.write(tmp_path, run_id).read_text(encoding='utf-8')
+    assert '## Temps et jetons par étape' in text and 'non communiqué' in text
