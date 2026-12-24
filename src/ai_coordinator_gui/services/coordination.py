@@ -138,12 +138,24 @@ class CoordinationService:
             return None
         return reprise[1]
 
+    def _adoption(self, project_id: str, root: str, idea: str, parent_id: str | None) -> dict | None:
+        """Proposition écrite sans IA quand la demande nomme une branche existante à reprendre."""
+        from orchestrator import adopted, adoption
+
+        parent = next((f["payload"] for f in self.store.framings(project_id) if f["id"] == parent_id), None)
+        if parent is not None and not adopted(parent):
+            return None
+        return adoption(root, idea, parent)
+
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None) -> str:
         from reflection import reflect
         from workspace import action_of
 
         self._reflection.clear()
         start = time.time()
+        repris = self._adoption(project_id, root, idea, parent_id)
+        if repris is not None:
+            return self.store.add_framing(project_id, idea, repris, parent_id=parent_id)
         self.refresh_history(root)
         action = action_of(idea)
         precedents, connus, reprise = None, [], action is not None and action.id == "reprise"

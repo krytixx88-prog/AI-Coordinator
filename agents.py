@@ -742,6 +742,7 @@ class AgentPool:
     TTL_S = 120.0
     TEMPORARY_FAILURE_S = 15.0
     FAILURE_CACHE_S = 1800.0
+    STREAK, STREAK_DAYS = 2, 7  # as many work failures in a row, this recent, send an agent behind the others
 
     def __init__(self, settings_path, agents=None):
         self.path = Path(settings_path)
@@ -751,6 +752,43 @@ class AgentPool:
         for agent in self.agents.values():
             if isinstance(agent, ClaudeAgent):
                 agent.remember_in(self.path.with_name('quota-claude.json'))
+
+    # What an agent did with real work. Quotas and outages say nothing about its competence.
+    WORK_FAILURES = ('invalid', 'failed', 'timeout', 'output_limit')
+
+    def _results(self):
+        try:
+            raw = json.loads(self.path.with_name('resultats-agents.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            raw = {}
+        return raw if isinstance(raw, dict) else {}
+
+    def record(self, agent_id, *, write, duration_s=None, error=None):
+        """Keep the last ten outcomes of an agent, apart for reading and writing."""
+        if error is not None and error.kind not in self.WORK_FAILURES:
+            return
+        with self._lock:
+            results = self._results()
+            key = f"{agent_id}:{'write' if write else 'read'}"
+            results[key] = [*results.get(key, []), {
+                'ok': error is None, 'at': time.time(), 'duration_s': duration_s,
+                'why': '' if error is None else error.kind}][-10:]
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_name('resultats-agents.tmp')
+                tmp.write_text(json.dumps(results, indent=1), encoding='utf-8')
+                os.replace(tmp, self.path.with_name('resultats-agents.json'))
+            except OSError:
+                pass  # a preference only: the mission does not depend on it
+
+    def failing(self, agent_id, *, write=False):
+        """Recent failures in a row for this kind of work, 0 as soon as one succeeds."""
+        count = 0
+        for row in reversed(self._results().get(f"{agent_id}:{'write' if write else 'read'}", [])):
+            if row['ok'] or time.time() - row['at'] > self.STREAK_DAYS * 86400:
+                break
+            count += 1
+        return count
 
     def settings(self):
         try:
@@ -877,7 +915,8 @@ class AgentPool:
         """Best allowed agent; ``avoid`` is a preference, ``exclude`` a rule.
 
         A complex task needs an advanced agent, or the coordinator the user chose.
-        A simple one goes first to a free agent, to spare the subscriptions.
+        A simple one goes first to a free agent, to spare the subscriptions. Whoever keeps
+        failing at this kind of work comes last, and is still tried when nobody else is left.
         """
         settings = self.settings()
         chosen, enabled = settings['coordinator'], settings['enabled']
@@ -885,5 +924,5 @@ class AgentPool:
                  if enabled[a.id] and a.id not in exclude and (a.can_write or not write)
                  and (not complex_task or a.advanced or a.id == chosen)
                  and self.status(a.id).ready]
-        ready.sort(key=lambda a: (a.id in avoid, a.advanced != complex_task, a.id != chosen))
+        ready.sort(key=lambda a: (self.failing(a.id, write=write) >= self.STREAK, a.id in avoid, a.advanced != complex_task, a.id != chosen))
         return ready[0] if ready else None

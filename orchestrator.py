@@ -444,6 +444,73 @@ def detect_commands(root):
     return []
 
 
+DIRECT_CHARS = 1500       # beyond, a lot is large enough to deserve instructions of its own
+ANALYSIS = re.compile(r'\b(?:analys|audit|étud|diagnosti|compar|inventor|vérifi|recherch|mesur)', re.I)
+
+
+def direct(payload):
+    """Whether the only lot can go straight to the agent that writes: short, and a change."""
+    lots = payload['lots']
+    return (len(lots) == 1 and 60 <= len(lots[0]) <= DIRECT_CHARS and len(payload['acceptance']) <= 6
+            and not ANALYSIS.search(lot_title(lots[0])))
+
+
+ADOPTED = re.compile(r'^Travail existant : branche (refs/\S+), version ([0-9a-f]{40})\.$')
+
+
+def adopted(payload):
+    """(ref, commit) of the existing branch this framing takes over, or None."""
+    return next((m.groups() for m in map(ADOPTED.match, payload['requirements']) if m), None)
+
+
+def adoption(root, idea, earlier=None):
+    """Framing of a request that names an existing branch, written from Git alone; None for any other.
+
+    ``earlier`` is the adoption being revised: the user's words are added to it.
+    """
+    if earlier is not None:
+        ref, sha = adopted(earlier)
+        requests = [r for r in earlier['requirements'] if r.startswith('Demande : ')]
+    else:
+        named = re.search(r'\bbranche\s+(?:git\s+)?[«"`\']?\s*([\w][\w./-]*)', idea, re.I)
+        if named is None or not re.search(r'\b(?:repren|contrôl|controle|vérifi|verifi|relire|relis|livr|int[eé]gr|termin|fusionn)',
+                                          idea, re.I):
+            return None
+        name, requests = named.group(1).rstrip('.'), []
+        for ref in (f'refs/heads/{name}', f'refs/remotes/{name}', f'refs/remotes/origin/{name}'):
+            try:
+                sha = git(root, 'rev-parse', '--verify', '--quiet', ref + '^{commit}')
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    try:
+        rows = [r.split('\x1f') for r in git(root, 'log', '--no-merges', '--format=%h%x1f%an%x1f%s',
+                                             f'HEAD..{sha}').splitlines()]
+        if not rows:
+            return None    # nothing to take over: an ordinary request
+        files = git(root, 'diff', '--name-only', f'HEAD...{sha}').splitlines()
+    except ValueError:
+        return None        # no history in common
+    name = re.sub(r'^refs/(?:heads|remotes)/', '', ref)
+    shown = [f'{a} {redact_secrets(c)[:160]}' for a, _, c in rows[:12]]
+    return {
+        'objective': f'Contrôler puis livrer le travail de la branche {name}.',
+        'sources': [f'{sha}:{name}'],
+        'requirements': [f'Travail existant : branche {ref}, version {sha}.', *requests, f'Demande : {idea.strip()}'],
+        'assumptions': [f'Auteurs selon Git : {", ".join(sorted({r[1] for r in rows}))}. L’IA employée n’est pas vérifiable.'],
+        'exclusions': ['La branche d’origine et votre branche actuelle ne sont pas modifiées.'],
+        'risks': [], 'dependencies': [], 'questions': [], 'missing_sources': [],
+        'acceptance': ['Les tests qui réussissaient avant réussissent encore.',
+                       'Le résultat correspond à ce qu’annoncent les commits de la branche et à la demande.',
+                       'Aucune fonction existante n’est perdue ou cassée.'],
+        'lots': [f'Reprendre le travail de la branche {name} : {len(rows)} commit(s), {len(files)} fichier(s).'],
+        'proposal': [f'{len(rows)} commit(s) à reprendre, {len(files)} fichier(s) touché(s).', *shown,
+                     *(['Commits plus anciens non affichés.'] if len(rows) > len(shown) else [])],
+        'critique': ['Cette proposition vient de Git seul : aucune IA n’a encore lu ce travail.']}
+
+
 def levels(plan):
     """Order steps by dependencies; steps of one level may run together."""
     left = {s['lot']: s for s in plan}
@@ -624,10 +691,16 @@ class Orchestrator:
                                 'Modifiez la commande si elle est fausse, ou reprenez pour '
                                 'continuer malgré cet échec.')
         if run['plan'] is None:
-            self._plan(run_id, payload, repo, control)
+            if adopted(payload):
+                self._adopt(run_id, payload, repo)
+            else:
+                self._plan(run_id, payload, repo, control)
         self._develop(run_id, payload, control)
         while True:
             self._test(run_id, control)
+            refusal = self._refusal(run_id, payload)
+            if refusal:
+                return 'attention', refusal
             self._review(run_id, payload, control)
             run = self.runs.run(run_id)
             problems = self._forbidden(run) + self._problems(run)
@@ -759,6 +832,10 @@ class Orchestrator:
                 raise Suspended(message, reset_at)
             self.runs.update_step(step['id'], agent=agent.id)
             self.runs.event(run_id, f'{step["title"]} : confié à {agent.label}.')
+            late = [a.label for a in self.pool.agents.values() if a.id != agent.id and a.id not in failures
+                    and self.pool.failing(a.id, write=mode == WRITE) >= self.pool.STREAK]
+            if late and not coordinator:
+                self.runs.event(run_id, f'Passe après les autres, plusieurs échecs récents : {", ".join(late)}.')
             try:
                 result = agent.run(prompt, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost)
@@ -767,6 +844,7 @@ class Orchestrator:
                                     f'en {result.duration_s:.0f} s.')
                 if check is not None:
                     check(result)
+                self.pool.record(agent.id, write=mode == WRITE, duration_s=result.duration_s)
                 return agent, result
             except AgentError as exc:
                 if exc.kind == 'cancelled':
@@ -774,6 +852,7 @@ class Orchestrator:
                 if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
                     self.runs.add_spent(run_id, agent.label, None)
                 self.pool.report_failure(agent.id, exc)
+                self.pool.record(agent.id, write=mode == WRITE, error=exc)
                 failures[agent.id] = str(exc)
                 kinds.add(exc.kind)
                 self.runs.event(run_id, f'{agent.label} n’a pas abouti ({exc.kind}) : {exc}')
@@ -790,6 +869,16 @@ class Orchestrator:
     def _plan(self, run_id, payload, repo, control):
         step = self._step(run_id, 'planning')
         lots = len(payload['lots'])
+        if direct(payload):
+            # One lot already written out by the framing: planning it again would only repeat it.
+            text = payload['lots'][0]
+            self.runs.save_plan(run_id, [{
+                'lot': 0, 'title': lot_title(text), 'files': [], 'depends_on': [], 'difficulty': 'complex',
+                'changes_files': True, 'instructions': text}])
+            self.runs.update_step(step['id'], state='skipped', detail={
+                'text': 'Inutile : une seule étape, déjà décrite par le cadrage que vous avez confirmé.'})
+            self.runs.event(run_id, 'Une seule étape déjà décrite : pas d’appel de planification.')
+            return
         with self._running(step):
             _, result = self._ask(run_id, step, PLAN_RULES + self._brief(
                 payload, referentiel=self._reference(run_id)), repo, control,
@@ -797,6 +886,61 @@ class Orchestrator:
                                   check=lambda r: check_plan(r.data['steps'], lots))
             self.runs.save_plan(run_id, sorted(result.data['steps'], key=lambda s: s['lot']))
             self._reset(repo, self.runs.run(run_id)['head_sha'])
+
+    def _adopt(self, run_id, payload, repo):
+        """Bring an existing branch into the private clone, as the development already done."""
+        ref, sha = adopted(payload)
+        run = self.runs.run(run_id)
+        step, text = self._step(run_id, lot=0), payload['lots'][0]
+        with self._running(step):
+            self.runs.update_step(step['id'], agent='local')
+            self._mission(run, 0, 'running')
+            try:
+                self._git(repo, 'fetch', '--quiet', '--no-tags', source(run['root']), ref)
+                self._git(repo, 'cat-file', '-e', sha + '^{commit}')
+            except RuntimeError:
+                raise Suspended('La branche à reprendre a disparu ou a été réécrite depuis votre accord. '
+                                'Refaites la demande.') from None
+            try:
+                self._git(repo, 'merge', '--quiet', '--no-edit', '-m', f'Reprise de {ref}', sha)
+            except RuntimeError:
+                files = self._git(repo, 'diff', '--name-only', '--diff-filter=U').split('\n')
+                self._reset(repo, run['head_sha'])
+                raise Suspended('Branche refusée : elle contredit la version actuelle du projet dans '
+                                + (', '.join(f for f in files if f)[:300] or 'plusieurs fichiers')
+                                + '. Rien n’a été modifié.') from None
+            files = [f for f in self._git(repo, 'diff', '--name-only', '-z', run['base_sha'], 'HEAD').split('\0') if f]
+            refused = [f for f in files if protected(f) or (repo / f).is_symlink()]
+            if refused:
+                self._reset(repo, run['head_sha'])
+                raise Suspended(f'Branche refusée : elle modifie des fichiers protégés ({", ".join(refused[:5])}).')
+            head_sha = self._advance(run_id, repo)
+            self.runs.save_plan(run_id, [{
+                'lot': 0, 'title': lot_title(text), 'files': files, 'depends_on': [], 'difficulty': 'complex',
+                'changes_files': True, 'instructions': text}])
+            self.runs.update_step(step['id'], detail={
+                'text': 'Travail déjà écrit, repris tel quel. ' + payload['assumptions'][0],
+                'files': files, 'commit': head_sha, 'unplanned': []})
+            self._mission(run, 0, 'review')
+        self.runs.update_step(self._step(run_id, 'planning')['id'], state='skipped', detail={
+            'text': 'Inutile : le travail existe déjà.'})
+        self.runs.event(run_id, f'Branche reprise : {ref}, {len(files)} fichier(s).')
+
+    def _refusal(self, run_id, payload):
+        """Why broken outside work stops here, once: repairing it is the user's decision to pay for."""
+        run = self.runs.run(run_id)
+        step = self._step(run_id, lot=0)
+        if not adopted(payload) or run['corrections'] or (step['detail'] or {}).get('refused'):
+            return None
+        broken = [r for r in (run['tests'] or {}).get('results', []) if f'{r["command"]} échoue.' in
+                  self._problems({**run, 'review': None})]
+        if not broken:
+            return None
+        lines = [line.strip() for r in broken for line in r['output'].splitlines() if line.strip()]
+        reason = next((l for l in reversed(lines) if re.search(r'Error|FAILED|Exception', l)), lines[-1] if lines else 'échec')
+        self.runs.update_step(step['id'], detail={**step['detail'], 'refused': True})
+        return (f'Branche refusée : des tests qui réussissaient échouent avec elle. {reason[:300]} Aucune IA n’a été '
+                'appelée et rien n’a été livré. Reprenez la mission pour la faire corriger, ou arrêtez-la.')
 
     def _develop(self, run_id, payload, control):
         for group in levels(self.runs.run(run_id)['plan']):
@@ -871,7 +1015,7 @@ class Orchestrator:
                     reset=lambda: self._reset(folder, base))
                 sha = self._commit(folder, files, f'{spec["title"][:70]}\n\nRéalisé par {agent.label}, '
                                    f'mission {run_id[:8]}, lot {spec["lot"] + 1}.')
-                planned = {f.replace('\\', '/') for f in spec['files']}
+                planned = {f.replace('\\', '/') for f in spec['files']} or set(files)
                 self.runs.update_step(step['id'], detail={
                     'text': result.text[:20000], 'files': files, 'commit': sha,
                     'unplanned': [f for f in files if f not in planned]})
@@ -1024,6 +1168,8 @@ class Orchestrator:
             if not review['independent']:
                 lines.append('Relecture par le même agent, faute d’un autre disponible : '
                              'elle n’est pas indépendante.')
+            if adopted(payload):
+                lines.append('Auteur d’origine non vérifiable : ce contrôle peut venir de la même IA.')
             lines += [f'• {i["file"]} : {i["description"]}' for i in review['issues']]
             self.runs.update_step(step['id'], detail={
                 'text': '\n'.join(lines), 'verdict': review['verdict']}, title=(

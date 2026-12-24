@@ -400,3 +400,40 @@ def test_reflection_reads_committed_code_and_keeps_the_conversation(world):
     assert 'Plutôt en plus simple' in seen['prompt'].split('"conversation"')[1]
     who, opinion = second_opinion(world.store.framings(world.project)[-1], world.root, pool, author='chef')
     assert who == 'autre' and opinion['verdict'] == 'reserve'
+
+
+FIX = 'Corriger add dans calc.py. add doit rendre la somme de ses deux nombres, sans changer les autres fonctions.'
+
+
+def test_a_simple_correction_takes_three_calls_at_most(world):
+    dev, other = Scripted('dev', build=good), Scripted('relecteur')
+    chain, run_id = world(dev, other, lots=(FIX,))
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert dev.calls + other.calls == ['write', 'review']        # with the framing: three
+    assert run['tests']['results'][0]['status'] == 'passed' and run['review']['independent']
+    planning = next(s for s in world.runs.steps(run_id) if s['kind'] == 'planning')
+    assert planning['state'] == 'skipped' and 'déjà décrite' in planning['detail']['text']
+    assert next(s for s in world.runs.steps(run_id) if s['lot'] == 0)['detail']['unplanned'] == []
+
+
+@pytest.mark.parametrize('lots', [(FIX, FIX), ('Lot A',), ('Analyser add. ' + FIX,), (FIX * 20,)])
+def test_a_larger_vague_or_analysis_request_is_still_planned(world, lots):
+    payload = {'lots': list(lots), 'acceptance': ['x']}
+    assert not orchestrator.direct(payload)
+
+
+def test_an_agent_that_keeps_failing_comes_after_the_others(world):
+    pool = AgentPool(world.tmp / 'choix.json', [Scripted('a'), Scripted('b')])
+    invalid = AgentError('invalid', 'x')
+    pool.record('a', write=True, error=invalid)
+    assert pool.choose(write=True).id == 'a'                     # one failure proves nothing
+    for kind in ('quota', 'transient', 'cost'):
+        pool.record('a', write=True, error=AgentError(kind, 'x'))
+    assert pool.failing('a', write=True) == 1                    # a plan or an outage is not the agent's work
+    pool.record('a', write=True, error=invalid)
+    assert pool.choose(write=True).id == 'b' and pool.choose().id == 'a'   # apart for reading and writing
+    assert pool.choose(write=True, exclude=('b',)).id == 'a'     # still there when nobody else is left
+    assert AgentPool(world.tmp / 'choix.json', [Scripted('a'), Scripted('b')]).choose(write=True).id == 'b'
+    pool.record('a', write=True, duration_s=1.0)
+    assert pool.choose(write=True).id == 'a'
