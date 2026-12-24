@@ -252,6 +252,11 @@ les messages de mission, masqués, figurent dans les rapports. Un rapport est cr
 Rejoué sur une copie de la mission `31111c0a` : « 737 s de travail n’appartiennent à aucune étape », en moins de 20 ms.
 Commande de développement : `python telemetrie.py <dossier de données> [mission]`.
 
+**Contrôles finaux, 24/12.** Suite complète Windows/Python 3.12 : 469 réussis, 1 ignoré, 0 échec, en 12 parts parallèles (110 s). Seconde mission réelle
+avec Claude : livrée en 92 s, 3 appels, contrôle caché réussi. Vérification réelle d’Ollama (15 s) et de Claude avec son modèle léger (4 s) : réponses justes.
+Copie de la mission `31111c0a`, IA simulées : reprise, plan et trois étapes passés, puis vrais tests de FICSIT AI suivis en direct jusqu’à 25 % ;
+arrêt volontaire de l’essai. Restent non prouvés : mission complète sur FICSIT AI avec de vraies IA, Codex, Antigravity, installations assistées.
+
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.
 

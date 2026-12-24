@@ -47,6 +47,8 @@ Version 1.1.0rc2, candidate du 24 décembre 2026 : même recette. Ajoute le suiv
 
 Version 1.1.0rc3, candidate du 24 décembre 2026 : même recette. Ajoute la sélection et la bascule par modèle. Ouverte sur une copie des données : fenêtre en 2,2 s, base des missions passée de la version 2 à la 3 sans perte, fermeture normale. Installée par-dessus la rc2 le même jour : 243 fichiers conformes, données identiques, première ouverture 6,9 s. Revenir à la rc2 demande la sauvegarde faite juste avant, `.ai-coordinator\sauvegardes\avant-1.1.0rc3`. Empreinte SHA-256 : `1e12eac9ad7852d16b50bdc7e8c78292432da327a1cca8d5171c960697cafd5c`.
 
+Version 1.1.0rc4, candidate du 24 décembre 2026 : même recette. Missions suivies en direct, tests pilotés, référentiel des IA, outils justifiés, télémétrie locale. Ouverte sur une copie des données : fenêtre en 1,8 s, 123 Mo, aucune bibliothèque extérieure, fermeture normale. Pas encore installée. Empreinte SHA-256 : `d18c039e47639b17830a0a9d87d7fd4fd9f25fad5a72479ca45d323fd3eeef45`.
+
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
 ## Limites
