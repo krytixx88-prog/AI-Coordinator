@@ -201,6 +201,7 @@ def offers(catalogue, project_id, root, technologies, every=False):
         found.append({
             'nom': tool['nom'], 'url': tool['url_canonique'], 'usage': tool['usage'],
             'decision_utilisateur': tool['statut'], 'raison': tool['justification'],
+            'interne': PROFILES.get(tool['url_canonique'], ('',))[0] == 'interne',   # the coordinator's own trade
             'id': tool['id'], 'version_installee': tool['version_installee'],
             'licence': tool['licence'], 'couts': tool['couts'],
             'compatible_windows': tool['compatible_windows'], 'present': argv is not None,

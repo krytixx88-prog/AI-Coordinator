@@ -542,7 +542,13 @@ class CoordinationGuiTests(unittest.TestCase):
         choisir("compileall")
         self.assertIn("Déjà exploité. ", page.details.text())
         self.assertIn("rien à faire", page.advice.text())
+        self.assertIn("Efficacité : non démontrée", page.details.text())
+        interne = page.tree.findItems("LangGraph", Qt.MatchFlag.MatchContains)
         inutile = page._current() | {"nom": "Inutile", "url": "https://example.invalid/x", "pertinence": "non nécessaire"}
+        from ai_coordinator_gui.views.catalog_view import conseil, place
+        self.assertEqual((place(inutile), place(inutile | {"interne": True})), ("Non nécessaire", "Interne"))
+        self.assertIn("coordinateur lui-même", conseil(inutile | {"interne": True}))
+        self.assertTrue(all(row.text(1) == "Interne" for row in interne))
         page._montrer(([page._current(), inutile], None, None, ""))
         row = page.tree.findItems("Inutile", Qt.MatchFlag.MatchExactly)[0]
         self.assertTrue(row.isHidden())               # rangé à part, jamais perdu
@@ -562,6 +568,7 @@ class CoordinationGuiTests(unittest.TestCase):
         page.buttons["evaluer"].click()               # essai réel sur une copie
         attendre()
         self.assertIn("Démontré par un essai sur une copie", page.details.text())
+        self.assertNotIn("Efficacité : non démontrée", page.details.text())
         choisir("Ruff")
         self.assertFalse(page._current()["present"])
         with patch("ai_coordinator_gui.views.catalog_view.QMessageBox.question",

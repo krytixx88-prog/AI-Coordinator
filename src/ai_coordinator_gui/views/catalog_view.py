@@ -38,12 +38,28 @@ def presence(tool: dict) -> str:
     return "Dans le projet" if tool["pertinence"] == "déjà exploité" else "Non vérifié"
 
 
+def efficacite(tool: dict) -> str:
+    """Ce qu'un essai réel a montré sur ce projet ; sans essai lisible, rien n'est démontré."""
+    essai = (tool["evaluation"] or {}).get("essai") or {}
+    if essai.get("findings") is None:
+        return "non démontrée sur ce projet"
+    return (f"démontrée par un essai, {essai['findings']} point(s) signalé(s)" if essai["findings"]
+            else "essai réussi, aucun point signalé : bénéfice surtout préventif")
+
+
+def place(tool: dict) -> str:
+    """Un outil dont AI Coordinator fait déjà le métier ne se présente pas comme un outil du projet."""
+    return "Interne" if tool.get("interne") and tool["pertinence"] == "non nécessaire" else tool["pertinence"].capitalize()
+
+
 def conseil(tool: dict) -> str:
     """Recommandation tirée des états réels, sans appel à une IA."""
     if tool["decision_utilisateur"] == "rejete":
         return "Vous l'avez refusé : le coordinateur ne l'utilise pas."
     if tool["pertinence"] == "déjà exploité":
         return "Déjà utile à ce projet : rien à faire."
+    if place(tool) == "Interne":
+        return "Relève du coordinateur lui-même, pas de votre projet."
     if tool["pertinence"] == "non nécessaire":
         return "Inutile pour ce projet aujourd'hui."
     if not tool["evaluation"]:
@@ -81,7 +97,7 @@ class CatalogView(QWidget):
         self.unneeded = QPushButton()
         self.unneeded.setObjectName("LinkButton")
         self.unneeded.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.unneeded.setToolTip("Outils connus qui n'apporteraient rien à ce projet dans son état actuel.")
+        self.unneeded.setToolTip("Outils sans utilité pour ce projet aujourd'hui, et outils internes au métier du coordinateur.")
         self.unneeded.clicked.connect(self._basculer)
         self._all = False
         layout.addWidget(self.unneeded, 0, Qt.AlignmentFlag.AlignLeft)
@@ -187,7 +203,7 @@ class CatalogView(QWidget):
         self.tree.clear()
         for tool in tools:
             row = QTreeWidgetItem([
-                tool["nom"], tool["pertinence"].capitalize(),
+                tool["nom"], place(tool),
                 DECISIONS[tool["decision_utilisateur"]] + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
                 presence(tool), tool["usage"] or ""])
             row.setData(0, DATA, tool)
@@ -249,7 +265,7 @@ class CatalogView(QWidget):
             self.advice.setText("")
             return
         self.advice.setText(f"{tool['nom']} · {conseil(tool)}")
-        seen, lines = tool["veille"], [f"{tool['pertinence'].capitalize()}. {tool['analyse']}"]
+        seen, lines = tool["veille"], [f"{place(tool)}. {tool['analyse']}", f"Efficacité : {efficacite(tool)}."]
         if study:
             lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", study["texte"]]
             lines += [f"{CRITERIA.get(key, key)} : {value['justification']}" for key, value in study["criteres"].items()]

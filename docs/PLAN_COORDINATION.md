@@ -385,7 +385,7 @@ Limite : la lecture et ma vérification viennent toutes deux de Claude ; un cont
 | Rapport à ouvrir pour comprendre une mission | UX4 | Fichier Markdown | Résultat, remarques, critères, fichiers et agents dans la page ; « Contrôle non indépendant » affiché | T, É |
 | Quotas illisibles | UX8 | Une ligne de texte | Une jauge par période avec sa date de renouvellement ; sans donnée, aucune jauge | T, É |
 | Autorisation et disponibilité confondues | F5 | Un seul état | Case d'activation, état du raccordement et preuves séparés ; « Non activé » distinct | É |
-| Tableau des outils dense | UX4 | Outils inutiles au même niveau | Trois chiffres, conseil, outils non nécessaires repliés ; outil distant « Dans le projet », jamais « Non installé » | T, É |
+| Tableau des outils dense | UX4 | Outils inutiles au même niveau | Trois chiffres, conseil, outils non nécessaires repliés ; outils « Internes » au coordinateur séparés ; efficacité démontrée ou non, d'après un essai réel ; outil distant « Dans le projet », jamais « Non installé » | T, É |
 | Résultats de tests ambigus | Q7 | Réussi ou non | Réussis, ignorés et écartés avec raison, durée, version ; version active et branche de mission séparées ; arrêt sans risque | T, É |
 | Restauration jamais essayée | Q6 | Sauvegardes seulement | Sauvegarde d'avant rc6 restaurée dans un dossier neuf : 25 fichiers identiques, bases intègres, lue par la rc7 | Essai sur copie |
 
