@@ -273,3 +273,31 @@ def test_a_long_answer_is_written_once_and_only_an_empty_list_may_be_left_out(mo
     answer[0] = '{"risks": []}'
     with pytest.raises(AgentError, match='objective'):
         light.run('x', cwd=tmp_path, schema=schema)
+
+
+def test_opencode_free_limit_gives_its_return_date_and_a_readable_message():
+    """Refus réel du 24/12/2026 : le délai est en millisecondes, le message est enfoui dans du JSON."""
+    from agents import _failure
+    refus = json.dumps({'type': 'provider.free-limit', 'message': 'Free usage limit reached. Connect a provider or switch models.', 'status': 429,
+                        'response': {'body': '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}'},
+                        'retryAfterMs': 3607000})
+    error = _failure(refus, 'x')
+    assert error.kind == 'quota' and abs(error.reset_at - time.time() - 3607) < 5
+    assert str(error).startswith('Free usage limit reached. Connect a provider or switch models. ')
+
+
+@pytest.mark.parametrize('blind', (True, False))
+def test_a_dated_refusal_survives_a_restart_only_when_the_agent_cannot_know_it(tmp_path, blind):
+    def pool():
+        agent = Scripted('a')
+        agent.blind = blind
+        return AgentPool(tmp_path / 'agents.json', [agent])
+    before = pool()
+    back = time.time() + 3600
+    before.report_failure('a', AgentError('quota', 'épuisé', reset_at=back))
+    after = pool()      # l'application a été fermée puis rouverte
+    assert after.status('a').ready is not blind and after.status('a', refresh=True).ready is not blind
+    if blind:
+        assert after.status('a').reset_at == back and after.next_reset() == back
+        (tmp_path / 'refus-quota.json').write_text(json.dumps({'a': ['épuisé', time.time() - 1]}), encoding='utf-8')
+        assert pool().status('a').ready      # l'heure est passée : de nouveau disponible

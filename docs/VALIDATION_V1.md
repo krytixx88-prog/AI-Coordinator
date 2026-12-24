@@ -332,6 +332,21 @@ Mesures simulées : relais en 0,23 s hors réponse de l'IA ; consigne de 1 630 �
 
 **Programme installé (rc10), vraie IA, données séparées, 24/12, 0 €** : le programme lance lui-même une mission, est tué (`taskkill /F`) pendant que Claude écrit, puis rouvert. Mission suspendue et complète, travail commencé transmis (6 k caractères), plan non refait, 3 appels aboutis, une seule livraison, projet intact, fermeture normale. L'échéance de reprise a été posée par le script, à la place du bouton « Reprendre ». C'est la **même IA** qui a repris : ce n'est pas un relais entre deux IA. Preuve : `20261224-181200-programme-installe-coupure-reel.json`.
 
+**Quota réellement épuisé en cours de mission** (24/12, 18 h 36, projet jetable, 0 €) : Claude planifie, OpenCode refuse au moment d'écrire (429 réel, délai annoncé), Claude étant retiré des IA autorisées pour l'essai. Mission suspendue, plan conservé, reprise calculée à 19 h 41. Reprise effective : en attente de cette heure.
+
+**Livraison puis nouvelle mission, vraies IA** (24/12, 18 h 34) : première mission livrée malgré le refus d'OpenCode, contrôle caché réussi, intégrée, puis seconde mission livrée par Claude. Preuve : `20261224-183406-relais-reel.json`.
+
+**Anomalies trouvées par ces essais, corrigées avec tests de non-régression, à livrer dans la prochaine version (absentes de la rc10)** :
+
+| Constat réel | Correction |
+|---|---|
+| OpenCode annonce son retour en millisecondes ; l'application l'ignorait | Date lue, affichée et utilisée pour la reprise |
+| Message technique brut (JSON) montré à l'utilisateur | Seule la phrase du fournisseur est affichée |
+| Après un redémarrage, cette date était oubliée : reprise trop tôt, puis reprise automatique abandonnée | Date gardée sur disque (`refus-quota.json`) ; les IA qui connaissent leur quota gardent leur propre relevé |
+| « Relais de Claude à Claude » quand la même IA reprend | « Reprise par Claude » |
+
+La limite gratuite d'OpenCode est commune à ses deux modèles (vérifié : deux refus).
+
 **Non prouvé en réel** : transmission d'un travail commencé entre deux vraies IA différentes (le 24/12 : OpenCode à sa limite gratuite, sans date de retour ; Codex au 26/12 à 23 h 39 ; Antigravity au 28/12, lecture seule) ; envoi d'une demande à la souris dans la rc10 installée ; redémarrage du PC pendant une mission.
 
 **Sans vraie IA, déjà rejouable** : bascule et reprise sur quota (`quota`, panne injectée), réunion et conflit (`integration`). Leur mécanisme est prouvé ; E2 et E4 prouvent le reste.

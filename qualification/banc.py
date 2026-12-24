@@ -296,7 +296,8 @@ def relais(e):
     from agents import WRITE
     from orchestrator import detect_commands
     root, vus = projet(e.dossier, P.NOEUD), []
-    ecrit = lambda cwd, _p: ecrire(cwd, {'duree.js': P.NOEUD_BON})
+    suite_ = {'mission': False}
+    ecrit = lambda cwd, _p: ecrire(cwd, {'LISEZMOI.md': 'duree(secondes)\n'} if suite_['mission'] else {'duree.js': P.NOEUD_BON})
     s = e.service(simule('a', ecrit), simule('b', ecrit))
     pilote = s.pool.coordinator().id if e.reel else 'b'      # celle qui reste
     classes = {type(a): type(a)._run for a in s.pool.agents.values()}
@@ -330,9 +331,18 @@ def relais(e):
         e.exige('elle a reçu le travail commencé et la raison de la coupure', 'coupure injectée' in suite['recu'] and all(l in suite['recu'].replace('\\"', '"') for l in vus[n]['ajouts'][:3]))
         final = git(root, 'show', f"{run['branch']}:duree.js") if run['state'] == 'delivered' else ''
         e.mesures |= {'ia': [v['ia'] for v in vus], 'delai_relais_s': round(suite['le'] - vus[n]['fin'], 2), 'consigne': [len(v['recu']) for v in vus],
-                      'lignes_reprises': f"{sum(l in final for l in vus[n]['ajouts'])} sur {len(vus[n]['ajouts'])}"}
+                      'lignes_reprises': f"{sum(l in final for l in vus[n]['ajouts'])} sur {len(vus[n]['ajouts'])}",
+                      'evenements': [x['message'][:300] for x in s.runs.events(m)]}
+        e.exige('l’application annonce le relais', any(x.startswith('Relais de') for x in e.mesures['evenements']), e.mesures['evenements'])
+        e.exige('la réalisation n’est livrée qu’une fois', int(git(root, 'rev-list', '--count', '--no-merges', f"{avant}..{run['branch']}") or 0) == 1 if run['state'] == 'delivered' else False)
     if run['state'] == 'delivered':
         e.cache(e.resultat(root, run), 'cache.test.js', P.CACHE_NOEUD, [shutil.which('node') or 'node', '--test', 'cache.test.js'])
+        s.engine.integrate(m)
+        suite_['mission'], tete = True, git(root, 'rev-parse', 'HEAD')
+        m2 = e.mission(s, root, 'Ajoute un fichier LISEZMOI.md de trois lignes qui explique à quoi sert la fonction duree et comment l’appeler. Ne modifie aucun autre fichier.', detect_commands(root))
+        r2 = s.runs.run(m2)
+        e.mesures['mission_suivante'] = {'etat': r2['state'], 'appels': [[a['agent'], a['outcome']] for a in s.runs.calls(m2)]}
+        e.exige('une nouvelle mission aboutit ensuite', r2['state'] == 'delivered' and 'duree' in git(root, 'show', f"{r2['branch']}:LISEZMOI.md") and git(root, 'rev-parse', 'HEAD') == tete, r2['message'])
 
 
 def integration(e):

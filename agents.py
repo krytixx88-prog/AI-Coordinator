@@ -351,6 +351,10 @@ def _provider_deadlines(text):
         if match:
             retry_at = _deadline(match.group(1), relative=bool(
                 re.fullmatch(r'\d+(?:\.\d+)?', match.group(1))))
+    if retry_at is None:      # OpenCode: a delay in milliseconds
+        match = re.search(r'(?i)"retry_?after_?ms"\s*:\s*(\d+(?:\.\d+)?)', text)
+        if match:
+            retry_at = _deadline(float(match.group(1)) / 1000, relative=True)
     reset_at = None
     match = re.search(r'(?i)["\']?(?:reset_at|resetsAt|resetAt)["\']?\s*[:=]\s*["\']?'
                       r'([^"\'},\s]+)', text)
@@ -361,7 +365,8 @@ def _provider_deadlines(text):
 
 def _failure(text, default):
     """Classify a provider failure without echoing more than one short line."""
-    message = redact_secrets(' '.join(text.split()))[:300] or default
+    said = re.search(r'"message"\s*:\s*"((?:[^"\\]|\\.)+)"', text) if text.lstrip().startswith('{') else None
+    message = redact_secrets(' '.join((said.group(1) if said else text).split()))[:300] or default
     retry_at, reset_at = _provider_deadlines(text)
     if _OUTPUT_LIMIT.search(text):
         return AgentError('output_limit', message)
@@ -797,6 +802,7 @@ class CodexAgent(Agent):
 
 class OpenCodeAgent(Agent):
     id = 'opencode'
+    blind = True             # its limit is only known from a refusal: the pool keeps the date given
     label, provider, access, note, can_write, subscription, models, advanced = described('opencode')
 
     def __init__(self, executable=None, model=None):
@@ -1170,12 +1176,24 @@ class AgentPool:
         if known and not refresh and now < known[1]:
             return known[0]
         state = self.agents[agent_id].status()
+        if state.ready and getattr(self.agents[agent_id], 'blind', False):
+            detail, until = self._refusals().get(agent_id) or ('', 0)
+            if until > now:
+                state = AgentStatus('quota', detail, reset_at=until)
         with self._lock:
             before = self._cache.get(agent_id)
             self._cache[agent_id] = (state, now + self.TTL_S)
         if before is None or before[0].state != state.state:
             telemetrie.note('agent', agent=agent_id, etat=state.state, utilise=state.used, retour=state.reset_at)
         return state
+
+    def _refusals(self):
+        """{agent: [message, return date]}: kept on disk, a restart must not make a spent agent look available."""
+        try:
+            raw = json.loads(self.path.with_name('refus-quota.json').read_text(encoding='utf-8'))
+            return {k: v for k, v in raw.items() if isinstance(v, list) and len(v) == 2 and isinstance(v[1], (int, float))}
+        except (OSError, ValueError, AttributeError):
+            return {}
 
     def report_failure(self, agent_id, error):
         """Remember a refusal observed during a call, so another agent is chosen."""
@@ -1191,6 +1209,15 @@ class AgentPool:
                 now + self.TEMPORARY_FAILURE_S)
         else:
             until = error.reset_at or error.retry_at or (now + self.FAILURE_CACHE_S)
+            if state == 'quota' and error.reset_at and getattr(self.agents.get(agent_id), 'blind', False):
+                with self._lock:
+                    try:
+                        self.path.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = self.path.with_name('refus-quota.tmp')
+                        tmp.write_text(json.dumps({**self._refusals(), agent_id: [str(error), error.reset_at]}), encoding='utf-8')
+                        os.replace(tmp, self.path.with_name('refus-quota.json'))
+                    except OSError:
+                        pass  # only a convenience: the next refusal gives the date again
         with self._lock:
             self._cache[agent_id] = (
                 AgentStatus(state, str(error), reset_at=error.reset_at,
