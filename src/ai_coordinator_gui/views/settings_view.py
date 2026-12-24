@@ -18,6 +18,7 @@ class SettingsView(QWidget):
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
+        self._vm, self._home = viewmodel, None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 24, 16)
         outer.setSpacing(16)
@@ -82,5 +83,19 @@ class SettingsView(QWidget):
         self.buttons[key] = button
 
     def update_home(self, home: ProjectHomeSummary) -> None:
+        self._home = home
         self.technical.setVisible(home.snapshot is not None)
-        self.technical.set_entries(home.technical_details)
+        if self.isVisible():
+            self._technique()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self._technique()
+
+    def _technique(self) -> None:
+        """Lu à l'affichage : branche et version sont celles du dépôt maintenant."""
+        if self._home is None:
+            return
+        service, project = self._vm.coordination, self._home.snapshot.project if self._home.snapshot else None
+        facts = service.technical_facts(project.coordination_id, project.root_path) if service and project and project.root_path else {}
+        self.technical.set_entries({**self._home.technical_details, **facts})

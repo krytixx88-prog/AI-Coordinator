@@ -97,5 +97,73 @@ def test_contradictions_name_documents_not_internal_codes_and_are_said_once():
     elements = [{'source': 'docs/A.md', 'ligne': 7}, {'source': 'docs/B.md', 'ligne': 9}]
     dits = x.en_clair(['R1 dit 30 m, alors que M4 dit 671 m. M4 est le plus récent.', 'M4 contredit R1.', 'R2 est ambigu.'], elements,
                       {'M4': 'Relier 671 m [docs/C.md:3]'})
-    assert dits == ['A.md (ligne 7) dit 30 m, alors que le référentiel (« Relier 671 m… ») dit 671 m. Le référentiel est le plus récent.',
+    assert dits.pop(1) is None and dits == ['A.md (ligne 7) dit 30 m, alors que le référentiel (« Relier 671 m… ») dit 671 m. Le référentiel est le plus récent.',
                     'B.md (ligne 9) est ambigu.']
+
+
+AMBITIONS = """## Ordre de travail
+
+- Conserver la défense, les chantiers multi-étages et la coopération dans leurs lots dédiés.
+- J4 · Escorte : démontrer d'abord l'alerte, puis la défense désactivable.
+- Pilote : bloc de 30 poutres. Ne pas tenter les usines multi-étages avant que ce pilote soit validé.
+"""
+CONNUS = [{'id': 'M2', 'text': 'Hors périmètre : phase 6 (défense, combat, multi-drones).', 'state': 'ouvert'},
+          {'id': 'M3', 'text': 'Bloc de 30 poutres vérifié.', 'state': 'ouvert'}, {'id': 'M4', 'text': 'Usines par étapes.', 'state': 'ouvert'}]
+
+
+def lire(premiere, seconde=None, texte=AMBITIONS, **plus):
+    demandes = []
+
+    def demander(regles, donnees, schema, fort):
+        demandes.append(json.loads(donnees))
+        return seconde or premiere if fort else premiere
+    return x.lire(lu(texte), CONNUS, demander, **plus), demandes
+
+
+def test_a_postponed_ambition_is_kept_as_waiting_never_dropped():
+    lecture, _ = lire(rep(exclues=[('hors_perimetre', 'R1-R2', 'défense et escorte : phase 6 suspendue', 'M2')], rattachees=[('M3', 'R3')]))
+    assert all(d['etat'] == 'reprise' for d in lecture['registre'].values())
+    escorte = next(d for d in lecture['registre'].values() if d['texte'].startswith('J4'))
+    assert escorte['cible'] == 'M2' and x.dit(escorte).startswith('[En attente') and 'rien n’est abandonné' in ' '.join(x.notes(lecture))
+
+
+def test_a_statement_with_several_decisions_is_judged_part_by_part():
+    tout = rep(exclues=[('hors_perimetre', 'R1', 'défense : phase 6 suspendue', 'M2')], rattachees=[('M3', 'R2-R3')])
+    juste = rep(exclues=[('hors_perimetre', 'R1', 'défense et coopération : phase 6', 'M2')], rattachees=[('M4', 'R1')])
+    lecture, demandes = lire(tout, juste)
+    assert 'multi-étages' in demandes[1]['doutes']['R1']['doute']        # the application itself finds the forgotten subject
+    premier = next(iter(lecture['registre'].values()))
+    assert premier['cible'] == 'M4' and 'attente' not in premier and 'défense' in premier['sauf'] and premier['texte'] in x.dit(premier)
+
+
+def test_one_statement_reaches_every_element_it_rules():
+    lecture, _ = lire(rep(rattachees=[('M3', 'R1-R3'), ('M4', 'R3')]))
+    regle = list(lecture['registre'].values())[2]
+    assert x.cibles(regle) == ['M3', 'M4']
+    items = [i | {'history': [{'framing': 'f'}]} for i in CONNUS]
+    exige, _ = x.attachees([('f', lecture['registre'])], items)
+    assert regle['texte'] in [d['texte'] for d in exige['M3']] and [d['texte'] for d in exige['M4']] == [regle['texte']]
+
+
+def test_a_compound_statement_said_replaced_is_questioned_for_what_the_reason_forgets():
+    lecture, demandes = lire(rep(exclues=[('remplacee', 'R1', 'défense retirée', 'M2')], rattachees=[('M3', 'R2-R3')]), rep(rattachees=[('M4', 'R1')]))
+    assert 'multi-étages' in demandes[1]['doutes']['R1']['doute'] and lecture['relus'] == 1
+    assert not x.sans_appui('Fenêtre Windows supprimée.', 'autre chose')      # one subject: the reason alone is judged
+
+
+def test_the_same_words_under_two_headings_are_two_statements():
+    trouves = lu('## Pose\n\n- Interdit sans accord.\n\n## Démontage\n\n- Interdit sans accord.')
+    assert len({e['cle'] for e in trouves}) == 2 and trouves[0]['cle'] == x.cle('docs/REGLES.md', 'Interdit sans accord.')
+
+
+def test_a_component_given_up_elsewhere_is_compared_with_what_is_about_to_be_added():
+    dits = [{'source': 'TASKS.md', 'ligne': 118, 'texte': 'Le joueur ne se sert plus de la conversation Ollama locale : modèles effacés.'},
+            {'source': 'TASKS.md', 'ligne': 9, 'texte': 'Ancien bouton supprimé.'}]
+    ajoute = rep(elements=[('@x1', 'architecture', 'Conversation Ollama locale : liste de modèles autorisés', 'R1')], rattachees=[('M3', 'R2-R3')])
+    arbitre = rep(contradictions=[]) | {'contradictions': [{'ids': 'R1', 'constat': 'R1 active Ollama, TASKS.md le dit abandonné.', 'nature': 'arbitrage', 'conseil': 'Suspendre.'},
+                                                           {'ids': 'R2', 'constat': 'R2 est dépassé.', 'nature': 'evolution', 'conseil': ''}]}
+    lecture, demandes = lire(ajoute, arbitre, dits=dits)
+    assert demandes[1]['abandons'] == ['@e1 Conversation Ollama locale : liste de modèles autorisés // TASKS.md:118 ' + dits[0]['texte']]
+    notes = x.notes(lecture)
+    assert notes[-2].startswith('Contradiction dans vos documents') and notes[-2].endswith('Conseil : Suspendre.') and notes[-1].startswith('Évolution normale')
+    assert x.ABANDON.search('TASKS : ollama-local.bat obsolète') and not x.ABANDON.search('Le drone relie deux machines.')

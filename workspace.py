@@ -356,7 +356,8 @@ def foundations(root, found, technologies=(), tools=(), checks=None, tree=None):
     if places:
         rows.append(('Dépendances', 'ecart' if any('illisible' in p for p in places) else 'ok',
                      ' · '.join(places) + (f" · {plural(count, 'dépendance')}" if count else '')))
-    used = [t['nom'] for t in tools if t.get('pertinence') == 'déjà exploité' or t.get('utilisable')]
+    used = [t['nom'] + ('' if t.get('pertinence') == 'déjà exploité' else ' (prêt, jamais lancé)') for t in tools
+            if t.get('pertinence') in ('déjà exploité', 'prêt à servir')]
     if used:
         rows.append(('Outils', 'ok', ' · '.join(used)))
 

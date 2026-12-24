@@ -401,6 +401,27 @@ Comparaison réelle, même projet jetable, mêmes contrôles cachés écrits ava
 - **Contrôle d'ensemble de la rc8.** Suite complète, Windows/Python 3.12, dix parts : 532 réussis, 0 échec, 1 ignoré. Elle couvre aussi les corrections de la rc7. Aucune part n'a appelé une vraie IA.
 - **Le test ignoré** est `test_refuse_symlink_executable_and_ancestor_dir` (C8) : ce compte Windows n'a pas le droit de créer un vrai lien symbolique. La même protection est prouvée ici avec une vraie jonction et un vrai fichier de redirection ; seul le cas du lien Python propre à Linux et macOS n'est pas vérifié.
 
+**C18, retours d'utilisation de la rc7 et cohérence de l'extraction, 24/12 (1.1.0rc9).** Chantier unique ; les acquis de la rc8 n'ont pas été refaits.
+
+| Constat | Correction | Preuve |
+|---|---|---|
+| Une phrase portant plusieurs décisions était rangée en entier sous une seule, ou écartée en entier | Un énoncé peut appartenir à plusieurs éléments ; une partie dépassée est notée sans écarter le reste ; un lot reporté reste une exigence « en attente » ; un mot identique sous deux titres reste distinct | Six tests, dont les phrases réelles de FICSIT AI |
+| Contradictions mêlées, à trancher ou déjà tranchées | Trois natures : à trancher avec conseil, déjà décidée, simple évolution. Seule la première est une question | Testé ; écran regardé |
+| Préciser un élément validé effaçait son état | État, priorité et dépendances gardés ; seul un travail terminé redevient à vérifier | Testé |
+| Ruff « Déjà exploité » dès son installation | Quatre faits séparés : pertinent, autorisé, installé (« Prêt à servir »), exploité. Le dernier demande une mission qui l'a lancé ou le projet qui le nomme | Essai réel de Ruff sur une copie de FICSIT AI, sans IA ; testé |
+| Ruff signalait 2 190 points, surtout du style | Sans règles du projet, erreurs probables seulement : 41 points, à vérifier et non prouvés. Le seul « nom inexistant » est une fausse alerte | Même essai ; code lu |
+| Installer un outil ne disait pas s'il sert | Après l'accord et l'installation, essai isolé automatique puis conseil argumenté | Testé ; installation réelle déjà prouvée pour Ruff |
+| Paramètres : branche, version et champs vides incohérents | Lus dans le dépôt à l'affichage ; aucun champ « — » | Testé |
+| Tests lancés à la main : textes coupés, rien ne bouge, ancien résultat pris pour le nouveau | Page défilante, étape réelle et temps écoulé, résultat précédent séparé avec sa version | Testé ; captures |
+| Contrôle indépendant impossible quand l'autre IA n'a plus de quota | Proposé à l'heure de retour annoncée, seulement après accord ; trois essais au plus ; annulable | Testé, IA simulées |
+| Projet modifié pendant la mission : intégration sans issue | « Réunir puis intégrer » : réunion et tests sur une copie ; un conflit ne change rien | Testé avec de vrais dépôts |
+| Quota Claude sans âge | Heure de lecture affichée ; l'usage postérieur est dit non compris | Testé |
+
+- **Référentiel FICSIT AI.** Proposition corrective déposée dans l'application, non approuvée : cinq éléments précisés, un ajouté ; quinze énoncés écartés à tort sont repris, dont quatorze en attente. Aucun autre élément ne change. Sauvegarde : `.ai-coordinator\sauvegardes\avant-correction-fondations`.
+- **Surcoût multimodule.** Lecture des journaux existants, sans nouvel appel : sur 172 à 179 s, le cadrage prend 84 à 91 s, la réalisation 35 à 43, la relecture 29 à 35, l'application 5 à 15. Il ne reste pas de gain local. Le seul levier est un cadrage plus court ; il demande des essais réels et attend la qualification.
+- **Contrôle d'ensemble.** Suite complète, Windows/Python 3.12, dix parts : 546 réussis, 0 échec, 1 ignoré (lien symbolique, C8). Aucune vraie IA.
+- **Limites.** Contrôle différé, réunion et nouvelle extraction jamais vus avec de vraies IA depuis l'application installée.
+
 ### Mise en conformité rc6 — matrice de suivi
 Établie depuis l'audit utilisateur de la rc6 et les [sept références](design/reference/rc6/README.md). Preuves : **T** test automatique (IA simulée), **É** écran regardé avec les vraies données copiées, **R** usage réel. Rien ici ne vaut avis de l'utilisateur.
 
@@ -439,7 +460,7 @@ Reste ouvert : avis de l'utilisateur à l'écran, second contrôle indépendant.
 | Q4 à Q6 pannes, concurrence, données | Testé | Arrêt brutal et restauration sur la version installée non démontrés | Agent |
 | Q9 compatibilité | Partiel | Mise à jour prouvée ; fenêtre minimale à deux échelles (150 et 225 %) : aucun texte simple coupé. Désinstallation et autre PC non essayés | Agent, utilisateur |
 | F3, F6, F7 plusieurs IA | Partiel | Chaîne avec deux IA avancées et relecture indépendante : Codex après le 26/12 à 23 h 39 | Quota |
-| F4 économie | Amélioré | Quatre modules : 2,1 fois le temps de Claude seul au lieu de 3,3 à 3,5 ; correction simple : 3,5 à 4,3 fois au lieu de 4 à 5,5 ; cible 1,2 non atteinte (C17) | Décision |
+| F4 économie | Amélioré | Quatre modules : 2,1 fois le temps de Claude seul au lieu de 3,3 à 3,5 ; correction simple : 3,5 à 4,3 fois au lieu de 4 à 5,5 ; cible 1,2 non atteinte (C17). Reste le cadrage, moitié du temps (C18) | Décision |
 | F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |
 
 

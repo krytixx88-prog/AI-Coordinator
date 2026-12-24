@@ -55,7 +55,14 @@ PROFILES = {
     'https://github.com/ollama/ollama': ('interne', 'Fait tourner des IA sur ce PC : se règle dans Agents IA.'),
     'https://github.com/semgrep/semgrep': ('projet', 'Repère des défauts et des failles dans de nombreux langages.'),
     'https://github.com/features/actions': ('projet', 'Lance les tests sur GitHub à chaque envoi.')}
-USED, FIT, STUDY, USELESS = 'déjà exploité', 'pertinent', 'à évaluer', 'non nécessaire'
+# Installed and allowed is not used: only the project's own files or a mission that ran it prove use.
+USED, READY, FIT, STUDY, USELESS = 'déjà exploité', 'prêt à servir', 'pertinent', 'à évaluer', 'non nécessaire'
+RUFF = 'https://github.com/astral-sh/ruff'
+# Without rules of its own, a project is only told about probable errors, never about style.
+RUFF_ERRORS = ['--select', 'E9,F']
+KINDS = {'F401': 'import inutile', 'F841': 'variable inutile', 'F821': 'nom peut-être inexistant',
+         'F811': 'définition écrasée par une autre', 'F541': 'texte à trous sans trou', 'F632': 'comparaison douteuse'}
+SERIOUS = ('F821', 'F811', 'F632', 'E9', 'F7')
 BUILT_IN = 'https://docs.python.org/3/library/compileall.html'
 
 GITHUB_LANGUAGES = {'python': 'python', 'typescript': 'typescript', 'javascript': 'javascript',
@@ -88,7 +95,34 @@ def command(url, root):
     local = Path(python).with_name(program + '.exe') if python else None
     own = tools_folder() / program / 'Scripts' / (program + '.exe')
     found = (str(local) if local and local.is_file() else str(own) if own.is_file() else shutil.which(program))
+    if found and url == RUFF and not _own_ruff_rules(root):
+        args = [*args[:-1], *RUFF_ERRORS, args[-1]]
     return [found, *args] if found else None
+
+
+def _own_ruff_rules(root):
+    if any((Path(root) / n).is_file() for n in ('ruff.toml', '.ruff.toml')):
+        return True
+    try:
+        return '[tool.ruff' in (Path(root) / 'pyproject.toml').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return False
+
+
+def trial_command(url, root):
+    """The same check for a trial, with its findings grouped by kind when the tool can do it."""
+    argv = command(url, root)
+    return [*argv[:-1], '--statistics', argv[-1]] if argv and url == RUFF else argv
+
+
+def kinds(url, output):
+    """[(count, code, words)] of a trial, probable failures first; empty when the report does not say."""
+    if url == RUFF:
+        rows = [(int(n), code, KINDS.get(code, name)) for n, code, name in re.findall(r'(?m)^\s*(\d+)\s+([A-Z]+\d+)\s+\[.\]\s+(\S+)', output)]
+    else:
+        seen = re.findall(r'Issue: \[(\w+):([\w-]+)\]', output)
+        rows = [(seen.count(pair), pair[0], pair[1].replace('_', ' ')) for pair in dict.fromkeys(seen)]
+    return sorted(rows, key=lambda r: (not r[1].startswith(SERIOUS), -r[0]))
 
 
 def prepare(catalogue):
@@ -153,8 +187,8 @@ def named_in(root):
     return texts
 
 
-def fit(tool, technologies, texts, trial=None):
-    """(status, reason) of a tool for this project, from local facts only."""
+def fit(tool, technologies, texts, trial=None, runs=None):
+    """(status, reason) of a tool for this project, from local facts only; ``runs``: missions that really ran it here."""
     url, technologies = tool['url'], {t.lower() for t in technologies}
     checker, profile = CHECKERS.get(url), PROFILES.get(url)
     word = lambda name: next((f for f, text in texts.items() if re.search(rf'(?<![\w-]){re.escape(name)}(?![\w-])', text)), None)
@@ -171,8 +205,11 @@ def fit(tool, technologies, texts, trial=None):
         other = next((n for n in SAME_ROLE.get(url, ()) if word(n)), None)
         if other:
             return STUDY, f'{other} remplit déjà ce rôle dans le projet.'
+        if tool['utilisable'] and runs:
+            when = datetime.fromtimestamp(runs['at']).strftime('%d/%m/%Y')
+            return USED, f'{checker[1]}. Lancé par {runs["missions"]} mission{"s" * (runs["missions"] > 1)} sur ce projet, la dernière le {when}.'
         if tool['utilisable']:
-            return USED, checker[1] + '. AI Coordinator le lance quand une mission modifie des fichiers concernés.'
+            return READY, checker[1] + '. Autorisé et installé, mais aucune mission ne l’a encore lancé sur ce projet.'
         if trial and trial.get('findings') is not None:
             return FIT, f'{checker[1]}. Essai sur ce projet : {trial["findings"]} point(s) signalé(s) en {trial["duration_s"]:.0f} s.'
         return FIT, checker[1] + '. Le projet contient des fichiers qu’il sait contrôler.' if wanted else \

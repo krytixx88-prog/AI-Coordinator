@@ -104,7 +104,8 @@ class TestGuiV03Contracts(unittest.TestCase):
         # L'accueil montre le dossier, pas le chemin d'un TOML.
         self.assertEqual(home.technical_details["Dossier du projet"], "C:/projets/ficsit")
         self.assertNotIn("Fichier de configuration", home.technical_details)
-        self.assertIn("Non configuré", home.technical_details["Exécuteur"])
+        self.assertIn("Non configurés (facultatifs", home.technical_details["Contrôles programmés"])
+        self.assertNotIn("—", "".join(home.technical_details.values()))
 
     def test_home_summary_analyzed_clean_and_suspended(self) -> None:
         rec = _make_record()

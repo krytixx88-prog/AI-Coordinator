@@ -1723,14 +1723,16 @@ class Orchestrator:
             unstable = []
         result.update(deja_avant=sorted(known), instables=unstable, nouveaux=sorted(failed - known - set(unstable)))
 
-    def measure(self, root, commands, stop_event):
-        """Free measurement of the project's tests on a temporary private copy."""
+    def measure(self, root, commands, stop_event, watch=None):
+        """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""
         sha, folder = head(root), self.work / ('mesure-' + uuid4().hex[:8])
         self.work.mkdir(parents=True, exist_ok=True)
+        if watch:
+            watch('Copie du projet')
         try:
             self._git(self.work, 'clone', '--quiet', '--no-checkout', source(root), str(folder))
             self._git(folder, 'checkout', '--quiet', '--detach', sha)
-            results = run_commands(folder, [(argv, None) for argv in commands], stop_event)
+            results = run_commands(folder, [(argv, None) for argv in commands], stop_event, watch)
         except Stopped:
             raise RuntimeError('Tests interrompus.') from None
         finally:
@@ -2029,6 +2031,13 @@ class Orchestrator:
             'Aucune autre IA autorisée n’est disponible pour un contrôle indépendant. '
             + (why or 'Vous pouvez en autoriser une dans Agents IA.') + ' Rien n’a été lancé ni dépensé.')
 
+    def next_independent(self, run_id):
+        """(agent, time) of the first competent stranger whose plan comes back at a known date, else None."""
+        builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
+        back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED) if a.id not in builders
+                and self.pool.status(a.id).state == 'quota' and self.pool.status(a.id).reset_at]
+        return min(((a, at) for at, a in back), key=lambda pair: pair[1], default=None)
+
     def deepen(self, run_id, control=None):
         """Optional second reading of a delivered result, by somebody else, through the same final control."""
         control = control or Control()
@@ -2063,6 +2072,64 @@ class Orchestrator:
                 remove_tree(self._dir(run_id))
             return not faults
 
+    def evolved(self, run_id):
+        """Did the project move on since the mission started from it?"""
+        run = self.runs.run(run_id)
+        if active(run['root']):
+            record(run['root'])
+        try:
+            git(run['root'], 'merge-base', '--is-ancestor', 'HEAD', 'refs/heads/' + run['branch'])
+        except ValueError:
+            return True
+        return False
+
+    def reconcile(self, run_id, control=None):
+        """Join a delivered result to the project's recent changes, on a copy, and prove it again; no AI.
+
+        The project only receives a new version of the mission's own branch, and only when everything passes.
+        """
+        control = control or Control()
+        with self.runs.lock(run_id):
+            run = self.runs.run(run_id)
+            if run['state'] != 'delivered' or run['head_sha'] == run['base_sha']:
+                raise ValueError('Seul un résultat livré peut être réuni au projet.')
+            blocked = fiabilite.critical(self.reliability(run_id))
+            if blocked:
+                raise ValueError('Intégration bloquée, rien n’a été modifié. ' + ' '.join(blocked[:3]))
+            base, repo = git(run['root'], 'rev-parse', '--verify', 'refs/heads/' + run['base_branch']), self._repo(run_id)
+            remove_tree(self._dir(run_id))
+            repo.parent.mkdir(parents=True)
+            try:
+                self._git(self.work, 'clone', '--quiet', '--no-checkout', source(run['root']), str(repo))
+                self._git(repo, 'remote', 'remove', 'origin')
+                self._git(repo, 'checkout', '--quiet', '-B', run['branch'], base)
+                try:
+                    self._git(repo, 'merge', '--quiet', '--no-ff', '--no-edit', '-m', f'Réunion avec {run["base_branch"]}', run['head_sha'])
+                except RuntimeError:
+                    files = [f for f in self._git(repo, 'diff', '--name-only', '--diff-filter=U').split('\n') if f]
+                    raise ValueError('Vos changements récents et la mission touchent les mêmes lignes dans '
+                                     + (', '.join(files[:5]) or 'plusieurs fichiers') + '. Rien n’a été modifié. Demandez au coordinateur '
+                                     'de reprendre ce travail sur la version actuelle.') from None
+                joined = {**run, 'base_sha': base, 'head_sha': self._git(repo, 'rev-parse', 'HEAD').strip()}
+                try:
+                    results = self._verify(joined, control, lambda _text=None: None) if run['commands'] or self._checks(run) else []
+                except Stopped:
+                    raise ValueError('Réunion interrompue. Rien n’a été modifié.') from None
+                joined['tests'] = {'commit': joined['head_sha'], 'results': results}
+                broken = self._problems({**joined, 'review': None})
+                if broken:
+                    raise ValueError('Réunis, vos changements récents et la mission ne passent plus les tests. Rien n’a été modifié. '
+                                     + clip(' '.join(broken), 500))
+                self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
+                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'],
+                                     review={**run['review'], 'commit': joined['head_sha'], 'avant_reunion': run['head_sha']})
+                files = self._git(repo, 'diff', '--name-only', '-z', base, joined['head_sha']).split('\0')
+                Path(run['report']).write_text(self.report(run_id, self._framing(run['framing_id'])['payload'], [f for f in files if f]), encoding='utf-8')
+                self.runs.event(run_id, 'Réuni aux changements récents du projet sur une copie, puis vérifié de nouveau : '
+                                + (outcome_text(results).replace('\n', ' ; ') or 'aucun test autorisé') + '.')
+            finally:
+                remove_tree(self._dir(run_id))
+
     def integrate(self, run_id):
         """Fast-forward the project's branch, only when it cannot lose anything."""
         run = self.runs.run(run_id)
@@ -2092,8 +2159,8 @@ class Orchestrator:
         try:
             self._git(root, 'merge', '--ff-only', '--quiet', run['branch'])
         except RuntimeError:
-            raise ValueError('Le projet a évolué depuis la mission : une fusion manuelle est '
-                             'nécessaire. Rien n’a été modifié.') from None
+            raise ValueError('Le projet a changé depuis la mission : le résultat doit d’abord y être réuni et '
+                             'vérifié de nouveau. Rien n’a été modifié.') from None
         self.runs.event(run_id, f'Intégré dans {run["base_branch"]} à la demande de l’utilisateur.')
 
     @staticmethod

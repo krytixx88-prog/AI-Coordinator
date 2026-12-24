@@ -428,14 +428,15 @@ def build_project_home_summary(
     tech: dict[str, str] = {
         "Identifiant projet": snapshot.project.project_id,
         "Dossier du projet": snapshot.project.root_path or snapshot.project.location or "Non renseigné",
-        "Exécuteur": "Configuré" if cfg_ok else "Non configuré (découverte et analyse seules)",
-        "Dépôt surveillé": snapshot.validation.repo_path or "—",
-        "Branche attendue / active": f"{snapshot.validation.branch or '—'} / {snapshot.git_branch or '—'}",
-        "Commit HEAD": snapshot.git_commit or "—",
-        "Dernier commit vérifié": snapshot.last_tested_commit or "—",
-        "Empreinte des commandes": snapshot.validation.commands_fingerprint or "—",
-        "Verrou actif": "Oui" if snapshot.locked else "Non",
-        "Moteur local": "Prêt" if executor_available else "En attente (absent de PYTHONPATH)",
+        # Des champs vides ne s'affichent pas : sans contrôle programmé, il n'y a ni dépôt surveillé ni verrou.
+        "Contrôles programmés": "Configurés" if cfg_ok else "Non configurés (facultatifs, les missions s'en passent)",
+        **({"Dépôt surveillé": snapshot.validation.repo_path or "—",
+            "Branche attendue / active": f"{snapshot.validation.branch or '—'} / {snapshot.git_branch or '—'}",
+            "Commit HEAD": snapshot.git_commit or "—",
+            "Dernier commit vérifié": snapshot.last_tested_commit or "—",
+            "Empreinte des commandes": snapshot.validation.commands_fingerprint or "—",
+            "Verrou actif": "Oui" if snapshot.locked else "Non"} if cfg_ok else {}),
+        "Lancement des tests": "Prêt" if executor_available else "En attente (moteur local introuvable)",
         "Cadrage et missions": "Raccordé" if scoping_available else "Non raccordé",
         "Agents et quotas": "Raccordé" if agents_available else "Non raccordé",
     }

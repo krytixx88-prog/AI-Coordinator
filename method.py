@@ -298,8 +298,10 @@ def reference(framings, outcome=lambda framing_id: None):
                 _preciser(item, lu)
                 a_relier.append((item, lu))
             elif action == 'modifier':
-                item.update(text=text, state='ouvert',
-                            priority=priorite_de(text), depends=dependances_de(text))
+                # New words for the same work: its progress, rank and prerequisites stay, unless they are what changed.
+                item.update(text=text, state='ouvert' if item['state'] in (*FAIT, 'à vérifier') else item['state'],
+                            priority=priorite_de(text) if priorite_de(text) is not None else item['priority'],
+                            depends=dependances_de(text) or item['depends'])
             elif action == 'retirer':
                 item['state'] = 'retiré'
             else:

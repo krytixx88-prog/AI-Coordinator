@@ -513,3 +513,13 @@ def test_a_huge_reference_keeps_the_rules_and_what_the_request_is_about():
     assert len(said) < 3500 and 'Hors ligne' in said and 'Convoyeur vertical' in said and 'éléments sans rapport' in said
 
 
+
+
+def test_new_words_keep_the_progress_of_an_element():
+    import method
+    framing = lambda n, *lines: {'id': str(n), 'decision': 'approved', 'decided_at': str(n), 'payload': {'method': list(lines)}}
+    lues = [framing(1, 'route | ajouter | @a | Socle', 'route | ajouter | @b ; après @a ; en cours ; priorité 2 | Bloc', 'route | ajouter | acquis | Fait')]
+    suite = framing(2, 'route | modifier | M2 | Bloc, jamais avant le pilote', 'route | modifier | M3 | Fait autrement')
+    avant, apres = method.reference(lues), method.reference([*lues, suite])
+    assert {k: avant[1][k] for k in ('state', 'priority', 'depends')} == {k: apres[1][k] for k in ('state', 'priority', 'depends')}
+    assert 'jamais avant' in apres[1]['text'] and apres[2]['state'] == 'ouvert'      # finished work whose words change is open again

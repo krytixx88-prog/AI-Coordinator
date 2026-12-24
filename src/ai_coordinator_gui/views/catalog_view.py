@@ -23,10 +23,10 @@ from .workspace_dialogs import DATA, _label, _tree
 DECISIONS = {"valide": "Autorisé", "rejete": "Refusé", "candidat": "À décider", "evalue": "À décider"}
 CRITERIA = {"licence": "Licence", "maintenance": "Maintenance", "securite": "Sécurité", "cout": "Coût",
             "compatibilite": "Compatibilité"}
-ORDER = ("pertinent", "à évaluer", "déjà exploité", "non nécessaire")
+ORDER = ("prêt à servir", "pertinent", "à évaluer", "déjà exploité", "non nécessaire")
 
 
-PERTINENCE = {"déjà exploité": "status_ok", "pertinent": "accent", "à évaluer": "status_wait"}
+PERTINENCE = {"déjà exploité": "status_ok", "prêt à servir": "accent", "pertinent": "accent", "à évaluer": "status_wait"}
 
 
 def presence(tool: dict) -> str:
@@ -43,7 +43,7 @@ def efficacite(tool: dict) -> str:
     essai = (tool["evaluation"] or {}).get("essai") or {}
     if essai.get("findings") is None:
         return "non démontrée sur ce projet"
-    return (f"démontrée par un essai, {essai['findings']} point(s) signalé(s)" if essai["findings"]
+    return (f"essai réussi, {essai['findings']} point(s) signalé(s), à vérifier" if essai["findings"]
             else "essai réussi, aucun point signalé : bénéfice surtout préventif")
 
 
@@ -58,14 +58,17 @@ def conseil(tool: dict) -> str:
         return "Vous l'avez refusé : le coordinateur ne l'utilise pas."
     if tool["pertinence"] == "déjà exploité":
         return "Déjà utile à ce projet : rien à faire."
+    if tool["pertinence"] == "prêt à servir":
+        return ("Autorisé et installé : la prochaine mission qui modifie des fichiers concernés le lancera."
+                + ("" if tool["evaluation"] else " Vous pouvez l'essayer avant, sur une copie."))
     if place(tool) == "Interne":
         return "Relève du coordinateur lui-même, pas de votre projet."
     if tool["pertinence"] == "non nécessaire":
         return "Inutile pour ce projet aujourd'hui."
+    if not tool["present"] and tool["installable"]:
+        return "Conseil : l'installer. Il sera aussitôt essayé sur une copie du projet."
     if not tool["evaluation"]:
         return "Conseil : évaluer son bénéfice réel avant de l'ajouter au projet."
-    if not tool["present"] and tool["installable"]:
-        return "Conseil : l'installer pour que les missions s'en servent."
     return "Évalué : à vous de l'autoriser ou non." if tool["decision_utilisateur"] != "valide" else "Autorisé et utilisable par les missions."
 
 
@@ -218,6 +221,7 @@ class CatalogView(QWidget):
         count = {state: sum(t["pertinence"] == state for t in tools) for state in ORDER}
         vider(self.figures)
         self.figures.addWidget(chiffres([(str(count.get("déjà exploité", 0)), "Déjà exploités", "status_ok"),
+                                         (str(count.get("prêt à servir", 0)), "Prêts à servir", "accent"),
                                          (str(count.get("pertinent", 0)), "Pertinents", "accent"),
                                          (str(count.get("à évaluer", 0)), "À évaluer", "status_wait")]))
         self._unneeded()
@@ -293,19 +297,22 @@ class CatalogView(QWidget):
         self._agir(f"Évaluation de {tool['nom']} sur une copie du projet…", work)
 
     def _installer(self) -> None:
-        tool, (_, root) = self._current(), self._place()
+        tool, (project, root) = self._current(), self._place()
         kind, what = tool["installable"]
         how = (f"Le paquet officiel « {what} » sera téléchargé depuis PyPI, dans un dossier réservé à AI Coordinator. "
                "Votre projet n'est pas modifié." if kind == "pip" else
                f"L'installateur officiel s'ouvre dans une fenêtre visible : {what}")
-        if QMessageBox.question(self, f"Installer {tool['nom']}", how + "\n\nInstaller cet outil ne l'autorise pas dans vos "
+        if QMessageBox.question(self, f"Installer {tool['nom']}", how + ("\n\nIl sera ensuite essayé, sans IA, sur une copie du projet." if kind == "pip" else "") + "\n\nInstaller cet outil ne l'autorise pas dans vos "
                                 "missions : ce choix reste séparé.\n\nInstaller ?") != QMessageBox.StandardButton.Yes:
             return
 
         def work() -> str:
             got = self._vm.coordination.install_tool(root, tool["url"])
-            return f"{tool['nom']} {got} est installé et répond." if got else "Suivez l'installation dans sa fenêtre."
-        self._agir(f"Installation de {tool['nom']}…", work)
+            if not got:
+                return "Suivez l'installation dans sa fenêtre."
+            self._vm.coordination.evaluate_tool(project, root, tool["url"])
+            return f"{tool['nom']} {got} est installé, répond et vient d'être essayé sur une copie du projet."
+        self._agir(f"Installation puis essai de {tool['nom']}…", work)
 
     def _decide(self, decision: str) -> None:
         tool, (project, root), words = self._current(), self._place(), self.comment.text().strip()

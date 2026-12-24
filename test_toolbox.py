@@ -45,9 +45,13 @@ def test_a_validated_local_program_becomes_a_real_command(catalogue, tmp_path, m
     ruff = catalogue.outil_par_url(RUFF)
     catalogue.modifier(ruff['id'], statut='valide', justification='ok')
     monkeypatch.setattr(toolbox, 'project_python', lambda root: None)
+    monkeypatch.setenv('AI_COORDINATOR_OUTILS', str(tmp_path / 'outils'))
     monkeypatch.setattr(shutil, 'which', lambda name: 'C:/outils/ruff.exe' if name == 'ruff' else None)
-    checks = mission_tools({'tools': ['Ruff | utiliser | x']}, catalogue, tmp_path)['checks']
-    assert checks == [{'name': 'Ruff', 'argv': ['C:/outils/ruff.exe', 'check', '--no-cache', '.'], 'url': RUFF, 'only': '.py'}]
+    checks = lambda: mission_tools({'tools': ['Ruff | utiliser | x']}, catalogue, tmp_path)['checks']
+    # Without rules of the project, only probable errors: style is never turned into corrections.
+    assert checks() == [{'name': 'Ruff', 'argv': ['C:/outils/ruff.exe', 'check', '--no-cache', '--select', 'E9,F', '.'], 'url': RUFF, 'only': '.py'}]
+    (tmp_path / 'pyproject.toml').write_text('[tool.ruff.lint]\nselect = ["E"]')
+    assert checks()[0]['argv'] == ['C:/outils/ruff.exe', 'check', '--no-cache', '.']
 
 
 def test_offers_only_relevant_tools(catalogue, tmp_path):
@@ -93,6 +97,31 @@ def test_relevance_comes_from_local_facts(catalogue, tmp_path, monkeypatch):
     assert say(('typescript',))['Ruff'] == toolbox.USELESS
     (tmp_path / 'requirements-dev.txt').write_text('flake8\n')
     assert say(('python',))['Ruff'] == toolbox.STUDY
+
+
+def test_installed_is_not_used_until_a_mission_really_ran_it(tmp_path, monkeypatch):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from coordinator import Store
+    monkeypatch.setenv('AI_COORDINATOR_OUTILS', str(tmp_path / 'outils'))
+    monkeypatch.setattr(shutil, 'which', lambda name: 'C:/outils/ruff.exe' if name == 'ruff' else None)
+    (tmp_path / 'a.py').write_text('x = 1\n')
+    desk, root = CoordinationService(Store(tmp_path / 'p.db'), tmp_path / 'd', []), str(tmp_path)
+    ruff = lambda: next(t for t in desk.tool_choices('p', root) if t['nom'] == 'Ruff')
+    assert ruff()['pertinence'] == toolbox.FIT and ruff()['present']      # present, not allowed
+    desk.decide_tool('p', RUFF, 'valide', root=root)
+    assert ruff()['pertinence'] == toolbox.READY and 'aucune mission' in ruff()['analyse']
+    ran = lambda status: [{'finished_at': 1798099099, 'created_at': 1, 'tests': {'results': [{'tool': 'Ruff', 'status': status}, {'status': 'passed'}]}}]
+    monkeypatch.setattr(desk.runs, 'runs', lambda project=None: ran('error'))
+    assert ruff()['pertinence'] == toolbox.READY                          # a check that did not start proves nothing
+    monkeypatch.setattr(desk.runs, 'runs', lambda project=None: ran('failed'))
+    assert ruff()['pertinence'] == toolbox.USED and 'Lancé par 1 mission sur ce projet' in ruff()['analyse']
+
+
+def test_a_trial_says_what_was_found_probable_failures_first():
+    said = '  30\tF401   \t[*] unused-import\n   1\tF821   \t[ ] undefined-name\n   4\tUP037  \t[*] quoted-annotation\nFound 35 errors.'
+    assert toolbox.kinds(RUFF, said) == [(1, 'F821', 'nom peut-être inexistant'), (30, 'F401', 'import inutile'), (4, 'UP037', 'quoted-annotation')]
+    assert toolbox.kinds('https://github.com/pycqa/bandit', '>> Issue: [B301:blacklist] x\n>> Issue: [B301:blacklist] y') == [(2, 'B301', 'blacklist')]
+    assert toolbox.kinds(RUFF, 'unexpected') == []
 
 
 def test_reports_are_counted_or_unknown():

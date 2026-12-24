@@ -420,7 +420,7 @@ class CoordinationService:
             return None
         agent = self.pool.coordinator().id
         lecture = exigences.lire(restants, methode["items"], classer(self.pool, self._reflection, mesures),
-                                 self.data_dir / "reprises" / project_id / "lecture.json")
+                                 self.data_dir / "reprises" / project_id / "lecture.json", dits=exigences.abandons(root))
         lignes, notes = exigences.lignes_methode(lecture), exigences.notes(lecture)
         methode["lignes"] = lignes
         methode["notes"] = [*notes, *methode.get("notes", [])]
@@ -440,13 +440,15 @@ class CoordinationService:
         from reflection import head
 
         documents = list(dict.fromkeys(d["source"] for d in lecture["registre"].values()))
-        rattaches = sum(d["etat"] == "reprise" and d["cible"].startswith("M") for d in lecture["registre"].values())
+        import exigences
+
+        rattaches = sum(any(c.startswith("M") for c in exigences.cibles(d)) for d in lecture["registre"].values())
         return {
             "objective": "Compléter le référentiel avec toutes les exigences écrites dans vos documents.",
             "sources": [f"{head(root)}:{d}" for d in documents], "requirements": [], "assumptions": methode["notes"],
             "exclusions": ["Aucun fichier du projet n’est modifié."], "risks": [], "dependencies": [],
             "questions": [], "acceptance": ["Chaque énoncé de vos documents est conservé ou exclu avec sa raison."],
-            "lots": [], "missing_sources": [], "critique": [c["constat"] for c in lecture["contradictions"]],
+            "lots": [], "missing_sources": [], "critique": [c["constat"] for c in lecture["contradictions"] if c["nature"] == "arbitrage"],
             "proposal": [f"{len(lecture['nouveaux'])} éléments à ajouter.",
                          f"{rattaches} énoncés rattachés à des éléments déjà validés."],
             "method": methode["lignes"]}
@@ -560,15 +562,33 @@ class CoordinationService:
 
     def checks(self, project_id: str | None, root: str) -> dict:
         """Tests du projet : approuvés ou seulement proposés, et dernier résultat mesuré."""
-        from reflection import head
-
         measure = self._read("mesures.json").get(project_id) if project_id else None
-        try:
-            current = bool(measure) and measure["commit"] == head(root)
-        except ValueError:
-            current = False
-        return {"commands": self.commands(project_id or "", root), "measure": measure, "current": current,
+        commit, branch = self.version(root)
+        return {"commands": self.commands(project_id or "", root), "measure": measure, "commit": commit, "branch": branch,
+                "current": bool(measure) and measure["commit"] == commit,
                 "approved": project_id in self._read("verifications.json")}
+
+    @staticmethod
+    def version(root: str) -> tuple[str, str]:
+        """(commit, branche) lus à l'instant dans le dépôt : jamais ceux notés à l'ajout du projet."""
+        from reflection import git
+
+        try:
+            commit, _, branch = git(root, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").strip().partition("\n")
+            return commit.strip(), "" if branch.strip() == "HEAD" else branch.strip()
+        except ValueError:
+            return "", ""
+
+    def technical_facts(self, project_id: str | None, root: str) -> dict[str, str]:
+        """Paramètres : l'état réel du dépôt et des tests, sans vocabulaire d'exécuteur."""
+        checks, mission = self.checks(project_id, root), self.tests_de_mission(project_id)
+        measure, commit = checks["measure"], checks["commit"]
+        same = "la version actuelle" if checks["current"] else "une version plus ancienne"
+        return {"Dépôt Git": "Lu" if commit else "Aucun, ou illisible",
+                "Branche active": checks["branch"] or ("Aucune (version détachée)" if commit else "Inconnue"),
+                "Version actuelle": commit[:12] or "Inconnue",
+                "Dernière version testée ici": f"{measure['commit'][:12]}, {same}" if measure else "Aucune",
+                **({"Dernière version testée en mission": f"{mission['commit'][:12]}, branche {mission['branch']}"} if mission else {})}
 
     def tests_de_mission(self, project_id: str | None) -> dict | None:
         """Tests de la dernière mission terminée, avec sa branche : à distinguer de ceux de la version active."""
@@ -737,14 +757,14 @@ class CoordinationService:
         partial.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
         partial.replace(path)
 
-    def measure_tests(self, project_id: str, root: str, commands: str) -> dict:
+    def measure_tests(self, project_id: str, root: str, commands: str, watch=None) -> dict:
         """Lance sur une copie les tests que l'utilisateur vient d'approuver ; aucune IA."""
         parsed = self.parse_commands(commands)
         if not parsed:
             raise ValueError("Aucune commande de tests indiquée.")
         self._reflection.clear()
         self.refresh_history(root)
-        measure = self.engine.measure(root, parsed, self._reflection)
+        measure = self.engine.measure(root, parsed, self._reflection, watch)
         self._remember(project_id, parsed)
         self._save("mesures.json", project_id, measure)
         return measure
@@ -950,10 +970,11 @@ class CoordinationService:
 
         catalogue, technologies = self.catalogue(), self.technologies(root)
         texts, tried, decided = toolbox.named_in(root), self._read("evaluations-outils.json"), self._read("decisions-outils.json")
-        rows = toolbox.offers(catalogue, project_id, root, technologies, every)
+        rows, runs = toolbox.offers(catalogue, project_id, root, technologies, every), self._outils_lances(project_id)
         for row in rows:
             study = tried.get(f"{project_id}:{row['url']}")
-            row["pertinence"], row["analyse"] = toolbox.fit(row, technologies, texts, (study or {}).get("essai"))
+            row["missions"] = runs.get(row["nom"])
+            row["pertinence"], row["analyse"] = toolbox.fit(row, technologies, texts, (study or {}).get("essai"), row["missions"])
             row["evaluation"] = study if every else None
             if every:
                 row["veille"] = self.watched(catalogue).get(row["id"], {})
@@ -963,6 +984,15 @@ class CoordinationService:
                                  if value and before.get("projet") == project_id
                                  and before["contexte"].get(name) not in (None, value)]
         return rows
+
+    def _outils_lances(self, project_id: str) -> dict:
+        """Outils réellement lancés par les missions de ce projet : seule preuve d'une exploitation effective."""
+        found: dict[str, dict] = {}
+        for run in self.runs.runs(project_id):
+            for name in {r["tool"] for r in (run["tests"] or {}).get("results", []) if r.get("tool") and r["status"] in ("passed", "failed")}:
+                seen = found.setdefault(name, {"missions": 0, "at": run["finished_at"] or run["created_at"]})
+                seen["missions"] += 1
+        return found
 
     @staticmethod
     def _context(row: dict, technologies) -> dict:
@@ -1019,28 +1049,32 @@ class CoordinationService:
             except QuotaEpuise:
                 pass
             unread = "" if notes else "\nLicence, activité et sécurité non lues : GitHub ne répond pas ou sa limite gratuite est atteinte. À relancer plus tard."
-        argv, trial = toolbox.command(url, root), None
+        argv, trial = toolbox.trial_command(url, root), None
         if argv:
             self._reflection.clear()
             self.refresh_history(root)
             done = self.engine.measure(root, [argv], self._reflection)["results"][0]
             count = 0 if done["status"] == "passed" else toolbox.findings(url, done["output"])
             trial = {"status": done["status"], "duration_s": done["duration_s"], "findings": count,
+                     "natures": toolbox.kinds(url, done["output"])[:4],
                      "extrait": done["output"][-1500:]}
         technologies = self.technologies(root)
-        fit, why = toolbox.fit(tool, technologies, toolbox.named_in(root), trial)
+        fit, why = toolbox.fit(tool, technologies, toolbox.named_in(root), trial, tool.get("missions"))
         if trial and trial["findings"] is not None:
-            shown = (f"Démontré par un essai sur une copie du projet : {trial['findings']} point(s) signalé(s) en {trial['duration_s']:.0f} s."
-                     + ("" if trial["findings"] else " Son intérêt serait surtout préventif."))
+            shown = (f"Démontré par un essai sur une copie du projet : {trial['findings']} point(s) signalé(s), à vérifier, en {trial['duration_s']:.0f} s."
+                     + ("" if trial["findings"] else " Son intérêt serait surtout préventif.")
+                     + ("\nDétail : " + " ; ".join(f"{n} × {words}" for n, _, words in trial["natures"]) + "." if trial["natures"] else ""))
         elif trial:
             shown = "L'essai n'a pas donné de résultat lisible : rien n'est démontré."
         else:
             shown = ("Rien n'est encore démontré : " + ("l'outil doit d'abord être installé pour être essayé." if tool["installable"]
                                                         else "un essai demande une mission."))
+        grave = sum(n for n, code, _ in (trial or {}).get("natures", ()) if code.startswith(toolbox.SERIOUS))
+        essaye = (f"Je le recommande : {grave} point(s) signalé(s) seraient de vraies pannes s'ils se confirment." if grave else
+                  "Je le recommande pour contrôler les prochaines modifications ; rien de grave n'a été trouvé aujourd'hui." if trial and trial["findings"] else
+                  "Il peut convenir ; son bénéfice reste à démontrer." if not trial or trial["findings"] is None else "Il peut être autorisé, sans urgence.")
         advice = {toolbox.USED: "Rien à faire : il sert déjà.", toolbox.USELESS: "Je ne le recommande pas pour ce projet.",
-                  toolbox.STUDY: "Je ne recommande pas de l'adopter sans une étude dans une mission.",
-                  toolbox.FIT: "Je le recommande." if trial and trial["findings"] else
-                  "Il peut convenir ; son bénéfice reste à démontrer." if not trial else "Il peut être autorisé, sans urgence."}[fit]
+                  toolbox.STUDY: "Je ne recommande pas de l'adopter sans une étude dans une mission."}.get(fit, essaye)
         study = {"at": time.time(), "pertinence": fit, "essai": trial, "criteres": notes, "langages": sorted(technologies),
                  "texte": f"{advice}\nBénéfice attendu : {why}\n{shown}{unread}"}
         if not tool.get("nouveau"):
@@ -1165,6 +1199,56 @@ class CoordinationService:
             resumed.append(run["id"])
         return resumed
 
+    # ---- contrôle indépendant remis au retour d'un forfait, seulement si l'utilisateur l'a demandé
+    MAX_CONTROLES = 3
+
+    def control_offer(self, run_id: str) -> tuple[str, float] | None:
+        """(IA, heure) du premier contrôle indépendant possible plus tard, sinon None."""
+        found = self.engine.next_independent(run_id)
+        return (found[0].label, found[1]) if found else None
+
+    def plan_control(self, run_id: str, at: float | None, tries: int = 0) -> None:
+        """Accord de l'utilisateur pour un seul contrôle abouti, ou son retrait (``at`` à None)."""
+        self._save("controles-prevus.json", run_id, {"at": at, "essais": tries} if at else None)
+
+    def planned_control(self, run_id: str) -> float | None:
+        return (self._read("controles-prevus.json").get(run_id) or {}).get("at")
+
+    def control_due(self, now: float | None = None) -> str | None:
+        """Une mission livrée dont le contrôle demandé peut enfin être fait par une autre IA."""
+        from agents import ADVANCED
+
+        now = now if now is not None else time.time()
+        for run_id, plan in self._read("controles-prevus.json").items():
+            if not plan or plan["at"] > now:
+                continue
+            try:
+                run = self.runs.run(run_id)
+            except (KeyError, ValueError):
+                run = None
+            if run is None or run["state"] != "delivered" or (run["review"] or {}).get("independent"):
+                self.plan_control(run_id, None)
+                continue
+            for agent in self.pool.eligible(level=ADVANCED):
+                self.pool.status(agent.id, refresh=True)
+            if self.engine.independent(run_id)[0]:
+                return run_id
+            later = self.control_offer(run_id)
+            self.plan_control(run_id, later[1] + 60 if later else now + 3600, plan["essais"])
+        return None
+
+    def run_control(self, run_id: str, control=None) -> bool:
+        """Fait le contrôle demandé ; coupé par un quota, il attend le prochain retour, trois fois au plus."""
+        tries = (self._read("controles-prevus.json").get(run_id) or {}).get("essais", 0) + 1
+        self.plan_control(run_id, None)
+        try:
+            return self.engine.deepen(run_id, control)
+        except ValueError:
+            later = self.control_offer(run_id)
+            if later and tries < self.MAX_CONTROLES:
+                self.plan_control(run_id, later[1] + 60, tries)
+            raise
+
     def suspend(self, run_id: str) -> None:
         if self.executing(run_id):
             self._active[run_id][1].suspend()
@@ -1226,8 +1310,8 @@ class CoordinationService:
         registre = dict(self._registres(project_id, framing["id"])).get(framing["id"], {})
         exige: dict[str, list] = {}
         for d in registre.values():
-            if d["etat"] == "reprise":
-                exige.setdefault(d["cible"], []).append(d)
+            for cible in exigences.cibles(d):
+                exige.setdefault(cible, []).append(d)
         groupes: dict[str, list] = {}
         touches = set()
         for line in framing["payload"].get("method") or []:
@@ -1248,8 +1332,10 @@ class CoordinationService:
                 "sources": [], "enonces": ds})
         actifs = [i for i in items if i["state"] != "retiré"]
         groupes = {phase: groupes[phase] for phase in method.LABELS if phase in groupes}
+        releves = {mot: [a.split(" : ", 1)[1] for a in framing["payload"]["assumptions"] if a.startswith(mot)]
+                   for mot in ("Contradiction dans vos documents : ", "Déjà tranché dans vos documents : ", "Évolution normale du projet : ")}
         return {"groupes": groupes, "conserves": len([i for i in actifs if i["id"] not in touches and i["id"] not in precises]),
-                "contradictions": [a.split(" : ", 1)[1] for a in framing["payload"]["assumptions"] if a.startswith("Contradiction dans vos documents : ")],
+                "contradictions": releves.pop("Contradiction dans vos documents : "), "reglees": [d for dits in releves.values() for d in dits],
                 "a_lire": len([d for d in groupes.values() for e in d if e["texte"].startswith(exigences.CLASSER)])}
 
     def fiabilite(self, run_id: str) -> dict | None:

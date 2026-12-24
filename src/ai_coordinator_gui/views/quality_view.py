@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -33,7 +33,7 @@ from ..widgets.facts import constat, text as fait
 from ..widgets.status_badge import StatusBadge
 from ..widgets.pulse import Pulse, beside
 from ..workers import StoppableTaskController, TaskRunner, TaskWorker
-from .missions_view import duration_text
+from .missions_view import duration_text, live_text
 
 
 class QualityView(QWidget):
@@ -50,7 +50,15 @@ class QualityView(QWidget):
         self._worker: TaskWorker | None = None
         self._stop_ctrl = StoppableTaskController()
 
-        layout = QVBoxLayout(self)
+        # La page défile : dans une petite fenêtre, ou détails ouverts, aucun texte n'est écrasé
+        zone, page, whole = QScrollArea(), QWidget(), QVBoxLayout(self)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.addWidget(zone)
+        zone.setWidgetResizable(True)
+        zone.setFrameShape(QFrame.Shape.NoFrame)
+        zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        zone.setWidget(page)
+        layout = QVBoxLayout(page)
         layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(18)
 
@@ -93,11 +101,20 @@ class QualityView(QWidget):
         name.setProperty("role", "sectionTitle")
         self.tests_state = QLabel("")
         self.tests_state.setWordWrap(True)
-        self.tests_edit = QLineEdit()
+        self.tests_edit = QPlainTextEdit()             # la commande entière se lit, elle n'est jamais coupée
+        self.tests_edit.setMaximumHeight(76)
+        self.tests_edit.setTabChangesFocus(True)
         self.tests_edit.setAccessibleName("Commandes de tests")
         self.tests_result = QLabel("")
         self.tests_result.setWordWrap(True)
         self.tests_result.setProperty("role", "muted")
+        # Ce qui s'exécute maintenant, toujours séparé du dernier résultat connu
+        self.tests_live = QLabel("")
+        self.tests_live.setWordWrap(True)
+        self._doing, self._since = "", {}
+        self._clock = QTimer(self)
+        self._clock.setInterval(1000)
+        self._clock.timeout.connect(self._tick)
         buttons = QHBoxLayout()
         self.tests_save_btn = QPushButton("Valider ces tests")
         self.tests_save_btn.setToolTip("Les prochaines missions les lanceront. Rien ne s'exécute maintenant.")
@@ -112,9 +129,9 @@ class QualityView(QWidget):
         self.tests_stop_btn.hide()
         buttons.addWidget(self.tests_stop_btn)
         buttons.addStretch()
-        for widget in (name, self.tests_state):
+        for widget in (name, self.tests_state, self.tests_result):
             card.addWidget(widget)
-        card.addLayout(beside(self.tests_result, self._tests))
+        card.addLayout(beside(self.tests_live, self._tests))
         card.addLayout(buttons)
         self.tests_details = DisclosureRow("Détail du résultat", show_top_hairline=False)
         card.addWidget(self.tests_details)
@@ -280,6 +297,7 @@ class QualityView(QWidget):
 
         r_layout.addWidget(right_tabs, 1)
         splitter.addWidget(right_pane)
+        splitter.setMinimumHeight(320)
         splitter.setStretchFactor(0, 4)
         splitter.setStretchFactor(1, 6)
         layout.addWidget(splitter, 1)
@@ -323,7 +341,7 @@ class QualityView(QWidget):
         snapshot: ProjectLiveSnapshot | None,
         reports: tuple[ReportSummary, ...],
     ) -> None:
-        self._snapshot = snapshot
+        self._snapshot, self._branch = snapshot, ""
         self._reports = list(reports)
         self._show_tests()
         # Un historique existant reste lisible, même si la configuration a disparu.
@@ -348,8 +366,8 @@ class QualityView(QWidget):
             self._update_controls()
             return
 
-        branch = snapshot.validation.branch or snapshot.project.git_branch or "—"
-        self.subtitle.setText(f"{snapshot.project.name}  ·  Branche {branch}")
+        branch = snapshot.validation.branch or self._branch or snapshot.project.git_branch
+        self.subtitle.setText(snapshot.project.name + (f"  ·  Branche {branch}" if branch else ""))
         self.status_badge.set_status(snapshot.display_status)
 
         if snapshot.suspended:
@@ -395,18 +413,16 @@ class QualityView(QWidget):
     # ------------------------------------------------------ tests du projet
 
     def _show_tests(self) -> None:
-        import time
-
         service, project = self._vm.coordination, self._snapshot.project if self._snapshot else None
         shown = service is not None and project is not None and bool(project.root_path)
         self.tests_card.setVisible(shown)
         if not shown:
             return
         checks = service.checks(project.coordination_id, project.root_path)
-        known = checks["commands"] != "auto"
-        self.tests_edit.setText(checks["commands"] if known else "")
-        self.tests_edit.setCursorPosition(0)
-        self.tests_edit.setToolTip(checks["commands"])
+        known, self._branch = checks["commands"] != "auto", checks["branch"]
+        shown = checks["commands"] if known else ""
+        if self.tests_edit.toPlainText() != shown:
+            self.tests_edit.setPlainText(shown)
         self.tests_edit.setPlaceholderText("Commande de tests, par exemple : python -m pytest -q")
         self.tests_state.setText(
             "Le coordinateur les lance et les analyse dans chaque mission, avant la livraison." if checks["approved"] and known else
@@ -417,18 +433,19 @@ class QualityView(QWidget):
             text = "Aucun résultat mesuré ici."
         else:
             failed = sum(r["status"] != "passed" for r in measure["results"])
-            text = (f"Dernier résultat : {'réussi' if not failed else 'des tests échouent'}, le "
+            text = (f"{'Résultat précédent' if self._tests.busy() else 'Dernier résultat'} : {'réussi' if not failed else 'des tests échouent'}, le "
                     + time.strftime("%d/%m/%Y à %H:%M", time.localtime(measure["at"]))
-                    + (", sur la version actuelle du projet." if checks["current"] else ", sur une version plus ancienne du projet. Relancez-les pour la version actuelle."))
+                    + (", sur la version actuelle du projet." if checks["current"] else ", sur une version plus ancienne du projet." + ("" if self._tests.busy() else " Relancez-les pour la version actuelle.")))
         self.tests_result.setText(text)
-        self._show_details(measure, service.tests_de_mission(project.coordination_id))
+        self._show_details(measure, service.tests_de_mission(project.coordination_id), checks["current"])
 
-    def _show_details(self, measure: dict | None, mission: dict | None) -> None:
+    def _show_details(self, measure: dict | None, mission: dict | None, current: bool) -> None:
         """Ce qui a été lancé, écarté et pourquoi : version active et branche de mission ne sont jamais confondues."""
         from orchestrator import tally
 
         self.tests_details.clear_body()
-        for title, source in (("Version active du projet", measure), ("Dernière mission", mission)):
+        ici = "Version actuelle du projet" if current else "Version précédente du projet"
+        for title, source in ((ici, measure), ("Dernière mission", mission)):
             if not source or not source["results"]:
                 continue
             spent = sum(r.get("duration_s") or 0 for r in source["results"])
@@ -437,7 +454,7 @@ class QualityView(QWidget):
             for result in source["results"]:
                 said, left_out, why = tally(result)
                 state, tone = ("Réussi", "status_ok") if result["status"] == "passed" else ("Échec", "status_alert")
-                self.tests_details.body_layout.addWidget(constat(f"{state}" + (f" : {said}" if said else ""), tone))
+                self.tests_details.body_layout.addWidget(constat(state + (f" : {said}" if said else f" : {result.get('tool') or 'commande sans détail'}"), tone))
                 for name, values in (("Ignorés par le projet", why), ("Écartés par la commande", left_out)):
                     if values:
                         self.tests_details.body_layout.addWidget(fait(f"{name} : " + ", ".join(values), "subtitle"))
@@ -445,36 +462,52 @@ class QualityView(QWidget):
 
     def _stop_tests(self) -> None:
         self.tests_stop_btn.setEnabled(False)
-        self.tests_result.setText("Arrêt des tests…")
+        self._doing = "Arrêt des tests"
+        self._tick()
         self._vm.coordination.cancel_reflection()
 
     def _save_tests(self) -> None:
         project = self._snapshot.project
         try:
             self._vm.coordination.save_checks(self._vm.coordination_project_id(project.project_id),
-                                              self.tests_edit.text())
+                                              self.tests_edit.toPlainText())
         except (ValueError, OSError) as exc:
-            self.tests_result.setText(str(exc))
+            self.tests_live.setText(str(exc))
             return
         self.refresh_requested.emit()
 
     def _run_tests(self) -> None:
-        project, text = self._snapshot.project, self.tests_edit.text().strip()
+        project, text = self._snapshot.project, self.tests_edit.toPlainText().strip()
         if not text:
-            self.tests_result.setText("Aucun test reconnu dans ce projet : rien à lancer.")
+            self.tests_live.setText("Aucun test reconnu dans ce projet : rien à lancer.")
             return
         key = self._vm.coordination_project_id(project.project_id)
 
         def done(error: str = "") -> None:
+            spent = time.monotonic() - self._since.pop("tests", time.monotonic())
             self._tests_enabled(True)
             self.refresh_requested.emit()
-            if error:
-                self.tests_result.setText(f"Tests non mesurés : {error}")
+            self.tests_live.setText(f"Tests non mesurés : {error}" if error else f"Vérification terminée en {live_text(spent)}.")
 
-        if self._tests.start(lambda: self._vm.coordination.measure_tests(key, project.root_path, text),
+        def heard(doing: str | None) -> None:         # depuis la tâche de fond : un simple texte, lu par l'horloge
+            self._doing = doing or self._doing
+        if self._tests.start(lambda: self._vm.coordination.measure_tests(key, project.root_path, text, heard),
                              lambda _measure: done(), done):
+            self._doing, self._since["tests"] = "Préparation", time.monotonic()
             self._tests_enabled(False)
-            self.tests_result.setText("Tests en cours sur une copie temporaire…")
+            self._show_tests()
+            self._tick()
+            self._clock.start()
+
+    def _tick(self) -> None:
+        """Étape réellement en cours et temps écoulé ; rien n'est estimé."""
+        now = time.monotonic()
+        if "tests" in self._since:
+            self.tests_live.setText(f"En cours depuis {live_text(now - self._since['tests'])} · {self._doing}")
+        if "cycle" in self._since and self._is_busy() and self.stop_btn.isEnabled():
+            self.action_feedback.setText(f"Vérification en cours depuis {live_text(now - self._since['cycle'])}")
+        if not self._since:
+            self._clock.stop()
 
     def _tests_enabled(self, enabled: bool) -> None:
         for widget in (self.tests_edit, self.tests_save_btn, self.tests_run_btn):
@@ -657,7 +690,9 @@ class QualityView(QWidget):
             return
         project_id = self._snapshot.project.project_id
         stop_event = self._stop_ctrl.reset()
-        self.action_feedback.setText("Exécution en cours…")
+        self._since["cycle"] = time.monotonic()
+        self.action_feedback.setText("Vérification en cours")
+        self._clock.start()
 
         self._thread = QThread(self)
         self._worker = TaskWorker(
@@ -694,6 +729,7 @@ class QualityView(QWidget):
         self.refresh_requested.emit()
 
     def _cleanup_thread(self) -> None:
+        self._since.pop("cycle", None)
         if self._worker is not None:
             self._worker.deleteLater()
             self._worker = None

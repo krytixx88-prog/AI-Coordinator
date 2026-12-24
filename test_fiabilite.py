@@ -1,5 +1,7 @@
 """The delivery report against recorded facts, and what the final control does with it."""
 import sqlite3
+import time
+from pathlib import Path
 
 import pytest
 
@@ -185,3 +187,93 @@ def test_an_older_missions_file_keeps_its_calls_and_learns_the_tokens_read(tmp_p
     with sqlite3.connect(path) as db:
         assert 'tokens_in' in [r[1] for r in db.execute('PRAGMA table_info(calls)')]
         assert db.execute('PRAGMA user_version').fetchone()[0] == 5
+
+
+def move_on(world, text, name='recent.py'):
+    (world.root / name).write_text(text, encoding='utf-8')
+    sh(world.root, 'add', '--', name)
+    sh(world.root, 'commit', '-m', 'travail recent')
+    return sh(world.root, 'rev-parse', 'HEAD')
+
+
+def test_a_project_that_moved_on_receives_the_result_only_once_joined_and_tested_again(world):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    chain.execute(run_id)
+    delivered, asked = world.runs.run(run_id), len(world.runs.calls(run_id))
+    assert not chain.evolved(run_id)
+    recent = move_on(world, 'x = 1\n')
+    assert chain.evolved(run_id)
+    with pytest.raises(ValueError, match='réuni'):
+        chain.integrate(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == recent
+    chain.reconcile(run_id)
+    run = world.runs.run(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == recent                  # the project itself waits for the integration
+    assert run['base_sha'] == recent and run['tests']['commit'] == run['review']['commit'] == run['head_sha'] != delivered['head_sha']
+    assert run['review']['avant_reunion'] == delivered['head_sha'] and len(world.runs.calls(run_id)) == asked      # no AI
+    points = chain.reliability(run_id)
+    assert not fiabilite.critical(points) and any('avant sa réunion' in p['constat'] for p in points)
+    assert 'recent.py' not in Path(run['report']).read_text(encoding='utf-8')     # the user's own work is not claimed by the mission
+    chain.integrate(run_id)
+    assert (world.root / 'recent.py').is_file() and 'a + b' in (world.root / 'calc.py').read_text(encoding='utf-8')
+    assert not (world.tmp / 'travail' / run_id[:8]).exists()
+
+
+def test_joining_refuses_a_conflict_or_a_broken_test_and_changes_nothing(world):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    chain.execute(run_id)
+    before = world.runs.run(run_id)
+    recent = move_on(world, 'def add(a, b):\n    return b - a\n', 'calc.py')
+    with pytest.raises(ValueError, match='mêmes lignes dans calc.py'):
+        chain.reconcile(run_id)
+    sh(world.root, 'reset', '--hard', before['base_sha'])
+    broken = move_on(world, 'raise SystemExit(1)\n', 'sitecustomize_essai.py')
+    chain._verify = lambda run, control, watch: [{'command': 'pytest', 'status': 'failed', 'duration_s': 1, 'output': '', 'nouveaux': ['t::x']}]
+    with pytest.raises(ValueError, match='ne passent plus les tests'):
+        chain.reconcile(run_id)
+    after = world.runs.run(run_id)
+    assert (after['head_sha'], after['review'], after['tests']) == (before['head_sha'], before['review'], before['tests'])
+    assert sh(world.root, 'rev-parse', 'HEAD') == broken != recent and sh(world.root, 'rev-parse', before['branch']) == before['head_sha']
+
+
+def test_a_control_agreed_beforehand_starts_when_the_plan_comes_back(world):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    dev, other = Scripted('dev', build=good), Scripted('autre')
+    back = time.time() + 3600
+    other.state = AgentStatus('quota', 'forfait épuisé', reset_at=back)
+    chain, run_id = world(dev, other)
+    chain.execute(run_id)
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [dev, other])
+    desk.engine, desk.runs, desk.pool = chain, world.runs, chain.pool
+    assert desk.control_offer(run_id) == (other.label, back) and desk.control_due(back + 99) is None      # never without the user's agreement
+    desk.plan_control(run_id, back + 60)
+    assert desk.control_due(back) is None                                  # not before the plan is back
+    assert desk.control_due(back + 61) is None and desk.planned_control(run_id)      # still refused: it keeps waiting
+    other.state = AgentStatus('ready', 'ok')
+    desk.plan_control(run_id, back + 60)
+    assert desk.control_due(back + 61) == run_id
+    assert desk.run_control(run_id) and desk.planned_control(run_id) is None
+    assert world.runs.run(run_id)['review']['independent'] and desk.control_due(back + 9999) is None
+
+
+def test_a_control_cut_again_by_a_quota_waits_three_times_at_most(world):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    dev, other = Scripted('dev', build=good), Scripted('autre')
+    other.state = AgentStatus('unavailable', 'plus tard')
+    chain, run_id = world(dev, other)
+    chain.execute(run_id)
+    first, desk = world.runs.run(run_id)['review'], CoordinationService(world.store, world.tmp / 'donnees', [dev, other])
+    desk.engine, desk.runs, desk.pool = chain, world.runs, chain.pool
+
+    def cut(cwd):
+        other.state = AgentStatus('quota', 'épuisé', reset_at=time.time() + 60)
+        raise AgentError('quota', 'épuisé', reset_at=time.time() + 60)
+    other.review = cut
+    seen = []
+    for _ in range(3):
+        other.state = AgentStatus('ready', 'ok')
+        chain.pool._cache.clear()
+        with pytest.raises(ValueError, match='précédent reste valable'):
+            desk.run_control(run_id)
+        seen.append(bool(desk.planned_control(run_id)))
+    assert seen == [True, True, False] and world.runs.run(run_id)['review'] == first

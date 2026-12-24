@@ -97,6 +97,9 @@ def examine(run, steps, calls, files, tracked, *, problems=(), reserves=(), tip=
     met = sum(c['status'] == 'met' for c in criteria)
     if met and not lost:
         add(CONFIRMED, f'{met} critère(s) sur {len(criteria)} atteints, avec des preuves qui existent.', 'Fichiers cités retrouvés.')
+    if review.get('avant_reunion'):
+        add(CHECK, 'Le contrôle a lu le travail avant sa réunion avec les changements récents du projet.',
+            f'Version relue : {review["avant_reunion"][:8]}. Les tests, eux, portent sur la version réunie.')
     if review and not review.get('independent'):
         add(CHECK, 'Le contrôle n’est pas indépendant.', 'Une autre version de la même IA.' if review.get('other_model')
             else 'La même IA a réalisé et contrôlé le travail.')

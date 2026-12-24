@@ -65,6 +65,10 @@ def duration_text(seconds: float) -> str:
     return f"{seconds // 3600} h {seconds % 3600 // 60:02d}"
 
 
+def _quand(at: float) -> str:
+    return datetime.fromtimestamp(at).strftime("le %d/%m à %H:%M")
+
+
 def live_text(seconds: float) -> str:
     seconds = int(seconds)
     return duration_text(seconds) if seconds < 60 or seconds >= 3600 else f"{seconds // 60} min {seconds % 60:02d} s"
@@ -469,6 +473,11 @@ class MissionsView(QWidget):
         busy = view["executing"] or self._deep_runner.busy()
         delivered = state == "delivered" and run["head_sha"] != run["base_sha"]
         self._controle(run, steps)
+        prevu = service.planned_control(run["id"]) if delivered and not self._deep_runner.busy() else None
+        if prevu:
+            self.deep_text.setText(f"Contrôle indépendant prévu {_quand(prevu)}, au retour du forfait. « Approfondir le contrôle » permet de l'annuler.")
+        elif self.deep_text.text().startswith("Contrôle indépendant prévu"):
+            self.deep_text.setText("")
         self._fiabilite(delivered)
         trust = (self._trust or (None, None))[1] or {}
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued", "commands": needs_user,
@@ -633,7 +642,30 @@ class MissionsView(QWidget):
             self._agir(lambda: self._vm.coordination.engine.deliver_anyway(self._run_id))
 
     def _integrer(self) -> None:
-        run = self._vm.coordination.runs.run(self._run_id)
+        from orchestrator import Control
+
+        engine, run_id = self._vm.coordination.engine, self._run_id
+        run = self._vm.coordination.runs.run(run_id)
+        if engine.evolved(run_id):
+            if not self._demander("Réunir puis intégrer", "Votre projet a changé depuis cette mission. Réunir les deux sur une copie, relancer "
+                                  "les tests, puis intégrer seulement si tout passe ? Aucune IA n'est appelée."):
+                return
+            control = self._deep_control = Control()
+
+            def fini(_result: object) -> None:
+                self.deep_text.setText("")
+                self._trust = None
+                self.recharger()
+                QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} contient maintenant le résultat, réuni à vos changements récents.")
+
+            def echec(message: str) -> None:
+                self._trust = None
+                self.deep_text.setText(message)
+                self.recharger()
+            self.deep_text.setText("Réunion avec vos changements récents, puis tests sur une copie.")
+            self._deep_runner.start(lambda: (engine.reconcile(run_id, control), engine.integrate(run_id)), fini, echec)
+            self._tick()
+            return
         if self._demander("Intégrer au projet", f"Ajouter ce résultat à la branche "
                           f"{run['base_branch']} de votre projet ?"):
             if self._agir(lambda: self._vm.coordination.engine.integrate(self._run_id)):
@@ -647,17 +679,34 @@ class MissionsView(QWidget):
         return self._deep_runner.shutdown() and self._trust_runner.shutdown()
 
     def _approfondir(self) -> None:
-        from orchestrator import Control
-
         engine, run_id = self._vm.coordination.engine, self._run_id
         ready, why = engine.independent(run_id)
         if not ready:
-            QMessageBox.information(self, "Approfondir le contrôle", why)
+            service, planned = self._vm.coordination, self._vm.coordination.planned_control(run_id)
+            offer = service.control_offer(run_id)
+            if planned and self._demander("Contrôle déjà prévu", f"Un contrôle indépendant est prévu {_quand(planned)}. L'annuler ?"):
+                service.plan_control(run_id, None)
+            elif not planned and offer and self._demander(
+                    "Prévoir le contrôle", f"{offer[0]} redevient disponible {_quand(offer[1])}. Lui faire relire ce résultat à ce moment-là, "
+                    "tout seul, si AI Coordinator est ouvert ? Cela utilise un appel de son forfait, sans dépense en plus."):
+                service.plan_control(run_id, offer[1] + 60)
+            elif not planned and not offer:
+                QMessageBox.information(self, "Approfondir le contrôle", why)
+            self._tick()
             return
         if not self._demander("Approfondir le contrôle", f"Faire relire ce résultat par une autre IA que celle qui l'a réalisé "
                               f"({', '.join(a.label for a in ready)}) ? Cela utilise un appel de son forfait, sans dépense en plus. "
                               "Votre projet n'est pas modifié."):
             return
+        self.controler(run_id)
+
+    def controler(self, run_id: str) -> None:
+        """Relecture par une autre IA, déjà autorisée par l'utilisateur, maintenant ou au retour d'un forfait."""
+        from orchestrator import Control
+
+        if self._deep_runner.busy():
+            return
+        service = self._vm.coordination
 
         def fini(accepted: bool) -> None:
             self.deep_text.setText("Relu par une autre IA : résultat approuvé." if accepted
@@ -668,9 +717,11 @@ class MissionsView(QWidget):
             self.deep_text.setText(message)
             self.recharger()
 
+        if run_id != self._run_id:
+            self.ouvrir(run_id)
         self.deep_text.setText("Une autre IA relit le résultat livré.")
         control = self._deep_control = Control()
-        self._deep_runner.start(lambda: engine.deepen(run_id, control), fini, echec)
+        self._deep_runner.start(lambda: service.run_control(run_id, control), fini, echec)
         self._tick()
 
     def _rapport(self) -> None:

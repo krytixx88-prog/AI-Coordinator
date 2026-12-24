@@ -56,6 +56,8 @@ class CoordinationGuiTests(unittest.TestCase):
                               "acceptance": ["add fonctionne"], "lots": ["Réécrire add"],
                               "questions": self.questions}
 
+        os.environ["AI_COORDINATOR_OUTILS"] = str(self.tmp / "outils")   # jamais les outils installés sur ce PC
+        self.addCleanup(os.environ.pop, "AI_COORDINATOR_OUTILS", None)
         self.agent = Scripted("chef", build=good, frame=frame)
         with patch("agents.default_agents", return_value=[self.agent, Scripted("relecteur")]):
             self.vm = build_viewmodel(self.tmp / "donnees" / "projects.json")
@@ -227,7 +229,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.show()
         self.win.navigate_to("quality")
         self.attendre(lambda: page._snapshot is not None)
-        page.tests_edit.setText(f'"{sys.executable}" -c "import time; time.sleep(60)"')
+        page.tests_edit.setPlainText(f'"{sys.executable}" -c "import time; time.sleep(60)"')
         start = time.monotonic()
         page.tests_run_btn.click()
         self.assertTrue(page.tests_stop_btn.isVisible())
@@ -238,9 +240,9 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertFalse(page.tests_stop_btn.isVisible())
         self.assertEqual(list((self.vm.coordination.data_dir / "travail").glob("mesure-*")), [])
         page._show_details({"commit": "abcdef1234", "results": [{"status": "passed", "duration_s": 3.0, "command": "pytest --deselect a::b",
-                            "output": "SKIPPED [2] t.py:1: sans compilateur\n5 passed, 2 skipped, 1 deselected in 3.0s"}]}, None)
+                            "output": "SKIPPED [2] t.py:1: sans compilateur\n5 passed, 2 skipped, 1 deselected in 3.0s"}]}, None, True)
         said = "\n".join(l.text() for l in page.tests_details.body_widget.findChildren(QLabel) if not l.isHidden())
-        for words in ("Version active du projet · version abcdef12", "5 réussis", "Ignorés par le projet : sans compilateur (2)", "Écartés par la commande : a::b"):
+        for words in ("Version actuelle du projet · version abcdef12", "5 réussis", "Ignorés par le projet : sans compilateur (2)", "Écartés par la commande : a::b"):
             self.assertIn(words, said)
 
     CHOIX = ["Q1 | recommander | Garder le nom | moins de changements", "Q1 | alternative | Renommer | code à reprendre",
@@ -487,13 +489,36 @@ class CoordinationGuiTests(unittest.TestCase):
         self.sh(self.root, "commit", "-m", "tests")
         self.win.refresh_all()
         self.assertIn("Reconnus dans le projet", quality.tests_state.text())
-        self.assertIn("pytest", quality.tests_edit.text())
+        self.assertIn("pytest", quality.tests_edit.toPlainText())
         quality.tests_save_btn.click()
         self.assertIn("Le coordinateur les lance", quality.tests_state.text())
-        quality.tests_edit.setText(f'"{sys.executable}" -c "print(1)"')
+        quality.tests_edit.setPlainText(f'"{sys.executable}" -c "print(1)"')
         quality.tests_run_btn.click()
         self.attendre(lambda: not quality._tests.busy() and not self.win._read_runner.busy())
         self.assertIn("réussi", quality.tests_result.text())
+        self.assertIn("Vérification terminée en", quality.tests_live.text())
+        quality.tests_edit.setPlainText(f'"{sys.executable}" -c "import time; time.sleep(4)"')
+        quality.tests_run_btn.click()                 # pendant : étape réelle et durée, l'ancien résultat reste à part
+        self.attendre(lambda: "Lance" in quality.tests_live.text())
+        self.win.refresh_all()
+        self.assertIn("En cours depuis", quality.tests_live.text())
+        self.assertIn("Résultat précédent : réussi", quality.tests_result.text())
+        self.attendre(lambda: not quality._tests.busy() and not self.win._read_runner.busy())
+        self.assertIn("Dernier résultat", quality.tests_result.text())
+
+    def test_les_details_techniques_disent_l_etat_reel_du_depot(self) -> None:
+        from PySide6.QtWidgets import QLabel
+
+        self.sh(self.root, "checkout", "-q", "-b", "autre")
+        self.win.refresh_all()
+        self.win.navigate_to("settings")
+        lire = lambda: "\n".join(l.text() for l in self.win.settings_view.technical.body_widget.findChildren(QLabel) if not l.isHidden())
+        commit = self.sh(self.root, "rev-parse", "HEAD").strip()
+        self.assertIn("autre", lire())
+        self.assertIn(commit[:12], lire())
+        self.assertIn("facultatifs", lire())
+        self.assertNotIn("—", lire())                 # aucun champ vide qui fasse croire à un défaut
+        self.assertIn("Branche autre", self.win.quality_view.subtitle.text())
 
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
         commande = f'"{sys.executable}" -c "print(42)"'
@@ -550,8 +575,8 @@ class CoordinationGuiTests(unittest.TestCase):
         attendre()
         choisir = lambda nom: page.tree.setCurrentItem(page.tree.findItems(nom, Qt.MatchFlag.MatchExactly)[0])
         choisir("compileall")
-        self.assertIn("Déjà exploité. ", page.details.text())
-        self.assertIn("rien à faire", page.advice.text())
+        self.assertIn("Prêt à servir. ", page.details.text())          # présent et autorisé, aucune mission ne l'a lancé
+        self.assertIn("la prochaine mission", page.advice.text())
         self.assertIn("Efficacité : non démontrée", page.details.text())
         interne = page.tree.findItems("LangGraph", Qt.MatchFlag.MatchContains)
         inutile = page._current() | {"nom": "Inutile", "url": "https://example.invalid/x", "pertinence": "non nécessaire"}
@@ -585,6 +610,13 @@ class CoordinationGuiTests(unittest.TestCase):
                    return_value=QMessageBox.StandardButton.No) as asked:
             page.buttons["installer"].click()
         self.assertIn("ne l'autorise pas", asked.call_args.args[2])
+        self.assertIn("essayé, sans IA, sur une copie", asked.call_args.args[2])
+        with patch("ai_coordinator_gui.views.catalog_view.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes), \
+                patch.object(service, "install_tool", return_value="9.9") as install, patch.object(service, "evaluate_tool") as essai:
+            page.buttons["installer"].click()         # installer enchaîne sur l'essai, sans autre geste
+            attendre()
+        self.assertEqual((install.call_count, essai.call_count), (1, 1))
+        self.assertIn("vient d'être essayé", page.status.text())
         self.assertEqual(self.prompts, [])
 
     def test_les_huit_actions_restent_modifiables_et_n_appellent_personne(self) -> None:

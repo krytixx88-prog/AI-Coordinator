@@ -487,7 +487,7 @@ class DashboardView(QWidget):
         self.about_row.setVisible(bool(facts))
         gaps = [sum(state == kind for _, state, _ in base["rows"]) for kind in ("manque", "ecart")]
         note = ", ".join(filter(None, (f"{plural(gaps[0], 'manque')}" if gaps[0] else "",
-                                       f"{plural(gaps[1], 'écart')}" if gaps[1] else "")))
+                                       f"{plural(gaps[1], 'rubrique')} à consolider" if gaps[1] else "")))
         self.base_row.set_title("Fondations du projet", meta=note,
                                 meta_color=PALETTE["status_alert" if gaps[1] else "status_wait" if gaps[0] else "text_muted"])
         self._remplir(self.base_row, base["rows"])

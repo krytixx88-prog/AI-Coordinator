@@ -573,6 +573,8 @@ class ClaudeAgent(Agent):
         if not info:
             return AgentStatus('ready', ready, 'Communiqué après le premier appel')
         now = now or time.time()
+        if info.get('lu_a'):   # Claude only says it when answering: use made elsewhere since then is unknown
+            ready += f' Quota lu à sa dernière réponse, le {datetime.fromtimestamp(info["lu_a"]).strftime("%d/%m à %H:%M")} : votre usage depuis n’y figure pas.'
         windows = {k: w for k, w in (info.get('unifiedWindows') or {}).items()
                    if (w.get('resetsAt') or 0) > now}
         names = {'five_hour': '5 h', 'seven_day': 'semaine'}
@@ -616,7 +618,7 @@ class ClaudeAgent(Agent):
         limits = [m['rate_limit_info'] for m in messages
                   if m.get('type') == 'rate_limit_event' and isinstance(m.get('rate_limit_info'), dict)]
         if limits:
-            self._limits = self._origin._limits = limits[-1]
+            self._limits = self._origin._limits = {**limits[-1], 'lu_a': time.time()}
             if self._memory is not None:
                 try:
                     self._memory.write_text(json.dumps(self._limits), encoding='utf-8')

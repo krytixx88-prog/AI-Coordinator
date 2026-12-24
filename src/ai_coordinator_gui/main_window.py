@@ -318,7 +318,10 @@ class MainWindow(QMainWindow):
             self._update_workspace(reread=False)
 
     def _resume_due(self) -> None:
-        def done(resumed: object) -> None:
+        def done(found: object) -> None:
+            resumed, control = found
+            if control:
+                self.missions_view.controler(control)
             if resumed:
                 self.missions_view.recharger()
                 self.statusBar().showMessage("Agent de nouveau disponible : mission reprise.")
@@ -330,7 +333,7 @@ class MainWindow(QMainWindow):
             telemetrie.review(service.data_dir)   # rapport local si une mission s'est arrêtée anormalement
             if service.watch_due():   # une fois par semaine : versions, licences et sécurité des outils connus
                 service.watch_tools()
-            return resumed
+            return resumed, service.control_due()
 
         self._resume_runner.start(work, done,
                                   lambda message: self.statusBar().showMessage(message))

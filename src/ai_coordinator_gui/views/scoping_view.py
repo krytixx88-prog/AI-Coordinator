@@ -29,7 +29,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
-from ..widgets.facts import constat, fiche
+from ..widgets.facts import constat, fiche, text as fait
 from ..widgets.icons import icon
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -57,6 +57,12 @@ TOOL_WORDS = {"utiliser": "lancé pendant la mission", "proposer": "à valider p
 
 
 EFFORT = {"simple": "simple", "standard": "courante", "complex": "délicate"}
+
+
+def _mention(d: dict) -> str:
+    """Ce qu'une lecture a décidé pour une partie, ou la totalité, d'un énoncé gardé mot pour mot."""
+    return ("\nEn attente, hors du périmètre actuel : " + d["attente"] if d.get("attente") else "") + (
+        "\nNe s'applique plus : " + d["sauf"] if d.get("sauf") else "")
 
 
 def _etape(line: str) -> str:
@@ -410,9 +416,14 @@ class ScopingView(QWidget):
         column.addWidget(_text(_etats(comptes) + f" · {found['conserves']} conservés sans changement", role="subtitle"))
         if found["contradictions"]:
             row = DisclosureRow("Contradictions dans vos documents", meta=f"{len(found['contradictions'])} à connaître", meta_color=PALETTE["status_wait"])
-            row.toggle_btn.setToolTip("Le document le plus récent prévaut. Corrigez-moi dans votre réponse si ce n'est pas le bon choix.")
+            row.toggle_btn.setToolTip("Répondez dans votre message si le conseil ne vous convient pas.")
             for said in found["contradictions"]:
                 row.body_layout.addWidget(constat(said, "status_wait"))
+            column.addWidget(row)
+        if found["reglees"]:
+            row = DisclosureRow("Évolutions et décisions déjà prises", meta=f"{len(found['reglees'])}, rien à décider")
+            for said in found["reglees"]:
+                row.body_layout.addWidget(fait(said, "subtitle"))
             column.addWidget(row)
         if found["a_lire"]:
             column.addWidget(constat("Certains énoncés de vos documents n'ont pas pu être classés : ils sont gardés sous « À classer ».", "status_wait"))
@@ -429,7 +440,7 @@ class ScopingView(QWidget):
         if row.body_layout.count():      # construit à la première ouverture seulement
             return
         for entry in entries:
-            exact = "\n".join(f"« {d['texte']} »\n{d['source']}, ligne {d['ligne']}" for d in entry["enonces"][:30])
+            exact = "\n".join(f"« {d['texte']} »{_mention(d)}\n{d['source']}, ligne {d['ligne']}" for d in entry["enonces"][:30])
             if len(entry["enonces"]) > 30:
                 exact += f"\net {len(entry['enonces']) - 30} autres énoncés"
             row.body_layout.addWidget(fiche(
