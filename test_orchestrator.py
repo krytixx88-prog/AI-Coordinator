@@ -229,26 +229,64 @@ def test_suspend_stop_and_recovery(world):
     assert sh(world.root, 'branch', '--list', 'ai-coordinator/*') == ''
 
 
-def test_failure_present_before_the_run_is_a_reserve(world):
-    (world.root / 'test_old.py').write_text('def test_old():\n    assert False\n', encoding='utf-8')
+def test_old_failures_are_told_apart_from_new_ones_without_asking_the_user(world):
+    (world.root / 'test_old.py').write_text(
+        'import calc\n\ndef test_old():\n    assert False\n\ndef test_fine():\n    assert not hasattr(calc, "casse")\n', encoding='utf-8')
     sh(world.root, 'add', '--', 'test_old.py')
     sh(world.root, 'commit', '-m', 'échec ancien')
-    dev = Scripted('dev', build=good)
+
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        code = (cwd / 'calc.py').read_text(encoding='utf-8').replace('casse = 1\n', '')
+        # The first attempt breaks a test that worked; the correction repairs it.
+        (cwd / 'calc.py').write_text(code + ('casse = 1\n' if len(dev.calls) == 2 else ''), encoding='utf-8')
+    dev = Scripted('dev', build=build)
     chain, run_id = world(dev, Scripted('relecteur'))
-    assert chain.execute(run_id) == 'suspended' and dev.calls == []  # no quota spent yet
-    assert 'échouent déjà' in world.runs.run(run_id)['message']
-    assert chain.execute(run_id) == 'attention'
-    assert 'comme avant' in world.runs.run(run_id)['message'] and dev.calls.count('write') == 1
+    assert chain.execute(run_id) == 'delivered', world.runs.run(run_id)['message']
+    run, done = world.runs.run(run_id), world.runs.steps(run_id)
+    assert run['corrections'] == 1 and dev.calls.count('write') == 2   # only the new failure was corrected
+    result = run['tests']['results'][0]
+    assert result['deja_avant'] == ['test_old.py::test_old'] and not result['nouveaux'] and result['status'] == 'failed'
+    assert 'Échouaient déjà avant' in run['message'] and 'test_old.py::test_old' in open(run['report'], encoding='utf-8').read()
+    ready = next(s for s in done if s['kind'] == 'baseline')
+    assert ready['state'] == 'completed' and ready['detail']['results'][0]['status'] == 'ready' and ready['seen_at']
 
 
-def test_a_wrong_command_is_replaced_before_any_agent_call(world):
+def test_a_test_that_fails_only_in_series_is_named_not_corrected(world):
+    (world.root / 'test_serie.py').write_text(
+        'import sys, calc\n\ndef test_un():\n    sys.serie = True\n\n'
+        'def test_deux():\n    assert not (hasattr(sys, "serie") and hasattr(calc, "nouveau"))\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'test_serie.py')
+    sh(world.root, 'commit', '-m', 'série')
+
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        (cwd / 'calc.py').write_text((cwd / 'calc.py').read_text(encoding='utf-8') + 'nouveau = 1\n', encoding='utf-8')
+    dev = Scripted('dev', build=build)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert run['tests']['results'][0]['instables'] == ['test_serie.py::test_deux'] and run['corrections'] == 0
+    assert 'réussissent seuls' in run['message']
+
+
+def test_a_command_that_never_worked_is_replaced_by_the_one_of_the_project(world):
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'), commands=([sys.executable, '-m', 'outil_absent'],))
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert run['commands'] == [[sys.executable, '-m', 'pytest', '-q']] and run['tests']['results'][0]['status'] == 'passed'
+    assert any('ne fonctionne pas' in e['message'] for e in world.runs.events(run_id))
+
+
+def test_without_any_working_command_the_user_is_told_before_any_agent_call(world, monkeypatch):
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [])
     dev = Scripted('dev', build=good)
     chain, run_id = world(dev, Scripted('relecteur'), commands=([sys.executable, '-m', 'outil_absent'],))
     assert chain.execute(run_id) == 'suspended' and dev.calls == []
     assert 'outil_absent' in world.runs.run(run_id)['message']
     chain.set_commands(run_id, [TEST])
     assert chain.execute(run_id) == 'delivered'
-    assert world.runs.run(run_id)['tests']['results'][0]['status'] == 'passed'
     with pytest.raises(ValueError):
         chain.set_commands(run_id, [TEST])
 

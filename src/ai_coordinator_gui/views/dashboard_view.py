@@ -21,6 +21,7 @@ from ..theme import PALETTE
 from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.icons import icon, pixmap
+from ..widgets.pulse import Pulse
 
 HINTS = {
     "audit": "Architecture et cohérence",
@@ -184,10 +185,17 @@ class DashboardView(QWidget):
         col.addStretch(1)
 
         # La demande envoyée reste visible ici tant qu'elle n'a pas abouti
-        self.request_box = Progress("missions")
+        self.request_card = QFrame()
+        self.request_card.setObjectName("MissionCard")
+        inside = QHBoxLayout(self.request_card)
+        inside.setContentsMargins(12, 12, 12, 12)
+        inside.setSpacing(10)
+        self.request_pulse, self.request_box = Pulse(), Progress("missions")
+        inside.addWidget(self.request_pulse, 0, Qt.AlignmentFlag.AlignTop)
+        inside.addWidget(self.request_box, 1)
         self.request_box.open_btn.clicked.connect(lambda: self.navigate_requested.emit("scoping"))
-        self.request_box.hide()
-        body.addWidget(self.request_box)
+        self.request_card.hide()
+        body.addWidget(self.request_card)
 
         # Le point qui demande de l'attention, avant tout le reste
         point = QHBoxLayout()
@@ -358,7 +366,7 @@ class DashboardView(QWidget):
         """Avancement, mission et outils, lus dans les registres réels."""
         from method import plural
 
-        from .missions_view import ACTIVE, RUN_STATES
+        from .missions_view import ACTIVE, KINDS, RUN_STATES
 
         for widget in (self.actions_box, self.related):
             widget.setVisible(data is not None)
@@ -408,9 +416,12 @@ class DashboardView(QWidget):
         if run is not None:
             self._run_id = run["id"]
             view = overview(run["id"])
+            now = view["now"]
+            state = KINDS.get(now["kind"], (RUN_STATES[run["state"]],))[0]
             self.mission_box.show_state(
                 "Mission en cours" if run["state"] in ACTIVE else "Dernière mission", view["progress"],
-                f"{title(run['title'])}  ·  {RUN_STATES[run['state']]}", "Ouvrir la mission")
+                f"{title(run['title'])}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
+                                                       if now["title"] else ""), "Ouvrir la mission")
 
         used = sum(t["utilisable"] for t in data["tools"])
         self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else
@@ -422,7 +433,9 @@ class DashboardView(QWidget):
 
     def show_request(self, request: dict | None) -> None:
         """Suivi de la demande : barre sans pourcentage, car la durée restante est inconnue."""
-        self.request_box.setVisible(request is not None)
+        self.request_card.setVisible(request is not None)
+        self.request_pulse.show_state(request is not None and not request["error"],
+                                      "status_alert" if request and request["error"] else "accent")
         if request is None:
             return
         subject = request["title"] or "Votre demande"

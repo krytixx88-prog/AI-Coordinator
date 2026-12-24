@@ -428,9 +428,18 @@ def _resolve_argv(spec: CommandSpec, cwd_path: Path, repo_path: Path) -> list[st
     return argv
 
 
-def _drain_stream(stream: Any, bucket: _BoundedTailBuffer) -> None:
+def _drain_stream(stream: Any, bucket: _BoundedTailBuffer, on_output: Any = None) -> None:
     if stream is None:
         return
+
+    def keep(chunk: bytes) -> None:
+        bucket.append(chunk)
+        if on_output is not None:
+            try:
+                on_output(chunk)
+            except Exception:
+                pass  # un observateur ne doit jamais arreter la commande
+
     # Lit via os.read(fd) quand disponible pour eviter le verrou interne de BufferedReader.
     fd: int | None = None
     try:
@@ -446,7 +455,7 @@ def _drain_stream(stream: Any, bucket: _BoundedTailBuffer) -> None:
                 chunk = os.read(fd, _READ_CHUNK_BYTES)
                 if not chunk:
                     break
-                bucket.append(chunk)
+                keep(chunk)
         else:
             while True:
                 chunk = stream.read(_READ_CHUNK_BYTES)
@@ -454,7 +463,7 @@ def _drain_stream(stream: Any, bucket: _BoundedTailBuffer) -> None:
                     break
                 if isinstance(chunk, str):
                     chunk = chunk.encode("utf-8", errors="replace")
-                bucket.append(chunk)
+                keep(chunk)
     except Exception:
         pass
 
@@ -493,6 +502,7 @@ def run_allowlisted_command(
     graceful_stop_s: float = 5.0,
     max_output_bytes: int = 8192,
     stream_join_timeout_s: float = _DEFAULT_STREAM_JOIN_S,
+    on_output: Any = None,
 ) -> CommandResult:
     """Execute une commande de test validee avec memoire bornee, confinement pre-exec et arret non bloquant."""
     cwd_path = spec.resolved_cwd(repo_path)
@@ -608,8 +618,8 @@ def run_allowlisted_command(
     stdout_buf = _BoundedTailBuffer(max_output_bytes)
     stderr_buf = _BoundedTailBuffer(max_output_bytes)
 
-    t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, stdout_buf), daemon=True)
-    t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, stderr_buf), daemon=True)
+    t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, stdout_buf, on_output), daemon=True)
+    t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, stderr_buf, on_output), daemon=True)
     t_out.start()
     t_err.start()
 

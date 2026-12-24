@@ -360,7 +360,7 @@ class ScopingView(QWidget):
             if content["points"]:
                 self._section(column, "Points relevés", [("", "\n".join(f"• {p}" for p in content["points"]))],
                               len(content["points"]))
-        self._details = CollapsibleTechPanel("Détails techniques et sources")
+        self._details = CollapsibleTechPanel("Afficher plus de détails")
         details = self._details.body_layout
         details.setSpacing(0)
         self._section(details, "Demande d'origine", [("", cadrage["idea"])], 1)
@@ -495,7 +495,7 @@ class ScopingView(QWidget):
             "Enregistre le référentiel ; aucune mission, aucun fichier du projet modifié." if self._seul else
             "Crée une branche dédiée ; vos fichiers actuels ne changent pas.")
         tests = bool(self.commandes_edit.text().strip())
-        self._details.set_title("Détails techniques et sources",
+        self._details.set_title("Afficher plus de détails",
                                 meta="" if tests or self._seul or decision is not None else "Aucun test ne sera lancé",
                                 meta_color=PALETTE["status_wait"])
 

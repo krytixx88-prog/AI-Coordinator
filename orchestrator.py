@@ -108,7 +108,9 @@ l'application, à examiner un par un. issues : `blocking` seulement pour un déf
 être corrigé avant livraison. verdict : `changes` si et seulement s'il existe un défaut
 `blocking`. criteria : reprends chaque critère ; `unverified` si seule une exécution réelle
 pourrait le prouver et que les tests fournis ne la montrent pas. referentiel : décisions durables
-du projet ; une contradiction introduite par ce travail est un défaut."""
+du projet ; une contradiction introduite par ce travail est un défaut. tests_apres : deja_avant
+échouaient déjà sur la version d'origine, instables réussissent seuls ; ce ne sont pas des défauts de
+ce travail, sauf preuve contraire dans le code."""
 
 FIX_RULES = COMMON + """Le travail d'une mission validée a été contrôlé et des défauts ont été
 trouvés. Corrige leur cause racine dans les fichiers du dossier de travail. N'affaiblis et
@@ -130,24 +132,76 @@ class Suspended(Exception):
         self.passing = passing  # an outage, not a plan limit: tried again soon, a few times
 
 
-def run_commands(folder, planned, stop_event):
+def pytest_head(argv):
+    """The part of a command that starts pytest, or None for any other tool."""
+    for index, word in enumerate(argv[:4]):
+        if PurePosixPath(str(word).replace('\\', '/')).stem == 'pytest':
+            return list(argv[:index + 1])
+    return None
+
+
+def failed_tests(output):
+    """Names of the failed tests when the tool's own summary lists every one of them, else None."""
+    count = re.search(r'^FAILED \((.+)\)', output, re.M)   # unittest
+    if count:
+        names = [f'{name}' for name in re.findall(r'^(?:FAIL|ERROR): (.+)$', output, re.M)]
+        expected = sum(int(n) for n in re.findall(r'(?:failures|errors)=(\d+)', count.group(1)))
+    else:
+        total = re.search(r'^=*\s*((?:\d+ \w+(?:, )?)+) in [\d.]+s', output, re.M)
+        counts = {word.rstrip('s'): int(n) for n, word in re.findall(r'(\d+) (\w+)', total.group(1))} if total else {}
+        names = [line.split(' - ')[0].strip() for line in re.findall(r'^(?:FAILED|ERROR) (.+)$', output, re.M)]
+        expected = counts.get('failed', 0) + counts.get('error', 0)
+    return sorted(set(names)) if names and len(names) == expected else None
+
+
+def run_commands(folder, planned, stop_event, watch=None):
     """Run approved commands on a copy; ``planned`` pairs each argv with a catalogue tool or None."""
     # The project's own environment is often installed in editable mode: it points at the
     # original folder. The copy must come first, or the tests would check the old code.
     paths = [str(p) for p in (folder / 'src', folder) if p.is_dir()]
     results = []
     for index, (argv, tool) in enumerate(planned):
+        name = tool or next((word for word in map(str, argv[1:]) if not word.startswith('-')), Path(argv[0]).stem)
+        doing = f'Lance {name}' + (f' ({index + 1} sur {len(planned)})' if len(planned) > 1 else '')
+        if watch:
+            watch(doing)
+
+        def heard(chunk, doing=doing):
+            seen = re.findall(rb'\[\s*(\d+)%\]', chunk)
+            watch(f'{doing} : {seen[-1].decode()} % des tests passés en revue' if seen else None)
         done = run_allowlisted_command(
             CommandSpec(id=f'verification-{index + 1}', argv=tuple(argv), timeout_s=TEST_TIMEOUT_S,
-                        env_extra=(('PYTHONPATH', os.pathsep.join(paths)),)),
-            repo_path=folder, stop_event=stop_event, max_output_bytes=16000)
+                        env_extra=(('PYTHONPATH', os.pathsep.join(paths)), ('PYTHONUNBUFFERED', '1'))),
+            repo_path=folder, stop_event=stop_event, max_output_bytes=16000, on_output=heard if watch else None)
         if done.status == 'interrupted':
             raise Stopped
         output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
+        names = failed_tests(output) if done.status == 'failed' else None
         results.append({'command': ' '.join(argv), 'status': done.status, 'code': done.returncode,
                         'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
-                        **({'tool': tool} if tool else {})})
+                        **({'tool': tool} if tool else {}), **({'failed': names} if names else {})})
     return results
+
+
+BASELINE = 'Tests avant modification'
+
+
+def outcome_text(results):
+    lines = []
+    for r in results:
+        line = {'passed': 'réussi', 'ready': 'se lance correctement' + (
+            f', {r["collected"]} tests trouvés' if r.get('collected') else '')}.get(r['status'], 'échec')
+        lines.append(f'{r.get("tool") or r["command"]} : {line}'
+                     + (' (seulement les tests liés aux fichiers modifiés)' if r.get('partial') else ''))
+        for key, words in KNOWN_FAILURES.items():
+            if r.get(key):
+                lines.append(f'  {words} : {", ".join(r[key][:20])}')
+    return '\n'.join(lines)
+
+
+# How each failed test was told apart, by running it again on the original version then alone.
+KNOWN_FAILURES = {'nouveaux': 'Nouveaux échecs', 'deja_avant': 'Échouaient déjà avant la mission',
+                  'instables': 'Échouent en série mais réussissent seuls'}
 
 
 class Control:
@@ -181,7 +235,7 @@ class RunStore:
         with self.transaction() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version > 3:
+            if version > 4:
                 raise ValueError('Unsupported run database version')
             db.execute("""CREATE TABLE IF NOT EXISTS runs(
                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, framing_id TEXT NOT NULL UNIQUE,
@@ -219,7 +273,11 @@ class RunStore:
                     step_id INTEGER NOT NULL, at REAL NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
                     level INTEGER NOT NULL, duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL,
                     tokens_out INTEGER, outcome TEXT NOT NULL)""")
-                db.execute('PRAGMA user_version=3')
+            if version < 4:
+                # What the running step is really doing, and when it last gave a sign of life.
+                for column in ("activity TEXT NOT NULL DEFAULT ''", 'seen_at REAL'):
+                    db.execute('ALTER TABLE steps ADD COLUMN ' + column)
+                db.execute('PRAGMA user_version=4')
 
     @contextmanager
     def transaction(self):
@@ -342,12 +400,15 @@ class RunStore:
     def opinions(self, framing_id):
         return self._rows('SELECT * FROM opinions WHERE framing_id=? ORDER BY id', (framing_id,))
 
+    def calls(self, run_id):
+        return self._rows('SELECT * FROM calls WHERE run_id=? ORDER BY id', (run_id,))
+
     def durations(self):
         """Observed durations of completed steps, by kind."""
         result = {}
         for row in self._rows("SELECT kind,duration_s FROM steps WHERE state='completed' "
                               "AND duration_s>0 ORDER BY id DESC LIMIT 400"):
-            result.setdefault(row['kind'], []).append(row['duration_s'])
+            result.setdefault(MEASURED.get(row['kind'], row['kind']), []).append(row['duration_s'])
         return result
 
     def lock(self, run_id):
@@ -384,6 +445,9 @@ def lot_title(lot):
     return title if len(title) <= 120 else title[:119].rsplit(' ', 1)[0].rstrip(' ,;') + '…'
 
 
+MEASURED = {'baseline': 'tests'}   # the same commands, before then after
+
+
 def progress(steps):
     """Share of steps actually finished; never interpolated."""
     done = sum(s['state'] in FINISHED_STEPS for s in steps)
@@ -403,7 +467,7 @@ def estimate(steps, durations, *, minimum=3, now=None):
     for step in steps:
         if step['state'] in FINISHED_STEPS:
             continue
-        kind = step['kind']
+        kind = MEASURED.get(step['kind'], step['kind'])
         seen = durations.get(kind, [])
         if kind == 'correction' and len(seen) < minimum:
             continue  # optional step, usually skipped
@@ -629,6 +693,7 @@ class Orchestrator:
         author = self.runs.author(framing_id) or {'agent': '', 'duration_s': 0}
         steps = [dict(kind='framing', title='Cadrage et réflexion', state='completed',
                       agent=author['agent'], duration_s=author['duration_s']),
+                 *([dict(kind='baseline', title=BASELINE)] if commands or (tools or {}).get('checks') else []),
                  dict(kind='planning', title='Planification et attribution')]
         steps += [dict(kind='development', lot=i, title=lot_title(lot)) for i, lot in enumerate(lots)]
         steps += [dict(kind='tests', title='Tests et vérifications'),
@@ -687,6 +752,8 @@ class Orchestrator:
             except Exception as exc:
                 state = 'suspended'
                 message = f'Erreur inattendue : {type(exc).__name__}: {str(exc)[:300]}'
+                if self.runs.run(run_id)['auto_resume'] and not self.runs.run(run_id)['resumes']:
+                    resume_at = time.time() + RESUME_MARGIN_S   # once: a real defect would only come back
             self.runs.close_steps(run_id, 'pending')
             run = self.runs.run(run_id)
             final = state in ('delivered', 'cancelled')
@@ -723,16 +790,14 @@ class Orchestrator:
         repo = self._prepare(run)
         if run['baseline'] is None and (run['commands'] or self._checks(run)):
             # Free and local: done before any agent call, so a wrong command costs no quota.
-            self.runs.event(run_id, 'Mesure des tests avant modification.')
-            baseline = self._commands(run_id, run['base_sha'], control)
-            self.runs.update_run(run_id, baseline=baseline)
-            broken = [r for r in baseline if r['status'] != 'passed' and not r.get('tool')]
+            baseline = self._measure(run, control)
+            broken = [r for r in baseline if r['status'] not in ('passed', 'ready') and not r.get('tool')
+                      and not r.get('failed')]
             if broken:
-                reasons = ' '.join(f'« {r["command"]} » : {(r["output"].strip().splitlines() or ["échec"])[-1][:200]}.'
-                                   for r in broken)
-                raise Suspended(f'Avant toute modification, les tests échouent déjà. {reasons} '
-                                'Modifiez la commande si elle est fausse, ou reprenez pour '
-                                'continuer malgré cet échec.')
+                reasons = ' '.join(f'« {(r["output"].strip().splitlines() or ["échec"])[-1][:200]} »' for r in broken)
+                raise Suspended(f'Les tests de ce projet ne fonctionnaient déjà pas avant la mission : {reasons}. '
+                                'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
+                                'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
         if run['plan'] is None:
             if adopted(payload):
                 self._adopt(run_id, payload, repo)
@@ -783,6 +848,66 @@ class Orchestrator:
             raise RuntimeError(f'git {args[0]} : {detail}')
         return done.stdout.decode('utf-8', 'replace')
 
+    def _measure(self, run, control):
+        """Before any agent call: do the project's tests work? A step of its own, never hidden."""
+        run_id = run['id']
+        self.runs.event(run_id, 'Vérification des tests du projet avant modification.')
+        step = self._step(run_id, 'baseline')
+        if step is None:   # mission created before this step existed
+            with self.runs.transaction() as db:
+                self.runs._insert_steps(db, run_id, [dict(kind='baseline', title=BASELINE, position=0)])
+            step = self._step(run_id, 'baseline')
+        with self._running(step):
+            self.runs.update_step(step['id'], agent='local')
+            baseline = self._readiness(run, control, self._watch(step['id']))
+            self.runs.update_run(run_id, baseline=baseline)
+            self.runs.update_step(step['id'], detail={'text': outcome_text(baseline), 'results': baseline})
+        return baseline
+
+    def _readiness(self, run, control, watch):
+        """pytest only has to load its tests: a failure met later is run again on this same version."""
+        commands, tools = self._planned(run, folder := self._checkout(run['id'], run['base_sha']))
+
+        def probe(argv):
+            one = lambda words: run_commands(folder, [(words, None)], control.event, watch)[0]
+            if not pytest_head(argv):
+                return one(argv)
+            result = one([*argv, '--collect-only'])
+            result['command'] = ' '.join(argv)
+            if result['status'] == 'passed':
+                found = re.search(r'(\d+)(?:/\d+)? tests? collected', result['output'])
+                result.update(status='ready', collected=int(found.group(1)) if found else 0,
+                              output=result['output'][-300:])
+            return result
+        results = [probe(argv) for argv in commands]
+        if run['commands'] != [AUTO] and any(r['status'] not in ('passed', 'ready') and not r.get('failed') for r in results):
+            # The registered command does not work: the project itself tells which one would.
+            mine = next((argv[0] for argv in commands if 'python' in Path(argv[0]).stem.lower()), 'python')
+            found = [[mine if argv[0] == 'python' else argv[0], *argv[1:]] for argv in detect_commands(run['root'])]
+            if found and found != commands:
+                again = [probe(argv) for argv in found]
+                if all(r['status'] in ('passed', 'ready') or r.get('failed') for r in again):
+                    results = again
+                    self.runs.update_run(run['id'], commands=found)
+                    self.runs.event(run['id'], 'La commande de tests enregistrée ne fonctionne pas : celle du projet, '
+                                               'vérifiée à l’instant, la remplace pour cette mission.')
+        return results + (run_commands(folder, tools, control.event, watch) if tools else [])
+
+    def _watch(self, step_id):
+        """Record what a step really does, at most once a second, from any thread."""
+        last = {'at': 0.0, 'text': None}
+
+        def seen(text=None):
+            now, text = time.time(), text or last['text']
+            if now - last['at'] < (1 if text != last['text'] else 5):
+                return
+            last.update(at=now, text=text)
+            try:
+                self.runs.update_step(step_id, seen_at=now, activity=text or '')
+            except sqlite3.Error:
+                pass   # following the work must never stop it
+        return seen
+
     def _prepare(self, run):
         """Clone once; on resume, return to the last recorded commit."""
         repo = self._repo(run['id'])
@@ -819,15 +944,15 @@ class Orchestrator:
         self._git(repo, 'clean', '-fdq')
 
     def _step(self, run_id, kind=None, lot=None):
-        return next(s for s in self.runs.steps(run_id)
-                    if (s['lot'] == lot if lot is not None else s['kind'] == kind))
+        return next((s for s in self.runs.steps(run_id)
+                     if (s['lot'] == lot if lot is not None else s['kind'] == kind)), None)
 
     @contextmanager
     def _running(self, step):
         """Record real start, end and outcome of one step."""
         start = time.time()
         step = next(s for s in self.runs.steps(step['run_id']) if s['id'] == step['id'])
-        self.runs.update_step(step['id'], state='running', running_since=start,
+        self.runs.update_step(step['id'], state='running', running_since=start, activity='', seen_at=start,
                               attempts=step['attempts'] + 1)
         state = 'pending'
         try:
@@ -901,7 +1026,8 @@ class Orchestrator:
                 raise Suspended(message, reset_at, waiting=waiting)
             agent = choice.agent
             name = agent.label + (f' ({agent.model})' if agent.models and agent.model else '')
-            self.runs.update_step(step['id'], agent=agent.id, model=agent.model or '', level=choice.level,
+            self.runs.update_step(step['id'], activity='', seen_at=time.time(),
+                                  agent=agent.id, model=agent.model or '', level=choice.level,
                                   reason=choice.reason)
             self.runs.event(run_id, f'{step["title"]} : confié à {name}. Raison : {choice.reason}.')
             sent = prompt + self._handover(failures, left if mode == WRITE else None)
@@ -914,7 +1040,7 @@ class Orchestrator:
                                    usage.get('output_tokens', usage.get('output')), outcome)
             result = None
             try:
-                result = agent.run(sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
+                result = agent.watched(self._watch(step['id'])).run(sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost)
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
@@ -922,7 +1048,7 @@ class Orchestrator:
                 if check is not None:
                     check(result)
                 called('ok', result)
-                self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s)
+                self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s, model=result.model)
                 if left:
                     self.runs.update_step(step['id'], partial=None)
                 return agent, result
@@ -988,7 +1114,7 @@ class Orchestrator:
             step = latest[0]
             agent = self.pool.agents.get(step['agent'])
             if agent is not None:
-                self.pool.refute(agent.fitted(step['level']).key, 'contrôle')
+                self.pool.refute(agent.using(step['model']).key, 'contrôle')
 
     @staticmethod
     def _brief(payload, **more):
@@ -1063,8 +1189,8 @@ class Orchestrator:
         step = self._step(run_id, lot=0)
         if not adopted(payload) or run['corrections'] or (step['detail'] or {}).get('refused'):
             return None
-        broken = [r for r in (run['tests'] or {}).get('results', []) if f'{r["command"]} échoue.' in
-                  self._problems({**run, 'review': None})]
+        broken = [r for r in (run['tests'] or {}).get('results', []) if any(
+                  p.startswith(f'{r["command"]} échoue.') for p in self._problems({**run, 'review': None}))]
         if not broken:
             return None
         lines = [line.strip() for r in broken for line in r['output'].splitlines() if line.strip()]
@@ -1233,19 +1359,75 @@ class Orchestrator:
         return [f'Dépendance refusée dans le catalogue : {name}.' for name in refused
                 if any(re.search(r'(?<![\w-])' + re.escape(name.lower()) + r'(?![\w-])', l) for l in added)]
 
-    def _commands(self, run_id, sha, control):
-        """Run the approved commands on a clean checkout of one commit."""
+    def _checkout(self, run_id, sha):
+        """Clean checkout of one commit, apart from the agents' folder."""
         repo, folder = self._repo(run_id), self._dir(run_id) / 'verification'
         if not folder.is_dir():
             self._git(repo, 'worktree', 'prune')
             self._git(repo, 'worktree', 'add', '--quiet', '--detach', str(folder), sha)
         self._reset(folder, sha)
-        run = self.runs.run(run_id)
-        commands = [found for argv in run['commands']
-                    for found in (detect_commands(folder) if argv == AUTO else [argv])]
-        planned = [(argv, None) for argv in commands] + [
-            (check['argv'], check['name']) for check in self._checks(run)]
-        return run_commands(folder, planned, control.event)
+        return folder
+
+    def _planned(self, run, folder):
+        """(approved commands, catalogue tools) to run in this checkout."""
+        return ([found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])],
+                [(check['argv'], check['name']) for check in self._checks(run)])
+
+    def _verify(self, run, control, watch):
+        """Tests of the changed version: the related ones first, everything next, then who broke what."""
+        folder = self._checkout(run['id'], run['head_sha'])
+        commands, tools = self._planned(run, folder)
+        related, results = self._related(run, folder), []
+        before = {r['command']: r for r in run['baseline'] or []}
+        for argv in commands:
+            head_, old = pytest_head(argv), before.get(' '.join(argv), {})
+            for words in ([[*head_, '-q', *related]] if head_ and related else []) + [argv]:
+                partial = words is not argv
+                result = run_commands(folder, [(words, None)], control.event, watch)[0]
+                if result['status'] == 'failed' and result.get('failed'):
+                    self._tell_apart(run, result, argv, old, control, watch)
+                if partial and not result.get('nouveaux'):
+                    continue   # nothing broken nearby: only the whole suite proves it
+                results.append({**result, 'command': ' '.join(argv), **({'partial': True} if partial else {})})
+                break
+        return results + (run_commands(folder, tools, control.event, watch) if tools else [])
+
+    def _related(self, run, folder):
+        """Test files that were changed or that name a changed file; [] when the suite is small anyway."""
+        tracked = self._git(folder, 'ls-files').splitlines()
+        tests = [f for f in tracked if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
+        if len(tests) < 10:
+            return []
+        changed = self._git(folder, 'diff', '--name-only', '--diff-filter=d', run['base_sha'], run['head_sha']).splitlines()
+        words = {PurePosixPath(f).stem for f in changed if f not in tests and len(PurePosixPath(f).stem) > 3}
+        found = []
+        for name in tests:
+            text = (folder / name).read_text(encoding='utf-8', errors='replace')
+            if name in changed or any(re.search(rf'\b{re.escape(word)}\b', text) for word in words):
+                found.append(name)
+        return found if len(found) <= 25 else []
+
+    def _tell_apart(self, run, result, argv, old, control, watch):
+        """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
+        failed, head_ = set(result['failed']), pytest_head(argv)
+        known = failed & set(old.get('failed', ()))
+        if head_ and failed != known:
+            files = sorted({name.split('::')[0] for name in failed})
+            folder = self._checkout(run['id'], run['base_sha'])
+            present = [f for f in files if (folder / f).is_file()]
+            if present:
+                first = run_commands(folder, [([*head_, '-q', *present], None)], control.event, watch)[0]
+                known |= failed & set(first.get('failed', ()))
+            left = sorted(failed - known)
+            folder = self._checkout(run['id'], run['head_sha'])
+            alone = run_commands(folder, [([*head_, '-q', *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
+            unstable = left if alone.get('status') == 'passed' else (
+                sorted(set(left) - set(alone['failed'])) if alone.get('failed') else [])
+        elif not head_ and old.get('status') != 'failed':
+            known, unstable = set(), []
+        else:
+            unstable = []
+        result.update(deja_avant=sorted(known), instables=unstable, nouveaux=sorted(failed - known - set(unstable)))
 
     def measure(self, root, commands, stop_event):
         """Free measurement of the project's tests on a temporary private copy."""
@@ -1271,16 +1453,21 @@ class Orchestrator:
             self.runs.update_step(step['id'], state='skipped', detail={
                 'text': 'Aucune commande de vérification autorisée : résultat non testé.'})
             return
+        if run['head_sha'] == run['base_sha']:
+            self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': [
+                r for r in run['baseline'] or [] if r['status'] != 'ready']})
+            self.runs.update_step(step['id'], state='skipped', detail={
+                'text': 'Aucun fichier modifié : les tests donneraient le même résultat qu’avant.'})
+            return
         with self._running(step):
             self.runs.update_step(step['id'], agent='local')
-            # Nothing changed: the first measurement already describes this exact commit.
-            results = (run['baseline'] if run['baseline'] and run['head_sha'] == run['base_sha']
-                       else self._commands(run_id, run['head_sha'], control))
+            results = self._verify(run, control, self._watch(step['id']))
             self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': results})
-            self.runs.update_step(step['id'], detail={'text': '\n'.join(
-                f'{r.get("tool") or r["command"]} : {"réussi" if r["status"] == "passed" else "échec"}' for r in results),
-                'results': results})
-            self.runs.event(run_id, 'Tests : ' + ', '.join(r['status'] for r in results))
+            self.runs.update_step(step['id'], detail={'text': outcome_text(results), 'results': results})
+            good = sum(r['status'] == 'passed' for r in results)
+            self.runs.event(run_id, f'Tests après modification : {good} commande{"s" * (good > 1)} sur {len(results)} sans échec.'
+                            + ''.join(f' {words} : {len(names)}.' for key, words in KNOWN_FAILURES.items()
+                                      if (names := [n for r in results for n in r.get(key, ())])))
 
     def _diff(self, run):
         repo = self._repo(run['id'])
@@ -1369,9 +1556,16 @@ class Orchestrator:
     @staticmethod
     def _problems(run):
         """Defects a correction can address; earlier test failures are not among them."""
-        before = {r['command']: r['status'] for r in run['baseline'] or []}
-        found = [f'{r["command"]} échoue.' for r in (run['tests'] or {}).get('results', [])
-                 if r['status'] != 'passed' and before.get(r['command'], 'passed') == 'passed']
+        before, found = {r['command']: r for r in run['baseline'] or []}, []
+        for r in (run['tests'] or {}).get('results', []):
+            old = before.get(r['command']) or {'status': 'passed'}
+            if r['status'] == 'passed':
+                continue
+            if 'nouveaux' in r:
+                if r['nouveaux']:
+                    found.append(f'{r["command"]} échoue. Nouveaux échecs : {", ".join(r["nouveaux"][:20])}.')
+            elif old['status'] in ('passed', 'ready'):
+                found.append(f'{r["command"]} échoue.')
         review = run['review'] or {}
         found += [f'{i["file"]} : {i["description"]}' for i in review.get('issues', [])
                   if i['severity'] == 'blocking']
@@ -1385,7 +1579,7 @@ class Orchestrator:
     def _reserves(run):
         return [f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
-                if r['status'] != 'passed' and not r.get('tool')
+                if r['status'] != 'passed' and not r.get('tool') and 'nouveaux' not in r
                 and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     def _correct(self, run_id, payload, problems, control):
@@ -1442,6 +1636,10 @@ class Orchestrator:
                      f'Livré dans la branche {run["branch"]}. Vos fichiers actuels sont inchangés.')
             if not [t for t in (run['tests'] or {}).get('results', []) if not t.get('tool')]:
                 where += ' Attention : résultat non testé, aucune commande de test n’a été lancée.'
+            for key, words in list(KNOWN_FAILURES.items())[1:]:
+                names = [n for r in (run['tests'] or {}).get('results', []) for n in r.get(key, ())]
+                if names:
+                    where += f' {words} : {len(names)} (détail dans le rapport), sans lien démontré avec ce travail.'
             message = (where
                        if changed else 'Analyse terminée. Aucun fichier modifié.')
             self.runs.update_step(step['id'], detail={'text': message})
@@ -1456,6 +1654,9 @@ class Orchestrator:
             if self.runs.run(run_id)['state'] not in ('queued', 'suspended', 'attention'):
                 raise ValueError('Suspendez d’abord la mission.')
             self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None)
+            step = self._step(run_id, 'baseline')
+            if step:
+                self.runs.update_step(step['id'], state='pending', detail=None)
             self.runs.event(run_id, 'Tests modifiés par l’utilisateur : '
                             + (' && '.join(' '.join(a) for a in commands) or 'aucun'))
 
@@ -1545,7 +1746,11 @@ class Orchestrator:
         lines += ['', '## Tests', '']
         results = (run['tests'] or {}).get('results', [])
         lines += [f'- `{r["command"]}` : {r["status"]} (code {r["code"]}, {r["duration_s"]:.0f} s)'
-                  for r in results] or ['Aucune commande autorisée : **résultat non testé**.']
+                  + ''.join(f'\n  - {words} : ' + ', '.join(f'`{n}`' for n in r[key])
+                            for key, words in KNOWN_FAILURES.items() if r.get(key))
+                  for r in results] or ['Aucun fichier modifié : tests non relancés.' if run['commands'] and
+                                        run['head_sha'] == run['base_sha'] else
+                                        'Aucune commande autorisée : **résultat non testé**.']
         if results and all(r.get('tool') for r in results):
             lines.append('Aucun test du projet autorisé : seuls les outils du catalogue ont été lancés.')
         if payload.get('decisions'):

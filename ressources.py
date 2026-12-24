@@ -1,0 +1,152 @@
+"""The one referential of AI resources, shared by every project.
+
+``ressources_ia.json`` holds sourced, dated facts and nothing measured: suppliers, models,
+agents and ways to reach them are four separate lists that point to each other. The agents
+that the orchestrator drives read their models, rights and access here (``raccordes``): there
+is no second list. What this computer really observes stays in the user's data: results per
+model (``AgentPool``) and the offers last read (``Releve``).
+
+``python ressources.py`` lists the sheets whose official sources are due for another reading.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import date
+from functools import lru_cache
+from pathlib import Path
+
+FICHIER = Path(__file__).resolve().parent / 'ressources_ia.json'
+ETATS = {'raccordee': 'Raccordées', 'raccordable': 'Raccordables avec votre accord',
+         'etude': 'À étudier', 'incompatible': 'Incompatibles ou en double'}
+MODES = {'abonnement': 'Abonnement existant', 'gratuit': 'Gratuit, quota renouvelable', 'local': 'Sur ce PC, sans quota',
+         'payant': 'API payante, désactivée', 'inconnu': 'Conditions non précisées'}
+INTERFACES = ('cli', 'api', 'local', 'application')
+PERIME_JOURS = 90
+
+
+def verifier(data):
+    """Refuse a broken referential: a wrong sheet would drive a real choice."""
+    def exiger(vrai, quoi):
+        if not vrai:
+            raise ValueError('Référentiel des IA : ' + quoi)
+    exiger(data.get('version') == 1, 'version inconnue')
+    for nom, fiche in data['modeles'].items():
+        exiger(fiche['fournisseur'] in data['fournisseurs'], f'fournisseur du modèle {nom}')
+        exiger(fiche['niveau'] in (1, 2, 3), f'niveau du modèle {nom}')
+    for nom, fiche in data['agents'].items():
+        exiger(fiche['fournisseur'] in data['fournisseurs'], f'fournisseur de l’agent {nom}')
+    vus = set()
+    for acces in data['acces']:
+        nom = acces['id']
+        exiger(nom not in vus, f'accès en double : {nom}')
+        vus.add(nom)
+        exiger(acces['agent'] in data['agents'], f'agent de {nom}')
+        exiger(acces['etat'] in ETATS and acces['interface'] in INTERFACES, f'état ou interface de {nom}')
+        exiger(acces['raison'] and acces['cout'] and acces['sources'], f'raison, coût ou source de {nom}')
+        date.fromisoformat(acces['verifie'])
+        exiger(acces['mode'] in MODES, f'mode d’accès de {nom}')
+        # Paid by use: listed so that it is known, never driven.
+        exiger(acces['mode'] != 'payant' or acces['etat'] != 'raccordee', f'{nom} est payant à l’usage')
+        exiger(acces['etat'] != 'raccordee' or acces['installation']['source'].startswith('https://'), f'installation de {nom}')
+        exiger((acces['etat'] == 'raccordee') == bool(acces.get('adaptateur')), f'raccordement de {nom}')
+        noms = [m['nom'] for m in acces.get('modeles', [])]
+        exiger(len(noms) == len(set(noms)), f'modèle en double dans {nom}')
+        exiger(all(m['modele'] in data['modeles'] for m in acces.get('modeles', [])), f'modèle de {nom}')
+        exiger(bool(noms) or not acces.get('adaptateur'), f'modèles de {nom}')
+    return data
+
+
+@lru_cache(maxsize=1)
+def referentiel():
+    return verifier(json.loads(FICHIER.read_text(encoding='utf-8')))
+
+
+def raccordes():
+    """Ways the orchestrator can really use, in order of priority."""
+    return sorted((a for a in referentiel()['acces'] if a.get('adaptateur')), key=lambda a: a['priorite'])
+
+
+def acces(ident):
+    return next(a for a in referentiel()['acces'] if a['id'] == ident)
+
+
+def ancien(ident):
+    """Label of an access that past missions used and that no longer exists."""
+    return referentiel().get('retires', {}).get(ident, '')
+
+
+def autres():
+    """{state: [(name, supplier, sheet)]} of everything the orchestrator does not drive."""
+    data, rangees = referentiel(), {}
+    for fiche in sorted(data['acces'], key=lambda a: (a['priorite'] or 9)):
+        if not fiche.get('adaptateur'):
+            agent = data['agents'][fiche['agent']]
+            rangees.setdefault(fiche['etat'], []).append(
+                (agent['nom'], data['fournisseurs'][agent['fournisseur']], fiche))
+    return {etat: rangees[etat] for etat in ETATS if etat in rangees}
+
+
+def perimees(jour=None):
+    """Sheets to read again in their official sources: a targeted update, never a new census."""
+    jour = jour or date.today()
+    return [a for a in referentiel()['acces'] if (jour - date.fromisoformat(a['verifie'])).days > PERIME_JOURS]
+
+
+class Releve:
+    """Models each connected tool offers now, read for free, and what changed since the last time.
+
+    A new model is only announced: it never enters a choice before it has a sheet.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def lire(self):
+        try:
+            data = json.loads(self.path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def noter(self, ident, offerts, jour=None):
+        data, offerts = self.lire(), sorted(set(offerts))
+        avant = data.get(ident) or {}
+        connus = set(avant.get('connus') or offerts)
+        data[ident] = {'le': (jour or date.today()).isoformat(), 'offerts': offerts,
+                       'connus': sorted(connus | set(offerts)),
+                       'nouveaux': sorted(set(avant.get('nouveaux', ())) & set(offerts) | set(offerts) - connus)}
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix('.tmp')
+            tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, self.path)
+        except OSError:
+            pass   # information only
+
+    def recent(self, ident, jour=None):
+        """Already read today: one free reading a day is enough."""
+        return self.lire().get(ident, {}).get('le') == (jour or date.today()).isoformat()
+
+    def changements(self, ident):
+        vu = self.lire().get(ident)
+        if not vu:
+            return []
+        prevus = {m['nom'] for m in acces(ident)['modeles'] if m['nom']}
+        lignes = []
+        if prevus - set(vu['offerts']):
+            lignes.append('N’est plus proposé : ' + ', '.join(sorted(prevus - set(vu['offerts']))) + '.')
+        neufs = [n for n in vu['nouveaux'] if n not in prevus]
+        if neufs:
+            lignes.append('Nouveau, à évaluer avant tout usage : ' + ', '.join(neufs[:5])
+                          + (f' et {len(neufs) - 5} autres' if len(neufs) > 5 else '') + '.')
+        return lignes
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    dues = perimees()
+    print(f'{len(referentiel()["acces"])} accès, {len(dues)} à relire.')
+    for fiche in dues:
+        print(f'- {fiche["id"]} (lu le {fiche["verifie"]}) : ' + ', '.join(fiche['sources']))

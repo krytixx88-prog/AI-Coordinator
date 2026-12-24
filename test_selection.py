@@ -66,7 +66,7 @@ def test_a_model_that_keeps_failing_is_replaced_by_the_next_one_until_forgotten(
         assert team.select(level=ECONOMY, write=True).agent.model == 'leger'
         team.refute('famille/leger', 'contrôle')
     found = team.select(level=ECONOMY, write=True)
-    assert found.agent.model == 'moyen' and 'plus léger a échoué' in found.reason
+    assert found.agent.model == 'moyen' and 'avant lui a échoué' in found.reason
     assert team.select(level=ECONOMY).agent.model == 'leger'                  # reading is another matter
     assert team.observed('famille')['leger'][:2] == (0, 2)
     team.forget()
@@ -230,7 +230,8 @@ def test_an_older_mission_database_is_kept(tmp_path):
     db = sqlite3.connect(runs.path)
     db.executescript("DROP TABLE calls; ALTER TABLE runs DROP COLUMN waiting; ALTER TABLE steps DROP COLUMN model;"
                      "ALTER TABLE steps DROP COLUMN level; ALTER TABLE steps DROP COLUMN reason;"
-                     "ALTER TABLE steps DROP COLUMN partial; PRAGMA user_version=2;"
+                     "ALTER TABLE steps DROP COLUMN partial; ALTER TABLE steps DROP COLUMN activity;"
+                     "ALTER TABLE steps DROP COLUMN seen_at; PRAGMA user_version=2;"
                      "INSERT INTO authors VALUES('f','claude',3.0);")
     db.close()
     again = orchestrator.RunStore(runs.path)

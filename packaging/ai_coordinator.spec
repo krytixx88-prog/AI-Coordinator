@@ -14,7 +14,7 @@ analyse = Analysis(
     [str(racine / "packaging" / "lancement.py")],
     pathex=[str(racine / "src"), str(racine / "executor" / "src"), str(racine)],
     datas=[(str(racine / "src" / "ai_coordinator_gui" / "assets"), "ai_coordinator_gui/assets"),
-           (str(racine / "docs" / "VEILLE_OUTILS.md"), "docs"),
+           (str(racine / "docs" / "VEILLE_OUTILS.md"), "docs"), (str(racine / "ressources_ia.json"), "."),
            (str(racine / "THIRD_PARTY_NOTICES.md"), "."), *licences],
     hiddenimports=["ai_coordinator.executor"],
     excludes=["tkinter", "pytest", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtPdf"],

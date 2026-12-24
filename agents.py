@@ -38,11 +38,12 @@ _EXECUTOR = Path(__file__).resolve().parent / 'executor' / 'src'
 if _EXECUTOR.is_dir() and str(_EXECUTOR) not in sys.path:
     sys.path.append(str(_EXECUTOR))
 
+import ressources  # noqa: E402
 from ai_coordinator.executor.report import redact_secrets  # noqa: E402
 from ai_coordinator.executor.windows_job import WindowsJobObject  # noqa: E402
 
 READ, WRITE = 'read', 'write'
-MAX_OUTPUT_BYTES = 8_000_000
+MAX_OUTPUT_BYTES = 32_000_000   # Claude streams its answer piece by piece
 # Variables that would switch a CLI to separately billed API usage, or make it
 # believe it runs inside another session.
 _BLOCKED_ENV = re.compile(
@@ -104,13 +105,42 @@ def child_env(extra=None):
     return env
 
 
-def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=None):
-    """Run one confined process tree; return (code, stdout, stderr)."""
+class _Follower:
+    """Reads what a running tool has already written, through its own handle, and says what it is doing."""
+
+    def __init__(self, name, watch, describe):
+        self.watch, self.describe, self.rest = watch, describe, b''
+        flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_TEMPORARY', 0)
+        self.fd = os.open(name, flags)
+
+    def read(self):
+        """True when the tool wrote something since the last look."""
+        data = os.read(self.fd, 4_000_000)
+        if not data:
+            return False
+        *lines, self.rest = (self.rest + data).split(b'\n')
+        said = None
+        for line in lines:
+            if line.lstrip().startswith(b'{'):
+                try:
+                    said = self.describe(json.loads(line)) or said
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    continue   # an unknown event is still a sign of life
+        self.watch(said)
+        return True
+
+
+def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=None, watch=None,
+                describe=lambda event: None, quiet=None):
+    """Run one confined process tree; return (code, stdout, stderr).
+
+    ``watch(text or None)`` is told each time the tool writes; ``quiet`` seconds without a word stop it.
+    """
     if cancel is not None and cancel.is_set():
         raise AgentError('cancelled', 'Arrêt demandé.')
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     job = None
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+    with tempfile.NamedTemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=out, stderr=err,
                                     cwd=cwd, env=env if env is not None else child_env(),
@@ -137,18 +167,28 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
         writer.start()
         deadline = time.monotonic() + timeout
         problem = None
+        follower = _Follower(out.name, watch, describe) if watch is not None else None
+        heard, look = time.monotonic(), 0.0
         try:
             while proc.poll() is None:
+                if follower is not None and time.monotonic() >= look:
+                    look = time.monotonic() + 0.5
+                    if follower.read():
+                        heard = time.monotonic()
                 if cancel is not None and cancel.is_set():
                     problem = AgentError('cancelled', 'Arrêt demandé.')
                 elif time.monotonic() >= deadline:
                     problem = AgentError('timeout', f'Aucune réponse en {timeout:.0f} s.')
+                elif quiet and follower is not None and time.monotonic() - heard >= quiet:
+                    problem = AgentError('timeout', f'Aucun signe d’activité pendant {quiet / 60:.0f} min : interrompu.')
                 elif os.fstat(out.fileno()).st_size > MAX_OUTPUT_BYTES:
                     problem = AgentError('output_limit', 'Sortie trop volumineuse.')
                 if problem:
                     break
                 time.sleep(0.1)
         finally:
+            if follower is not None:
+                os.close(follower.fd)
             if job is not None:
                 job.terminate()
                 job.close()
@@ -165,6 +205,24 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
         err.seek(0)
         return (proc.returncode, out.read(MAX_OUTPUT_BYTES).decode('utf-8', 'replace'),
                 err.read(200_000).decode('utf-8', 'replace'))
+
+
+def _doing(tool, given):
+    """One tool call in plain words: the file or the search, never the content."""
+    name = str(tool or '').lower()
+    path = str(given.get('file_path') or given.get('filePath') or given.get('path') or '').replace('\\', '/')
+    parts = path.rstrip('/').split('/')[-2:]
+    # The private copy's own folder means nothing to the user.
+    place = '/'.join(p for i, p in enumerate(parts) if i or p not in ('depot', 'verification'))
+    if name in ('edit', 'write', 'patch', 'multiedit', 'apply_patch'):
+        return f'Modifie {place}' if place else 'Modifie des fichiers'
+    if name in ('grep', 'glob', 'list', 'ls'):
+        return 'Cherche dans le projet' + (f' ({place})' if place else '')
+    if name == 'read':
+        return f'Lit {place}' if place else 'Lit le projet'
+    if name in ('bash', 'command', 'shell'):
+        return 'Lance une commande : ' + redact_secrets(str(given.get('command') or ''))[:80]
+    return 'Met sa réponse en forme' if name == 'structuredoutput' else f'Utilise {tool}' if tool else None
 
 
 def json_lines(text):
@@ -340,9 +398,19 @@ class Model:
     source: str
 
 
+def described(ident):
+    """Label, supplier, access, note, rights and models of an agent, from the central referential."""
+    sheet, known = ressources.acces(ident), ressources.referentiel()['modeles']
+    models = tuple(Model(m['nom'], known[m['modele']]['niveau'], m['effort'], m['effort_ecriture'],
+                         known[m['modele']]['annonce'], known[m['modele']]['sources'][0]) for m in sheet['modeles'])
+    return (sheet['libelle'], sheet['societe'], sheet['acces'], sheet['note'], sheet['ecriture'],
+            sheet['abonnement'], models, any(m.level == ADVANCED for m in models))
+
+
 class Agent:
     id = label = provider = access = ''
-    models = ()           # lighter models of the same account, when the tool offers them
+    models = ()           # models of the same account, from the central referential
+    withdrawn = frozenset()  # models of the referential the tool no longer proposes
     model = None
     advanced = False      # suited to complex reasoning and changes
     can_write = True
@@ -364,11 +432,26 @@ class Agent:
     def levels(self):
         return sorted(m.level for m in self.models) or [ADVANCED if self.advanced else ECONOMY]
 
+    def offers(self):
+        """Names of the models the tool proposes now, without calling any; None when it cannot tell."""
+        return None
+
+    def variants(self, level):
+        """(level, agent set to this model) for each model still offered from this level up."""
+        return [(m.level, self._with(m)) for m in sorted(self.models, key=lambda m: m.level)
+                if m.level >= level and m.name not in self.withdrawn]
+
+    def using(self, name):
+        """The same agent set to this model name."""
+        found = next((m for m in self.models if (m.name or '') == (name or '')), None)
+        return self._with(found) if found else self
+
     def fitted(self, level):
-        """The same agent with its model of this level."""
+        """The same agent with its first model of this level."""
         found = next((m for m in self.models if m.level == level), None)
-        if found is None:
-            return self
+        return self._with(found) if found else self
+
+    def _with(self, found):
         same = copy.copy(self)
         same.model, same.effort, same.write_effort = found.name, found.effort, found.write_effort
         return same
@@ -380,6 +463,24 @@ class Agent:
     def lighter(self):
         """The same agent for work whose facts are already gathered: less reflection, when it can."""
         return self
+
+    watch = None      # called with what the tool is really doing, or None for a mere sign of life
+    QUIET_S = None    # silence that proves a stall, only for tools known to report continuously
+
+    def watched(self, watch):
+        same = copy.copy(self)
+        same.watch = watch
+        return same
+
+    @staticmethod
+    def describe(event):
+        """Short French words for one event of the tool, or None."""
+        return None
+
+    def _process(self, argv, **options):
+        if self.watch is None:
+            return run_process(argv, **options)
+        return run_process(argv, watch=self.watch, describe=self.describe, quiet=self.QUIET_S, **options)
 
     def run(self, prompt, *, cwd, mode=READ, schema=None, timeout=1200.0, cancel=None):
         if mode == WRITE and not self.can_write:
@@ -394,18 +495,11 @@ class Agent:
 
 
 class ClaudeAgent(Agent):
-    id, label, provider = 'claude', 'Claude', 'Anthropic'
-    access = 'Abonnement Claude, via Claude Code'
-    advanced = subscription = True
-    note = ("Gardez « usage credits » désactivé dans claude.ai > Settings > Usage. "
-            "Chaque réponse indique si elle a été facturée : l'application s'arrête dans ce cas.")
-    CREDIT_MARGIN = 0.9  # with paid credits on the account, stop well before them
-    _DOCS = 'platform.claude.com/docs, lu le 24/12/2026'
+    id = 'claude'
     # Aliases follow the provider's current versions; the answer says which one really worked.
-    models = (
-        Model('haiku', ECONOMY, 'medium', 'medium', 'tâches rapides et nombreuses', _DOCS),
-        Model('sonnet', STANDARD, 'medium', 'medium', 'meilleur équilibre entre vitesse et intelligence', _DOCS),
-        Model('opus', ADVANCED, 'high', 'medium', 'code et travaux longs', _DOCS))
+    label, provider, access, note, can_write, subscription, models, advanced = described('claude')
+    QUIET_S = 600.0
+    CREDIT_MARGIN = 0.9  # with paid credits on the account, stop well before them
 
     def __init__(self, executable=None, model='opus', effort='high', write_effort='medium'):
         self.executable = executable or shutil.which('claude')
@@ -441,6 +535,15 @@ class ClaudeAgent(Agent):
             return AgentStatus('unavailable', 'Connexion facturée à l’usage refusée : '
                                'utilisez la connexion par abonnement.')
         return self.read_limits(self._limits)
+
+    @staticmethod
+    def describe(event):
+        if event.get('type') == 'assistant':
+            for block in (event.get('message') or {}).get('content') or []:
+                if block.get('type') == 'tool_use':
+                    return _doing(block.get('name'), block.get('input') or {})
+        block = (event.get('event') or {}).get('content_block') or {}
+        return {'thinking': 'Réfléchit', 'text': 'Rédige sa réponse'}.get(block.get('type'))
 
     def written_once(self):
         same = copy.copy(self)
@@ -482,7 +585,8 @@ class ClaudeAgent(Agent):
         if not known.ready:
             raise AgentError('quota', known.detail, reset_at=known.reset_at)
         tools = 'Read,Grep,Glob' + (',Edit,Write' if mode == WRITE else '')
-        argv = [self.executable, '-p', '--output-format', 'json', '--verbose', '--restricted',
+        argv = [self.executable, '-p', '--output-format', 'stream-json', '--include-partial-messages',
+                '--verbose', '--restricted',
                 '--strict-mcp-config', '--no-session-persistence', '--tools', tools,
                 '--permission-mode', 'acceptEdits' if mode == WRITE else 'dontAsk',
                 '--model', self.model,
@@ -492,13 +596,10 @@ class ClaudeAgent(Agent):
                        'text around it. Do not draft it beforehand.\n' + json.dumps(schema))
         elif schema is not None:
             argv += ['--json-schema', json.dumps(schema)]
-        code, out, err = run_process(argv, stdin=prompt, cwd=cwd, timeout=timeout, cancel=cancel)
-        try:
-            messages = json.loads(out)
-        except ValueError:
-            raise _failure(err or out, 'Réponse illisible de Claude.') from None
-        messages = [m for m in (messages if isinstance(messages, list) else [messages])
-                    if isinstance(m, dict)]
+        code, out, err = self._process(argv, stdin=prompt, cwd=cwd, timeout=timeout, cancel=cancel)
+        messages = [m for m in json_lines(out) if m.get('type') != 'stream_event']
+        if not messages:
+            raise _failure(err or out, 'Réponse illisible de Claude.')
         answer = next((m for m in reversed(messages) if m.get('type') == 'result'), {})
         limits = [m['rate_limit_info'] for m in messages
                   if m.get('type') == 'rate_limit_event' and isinstance(m.get('rate_limit_info'), dict)]
@@ -536,16 +637,9 @@ class ClaudeAgent(Agent):
 
 
 class CodexAgent(Agent):
-    id, label, provider = 'codex', 'Codex', 'OpenAI'
-    access = 'Abonnement ChatGPT, via Codex'
-    advanced = subscription = True
-    note = 'Refusé si le forfait est épuisé ou proche de crédits payants.'
+    id = 'codex'
+    label, provider, access, note, can_write, subscription, models, advanced = described('codex')
     CREDIT_MARGIN = 90  # with paid credits on the account, stop well before them
-
-    _DOCS = 'codex app-server model/list, lu le 24/12/2026'
-    models = (
-        Model('gpt-6.2-sol', STANDARD, 'medium', 'medium', 'rapide, code et travail courant', _DOCS),
-        Model(None, ADVANCED, 'high', 'high', 'modèle par défaut de Codex, le plus capable', _DOCS))
 
     def __init__(self, executable=None, model=None, effort='high'):
         self.executable = executable or self.find()
@@ -562,6 +656,12 @@ class CodexAgent(Agent):
         return max(candidates, key=os.path.getmtime) if candidates else None
 
     def rate_limits(self, timeout=25.0):
+        return self._ask_server('account/rateLimits/read', timeout)
+
+    def offers(self):
+        return [m['model'] for m in self._ask_server('model/list', 25.0, {}).get('data', []) if m.get('model')]
+
+    def _ask_server(self, method, timeout, params=None):
         """Ask the local Codex app-server; no model call, no consumption."""
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         proc = subprocess.Popen([self.executable, 'app-server'], stdin=subprocess.PIPE,
@@ -581,7 +681,7 @@ class CodexAgent(Agent):
                 message = next(json_lines(line.decode('utf-8', 'replace')), {})
                 if message.get('id') == 1:
                     send({'method': 'initialized'})
-                    send({'id': 2, 'method': 'account/rateLimits/read'})
+                    send({'id': 2, 'method': method, **({} if params is None else {'params': params})})
                 elif message.get('id') == 2:
                     if 'result' not in message:
                         raise AgentError('failed', 'Quota Codex non communiqué.')
@@ -632,6 +732,16 @@ class CodexAgent(Agent):
             return AgentStatus('quota', 'Suspendu avant des crédits payants.' + until, quota, reset)
         return AgentStatus('ready', 'Connecté avec ChatGPT.', quota, reset, paid, used=used / 100)
 
+    @staticmethod
+    def describe(event):
+        item = event.get('item') or {}
+        kind = item.get('type')
+        if kind == 'command_execution':
+            return _doing('command', {'command': item.get('command')})
+        if kind == 'file_change':
+            return _doing('edit', {'path': next((c.get('path') for c in item.get('changes') or []), '')})
+        return {'reasoning': 'Réfléchit', 'agent_message': 'Rédige sa réponse'}.get(kind)
+
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         state = self.status()
         if not state.ready:
@@ -651,7 +761,7 @@ class CodexAgent(Agent):
                 path = os.path.join(tmp, 'schema.json')
                 Path(path).write_text(json.dumps(schema), encoding='utf-8')
                 argv += ['--output-schema', path]
-            code, out, err = run_process(argv + ['-'], stdin=prompt, cwd=cwd,
+            code, out, err = self._process(argv + ['-'], stdin=prompt, cwd=cwd,
                                          timeout=timeout, cancel=cancel)
             usage, problem = {}, ''
             for event in json_lines(out):
@@ -672,17 +782,14 @@ class CodexAgent(Agent):
 
 
 class OpenCodeAgent(Agent):
-    id, label, provider = 'subq', 'SubQ', 'OpenCode Zen (gratuit)'
-    access = 'Modèle gratuit SubQ Savant, via OpenCode'
-    note = ('Service gratuit tiers : le contenu utile du projet lui est envoyé. '
-            'Activez-le seulement si cela vous convient.')
+    id = 'opencode'
+    label, provider, access, note, can_write, subscription, models, advanced = described('opencode')
 
-    def __init__(self, executable=None, model='opencode/subq-savant-1.4-free'):
-        if not model.endswith('-free'):
+    def __init__(self, executable=None, model=None):
+        self.model = model or self.models[0].name
+        if not all(name.endswith('-free') for name in (self.model, *(m.name for m in self.models))):
             raise ValueError('Seuls les modèles gratuits « -free » sont autorisés.')
         self.executable = executable or self.find()
-        self.model = model
-        self._listed = None
 
     @staticmethod
     def find():
@@ -693,15 +800,25 @@ class OpenCodeAgent(Agent):
     def status(self):
         if not self.executable:
             return AgentStatus('absent', 'OpenCode introuvable.')
-        if self._listed is None:
-            try:
-                _, out, _ = run_process([self.executable, 'models'], timeout=60)
-            except AgentError as exc:
-                return AgentStatus('unknown', str(exc))
-            self._listed = self.model in out.split()
-        if not self._listed:
-            return AgentStatus('unavailable', f'{self.model} n’est plus proposé gratuitement.')
-        return AgentStatus('ready', 'Modèle gratuit disponible.', 'Non communiqué')
+        try:
+            offered = self.offers()
+        except AgentError as exc:
+            return AgentStatus('unknown', str(exc))
+        self.withdrawn = {m.name for m in self.models} - set(offered)
+        if len(self.withdrawn) == len(self.models):
+            return AgentStatus('unavailable', 'Ces modèles ne sont plus proposés gratuitement.')
+        return AgentStatus('ready', 'Modèle gratuit proposé ; sa limite n’est connue qu’au refus.', 'Non communiqué')
+
+    def offers(self):
+        _, out, _ = run_process([self.executable, 'models'], timeout=60)
+        return [name for name in out.split() if name.endswith('-free')]
+
+    @staticmethod
+    def describe(event):
+        part = event.get('part') or {}
+        if event.get('type') == 'tool_use':
+            return _doing(part.get('tool'), (part.get('state') or {}).get('input') or {})
+        return {'step_start': 'Réfléchit', 'text': 'Rédige sa réponse'}.get(event.get('type'))
 
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         deny = ('bash', 'webfetch', 'websearch', 'external_directory', 'task', 'skill')
@@ -712,7 +829,7 @@ class OpenCodeAgent(Agent):
                        'sans texte autour :\n' + json.dumps(schema, ensure_ascii=False))
         argv = [self.executable, 'run', '--standalone', '--format', 'json', '-m', self.model]
         env = child_env({'OPENCODE_CONFIG_CONTENT': json.dumps({'permission': permission})})
-        code, out, err = run_process(argv, stdin=prompt, cwd=cwd, env=env,
+        code, out, err = self._process(argv, stdin=prompt, cwd=cwd, env=env,
                                      timeout=timeout, cancel=cancel)
         messages, cost, usage, problem = {}, 0.0, {}, ''
         for event in json_lines(out):
@@ -735,20 +852,28 @@ class OpenCodeAgent(Agent):
 
 
 class OllamaAgent(Agent):
-    id, label, provider = 'ollama', 'Ollama', 'Local'
-    access = 'Modèle local gratuit'
-    can_write = False
-    note = 'Petit modèle local : réservé aux analyses simples.'
+    id = 'ollama'
+    label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
 
     def __init__(self, model=None):
-        self.model = model or os.environ.get('AI_COORDINATOR_MODEL') or 'qwen3.5:9b'
+        self.model = model or os.environ.get('AI_COORDINATOR_MODEL') or self.models[0].name
+        if self.model not in [m.name for m in self.models]:
+            self.models = ()   # the user's own model: no sheet, so nothing is claimed about it
+
+    @staticmethod
+    def installed():
+        place = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')
+        return bool(shutil.which('ollama') or os.path.isfile(place))
+
+    def offers(self):
+        import urllib.request
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
+            return [m.get('name') for m in json.load(answer).get('models', [])]
 
     def status(self):
-        import urllib.request
         try:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
-                names = {m.get('name') for m in json.load(answer).get('models', [])}
+            names = self.offers()
         except (OSError, ValueError):
             return AgentStatus('unavailable', 'Ollama n’est pas démarré.')
         if self.model not in names:
@@ -780,17 +905,88 @@ class OllamaAgent(Agent):
         return text, None, 0.0, {}
 
 
-# Checked on this machine but not driven: no fake connection is offered.
-NOT_CONNECTED = (
-    ('Antigravity', 'Google', 'CLI agy installée, connexion Google requise ; pilotage non validé.'),
-    ('Kilo Code', 'Kilo', 'Compte connecté, mais aucun modèle identifié comme gratuit : exclu.'),
-    ('ChatGPT (application)', 'OpenAI',
-     'Pas d’interface locale officielle ; accessible ici par Codex, avec le même abonnement.'),
-)
+class AntigravityAgent(Agent):
+    """Google's official tool. Its rules allow another program to call it, never as a bare model proxy."""
+    id = 'antigravity'
+    label, provider, access, note, can_write, subscription, models, advanced = described('antigravity')
+
+    def __init__(self, executable=None):
+        self.executable = executable or self.find()
+        self.model = self.models[0].name
+
+    @staticmethod
+    def find():
+        path = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe')
+        return path if os.path.isfile(path) else shutil.which('agy')
+
+    def status(self):
+        if not self.executable:
+            return AgentStatus('absent', 'Antigravity CLI introuvable.')
+        try:
+            _, out, err = run_process([self.executable, 'usage', '--json'], timeout=30)
+            answer = extract_object(out or err)
+        except AgentError as exc:
+            return AgentStatus('unknown', str(exc))
+        return self.read_limits(answer)
+
+    @staticmethod
+    def read_limits(answer):
+        if answer.get('status') != 'SUCCESS':
+            text = str(answer.get('error') or 'État non communiqué.')
+            return AgentStatus('signed_out' if _AUTH.search(text) else 'unknown', redact_secrets(text)[:200])
+        groups = ((answer.get('command') or {}).get('data') or {}).get('groups') or []
+        # Claude and others have their own group on paid plans: only Google's models are used here.
+        buckets = [b for g in groups if 'gemini' in str(g.get('name', '')).lower() for b in g.get('buckets') or []
+                   if isinstance(b.get('remaining_fraction'), (int, float))]
+        if not buckets:
+            return AgentStatus('unknown', 'Quota Antigravity non communiqué.')
+        worst = min(buckets, key=lambda b: b['remaining_fraction'])
+        used = 1 - worst['remaining_fraction']
+        reset = _deadline(worst['reset_time']) if worst.get('reset_time') else None
+        quota = f'{100 * used:.0f} % utilisé'
+        if used >= 1:
+            return AgentStatus('quota', 'Quota gratuit épuisé.' + (f' Disponible le {_when(reset)}.' if reset else ''),
+                               quota, reset)
+        return AgentStatus('ready', 'Connecté avec votre compte Google.', quota, reset, used=used)
+
+    def offers(self):
+        _, out, _ = run_process([self.executable, 'models'], timeout=60)
+        return [line.split('\t')[0].strip() for line in out.splitlines() if '\t' in line]
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+        state = self.status()
+        if not state.ready:
+            kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable'}
+            raise AgentError(kinds.get(state.state, 'failed'), state.detail, reset_at=state.reset_at)
+        argv = [self.executable, '--model', self.model, '--mode', 'plan', '--sandbox',
+                '--input-format', 'stream-json', '--output-format', 'stream-json']
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            if schema is not None:
+                path = Path(folder) / 'schema.json'
+                path.write_text(json.dumps(schema), encoding='utf-8')
+                argv += ['--json-schema', str(path)]
+            line = json.dumps({'event': 'user', 'message': {'content': prompt}}, ensure_ascii=False) + '\n'
+            code, out, err = self._process(argv, stdin=line, cwd=cwd, timeout=timeout, cancel=cancel)
+        result = next((e.get('result') or {} for e in json_lines(out) if e.get('event') == 'result'), {})
+        if code or result.get('status') != 'SUCCESS':
+            error = _failure(str(result.get('error') or err), 'Antigravity a échoué.')
+            if error.kind == 'quota' and not error.reset_at:
+                error.reset_at = self.status().reset_at
+            raise error
+        data = result.get('structured_output')
+        spent = result.get('usage') or {}
+        # The free plan has no paid credits; on a paid one nothing here proves the extra cost.
+        return (str(result.get('response') or ''), data if isinstance(data, dict) else None, None,
+                {'input_tokens': spent.get('input_tokens'), 'output_tokens': spent.get('output_tokens'),
+                 'model': self.model})
+
+
+ADAPTERS = {'claude': ClaudeAgent, 'codex': CodexAgent, 'antigravity': AntigravityAgent,
+            'opencode': OpenCodeAgent, 'ollama': OllamaAgent}
 
 
 def default_agents():
-    return [ClaudeAgent(), CodexAgent(), OpenCodeAgent(), OllamaAgent()]
+    return [ADAPTERS[sheet['adaptateur']]() for sheet in ressources.raccordes()]
 
 
 @dataclass(frozen=True)
@@ -807,6 +1003,7 @@ class AgentPool:
     TTL_S = 120.0
     TEMPORARY_FAILURE_S = 15.0
     FAILURE_CACHE_S = 1800.0
+    FRESH_DAYS = 60             # older results stay on record but no longer weigh
     STREAK, STREAK_DAYS = 2, 7  # as many work failures in a row, this recent, send an agent behind the others
 
     def __init__(self, settings_path, agents=None):
@@ -828,7 +1025,7 @@ class AgentPool:
             raw = {}
         return raw if isinstance(raw, dict) else {}
 
-    def record(self, agent_id, *, write, duration_s=None, error=None):
+    def record(self, agent_id, *, write, duration_s=None, error=None, model=''):
         """Keep the last ten outcomes of an agent, apart for reading and writing."""
         if error is not None and error.kind not in self.WORK_FAILURES:
             return
@@ -836,7 +1033,7 @@ class AgentPool:
             results = self._results()
             key = f"{agent_id}:{'write' if write else 'read'}"
             results[key] = [*results.get(key, []), {
-                'ok': error is None, 'at': time.time(), 'duration_s': duration_s,
+                'ok': error is None, 'at': time.time(), 'duration_s': duration_s, 'model': model,
                 'why': '' if error is None else error.kind}][-10:]
             self._save_results(results)
 
@@ -859,12 +1056,21 @@ class AgentPool:
                 self._save_results(results)
 
     def observed(self, agent_id):
-        """{model or '': (successes, attempts, median seconds)} really measured here, all work together."""
+        """{model or '': (successes, attempts, median seconds)} really measured here, all work together.
+
+        Results that are too old, or that came from an earlier version behind the same name, are kept
+        on record but not counted: they say nothing sure about what would answer now.
+        """
         found = {}
         for key, rows in self._results().items():
             name = key.rsplit(':', 1)[0]
             if name.split('/')[0] == agent_id:
                 found.setdefault(name.partition('/')[2], []).extend(rows)
+        for model, rows in found.items():
+            real = next((r['model'] for r in sorted(rows, key=lambda r: -r['at']) if r.get('model')), '')
+            found[model] = [r for r in rows if time.time() - r['at'] <= self.FRESH_DAYS * 86400
+                            and (not r.get('model') or r['model'] == real)]
+        found = {model: rows for model, rows in found.items() if rows}
         return {model: (sum(r['ok'] for r in rows), len(rows),
                         statistics.median([r['duration_s'] for r in rows if r['duration_s']] or [0]))
                 for model, rows in found.items()}
@@ -882,6 +1088,30 @@ class AgentPool:
                 break
             count += 1
         return count
+
+    def rediscover(self):
+        """Look again for tools that were absent, with the PATH an installer may just have changed."""
+        if os.name == 'nt':
+            import winreg
+            paths = os.environ.get('PATH', '').split(os.pathsep)
+            for root, place in ((winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'),
+                                (winreg.HKEY_CURRENT_USER, 'Environment')):
+                try:
+                    with winreg.OpenKey(root, place) as key:
+                        added = os.path.expandvars(winreg.QueryValueEx(key, 'Path')[0]).split(os.pathsep)
+                except OSError:
+                    continue
+                paths += [p for p in added if p and p not in paths]
+            os.environ['PATH'] = os.pathsep.join(paths)
+        for ident, agent in list(self.agents.items()):
+            if ident in ADAPTERS and type(agent) is ADAPTERS[ident] and getattr(agent, 'executable', True) is None:
+                again = type(agent)()
+                if again.executable:
+                    if isinstance(again, ClaudeAgent):
+                        again.remember_in(self.path.with_name('quota-claude.json'))
+                    with self._lock:
+                        self.agents[ident] = again
+                        self._cache.pop(ident, None)
 
     def settings(self):
         try:
@@ -1022,16 +1252,17 @@ class AgentPool:
         chosen = self.settings()['coordinator']
         found, away = [], []
         for agent in self.eligible(write=write, level=level, exclude=exclude):
-            if not agent.models:
-                options = [(agent.levels()[0], agent)]
-            else:
-                options = [(n, agent.fitted(n)) for n in agent.levels() if n >= level]
+            state = self.status(agent.id)
+            options = [(agent.levels()[0], agent)]
+            if agent.models:
+                # A coordinator chosen below the level keeps its own best model.
+                options = agent.variants(level) or (
+                    agent.variants(max(agent.levels())) if max(agent.levels()) < level else [])
                 options = [o for o in options if o[1].key not in exclude]
                 if not options:
                     continue
             late = [self.failing(o[1].key, write=write) >= self.STREAK for o in options]
             best = late.index(False) if False in late else 0
-            state = self.status(agent.id)
             if state.ready:
                 found.append((late[best], *options[best], state, best and late[0]))
             else:
@@ -1053,7 +1284,7 @@ class AgentPool:
         if agent.id == prefer:
             why.append('déjà au travail sur cette mission')
         if stepped:
-            why.append('le modèle plus léger a échoué plusieurs fois récemment')
+            why.append('le modèle essayé avant lui a échoué plusieurs fois récemment')
         if not agent.subscription:
             why.append('gratuit')
         if len(found) == 1:

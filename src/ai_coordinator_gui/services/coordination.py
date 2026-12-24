@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -36,11 +37,13 @@ class CoordinationService:
 
     def agents(self, *, refresh: bool = False) -> list[dict]:
         """État mesuré de chaque agent ; peut durer quelques secondes."""
-        from agents import NOT_CONNECTED
+        from ressources import MODES, acces, raccordes
 
+        known = {sheet["id"] for sheet in raccordes()}
+        self.pool.rediscover()
         settings = self.pool.settings()
         rows = []
-        for agent in self.pool.agents.values():
+        for agent in list(self.pool.agents.values()):
             state = self.pool.status(agent.id, refresh=refresh)
             rows.append({
                 "id": agent.id, "label": agent.label, "provider": agent.provider,
@@ -48,12 +51,114 @@ class CoordinationService:
                 "enabled": settings["enabled"][agent.id],
                 "coordinator": settings["coordinator"] == agent.id,
                 "state": state.state, "detail": state.detail, "quota": state.quota,
-                "models": self._models(agent)})
-        rows += [{"id": None, "label": label, "provider": provider, "access": "", "note": "",
-                  "advanced": False, "enabled": False, "coordinator": False,
-                  "state": "not_connected", "detail": detail, "quota": "—"}
-                 for label, provider, detail in NOT_CONNECTED]
+                "models": self._models(agent), "mode": "", "facts": [], "action": None})
+            if agent.id in known:
+                sheet = acces(agent.id)
+                proof, seen = self._proof(agent, sheet)
+                rows[-1].update(mode=MODES[sheet["mode"]], proof=proof,
+                                facts=self._facts(sheet, agent if state.ready else None, refresh),
+                                action=self._next_action(agent, sheet, state, settings["enabled"][agent.id], seen))
         return rows
+
+    def _proof(self, agent, sheet: dict) -> tuple[str, bool]:
+        """Meilleure preuve disponible : missions réelles, puis vérification, puis essai de mise au point."""
+        from method import plural
+
+        seen = self.pool.observed(agent.id).values()
+        ok, count = sum(s[0] for s in seen), sum(s[1] for s in seen)
+        if ok:
+            return f"Prouvé sur vos missions : {plural(ok, 'réussite')} sur {count} depuis {self.pool.FRESH_DAYS} jours.", True
+        check = self._read("verifications-agents.json").get(agent.id)
+        if check:
+            when = time.strftime("%d/%m à %H:%M", time.localtime(check["at"]))
+            return (f"Vérifié le {when} : {check['text']}", check["ok"])
+        return ("Essai de mise au point : " + sheet["preuve"] if sheet["preuve"] else
+                "Jamais vérifié : aucune réponse obtenue à ce jour."), False
+
+    @staticmethod
+    def _next_action(agent, sheet: dict, state, enabled: bool, proven: bool) -> dict | None:
+        """La seule action utile maintenant, expliquée ; rien ne part sans l'accord de l'utilisateur."""
+        how = sheet["installation"]
+        if state.state == "absent" or (agent.id == "ollama" and not state.ready and not agent.installed()):
+            return {"kind": "installer", "text": "Installer", "command": how["commande"], "source": how["source"],
+                    "hint": f"Ouvre l'installation officielle dans une fenêtre visible. {how['condition']}"}
+        if state.state == "signed_out" and how["connexion"]:
+            return {"kind": "connecter", "text": "Se connecter", "command": how["connexion"], "source": how["source"],
+                    "hint": f"Ouvre la connexion officielle : vous vous identifiez vous-même. {how['condition']}"}
+        if state.ready and enabled and not proven:
+            return {"kind": "verifier", "text": "Vérifier", "command": "", "source": "",
+                    "hint": "Pose une question de quelques lignes, sans contenu de vos projets, et contrôle la réponse."}
+        return None
+
+    @staticmethod
+    def open_official(command: str) -> None:
+        """Lance une commande du référentiel dans une fenêtre que l'utilisateur voit et contrôle."""
+        import ressources
+
+        known = {c for sheet in ressources.raccordes() for c in (sheet["installation"]["commande"], sheet["installation"]["connexion"])}
+        if not command or command not in known:
+            raise ValueError("Commande inconnue du référentiel.")
+        subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command", command],
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+    def verify_agent(self, agent_id: str) -> dict:
+        """Un vrai appel minuscule, sur un contenu inventé, dont la bonne réponse est connue."""
+        import tempfile
+
+        from agents import AgentError
+
+        if not self.pool.settings()["enabled"].get(agent_id):
+            raise ValueError("Autorisez d'abord cette IA.")
+        choice = self.pool.agents[agent_id]
+        schema = {"type": "object", "additionalProperties": False, "required": ["defaut", "correction"],
+                  "properties": {"defaut": {"type": "string"}, "correction": {"type": "string"}}}
+        text = ("Cette fonction Python doit rendre la moyenne d'une liste, et 0 si la liste est vide.\n"
+                "def moyenne(v):\n    return sum(v) / len(v)\n"
+                "Dis en une phrase courte quel cas échoue (defaut) et donne la ligne corrigée (correction). Ne lis aucun fichier.")
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+                result = choice.run(text, cwd=folder, schema=schema, timeout=180.0)
+            fix = result.data["correction"].lower()
+            good = "0" in fix and ("if" in fix or "or" in fix)
+            self.pool.record(choice.key, write=False, duration_s=result.duration_s, model=result.model,
+                             error=None if good else AgentError("invalid", "Réponse fausse."))
+            said = f"{'réponse juste' if good else 'réponse fausse'} en {result.duration_s:.0f} s ({result.model or choice.model or 'modèle par défaut'})."
+        except AgentError as exc:
+            good, said = False, f"pas de réponse. {exc}"
+            self.pool.report_failure(agent_id, exc)
+        found = {"at": time.time(), "ok": good, "text": said}
+        self._save("verifications-agents.json", agent_id, found)
+        return found
+
+    def other_resources(self) -> dict:
+        """Ce que le référentiel connaît sans que l'orchestrateur le pilote, par état."""
+        import ressources
+
+        return {ressources.ETATS[state]: [
+            {"name": name, "provider": provider, "reason": sheet["raison"], "use": sheet["usage"],
+             "mode": ressources.MODES[sheet["mode"]], "present": bool(sheet["programme"] and "shim" not in (shutil.which(sheet["programme"]) or "shim")),
+             "facts": f"{sheet['cout'].capitalize()} · quota : {sheet['quota']} · données : {sheet['donnees']}",
+             "sources": sheet["sources"], "checked": sheet["verifie"]} for name, provider, sheet in sheets]
+            for state, sheets in ressources.autres().items()}
+
+    def _facts(self, sheet: dict, agent, refresh: bool) -> list[str]:
+        """Conditions et offres, relues gratuitement une fois par jour quand l'outil répond."""
+        import ressources
+        from agents import AgentError
+
+        notes = ressources.Releve(self.data_dir / "ressources-relevees.json")
+        if agent and (refresh or not notes.recent(sheet["id"])):
+            try:
+                offered = agent.offers()
+            except (AgentError, OSError, ValueError):
+                offered = None   # l'état affiché dit déjà ce qui ne répond pas
+            if offered:
+                notes.noter(sheet["id"], offered)
+        lines = [f"Quota : {sheet['quota']}. Données : {sheet['donnees']}."]
+        lines += notes.changements(sheet["id"])
+        if any(old["id"] == sheet["id"] for old in ressources.perimees()):
+            lines.append(f"Fiche lue le {sheet['verifie']} : à relire dans ses sources officielles.")
+        return lines
 
     def _models(self, agent) -> list[str]:
         """Une ligne par modèle : son rôle annoncé par le fournisseur, puis ce qui a été observé ici."""
@@ -62,10 +167,10 @@ class CoordinationService:
 
         seen, lines = self.pool.observed(agent.id), []
         for model in agent.models or (Model("", agent.levels()[0], "", "", "", ""),):
-            ok, count, median = seen.get(agent.fitted(model.level).key.partition("/")[2], (0, 0, 0))
+            ok, count, median = seen.get(agent.using(model.name).key.partition("/")[2], (0, 0, 0))
             facts = (f"{plural(ok, 'réussite')} sur {plural(count, 'essai')}" + (f", {median:.0f} s en médiane" if median else "")
                      if count else "pas encore observé ici")
-            name = (model.name or "modèle par défaut").capitalize().replace("Gpt", "GPT") + ", niveau " if agent.models else "Niveau "
+            name = (model.name or "modèle par défaut").split("/")[-1].capitalize().replace("Gpt", "GPT") + ", niveau " if agent.models else "Niveau "
             lines.append(f"{name}{LEVELS[model.level]}" + (f" (annoncé : {model.declared})" if model.declared else "")
                          + f" · {facts}")
         return lines
@@ -74,7 +179,11 @@ class CoordinationService:
         if agent_id == "local":
             return "AI Coordinator"
         agent = self.pool.agents.get(agent_id)
-        return agent.label if agent else (agent_id or "À attribuer")
+        if agent is None and agent_id:
+            from ressources import ancien
+
+            return ancien(agent_id) or agent_id
+        return agent.label if agent else "À attribuer"
 
     # ---------------------------------------------------------- réflexion
 
@@ -667,6 +776,13 @@ class CoordinationService:
 
         now = now if now is not None else time.time()
         resumed = []
+        if any(run["state"] == "running" and run["id"] in self._active and not self.executing(run["id"])
+               for run in self.runs.runs()):
+            for run_id in self.runs.recover():
+                # Une seule relance : un vrai défaut se reproduirait et doit alors être montré.
+                again = not self.runs.run(run_id)["resumes"]
+                self.runs.update_run(run_id, message="Le travail s'est arrêté sans prévenir.",
+                                     resume_at=now if again else None)
         for run in self.runs.runs():
             if run["state"] != "suspended" or not run["auto_resume"] or self.executing(run["id"]):
                 continue
@@ -710,11 +826,78 @@ class CoordinationService:
         from orchestrator import elapsed, estimate, progress
 
         run, steps = self.runs.run(run_id), self.runs.steps(run_id)
-        left = None
+        left, executing = None, self.executing(run_id)
         if run["state"] == "running":
             left = estimate(steps, self.runs.durations())
         return {"run": run, "steps": steps, "progress": progress(steps),
-                "elapsed": elapsed(run), "left": left, "executing": self.executing(run_id)}
+                "elapsed": elapsed(run), "left": left, "executing": executing,
+                "now": self._situation(run, steps, executing)}
+
+    QUIET_S = 180.0  # au-delà, l'absence de signe est dite au lieu d'une activité supposée
+
+    def _situation(self, run: dict, steps: list[dict], executing: bool) -> dict:
+        """Ce que la mission fait ou attend vraiment : nature, titre, faits, action utile de l'utilisateur."""
+        state, message = run["state"], run["message"]
+        if state == "running" and not executing:
+            return {"kind": "blocage", "title": "Le travail s'est arrêté sans prévenir", "live": False, "action": "Aucune",
+                    "lines": ["L'application le relance d'elle-même dans la minute."]}
+        if state in ("running", "queued"):
+            active = [s for s in steps if s["state"] == "running"]
+            if not active:
+                return {"kind": "execution", "title": "Démarrage" if run["plan"] is None else "Passage à l'étape suivante",
+                        "live": executing, "action": "Aucune" if executing else "À démarrer",
+                        "lines": ["Préparation d'une copie privée du projet."] if executing and run["plan"] is None else []}
+            now, lines, relay, quiet = time.time(), [], False, False
+            calls = self.runs.calls(run["id"])
+            for step in active:
+                who = "Sans IA, sur ce PC" if step["agent"] == "local" else self.agent_label(step["agent"]) + (
+                    f" ({step['model']})" if step["model"] else "") if step["agent"] else "Choix de l'IA"
+                lost = next((c for c in reversed(calls) if c["step_id"] == step["id"]), None)
+                doing = step["activity"] or ("Consigne envoyée, première réponse attendue"
+                                             if step["agent"] not in ("", "local") else "En préparation")
+                lines.append((f"{step['title']} : " if len(active) > 1 else "") + f"{who}. {doing}.")
+                if lost and lost["outcome"] not in ("ok", "cancelled") and lost["at"] >= (step["running_since"] or 0):
+                    relay = True
+                    lines.append(f"Relais de {self.agent_label(lost['agent'])}"
+                                 + (f" ({lost['model']})" if lost["model"] else "") + ", qui n'a pas abouti.")
+                silence = now - (step["seen_at"] or step["running_since"] or now)
+                if silence >= self.QUIET_S:
+                    quiet = True
+                    lines.append(f"Aucun signe d'activité depuis {silence / 60:.0f} min. Sans réponse, "
+                                 + ("la commande sera arrêtée." if step["agent"] == "local" else
+                                    "une autre IA autorisée prendra le relais."))
+            return {"kind": "basculement" if relay else "execution", "live": not quiet, "lines": lines, "action": "Aucune",
+                    "title": active[0]["title"] if len(active) == 1 else f"{len(active)} étapes en parallèle"}
+        if state == "suspended":
+            if run["resume_at"]:
+                when = time.strftime("%d/%m à %H:%M", time.localtime(run["resume_at"]))
+                return {"kind": "attente", "title": f"Reprise automatique le {when}", "live": False, "action": "Aucune",
+                        "lines": [message, "L'application doit rester ouverte. Aucun crédit payant ne sera utilisé."]}
+            if run["waiting"] and run["auto_resume"]:
+                return {"kind": "attente", "title": "Attend une IA disponible et assez compétente", "live": False,
+                        "action": "Aucune", "lines": [message, "La mission repartira seule dès qu'une IA autorisée le permettra."]}
+            asked = message.startswith("À votre demande")
+            return {"kind": "suspension" if asked else "blocage", "live": False, "action": "Reprendre",
+                    "title": "Suspendue" if asked else "Arrêtée par un obstacle", "lines": [message]}
+        if state == "attention":
+            return {"kind": "decision", "title": "Votre décision est nécessaire", "live": False,
+                    "action": "Votre décision", "lines": [message]}
+        return {"kind": "fin", "title": "", "live": False, "action": "Aucune", "lines": [message]}
+
+    def request_text(self, run_id: str) -> list[tuple[str, str]]:
+        """La demande de l'utilisateur telle qu'il l'a écrite, ses réponses, puis ses décisions."""
+        run = self.runs.run(run_id)
+        rows = {f["id"]: f for f in self.store.framings(run["project_id"])}
+        chain, current = [], rows.get(run["framing_id"])
+        while current is not None:
+            chain.insert(0, current)
+            current = rows.get(current["parent_id"])
+        if not chain:
+            return []
+        said = [("Votre demande", chain[0]["idea"])]
+        said += [("Votre réponse", f["reason"]) for f in chain[:-1] if f["reason"]]
+        decided = "\n".join((chain[-1]["reason"] or "").splitlines()[1:])
+        return said + ([("Vos décisions", decided)] if decided else [])
 
     def shutdown(self, timeout_s: float = 30.0) -> bool:
         """Suspend proprement toute activité ; elle pourra reprendre plus tard."""

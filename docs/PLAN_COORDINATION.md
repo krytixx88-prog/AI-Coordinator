@@ -204,6 +204,32 @@ Limites : la part de quota économisée n'est pas mesurable, le fournisseur ne d
 son modèle courant attendent le retour du forfait (26/12). La base des missions passe à la version 3 : une version
 antérieure de l'application refuse de l'ouvrir, revenir en arrière demande la sauvegarde d'avant installation.
 
+### Chantier de consolidation — retours d'usage du 24 décembre
+Principe commun, demandé par l'utilisateur : la complexité technique reste au coordinateur. L'utilisateur garde l'initiative
+et n'est sollicité que pour un arbitrage indispensable, expliqué simplement. Jamais d'échec masqué, de test désactivé
+arbitrairement, d'activité simulée, de donnée inventée ni de dépense sans accord explicite. Réutiliser l'existant, aucun
+système parallèle.
+
+| Lot | Exigences | État |
+|---|---|---|
+| C1 Missions | Cause du blocage à 11 % ; étape active, agent, modèle et activité réels ; attente, relais, suspension et blocage distincts ; demande complète ; durées cohérentes | En validation |
+| C2 Tests autonomes | Choix, lancement, adaptation et analyse des tests par le coordinateur ; échecs anciens, nouveaux et instables distingués ; commandes dans « Diagnostic avancé » | En validation |
+| C3 Ressources IA (SW2) | Référentiel central unique ; quotas gratuits, abonnements, IA locales, API payantes désactivées ; détection, installation assistée, connexion guidée, vérification ; retour des agents redevenus disponibles | À faire |
+| C4 Observations | Disponibilités, capacités et performances actualisées d'après les missions réelles ; ancienneté prise en compte ; réinitialisation dans le diagnostic avancé, avec confirmation | À faire |
+| C5 Outils | Veille sobre (versions, licences, sécurité) distincte des mises à jour ; pertinence par projet : déjà exploité, pertinent, à évaluer, non nécessaire ; « Évaluer pour ce projet », « Intégrer au projet » par le moteur de missions ; bénéfices estimés et démontrés séparés | À faire |
+| C6 Télémétrie | Événements réels locaux, asynchrones, bornés, sans secret ni envoi ; corrélation, anomalies, rapports, reproduction, comparaison entre versions | À faire |
+| C7 Ergonomie | Actions techniques hors des écrans courants ; infobulles sur les actions non évidentes | À faire |
+
+**C1, cause prouvée.** Mission réelle `31111c0a`, 24/12, 8 h 58 à 9 h 10 : la mesure des tests du projet avant modification a duré
+12 min 18 s sans appartenir à aucune étape. L'écran affichait donc 11 % sans étape active. La mission s'est ensuite suspendue
+car 2 tests sur 1 690 échouaient déjà. Ces 2 tests ont une limite de 5 s : ils échouent sur ce PC en mode d'alimentation
+« Silent », et réussissent quand seule cette limite est allongée (copie jetable). Ils ne viennent pas de la mission.
+
+**C2, méthode.** Avant toute IA, le coordinateur vérifie seulement que les tests se chargent. Après modification, il lance d'abord les
+tests liés aux fichiers changés, puis toute la suite. Chaque échec est rejoué sur la version d'origine, puis seul : il est dit
+nouveau, déjà présent ou instable. Seuls les nouveaux sont corrigés ; les autres figurent dans le message final et le rapport.
+Une commande qui ne fonctionne pas est remplacée par celle que le projet révèle, après vérification.
+
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.
 

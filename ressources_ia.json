@@ -1,0 +1,1357 @@
+{
+ "version": 1,
+ "retires": {
+  "subq": "SubQ"
+ },
+ "fournisseurs": {
+  "anthropic": "Anthropic",
+  "openai": "OpenAI",
+  "google": "Google",
+  "opencode": "OpenCode",
+  "deepseek": "DeepSeek",
+  "tencent": "Tencent",
+  "alibaba": "Alibaba (Qwen)",
+  "ollama": "Ollama",
+  "github": "GitHub",
+  "mistral": "Mistral AI",
+  "kilo": "Kilo",
+  "kiro": "Kiro (AWS)",
+  "xai": "xAI",
+  "factory": "Factory",
+  "amp": "Amp",
+  "cline": "Cline",
+  "aaif": "Agentic AI Foundation",
+  "aider": "Aider",
+  "openhands": "OpenHands",
+  "lmstudio": "LM Studio",
+  "openrouter": "OpenRouter",
+  "groq": "Groq",
+  "cerebras": "Cerebras",
+  "cloudflare": "Cloudflare",
+  "huggingface": "Hugging Face",
+  "nvidia": "NVIDIA",
+  "perplexity": "Perplexity",
+  "ggml": "ggml-org",
+  "comfy": "Comfy Org",
+  "ohf": "Open Home Foundation",
+  "docling": "Docling",
+  "elevenlabs": "ElevenLabs",
+  "deepl": "DeepL"
+ },
+ "modeles": {
+  "claude-haiku": {
+   "nom": "Haiku",
+   "fournisseur": "anthropic",
+   "niveau": 1,
+   "annonce": "tâches rapides et nombreuses",
+   "specialites": [
+    "tri",
+    "écriture simple"
+   ],
+   "sources": [
+    "https://platform.claude.com/docs/en/about-claude/models/overview"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "claude-sonnet": {
+   "nom": "Sonnet",
+   "fournisseur": "anthropic",
+   "niveau": 2,
+   "annonce": "meilleur équilibre entre vitesse et intelligence",
+   "specialites": [
+    "code courant",
+    "relecture"
+   ],
+   "sources": [
+    "https://platform.claude.com/docs/en/about-claude/models/overview"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "claude-opus": {
+   "nom": "Opus",
+   "fournisseur": "anthropic",
+   "niveau": 3,
+   "annonce": "code et travaux longs",
+   "specialites": [
+    "cadrage",
+    "planification",
+    "code complexe",
+    "relecture"
+   ],
+   "sources": [
+    "https://platform.claude.com/docs/en/about-claude/models/overview"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "gpt-sol": {
+   "nom": "GPT-6.2 Sol",
+   "fournisseur": "openai",
+   "niveau": 2,
+   "annonce": "rapide, code et travail courant",
+   "specialites": [
+    "code courant"
+   ],
+   "sources": [
+    "codex app-server : model/list"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "gpt-astra": {
+   "nom": "GPT-6.3 Astra",
+   "fournisseur": "openai",
+   "niveau": 3,
+   "annonce": "modèle par défaut de Codex, le plus capable",
+   "specialites": [
+    "cadrage",
+    "code complexe",
+    "relecture"
+   ],
+   "sources": [
+    "codex app-server : model/list"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "gemini-hydrogen": {
+   "nom": "Gemini 4 Hydrogen",
+   "fournisseur": "google",
+   "niveau": 2,
+   "annonce": "modèle généraliste pour le code courant",
+   "specialites": [
+    "code courant",
+    "relecture"
+   ],
+   "sources": [
+    "https://aistudio.google.com/docs/models/gemini-4-hydrogen"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "gemini-helium": {
+   "nom": "Gemini Helium",
+   "fournisseur": "google",
+   "niveau": 2,
+   "annonce": "rapide, volumes élevés et tâches courantes",
+   "specialites": [
+    "code courant"
+   ],
+   "sources": [
+    "https://aistudio.google.com/docs/whats-new-gemini-helium"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "deepseek-flash": {
+   "nom": "DeepSeek V4.1 Flash",
+   "fournisseur": "deepseek",
+   "niveau": 1,
+   "annonce": "",
+   "specialites": [
+    "relecture simple"
+   ],
+   "sources": [
+    "https://opencode.ai/docs/zen"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "hy4-flash": {
+   "nom": "Hy4.1 Flash",
+   "fournisseur": "tencent",
+   "niveau": 1,
+   "annonce": "",
+   "specialites": [],
+   "sources": [
+    "https://opencode.ai/docs/zen"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "qwen3-8b": {
+   "nom": "Qwen3 8B",
+   "fournisseur": "alibaba",
+   "niveau": 1,
+   "annonce": "",
+   "specialites": [
+    "analyse simple"
+   ],
+   "sources": [
+    "https://ollama.com/library/qwen3"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "qwen35-9b": {
+   "nom": "Qwen3.5 9B",
+   "fournisseur": "alibaba",
+   "niveau": 1,
+   "annonce": "modèle ouvert, texte et image",
+   "specialites": [
+    "analyse simple",
+    "image"
+   ],
+   "sources": [
+    "https://ollama.com/library/qwen3.5"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "qwen35-4b": {
+   "nom": "Qwen3.5 4B",
+   "fournisseur": "alibaba",
+   "niveau": 1,
+   "annonce": "modèle ouvert, texte et image",
+   "specialites": [
+    "analyse simple",
+    "image"
+   ],
+   "sources": [
+    "https://ollama.com/library/qwen3.5"
+   ],
+   "verifie": "2026-12-24"
+  },
+  "qwen25-coder": {
+   "nom": "Qwen2.5 Coder 7B",
+   "fournisseur": "alibaba",
+   "niveau": 1,
+   "annonce": "",
+   "specialites": [
+    "code simple"
+   ],
+   "sources": [
+    "https://ollama.com/library/qwen2.5-coder"
+   ],
+   "verifie": "2026-12-24"
+  }
+ },
+ "agents": {
+  "claude": {
+   "nom": "Claude Code",
+   "fournisseur": "anthropic",
+   "genre": "agent de développement"
+  },
+  "codex": {
+   "nom": "Codex",
+   "fournisseur": "openai",
+   "genre": "agent de développement"
+  },
+  "antigravity": {
+   "nom": "Antigravity CLI",
+   "fournisseur": "google",
+   "genre": "agent de développement"
+  },
+  "opencode": {
+   "nom": "OpenCode",
+   "fournisseur": "opencode",
+   "genre": "agent de développement"
+  },
+  "ollama": {
+   "nom": "Ollama",
+   "fournisseur": "ollama",
+   "genre": "moteur local",
+   "licence": "MIT"
+  },
+  "chatgpt": {
+   "nom": "ChatGPT (application)",
+   "fournisseur": "openai",
+   "genre": "assistant généraliste"
+  },
+  "claude-app": {
+   "nom": "Claude (application)",
+   "fournisseur": "anthropic",
+   "genre": "assistant généraliste"
+  },
+  "gemini-cli": {
+   "nom": "Gemini CLI",
+   "fournisseur": "google",
+   "genre": "agent de développement"
+  },
+  "kilo": {
+   "nom": "Kilo Code",
+   "fournisseur": "kilo",
+   "genre": "agent de développement"
+  },
+  "copilot": {
+   "nom": "GitHub Copilot CLI",
+   "fournisseur": "github",
+   "genre": "agent de développement"
+  },
+  "vibe": {
+   "nom": "Mistral Vibe",
+   "fournisseur": "mistral",
+   "genre": "agent de développement",
+   "licence": "Apache-2.0"
+  },
+  "qwen-code": {
+   "nom": "Qwen Code",
+   "fournisseur": "alibaba",
+   "genre": "agent de développement",
+   "licence": "Apache-2.0"
+  },
+  "grok": {
+   "nom": "Grok Build",
+   "fournisseur": "xai",
+   "genre": "agent de développement"
+  },
+  "kiro": {
+   "nom": "Kiro CLI",
+   "fournisseur": "kiro",
+   "genre": "agent de développement"
+  },
+  "droid": {
+   "nom": "Factory Droid",
+   "fournisseur": "factory",
+   "genre": "agent de développement"
+  },
+  "amp": {
+   "nom": "Amp",
+   "fournisseur": "amp",
+   "genre": "agent de développement"
+  },
+  "cline": {
+   "nom": "Cline",
+   "fournisseur": "cline",
+   "genre": "agent de développement",
+   "licence": "Apache-2.0"
+  },
+  "goose": {
+   "nom": "Goose",
+   "fournisseur": "aaif",
+   "genre": "agent de développement",
+   "licence": "Apache-2.0"
+  },
+  "aider": {
+   "nom": "Aider",
+   "fournisseur": "aider",
+   "genre": "agent de développement",
+   "licence": "Apache-2.0"
+  },
+  "openhands": {
+   "nom": "OpenHands",
+   "fournisseur": "openhands",
+   "genre": "agent de développement",
+   "licence": "MIT"
+  },
+  "lmstudio": {
+   "nom": "LM Studio",
+   "fournisseur": "lmstudio",
+   "genre": "moteur local"
+  },
+  "gemini-api": {
+   "nom": "API Gemini",
+   "fournisseur": "google",
+   "genre": "service de modèles"
+  },
+  "openrouter": {
+   "nom": "OpenRouter",
+   "fournisseur": "openrouter",
+   "genre": "service de modèles"
+  },
+  "groq": {
+   "nom": "Groq",
+   "fournisseur": "groq",
+   "genre": "service de modèles"
+  },
+  "cerebras": {
+   "nom": "Cerebras",
+   "fournisseur": "cerebras",
+   "genre": "service de modèles"
+  },
+  "cloudflare": {
+   "nom": "Workers AI",
+   "fournisseur": "cloudflare",
+   "genre": "service de modèles"
+  },
+  "huggingface": {
+   "nom": "Inference Providers",
+   "fournisseur": "huggingface",
+   "genre": "service de modèles"
+  },
+  "nvidia": {
+   "nom": "NVIDIA NIM",
+   "fournisseur": "nvidia",
+   "genre": "service de modèles"
+  },
+  "deepseek": {
+   "nom": "API DeepSeek",
+   "fournisseur": "deepseek",
+   "genre": "service de modèles"
+  },
+  "mistral-api": {
+   "nom": "API Mistral",
+   "fournisseur": "mistral",
+   "genre": "service de modèles"
+  },
+  "perplexity": {
+   "nom": "API Perplexity",
+   "fournisseur": "perplexity",
+   "genre": "service de modèles"
+  },
+  "github-models": {
+   "nom": "GitHub Models",
+   "fournisseur": "github",
+   "genre": "service de modèles"
+  },
+  "whisper": {
+   "nom": "whisper.cpp",
+   "fournisseur": "ggml",
+   "genre": "IA spécialisée",
+   "licence": "MIT"
+  },
+  "comfyui": {
+   "nom": "ComfyUI",
+   "fournisseur": "comfy",
+   "genre": "IA spécialisée",
+   "licence": "GPL-3.0"
+  },
+  "piper": {
+   "nom": "Piper",
+   "fournisseur": "ohf",
+   "genre": "IA spécialisée",
+   "licence": "GPL-3.0"
+  },
+  "docling": {
+   "nom": "Docling",
+   "fournisseur": "docling",
+   "genre": "IA spécialisée",
+   "licence": "MIT"
+  },
+  "elevenlabs": {
+   "nom": "ElevenLabs",
+   "fournisseur": "elevenlabs",
+   "genre": "IA spécialisée"
+  },
+  "deepl": {
+   "nom": "API DeepL",
+   "fournisseur": "deepl",
+   "genre": "IA spécialisée"
+  },
+  "notebook": {
+   "nom": "Gemini Notebook (ex-NotebookLM)",
+   "fournisseur": "google",
+   "genre": "IA spécialisée"
+  }
+ },
+ "acces": [
+  {
+   "id": "claude",
+   "agent": "claude",
+   "interface": "cli",
+   "etat": "raccordee",
+   "raison": "Raccordé et utilisé en mission.",
+   "cout": "abonnement",
+   "quota": "lu à chaque réponse",
+   "donnees": "selon votre compte Claude",
+   "windows": true,
+   "automatisation": "claude -p, JSON imposé, dossier isolé",
+   "usage": "Tous les rôles",
+   "priorite": 1,
+   "sources": [
+    "https://code.claude.com/docs/en/headless",
+    "https://code.claude.com/docs/en/authentication"
+   ],
+   "verifie": "2026-12-24",
+   "libelle": "Claude",
+   "societe": "Anthropic",
+   "acces": "Abonnement Claude, via Claude Code",
+   "adaptateur": "claude",
+   "ecriture": true,
+   "abonnement": true,
+   "modeles": [
+    {
+     "modele": "claude-haiku",
+     "nom": "haiku",
+     "effort": "medium",
+     "effort_ecriture": "medium"
+    },
+    {
+     "modele": "claude-sonnet",
+     "nom": "sonnet",
+     "effort": "medium",
+     "effort_ecriture": "medium"
+    },
+    {
+     "modele": "claude-opus",
+     "nom": "opus",
+     "effort": "high",
+     "effort_ecriture": "medium"
+    }
+   ],
+   "preuve": "Missions réelles livrées avec les trois modèles, 24/12/2026.",
+   "note": "Gardez « usage credits » désactivé dans claude.ai > Settings > Usage. Chaque réponse indique si elle a été facturée : l'application s'arrête dans ce cas.",
+   "mode": "abonnement",
+   "programme": "claude",
+   "installation": {
+    "commande": "winget install Anthropic.ClaudeCode",
+    "connexion": "claude auth login",
+    "source": "https://code.claude.com/docs/en/setup",
+    "condition": "Votre abonnement Claude suffit."
+   }
+  },
+  {
+   "id": "codex",
+   "agent": "codex",
+   "interface": "cli",
+   "etat": "raccordee",
+   "raison": "Raccordé ; forfait épuisé jusqu’au 26/12.",
+   "cout": "abonnement",
+   "quota": "lu avant chaque appel, sans coût",
+   "donnees": "selon votre compte ChatGPT",
+   "windows": true,
+   "automatisation": "codex exec, JSON imposé, bac à sable",
+   "usage": "Tous les rôles ; contrôle indépendant de Claude",
+   "priorite": 1,
+   "sources": [
+    "https://learn.chatgpt.com/docs/pricing"
+   ],
+   "verifie": "2026-12-24",
+   "libelle": "Codex",
+   "societe": "OpenAI",
+   "acces": "Abonnement ChatGPT, via Codex",
+   "adaptateur": "codex",
+   "ecriture": true,
+   "abonnement": true,
+   "modeles": [
+    {
+     "modele": "gpt-sol",
+     "nom": "gpt-6.2-sol",
+     "effort": "medium",
+     "effort_ecriture": "medium"
+    },
+    {
+     "modele": "gpt-astra",
+     "nom": null,
+     "effort": "high",
+     "effort_ecriture": "high"
+    }
+   ],
+   "preuve": "",
+   "note": "Refusé si le forfait est épuisé ou proche de crédits payants.",
+   "mode": "abonnement",
+   "programme": "codex",
+   "installation": {
+    "commande": "npm install -g @openai/codex",
+    "connexion": "codex login",
+    "source": "https://github.com/openai/codex",
+    "condition": "Votre abonnement ChatGPT suffit."
+   }
+  },
+  {
+   "id": "antigravity",
+   "agent": "antigravity",
+   "interface": "cli",
+   "etat": "raccordee",
+   "raison": "Raccordé ; quota gratuit épuisé jusqu’au 28/12.",
+   "cout": "gratuit",
+   "quota": "hebdomadaire, lu sans coût par « agy usage »",
+   "donnees": "collecte possible, désactivable dans ses réglages",
+   "windows": true,
+   "automatisation": "agy -p autorisé par Google, JSON imposé, lecture seule ici",
+   "usage": "Contrôle indépendant de Claude, sur l’offre gratuite",
+   "priorite": 1,
+   "sources": [
+    "https://antigravity.google/docs/faq",
+    "https://antigravity.google/docs/cli/headless",
+    "https://antigravity.google/pricing"
+   ],
+   "verifie": "2026-12-24",
+   "libelle": "Antigravity",
+   "societe": "Google",
+   "acces": "Compte Google gratuit, via Antigravity CLI",
+   "adaptateur": "antigravity",
+   "ecriture": false,
+   "abonnement": false,
+   "modeles": [
+    {
+     "modele": "gemini-hydrogen",
+     "nom": "gemini-4-hydrogen-high",
+     "effort": "",
+     "effort_ecriture": ""
+    },
+    {
+     "modele": "gemini-helium",
+     "nom": "gemini-helium-high",
+     "effort": "",
+     "effort_ecriture": ""
+    }
+   ],
+   "preuve": "",
+   "note": "Le contenu utile du projet est envoyé à Google. Vous pouvez refuser la collecte de données dans les réglages d’Antigravity avant de l’activer.",
+   "mode": "gratuit",
+   "programme": "agy",
+   "installation": {
+    "commande": "irm https://antigravity.google/cli/install.ps1 | iex",
+    "connexion": "agy login",
+    "source": "https://antigravity.google/docs/getting-started/",
+    "condition": "Un compte Google personnel gratuit suffit."
+   }
+  },
+  {
+   "id": "opencode",
+   "agent": "opencode",
+   "interface": "cli",
+   "etat": "raccordee",
+   "raison": "Raccordé ; modèles gratuits à limite courte, retirés sans préavis.",
+   "cout": "gratuit",
+   "quota": "limite gratuite non chiffrée, vite atteinte",
+   "donnees": "annoncé : ni conservation ni entraînement pour ces deux modèles",
+   "windows": true,
+   "automatisation": "opencode run, outils restreints",
+   "usage": "Relectures et analyses simples",
+   "priorite": 2,
+   "sources": [
+    "https://opencode.ai/docs/zen"
+   ],
+   "verifie": "2026-12-24",
+   "libelle": "OpenCode gratuit",
+   "societe": "DeepSeek ou Tencent, via OpenCode",
+   "acces": "Modèles gratuits, via OpenCode",
+   "adaptateur": "opencode",
+   "ecriture": true,
+   "abonnement": false,
+   "modeles": [
+    {
+     "modele": "deepseek-flash",
+     "nom": "opencode/deepseek-v4.1-flash-free",
+     "effort": "",
+     "effort_ecriture": ""
+    },
+    {
+     "modele": "hy4-flash",
+     "nom": "opencode/hy4-flash-free",
+     "effort": "",
+     "effort_ecriture": ""
+    }
+   ],
+   "preuve": "DeepSeek : défaut caché trouvé dans une relecture d’essai, 24/12/2026. Écriture et Hy4 : refusés par la limite gratuite.",
+   "note": "Service gratuit tiers : le contenu utile du projet lui est envoyé. Activez-le seulement si cela vous convient.",
+   "mode": "gratuit",
+   "programme": "opencode",
+   "installation": {
+    "commande": "npm install -g @opencode/cli",
+    "connexion": "",
+    "source": "https://opencode.ai/docs/",
+    "condition": "Aucun abonnement nécessaire pour ses modèles gratuits."
+   }
+  },
+  {
+   "id": "ollama",
+   "agent": "ollama",
+   "interface": "local",
+   "etat": "raccordee",
+   "raison": "Raccordé, sur votre ordinateur.",
+   "cout": "gratuit",
+   "quota": "sans quota",
+   "donnees": "reste sur l’ordinateur",
+   "windows": true,
+   "automatisation": "API locale, JSON imposé",
+   "usage": "Analyses simples et confidentielles",
+   "priorite": 2,
+   "sources": [
+    "https://docs.ollama.com/api"
+   ],
+   "verifie": "2026-12-24",
+   "libelle": "Ollama",
+   "societe": "Local",
+   "acces": "Modèle local gratuit",
+   "adaptateur": "ollama",
+   "ecriture": false,
+   "abonnement": false,
+   "modeles": [
+    {
+     "modele": "qwen3-8b",
+     "nom": "qwen3:8b",
+     "effort": "",
+     "effort_ecriture": ""
+    }
+   ],
+   "preuve": "Cinq petites relectures d’essai : 4 justes, 8 s en médiane, 24/12/2026.",
+   "note": "Petit modèle local : réservé aux analyses simples.",
+   "mode": "local",
+   "programme": "ollama",
+   "installation": {
+    "commande": "irm https://ollama.com/install.ps1 | iex",
+    "connexion": "",
+    "source": "https://ollama.com/download/windows",
+    "condition": "Gratuit ; le modèle se télécharge ensuite, plusieurs Go."
+   }
+  },
+  {
+   "id": "chatgpt",
+   "agent": "chatgpt",
+   "interface": "application",
+   "etat": "incompatible",
+   "raison": "Pas d’interface pour être piloté ; Codex utilise le même abonnement.",
+   "cout": "abonnement",
+   "quota": "celui de ChatGPT",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "",
+   "usage": "Couvert par Codex",
+   "priorite": null,
+   "sources": [
+    "docs/ETUDE_CHATGPT.md"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "abonnement",
+   "programme": ""
+  },
+  {
+   "id": "claude-app",
+   "agent": "claude-app",
+   "interface": "application",
+   "etat": "incompatible",
+   "raison": "Doublon : Claude Code utilise le même abonnement.",
+   "cout": "abonnement",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "",
+   "usage": "Couvert par Claude",
+   "priorite": null,
+   "sources": [
+    "https://code.claude.com/docs/en/authentication"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "abonnement",
+   "programme": ""
+  },
+  {
+   "id": "gemini-cli",
+   "agent": "gemini-cli",
+   "interface": "cli",
+   "etat": "incompatible",
+   "raison": "Installé, mais plus servi pour les comptes personnels depuis le 18/06/2026 ; remplacé par Antigravity.",
+   "cout": "abonnement professionnel",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "",
+   "usage": "Couvert par Antigravity",
+   "priorite": null,
+   "sources": [
+    "https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "abonnement",
+   "programme": "gemini"
+  },
+  {
+   "id": "kiro",
+   "agent": "kiro",
+   "interface": "cli",
+   "etat": "incompatible",
+   "raison": "Ses conditions interdisent le pilotage par un autre logiciel.",
+   "cout": "gratuit limité, puis abonnement",
+   "quota": "50 crédits par mois en gratuit",
+   "donnees": "inconnu",
+   "windows": null,
+   "automatisation": "",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://kiro.dev/pricing/",
+    "https://kiro.dev/docs/cli/headless/"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": ""
+  },
+  {
+   "id": "github-models",
+   "agent": "github-models",
+   "interface": "api",
+   "etat": "incompatible",
+   "raison": "Service fermé le 30/07/2026.",
+   "cout": "—",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": null,
+   "automatisation": "",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://docs.github.com/en/github-models"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "inconnu",
+   "programme": ""
+  },
+  {
+   "id": "copilot",
+   "agent": "copilot",
+   "interface": "cli",
+   "etat": "raccordable",
+   "raison": "Offre gratuite incluant la CLI ; à installer avec votre accord.",
+   "cout": "gratuit limité, puis abonnement",
+   "quota": "crédits mensuels, montant non relevé",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "copilot -p",
+   "usage": "Second avis ponctuel",
+   "priorite": 2,
+   "sources": [
+    "https://docs.github.com/en/copilot/get-started/plans",
+    "https://docs.github.com/en/copilot/concepts/agents/about-copilot-cli"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": "copilot"
+  },
+  {
+   "id": "vibe",
+   "agent": "vibe",
+   "interface": "cli",
+   "etat": "raccordable",
+   "raison": "Offre gratuite, compte Mistral et installation nécessaires.",
+   "cout": "gratuit limité, puis abonnement",
+   "quota": "sessions limitées, non chiffrées",
+   "donnees": "entraînement, refus possible",
+   "windows": true,
+   "automatisation": "vibe --prompt",
+   "usage": "Second avis d’un fournisseur européen",
+   "priorite": 2,
+   "sources": [
+    "https://mistral.ai/pricing/",
+    "https://github.com/mistralai/mistral-vibe"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": "vibe"
+  },
+  {
+   "id": "kilo",
+   "agent": "kilo",
+   "interface": "cli",
+   "etat": "raccordable",
+   "raison": "Installé et connecté, mais les modèles payants sont dans la même liste : demande un filtre strict.",
+   "cout": "gratuit pour quelques modèles, sinon à l’usage",
+   "quota": "inconnu",
+   "donnees": "modèles NVIDIA gratuits : usage journalisé",
+   "windows": true,
+   "automatisation": "kilo run",
+   "usage": "Peu utile : mêmes modèles qu’OpenCode",
+   "priorite": 3,
+   "sources": [
+    "https://kilo.ai/docs/code-with-ai/platforms/cli",
+    "https://kilo.ai/landing/free-models"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": "kilo"
+  },
+  {
+   "id": "grok",
+   "agent": "grok",
+   "interface": "cli",
+   "etat": "etude",
+   "raison": "Offre gratuite limitée ; droit d’usage de la CLI en gratuit non précisé.",
+   "cout": "gratuit limité, puis abonnement",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "grok -p",
+   "usage": "",
+   "priorite": 3,
+   "sources": [
+    "https://docs.grok.com/build/overview"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": "grok"
+  },
+  {
+   "id": "cline",
+   "agent": "cline",
+   "interface": "cli",
+   "etat": "etude",
+   "raison": "Agent ouvert à brancher sur un modèle ; prise en charge Windows de la CLI non précisée.",
+   "cout": "gratuit, modèle à fournir",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": null,
+   "automatisation": "cline --json",
+   "usage": "Pourrait faire écrire un modèle local",
+   "priorite": 3,
+   "sources": [
+    "https://github.com/cline/cline"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": "cline"
+  },
+  {
+   "id": "goose",
+   "agent": "goose",
+   "interface": "cli",
+   "etat": "etude",
+   "raison": "Agent ouvert à brancher sur un modèle ; mode sans interface à vérifier.",
+   "cout": "gratuit, modèle à fournir",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "",
+   "usage": "Pourrait faire écrire un modèle local",
+   "priorite": 3,
+   "sources": [
+    "https://github.com/block/goose"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": "goose"
+  },
+  {
+   "id": "aider",
+   "agent": "aider",
+   "interface": "cli",
+   "etat": "etude",
+   "raison": "Agent ouvert à brancher sur un modèle ; Windows et mode sans interface à vérifier.",
+   "cout": "gratuit, modèle à fournir",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": null,
+   "automatisation": "",
+   "usage": "",
+   "priorite": 3,
+   "sources": [
+    "https://github.com/Aider-AI/aider"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": "aider"
+  },
+  {
+   "id": "openhands",
+   "agent": "openhands",
+   "interface": "application",
+   "etat": "etude",
+   "raison": "Centre de contrôle complet : ferait doublon avec AI Coordinator.",
+   "cout": "gratuit, modèle à fournir",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://github.com/OpenHands/OpenHands"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": ""
+  },
+  {
+   "id": "lmstudio",
+   "agent": "lmstudio",
+   "interface": "local",
+   "etat": "etude",
+   "raison": "Moteur local, installation incomplète ici ; doublon d’Ollama.",
+   "cout": "inconnu",
+   "quota": "sans quota",
+   "donnees": "reste sur l’ordinateur",
+   "windows": true,
+   "automatisation": "API locale",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://lmstudio.ai/docs/developer"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": "lms"
+  },
+  {
+   "id": "qwen-code",
+   "agent": "qwen-code",
+   "interface": "cli",
+   "etat": "etude",
+   "raison": "Demande un abonnement Qwen ou une clé API.",
+   "cout": "abonnement ou API",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "qwen -p",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://github.com/QwenLM/qwen-code"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "abonnement",
+   "programme": "qwen"
+  },
+  {
+   "id": "droid",
+   "agent": "droid",
+   "interface": "cli",
+   "etat": "etude",
+   "raison": "Compte et clé Factory nécessaires ; offre gratuite non précisée.",
+   "cout": "inconnu",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "droid exec",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://docs.factory.com/cli/droid-exec/overview"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "inconnu",
+   "programme": "droid"
+  },
+  {
+   "id": "amp",
+   "agent": "amp",
+   "interface": "cli",
+   "etat": "etude",
+   "raison": "Tarif et mode sans interface non relevés.",
+   "cout": "inconnu",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": null,
+   "automatisation": "",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://ampcode.com/manual"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "inconnu",
+   "programme": "amp"
+  },
+  {
+   "id": "gemini-api",
+   "agent": "gemini-api",
+   "interface": "api",
+   "etat": "raccordable",
+   "raison": "Offre gratuite avec clé ; données utilisées par Google.",
+   "cout": "gratuit limité, puis à l’usage",
+   "quota": "par projet, modèles courants non chiffrés",
+   "donnees": "utilisées pour améliorer les produits en gratuit",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": 3,
+   "sources": [
+    "https://aistudio.google.com/docs/pricing"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": ""
+  },
+  {
+   "id": "openrouter",
+   "agent": "openrouter",
+   "interface": "api",
+   "etat": "raccordable",
+   "raison": "Modèles « :free » avec clé.",
+   "cout": "gratuit limité, puis à l’usage",
+   "quota": "20 par minute, 50 par jour",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": 3,
+   "sources": [
+    "https://openrouter.ai/docs/api/reference/limits"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": ""
+  },
+  {
+   "id": "groq",
+   "agent": "groq",
+   "interface": "api",
+   "etat": "raccordable",
+   "raison": "Offre gratuite avec clé.",
+   "cout": "gratuit limité, puis à l’usage",
+   "quota": "non relevé",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": 3,
+   "sources": [
+    "https://console.groq.com/docs/rate-limits"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": ""
+  },
+  {
+   "id": "cloudflare",
+   "agent": "cloudflare",
+   "interface": "api",
+   "etat": "raccordable",
+   "raison": "Offre gratuite avec compte et jeton.",
+   "cout": "gratuit limité, puis à l’usage",
+   "quota": "10 000 neurones par jour, erreur au-delà",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": 3,
+   "sources": [
+    "https://developers.cloudflare.com/workers-ai/platform/pricing/"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": ""
+  },
+  {
+   "id": "nvidia",
+   "agent": "nvidia",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "Conditions gratuites non précisées.",
+   "cout": "inconnu",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://build.nvidia.com"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "inconnu",
+   "programme": ""
+  },
+  {
+   "id": "cerebras",
+   "agent": "cerebras",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "Essai de 30 jours, moyen de paiement exigé.",
+   "cout": "payant après essai",
+   "quota": "5 $ d’essai",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://inference-docs.cerebras.ai/support/rate-limits"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "payant",
+   "programme": ""
+  },
+  {
+   "id": "huggingface",
+   "agent": "huggingface",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "Aucun crédit gratuit.",
+   "cout": "payant",
+   "quota": "—",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://huggingface.co/docs/inference-providers/pricing"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "payant",
+   "programme": ""
+  },
+  {
+   "id": "deepseek",
+   "agent": "deepseek",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "API payante à l’usage.",
+   "cout": "payant",
+   "quota": "—",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://api-docs.deepseek.com/quick_start/pricing"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "payant",
+   "programme": ""
+  },
+  {
+   "id": "mistral-api",
+   "agent": "mistral-api",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "Aucun appel possible sans crédits ou abonnement.",
+   "cout": "payant",
+   "quota": "—",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://docs.mistral.ai/deployment/laplateforme/tier/"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "payant",
+   "programme": ""
+  },
+  {
+   "id": "perplexity",
+   "agent": "perplexity",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "Offre gratuite non précisée ; recherche sourcée.",
+   "cout": "inconnu",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "",
+   "priorite": null,
+   "sources": [
+    "https://docs.perplexity.ai"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "inconnu",
+   "programme": ""
+  },
+  {
+   "id": "whisper",
+   "agent": "whisper",
+   "interface": "local",
+   "etat": "raccordable",
+   "raison": "Local et léger ; à installer si un projet a de l’audio.",
+   "cout": "gratuit",
+   "quota": "sans quota",
+   "donnees": "reste sur l’ordinateur",
+   "windows": true,
+   "automatisation": "ligne de commande",
+   "usage": "Transcription audio",
+   "priorite": null,
+   "sources": [
+    "https://github.com/ggml-org/whisper.cpp"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": "whisper-cli"
+  },
+  {
+   "id": "docling",
+   "agent": "docling",
+   "interface": "local",
+   "etat": "raccordable",
+   "raison": "Local ; à installer si un projet a des documents à lire.",
+   "cout": "gratuit",
+   "quota": "sans quota",
+   "donnees": "reste sur l’ordinateur",
+   "windows": null,
+   "automatisation": "ligne de commande, Python",
+   "usage": "Lecture de PDF et de documents",
+   "priorite": null,
+   "sources": [
+    "https://github.com/docling-project/docling"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": "docling"
+  },
+  {
+   "id": "comfyui",
+   "agent": "comfyui",
+   "interface": "local",
+   "etat": "etude",
+   "raison": "Local, annoncé dès 4 Go de mémoire vidéo ; à évaluer si un projet crée des images.",
+   "cout": "gratuit, services payants facultatifs",
+   "quota": "sans quota",
+   "donnees": "reste sur l’ordinateur",
+   "windows": true,
+   "automatisation": "",
+   "usage": "Création d’images",
+   "priorite": null,
+   "sources": [
+    "https://github.com/comfyanonymous/ComfyUI"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": ""
+  },
+  {
+   "id": "piper",
+   "agent": "piper",
+   "interface": "local",
+   "etat": "etude",
+   "raison": "Local ; Windows et voix françaises à vérifier.",
+   "cout": "gratuit",
+   "quota": "sans quota",
+   "donnees": "reste sur l’ordinateur",
+   "windows": null,
+   "automatisation": "",
+   "usage": "Voix de synthèse",
+   "priorite": null,
+   "sources": [
+    "https://github.com/OHF-Voice/piper1-gpl"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "local",
+   "programme": "piper"
+  },
+  {
+   "id": "elevenlabs",
+   "agent": "elevenlabs",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "Accès API de l’offre gratuite non précisé ; usage commercial payant.",
+   "cout": "gratuit limité, puis abonnement",
+   "quota": "10 000 crédits par mois",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "",
+   "usage": "Voix",
+   "priorite": null,
+   "sources": [
+    "https://elevenlabs.io/pricing"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": ""
+  },
+  {
+   "id": "deepl",
+   "agent": "deepl",
+   "interface": "api",
+   "etat": "etude",
+   "raison": "Offre API gratuite, compte nécessaire ; quota non relevé.",
+   "cout": "gratuit limité, puis à l’usage",
+   "quota": "inconnu",
+   "donnees": "inconnu",
+   "windows": true,
+   "automatisation": "API",
+   "usage": "Traduction",
+   "priorite": null,
+   "sources": [
+    "https://developers.deepl.com"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "gratuit",
+   "programme": ""
+  },
+  {
+   "id": "notebook",
+   "agent": "notebook",
+   "interface": "application",
+   "etat": "incompatible",
+   "raison": "Application web, aucune interface de pilotage annoncée.",
+   "cout": "inconnu",
+   "quota": "inconnu",
+   "donnees": "pas d’entraînement sauf avis envoyé",
+   "windows": null,
+   "automatisation": "",
+   "usage": "Analyse de documents",
+   "priorite": null,
+   "sources": [
+    "https://notebook.google/"
+   ],
+   "verifie": "2026-12-24",
+   "mode": "inconnu",
+   "programme": ""
+  }
+ ]
+}

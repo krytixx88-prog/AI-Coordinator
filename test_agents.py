@@ -97,7 +97,7 @@ def claude_answer(monkeypatch, **info):
                 {'type': 'result', 'result': 'ok', 'is_error': info['status'] == 'rejected',
                  'modelUsage': {'petit': {'outputTokens': 1}, 'grand': {'outputTokens': 9}}}]
     monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (
-        0, json.dumps({'loggedIn': True, 'authMethod': 'claude.ai'} if 'auth' in argv else messages), ''))
+        0, json.dumps({'loggedIn': True, 'authMethod': 'claude.ai'}) if 'auth' in argv else '\n'.join(map(json.dumps, messages)), ''))
     return ClaudeAgent('x')
 
 
@@ -153,7 +153,7 @@ def test_process_timeout_kills_the_whole_tree(tmp_path):
 
 
 def test_process_output_limit_is_typed_even_when_the_child_exits_quickly():
-    code = 'import sys; sys.stdout.buffer.write(b"x" * 8000001)'
+    code = 'import sys; sys.stdout.buffer.write(b"x" * 32000001)'
     with pytest.raises(AgentError) as caught:
         run_process([sys.executable, '-c', code], timeout=10)
     assert caught.value.kind == 'output_limit'

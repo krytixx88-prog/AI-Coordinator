@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
 
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
+from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.icons import icon, pixmap
+from ..widgets.pulse import Pulse
 from .dashboard_view import hairline, label, link
 
 STEP_STATES = {
@@ -34,6 +36,10 @@ RUN_STATES = {"queued": "En attente", "running": "En cours", "suspended": "Suspe
               "attention": "Votre décision est attendue", "delivered": "Livrée",
               "cancelled": "Arrêtée"}
 ACTIVE = ("queued", "running", "suspended", "attention")
+# Nature réelle de la situation : libellé et teinte
+KINDS = {"execution": ("En cours", "running"), "basculement": ("Relais en cours", "running"),
+         "attente": ("En attente", "warning"), "suspension": ("Suspendue", "warning"),
+         "blocage": ("Bloquée", "warning"), "decision": ("Votre décision est attendue", "warning")}
 INTEGRATED = ("Résultat ajouté", "Intégré dans")
 GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
           "Terminées": ("delivered",)}
@@ -53,6 +59,11 @@ def duration_text(seconds: float) -> str:
     if seconds < 3600:
         return f"{seconds // 60} min"
     return f"{seconds // 3600} h {seconds % 3600 // 60:02d}"
+
+
+def live_text(seconds: float) -> str:
+    seconds = int(seconds)
+    return duration_text(seconds) if seconds < 60 or seconds >= 3600 else f"{seconds // 60} min {seconds % 60:02d} s"
 
 
 def left_text(overview: dict) -> str:
@@ -112,7 +123,10 @@ class StepRow(QWidget):
         mark, text, color = STEP_STATES[step["state"]]
         # Une étape exécutée n'est pas forcément une étape réussie.
         if step["state"] == "completed":
-            if any(r["status"] != "passed" for r in detail.get("results", [])):
+            failed = [r for r in detail.get("results", []) if r["status"] not in ("passed", "ready")]
+            if failed and all("nouveaux" in r and not r["nouveaux"] for r in failed):
+                mark, text, color = "attente", "Aucun nouvel échec", "status_wait"
+            elif failed:
                 mark, text, color = "echec", "Échec constaté", "status_alert"
             elif detail.get("verdict") == "changes":
                 mark, text, color = "attente", "Corrections demandées", "status_wait"
@@ -123,7 +137,7 @@ class StepRow(QWidget):
         self.title.setText(step["title"])
         who = agent if step["agent"] or step["state"] != "skipped" else ""
         self.agent.setText(" · ".join(filter(None, (
-            who, step.get("model") if who else "", duration_text(seconds) if seconds >= 1 else "",
+            who, step.get("model") if who else "", (live_text if step["state"] == "running" else duration_text)(seconds) if seconds >= 1 else "",
             f"{step['attempts']} passages" if step["attempts"] > 1 else ""))))
         parts = [f"Pourquoi {agent} : {step['reason']}." if step.get("reason") else "", detail.get("text", "")]
         if detail.get("files"):
@@ -196,6 +210,26 @@ class MissionsView(QWidget):
         body.addLayout(top)
         self.title = label("", "sectionTitle")
         body.addWidget(self.title)
+        # La demande telle qu'elle a été écrite, avec les réponses et décisions
+        self.request = DisclosureRow("Lire la demande complète", show_top_hairline=False)
+        body.addWidget(self.request)
+
+        # Ce qui se passe vraiment maintenant, ou ce qui est attendu et pourquoi
+        self.now = QFrame()
+        self.now.setObjectName("OutlineCard")
+        line = QHBoxLayout(self.now)
+        line.setContentsMargins(12, 10, 12, 10)
+        line.setSpacing(10)
+        self.pulse = Pulse()
+        line.addWidget(self.pulse, 0, Qt.AlignmentFlag.AlignTop)
+        said = QVBoxLayout()
+        said.setSpacing(3)
+        self.now_title, self.now_text = label("", "cardTitle"), label("", "subtitle")
+        self.now_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        said.addWidget(self.now_title)
+        said.addWidget(self.now_text)
+        line.addLayout(said, 1)
+        body.addWidget(self.now)
         self.metrics: dict[str, QLabel] = {}
         line = QHBoxLayout()
         self.metrics["progress"], self.steps_count = label("", "figure"), label("", "subtitle", wrap=False)
@@ -218,6 +252,7 @@ class MissionsView(QWidget):
             metrics.addLayout(column, 1)
         self.metrics["left"].setToolTip(
             "Calculé à partir des durées observées ; « Inconnu » tant qu'il y en a trop peu.")
+        self.metrics["elapsed"].setToolTip("Temps de travail de la mission, sans le cadrage ni les pauses.")
         self.metrics["cost"].setToolTip("Dépense constatée en plus de vos abonnements.")
         body.addLayout(metrics)
         self.notice = label()
@@ -238,7 +273,6 @@ class MissionsView(QWidget):
         for key, text, name, mark, handler in (
                 ("resume", "Reprendre", "PrimaryButton", "reprendre", self._reprendre),
                 ("manual", "Ne pas reprendre seule", "", "", self._reprise_manuelle),
-                ("commands", "Modifier les tests", "", "tests", self._modifier_tests),
                 ("integrate", "Intégrer au projet", "PrimaryButton", "depot", self._integrer),
                 ("report", "Ouvrir le rapport", "", "rapport", self._rapport),
                 ("force", "Livrer malgré les réserves", "", "", self._forcer),
@@ -273,6 +307,16 @@ class MissionsView(QWidget):
         QVBoxLayout(self.activity_card).setContentsMargins(12, 4, 12, 4)
         self._events, self._all_events = -1, False
         layout.addWidget(self.activity)
+        # Les commandes techniques n'intéressent que le dépannage
+        self.diagnostic = DisclosureRow("Diagnostic avancé")
+        self.commands_text = label("", "subtitle")
+        self.commands_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.diagnostic.body_layout.addWidget(self.commands_text)
+        self.buttons["commands"] = link("Remplacer la commande de tests")
+        self.buttons["commands"].clicked.connect(self._modifier_tests)
+        self.diagnostic.body_layout.addWidget(self.buttons["commands"], 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.diagnostic)
+        self._shown = None
         self.empty = label("Aucune mission pour ce projet. Décrivez votre demande dans Projet, "
                            "puis confirmez la proposition.", "subtitle")
         layout.addWidget(self.empty)
@@ -316,6 +360,8 @@ class MissionsView(QWidget):
         self._events = -1
         self.content.setVisible(bool(runs))
         self.activity.setVisible(bool(runs))
+        self.diagnostic.setVisible(bool(runs))
+        self._shown = None
         self.commands.setVisible(bool(runs))
         self.empty.setVisible(not runs)
         self._tick()
@@ -334,7 +380,20 @@ class MissionsView(QWidget):
         service = self._vm.coordination
         view = service.overview(self._run_id)
         run, steps = view["run"], view["steps"]
-        state = run["state"]
+        state, current = run["state"], view["now"]
+        if self._shown not in (None, (run["id"], state)):
+            self.recharger()   # compteurs et liste suivent le même changement
+            return
+        if self._shown is None:
+            self._shown = (run["id"], state)
+            self.request.clear_body()
+            for who, text in service.request_text(run["id"]):
+                self.request.body_layout.addWidget(label(who, "muted"))
+                said = label(text)
+                said.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                self.request.body_layout.addWidget(said)
+            self.commands_text.setText("Tests lancés par le coordinateur : " + (service.run_commands(run["id"]) or "aucun")
+                                       + f"\nMission {run['id']}, branche {run['branch']}")
         self.title.setText(service.lot_title(run["title"]))
         self.choice.setItemText(self.choice.currentIndex(), self._entree(run))
         self.metrics["progress"].setText(f"{view['progress']} %")
@@ -342,30 +401,25 @@ class MissionsView(QWidget):
         self.metrics["left"].setText(left_text(view))
         self.bar.setValue(view["progress"])
         needs_user = state in ("attention", "suspended")
-        planned = state == "suspended" and run["resume_at"]
-        self.state.setText(RUN_STATES[state])
-        tone = {"running": "running", "delivered": "success", "attention": "warning",
-                "suspended": "warning"}.get(state, "neutral")
+        planned = current["kind"] == "attente"
+        text, tone = KINDS.get(current["kind"], (RUN_STATES[state], "success" if state == "delivered" else "neutral"))
+        self.state.setText(text)
         self.state.setStyleSheet(f"color: {PALETTE[tone + '_fg']}; background: {PALETTE[tone + '_bg']};"
                                  "border-radius: 8px; padding: 2px 8px; font-size: 12px;")
         self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")
         self.steps_count.setText(count_text(steps))
-        self.metrics["action"].setText(
-            "Votre décision" if state == "attention" else
-            "À reprendre" if state == "suspended" and not planned else
-            "À démarrer" if state == "queued" and not view["executing"] else "Aucune")
+        self.metrics["action"].setText(current["action"])
+        self.now.setVisible(current["kind"] != "fin")
+        self.now_title.setText(current["title"])
+        self.now_text.setText("\n".join(line for line in current["lines"] if line))
+        self.now_text.setVisible(bool(self.now_text.text()))
+        self.pulse.show_state(current["live"], "accent" if tone == "running" and current["live"] else "status_wait")
         events = service.runs.events(self._run_id)
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
         joined = next((e["message"] for e in reversed(events) if e["message"].startswith(INTEGRATED)), "")
-        text = joined or (run["message"] if state != "running" else "")
-        if planned:
-            when = datetime.fromtimestamp(run["resume_at"]).strftime("%d/%m à %H:%M")
-            text += (f"\nReprise automatique prévue le {when}, si l'application est ouverte. "
-                     "Aucun crédit payant ne sera utilisé.")
+        text = joined or (run["message"] if current["kind"] == "fin" else "")
         self.notice.setText(text.strip())
         self.notice.setVisible(bool(text.strip()))
-        self.notice.setStyleSheet(
-            f"color: {PALETTE['status_wait' if needs_user else 'text_secondary']};")
         while len(self._rows) < len(steps):
             row = StepRow()
             self.steps_layout.insertWidget(len(self._rows), row)
@@ -447,7 +501,7 @@ class MissionsView(QWidget):
 
     def _modifier_tests(self) -> None:
         text, ok = QInputDialog.getText(
-            self, "Modifier les tests", "Commande exécutée sur une copie du projet "
+            self, "Remplacer la commande de tests", "Commande exécutée sur une copie du projet "
             "(vide : aucun test). La mission reprendra ensuite.", QLineEdit.EchoMode.Normal,
             self._vm.coordination.run_commands(self._run_id))
         if ok:

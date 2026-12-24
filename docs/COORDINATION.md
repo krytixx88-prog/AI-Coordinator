@@ -120,10 +120,24 @@ Une panne temporaire suit les mêmes garde-fous, dans la limite des trois repris
 `Retry-After` ; l'état de disponibilité est vérifié avant tout appel. Un timeout attend l'utilisateur.
 Suspendre, fermer l'application ou perdre le processus conserve les étapes terminées. La reprise repart
 du dernier commit enregistré. Un verrou du système empêche deux exécutions de la même mission.
-« Modifier les tests » remplace la commande d'une mission en pause, puis la reprend.
+Un travail interne arrêté sans prévenir ou une erreur inattendue donne lieu à une seule relance automatique ; la suivante est montrée.
+Claude écrit en continu : dix minutes sans aucun signe l'interrompent et une autre IA autorisée prend le relais. Les autres
+outils n'émettent pas toujours en continu : leur délai maximal de 20 minutes s'applique, et le silence est affiché dès 3 minutes.
+
+## Tests d'une mission
+Le coordinateur choisit, lance et interprète les tests ; l'utilisateur n'a pas à le faire. Avant toute IA, il vérifie que la commande
+se lance ; sinon il la remplace par celle que le projet révèle, vérifiée. Après modification : tests liés aux fichiers changés,
+puis suite entière. Chaque échec est rejoué sur la version d'origine puis seul, et classé nouveau, déjà présent ou
+instable. Seul un nouvel échec déclenche une correction. Rien n'est masqué : les autres sont nommés à la livraison et dans
+le rapport. Un outil qui ne nomme pas ses échecs garde l'ancienne règle : échec déjà présent, réserve et décision.
+La commande reste consultable et remplaçable dans « Diagnostic avancé ».
+
 Si les vérifications ne sont pas concluantes, rien n'est livré sans décision de l'utilisateur.
 
 ## Affichage
+Le bloc sous le titre dit ce qui se passe vraiment : étape, IA et modèle, dernière action communiquée par l'outil (lecture,
+modification, recherche, rédaction, avancement des tests). Le point respire seulement si l'outil a donné signe de vie. Une attente
+indique sa cause et son échéance ; suspension, relais, blocage et décision sont distincts. Aucun appel n'est fait pour cela.
 La progression est la part d'étapes terminées. Le temps restant vient des durées observées et reste
 « Inconnu » avec moins de trois mesures par type d'étape. Le coût est constaté ou dit non vérifiable.
 Une étape exécutée dont les tests échouent affiche « Échec constaté », jamais « Terminé ».

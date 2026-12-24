@@ -472,13 +472,13 @@ class CoordinationGuiTests(unittest.TestCase):
 
     def test_la_demande_en_cours_reste_suivie_depuis_projet(self) -> None:
         home, box = self.win.dashboard_view, self.win.dashboard_view.request_box
-        self.assertTrue(box.isHidden())
+        self.assertTrue(home.request_card.isHidden())
         self.gate.clear()
         home.intent_input.setPlainText("Rends add plus claire")
         home.send_btn.click()
         self.win.navigate_to("structure")
         self.win.navigate_to("dashboard")
-        self.assertTrue(box.isVisible())
+        self.assertTrue(home.request_card.isVisible())
         self.assertEqual(box.title.text(), "Demande en cours")
         self.assertIn("Rends add plus claire", box.detail.text())
         self.assertNotIn("%", box.value.text())
@@ -490,7 +490,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.navigate_to("dashboard")
         self.gate.set()
         self.attendre(lambda: not self.view._runner.busy())
-        self.assertTrue(box.isHidden())
+        self.assertTrue(home.request_card.isHidden())
         self.assertEqual(home.next_label.text(), "Une proposition attend votre réponse.")
         home.next_btn.click()
         self.assertEqual(self.view._dernier["idea"], "Rends add plus claire")
@@ -509,7 +509,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(self.view.erreur_label.text(), "Agent absent")
         self.assertEqual(self.view.idee_edit.toPlainText(), "Rends add plus claire")
         self.view.nouvelle_btn.click() if self.view.nouvelle_btn.isVisible() else self.view._nouvelle_demande()
-        self.assertTrue(box.isHidden())
+        self.assertTrue(home.request_card.isHidden())
 
     def test_une_demande_annulee_ou_d_un_autre_projet(self) -> None:
         box = self.win.dashboard_view.request_box
@@ -527,7 +527,7 @@ class CoordinationGuiTests(unittest.TestCase):
             self.view.envoyer_btn.click()
         self.gate.set()
         self.attendre(lambda: not self.view._runner.busy())
-        self.assertTrue(box.isHidden())
+        self.assertTrue(self.win.dashboard_view.request_card.isHidden())
         self.assertEqual(self.view._projet.project_id, second)  # pas de demande sur le mauvais projet
 
     def test_projet_actif_et_brouillon_communs_aux_ecrans(self) -> None:
