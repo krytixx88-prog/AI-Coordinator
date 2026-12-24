@@ -188,11 +188,10 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     surveyed = bool((method or {}).get('releve'))
     if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
         deja = set(method.get('releve_documents', ()))
-        autres = [c for c in selection(inventaire(root)[1]) if c not in deja]
-        donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=6000)
-        donnees['manifeste'] = donnees['etat']['courants']
+        autres = [c for c in selection(inventaire(root, revision)[1], idea) if c not in deja]
+        donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=6000, revision=revision, intent=idea)
     else:
-        donnees = collect_project(root, precedents=precedents)
+        donnees = collect_project(root, precedents=precedents, revision=revision, intent=idea)
     sources, absent = donnees['sources'], donnees['missing']
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
@@ -216,6 +215,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                (*donnees['manifeste'], *donnees['reutilises'])}
         manifest.update({'sources': {c: o for c, o in lus.items() if o},
                          'inventaire': courants,
+                         'revision': revision,
+                         'segments_lus': donnees['manifeste'],
                          'inchange': donnees['inchange'],
                          'reutilises': donnees['reutilises']})
     return framing_id, agent.id
