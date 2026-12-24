@@ -12,7 +12,7 @@
 | 6. Travail d'un autre agent | **Démontré le 24/12** | Vraie branche cassée `a741f87` refusée en 42 s avec son erreur de syntaxe, sans appel ; branche saine livrée en 30 s, un appel ; branche de départ intacte |
 | 8. Démonstration | **Partiel** : voir [Démonstration](#démonstration-du-24-décembre) | Chaîne, basculement et reprise démontrés ; deux IA avancées et gain de temps humain non démontrés |
 | 7. Agents supplémentaires | Étudié, rien d'essayé | [Étude ChatGPT et préparation de Codex](ETUDE_CHATGPT.md) ; forfait Codex épuisé jusqu'au 26/12 à 23 h 39 |
-| 9. Clôture | **Préparé**, non validé | [Essais à faire ensemble](#lot-9--essais-à-faire-ensemble) ; 1.1.0rc2 installée, données retrouvées |
+| 9. Clôture | **Préparé**, non validé | [Essais à faire ensemble](#lot-9--essais-à-faire-ensemble) ; 1.1.0rc3 installée, données retrouvées |
 
 Trois niveaux, jamais confondus : **codé** (écrit), **testé** (tests automatiques, IA simulée), **démontré** (vraie IA, vrai projet).
 
@@ -157,7 +157,7 @@ Simplification faite sur cette mesure : le cadrage était rédigé deux fois ; i
 
 
 ### Lot 9 — essais à faire ensemble
-Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0rc2, qui garde la demande en cours visible.
+Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0rc3, avec la sélection et la bascule par modèle.
 
 1. ~~Installer la 1.1.0rc1 et vérifier que projets et réglages sont retrouvés.~~ Fait le 24 décembre : [preuve](PACKAGING_V1.md).
 2. Demande « Reprendre l'existant » sur FICSIT AI faite par l'utilisateur le 24 décembre : proposition enregistrée à 7 h 55, 145 lignes de référentiel, aucune question. Validée par l’utilisateur à 8 h 02, sans mission. Reste à comparer Structure à ce que vous savez du projet.
