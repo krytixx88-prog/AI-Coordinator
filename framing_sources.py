@@ -315,6 +315,99 @@ def _decouper(data: bytes, max_seg: int = SEGMENT_MAX):
     return out
 
 
+def sections_document(data, covered_end):
+    """Index Markdown sections with absolute byte/line ranges and coverage.
+
+    Coverage means transmitted raw prefix, not semantic analysis.
+    """
+    sections, stack = [], []
+    offset, fence = 0, None
+    lines = data.decode('utf-8').splitlines(keepends=True)
+    starts = [(0, 1, ())]
+    for number, line in enumerate(lines, 1):
+        marker = re.match(r'^ {0,3}(\x60{3,}|~{3,})(.*) *, max_chars=30000, paths=None, precedents=None, revision=None, intent=None):
+    """Bounded, progressive collection with a manifest and optional reuse.
+
+    ``paths=None`` selects documents generically. Documents whose object id is
+    in ``precedents`` are skipped. Returns sources, explicit missing reasons,
+    the manifest of what was read and whether nothing changed at all.
+    """
+    if not isinstance(max_chars, int) or not 1 <= max_chars <= 30000:
+        raise ValueError('Invalid source budget')
+    revision, documents = inventaire(root, revision)
+    ordre = list(dict.fromkeys(paths)) if paths is not None else selection(documents, intent)
+    etat = etat_sources(root, precedents, inventory=(revision, documents))
+    restant = max_chars
+    sources, missing, manifeste, reutilises = {}, [], {}, []
+    structure, reste_structure = [], 8000
+    rang_lu = 0
+    for chemin in ordre:
+        if not isinstance(chemin, str) or not chemin or '\\' in chemin or ':' in chemin:
+            raise ValueError('Invalid source path')
+        p = PurePosixPath(chemin)
+        if p.is_absolute() or '..' in p.parts or str(p) != chemin:
+            raise ValueError('Invalid source path')
+        if chemin not in documents:
+            missing.append(chemin + ': unavailable in snapshot')
+            continue
+        oid, taille = documents[chemin]
+        if precedents is not None and precedents.get(chemin) == oid:
+            reutilises.append(chemin)
+            continue
+        if taille == 0:
+            missing.append(chemin + ': empty or binary')
+            continue
+        if taille > restant and restant < MIN_EXTRAIT:
+            # Un extrait trop court n'apprend rien ; un document entier qui
+            # tient dans le reste est toujours lu.
+            missing.append(chemin + ': source budget exceeded')
+            continue
+        data = _git(root, 'cat-file', 'blob', oid).stdout
+        if b'\x00' in data:
+            missing.append(chemin + ': empty or binary')
+            continue
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError:
+            missing.append(chemin + ': not UTF-8 text')
+            continue
+        plafond = max(2000, int(max_chars * (PART_FIRST if rang_lu == 0 else PART_NEXT)))
+        budget = int(min(len(data), plafond, restant))
+        # Keep the canonical raw prefix; send additional evidence separately
+        # through the existing structural context, with absolute provenance.
+        part = _tronquer_utf8(data[:budget])
+        supplemental = []
+        if intent and len(part) < len(data) and reste_structure > 0:
+            extra_budget = min(1500, max(0, reste_structure - 300))
+            for start, end in sections_pertinentes(data, intent, extra_budget, after=len(part)):
+                label = f"\n## {chemin} (octets {start}:{end})\n"
+                excerpt = data[start:end].decode('utf-8')
+                if len(label) + len(excerpt) > reste_structure:
+                    continue
+                structure.append(label + excerpt)
+                reste_structure -= len(label) + len(excerpt) + 1
+                supplemental.append({'start': start, 'end': end,
+                                     'digest': hashlib.sha256(data[start:end]).hexdigest()})
+        rang_lu += 1
+        morceaux = _decouper(part)
+        texte_lu = ''.join(m[3] for m in morceaux)
+        sources[revision + ':' + chemin] = texte_lu
+        manifeste[chemin] = {'oid': oid, 'sections': sections_document(data, len(part)), 'supplemental': supplemental, 'segments': [
+            {'start': m[0], 'end': m[1], 'digest': m[2]} for m in morceaux]}
+        if reste_structure > 0:
+            extrait = extraire_structure(texte_lu, max_chars=min(2000, reste_structure))
+            if extrait:
+                structure.append(f"## {chemin}\n{extrait}")
+                reste_structure -= len(extrait) + len(chemin) + 4
+        restant -= len(part)
+        if len(part) < len(data):
+            missing.append(f'{chemin}: partiel ({len(part)} sur {len(data)} octets lus)')
+    return {'revision': revision, 'sources': sources, 'missing': missing,
+            'manifeste': manifeste, 'reutilises': reutilises,
+            'structure': '\n'.join(structure)[:8000],
+            'inchange': etat['inchange'] and not manifeste,
+            'etat': etat, 'budget_reste': restant}
+
 def collect_project(root, *, max_chars=30000, paths=None, precedents=None, revision=None, intent=None):
     """Bounded, progressive collection with a manifest and optional reuse.
 
@@ -368,7 +461,7 @@ def collect_project(root, *, max_chars=30000, paths=None, precedents=None, revis
         morceaux = _decouper(part)
         texte_lu = ''.join(m[3] for m in morceaux)
         sources[revision + ':' + chemin] = texte_lu
-        manifeste[chemin] = {'oid': oid, 'segments': [
+        manifeste[chemin] = {'oid': oid, 'sections': sections_document(data, len(part)), 'segments': [
             {'start': m[0], 'end': m[1], 'digest': m[2]} for m in morceaux]}
         if reste_structure > 0:
             extrait = extraire_structure(texte_lu, max_chars=min(2000, reste_structure))
