@@ -40,6 +40,11 @@ class AgentsView(QWidget):
         head.addWidget(title, 1)
         self.refresh_btn = QPushButton("Mesurer à nouveau")
         self.refresh_btn.clicked.connect(lambda: self.recharger(refresh=True))
+        self.forget_btn = QPushButton("Oublier les observations")
+        self.forget_btn.setObjectName("LinkButton")
+        self.forget_btn.setToolTip("Efface les réussites et échecs retenus : le choix des IA revient à ses règles de départ.")
+        self.forget_btn.clicked.connect(self._oublier)
+        head.addWidget(self.forget_btn)
         head.addWidget(self.refresh_btn)
         layout.addLayout(head)
         line = QHBoxLayout()
@@ -62,6 +67,7 @@ class AgentsView(QWidget):
         if viewmodel.coordination is None:
             self.message.setText("Coordination non disponible dans cet environnement.")
             self.refresh_btn.setEnabled(False)
+            self.forget_btn.hide()
             self.coordinator.setEnabled(False)
 
     def showEvent(self, event) -> None:  # type: ignore[override]
@@ -118,7 +124,7 @@ class AgentsView(QWidget):
         name = QLabel(f"{agent['label']} · {agent['provider']}")
         name.setProperty("role", "sectionTitle")
         text.addWidget(name)
-        for value in (agent["access"], agent["detail"], agent["note"]):
+        for value in (agent["access"], agent["detail"], *agent.get("models", ()), agent["note"]):
             if value:
                 label = QLabel(value)
                 label.setTextFormat(Qt.TextFormat.PlainText)
@@ -140,6 +146,10 @@ class AgentsView(QWidget):
 
     def _autoriser(self, agent_id: str, enabled: bool) -> None:
         self._vm.coordination.pool.set_enabled(agent_id, enabled)
+        self.recharger()
+
+    def _oublier(self) -> None:
+        self._vm.coordination.pool.forget()
         self.recharger()
 
     def _coordinateur(self, index: int) -> None:

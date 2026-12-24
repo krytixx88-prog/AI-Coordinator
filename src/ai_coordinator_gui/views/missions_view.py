@@ -123,9 +123,9 @@ class StepRow(QWidget):
         self.title.setText(step["title"])
         who = agent if step["agent"] or step["state"] != "skipped" else ""
         self.agent.setText(" · ".join(filter(None, (
-            who, duration_text(seconds) if seconds >= 1 else "",
+            who, step.get("model") if who else "", duration_text(seconds) if seconds >= 1 else "",
             f"{step['attempts']} passages" if step["attempts"] > 1 else ""))))
-        parts = [detail.get("text", "")]
+        parts = [f"Pourquoi {agent} : {step['reason']}." if step.get("reason") else "", detail.get("text", "")]
         if detail.get("files"):
             parts.append("Fichiers : " + ", ".join(detail["files"]))
         parts += [f"{r['command']} (code {r['code']})\n{r['output'][-3000:]}"

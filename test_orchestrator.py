@@ -136,8 +136,10 @@ def test_corrections_are_bounded_and_nothing_is_delivered(world):
     count = iter(range(100))
     def still_bad(cwd, prompt):
         (cwd / 'calc.py').write_text(f'def add(a, b):\n    return {next(count)} - 1000\n', encoding='utf-8')
-    chain, run_id = world(Scripted('dev', build=still_bad), Scripted('relecteur'))
+    other = Scripted('relecteur', build=still_bad)
+    chain, run_id = world(Scripted('dev', build=still_bad), other)
     assert chain.execute(run_id) == 'attention'
+    assert other.calls.count('write') == 1                       # refused twice: somebody else tried
     run = world.runs.run(run_id)
     assert run['corrections'] == orchestrator.MAX_CORRECTIONS
     assert run['branch'] not in sh(world.root, 'branch', '--list', run['branch'])

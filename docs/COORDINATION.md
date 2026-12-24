@@ -58,10 +58,32 @@ Seul compileall, fourni avec Python, est validé d'office. Rien n'est installé.
 orientent la réflexion, mais l'application ne sait pas les lancer.
 
 ## Sélection et repli
-Une étape complexe va à un agent avancé, ou au coordinateur choisi par l'utilisateur. Une étape simple
-va d'abord à un agent gratuit autorisé. Un échec ou un quota épuisé fait passer à un autre agent
-compétent, chacun une seule fois par étape. S'il n'en reste aucun, la mission est suspendue avec sa
-raison : la qualité n'est jamais abaissée en silence.
+Chaque étape reçoit un niveau minimal, puis va au plus petit modèle suffisant. Aucune IA n'est appelée
+pour choisir. Le modèle et la raison du choix sont enregistrés, affichés dans Missions et repris dans le rapport.
+
+| Travail | Niveau minimal |
+|---|---|
+| Cadrage, planification | avancé |
+| Lot `simple` avec des tests | économique ; sans test : courant |
+| Lot `standard`, ou lot unique repris du cadrage | courant |
+| Lot `complex`, ou sujet sensible (sécurité, migration, concurrence, paiement, suppression de données) | avancé |
+| Contrôle | un niveau au-dessus de l'auteur, au plus avancé |
+| Correction | un niveau au-dessus du travail refusé |
+
+Parmi les agents autorisés, disponibles et d'un niveau suffisant, l'ordre est : pas d'échecs répétés pour ce
+type de travail, autre agent que l'auteur pour un contrôle, agent déjà au travail pour une première correction,
+niveau le plus proche du besoin, coordinateur choisi, forfait utilisé à moins de 80 %, gratuit, puis le plus
+rapide si chacun a au moins trois mesures. Seul le coordinateur choisi par l'utilisateur peut être sous le niveau.
+
+**Bascule.** Forfait, compte ou panne écartent l'agent entier pour l'étape. Un travail inutilisable n'écarte que
+le modèle fautif : un modèle plus fort du même compte peut reprendre. Chacun est appelé une fois au plus par étape.
+Le suivant reçoit la cause du refus et, s'il y en a, la différence inachevée : 20 000 caractères au plus, sans
+fichier protégé, signalée comme non vérifiée. Le dossier repart du dernier commit. S'il ne reste
+personne, la mission attend avec sa raison : le niveau n'est jamais abaissé en silence.
+
+**Observations.** Dix derniers résultats par modèle, lecture et écriture séparées. Un travail accepté puis réfuté par
+les contrôles devient un échec, seulement si son auteur est certain. Deux échecs de suite en sept jours font passer
+le modèle derrière les autres. « Oublier les observations », dans Agents IA, efface tout.
 
 | Erreur | Réaction |
 |---|---|
@@ -83,14 +105,15 @@ invalide le cache de disponibilité de l'agent concerné.
 
 Le cadrage réutilise le même snapshot, les mêmes sources et le même contexte pour son repli ; il ne
 persiste le brouillon qu'après une réponse valide. L'orchestration repart du dernier commit enregistré :
-les écritures partielles d'un appel raté sont écartées avant le repli, tandis que le plan et les étapes
+les écritures partielles d'un appel raté sont retirées du dossier avant le repli, tandis que le plan et les étapes
 terminées restent acquis. Le repli n'ajoute aucun fournisseur, moyen de facturation ou appel de
 contrôle : il reste dans les agents déjà autorisés pour la tâche.
 
 ## Interruptions
-**Reprise automatique.** Elle n'a lieu qu'après un forfait épuisé dont l'heure de retour est connue, une minute
+**Reprise automatique.** Après un forfait épuisé dont l'heure de retour est connue, elle a lieu une minute
 après, application ouverte. Le forfait est relu juste avant : s'il n'est pas revenu ou si des crédits payants
-risquent d'être utilisés, rien ne démarre. Trois reprises au maximum ; une limite rencontrée de nouveau dans
+risquent d'être utilisés, rien ne démarre. Une mission arrêtée faute d'agent repart aussi dès qu'une IA autorisée et
+assez compétente redevient disponible, même sans heure connue ; jamais si les agents ont échoué dans le travail lui-même. Trois reprises au maximum ; une limite rencontrée de nouveau dans
 les cinq minutes l'arrête. « Ne pas reprendre seule » la désactive pour la mission.
 
 Une panne temporaire suit les mêmes garde-fous, dans la limite des trois reprises et après l'éventuel

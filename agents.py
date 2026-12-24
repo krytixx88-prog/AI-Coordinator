@@ -23,6 +23,7 @@ import math
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -79,6 +80,7 @@ class AgentStatus:
     reset_at: float | None = None
     paid_credits: bool | None = None  # None: unknown
     retry_at: float | None = None
+    used: float | None = None  # busiest plan window, 0 to 1; None: not reported
 
     @property
     def ready(self):
@@ -322,8 +324,26 @@ _EFFORTS = {'low': 'légère', 'medium': 'moyenne', 'high': 'élevée', 'xhigh':
             'max': 'maximale'}
 
 
+ECONOMY, STANDARD, ADVANCED = 1, 2, 3
+LEVELS = {ECONOMY: 'économique', STANDARD: 'courant', ADVANCED: 'avancé'}
+SPEND_SPARINGLY = 0.8  # share of a plan beyond which an equal agent goes first
+
+
+@dataclass(frozen=True)
+class Model:
+    """One model of an agent. ``declared`` is the provider's own words, never a local proof."""
+    name: str | None      # as the tool expects it; None: the tool's own default
+    level: int
+    effort: str
+    write_effort: str
+    declared: str
+    source: str
+
+
 class Agent:
     id = label = provider = access = ''
+    models = ()           # lighter models of the same account, when the tool offers them
+    model = None
     advanced = False      # suited to complex reasoning and changes
     can_write = True
     subscription = False  # enabled by default: already paid for by the user
@@ -335,6 +355,23 @@ class Agent:
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         """Return (text, data or None, extra cost, usage)."""
         raise NotImplementedError
+
+    @property
+    def key(self):
+        """What results are remembered under: the agent, and its model when it has several."""
+        return f'{self.id}/{self.model or "défaut"}' if self.models else self.id
+
+    def levels(self):
+        return sorted(m.level for m in self.models) or [ADVANCED if self.advanced else ECONOMY]
+
+    def fitted(self, level):
+        """The same agent with its model of this level."""
+        found = next((m for m in self.models if m.level == level), None)
+        if found is None:
+            return self
+        same = copy.copy(self)
+        same.model, same.effort, same.write_effort = found.name, found.effort, found.write_effort
+        return same
 
     def written_once(self):
         """The same agent, asked for a long answer in one go instead of a draft then a copy."""
@@ -363,6 +400,12 @@ class ClaudeAgent(Agent):
     note = ("Gardez « usage credits » désactivé dans claude.ai > Settings > Usage. "
             "Chaque réponse indique si elle a été facturée : l'application s'arrête dans ce cas.")
     CREDIT_MARGIN = 0.9  # with paid credits on the account, stop well before them
+    _DOCS = 'platform.claude.com/docs, lu le 24/12/2026'
+    # Aliases follow the provider's current versions; the answer says which one really worked.
+    models = (
+        Model('haiku', ECONOMY, 'medium', 'medium', 'tâches rapides et nombreuses', _DOCS),
+        Model('sonnet', STANDARD, 'medium', 'medium', 'meilleur équilibre entre vitesse et intelligence', _DOCS),
+        Model('opus', ADVANCED, 'high', 'medium', 'code et travaux longs', _DOCS))
 
     def __init__(self, executable=None, model='opus', effort='high', write_effort='medium'):
         self.executable = executable or shutil.which('claude')
@@ -420,6 +463,7 @@ class ClaudeAgent(Agent):
         names = {'five_hour': '5 h', 'seven_day': 'semaine'}
         quota = ' · '.join(f"{names.get(k, k)} : {100 * (w.get('utilization') or 0):.0f} % utilisé"
                            for k, w in windows.items()) or 'Renouvelé depuis le dernier appel'
+        used = max((w.get('utilization') or 0 for w in windows.values()), default=None)
         paid = {'rejected': False, 'allowed': True, 'allowed_warning': True}.get(
             info.get('overageStatus'))
         reset = info.get('resetsAt')
@@ -431,7 +475,7 @@ class ClaudeAgent(Agent):
             reset = max(w['resetsAt'] for w in near)
             return AgentStatus('quota', 'Suspendu avant des crédits payants. Disponible le '
                                f'{_when(reset)}.', quota, reset, paid)
-        return AgentStatus('ready', ready, quota, None, paid)
+        return AgentStatus('ready', ready, quota, None, paid, used=used)
 
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         known = self.read_limits(self._limits)
@@ -498,10 +542,15 @@ class CodexAgent(Agent):
     note = 'Refusé si le forfait est épuisé ou proche de crédits payants.'
     CREDIT_MARGIN = 90  # with paid credits on the account, stop well before them
 
+    _DOCS = 'codex app-server model/list, lu le 24/12/2026'
+    models = (
+        Model('gpt-6.2-sol', STANDARD, 'medium', 'medium', 'rapide, code et travail courant', _DOCS),
+        Model(None, ADVANCED, 'high', 'high', 'modèle par défaut de Codex, le plus capable', _DOCS))
+
     def __init__(self, executable=None, model=None, effort='high'):
         self.executable = executable or self.find()
         self.model = model
-        self.effort = effort
+        self.effort = self.write_effort = effort
 
     @staticmethod
     def find():
@@ -581,7 +630,7 @@ class CodexAgent(Agent):
                 else bool(credits.get('hasCredits') or credits.get('unlimited')))
         if paid is not False and used >= cls.CREDIT_MARGIN:
             return AgentStatus('quota', 'Suspendu avant des crédits payants.' + until, quota, reset)
-        return AgentStatus('ready', 'Connecté avec ChatGPT.', quota, reset, paid)
+        return AgentStatus('ready', 'Connecté avec ChatGPT.', quota, reset, paid, used=used / 100)
 
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         state = self.status()
@@ -594,7 +643,7 @@ class CodexAgent(Agent):
             argv = [self.executable, 'exec', '--json', '--ephemeral', '--ignore-user-config',
                     '--skip-git-repo-check', '-C', cwd, '-o', last,
                     '-s', 'workspace-write' if mode == WRITE else 'read-only',
-                    '-c', f'model_reasoning_effort="{self.effort}"',
+                    '-c', f'model_reasoning_effort="{self.write_effort if mode == WRITE else self.effort}"',
                     '-c', 'service_tier="default"', '-c', 'web_search="disabled"']
             if self.model:
                 argv += ['-m', self.model]
@@ -744,6 +793,14 @@ def default_agents():
     return [ClaudeAgent(), CodexAgent(), OpenCodeAgent(), OllamaAgent()]
 
 
+@dataclass(frozen=True)
+class Choice:
+    """An agent ready to run, with the facts that led to it."""
+    agent: Agent
+    level: int
+    reason: str
+
+
 class AgentPool:
     """User preferences, cached availability and competence-based selection."""
 
@@ -781,13 +838,41 @@ class AgentPool:
             results[key] = [*results.get(key, []), {
                 'ok': error is None, 'at': time.time(), 'duration_s': duration_s,
                 'why': '' if error is None else error.kind}][-10:]
-            try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self.path.with_name('resultats-agents.tmp')
-                tmp.write_text(json.dumps(results, indent=1), encoding='utf-8')
-                os.replace(tmp, self.path.with_name('resultats-agents.json'))
-            except OSError:
-                pass  # a preference only: the mission does not depend on it
+            self._save_results(results)
+
+    def _save_results(self, results):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name('resultats-agents.tmp')
+            tmp.write_text(json.dumps(results, indent=1), encoding='utf-8')
+            os.replace(tmp, self.path.with_name('resultats-agents.json'))
+        except OSError:
+            pass  # a preference only: the mission does not depend on it
+
+    def refute(self, key, why):
+        """The last writing of ``key``, accepted when it was made, was found wrong by the checks."""
+        with self._lock:
+            results = self._results()
+            rows = results.get(f'{key}:write') or []
+            if rows and rows[-1]['ok']:
+                rows[-1] = {**rows[-1], 'ok': False, 'why': why}
+                self._save_results(results)
+
+    def observed(self, agent_id):
+        """{model or '': (successes, attempts, median seconds)} really measured here, all work together."""
+        found = {}
+        for key, rows in self._results().items():
+            name = key.rsplit(':', 1)[0]
+            if name.split('/')[0] == agent_id:
+                found.setdefault(name.partition('/')[2], []).extend(rows)
+        return {model: (sum(r['ok'] for r in rows), len(rows),
+                        statistics.median([r['duration_s'] for r in rows if r['duration_s']] or [0]))
+                for model, rows in found.items()}
+
+    def forget(self):
+        """Drop every observation: selection goes back to its plain rules."""
+        with self._lock:
+            self._save_results({})
 
     def failing(self, agent_id, *, write=False):
         """Recent failures in a row for this kind of work, 0 as soon as one succeeds."""
@@ -864,22 +949,23 @@ class AgentPool:
                 AgentStatus(state, str(error), reset_at=error.reset_at,
                             retry_at=error.retry_at), until)
 
+    def eligible(self, *, write=False, level=ECONOMY, exclude=()):
+        """Allowed agents able to do this, available or not. Nobody is probed here."""
+        settings = self.settings()
+        return [a for a in self.agents.values()
+                if settings['enabled'][a.id] and a.id not in exclude and (a.can_write or not write)
+                and (max(a.levels()) >= level or a.id == settings['coordinator'])]
+
     def next_reset(self, *, write=False, complex_task=False):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
-        settings = self.settings()
-        enabled, chosen = settings['enabled'], settings['coordinator']
-        states = [self.status(a.id) for a in self.agents.values()
-                  if enabled[a.id] and (a.can_write or not write)
-                  and (not complex_task or a.advanced or a.id == chosen)]
+        states = [self.status(a.id) for a in
+                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
     def next_retry(self, *, write=False, complex_task=False):
         """Earliest provider retry deadline among currently enabled agents."""
-        settings = self.settings()
-        enabled, chosen = settings['enabled'], settings['coordinator']
-        states = [self.status(a.id) for a in self.agents.values()
-                  if enabled[a.id] and (a.can_write or not write)
-                  and (not complex_task or a.advanced or a.id == chosen)]
+        states = [self.status(a.id) for a in
+                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY)]
         return min((s.retry_at for s in states if s.retry_at), default=None)
 
     def usable(self, *, write=False, exclude=()):
@@ -920,17 +1006,63 @@ class AgentPool:
                          reset_at=reset_at, retry_at=retry_at)
 
     def choose(self, *, complex_task=True, write=False, avoid=(), exclude=()):
-        """Best allowed agent; ``avoid`` is a preference, ``exclude`` a rule.
+        """Best allowed agent for a simple or a complex task, or None."""
+        found = self.select(level=ADVANCED if complex_task else ECONOMY, write=write, avoid=avoid, exclude=exclude)
+        return found.agent if found else None
 
-        A complex task needs an advanced agent, or the coordinator the user chose.
-        A simple one goes first to a free agent, to spare the subscriptions. Whoever keeps
-        failing at this kind of work comes last, and is still tried when nobody else is left.
+    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer=''):
+        """Best allowed agent and model with the facts behind the choice, or None. No AI is asked.
+
+        ``level`` is the least competence accepted, never lowered; only the coordinator the user
+        chose may be below it. ``exclude`` holds agents, or single models (``Agent.key``), already
+        ruled out; ``avoid`` and ``prefer`` are preferences. In order: no repeated failures at this
+        kind of work, not avoided, already at work on it, no stronger than needed, user's choice,
+        plan not nearly spent, free, then the fastest once every candidate has been timed.
         """
-        settings = self.settings()
-        chosen, enabled = settings['coordinator'], settings['enabled']
-        ready = [a for a in self.agents.values()
-                 if enabled[a.id] and a.id not in exclude and (a.can_write or not write)
-                 and (not complex_task or a.advanced or a.id == chosen)
-                 and self.status(a.id).ready]
-        ready.sort(key=lambda a: (self.failing(a.id, write=write) >= self.STREAK, a.id in avoid, a.advanced != complex_task, a.id != chosen))
-        return ready[0] if ready else None
+        chosen = self.settings()['coordinator']
+        found, away = [], []
+        for agent in self.eligible(write=write, level=level, exclude=exclude):
+            if not agent.models:
+                options = [(agent.levels()[0], agent)]
+            else:
+                options = [(n, agent.fitted(n)) for n in agent.levels() if n >= level]
+                options = [o for o in options if o[1].key not in exclude]
+                if not options:
+                    continue
+            late = [self.failing(o[1].key, write=write) >= self.STREAK for o in options]
+            best = late.index(False) if False in late else 0
+            state = self.status(agent.id)
+            if state.ready:
+                found.append((late[best], *options[best], state, best and late[0]))
+            else:
+                away.append(agent.label)
+        if not found:
+            return None
+        timed = [self.observed(a.id).get(a.key.partition('/')[2], (0, 0, 0)) for _, _, a, _, _ in found]
+        speed = [t[2] if all(n >= 3 for _, n, _ in timed) else 0 for t in timed]
+        order = sorted(range(len(found)), key=lambda i: (
+            found[i][0], found[i][2].id in avoid, found[i][2].id != prefer, abs(found[i][1] - level),
+            found[i][2].id != chosen, (found[i][3].used or 0) >= SPEND_SPARINGLY,
+            found[i][2].subscription, speed[i]))
+        late, got, agent, state, stepped = found[order[0]]
+        why = [f'niveau {LEVELS[got]}' + (' suffisant' if got == level and got < ADVANCED else '')]
+        if got < level:
+            why = ['coordinateur que vous avez choisi, malgré un niveau plus limité']
+        elif agent.id == chosen:
+            why.append('votre coordinateur')
+        if agent.id == prefer:
+            why.append('déjà au travail sur cette mission')
+        if stepped:
+            why.append('le modèle plus léger a échoué plusieurs fois récemment')
+        if not agent.subscription:
+            why.append('gratuit')
+        if len(found) == 1:
+            why.append('seul agent adapté disponible')
+        elif late:
+            why.append('échecs récents, mais personne de mieux placé')
+        behind = [f[2].label for f in found if f[0] and not late]
+        if behind:
+            why.append(f'{", ".join(behind)} écarté après plusieurs échecs récents')
+        if away:
+            why.append(f'{", ".join(away)} indisponible')
+        return Choice(agent, got, ', '.join(why))

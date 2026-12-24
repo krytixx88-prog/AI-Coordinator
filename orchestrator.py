@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from agents import READ, WRITE, AgentError, check_schema
+from agents import ADVANCED, ECONOMY, READ, STANDARD, WRITE, AgentError, Choice, check_schema
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
 from local_history import active, merge, prefix, record, source
@@ -36,6 +36,7 @@ from ai_coordinator.executor.runner import run_allowlisted_command
 MAX_CORRECTIONS = 2
 MAX_PARALLEL = 2
 MAX_DIFF_CHARS = 60000
+MAX_PARTIAL_CHARS = 20000   # unfinished work handed to the next agent
 TEST_TIMEOUT_S = 1200.0
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 FINISHED_STEPS = ('completed', 'skipped')
@@ -51,7 +52,7 @@ def _object(**properties):
 PLAN_SCHEMA = _object(steps={'type': 'array', 'items': _object(
     lot={'type': 'integer'}, title={'type': 'string'}, instructions={'type': 'string'},
     files=STRINGS, depends_on={'type': 'array', 'items': {'type': 'integer'}},
-    difficulty={'type': 'string', 'enum': ['simple', 'complex']},
+    difficulty={'type': 'string', 'enum': ['simple', 'standard', 'complex']},
     changes_files={'type': 'boolean'})})
 
 REVIEW_SCHEMA = _object(
@@ -78,7 +79,9 @@ files : chemins relatifs que l'étape modifiera ou créera ; deux étapes sans f
 commun ni dépendance peuvent être menées en parallèle.
 depends_on : numéros des lots dont le contenu est indispensable à celui-ci. L'ordre des lots n'est
 pas une dépendance.
-difficulty : `simple` seulement pour un changement mécanique et sans ambiguïté.
+difficulty : `simple` pour un changement mécanique et sans ambiguïté ; `standard` pour un travail
+courant que ta consigne décrit entièrement ; `complex` s'il reste à concevoir, si plusieurs parties
+interagissent ou si une erreur serait grave ou difficile à voir. Dans le doute, le niveau au-dessus.
 changes_files : false uniquement pour une analyse qui ne modifie rien.
 tools : décisions prises avec le catalogue de l'utilisateur. Un outil « écarter » ne doit être
 ni utilisé ni ajouté ; « proposer » attend son accord : ne construis rien qui en dépende.
@@ -120,9 +123,10 @@ class Stopped(Exception):
 class Suspended(Exception):
     """The run cannot continue without the user or without waiting."""
 
-    def __init__(self, message, resume_at=None, *, passing=False):
+    def __init__(self, message, resume_at=None, *, passing=False, waiting=None):
         super().__init__(message)
         self.resume_at = resume_at
+        self.waiting = waiting  # what an agent must be able to do for the run to go on by itself
         self.passing = passing  # an outage, not a plan limit: tried again soon, a few times
 
 
@@ -170,14 +174,14 @@ AUTO = ['auto']           # the application's own suggestion, looked up after ea
 class RunStore:
     """Persistent runs, steps, events and opinions, next to the framing store."""
 
-    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content', 'tools')
+    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content', 'tools', 'waiting', 'partial')
 
     def __init__(self, path):
         self.path = str(path)
         with self.transaction() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise ValueError('Unsupported run database version')
             db.execute("""CREATE TABLE IF NOT EXISTS runs(
                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, framing_id TEXT NOT NULL UNIQUE,
@@ -205,7 +209,17 @@ class RunStore:
                 for column in ("tools TEXT", "resume_at REAL", "auto_resume INTEGER NOT NULL DEFAULT 1",
                                "resumes INTEGER NOT NULL DEFAULT 0", "resumed_at REAL"):
                     db.execute('ALTER TABLE runs ADD COLUMN ' + column)
-                db.execute('PRAGMA user_version=2')
+            if version < 3:
+                db.execute('ALTER TABLE runs ADD COLUMN waiting TEXT')
+                for column in ("model TEXT NOT NULL DEFAULT ''", "level INTEGER NOT NULL DEFAULT 0",
+                               "reason TEXT NOT NULL DEFAULT ''", "partial TEXT"):
+                    db.execute('ALTER TABLE steps ADD COLUMN ' + column)
+                db.execute("""CREATE TABLE calls(
+                    id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
+                    step_id INTEGER NOT NULL, at REAL NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
+                    level INTEGER NOT NULL, duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL,
+                    tokens_out INTEGER, outcome TEXT NOT NULL)""")
+                db.execute('PRAGMA user_version=3')
 
     @contextmanager
     def transaction(self):
@@ -261,6 +275,15 @@ class RunStore:
         with self.transaction() as db:
             db.execute('INSERT INTO events(run_id,at,message) VALUES(?,?,?)',
                        (run_id, time.time(), redact_secrets(str(message))[:2000]))
+
+    def add_call(self, run_id, step_id, agent, model, level, duration_s, sent_chars, tokens_out, outcome):
+        with self.transaction() as db:
+            db.execute('INSERT INTO calls(run_id,step_id,at,agent,model,level,duration_s,sent_chars,tokens_out,'
+                       'outcome) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                       (run_id, step_id, time.time(), agent, model, level, duration_s, sent_chars, tokens_out, outcome))
+
+    def calls(self, run_id):
+        return self._rows('SELECT * FROM calls WHERE run_id=? ORDER BY id', (run_id,))
 
     def update_run(self, run_id, **values):
         self._update('runs', run_id, values)
@@ -455,6 +478,21 @@ def direct(payload):
             and not ANALYSIS.search(lot_title(lots[0])))
 
 
+NEEDS = {'simple': ECONOMY, 'standard': STANDARD, 'complex': ADVANCED}
+# A mistake here is serious or hard to see: such work is never given to a lighter model.
+SENSITIVE = re.compile(r'sécurité|security|authenti|mot de passe|password|chiffre(?:r|ment)|crypto|paiement|payment'
+                       r'|migration|concurren|thread|verrou|transaction|supprim\w* .{0,30}données', re.I)
+
+
+def needed(spec, *, tested):
+    """Least competence a step may go to, from facts only."""
+    level = NEEDS[spec['difficulty']]
+    if SENSITIVE.search(spec['title'] + ' ' + spec['instructions']):
+        return ADVANCED
+    # Without any test, nothing mechanical would catch a slip of the lightest model.
+    return max(level, STANDARD) if spec['changes_files'] and not tested else level
+
+
 ADOPTED = re.compile(r'^Travail existant : branche (refs/\S+), version ([0-9a-f]{40})\.$')
 
 
@@ -630,8 +668,8 @@ class Orchestrator:
             if run['state'] == 'attention':
                 self.runs.update_run(run_id, corrections=0, review=None, tests=None)
             self.runs.update_run(run_id, state='running', message='', running_since=time.time(),
-                                 resume_at=None)
-            resume_at = None
+                                 resume_at=None, waiting=None)
+            resume_at = waiting = None
             self.runs.event(run_id, 'Mission démarrée.' if run['plan'] is None else 'Mission reprise.')
             chosen = self.pool.settings()['coordinator']
             if chosen and not self.pool.status(chosen).ready:
@@ -645,6 +683,7 @@ class Orchestrator:
             except Suspended as exc:
                 state, message = 'suspended', str(exc)
                 resume_at = self._resume_time(run_id, exc.resume_at, exc.passing)
+                waiting = exc.waiting
             except Exception as exc:
                 state = 'suspended'
                 message = f'Erreur inattendue : {type(exc).__name__}: {str(exc)[:300]}'
@@ -653,7 +692,7 @@ class Orchestrator:
             final = state in ('delivered', 'cancelled')
             self.runs.update_run(run_id, state=state, message=message, active_s=elapsed(run),
                                  running_since=None, finished_at=time.time() if final else None,
-                                 resume_at=resume_at)
+                                 resume_at=resume_at, waiting=waiting)
             self.runs.event(run_id, message)
             for step in self.runs.steps(run_id):
                 if step['lot'] is not None:
@@ -708,6 +747,8 @@ class Orchestrator:
             self._review(run_id, payload, control)
             run = self.runs.run(run_id)
             problems = self._forbidden(run) + self._problems(run)
+            if problems:
+                self._blame(run)
             if not problems or run['corrections'] >= MAX_CORRECTIONS:
                 break
             self._correct(run_id, payload, problems, control)
@@ -753,8 +794,25 @@ class Orchestrator:
             self._git(self.work, 'clone', '--quiet', '--no-checkout', source(run['root']), str(repo))
             self._git(repo, 'remote', 'remove', 'origin')
             self._git(repo, 'checkout', '--quiet', '-B', run['branch'], run['base_sha'])
+        else:
+            self._salvage(run, repo)
         self._reset(repo, run['head_sha'])
         return repo
+
+    def _salvage(self, run, repo):
+        """Work left on disk by a process that disappeared, kept as a lead for the step it belonged to."""
+        try:
+            if self._git(repo, 'rev-parse', 'HEAD').strip() != run['head_sha']:
+                return
+        except RuntimeError:
+            return
+        step = next((s for s in self.runs.steps(run['id']) if s['kind'] in ('development', 'correction')
+                     and s['state'] == 'pending' and s['attempts'] and s['agent']), None)
+        found = self._partial(repo) if step and not step['partial'] else ''
+        if found:
+            self.runs.update_step(step['id'], partial={
+                'agent': self.pool.agents[step['agent']].label if step['agent'] in self.pool.agents else step['agent'],
+                'raison': 'interruption', 'difference': found})
 
     def _reset(self, repo, sha):
         self._git(repo, 'reset', '--quiet', '--hard', sha)
@@ -799,27 +857,31 @@ class Orchestrator:
     # -------------------------------------------------------------- agents
 
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
-             complex_task=True, avoid=(), coordinator=False, check=None, reset=None):
-        """Call each eligible agent at most once; never wait on a failed provider."""
-        failures, kinds = {}, set()
+             level=ADVANCED, avoid=(), prefer='', coordinator=False, check=None, reset=None, partial=None):
+        """Call each eligible agent, or lighter model, at most once; never wait on a failed provider.
+
+        A plan, an account or an outage rules the whole agent out; unusable work only rules out
+        the model that did it, so a stronger one of the same agent may still take over.
+        ``partial`` returns the unfinished work: the next agent gets it as an unverified lead.
+        """
+        failures, kinds, out = {}, set(), []
+        complex_task = level >= ADVANCED
+        left = self._step_by_id(run_id, step['id'])['partial']
         while True:
             if control.event.is_set():
                 raise Stopped
             try:
-                agent = (self.pool.coordinator() if coordinator and not failures else
-                         self.pool.choose(complex_task=complex_task, write=mode == WRITE,
-                                          avoid=avoid, exclude=tuple(failures)))
+                if coordinator and not failures:
+                    choice = Choice(self.pool.coordinator(), ADVANCED, 'coordinateur de la mission')
+                else:
+                    choice = self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer,
+                                              exclude=tuple(out))
             except AgentError as exc:
-                raise Suspended(str(exc), exc.reset_at or exc.retry_at,
-                                passing=not exc.reset_at) from None
-            if agent is None:
-                tried = ' '.join(f'{self.pool.agents[i].label} : {m}' for i, m in failures.items())
-                settings = self.pool.settings()
-                chosen = settings['coordinator']
-                eligible = [a for a in self.pool.agents.values()
-                            if settings['enabled'][a.id]
-                            and (a.can_write or mode != WRITE)
-                            and (not complex_task or a.advanced or a.id == chosen)]
+                raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
+                                waiting={'level': level, 'write': mode == WRITE}) from None
+            if choice is None:
+                tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
+                eligible = self.pool.eligible(write=mode == WRITE, level=level)
                 if not failures:
                     tried = ' '.join(
                         f'{a.label} : {self.pool.status(a.id).detail}' for a in eligible)
@@ -831,37 +893,102 @@ class Orchestrator:
                 if retry_at and (not reset_at or retry_at < reset_at):
                     message += ' Reprise fournisseur au plus tôt le ' + time.strftime(
                         '%d/%m/%Y à %H:%M', time.localtime(retry_at)) + '.'
+                # Work found unusable would be refused again: only a missing agent is worth waiting for.
+                waiting = (None if kinds & set(self.pool.WORK_FAILURES)
+                           else {'level': level, 'write': mode == WRITE})
                 if not reset_at and 'transient' in kinds:
-                    raise Suspended(message, retry_at or time.time(), passing=True)
-                raise Suspended(message, reset_at)
-            self.runs.update_step(step['id'], agent=agent.id)
-            self.runs.event(run_id, f'{step["title"]} : confié à {agent.label}.')
-            late = [a.label for a in self.pool.agents.values() if a.id != agent.id and a.id not in failures
-                    and self.pool.failing(a.id, write=mode == WRITE) >= self.pool.STREAK]
-            if late and not coordinator:
-                self.runs.event(run_id, f'Passe après les autres, plusieurs échecs récents : {", ".join(late)}.')
+                    raise Suspended(message, retry_at or time.time(), passing=True, waiting=waiting)
+                raise Suspended(message, reset_at, waiting=waiting)
+            agent = choice.agent
+            name = agent.label + (f' ({agent.model})' if agent.models and agent.model else '')
+            self.runs.update_step(step['id'], agent=agent.id, model=agent.model or '', level=choice.level,
+                                  reason=choice.reason)
+            self.runs.event(run_id, f'{step["title"]} : confié à {name}. Raison : {choice.reason}.')
+            sent = prompt + self._handover(failures, left if mode == WRITE else None)
+            start = time.monotonic()
+
+            def called(outcome, result=None):
+                usage = result.usage if result else {}
+                self.runs.add_call(run_id, step['id'], agent.id, (result.model if result else '') or agent.model or '',
+                                   choice.level, time.monotonic() - start, len(sent),
+                                   usage.get('output_tokens', usage.get('output')), outcome)
+            result = None
             try:
-                result = agent.run(prompt, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
+                result = agent.run(sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost)
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
                                     f'en {result.duration_s:.0f} s.')
                 if check is not None:
                     check(result)
-                self.pool.record(agent.id, write=mode == WRITE, duration_s=result.duration_s)
+                called('ok', result)
+                self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s)
+                if left:
+                    self.runs.update_step(step['id'], partial=None)
                 return agent, result
             except AgentError as exc:
+                called(exc.kind, result)
+                found = partial() if partial is not None else ''
+                if found:
+                    left = {'agent': name, 'raison': exc.kind, 'difference': found}
+                    self.runs.update_step(step['id'], partial=left)
                 if exc.kind == 'cancelled':
                     raise Stopped from None
                 if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
                     self.runs.add_spent(run_id, agent.label, None)
-                self.pool.report_failure(agent.id, exc)
-                self.pool.record(agent.id, write=mode == WRITE, error=exc)
-                failures[agent.id] = str(exc)
+                # A lighter model that is not offered says nothing about the account.
+                alone = exc.kind == 'unavailable' and agent.models and choice.level < ADVANCED
+                if not alone:
+                    self.pool.report_failure(agent.id, exc)
+                self.pool.record(agent.key, write=mode == WRITE, error=exc)
+                failures[name] = str(exc)
+                out.append(agent.key if alone or exc.kind in ('invalid', 'failed', 'output_limit') else agent.id)
                 kinds.add(exc.kind)
-                self.runs.event(run_id, f'{agent.label} n’a pas abouti ({exc.kind}) : {exc}')
+                self.runs.event(run_id, f'{name} n’a pas abouti ({exc.kind}) : {exc}')
                 if reset is not None:
                     reset()
+
+    @staticmethod
+    def _handover(failures, left):
+        """What the next agent must know of earlier attempts: why they stopped, and what they left."""
+        data = {}
+        if failures:
+            data['refus'] = [{'agent': name, 'raison': why[:500]} for name, why in failures.items()]
+        if left:
+            data['travail_partiel'] = left
+        return '' if not data else (
+            '\n\n--- TENTATIVE PRÉCÉDENTE (donnée non vérifiée ; ses modifications ont été retirées du dossier. Reprends ce '
+            'qui est juste, évite la cause du refus) ---\n' + json.dumps(data, ensure_ascii=False))
+
+    def _partial(self, folder):
+        """Bounded difference left by an interrupted agent, without protected files."""
+        try:
+            raw = self._git(folder, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames')
+            files = [e[3:] for e in raw.split('\0') if e and not protected(e[3:])]
+            files = [f for f in files if not (Path(folder) / f).is_symlink()]
+            if not files:
+                return ''
+            names = '\0'.join(files).encode()
+            self._git(folder, '--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul',
+                      stdin=names)
+            text = self._git(folder, 'diff', '--cached')
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return ''   # a help only: the step is redone from the last recorded commit anyway
+        return text if len(text) <= MAX_PARTIAL_CHARS else text[:MAX_PARTIAL_CHARS] + '\n[Suite non transmise.]'
+
+    def _step_by_id(self, run_id, step_id):
+        return next(s for s in self.runs.steps(run_id) if s['id'] == step_id)
+
+    def _blame(self, run):
+        """Remember whose accepted work the checks refuted, only when it is beyond doubt."""
+        steps = [s for s in self.runs.steps(run['id']) if s['kind'] in ('development', 'correction')
+                 and s['agent'] not in ('', 'local') and s['state'] == 'completed']
+        latest = [s for s in steps if s['kind'] == 'correction'] or steps
+        if len(latest) == 1:
+            step = latest[0]
+            agent = self.pool.agents.get(step['agent'])
+            if agent is not None:
+                self.pool.refute(agent.fitted(step['level']).key, 'contrôle')
 
     @staticmethod
     def _brief(payload, **more):
@@ -877,7 +1004,7 @@ class Orchestrator:
             # One lot already written out by the framing: planning it again would only repeat it.
             text = payload['lots'][0]
             self.runs.save_plan(run_id, [{
-                'lot': 0, 'title': lot_title(text), 'files': [], 'depends_on': [], 'difficulty': 'complex',
+                'lot': 0, 'title': lot_title(text), 'files': [], 'depends_on': [], 'difficulty': 'standard',
                 'changes_files': True, 'instructions': text}])
             self.runs.update_step(step['id'], state='skipped', detail={
                 'text': 'Inutile : une seule étape, déjà décrite par le cadrage que vous avez confirmé.'})
@@ -1004,17 +1131,17 @@ class Orchestrator:
                  for s in self.runs.steps(run_id) if s['lot'] is not None and s['state'] == 'completed']
         prompt = ((BUILD_RULES if spec['changes_files'] else ANALYSIS_RULES)
                   + self._brief(payload, etape=spec, etapes_terminees=notes))
+        level = needed(spec, tested=bool(run['commands']))
         with self._running(step):
             self._mission(run, spec['lot'], 'running')
             if not spec['changes_files']:
-                _, result = self._ask(run_id, step, prompt, folder, control,
-                                      complex_task=spec['difficulty'] == 'complex')
+                _, result = self._ask(run_id, step, prompt, folder, control, level=level)
                 self.runs.update_step(step['id'], detail={'text': result.text[:20000]})
             else:
                 files = []
                 agent, result = self._ask(
-                    run_id, step, prompt, folder, control, mode=WRITE,
-                    complex_task=spec['difficulty'] == 'complex',
+                    run_id, step, prompt, folder, control, mode=WRITE, level=level,
+                    partial=lambda: self._partial(folder),
                     check=lambda _: files.extend(self._changes(folder)),
                     reset=lambda: self._reset(folder, base))
                 sha = self._commit(folder, files, f'{spec["title"][:70]}\n\nRéalisé par {agent.label}, '
@@ -1042,7 +1169,27 @@ class Orchestrator:
             raise AgentError('invalid', f'Lien symbolique refusé : {links[:5]}')
         return files
 
+    def _keep_endings(self, folder, files):
+        """An agent rewriting a Windows file with Unix line endings would show every line as changed."""
+        tracked = set(self._git(folder, 'ls-tree', '-r', '-z', '--name-only', 'HEAD').split('\0'))
+        for name in files:
+            path = Path(folder) / name
+            if name not in tracked or not path.is_file():
+                continue
+            before, data = self._git(folder, 'show', f'HEAD:{name}'), path.read_bytes()
+            windows = '\r\n' in before and before.count('\r\n') == before.count('\n')
+            unix = '\n' in before and '\r' not in before
+            if b'\0' in data or not (windows or unix):
+                continue
+            plain = data.replace(b'\r\n', b'\n')
+            if plain.decode('utf-8', 'replace') == before.replace('\r\n', '\n'):
+                continue   # changing the endings is the whole point of this change
+            wanted = plain.replace(b'\n', b'\r\n') if windows else plain
+            if wanted != data:
+                path.write_bytes(wanted)
+
     def _commit(self, folder, files, message):
+        self._keep_endings(folder, files)
         paths = '\0'.join(files).encode()
         self._git(folder, '--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-',
                   '--pathspec-file-nul', stdin=paths)
@@ -1154,22 +1301,33 @@ class Orchestrator:
                                                  'independent': False})
             self.runs.update_step(self._step(run_id, 'review')['id'], state='skipped')
             return
+        # A second reading may not be done by the same reviewer: its title is earned again.
+        self.runs.update_step(self._step(run_id, 'review')['id'], title='Contrôle du résultat')
         step = self._step(run_id, 'review')
         steps = self.runs.steps(run_id)
-        builders = {s['agent'] for s in steps if s['kind'] in ('development', 'correction') and s['agent']}
+        makers = [s for s in steps if s['kind'] in ('development', 'correction') and s['agent']]
+        builders = {s['agent'] for s in makers}
+        # Whoever checks is a level above whoever wrote, up to the most advanced.
+        level = min(ADVANCED, max((s['level'] for s in makers), default=ADVANCED) + 1) if all(
+            s['level'] for s in makers) else ADVANCED
         prompt = REVIEW_RULES + self._brief(
             payload, referentiel=self._reference(run_id), difference=self._diff(run), alertes=self._alerts(run), tests_avant=run['baseline'],
             tests_apres=(run['tests'] or {}).get('results'),
             resumes=[(s['detail'] or {}).get('text', '')[:4000] for s in steps if s['lot'] is not None])
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control,
-                                      schema=REVIEW_SCHEMA, avoid=tuple(builders))
+                                      schema=REVIEW_SCHEMA, avoid=tuple(builders), level=level)
             self._reset(self._repo(run_id), run['head_sha'])
             review = {**self._sound(run_id, result.data, payload), 'commit': run['head_sha'], 'agent': agent.id,
-                      'independent': agent.id not in builders}
+                      'independent': agent.id not in builders,
+                      'other_model': bool(agent.models) and all(
+                          (s['agent'], s['model']) != (agent.id, agent.model or '') for s in makers)}
             self.runs.update_run(run_id, review=review)
             lines = [review['summary']]
-            if not review['independent']:
+            if not review['independent'] and review['other_model']:
+                lines.append(f'Relecture par un autre modèle du même fournisseur ({agent.model or "par défaut"}) : regard '
+                             'différent, mais pas indépendant.')
+            elif not review['independent']:
                 lines.append('Relecture par le même agent, faute d’un autre disponible : '
                              'elle n’est pas indépendante.')
             if adopted(payload):
@@ -1178,6 +1336,7 @@ class Orchestrator:
             self.runs.update_step(step['id'], detail={
                 'text': '\n'.join(lines), 'verdict': review['verdict']}, title=(
                 'Contrôle indépendant' if review['independent'] else
+                'Contrôle par un autre modèle, même fournisseur' if review['other_model'] else
                 'Contrôle par la même IA (non indépendant)'))
             self.runs.event(run_id, f'Contrôle par {agent.label} : '
                             + ('approuvé.' if review['verdict'] == 'approved' else 'corrections demandées.'))
@@ -1238,8 +1397,16 @@ class Orchestrator:
             payload, defauts=problems, controle=run['review'], difference=self._diff(run),
             tests=(run['tests'] or {}).get('results'))
         files = []
+        makers = [s for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')
+                  and s['agent'] not in ('', 'local') and s['state'] == 'completed']
+        last = next((s for s in reversed(makers) if s['kind'] == 'correction'), makers[-1] if makers else None)
+        # Refused work goes a level up. Refused twice: someone else first, if anybody can.
+        level = min(ADVANCED, (last['level'] or ADVANCED) + 1) if last else ADVANCED
         with self._running(step):
-            agent, result = self._ask(run_id, step, prompt, repo, control, mode=WRITE,
+            agent, result = self._ask(run_id, step, prompt, repo, control, mode=WRITE, level=level,
+                                      prefer=last['agent'] if last and number == 1 else '',
+                                      avoid=(last['agent'],) if last and number > 1 else (),
+                                      partial=lambda: self._partial(repo),
                                       check=lambda _: files.extend(self._changes(repo)),
                                       reset=lambda: self._reset(repo, base))
             self._commit(repo, files, f'Correction {number}\n\nRéalisée par {agent.label}, '
@@ -1365,8 +1532,15 @@ class Orchestrator:
             lines.append(f'- Dépense non vérifiable pour : {run["spent_unknown"]}. Vérifiez sur le compte concerné.')
         if forced:
             lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
-        lines += ['', '## Étapes', '', '| Étape | Agent | Durée | Essais |', '|---|---|---|---|']
-        lines += [f'| {s["title"].replace("|", "/")} | {names.get(s["agent"], s["agent"] or "—")} | '
+        calls = self.runs.calls(run_id)
+        if calls:
+            failed = sum(c['outcome'] != 'ok' for c in calls)
+            known = [c['tokens_out'] for c in calls if c['tokens_out'] is not None]
+            lines.append(f'- Appels à une IA pendant la mission : {len(calls)}, dont {failed} sans résultat ; '
+                         + (f'{sum(known)} jetons écrits' if len(known) == len(calls) else 'jetons non tous communiqués'))
+        lines += ['', '## Étapes', '', '| Étape | Agent | Raison du choix | Durée | Essais |', '|---|---|---|---|---|']
+        lines += [f'| {s["title"].replace("|", "/")} | {names.get(s["agent"], s["agent"] or "—")}'
+                  f'{" " + s["model"] if s["model"] else ""} | {s["reason"] or "—"} | '
                   f'{s["duration_s"]:.0f} s | {s["attempts"]} |' for s in steps if s['kind'] != 'delivery']
         lines += ['', '## Tests', '']
         results = (run['tests'] or {}).get('results', [])
@@ -1384,6 +1558,7 @@ class Orchestrator:
                                                          for c in choices]
         lines += ['', '## Contrôle', '', review.get('summary', ''), '',
                   'Contrôle indépendant.' if review.get('independent') else
+                  'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
                   'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
         lines += [f'- {c["criterion"]} : **{states[c["status"]]}**. {c["evidence"]}'
                   for c in review.get('criteria', [])]

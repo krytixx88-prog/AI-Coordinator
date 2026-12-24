@@ -220,3 +220,5 @@ Lot V ergonomique - cartes contextuelles Structure : structure_view.py remplace 
 Coordination parallele preservee : commit cdc46a6 (critere de coordination multi-agents, PILOTAGE_INTELLIGENT section complementaire) integre sans conflit. Lots C/S (DeepSeek), R6 (Goose), performances (Copilot) : non concurrents, hors perimetre de ce lot.
 
 Tests, Windows, Python 3.12.10, PySide6 6.12.1 : 367 reussis, 1 ignore, 9 sous-tests en 312 s. FICSIT AI non modifie. R6 : fidelite semantique non remesuree apres lot M (lots C/S non integres).
+
+Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves et limites dans [PLAN_COORDINATION](docs/PLAN_COORDINATION.md#chantier-sw1sw6--sélection-et-bascule-24-décembre). Suite : 447 réussis, 1 ignoré.

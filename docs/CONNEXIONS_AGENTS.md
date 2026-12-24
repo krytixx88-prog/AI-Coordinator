@@ -42,3 +42,18 @@ SubQ : l'écriture dans le dossier a réussi, l'accès hors du dossier et le ter
 Sources : [Claude Code sans interface](https://code.claude.com/docs/en/headless),
 [authentification Claude](https://code.claude.com/docs/en/authentication),
 [tarifs Codex](https://learn.chatgpt.com/docs/pricing).
+
+## Modèles retenus
+« Annoncé » reprend le fournisseur ; « vérifié » vient d'un appel réel ici. Le reste est inconnu.
+
+| Agent, modèle | Niveau | Annoncé (24/12/2026) | Vérifié ici |
+|---|---|---|---|
+| Claude, `haiku` | économique | tâches rapides et nombreuses | écriture de deux modules testés |
+| Claude, `sonnet` | courant | équilibre vitesse et intelligence | corrections, relecture |
+| Claude, `opus` | avancé | code et travaux longs | cadrage, plan, écriture, relecture |
+| Codex, `gpt-6.2-sol` | courant | rapide, travail courant | nom présent dans sa liste, jamais appelé |
+| Codex, modèle par défaut | avancé | le plus capable | jamais appelé dans une mission |
+| Ollama, `qwen3.5:9b` | économique, lecture seule | — | relecture en échec, cadrage médiocre |
+
+Sources : platform.claude.com/docs et `model/list` de Codex. Les trois modèles Claude passent par le même abonnement,
+sans supplément constaté.

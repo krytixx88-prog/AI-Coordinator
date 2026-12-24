@@ -47,12 +47,28 @@ class CoordinationService:
                 "access": agent.access, "note": agent.note, "advanced": agent.advanced,
                 "enabled": settings["enabled"][agent.id],
                 "coordinator": settings["coordinator"] == agent.id,
-                "state": state.state, "detail": state.detail, "quota": state.quota})
+                "state": state.state, "detail": state.detail, "quota": state.quota,
+                "models": self._models(agent)})
         rows += [{"id": None, "label": label, "provider": provider, "access": "", "note": "",
                   "advanced": False, "enabled": False, "coordinator": False,
                   "state": "not_connected", "detail": detail, "quota": "—"}
                  for label, provider, detail in NOT_CONNECTED]
         return rows
+
+    def _models(self, agent) -> list[str]:
+        """Une ligne par modèle : son rôle annoncé par le fournisseur, puis ce qui a été observé ici."""
+        from agents import LEVELS, Model
+        from method import plural
+
+        seen, lines = self.pool.observed(agent.id), []
+        for model in agent.models or (Model("", agent.levels()[0], "", "", "", ""),):
+            ok, count, median = seen.get(agent.fitted(model.level).key.partition("/")[2], (0, 0, 0))
+            facts = (f"{plural(ok, 'réussite')} sur {plural(count, 'essai')}" + (f", {median:.0f} s en médiane" if median else "")
+                     if count else "pas encore observé ici")
+            name = (model.name or "modèle par défaut").capitalize().replace("Gpt", "GPT") + ", niveau " if agent.models else "Niveau "
+            lines.append(f"{name}{LEVELS[model.level]}" + (f" (annoncé : {model.declared})" if model.declared else "")
+                         + f" · {facts}")
+        return lines
 
     def agent_label(self, agent_id: str) -> str:
         if agent_id == "local":
@@ -646,21 +662,32 @@ class CoordinationService:
 
     def resume_due(self, now: float | None = None) -> list[str]:
         """Reprend les missions dont le forfait est revenu, jamais avec des crédits payants."""
+        from agents import ADVANCED
+        from orchestrator import MAX_RESUMES, RELAPSE_S
+
         now = now if now is not None else time.time()
         resumed = []
         for run in self.runs.runs():
-            if (run["state"] != "suspended" or not run["resume_at"] or run["resume_at"] > now
-                    or not run["auto_resume"] or self.executing(run["id"])):
+            if run["state"] != "suspended" or not run["auto_resume"] or self.executing(run["id"]):
                 continue
-            settings = self.pool.settings()
-            # Une IA trop limitée pour la mission ne justifie pas de la relancer.
-            ready = any(self.pool.status(a.id, refresh=True).ready for a in self.pool.agents.values()
-                        if settings["enabled"][a.id] and (a.advanced or a.id == settings["coordinator"]))
-            if not ready:
+            need, due = run["waiting"], run["resume_at"] and run["resume_at"] <= now
+            if not due:
+                # Une autre IA autorisée et assez compétente peut revenir avant l'heure prévue, ou sans heure connue.
+                if (not need or run["resumes"] >= MAX_RESUMES
+                        or now - (run["resumed_at"] or 0) < RELAPSE_S or self.pool.select(**need) is None):
+                    continue
+            else:
+                # Une IA trop limitée pour la mission ne justifie pas de la relancer.
+                need = need or {"level": ADVANCED}
+                for agent in self.pool.eligible(**need):
+                    self.pool.status(agent.id, refresh=True)
+            if due and self.pool.select(**need) is None:
                 reset = self.pool.next_reset()
                 self.runs.update_run(run["id"], resume_at=reset + 60 if reset and reset > now else None)
                 if not reset or reset <= now:
-                    self.runs.event(run["id"], "Aucune IA disponible : la reprise vous revient.")
+                    self.runs.event(run["id"], "Aucune IA disponible pour l'instant. La mission repartira dès qu'une IA "
+                                    "autorisée et assez compétente le sera." if run["waiting"] else
+                                    "Aucune IA disponible : la reprise vous revient.")
                 continue
             self.runs.update_run(run["id"], resumes=run["resumes"] + 1, resumed_at=now)
             self.runs.event(run["id"], "Agent de nouveau disponible : reprise automatique.")

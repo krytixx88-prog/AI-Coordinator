@@ -168,6 +168,42 @@ Ils demandent la présence de l'utilisateur. La version installée est la 1.1.0r
 7. Choisir le logo définitif, puis décider du numéro de version et de la fusion.
 
 
+### Chantier SW1–SW6 — sélection et bascule, 24 décembre
+Règles : [COORDINATION.md](COORDINATION.md#sélection-et-repli). Simulé = agents factices des tests ; réel = vraies IA, projet jetable.
+
+| Exigence | Avant | Maintenant | Preuve |
+|---|---|---|---|
+| Référentiel par modèle | Un seul modèle par agent | Niveaux ; annoncé, observé ou « pas encore observé » | Réel pour Haiku, Sonnet, Opus ; Codex jamais appelé |
+| Choix du plus petit modèle suffisant | Opus partout | Niveau déduit des faits, raison affichée | Réel |
+| Changement d'agent entre phases | Rare | Oui | Réel : Opus, Haiku, Sonnet dans la même mission |
+| Résultat refusé | Même niveau | Niveau supérieur, puis autre agent | Réel, erreur introduite par le banc |
+| Transfert du travail inachevé | Perdu | Cause et différence transmises | Réel après processus tué ; simulé après quota |
+| Panne d'une IA | Oui | Oui, avec raison | Réel : réponse illisible d'Ollama, Claude prend le relais |
+| Quota épuisé, autre agent ou attente | Oui | Oui | Réel, quota injecté ; bascule entre deux comptes simulée |
+| Reprise dès qu'une IA revient | Heure connue seulement | Aussi sans heure connue | Simulé |
+| Parallèle sans conflit | Oui | Oui | Réel, deux Haiku |
+| Boucles et dépenses | Bornées | Bornées, journal des appels | Simulé ; coût réel constaté 0 € |
+| Contrôle par une IA d'un autre fournisseur | Prévu | Prévu ; « autre modèle, même fournisseur » dit tel quel | **Non démontré en réel** |
+
+| Mission réelle | Modèles (écriture / contrôle) | Appels | Durée | Contrôle caché |
+|---|---|---|---|---|
+| Correction simple | Sonnet / Opus | 3 | 93 s (avant : 90 s) | réussi |
+| Deux modules en parallèle | 2 Haiku / Sonnet, plan Opus | 5 | 138 s (avant : 167 s) | réussi |
+| Compteur entre threads | Opus / Opus | 3 | 103 s | réussi |
+| Quota injecté puis reprise | Sonnet / Opus | 3 + 1 refusé | 95 s | réussi |
+| Résultat faussé, corrigé | Sonnet, puis Opus / Opus | 5 | 142 s | réussi |
+| Processus tué pendant l'écriture | Sonnet / Opus | 2 après reprise | 38 s | non passé ; livraison unique |
+| Ollama relecteur, en échec | Sonnet / Opus | 3 + 1 échec | 284 s, dont 189 perdues | réussi |
+
+Un essai par mission : ces durées montrent un ordre de grandeur, pas un gain établi. Le cadrage reste avancé :
+Sonnet cadre en 20 s au lieu d'environ 55, mais sur deux essais il a supposé l'arrondi au lieu de poser la question.
+Ollama (qwen3.5:9b) a posé une question dont la réponse était dans le code et rendu une relecture illisible : il reste limité au niveau économique.
+Défauts trouvés et corrigés : titre de relecture périmé après correction ; fins de ligne du fichier entier converties par l'agent.
+
+Limites : la part de quota économisée n'est pas mesurable, le fournisseur ne donne qu'un pourcentage global. Codex et
+son modèle courant attendent le retour du forfait (26/12). La base des missions passe à la version 3 : une version
+antérieure de l'application refuse de l'ouvrir, revenir en arrière demande la sauvegarde d'avant installation.
+
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.
 
