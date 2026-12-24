@@ -116,8 +116,9 @@ def _tests(root, measure):
     skipped = ''
     try:
         skipped = git(root, 'grep', '-nE', r'mark\.(skip|xfail)|unittest\.skip|\.skip\(', 'HEAD', '--', '*test*')
-    except ValueError:
-        pass  # nothing matched
+    except ValueError as exc:
+        if getattr(exc.__context__, 'returncode', None) != 1:     # 1: nothing matched
+            skipped = '(recherche impossible : résultat inconnu)'
     lines = ['Tests volontairement ignorés dans le code :', skipped or '(aucun trouvé)', '']
     if measure is None:
         return '\n'.join(lines + ['Résultat des tests : non mesuré.'])

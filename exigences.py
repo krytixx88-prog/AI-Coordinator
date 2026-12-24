@@ -11,6 +11,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from agents import keep, load_kept
+
 LOT_MAX = 34000            # characters of statements in one call: far below the context of every agent used
 DOUTES_MAX = 30000
 TRANSMIS_MAX = 14000        # the documents' own words given with a request, the closest first
@@ -348,10 +350,7 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
     connus = {i['id']: i['text'] for i in items if i['state'] != 'retiré'}
     numeros = {e['cle']: f'R{n}' for n, e in enumerate(elements, 1)}
     path = Path(avancement) if avancement else None
-    try:
-        memoire = json.loads(path.read_text(encoding='utf-8')) if path else {}
-    except (OSError, ValueError):
-        memoire = {}
+    memoire = load_kept(path) or {} if path else {}
 
     def poser(regles, lot, fort, **plus):
         nonlocal appels
@@ -362,8 +361,7 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
             memoire[empreinte] = demander(regles, donnees, SCHEMA, fort)
             appels += 1
             if path:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(memoire, ensure_ascii=False), encoding='utf-8')
+                keep(path, memoire)
         return appliquer(memoire[empreinte], lot, numeros, registre, nouveaux, connus)
     for lot in lots(elements):
         contradictions += poser(REGLES, lot, False)

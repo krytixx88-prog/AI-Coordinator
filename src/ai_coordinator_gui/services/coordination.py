@@ -230,10 +230,9 @@ class CoordinationService:
         return self.data_dir / "reprises" / f"{project_id}.json"
 
     def _lire_manifeste(self, project_id: str) -> dict | None:
-        try:
-            return json.loads(self._manifeste_path(project_id).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
+        from agents import load_kept
+
+        return load_kept(self._manifeste_path(project_id)) or None
 
     @staticmethod
     def _contrat() -> str:
@@ -250,13 +249,14 @@ class CoordinationService:
     def _ecrire_manifeste(self, project_id: str, sources: dict,
                           inventaire: dict | None = None, cadrage: str = "",
                           releve: list[str] = ()) -> None:
-        path = self._manifeste_path(project_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"sources": sources,
-                                    "inventaire": inventaire or sources,
-                                    "cadrage": cadrage, "releve": list(releve), "contrat": self._contrat(),
-                                    "date": time.time()}, ensure_ascii=False),
-                        encoding="utf-8")
+        from agents import keep
+
+        try:
+            keep(self._manifeste_path(project_id), {
+                "sources": sources, "inventaire": inventaire or sources, "cadrage": cadrage,
+                "releve": list(releve), "contrat": self._contrat(), "date": time.time()})
+        except OSError:
+            pass   # noté dans la télémétrie : la prochaine reprise relira tout, rien n'est perdu
 
     def _reprise(self, project_id: str) -> tuple[dict, dict] | None:
         """(manifeste, cadrage) de la dernière reprise, dans sa version la plus récente."""
@@ -301,6 +301,8 @@ class CoordinationService:
 
     def _registres(self, project_id: str | None, aussi: str = "") -> list[tuple[str, dict]]:
         """Registre des énoncés de chaque cadrage validé, du plus ancien au plus récent ; ``aussi`` : une proposition en attente."""
+        from agents import load_kept
+
         rows = {f["id"]: f for f in self.store.framings(project_id)} if project_id else {}
         retenus = sorted((f for f in rows.values() if f["decision"] == "approved"), key=lambda f: f["decided_at"])
         if aussi in rows and rows[aussi] not in retenus:
@@ -313,7 +315,10 @@ class CoordinationService:
                 try:
                     cle = (str(path), path.stat().st_mtime_ns)
                     if cle not in self._registres_lus:
-                        self._registres_lus[cle] = json.loads(path.read_text(encoding="utf-8"))
+                        lu = load_kept(path)
+                        if lu is None:
+                            raise ValueError("registre illisible")
+                        self._registres_lus[cle] = lu
                     trouves.append((cadrage["id"], self._registres_lus[cle]))
                     break
                 except (OSError, ValueError):
@@ -452,9 +457,10 @@ class CoordinationService:
         return lecture | {"agent": agent}
 
     def _garder_exigences(self, project_id: str, framing_id: str, lecture: dict) -> None:
+        from agents import keep
+
         path = self._registre_path(project_id, framing_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(lecture["registre"], ensure_ascii=False), encoding="utf-8")
+        keep(path, lecture["registre"])
         (path.parent / "lecture.json").unlink(missing_ok=True)
 
     @staticmethod
@@ -1334,6 +1340,11 @@ class CoordinationService:
             if run is None or run["state"] != "delivered" or (run["review"] or {}).get("independent"):
                 self.plan_control(run_id, None)
                 continue
+            if plan["essais"] >= self.MAX_CONTROLES:   # coupé à chaque fois : on n'insiste pas en silence
+                self.plan_control(run_id, None)
+                self.runs.event(run_id, "Contrôle indépendant interrompu à chaque essai : il n'est plus programmé. "
+                                        "Le contrôle précédent reste valable.")
+                continue
             if plan["at"] > now:   # en attendant, une autre IA a pu se libérer
                 self._revus[run_id] = now
                 self._relire_autres(now)
@@ -1351,14 +1362,15 @@ class CoordinationService:
     def run_control(self, run_id: str, control=None) -> bool:
         """Fait le contrôle demandé ; coupé par un quota, il attend le prochain retour, trois fois au plus."""
         tries = (self._read("controles-prevus.json").get(run_id) or {}).get("essais", 0) + 1
-        self.plan_control(run_id, None)
+        self.plan_control(run_id, time.time(), tries)   # gardé pendant l'essai : une fermeture ne l'oublie pas
         try:
-            return self.engine.deepen(run_id, control)
+            done = self.engine.deepen(run_id, control)
         except ValueError:
             later = self.control_offer(run_id)
-            if later and tries < self.MAX_CONTROLES:
-                self.plan_control(run_id, later[1] + 60, tries)
+            self.plan_control(run_id, later[1] + 60 if later and tries < self.MAX_CONTROLES else None, tries)
             raise
+        self.plan_control(run_id, None)
+        return done
 
     def suspend(self, run_id: str) -> None:
         if self.executing(run_id):

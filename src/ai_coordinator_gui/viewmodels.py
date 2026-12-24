@@ -22,7 +22,7 @@ from .services.executor_adapter import ExecutorAdapter
 from .services.project_discovery import discover_project
 from .services.home_insights import build_project_home_summary
 from .services.module_registry import ModuleRegistry
-from .services.project_store import ProjectStore
+from .services.project_store import ProjectStore, ProjectStoreError
 
 _ALERT_STATUSES = frozenset(
     {
@@ -341,15 +341,17 @@ class CoordinatorViewModel:
 
     def save_intent_draft(self, project_id: str | None, text: str) -> IntentDraftResult:
         cleaned = text.strip()
+        try:
+            self.project_store.save_intent_draft(project_id, cleaned)
+        except ProjectStoreError as exc:
+            return IntentDraftResult(saved=False, delivered=False, message=str(exc), draft_text=cleaned)
         if not cleaned:
-            self.project_store.save_intent_draft(project_id, "")
             return IntentDraftResult(
                 saved=True,
                 delivered=False,
                 message="Brouillon effacé.",
                 draft_text="",
             )
-        self.project_store.save_intent_draft(project_id, cleaned)
         scoping_ok = self.get_module("scoping").is_available
         if scoping_ok:
             msg = "Intention enregistrée localement. Envoyez-la depuis Projet pour la traiter."

@@ -78,7 +78,10 @@ def keep(path, data, *, indent=None):
             shutil.copy2(path, path.with_name(f'{path.name}.abime-{time.strftime("%Y%m%d-%H%M%S")}'))
         tmp = path.with_name(f'{path.name}.{os.getpid()}-{threading.get_ident()}.tmp')
         try:
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding='utf-8')
+            with open(tmp, 'w', encoding='utf-8') as out:
+                out.write(json.dumps(data, ensure_ascii=False, indent=indent))
+                out.flush()
+                os.fsync(out.fileno())       # a power cut must not leave an empty file under the right name
             for wait in (.05, .2, None):       # an antivirus may hold the file for an instant
                 try:
                     os.replace(tmp, path)

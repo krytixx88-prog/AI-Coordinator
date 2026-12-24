@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import tempfile
+import shutil
+import time
 from typing import Any
 import uuid
 
@@ -18,39 +19,12 @@ class ProjectStoreError(ValueError):
     """Erreur métier lors de l'ajout, la modification ou la suppression d'un projet."""
 
 
+OCCUPE = ("La liste des projets n'a pas pu être enregistrée : le fichier est occupé ou le disque refuse l'écriture. "
+          "Rien n'a été effacé. Réessayez.")
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Réutilise atomic_write_json de l'exécuteur si présent, sinon écriture atomique locale."""
-    try:
-        from ai_coordinator.executor.state import atomic_write_json as exec_atomic_write
-    except ImportError:
-        target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        serialized = json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
-        )
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(serialized)
-                fh.flush()
-                try:
-                    os.fsync(fh.fileno())
-                except OSError:
-                    pass
-            os.replace(tmp_path, target)
-        except Exception:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
-        return
-    exec_atomic_write(path, payload)
 
 
 class ProjectStore:
@@ -64,7 +38,7 @@ class ProjectStore:
             return None, None
         try:
             raw = json.loads(self.store_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             return (
                 None,
                 f"Registre de projets illisible ({self.store_path.name}) : {exc}. Liste vide chargée.",
@@ -89,12 +63,39 @@ class ProjectStore:
             },
             "projects": [rec.to_dict() for rec in records],
         }
-        _atomic_write_json(self.store_path, payload)
+        from agents import keep, load_kept
+
+        try:
+            if load_kept(self.store_path) and self._read_raw()[1]:   # du JSON, mais pas une liste de projets
+                shutil.copy2(self.store_path, f"{self.store_path}.abime-{time.strftime('%Y%m%d-%H%M%S')}")
+            keep(self.store_path, payload, indent=2)
+        except OSError as exc:
+            raise ProjectStoreError(OCCUPE) from exc
 
     def load(self) -> tuple[list[ProjectRecord], str | None]:
         raw, warn = self._read_raw()
-        if raw is None:
-            return [], warn
+        return ([], warn) if raw is None else (self._records(raw), None)
+
+    def _ouvrir(self) -> tuple[list[ProjectRecord], dict[str, Any] | None]:
+        """Lecture avant modification : un fichier seulement occupé n'est jamais pris pour une liste vide."""
+        for attente in (0.05, 0.2, None):
+            raw, _ = self._read_raw()
+            if raw is not None:
+                return self._records(raw), raw
+            try:
+                self.store_path.read_bytes()
+                raw, _ = self._read_raw()      # libéré entre les deux lectures ?
+                return (self._records(raw), raw) if raw is not None else ([], None)   # abîmé : mis de côté à l'écriture
+            except FileNotFoundError:
+                return [], None
+            except OSError as exc:
+                if attente is None:
+                    raise ProjectStoreError(OCCUPE) from exc
+                time.sleep(attente)
+        raise AssertionError
+
+    @staticmethod
+    def _records(raw: dict[str, Any]) -> list[ProjectRecord]:
         records: list[ProjectRecord] = []
         for item in raw["projects"]:
             if not isinstance(item, dict):
@@ -103,10 +104,10 @@ class ProjectStore:
             # Un ancien enregistrement n'a qu'un TOML ; un nouveau a un dossier.
             if rec.project_id and rec.name and (rec.root_path or rec.config_path):
                 records.append(rec)
-        return records, None
+        return records
 
     def save(self, records: list[ProjectRecord]) -> None:
-        raw, _ = self._read_raw()
+        _, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
         drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
         valid_ids = {r.project_id for r in records}
@@ -122,11 +123,14 @@ class ProjectStore:
         return val if isinstance(val, str) and val.strip() else None
 
     def set_last_selected_project_id(self, project_id: str | None) -> None:
-        records, _ = self.load()
-        raw, _ = self._read_raw()
-        drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
-        clean_id = project_id if project_id and any(r.project_id == project_id for r in records) else None
-        self._write_raw(records, last_selected_project_id=clean_id, intent_drafts=drafts)
+        """Confort seulement : un fichier occupé ne gêne pas et n'est pas remplacé."""
+        try:
+            records, raw = self._ouvrir()
+            drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
+            clean_id = project_id if project_id and any(r.project_id == project_id for r in records) else None
+            self._write_raw(records, last_selected_project_id=clean_id, intent_drafts=drafts)
+        except ProjectStoreError:
+            pass   # noté dans la télémétrie si l'écriture a échoué
 
     def get_intent_draft(self, project_id: str | None) -> str:
         key = project_id or "__global__"
@@ -141,8 +145,7 @@ class ProjectStore:
 
     def save_intent_draft(self, project_id: str | None, text: str) -> None:
         key = project_id or "__global__"
-        records, _ = self.load()
-        raw, _ = self._read_raw()
+        records, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
         drafts = (
             {str(k): str(v) for k, v in raw["intent_drafts"].items()}
@@ -199,8 +202,7 @@ class ProjectStore:
             raise ProjectStoreError("Sélectionnez un dossier de projet.")
         norm_dossier = self._normalize_location(dossier)
         norm_config = self._normalize_location(config)
-        records, _ = self.load()
-        raw, _ = self._read_raw()
+        records, raw = self._ouvrir()
         drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
         for existing in records:
             message = self._doublon(existing, norm_dossier, norm_config)
@@ -242,8 +244,7 @@ class ProjectStore:
         clean_name = name.strip()
         if not clean_name:
             raise ProjectStoreError("Le nom du projet est obligatoire.")
-        records, _ = self.load()
-        raw, _ = self._read_raw()
+        records, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
         drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
         idx: int | None = None
@@ -289,8 +290,7 @@ class ProjectStore:
 
     def set_coordination_id(self, project_id: str, coordination_id: str | None) -> None:
         """Retient l'identifiant du projet dans le Store de cadrage, sans copier ses données."""
-        records, _ = self.load()
-        raw, _ = self._read_raw()
+        records, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
         drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
         found = False
@@ -304,8 +304,7 @@ class ProjectStore:
                         intent_drafts=drafts)
 
     def remove_project(self, project_id: str) -> None:
-        records, _ = self.load()
-        raw, _ = self._read_raw()
+        records, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
         drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
         remaining = [rec for rec in records if rec.project_id != project_id]

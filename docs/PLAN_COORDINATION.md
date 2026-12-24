@@ -454,13 +454,13 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | Lot | Domaines | État | Reste |
 |---|---|---|---|
 | 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | En cours | Voir le périmètre lu, ci-dessous |
-| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D11 corrigés et testés | Reprise et relais réels |
+| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D15 corrigés et testés | Reprise et relais réels |
 | 3. Intelligence et efficacité | QF1, QF3, QF10 | À faire | Coût du cadrage (F4), Codex le 26/12 |
 | 4. Ergonomie et performances | QF9, QF10 | À faire | Essais du lot 9, sans refonte |
 | 5. Qualification approfondie | QF1 à QF13 | Commencé : E6 à E9 | E1 à E5, E10, trois missions |
 | 6. Consolidation finale | QF12, clôture | Non engagé | Conditions de clôture non remplies |
 
-**Défauts trouvés et corrigés le 24/12** (dans aucune version installée ; à livrer ensemble dans la prochaine). Cause commune des défauts D1 à D6 : un échec de lecture ou d'écriture traité comme une absence, sans le dire. Des défauts D7 à D9 : un texte d'erreur lu comme une phrase et non par ses champs.
+**Défauts trouvés et corrigés le 24/12** (dans aucune version installée ; à livrer ensemble dans la prochaine). Cause commune des défauts D1 à D6 et D12 à D15 : un échec de lecture ou d'écriture traité comme une absence, sans le dire. Des défauts D7 à D9 : un texte d'erreur lu comme une phrase et non par ses champs.
 
 | N° | Défaut | Domaine, exigence | Correction et test |
 |---|---|---|---|
@@ -475,8 +475,14 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | D9 | Codex : retour non lu, et plantage si l'erreur est un simple texte. Vérifié sans Codex réel | QF5 | `test_codex_gives_its_return_date_even_when_the_refusal_has_none` |
 | D10 | Message technique brut montré à l'utilisateur | QF9, UX8 | `test_opencode_free_limit_gives_its_return_date_and_a_readable_message` |
 | D11 | « Relais de Claude à Claude » pour une même IA | QF9 | Libellé « Reprise par » |
+| D12 | Liste des projets occupée ou abîmée prise pour une liste vide : le simple choix d'un projet effaçait tous les autres | QF7, Q6 | Occupée : rien n'est écrit, et c'est dit. Abîmée : mise de côté. Cinq tests dans `test_persistance.py` |
+| D13 | Contrôle indépendant prévu oublié si l'application se ferme pendant ce contrôle | QF5, QF6 | Gardé pendant l'essai, trois essais au plus, abandon dit : `test_a_planned_control_survives_a_closure_during_it` |
+| D14 | Lecture des exigences et suivi de reprise écrits sans protection : une coupure pouvait les perdre et refaire des appels IA | QF7, QF10 | Même écriture protégée que les autres fichiers |
+| D15 | Recherche impossible affichée « aucun trouvé » ; panne de Git prise pour une branche supprimée lors du contrôle de fiabilité | QF6, Q6 | Dit inconnu, ou envoi bloqué : `test_a_search_that_failed_is_not_an_absence` ; second cas sans test dédié |
 
-Suite complète après ces corrections : 590 réussis, 1 ignoré (lien symbolique), aucun échec.
+Suite complète après ces corrections : 600 réussis, 1 ignoré (lien symbolique), aucun échec.
+
+**Périmètre lu le 24/12 :** tous les endroits du code où une erreur est absorbée, l'enregistrement des fichiers, la lecture des erreurs des quatre IA, la transmission du travail, les liens et les états des documents. Laissé tel quel, sans perte possible : une réunion d'étapes refusée pour une autre raison qu'un conflit est refaite, au prix d'un appel IA. **Pas encore relu dans ce lot :** calcul des quotas entre IA, catalogue d'outils, installation et désinstallation.
 
 ### Écarts aux trois référentiels, relevés le 24 décembre
 Établi depuis les preuves existantes et trois mesures locales, sans audit global. Seuls les points ouverts sont listés ; une exigence absente du tableau n'est pas déclarée conforme.

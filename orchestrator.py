@@ -2125,15 +2125,12 @@ class Orchestrator:
         try:
             files = listed('diff', '--name-only', '-z', run['base_sha'], run['head_sha'])
             tracked = listed('ls-tree', '-r', '--name-only', '-z', run['head_sha'])
+            # Removed after its integration: '', nothing left to compare. A Git failure is not an absence.
+            tip = (git(run['root'], 'for-each-ref', '--format=%(objectname)', 'refs/heads/' + run['branch'])
+                   if run['state'] == 'delivered' and run['head_sha'] != run['base_sha'] else '')
         except ValueError:
             return [{'niveau': fiabilite.CRITICAL, 'constat': 'La version contrôlée est introuvable dans le projet.',
                      'preuve': run['head_sha'][:12]}]
-        tip = ''
-        if run['state'] == 'delivered' and run['head_sha'] != run['base_sha']:
-            try:
-                tip = git(run['root'], 'rev-parse', '--verify', 'refs/heads/' + run['branch'])
-            except ValueError:
-                pass   # removed after its integration: nothing left to compare
         known = sum(s['duration_s'] for s in steps if s['kind'] != 'framing')
         return fiabilite.examine(run, steps, self.runs.calls(run_id), files, tracked, problems=self._forbidden_in(run, here) + self._problems(run),
                                  reserves=self._reserves(run), tip=tip, idle=max(0.0, elapsed(run) - known))
