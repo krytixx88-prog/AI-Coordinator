@@ -255,3 +255,47 @@ def test_the_line_endings_of_a_file_are_kept(world, before, after):
     (folder / 'a.txt').write_bytes(b'un' + after + b'trois' + after)
     chain._commit(folder, ['a.txt'], 'fins de ligne voulues')
     assert (folder / 'a.txt').read_bytes() == b'un' + after + b'trois' + after
+
+
+def test_speed_is_compared_on_the_same_kind_of_work(tmp_path):
+    """Reading takes seconds and writing minutes: mixed, the one that mostly reads always looked faster."""
+    slow, quick = Scripted('lent'), Scripted('vif')
+    team = pool(tmp_path, slow, quick)
+    for _ in range(3):
+        team.record('lent', write=True, duration_s=300.0)
+        team.record('vif', write=True, duration_s=100.0)
+        team.record('vif', write=False, duration_s=200.0)
+        team.record('lent', write=False, duration_s=5.0)
+    for _ in range(4):
+        team.record('lent', write=False, duration_s=5.0)
+    assert team.select(write=True).agent is quick
+    assert team.select(write=False).agent is slow
+
+
+def test_success_only_weighs_once_there_is_enough_of_it(tmp_path):
+    first, second = Scripted('premier'), Scripted('second')
+    team = pool(tmp_path, first, second)
+
+    def past(name, failures, count):
+        for n in range(count):          # the last one succeeds: repeated failures in a row are another rule
+            team.record(name, write=True, duration_s=10.0)
+            if n % 2 == 0 and n // 2 < failures:
+                team.refute(name, 'contrôle')
+    past('premier', 4, 9)
+    past('second', 0, 9)
+    assert team.select(write=True).agent is first                      # nine results: too few to conclude
+    team.forget()
+    past('premier', 2, 10)
+    past('second', 0, 10)
+    assert team.select(write=True).agent is first                      # 8 against 10: may be chance
+    team.forget()
+    past('premier', 5, 10)
+    past('second', 0, 10)
+    found = team.select(write=True)
+    assert found.agent is second and 'réussit plus souvent ici : 10 sur 10' in found.reason
+    assert team.select(write=False).agent is first                     # says nothing about reading
+    team.set_coordinator('premier')
+    assert team.select(write=True).agent is first                      # the user's choice comes first
+    team.set_coordinator(None)
+    team.forget()
+    assert team.select(write=True).agent is first

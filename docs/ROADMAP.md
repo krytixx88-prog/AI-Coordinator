@@ -21,14 +21,14 @@ Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaî
 ## Qualification finale et clôture
 Les conditions pour clore le développement structurel et passer à l'amélioration continue, leur statut et l'ordre des preuves restantes sont dans la [grille de qualification](VALIDATION_V1.md#qualification-finale-du-produit). Elle guide la suite des lots existants ; aucun chantier nouveau.
 
-**État au 24 décembre 2026, version 1.1.0rc10 installée.** Travail en cours : [consolidation en six lots](PLAN_COORDINATION.md#consolidation-en-six-lots). Maturité de chaque domaine : [grille](VALIDATION_V1.md#qualification-finale-du-produit). Restent, dans cet ordre :
+**État au 24 décembre 2026, version 1.1.0rc11 installée.** Travail en cours : [consolidation en six lots](PLAN_COORDINATION.md#consolidation-en-six-lots). Maturité de chaque domaine : [grille](VALIDATION_V1.md#qualification-finale-du-produit). Restent, dans cet ordre :
 1. Reprise au retour d'un quota et relais avec un travail commencé, en réel (QF5).
 2. Première des trois missions de clôture, dans l'application installée (QF4) ; compte : 0 sur 3.
 3. Chaîne à deux IA avancées avec contrôle indépendant : Codex après le 26/12 à 23 h 39 (QF3).
 4. Écart de temps avec l'usage direct à accepter ou non (F4, QF10).
 5. Essais différés : nuit complète, redémarrage du PC, désinstallation, autre PC.
 
-Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12, réalisation soumise à accord.
+Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12. Contexte, choix des IA et expériences : mécanismes existants consolidés à la demande de l'utilisateur, livrés dans la prochaine version ; le reste demande son accord.
 
 ## Phases historiques
 1. Socle Python, SQLite, projets et missions.

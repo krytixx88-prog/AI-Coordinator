@@ -25,6 +25,7 @@ from ai_coordinator.executor.report import redact_secrets
 FILE_BYTES, FILES, WAITING, REPORTS = 1_000_000, 3, 500, 20
 HOME = re.compile(re.escape(str(Path.home())).replace(r'\\', r'[\\/]+'), re.I)
 OUTSIDE_S, SILENT_S, FEW = 60, 600, 3
+ENOUGH = 10      # calls of one kind before its figures mean something
 _journal = None
 
 
@@ -294,6 +295,52 @@ def compare(folder):
     return {'versions': out, 'conclusion': verdict}
 
 
+def experience(folder):
+    """What finished missions teach, from what is already recorded: work by kind and model, causes of corrections.
+
+    Counts only, never a request, a file name or a description. Nothing is concluded below ``ENOUGH``.
+    """
+    with _closing(_open(Path(folder) / 'missions.db')) as db:
+        runs = {r['id']: r for r in _rows(db, "SELECT id,state,corrections,review,head_sha FROM runs WHERE state<>'running'")}
+        steps = [s for s in _rows(db, 'SELECT id,run_id,kind,detail FROM steps') if s['run_id'] in runs]
+        calls = _rows(db, 'SELECT * FROM calls')
+    kinds, works, causes, proven, fixed = {s['id']: s['kind'] for s in steps}, {}, {}, 0, set()
+    for c in calls:
+        if c['step_id'] in kinds:
+            works.setdefault((kinds[c['step_id']], c['level'], c['agent'], c['model'] or ''), []).append(c)
+    rows = []
+    for (kind, level, agent, model), mine in sorted(works.items()):
+        good = [c for c in mine if c['outcome'] == 'ok']
+        known = [c['tokens_out'] for c in good if c['tokens_out'] is not None]
+        refused = {}
+        for c in mine:
+            if c['outcome'] != 'ok':
+                refused[c['outcome']] = refused.get(c['outcome'], 0) + 1
+        rows.append({'type': kind, 'niveau': level, 'agent': agent, 'modele': model, 'appels': len(mine), 'aboutis': len(good), 'refus': refused,
+                     'duree_mediane_s': round(statistics.median(c['duration_s'] for c in good), 1) if good else None,
+                     'jetons_produits_median': statistics.median(known) if known else None, 'concluant': len(mine) >= ENOUGH})
+    for s in steps:
+        run = runs[s['run_id']]
+        found = (json.loads(s['detail'] or 'null') or {}).get('defauts', []) if s['kind'] == 'correction' else []
+        if not found:       # none, or a mission of an earlier version that did not keep them
+            continue
+        fixed.add(run['id'])
+        review = json.loads(run['review'] or 'null') or {}
+        proven += run['state'] == 'delivered' and review.get('verdict') == 'approved' and review.get('commit') == run['head_sha']
+        for cause in {_cause(c) for d in found for c in d['constats']}:
+            causes[cause] = causes.get(cause, 0) + 1      # once per mission: what comes back, not how long the list was
+    return {'travaux': rows, 'corrections': {'missions': len(runs), 'corrigees': len(fixed), 'eprouvees': proven, 'causes': causes}}
+
+
+def _cause(finding):
+    """Origin of a defect, from the fixed words the engine writes it with."""
+    if finding.startswith('Critère non atteint'):
+        return 'critère'
+    if re.search(r' échoue\.', finding):
+        return 'tests'
+    return 'outil' if ' de plus qu’avant la mission' in finding else 'contrôle'
+
+
 def markdown(data, versions):
     lines = [f'# Diagnostic de la mission {data["mission"][:8]}', '',
              f'Créé le {data["cree_le"]} par AI Coordinator {data["version"] or "(version non enregistrée)"}. État : {data["etat"]}. '
@@ -313,7 +360,7 @@ def write(folder, run_id, now=None):
     """Write the two files of a report and keep only the latest ones."""
     data, place = report(folder, run_id, now), Path(folder) / 'telemetrie' / 'rapports'
     place.mkdir(parents=True, exist_ok=True)
-    data['versions'] = compare(folder)
+    data['versions'], data['experience'] = compare(folder), experience(folder)
     path = place / f'mission-{run_id[:8]}.md'
     path.with_suffix('.json').write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
     path.write_text(markdown(data, data['versions']), encoding='utf-8')
@@ -351,4 +398,4 @@ if __name__ == '__main__':
             ident = _rows(base, 'SELECT id FROM runs WHERE id LIKE ?', sys.argv[2] + '%')[0]['id']
         print(json.dumps(report(sys.argv[1], ident), ensure_ascii=False, indent=1))
     else:
-        print(json.dumps(compare(sys.argv[1]), ensure_ascii=False, indent=1))
+        print(json.dumps({**compare(sys.argv[1]), 'experience': experience(sys.argv[1])}, ensure_ascii=False, indent=1))

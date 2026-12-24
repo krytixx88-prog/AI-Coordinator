@@ -46,13 +46,13 @@ Audit du 24 décembre 2026 sur `4f906e8`. Les huit dimensions sont une lecture d
 ### État par dimension
 | Dimension | Déjà en place | Sous-exploité | Manque ou limite |
 |---|---|---|---|
-| Cognitive (axes 2, 3 ; F1, F2, F9) | Lecture bornée et datée, exigences suivies ligne à ligne, contradictions relevées, reprise sans relire (`framing`, `exigences`, `method`) | Référentiel transmis entier au plan et au contrôle : 22 000 caractères dans la mission réelle | Compréhension prouvée sur un seul projet complexe |
+| Cognitive (axes 2, 3 ; F1, F2, F9) | Lecture bornée et datée, exigences suivies ligne à ligne, contradictions relevées, reprise sans relire (`framing`, `exigences`, `method`) | Fait le 24/12 : référentiel limité pour le plan et le contrôle | Compréhension prouvée sur un seul projet complexe |
 | Stratégique (axe 3 ; F5) | Options et recommandation, priorités et dépendances, rythme selon forfait et durées (`decisions`, `method`, `pace`) | Durées observées : utiles à partir de trois étapes, rarement réunies | Coût d'une option jamais comparé au coût réel des précédentes |
 | Anticipative (axes 2, 4 ; UX2, Q4) | Travail sensible confié au meilleur niveau, tests voisins d'abord, reprise espacée (`SENSITIVE`, `_related`, `next_try`) | Fichiers modifiés hors du plan : enregistrés, mais dits seulement dans le rapport final | Impact d'un changement non annoncé avant de coder ; tests voisins reconnus en Python seulement |
 | Collaborative (F6) | Relais avec travail commencé, second avis, contrôle par une autre IA, étapes en parallèle | Second avis : à la demande seulement, son effet n'est pas mesuré | Chaîne à deux IA avancées non prouvée ; aucune discussion directe, sans besoin démontré |
-| Adaptative (axes 1, 7 ; F3, F8) | Choix par compétence, disponibilité, échecs répétés et vitesse ; niveau relevé après un refus | Taux de réussite calculé et affiché, mais sans effet sur le choix ; seuls les échecs à la suite comptent | Résultats non distingués par type de travail ou technologie ; dix gardés par modèle |
-| Cumulative (axes 1, 6 ; F9) | Réserves des missions passées transmises au cadrage, demandes et preuves gardées | Défauts trouvés au contrôle : jamais regroupés par cause | Aucune réutilisation entre projets, volontairement |
-| Qualitative (F7, Q8) | Tests avant et après, défauts prouvés seulement, deux corrections, rapport confronté aux faits | Correction : sa cause n'est pas classée | Contrôle indépendant réel en attente du 26/12 |
+| Adaptative (axes 1, 7 ; F3, F8) | Choix par compétence, disponibilité, échecs répétés et vitesse ; niveau relevé après un refus | Fait le 24/12 : réussite et vitesse comparées par nature de travail, écrire ou lire | Technologie non distinguée ; dix résultats gardés par modèle et par nature |
+| Cumulative (axes 1, 6 ; F9) | Réserves des missions passées transmises au cadrage, demandes et preuves gardées | Fait le 24/12 : causes des corrections gardées et comptées ; pas encore réutilisées | Aucune réutilisation entre projets, volontairement |
+| Qualitative (F7, Q8) | Tests avant et après, défauts prouvés seulement, deux corrections, rapport confronté aux faits | — | Contrôle indépendant réel en attente du 26/12 |
 | Opérationnelle (axe 5 ; F4, Q1 à Q10) | Regroupement d'étapes, quotas, reprises, télémétrie, comparaison entre versions | Comparaison entre versions : trop peu de missions pour conclure | Temps humain non mesuré ; 2,1 fois le temps d'un usage direct |
 
 Skills : le dépôt en contient un, réservé au développement d'AI Coordinator. Les missions n'en reçoivent pas ; leurs protocoles sont dans les consignes du moteur. Raccorder des Skills par projet relève de F10 et du lot C, seulement si un essai montre un gain. Code sans usage : `audit_runner` et `audit_analysis` ne sont appelés par aucun écran ; à raccorder au lot D ou à retirer, au choix de l'utilisateur.
@@ -60,8 +60,8 @@ Skills : le dépôt en contient un, réservé au développement d'AI Coordinator
 ### Synergies retenues
 Elles relient des faits déjà enregistrés, sans nouvel appel IA.
 1. **Plan → contrôle :** les fichiers non prévus sont signalés à l'IA qui contrôle. **Fait** le 24/12 : fait déjà enregistré, écart de périmètre déjà exigé (`test_the_reviewer_is_told_of_files_the_plan_did_not_foresee`). Gain sur la qualité à mesurer.
-2. **Contrôle → choix de l'IA :** le taux de réussite par type de travail départage deux IA équivalentes (axe 1).
-3. **Corrections → cadrage :** une cause de défaut vue plusieurs fois dans un projet devient une vérification proposée (axes 1 et 4).
+2. **Contrôle → choix de l'IA :** le taux de réussite par nature de travail départage deux IA de même niveau (axe 1). **Fait** le 24/12, sans effet tant que l'historique est insuffisant.
+3. **Corrections → cadrage :** causes désormais gardées ; la réutilisation reste à décider : une cause de défaut vue plusieurs fois dans un projet devient une vérification proposée (axes 1 et 4).
 4. **Télémétrie → stratégie :** les coûts réels d'étapes comparables accompagnent les options proposées (axes 3 et 5).
 
 ### Essais isolés du 24 décembre, sans IA
@@ -83,14 +83,14 @@ Elles relient des faits déjà enregistrés, sans nouvel appel IA.
 | 20 000 | 17 300, soit 46 % de moins | 54 sur 54 |
 | 15 000 | 12 900 | 52 sur 54 |
 
-20 000 est donc le plancher à essayer pour ce projet. Risque : manquer une contradiction avec un chantier non transmis. À comparer sur des défauts connus, avec une vraie IA, avant tout changement.
+20 000 est donc le plancher à essayer pour ce projet. Risque : manquer une contradiction avec un chantier non transmis. **Comparé et adopté le 24/12 :** voir [Réalisations](#réalisations-du-24-décembre).
 
 ### Cibles, gains et validation
 | Cible | Gain attendu | Complexité | Risque | Critère objectif |
 |---|---|---|---|---|
-| Référentiel limité au nécessaire | Environ 14 000 caractères de moins par appel de plan et de contrôle sur FICSIT AI | Faible | Contradiction manquée | Mêmes défauts trouvés sur un jeu connu, volume réduit d'au moins 30 %, toutes les règles gardées |
-| Choix selon la réussite par type de travail | À mesurer | Faible | Conclure sur trop peu de cas | Aucun effet sous dix résultats comparables ; choix expliqué ; retour arrière |
-| Causes de défauts regroupées | Moins de corrections, à mesurer | Moyenne | Règle fausse qui s'installe | Baisse des corrections sur dix missions comparables ; chaque règle citée et retirable |
+| Référentiel limité au nécessaire | **Mesuré :** 36 % de jetons lus en moins sur FICSIT AI | Faible | Contradiction manquée avec un chantier non transmis | **Atteint sur un jeu de 16 faits ;** à confirmer en mission réelle |
+| Choix selon la réussite par type de travail (en place) | À mesurer | Faible | Conclure sur trop peu de cas | Aucun effet sous dix résultats comparables ; choix expliqué ; retour arrière |
+| Causes de défauts réutilisées au cadrage | Moins de corrections, à mesurer | Moyenne | Règle fausse qui s'installe | Baisse des corrections sur dix missions comparables ; chaque règle citée et retirable |
 | Coût réel à côté des options | Décision plus rapide, à mesurer | Faible | Fausse précision | Fourchette affichée seulement avec cinq étapes comparables |
 | Impact annoncé avant de coder | À mesurer ; essai ci-dessus décevant | Moyenne | Bruit, périmètre élargi | Deux défauts évités sur un jeu connu, sans fichier modifié en trop |
 | Méthodes réutilisées entre projets | À mesurer | Élevée | Fuite entre projets | Deux projets, aucune donnée de l'un dans les consignes de l'autre |
@@ -101,10 +101,40 @@ Elles relient des faits déjà enregistrés, sans nouvel appel IA.
 | Lot existant | Contenu précisé | Dépend de | État |
 |---|---|---|---|
 | A Observer | Vingt vraies missions environ, sur au moins deux projets, avec temps humain noté | Clôture de la V1 | Audit fait ; données à réunir |
-| B Rentabilité et apprentissage | Référentiel limité, choix selon la réussite, causes de défauts | A | Cadré, accord attendu |
+| B Rentabilité et apprentissage | Référentiel limité, choix selon la réussite, causes de défauts | A | Mécanismes en place le 24/12 ; effets à mesurer avec A ; réutilisation des causes soumise à accord |
 | C Arbitrage des IA | Résultats par type de travail ; Skills si utiles | B, deux IA avancées réelles | Cadré, accord attendu |
 | D Impact et dérives | Nouvel essai d'impact avec IA ; sort de `audit_runner` | A | Synergie 1 faite ; le reste attend |
 | E Entre projets | Méthodes génériques seulement | B, C | Cadré, accord attendu |
 | F Pilotes comparatifs | Mêmes demandes en usage direct et avec AI Coordinator | B à E | Protocole de R6 à réutiliser |
 
-**Meilleur rapport gain, complexité et coût :** le référentiel limité, puis le choix selon la réussite. Le premier se prépare sans attendre les vingt missions, sur un jeu de défauts connus.
+### Réalisations du 24 décembre
+Demandées par l'utilisateur dans le périmètre existant : trois mécanismes consolidés, aucun module ni stockage ajouté.
+
+**1. Contexte.** Deux défauts trouvés dans le tri existant. Il séparait un élément de ceux dont il dépend : à 20 000 caractères, 5 dépendances directes sur 10 et 53 parents sur 91 seulement étaient gardés. Les missions l'appelaient aussi sans la demande, donc le tri ne pouvait pas en tenir compte. Corrigés : chaque élément part avec ses parents et dépendances (10 sur 10, 91 sur 91), et une mission reçoit 20 000 caractères au plus. Le cadrage garde 45 000, car il doit voir les chantiers existants.
+
+| Contrôle de 16 faits par Claude Opus, deux passages chacun | Référentiel entier | Référentiel limité |
+|---|---|---|
+| Contradictions trouvées | 12 sur 12, deux fois | 12 sur 12, deux fois |
+| Fausses alertes sur 4 faits conformes | 0 | 0 |
+| Jetons lus, premier passage | 22 494 | 14 429, soit 36 % de moins |
+| Jetons écrits, premier passage | 301 | 304 |
+
+Les 54 règles (vision, exigences, architecture, qualité, livraison) sont toutes gardées. **Limites :** un seul projet, faits courts et faciles à lire, écrits par la même IA que celle qui a développé ; 117 chantiers sans lien avec la demande ne sont plus transmis, ce qui est dit dans la consigne. Le deuxième passage entier a demandé deux tours, d'où 45 028 jetons lus : il n'est pas compté dans le gain.
+
+**2. Choix de l'IA.** Défaut trouvé : la vitesse mélangeait lecture et écriture, et désignait la mauvaise IA dans un cas reproduit. Corrigé. La réussite départage maintenant deux IA de même niveau, à partir de dix résultats chacune dans la même nature de travail et d'un écart de 50 points. Elle passe après le choix de l'utilisateur, avant la gratuité et la vitesse, et la raison est affichée. Le coût en jetons est mesuré mais ne décide de rien : aucune donnée comparable entre IA. **État réel :** au plus deux résultats par modèle, donc aucun effet aujourd'hui.
+
+**3. Expériences.** Défaut trouvé : le second contrôle remplaçait le premier, et la cause d'une correction était perdue. Elle est gardée avec l'étape de correction. `telemetrie.experience` résume `missions.db` : aboutis, refus, durée et jetons par type d'étape, niveau et modèle ; causes des corrections ; corrections éprouvées, c'est-à-dire suivies d'un contrôle favorable et d'une livraison. Des nombres seulement, marqués non concluants sous dix appels. **État réel :** une mission, aucune correction.
+
+**4. Anticipation.** Essais sur l'historique, sans IA.
+
+| Essai | AI Coordinator | FICSIT AI, copie |
+|---|---|---|
+| Fichiers qui importent le fichier modifié : retrouvés / justes | 29 % / 26 % | 44 % / 27 % |
+| Tests qui l'importent, pour trouver les tests à changer | 42 % / 44 % | 49 % / 22 % |
+| Corrections tombées dans les 5 fichiers les plus modifiés récemment | 52 % | 39 % |
+| … dans les 5 plus gros fichiers | 50 % | 21 % |
+| … dans 5 fichiers au hasard | 26 % | 4 % |
+
+**Conclusion :** rien n'est intégré. Les liens d'import ne font pas mieux que le nom ou l'historique. L'activité récente désigne mieux que le hasard, mais à peine mieux que la taille sur un des deux projets, et rien ne montre encore qu'elle éviterait un défaut.
+
+**Suite conseillée :** réunir de vraies missions (lot A). C'est la seule façon de mesurer ces effets.

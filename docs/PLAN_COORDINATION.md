@@ -454,7 +454,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | Lot | Domaines | État | Reste |
 |---|---|---|---|
 | 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | En cours | Voir le périmètre lu, ci-dessous |
-| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D27 corrigés et testés | Reprise et relais réels |
+| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D31 corrigés et testés (D28 à D31 absents de la rc11) | Reprise et relais réels |
 | 3. Intelligence et efficacité | QF1, QF3, QF10 | À faire | Coût du cadrage (F4), Codex le 26/12 |
 | 4. Ergonomie et performances | QF9, QF10 | À faire | Essais du lot 9, sans refonte |
 | 5. Qualification approfondie | QF1 à QF13 | Commencé : E6 à E9 | E1 à E5, E10, trois missions |
@@ -488,14 +488,18 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | D24 | Après une relance par l'utilisateur, plus aucune reprise automatique : l'ancien compte restait plein | QF5 | Compte remis à zéro (même test que D22) |
 | D25 | Contrôle programmé oublié en silence si l'IA refuse sans donner d'heure | QF3, QF5 | Nouvel essai 2 h puis 4 h plus tard, abandon dit : `test_a_planned_control_refused_without_an_hour_is_not_forgotten` |
 | D26 | Veille : réponse coupée de GitHub = collecte entière perdue ; source non lue affichée comme un changement | QF7 | `test_a_cut_answer_stops_one_source_only_and_is_never_a_change` |
+| D28 | Référentiel raccourci : un élément pouvait partir sans ceux dont il dépend (5 sur 10 à 20 000 caractères) | QF1, QF10 | `test_a_shortened_reference_never_separates_an_element_from_what_it_depends_on` |
+| D29 | Mission : référentiel trié sans connaître la demande | QF1, QF10 | `test_a_mission_receives_the_part_of_the_reference_its_own_request_is_about` |
+| D30 | Choix de l'IA la plus rapide : lecture et écriture mélangées, mauvaise IA désignée | QF3 | `test_speed_is_compared_on_the_same_kind_of_work` |
+| D31 | Cause d'une correction effacée par le contrôle suivant | QF6, QF12 | `test_what_a_correction_had_to_repair_is_kept_and_summed_up_without_any_text` |
 | D21 | Heure de retour fausse donnée par une IA : l'historique disait « reprise automatique arrêtée » alors que la mission repart seule | QF5, UX8 | Dit exactement, reprise vérifiée : `test_an_announced_hour_that_was_wrong_is_waited_again_and_said_so` ; vu en réel à 19 h 44 |
 | D20 | Travail ancien dont la preuve est « simulé », « hors jeu » ou « lot clôturé », affiché « Déjà réalisé » | QF1, UX5 | Affiché « À vérifier », compté à part ; le texte de vos documents n'est pas réécrit : `test_done_with_a_simulated_proof_is_never_shown_as_validated` |
 
-Suite complète après ces corrections : 618 réussis, 1 ignoré (lien symbolique), aucun échec.
+Suite complète après ces corrections : 622 réussis, 1 ignoré (lien symbolique), aucun échec.
 
 **Périmètre lu le 24/12 :** tous les endroits du code où une erreur est absorbée, l'enregistrement des fichiers, la lecture des erreurs des quatre IA, la transmission du travail, les liens et les états des documents. Laissé tel quel, sans perte possible : une réunion d'étapes refusée pour une autre raison qu'un conflit est refaite, au prix d'un appel IA. Relus ensuite : choix de l'IA et quotas (D22 à D25), veille (D26), catalogue et installateur, sans défaut trouvé pour ces deux derniers.
 
-**Reprise réelle au retour d'un quota, 24/12.** Mission jetable arrêtée à 18 h 36 par la limite d'OpenCode : relancée seule à 19 h 44, plan et étapes conservés, 0 €. OpenCode a refusé de nouveau, sans rien écrire, avec un nouveau retour à 20 h 49. Prouvé : la reprise à l'heure et la conservation. **Non prouvé :** un travail commencé par une IA puis fini par une autre. Dernière tentative après 20 h 49, sinon Codex dès le 26/12.
+**Reprise réelle au retour d'un quota, 24/12.** Mission jetable arrêtée à 18 h 36 par la limite d'OpenCode : relancée seule à 19 h 44, plan et étapes conservés, 0 €. OpenCode a refusé de nouveau, sans rien écrire, avec un nouveau retour à 20 h 49. Prouvé : la reprise à l'heure et la conservation. **Non prouvé :** un travail commencé par une IA puis fini par une autre. À 21 h, OpenCode a encore refusé et annoncé 22 h 09. L'application a dit que l'heure n'était pas fiable, a gardé la mission et n'a fait qu'un appel. Plus d'essai avec OpenCode : ce relais attend Codex, après le 26/12 à 23 h 39.
 
 **Fiabilité des annonces des IA, 24/12.** IA simulées, 30 heures simulées, avant puis après correction. Chaque essai est un seul appel, refusé ; le plan n'est jamais refait.
 

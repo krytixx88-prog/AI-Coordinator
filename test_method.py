@@ -532,3 +532,33 @@ def test_done_with_a_simulated_proof_is_never_shown_as_validated():
     shown = {c['id']: c['state'] for n in nodes for c in n['children']}
     assert [shown[i['id']] for i in items] == ['Déjà réalisé', 'À vérifier', 'À vérifier', 'À vérifier']
     assert [i['state'] for i in items] == ['acquis'] * 4       # what the documents say is not rewritten
+
+
+def test_a_shortened_reference_never_separates_an_element_from_what_it_depends_on():
+    """Measured on a real reference of 198 elements: half of the direct dependencies were left out."""
+    def item(n, text, **more):
+        return {'id': f'M{n}', 'phase': 'route', 'state': 'ouvert', 'text': text, **more}
+    items = [item(1, 'Chantier général ' + 'x' * 200), item(2, 'Socle commun ' + 'y' * 200),
+             *(item(n, f'export tableau colonne {n} ' + 'z' * 200) for n in range(10, 20)),
+             item(3, 'export tableau accents et dates', parent='M1', depends=['M2'])]
+    kept, left = method._concernes(items, 'export tableau accents dates', 900)
+    assert {'M1', 'M2', 'M3'} <= kept and left
+    assert sum(len(i['text']) + 60 for i in items if i['id'] in kept) <= 900
+
+
+def test_a_mission_receives_the_part_of_the_reference_its_own_request_is_about(tmp_path):
+    """The sort existed, but missions called it without the request: what was left out was arbitrary."""
+    desk = CoordinationService.__new__(CoordinationService)
+    route = [{'id': f'M{n}', 'phase': 'route', 'state': 'ouvert', 'text': f'Sujet {n} ' + 'remplissage ' * 60} for n in range(1, 60)]
+    route.append({'id': 'M90', 'phase': 'route', 'state': 'ouvert', 'text': 'Export tableur avec accents'})
+    rule = {'id': 'M91', 'phase': 'exigences', 'state': 'ouvert', 'text': 'Aucun envoi sur internet'}
+    seen = []
+
+    def lasting(project_id, idea='', limit=method.REFERENCE_MAX):
+        seen.append((idea, limit))
+        return {'text': method.as_text([*route, rule], [], idea=idea, limit=limit)}
+    desk.method = lasting
+    text = desk._mission_reference('p', {'objective': 'Export tableur', 'lots': ['Garder les accents']})
+    assert seen == [('Export tableur Garder les accents', method.MISSION_REFERENCE_MAX)]
+    assert 'Export tableur avec accents' in text and 'Aucun envoi sur internet' in text
+    assert 'non transmis' in text and len(text) < method.MISSION_REFERENCE_MAX

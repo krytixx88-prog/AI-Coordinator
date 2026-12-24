@@ -551,7 +551,7 @@ class CoordinationService:
         elif rows[framing_id]["decision"] != "approved":
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         self.refresh_history(root)
-        tools["reference"] = self.method(project_id)["text"]
+        tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"])
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed)
         if (distant := self.distant(root)) and distant[0] == "ecart":
@@ -715,7 +715,14 @@ class CoordinationService:
             lignes += [f"{run['title'][:80]} : {' '.join(o.split())[:300]}" for o in ouverts]
         return lignes
 
-    def method(self, project_id: str | None, idea: str = "") -> dict:
+    def _mission_reference(self, project_id: str, payload: dict) -> str:
+        """Référentiel transmis au plan et au contrôle d'une mission déjà cadrée : règles, puis ce qui touche sa demande."""
+        from method import MISSION_REFERENCE_MAX
+
+        idea = " ".join([payload.get("objective") or "", *payload.get("lots", [])])
+        return self.method(project_id, idea, MISSION_REFERENCE_MAX)["text"]
+
+    def method(self, project_id: str | None, idea: str = "", limit: int | None = None) -> dict:
         """Référentiel du projet, rejoué depuis les cadrages validés, et état des sept phases."""
         import method
         from orchestrator import lot_title
@@ -737,7 +744,7 @@ class CoordinationService:
             for item in items:
                 item["enonces"] = exige.get(item["id"], [])
         return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),
-                "text": method.as_text(items, runs, lot_title, idea)}
+                "text": method.as_text(items, runs, lot_title, idea, limit or method.REFERENCE_MAX)}
 
     def _method_for(self, project_id: str, root: str, idea: str = "") -> dict:
         """Référentiel transmis à la réflexion, avec ce que l'historique local laisse de côté."""

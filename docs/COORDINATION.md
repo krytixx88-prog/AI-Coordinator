@@ -80,8 +80,9 @@ pour choisir. Le modèle et la raison du choix sont enregistrés, affichés dans
 
 Parmi les agents autorisés, disponibles et d'un niveau suffisant, l'ordre est : pas d'échecs répétés pour ce
 type de travail, autre agent que l'auteur pour un contrôle, agent déjà au travail pour une première correction,
-niveau le plus proche du besoin, coordinateur choisi, forfait utilisé à moins de 80 %, gratuit, puis le plus
-rapide si chacun a au moins trois mesures. Seul le coordinateur choisi par l'utilisateur peut être sous le niveau.
+niveau le plus proche du besoin, coordinateur choisi, réussite nettement meilleure pour ce type de travail (dix
+résultats chacun, 50 points d'écart au moins), forfait utilisé à moins de 80 %, gratuit, puis le plus rapide si
+chacun a au moins trois mesures. Réussite et vitesse comparent lecture avec lecture, écriture avec écriture. Seul le coordinateur choisi par l'utilisateur peut être sous le niveau.
 
 **Bascule.** Forfait, compte ou panne écartent l'agent entier pour l'étape. Un travail inutilisable n'écarte que
 le modèle fautif : un modèle plus fort du même compte peut reprendre. Chacun est appelé une fois au plus par étape.
@@ -93,6 +94,9 @@ personne, la mission attend avec sa raison : le niveau n'est jamais abaissé en 
 les contrôles devient un échec, seulement si son auteur est certain. Deux échecs de suite en sept jours font passer
 le modèle derrière les autres. Un résultat compte 60 jours, et ne compte plus si le modèle
 derrière le même nom a changé ; il reste conservé. « Oublier les observations », dans le diagnostic avancé d'Agents IA, efface tout.
+
+**Référentiel transmis.** Le cadrage reçoit jusqu'à 45 000 caractères du référentiel, une mission déjà cadrée 20 000 :
+règles d'abord, puis ce qui touche sa demande, chaque élément avec ses parents et dépendances. Ce qui manque est dit.
 
 | Erreur | Réaction |
 |---|---|

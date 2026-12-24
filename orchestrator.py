@@ -2100,8 +2100,11 @@ class Orchestrator:
                          f'mission {run_id[:8]}.')
             self._advance(run_id, repo)
             self.runs.update_run(run_id, corrections=number)
-            earlier = (step['detail'] or {}).get('text', '')
+            before = step['detail'] or {}
+            earlier = before.get('text', '')
             self.runs.update_step(step['id'], detail={
+                # The next review replaces this one: what it found would otherwise be lost.
+                'defauts': [*before.get('defauts', []), {'correction': number, 'constats': [clip(p, 500) for p in problems[:20]]}],
                 'text': clip(f'{earlier}\n\nCorrection {number} : {result.text}'.strip(), 20000)})
         for kind in ('tests', 'review'):
             self.runs.update_step(self._step(run_id, kind)['id'], state='pending')

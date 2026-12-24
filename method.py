@@ -791,6 +791,7 @@ def _place(item):
 
 
 REFERENCE_MAX = 45000       # a larger reference would leave no room for the request and its sources
+MISSION_REFERENCE_MAX = 20000   # a mission is already framed: every rule, then what its own request is about
 
 
 def _concernes(items, idea, limit):
@@ -805,10 +806,16 @@ def _concernes(items, idea, limit):
                 i['state'] in ('en cours', 'bloqué'), i['state'] not in FAIT)
     gardes, place = set(), limit
     for item in sorted(items, key=poids, reverse=True):
-        cout = len(item['text']) + 60
-        if cout <= place:
-            gardes.add(item['id'])
-            place -= cout
+        # Never without what it depends on nor what it belongs to: half of its meaning is there.
+        avec, a_voir = {}, [item['id']]
+        while a_voir:
+            ident = a_voir.pop()
+            if ident in par_id and ident not in gardes and ident not in avec:
+                avec[ident] = len(par_id[ident]['text']) + 60
+                a_voir += [par_id[ident].get('parent'), *par_id[ident].get('depends', ())]
+        if sum(avec.values()) <= place:
+            gardes |= set(avec)
+            place -= sum(avec.values())
     return gardes, [i for i in items if i['id'] not in gardes]
 
 

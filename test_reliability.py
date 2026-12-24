@@ -15,7 +15,7 @@ from ai_coordinator_gui.services.coordination import CoordinationService
 from catalogue import Catalogue
 from coordinator import Store
 from reflection import reflect
-from test_orchestrator import Scripted, TEST, good, sh, step, verdict, world  # noqa: F401
+from test_orchestrator import Scripted, TEST, bad, good, sh, step, verdict, world  # noqa: F401
 
 
 @pytest.mark.parametrize('text, kind', [
@@ -818,3 +818,25 @@ def test_git_busy_in_the_project_is_not_taken_for_a_changed_project(world):
     lock.unlink()
     chain.integrate(run_id)
     assert world.runs.run(run_id)['head_sha'] == sh(world.root, 'rev-parse', 'HEAD')
+
+
+def test_what_a_correction_had_to_repair_is_kept_and_summed_up_without_any_text(world):
+    """The second review replaces the first one: without this, nobody knows any more what was wrong."""
+    import json
+    import sqlite3
+    import telemetrie
+    answers = iter([bad, good])
+    chain, run_id = world(Scripted('dev', build=lambda cwd, prompt: next(answers)(cwd, prompt)), Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered'
+    step = next(s for s in chain.runs.steps(run_id) if s['kind'] == 'correction')
+    kept = step['detail']['defauts']
+    assert [d['correction'] for d in kept] == [1] and any('échoue' in c for c in kept[0]['constats'])
+    with sqlite3.connect(world.tmp / 'runs.db') as source, sqlite3.connect(world.tmp / 'missions.db') as copy:
+        source.backup(copy)
+    source.close(), copy.close()
+    summary = telemetrie.experience(world.tmp)
+    assert summary['corrections'] == {'missions': 1, 'corrigees': 1, 'eprouvees': 1, 'causes': {'tests': 1}}
+    written = [r for r in summary['travaux'] if r['type'] == 'development']
+    assert written[0]['appels'] == 1 and written[0]['aboutis'] == 1 and not written[0]['concluant']
+    text = json.dumps(summary, ensure_ascii=False)
+    assert 'calc.py' not in text and chain.runs.run(run_id)['title'] not in text

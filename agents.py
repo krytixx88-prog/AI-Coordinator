@@ -1176,6 +1176,7 @@ class AgentPool:
     TEMPORARY_FAILURE_S = 15.0
     FAILURE_CACHE_S = 1800.0
     FRESH_DAYS = 60             # older results stay on record but no longer weigh
+    ENOUGH, GAP = 10, 0.5       # results needed on each side, and difference of success rate, before it weighs
     STREAK, STREAK_DAYS = 2, 7  # as many work failures in a row, this recent, send an agent behind the others
 
     def __init__(self, settings_path, agents=None):
@@ -1221,16 +1222,17 @@ class AgentPool:
                 rows[-1] = {**rows[-1], 'ok': False, 'why': why}
                 self._save_results(results)
 
-    def observed(self, agent_id):
-        """{model or '': (successes, attempts, median seconds)} really measured here, all work together.
+    def observed(self, agent_id, write=None):
+        """{model or '': (successes, attempts, median seconds)} really measured here,
+        all work together, or only what was written (True) or read (False).
 
         Results that are too old, or that came from an earlier version behind the same name, are kept
         on record but not counted: they say nothing sure about what would answer now.
         """
         found = {}
         for key, rows in self._results().items():
-            name = key.rsplit(':', 1)[0]
-            if name.split('/')[0] == agent_id:
+            name, kind = key.rsplit(':', 1)
+            if name.split('/')[0] == agent_id and write in (None, kind == 'write'):
                 found.setdefault(name.partition('/')[2], []).extend(rows)
         for model, rows in found.items():
             real = next((r['model'] for r in sorted(rows, key=lambda r: -r['at']) if r.get('model')), '')
@@ -1430,7 +1432,9 @@ class AgentPool:
         chose may be below it. ``exclude`` holds agents, or single models (``Agent.key``), already
         ruled out; ``avoid`` and ``prefer`` are preferences. In order: no repeated failures at this
         kind of work, not avoided, already at work on it, no stronger than needed, user's choice,
-        plan not nearly spent, free, then the fastest once every candidate has been timed.
+        clearly more successful at this kind of work, plan not nearly spent, free, then the fastest
+        once every candidate has been timed. Success needs ``ENOUGH`` results on each side and a gap
+        chance alone hardly explains: below that, nothing is concluded.
         """
         chosen = self.settings()['coordinator']
         found, away = [], []
@@ -1452,11 +1456,18 @@ class AgentPool:
                 away.append(agent.label)
         if not found:
             return None
-        timed = [self.observed(a.id).get(a.key.partition('/')[2], (0, 0, 0)) for _, _, a, _, _ in found]
+        timed = [self.observed(a.id, write).get(a.key.partition('/')[2], (0, 0, 0)) for _, _, a, _, _ in found]
         speed = [t[2] if all(n >= 3 for _, n, _ in timed) else 0 for t in timed]
+        behind_of = {}      # index -> the comparable candidate that clearly succeeds more often
+        for level_ in {f[1] for f in found}:
+            peers = [i for i, f in enumerate(found) if f[1] == level_]
+            if len(peers) > 1 and all(timed[i][1] >= self.ENOUGH for i in peers):
+                top = max(peers, key=lambda i: timed[i][0] / timed[i][1])
+                behind_of |= {i: top for i in peers
+                              if timed[top][0] / timed[top][1] - timed[i][0] / timed[i][1] >= self.GAP}
         order = sorted(range(len(found)), key=lambda i: (
             found[i][0], found[i][2].id in avoid, found[i][2].id != prefer, abs(found[i][1] - level),
-            found[i][2].id != chosen, (found[i][3].used or 0) >= SPEND_SPARINGLY,
+            found[i][2].id != chosen, i in behind_of, (found[i][3].used or 0) >= SPEND_SPARINGLY,
             found[i][2].subscription, speed[i]))
         late, got, agent, state, stepped = found[order[0]]
         why = [f'niveau {LEVELS[got]}' + (' suffisant' if got == level and got < ADVANCED else '')]
@@ -1468,6 +1479,9 @@ class AgentPool:
             why.append('déjà au travail sur cette mission')
         if stepped:
             why.append('le modèle essayé avant lui a échoué plusieurs fois récemment')
+        if order[0] in behind_of.values():
+            ok, count, _ = timed[order[0]]
+            why.append(f'réussit plus souvent ici : {ok} sur {count}')
         if not agent.subscription:
             why.append('gratuit')
         if len(found) == 1:
