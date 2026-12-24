@@ -212,7 +212,10 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     if manifest is not None:
         courants = donnees['etat']['courants']
         lus = {chemin: courants.get(chemin) for chemin in
-               (*donnees['manifeste'], *donnees['reutilises'])}
+               (*[c for c, entry in donnees['manifeste'].items()
+                  if entry['sections'] and all(section['coverage'] == 'complete'
+                                               for section in entry['sections'])],
+                *donnees['reutilises'])}
         manifest.update({'sources': {c: o for c, o in lus.items() if o},
                          'inventaire': courants,
                          'revision': revision,
