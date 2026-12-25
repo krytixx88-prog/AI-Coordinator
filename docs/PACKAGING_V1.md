@@ -69,12 +69,16 @@ Version 1.1.0rc13, version d'essai du 25 décembre 2026 : MXC 1.3.0 livré avec 
 
 **Installée le 25 décembre 2026 après 14 h 06**, à distance, sur accord : rc12 fermée normalement ; 25 fichiers de données, 247 du programme, le catalogue d'outils et l'installateur rc12 sauvegardés (`~/.ai-coordinator/sauvegardes`, `avant-1.1.0rc13`, `avant-1.1.0rc13-complements` et `programme-1.1.0rc12`) ; programme conforme au fichier près ; 24 relevés de tables identiques après ouverture, réglages inchangés, contrôle du 26/12 à 23 h 40 gardé ; droits Windows de 304 éléments identiques avant et après. Première fenêtre en 4,6 s, 133 Mo. Écrans non vus (session Windows verrouillée).
 
-**Versions gardées depuis le 25 décembre 2026** : installateurs 1.0.0, 1.0.1, rc12 et rc13, programme rc12. Les autres installateurs d'essai et les programmes rc9 à rc11 cités plus haut ont été retirés, sur accord ; chacun se refabrique depuis son commit.
+Version 1.1.0rc14, **version de qualification de la V1, figée**, 25 décembre 2026 : même recette (`4cb5b75`), corrections seulement ([contenu et essais](VALIDATION_V1.md#rc14-et-endurance-25-décembre-2026)). Installateur de 33 162 376 octets, SHA-256 `524a6dbb9f7e33828b503e6b0b6d714b7c5ef6ee4fdaefbb3ce4166c11505633`. Bases de même version que la rc13.
 
-**Passer à la rc13 et revenir**, application fermée, avec `~/.ai-coordinator/fabrication/bascule.py` ; chaque étape s'arrête au premier écart :
-1. `sauver` : copie vérifiée des données et du programme rc12.
-2. `installer 1.1.0rc13` : données comparées avant et après.
-3. `retour` : rc12 remise avec tout le travail fait depuis ; `retour --origine` : avec les données d'avant. Dans les deux cas, celles de la rc13 sont gardées à part.
+**Installée le 25 décembre 2026 à 22 h 16**, à distance, sur accord, après l'essai de sept heures : rc13 fermée normalement en 1,2 s ; 29 fichiers de données, 251 du programme, le catalogue d'outils et l'installateur rc13 sauvegardés (`~/.ai-coordinator/sauvegardes`, `avant-1.1.0rc14`, `avant-1.1.0rc14-complements` et `programme-1.1.0rc13`) ; 249 fichiers conformes à la fabrication ; 23 relevés identiques avant et après ouverture, réglages inchangés, contrôle du 26/12 à 23 h 40 gardé, MXC désactivé ; droits Windows de 106 éléments identiques ; 85 Mo. Un retard d'écran de 0,78 s relevé à l'ouverture. Première sauvegarde quotidienne des bases faite une minute après. Écrans non vus (session Windows verrouillée).
+
+**Versions gardées depuis le 25 décembre 2026** : installateurs 1.0.0, 1.0.1, rc12, rc13 et rc14, programmes rc12 et rc13. Les autres installateurs d'essai et les programmes rc9 à rc11 cités plus haut ont été retirés, sur accord ; chacun se refabrique depuis son commit.
+
+**Passer à la rc14 et revenir**, application fermée, avec `~/.ai-coordinator/fabrication/bascule-rc14.py` ; chaque étape s'arrête au premier écart :
+1. `sauver` : copie vérifiée des données et du programme rc13.
+2. `installer 1.1.0rc14` : données comparées avant et après.
+3. `retour` : rc13 remise avec tout le travail fait depuis ; `retour --origine` : avec les données d'avant. Dans les deux cas, celles de la rc14 sont gardées à part.
 
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 

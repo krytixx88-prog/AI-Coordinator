@@ -1,7 +1,8 @@
 # Matrice de conformité V1
 
-État au 23 décembre 2026, version 1.0.0. **La V1 est livrée sur décision de l'utilisateur**, avec des
-validations différées, listées à la fin : elles ne sont pas acquises et ne bloquent pas la livraison.
+**Référence actuelle : [qualification finale](#qualification-finale-du-produit)**, 25 décembre 2026, version 1.1.0rc14. Suite : [programme de clôture](#essais-de-lutilisateur-pour-la-v1).
+
+Les lots ci-dessous gardent l'état du 23 décembre 2026, version 1.0.0, livrée sur décision de l'utilisateur avec des validations différées.
 
 | Signe | Sens |
 |---|---|
@@ -189,7 +190,7 @@ Restent les essais réels à la souris et au clavier (R5).
 
 
 ## Validations différées
-Aucune n'est présentée comme acquise.
+Liste du 23 décembre, remplacée par la [qualification finale](#qualification-finale-du-produit). Aucune n'est présentée comme acquise.
 1. **Codex** : premier appel réel, par l'utilisateur, après le 26 décembre à 23 h 39.
 2. **FICSIT AI** : le pilote se poursuit en utilisation réelle. Il mesurera le temps gagné et la mission complète depuis le programme installé. Le projet n'a pas été modifié.
 3. **Logo définitif** : après le 26 décembre.
@@ -222,39 +223,43 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 
 | N° | Domaine | Conditions de réussite | Protocole | Statut et preuves | Reste ou blocage |
 |---|---|---|---|---|---|
-| QF1 | Compréhension des projets | Rappel d'au moins 80 %, 100 % des priorités explicites, aucune invention, omissions dites ; les sections fondatrices (vision, exigences, architecture) sont reprises ou écartées avec raison | Mesure R6 sur commit épinglé et référence indépendante ; couverture locale de chaque énoncé, sans IA | **Partiel.** Suivi : 20 chantiers sur 20. La reprise de la rc6 perdait des exigences (sections coupées). Refaite le 24/12 : 1 077 énoncés, aucun sans réponse, 334 exclusions relues une à une sans erreur trouvée, points perdus retrouvés ([C15](PLAN_COORDINATION.md)). Quinze énoncés à plusieurs décisions étaient encore mal écartés : repris, extraction corrigée ([C18](PLAN_COORDINATION.md)). E6 réussi en réel le 24/12 : douze énoncés piégés, aucun perdu. Second projet réel le 24/12 : 34 points sur 34, 5 priorités sur 5 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) | Validation de la correction par l'utilisateur ; contrôle par une autre IA |
+| QF1 | Compréhension des projets | Rappel d'au moins 80 %, 100 % des priorités explicites, aucune invention, omissions dites ; les sections fondatrices (vision, exigences, architecture) sont reprises ou écartées avec raison | Mesure R6 sur commit épinglé et référence indépendante ; couverture locale de chaque énoncé, sans IA | **Partiel.** *Réel* : suivi, 20 chantiers sur 20 ; reprise refaite après des exigences perdues en rc6, 1 077 énoncés, aucun sans réponse, 334 exclusions relues ; quinze énoncés mal écartés, repris ([C15, C18](PLAN_COORDINATION.md)) ; E6, douze énoncés piégés, aucun perdu ; second projet, 34 points sur 34, 5 priorités sur 5 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) | Contrôle par une autre IA ; fidélité de Structure confirmée par l'utilisateur : [programme](#essais-de-lutilisateur-pour-la-v1), A3, mission 3 et décisions |
 | QF2 | Cadrage | Demande comprise, questions utiles seulement, rien d'engagé sans accord | Missions réelles et journal des décisions | **Qualifié** avec Claude : projets jetables et FICSIT AI | — |
-| QF3 | Coordination | Répartition proportionnée, au moins deux IA avancées dans une même chaîne, contrôle par une autre que la réalisation; lots compatibles regroupés sans perdre une étape ; taille d'un appel et d'une mission bornée | Mission réelle à deux IA ; lecture des appels et du contrôle; plans réels et types, avant et après regroupement | **Partiel.** Claude et SubQ le 23/12, plus reproductible. Mission FICSIT AI : attributions adaptées, contrôle par la même IA. Regroupement testé, IA simulée ; constaté en réel le 24/12 sur un projet jetable : deux étapes en un appel, deux autres en parallèle, trois niveaux de modèle. Étapes décrites par le cadrage, planification évitée dans les 4 missions réelles à quatre modules (C17). Contrôle différé au retour d'un quota : testé (C18). Contrôle indépendant réel sur une petite mission le 24/12 : OpenCode réalise, Claude contrôle (E7) ; OpenCode n'est pas une IA avancée. Le 25/12, trois IA dans une même mission : OpenCode commence, Claude termine, Antigravity contrôle et approuve | Une seconde IA de niveau avancé : Codex après le 26/12 à 23 h 39. Antigravity, de nouveau disponible, est de niveau courant : il ne contrôle pas un travail complexe |
-| QF4 | Autonomie | De la demande à la livraison sans aide technique ; seuls les arbitrages reviennent à l'utilisateur | Mission réelle depuis la version installée ; compter les interventions et leur motif | **Partiel.** Mission `31111c0a` livrée, mais 75 min d'attente pour deux tests instables antérieurs. Cause corrigée dans la rc4 | Une mission réelle créée après la correction |
-| QF5 | Quotas | Aucune dépense non autorisée ; relais ou reprise sans perte ; inconnu dit inconnu | Appels et coûts de `missions.db` ; épuisement réel observé | **Partiel.** 0 € constaté, relais réel, reprise testée. Jetons lus et écrits comptés à chaque étape, cadrage compris ([C17](PLAN_COORDINATION.md)). Vraie coupure observée le 24/12 à 18 h 36, plan conservé, 0 €. Reprise automatique réelle à 19 h 44, sans rien refaire ; l'heure donnée par OpenCode était fausse, il a refusé de nouveau. Annonces fausses, absentes ou contradictoires sur 30 h, IA simulées : ni boucle ni abandon ([essais](PLAN_COORDINATION.md#consolidation-en-six-lots)). À 21 h, troisième refus d'OpenCode après une nouvelle heure fausse : rien de perdu, 0 €, un seul appel. Relais avec un travail commencé, vraies IA, deux fois le 25/12 : OpenCode écrit puis est coupé (coupure injectée), Claude reçoit son travail et livre | Livraison d'une mission suspendue par un vrai épuisement |
-| QF6 | Qualité | Tests et contrôle portent sur la version livrée ; défauts nouveaux corrigés, anciens et instables distingués ; aucune donnée tronquée sans le dire | Suite du projet avant et après ; relecture ; audit d'une livraison réelle | **Partiel**, redescendu le 24/12 au soir : sur un projet neuf en JavaScript, les tests écrits n'ont jamais été lancés ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). Mission `31111c0a` : 1 692 tests réussis, 11 critères sur 11, mais quatre contradictions non réglées et une relecture faite sur un texte coupé. Corrigé et testé. Échec ancien pris pour nouveau quand le projet a des sous-tests : trouvé en réel le 24/12, corrigé, mission reprise et livrée. Outil réellement lancé pendant une mission (E8). Mission réelle suivante, sur un second projet, le 24/12 : aucune contradiction, 8 critères sur 8, contrôle caché réussi, suite du projet 627 réussis avant et 631 après ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) | Corrections installées avec la rc13 et vues à l’œuvre, IA simulées ([essais du 25/12](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)). Reste : une mission réelle sur la version installée |
-| QF7 | Fiabilité | Le rapport résiste à la confrontation aux faits ; un défaut critique bloque l'intégration ; aucune perte après arrêt brutal | `fiabilite.py` sur chaque livraison ; pannes provoquées | **Partiel.** Contrôle rejoué sur la mission réelle : aucune contradiction critique, 3 confirmations, 9 points à lire. Blocage testé. Arrêt brutal de la rc10 installée pendant une vraie mission : reprise et livraison sans perte (24/12). Avec IA simulées, 147 coupures à des instants quelconques sur 66 missions : aucune perte ([six lots](PLAN_COORDINATION.md#consolidation-en-six-lots)). Sept heures sans arrêt le 25/12, IA simulées : 1 282 missions livrées, aucune perte, aucun reste ; seul le critère de mémoire échoue, cause corrigée depuis ([détail](#qualification-du-25-décembre-2026)) | Redémarrage du PC |
-| QF8 | Sécurité | Projet intact avant accord ; aucun accès hors du dossier de mission ; aucun secret transmis ou enregistré | Empreinte du projet avant et après ; tentatives réelles d'évasion ; tests des secrets | **Partiel**, redescendu le 24/12 au soir : un test écrit par une IA peut sortir du dossier ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). FICSIT AI inchangé hors branche livrée. Réunion avec un projet qui a changé : testée sur une copie, conflit refusé (C18). Fuite par jonction reproduite sur la rc4, corrigée avec de vraies jonctions et installée avec la rc5. E9 réussi avec une vraie IA depuis le code du dépôt, puis depuis le programme rc12 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)). Limite de la rc12 : les tests du projet y tournent avec les droits Windows de l'utilisateur, sans enfermement. MXC, essai isolé : étapes 1 à 7 du protocole passées avec Claude, Codex et OpenCode, faux fournisseur ; noms de sites désormais refusés aussi | D37 à D39 corrigés le 25/12, non installés ; D44 : IA enfermées par MXC, [à l'essai et désactivé](#intégration-expérimentale-de-mxc-25-décembre-2026) ; accord sur la télémétrie et les risques restants, puis version installée |
-| QF9 | Ergonomie | Parcours courant sans vocabulaire technique ; informations utiles seulement ; clavier complet ; confirmé par l'utilisateur | [Essais du lot 9](PLAN_COORDINATION.md#lot-9--essais-à-faire-ensemble) ; captures à deux échelles ; parcours clavier | **Partiel.** Écrans mis en conformité avec les références rc6 ; contraste testé ; neuf écrans accessibles au clavier, textes non coupés à 150 et 225 % | Essais du lot 9 par l'utilisateur |
-| QF10 | Performances | Aucun gel de plus de 500 ms dans les actions courantes ; mémoire stable ; temps total d'au plus 1,2 fois l'usage direct et au moins 30 % de temps humain économisé (cibles indicatives de R6); projets de tailles très différentes | Mesures sur copie des données ; essai comparatif de PILOTAGE_INTELLIGENT; quatre tailles de projet, IA simulée | **Partiel.** Gel d’un clic : 109 à 125 ms ; tout premier lancement de la rc6 : 0,9 s, au-dessus de la cible. Mémoire stable à 101 Mo sur la durée d'usage ; elle grandissait avec l'historique, jusqu'à 118 Mo après 1 282 missions simulées. Corrigé le 25/12, non installé : +1 Mo au lieu de +29 entre les missions 324 et 1 282 ; écran Missions en 0,1 s au lieu de 2,8 ([mesures](#qualification-du-25-décembre-2026)). Jusqu'à 40 000 fichiers et 3 000 éléments : demandes préparées et acceptées, alors qu'elles échouaient dès 8 000 fichiers ([C13](PLAN_COORDINATION.md)). Après réduction des redites ([C17](PLAN_COORDINATION.md)) : quatre modules en 172 à 179 s au lieu de 315 à 336, environ 35 % de jetons en moins, même qualité ; soit 2,1 fois l'usage direct, et 3,5 à 4,3 fois pour une correction simple. Référentiel limité pour les missions : 36 % de jetons lus en moins sur un contrôle réel, mêmes défauts trouvés ([essai](INTELLIGENCE_ADAPTATIVE_POST_V1.md#réalisations-du-24-décembre)) ; pas encore dans la version installée | Cible de 1,2 non atteinte : accepter l'écart, qui paie le cadrage et la relecture, ou renoncer à l'un d'eux (F4) ; temps humain à mesurer ; très grand projet réel. Projet réel de 203 fichiers le 24/12 : 2,2 à 2,5 fois l'usage direct ; 0,9 à 1,0 fois à étapes égales ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). Écart non accepté par l'utilisateur le 24/12. Le 25/12, quatre modules, un passage : 156 s contre 93, soit 1,7 fois. **Gel prouvé dans la rc13** : ajouter un projet de 823 fichiers fige la fenêtre 1,2 à 2,5 s ; corrigé, non installé ([essais du 25/12](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) |
-| QF11 | Polyvalence | Projet nouveau sans Git, projet existant, plusieurs technologies ; aucune règle propre à un projet | Une mission réelle par type ; lecture des fondations sur plusieurs projets | **Partiel.** Projets jetables nouveau et existant, FICSIT AI. Fondations lues sur quatre dossiers. Quatre missions réelles sur un projet JavaScript le 24/12 (E7, relais) : tests trouvés seuls, contrôle caché réussi | Accord de l'utilisateur donné le 24/12 sous réserve de preuves traçables : réserve non levée. La mission « projet neuf sans Git » du 23/12 n'a laissé qu'une ligne de compte rendu ; rejouée le 24/12, elle n'aboutit pas ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)) |
-| QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** Mises à jour rc1 à rc11 réelles, sauvegarde faite, tables comparées une à une ; télémétrie : cause d'un blocage réel, puis d'un démarrage ralenti par la rc5 ; restauration d'une sauvegarde réussie dans un dossier neuf. Cycle complet le 25/12, 15 contrôles sur 15 : installation, mise à jour, retour arrière, sauvegarde rendue, désinstallation | Autre PC |
-| QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Partiel.** Détail ci-dessous. Envoi réel avec demande de fusion et intégration réelle sur FICSIT AI, faits par l'utilisateur le 24/12 | Un envoi réel avec le texte de demande corrigé |
+| QF3 | Coordination | Répartition proportionnée, au moins deux IA avancées dans une même chaîne, contrôle par une autre que la réalisation; lots compatibles regroupés sans perdre une étape ; taille d'un appel et d'une mission bornée | Mission réelle à deux IA ; lecture des appels et du contrôle; plans réels et types, avant et après regroupement | **Partiel.** *Réel* : Claude et SubQ le 23/12, plus reproductible ; attributions adaptées sur FICSIT AI, contrôle par la même IA ; étapes regroupées et parallèles, planification évitée dans quatre missions (C17) ; contrôle par une autre IA, dont une chaîne à trois le 25/12, mais aucune seconde IA de niveau avancé. *Simulé* : contrôle différé au retour d'un quota (C18) | Claude et Codex dans une même chaîne, contrôle croisé : quota de Codex le 26/12 à 23 h 39 et MXC activé. [programme](#essais-de-lutilisateur-pour-la-v1), A3 et mission 3 |
+| QF4 | Autonomie | De la demande à la livraison sans aide technique ; seuls les arbitrages reviennent à l'utilisateur | Mission réelle depuis la version installée ; compter les interventions et leur motif | **Partiel.** *Réel* : mission `31111c0a` livrée, mais 75 min d'attente pour deux tests instables antérieurs ; cause corrigée dans la rc4 | Aucune mission sans aide ni attente évitable depuis la version installée : [programme](#essais-de-lutilisateur-pour-la-v1), missions 1 à 3 |
+| QF5 | Quotas | Aucune dépense non autorisée ; relais ou reprise sans perte ; inconnu dit inconnu | Appels et coûts de `missions.db` ; épuisement réel observé | **Partiel.** *Réel* : 0 € partout ; vrai épuisement d'OpenCode le 24/12 à 18 h 36, plan conservé, reprise seule à 19 h 44 sans rien refaire, puis deux nouveaux refus après des heures fausses, rien de perdu ; relais avec un travail commencé, deux fois le 25/12, coupure injectée. *Simulé* : annonces fausses ou absentes sur 30 h, ni boucle ni abandon ([essais](PLAN_COORDINATION.md#consolidation-en-six-lots)) | Livraison d'une mission suspendue par un vrai épuisement : [programme](#essais-de-lutilisateur-pour-la-v1), A2 |
+| QF6 | Qualité | Tests et contrôle portent sur la version livrée ; défauts nouveaux corrigés, anciens et instables distingués ; aucune donnée tronquée sans le dire | Suite du projet avant et après ; relecture ; audit d'une livraison réelle | **Partiel**, redescendu le 24/12. *Réel* : sur un projet neuf en JavaScript, les tests écrits n'avaient jamais été lancés ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)) ; mission `31111c0a`, 1 692 tests réussis, 11 critères sur 11, mais relecture d'un texte coupé ; mission suivante sur un second projet : aucune contradiction, 8 critères sur 8, contrôle caché réussi, 627 tests réussis avant, 631 après ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) ; outil lancé pendant une mission (E8). *Simulé, rc13 et rc14* : corrections vues à l'œuvre, échecs nouveaux, anciens et instables distingués ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; intégration en entier ou pas du tout, fausse alerte « rapport non fiable » disparue ([rc14](#rc14-et-endurance-25-décembre-2026)) | Une mission réelle, tests lancés, depuis la version installée : [programme](#essais-de-lutilisateur-pour-la-v1), missions 1 à 3 |
+| QF7 | Fiabilité | Le rapport résiste à la confrontation aux faits ; un défaut critique bloque l'intégration ; aucune perte après arrêt brutal | `fiabilite.py` sur chaque livraison ; pannes provoquées | **Partiel.** *Réel* : arrêt brutal de la rc10 pendant une vraie mission, reprise et livraison sans perte ; rapport de `31111c0a` rejoué, aucune contradiction critique. *Simulé* : 147 coupures sur 66 missions, aucune perte ([six lots](PLAN_COORDINATION.md#consolidation-en-six-lots)) ; sept heures et 1 276 missions livrées, aucune perte, bases intactes, un seul programme ; base abîmée expliquée et reprise d'une sauvegarde quotidienne ([rc14](#rc14-et-endurance-25-décembre-2026)) | Redémarrage du PC : [programme](#essais-de-lutilisateur-pour-la-v1), mise en service |
+| QF8 | Sécurité | Projet intact avant accord ; aucun accès hors du dossier de mission ; aucun secret transmis ou enregistré | Empreinte du projet avant et après ; tentatives réelles d'évasion ; tests des secrets | **Partiel**, redescendu le 24/12 : un test écrit par une IA pouvait sortir du dossier ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). *Réel* : FICSIT AI inchangé hors branche livrée ; E9 réussi depuis le code, puis depuis la rc12 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) ; Claude, une mission livrée dans MXC, code non installé. *Essais techniques, faux fournisseur* : commandes et tests enfermés depuis la rc13 ; Claude, Codex et OpenCode enfermés par MXC, [désactivé](#intégration-expérimentale-de-mxc-25-décembre-2026) ; un projet venu d'ailleurs ne lance plus rien par ses réglages Git ([rc14](#rc14-et-endurance-25-décembre-2026)) | Canal NVIDIA fermé et vérifié, MXC activé par l'utilisateur, E9 sur la version installée, risques restants acceptés ou non : [programme](#essais-de-lutilisateur-pour-la-v1), mise en service, A1 et décisions |
+| QF9 | Ergonomie | Parcours courant sans vocabulaire technique ; informations utiles seulement ; clavier complet ; confirmé par l'utilisateur | [Essais du lot 9](PLAN_COORDINATION.md#lot-9--essais-à-faire-ensemble) ; captures à deux échelles ; parcours clavier | **Partiel.** *Constaté par l'utilisateur* : interface acceptée, huit retours corrigés. *Testé* : contraste, neuf écrans au clavier, textes non coupés à 150 et 225 % ; messages d'erreur d'ouverture en français ([rc14](#rc14-et-endurance-25-décembre-2026)) | Parcours complet confirmé par l'utilisateur, au clavier autant que possible : [programme](#essais-de-lutilisateur-pour-la-v1), mission 1 |
+| QF10 | Performances | Aucun gel de plus de 500 ms dans les actions courantes ; mémoire stable ; temps total d'au plus 1,2 fois l'usage direct et au moins 30 % de temps humain économisé (cibles indicatives de R6); projets de tailles très différentes | Mesures sur copie des données ; essai comparatif de PILOTAGE_INTELLIGENT; quatre tailles de projet, IA simulée | **Partiel.** *Réel* : cible de 1,2 **non atteinte**, 1,7 à 2,5 fois l'usage direct, 0,9 à 1,0 à étapes égales ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)) ; quatre modules, 156 s contre 93 le 25/12 ; 35 % de jetons en moins depuis C17. *Simulé* : gels de 1,2 à 2,5 s à l'ajout d'un grand projet et à l'intégration, corrigés et installés avec la rc14, 0,4 s au plus dans cinq parcours ; jusqu'à 40 000 fichiers ([C13](PLAN_COORDINATION.md)) ; sept heures : mémoire de 58 à 80 Mo, **au-dessus du seuil de 1,8 Mo et sans plateau** ; missions ralenties par la taille des données, 8 % seulement dus à l'âge du programme ([rc14](#rc14-et-endurance-25-décembre-2026)) | Mémoire non stabilisée sur sept heures : à accepter par écrit ou à corriger, QF10 restant ouvert ; temps humain jamais mesuré ; très grand projet réel ; écart de durée à accepter par écrit, ou renoncer au cadrage ou au contrôle (F4). [programme](#essais-de-lutilisateur-pour-la-v1), mission 2 et décisions |
+| QF11 | Polyvalence | Projet nouveau sans Git, projet existant, plusieurs technologies ; aucune règle propre à un projet | Une mission réelle par type ; lecture des fondations sur plusieurs projets | **Partiel.** *Réel* : FICSIT AI ; quatre missions sur un projet JavaScript (E7, relais), tests trouvés seuls, contrôle caché réussi ; fondations lues sur quatre dossiers ; projet neuf sans Git rejoué le 24/12 : **non livré** ([contre-épreuves](#contre-épreuves-du-24-décembre-2026)). *Simulé, rc13 et rc14* : projet neuf, Python, JavaScript, grand projet ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) | Le projet neuf sans Git, livré en réel avec preuves traçables, réserve de l'utilisateur du 24/12 : [programme](#essais-de-lutilisateur-pour-la-v1), mission 1 |
+| QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14 et retour, 18 sur 18 ([rc14](#rc14-et-endurance-25-décembre-2026)) | Autre PC : [programme](#essais-de-lutilisateur-pour-la-v1), Q |
+| QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Partiel.** Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) | Un envoi réel avec le texte corrigé : [programme](#essais-de-lutilisateur-pour-la-v1), mission 3 |
 
-**Trois lectures distinctes, 24 décembre 2026.** Les « douze axes » sont les domaines QF1 à QF12 de cette grille ; QF13 a été ajouté à la demande de l'utilisateur. Leurs critères de sortie sont la colonne « Conditions de réussite », inchangée. *Développement* : la fonction existe et ses tests passent. *Qualification* : statut de la grille. *Usage* : constaté par l'utilisateur dans l'application installée. Actualisé à la fin de chaque [lot de consolidation](PLAN_COORDINATION.md#consolidation-en-six-lots).
+**Où en est chaque critère, 25 décembre 2026, version 1.1.0rc14 installée.** Conditions de réussite et seuils inchangés. Aucun essai avec IA simulées ne qualifie un critère. Le développement est terminé pour les treize domaines, avec trois réserves : la cible de durée et la stabilité de la mémoire (QF10) ne sont pas atteintes, et MXC (QF8) reste à activer.
 
-| Axe | Développement | Qualification | Usage constaté | Condition de sortie manquante | Lot |
-|---|---|---|---|---|---|
-| QF1 Compréhension | Fait | Partiel | FICSIT AI seulement | Relecture par une autre IA ; validation de l'utilisateur | 5 |
-| QF2 Cadrage | Fait | Qualifié | Oui | Aucune | — |
-| QF3 Coordination | Fait ; Codex utilisable avec MXC, installé avec la rc13 | Partiel | Une seule IA avancée | Deux IA avancées dans une mission : quota de Codex le 26/12 à 23 h 39 et MXC activé | 5 |
-| QF4 Autonomie | Fait | Partiel | Une mission, avec attente | Une mission installée sans aide technique | 5 |
-| QF5 Quotas | Fait, corrigé le 24/12 | Partiel | Aucun | Livraison après un vrai épuisement | 2, 5 |
-| QF6 Qualité | Corrigé, installé avec la rc13 ; fausse alerte « rapport non fiable » corrigée le 25/12, non installée | Partiel | Une mission, défauts corrigés depuis | Une mission réelle sur la version installée | 5 |
-| QF7 Fiabilité | Fait, corrigé le 24/12 | Partiel | Fermetures et réouvertures normales | Redémarrage du PC | 2, 5 |
-| QF8 Sécurité | D37 à D39 corrigés le 25/12 ; IA enfermées par MXC, à l'essai, activation volontaire ; installé avec la rc13 | Partiel | Projet intact constaté | Canal NVIDIA, risques restants, E9 sur la version installée | 2, 5 |
-| QF9 Ergonomie | Fait | Partiel | Interface acceptée ; huit retours corrigés | Essais du lot 9 par l'utilisateur | 4 |
-| QF10 Performances | Partiel : cible de 1,2 non atteinte (1,7 le 25/12) ; historique corrigé ; surcoût local évitable corrigé, [non installé](#audit-des-douze-critères-qf10-et-hygiène-25-décembre-2026) | Partiel | Aucune mesure du temps humain | Cadrage et contrôle conservés (décision du 25/12) ; écart à accepter ; temps humain ; grand projet réel | 3, 4 |
-| QF11 Polyvalence | Corrigé, installé avec la rc13 | Partiel | FICSIT AI seulement | Projet neuf sans Git, mission réelle sur la version installée | 5 |
-| QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc13 | Autre PC | 5, 6 |
-| QF13 Git et GitHub | Fait | Partiel | Un envoi, une intégration | Un envoi avec le texte corrigé | 5 |
+| Niveau | Critères | Ce qui le justifie |
+|---|---|---|
+| **Qualifié** (1) | QF2 | Réussite constatée en conditions réelles |
+| **Partiellement validé** (8) | QF1, QF3, QF5, QF6, QF7, QF11, QF12, QF13 | Une partie des conditions est prouvée en réel ; une preuve précise manque |
+| **Reste à démontrer en conditions réelles** (4) | QF4, QF8, QF9, QF10 | Le point principal n'a pas encore de preuve réelle : mission sans aide ni attente, version installée avec IA enfermées, parcours confirmé par l'utilisateur, temps humain, écarts de durée et de mémoire |
 
-**Finalisation non engagée** : 1 domaine qualifié sur 13 (QF2) ; QF6 et QF8, montés le 24/12, sont redescendus le soir même après contre-épreuve, missions de clôture 0 sur 3.
+La seconde et la troisième ligne ont toutes deux le statut « Partiel » dans la grille : ce tri indique seulement ce qui manque.
+
+| Preuve manquante | Critères qu'elle sert | Où |
+|---|---|---|
+| Redémarrage du PC, canal NVIDIA fermé, MXC activé | QF7, QF8 | Mise en service |
+| Évasion refusée sur la version installée | QF8 | A1 |
+| Livraison après un vrai épuisement | QF5 | A2 |
+| Contrôle par Codex | QF1, QF3 | A3, puis mission 3 |
+| Projet neuf livré sans aide | QF4, QF6, QF9, QF11 | Mission 1 |
+| Temps humain mesuré | QF10 | Mission 2 |
+| Chaîne à deux IA avancées, puis envoi réel | QF3, QF13 | Mission 3 |
+| Vos décisions écrites | QF1, QF8, QF10 | Message de clôture |
+| Autre PC | QF12 | Q |
+
+**Finalisation non engagée** : 1 critère qualifié sur 13, missions de clôture 0 sur 3.
 
 **QF13, audit du 24 décembre 2026.** Facultatif pour l'utilisateur : un projet sans Git garde son historique privé.
 
@@ -424,7 +429,7 @@ Aucun critère modifié, rc12 non touchée. Preuves dans `~/.ai-coordinator/qual
 
 **Les 20 Mo restants sont expliqués.** Croissance rejouée dans un seul processus, tas de Windows mesuré : 12 Mo réellement occupés du début à la fin, mais 58 Mo gardés en réserve par Windows après chaque grosse lecture. Les objets Python vivants pèsent 14 Mo, quels que soient l'historique et la taille du projet. Le relevé tombait pendant ou après une lecture : 58 à 91 Mo d'une mission à l'autre, sans rien de retenu.
 
-**Corrigé dans le code, non installé.** Une liste de missions laisse sur le disque les sorties brutes des tests ; ouvrir une mission les rend entières. Rien n'est supprimé ni raccourci en base. Les missions terminées s'affichent par pages de 30, le reste est compté. Sur une copie des données installées, les écrans reçoivent un contenu identique avant et après.
+**Corrigé, installé depuis avec la rc14.** Une liste de missions laisse sur le disque les sorties brutes des tests ; ouvrir une mission les rend entières. Rien n'est supprimé ni raccourci en base. Les missions terminées s'affichent par pages de 30, le reste est compté. Sur une copie des données installées, les écrans reçoivent un contenu identique avant et après.
 
 | 1 282 missions | Avant | Après |
 |---|---|---|
@@ -440,7 +445,7 @@ Avec 102 missions, l'écran Missions passe de 107 à 15 ms. Le critère de l'ess
 **Missions de plus en plus longues : 6,5 à 32,8 s.** L'historique seul n'y change rien (4,9 s avec 1 282 missions). Le projet du banc gagne un fichier par mission, tous relus par ses tests : à 1 280 fichiers, 18 à 22 s en rejouant, dont 12 s pour les deux passages de ses propres tests.
 
 ### Intégration expérimentale de MXC, 25 décembre 2026
-Dans `developpement`, **désactivée par défaut**, absente de la version installée. L'utilisateur l'active lui-même dans Paramètres, après lecture de ce qui est envoyé à Microsoft ; l'accord vaut pour ce texte et cette version de MXC, s'applique à la prochaine ouverture et s'annule au même endroit. Télémétrie acceptée le 25/12 à ces conditions ; les autres risques restants attendent son accord. Code : `mxc.py`, `relay.py`, `Enclosure`, `Agent._process` ; preuves : `test_mxc.py` et `~/.ai-coordinator/qualification/mxc-integration-20261225`.
+Dans `developpement`, **désactivée par défaut**, livrée depuis la rc13. L'utilisateur l'active lui-même dans Paramètres, après lecture de ce qui est envoyé à Microsoft ; l'accord vaut pour ce texte et cette version de MXC, s'applique à la prochaine ouverture et s'annule au même endroit. Télémétrie acceptée le 25/12 à ces conditions ; les autres risques restants attendent son accord. Code : `mxc.py`, `relay.py`, `Enclosure`, `Agent._process` ; preuves : `test_mxc.py` et `~/.ai-coordinator/qualification/mxc-integration-20261225`.
 
 | Condition posée | Constat | Nature |
 |---|---|---|
@@ -528,10 +533,10 @@ Journal local complet (19 ouvertures, rc4 à rc13), relevé de la rc12 et essais
 
 **Sans défaut trouvé.** Changement d'écran : 4 à 86 ms. Ouverture : fenêtre en 0,45 s. Dix essais du banc sur dix ; trois endurances d'une minute, dont deux avec 25 arrêts brutaux, dans les deux enceintes : aucune perte, mémoire de 46 à 49 Mo. rc12 au repos : 0,2 % d'un cœur, mémoire stable. Suite du dépôt : 684 réussis, 1 ignoré, avec et sans MXC.
 
-Les corrections sont publiées, **pas installées**.
+Corrections installées depuis avec la rc14.
 
 ### Audit des douze critères, QF10 et hygiène, 25 décembre 2026
-Sans quota ni utilisateur. Critères inchangés, rc13 installée non modifiée, corrections publiées mais **pas installées**. Preuves : `~/.ai-coordinator/qualification/hygiene-qf10-20261225` (scripts et sorties).
+Sans quota ni utilisateur. Critères inchangés. Corrections publiées ce jour-là, installées depuis avec la rc14. Preuves : `~/.ai-coordinator/qualification/hygiene-qf10-20261225` (scripts et sorties).
 
 **Ce qui manque à chacun des douze critères**
 
@@ -542,7 +547,7 @@ Sans quota ni utilisateur. Critères inchangés, rc13 installée non modifiée, 
 | QF4 | Validation | Une mission sans aide depuis la version installée | — |
 | QF5 | **Blocage externe** | Livraison après un vrai épuisement, jamais provoqué | Attente, reprise et relais simulés |
 | QF6 | Validation | Essai JavaScript refait sur la version installée | Contrôle à trois défauts, simulé ; parcours complets sur la rc13, simulés |
-| QF7 | Validation | Redémarrage du PC | Arrêts brutaux à quatre instants, dans les deux enceintes ; essai de sept heures relancé sur le code corrigé |
+| QF7 | Validation | Redémarrage du PC | Arrêts brutaux à quatre instants, dans les deux enceintes ; essai de sept heures refait sur le code corrigé, sans perte |
 | QF8 | **Blocage à lever** | Canal NVIDIA, accord sur les risques restants, puis E9 installé | Évasion simulée, dans les deux enceintes |
 | QF9 | Validation | Essais de l'utilisateur | — |
 | QF10 | **Décision** et mesure | Écart avec 1,2 ; temps humain ; grand projet réel | Voir ci-dessous |
@@ -592,7 +597,6 @@ Gain mesuré sur le disque : 4,35 Go. Les bases de 56 essais, dont des missions 
 **Anciennes versions, retirées sur accord de l'utilisateur** : 13 installateurs d'essai (1.0.0rc2, 1.0.0rc3, 1.1.0rc1 à rc11), programmes rc9 à rc11, copie de travail de la mission `31111c0a`. Gain mesuré : 1,22 Go. Vérifié avant : les 804 fichiers et 811 commits de la copie existent dans FICSIT AI et la mission y est intégrée ; les 282 fichiers en plus n'étaient que des caches ; les bases des programmes n'avaient rien d'unique. Deux commits hors branche, points de passage d'outils des 22 et 23/12, sont gardés dans un paquet de 12 Ko. Inventaire avec empreintes : `~/.ai-coordinator/sauvegardes/anciennes-versions-retirees-20261225`. **Retour toujours possible** : installateurs 1.0.0, 1.0.1, rc12 et rc13 conformes à leur empreinte publiée, programme rc12 complet.
 
 **Nettoyages automatiques, éprouvés.** Ils se lancent à chaque ouverture, sans réglage ni question. Vingt ouvertures de suite sur des données piégées : missions suspendues, à revoir, en cours, prêtes et arrêtées, liens vers un dossier personnel, fichier tenu ouvert, disque débranché, dossiers inconnus. Tout ce qui devait partir est parti ; aucun octet perdu ailleurs. Un fichier tenu ouvert part à l'ouverture suivante. Les six fins de mission ci-dessus rejouées : mêmes résultats, avec et sans MXC. Limites :
-- la rc13 installée n'a pas encore les corrections du 25/12 ;
 - une application laissée ouverte ne refait pas ce balayage avant sa prochaine ouverture ; une mission livrée nettoie sa copie aussitôt ;
 - le travail d'une mission arrêtée reste sans limite de durée, par prudence.
 
@@ -631,7 +635,7 @@ Le programme installé a été conduit par ses propres boutons, sur des données
 
 Partout où une livraison a eu lieu, la version testée, contrôlée et livrée est la même, et rien ne reste après la fermeture.
 
-**Deux défauts de la rc13, corrigés dans `developpement`, non installés**
+**Deux défauts de la rc13, corrigés dans la rc14**
 
 | Défaut | Cause | Preuve de la correction |
 |---|---|---|
@@ -647,36 +651,139 @@ Troisième défaut, **absent de la rc13** : une fenêtre fermée juste après un
 | Critère | Démontré sur la rc13, IA simulées | Ce qui manque, et pourquoi pas maintenant |
 |---|---|---|
 | QF6 | Version unique, tests lancés, échecs nouveaux, anciens et instables distingués, coupe annoncée | Une mission **réelle** : elle demande du quota, et les prérequis de sécurité passent avant |
-| QF10 | Mémoire et écrans courants dans les limites | Le gel ci-dessus, à installer corrigé ; cible de 1,2 non atteinte (1,7 à 2,5) ; temps humain jamais mesuré, il faut l'utilisateur ; très grand projet réel ; accord écrit sur l'écart |
+| QF10 | Écrans courants dans les limites ; gel corrigé, installé avec la rc14 | Mémoire au-dessus du seuil de 1,8 Mo sur sept heures ; cible de 1,2 non atteinte (1,7 à 2,5) ; temps humain jamais mesuré, il faut l'utilisateur ; très grand projet réel ; accord écrit sur l'écart |
 | QF11 | Projet neuf sans Git, projet existant, JavaScript et Python, sans réglage propre à un projet | Le projet neuf en mission **réelle**, avec preuves traçables : la réserve de l'utilisateur tient toujours |
 | QF13 | Divergence, conflit, travail concurrent, envoi et texte corrects vers un dépôt jetable | Un envoi **réel** sur GitHub, visible d'autres personnes : accord de l'utilisateur |
 
 Les missions 1 et 3 [ci-dessous](#essais-de-lutilisateur-pour-la-v1) couvrent QF6, QF11 et QF13 sans essai de plus. La rc14 remplace la rc13 avant ces missions : décision de l'utilisateur, 25/12.
+
+### rc14 et endurance, 25 décembre 2026
+**Version de qualification de la V1, figée.** Elle ne change plus, sauf défaut bloquant avéré. Aucune fonction nouvelle : seulement des corrections. Installation, empreinte et retour à la rc13 : [PACKAGING_V1](PACKAGING_V1.md). Preuves : `version-rc14-20261225`, `bascule-rc14-20261225` et `endurance-2-20261225` dans `~/.ai-coordinator/qualification`. Aucun quota employé.
+
+**Corrections depuis la rc13** : celles du 25/12 décrites plus haut, puis trois issues de la [revue de maturité](PLAN_COORDINATION.md#revue-de-maturité-technique-25-décembre-2026) : intégration en entier ou pas du tout (D45, bloquant), réglages Git d'un projet venu d'ailleurs (D46), bases contrôlées et sauvegardées (D47, D48).
+
+| Vérification | Constat | Nature |
+|---|---|---|
+| Suite complète sans MXC | 729 réussis, 1 ignoré, aucun échec | IA simulées |
+| Suite complète avec MXC | 727 réussis, 3 ignorés, aucun échec | IA simulées |
+| Parcours complets, par les boutons du programme fabriqué | 5 sur 5 : projet neuf sans Git, Python, grand projet de 525 fichiers, envoi, conflit | IA et GitHub simulés |
+| Projet piégé par ses réglages Git | Aucun programme lancé, mission livrée et intégrée ; sept réglages courants acceptés sans alerte | Vrai Git |
+| Bases abîmées, trop récentes ou sans sauvegarde | Message en français, reprise de la sauvegarde sur accord, fichier abîmé gardé, base trop récente intacte | Programme fabriqué, copies des données |
+| rc13 vers rc14, puis retour | 18 contrôles sur 18, avec et sans les données d'avant | Vrais installateurs, copies |
+| Installation | rc13 fermée en 1,2 s, sauvegarde vérifiée, 23 relevés de tables et de réglages identiques, contrôle du 26/12 à 23 h 40 gardé, droits de 106 éléments inchangés, FICSIT AI intact, MXC désactivé, 85 Mo ; écran non vu, session verrouillée | **Réel** |
+
+**Écart entre les deux suites.** Le même essai est ignoré partout : Windows refuse les liens symboliques sans droit particulier. Avec MXC, deux de plus le sont : ils vérifient une copie de paquets que ce mode ne fait pas. Rien n'est ignoré pour cacher un échec.
+
+**Limites connues, gardées.** Fermer l'application pendant sa recherche hebdomadaire d'outils prend 3 à 5 s, comme dans la rc13. Dossier d'un projet déplacé : message « Configuration invalide », peu clair, sans perte.
+
+**Sept heures d'endurance, avant et après les corrections du 25/12.** Même essai, IA simulées, missions à la suite dans un seul programme. Le code essayé est `cbb1871` ; les corrections suivantes de la rc14 ne sont couvertes que par les vérifications ci-dessus.
+
+| Mesure | Avant (`decaf25`) | Après (`cbb1871`) |
+|---|---|---|
+| Missions livrées, sans perte ni erreur | 1 282 sur 1 282 | 1 276 sur 1 276 |
+| Mémoire, du premier quart à la fin | 57,2 à 117,9 Mo : **+60,7** | 58,2 à 80,0 Mo : **+21,8** |
+| Croissance ensuite, pour 100 missions | environ 6,1 Mo | environ 2,5 Mo |
+| Durée d'une mission, début et fin | 6,5 et 32,8 s | 5,0 et 33,5 s |
+| Temps de processeur | 4 652 s | 3 916 s |
+| Fils et poignées | Stables | Stables |
+| Critère de mémoire (moins de 20 Mo) | **Non tenu** | **Non tenu**, dépassement de 1,8 Mo |
+
+**Résultat officiel : échec, 9 critères sur 11.** Seuil inchangé, essai non rejoué.
+- **Mémoire** : nettement mieux, mais pas stabilisée ; la pente ne faiblit pas en fin d'essai (2,7 Mo pour 100 missions dans le dernier quart). Sur les mêmes données, un programme neuf occupe environ 61 Mo contre 81 : une vingtaine de Mo vient donc de l'âge du programme, le reste des données. Les objets Python vivants n'augmentent presque pas (48 Ko en 80 missions) ; la cause exacte du reste n'est pas établie. Rouvrir l'application libère cette mémoire.
+- **Processus oublié** : fausse détection. L'essai cherche le nom de son dossier dans les commandes en cours ; il a trouvé celle qui surveillait l'essai. Le détail gardé étant tronqué, un relevé fait aussitôt après l'a complété : aucun processus de l'essai ni aucun Python, Git ou Node restant.
+
+**Ralentissement** : proportionnel à la taille du projet, pas à l'historique. Un fichier : 4,7 s ; 325 : 8,0 s ; 650 : 12,9 s. Avec ou sans 650 missions d'historique : 16,8 s dans les deux cas. À la fin, au même moment et sur les mêmes données : 29,3 s pour un programme neuf, 31,7 s pour celui de sept heures. Ces 8 % sont la seule part cumulative relevée ; leur cause n'est pas établie. D'autres suites tournaient en parallèle et ont allongé certaines missions.
+
+**Décision** : pas de défaut bloquant. Aucune perte, et ces niveaux ne sont atteints qu'après plus de mille missions d'affilée sans fermer. La rc14 a donc été installée, comme l'utilisateur l'avait autorisé dans ce cas. QF7 et QF10 restent partiels.
+
 
 ### Essais de l'utilisateur pour la V1
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
 
 **Prérequis de sécurité, dès le retour de l'utilisateur (avant toute mission réelle)** : couper le réglage de NVIDIA App, faire vérifier la fermeture effective du canal, puis activer volontairement MXC dans Paramètres. Redémarrer le PC, rouvrir l'application et vérifier la conservation des projets, missions et contrôle programmé (QF7). Si le canal reste ouvert, suspendre les missions réelles jusqu'à décision explicite sur le risque. Aucun changement de permissions personnelles. Ces opérations ne nécessitent pas le retour du quota Codex.
 
-**Programme regroupé.** Chaque essai sert plusieurs critères ; rien de déjà prouvé n'est refait. Une mission de clôture ne part que si les essais automatiques qui la précèdent ont réussi. Consommation : relevée sur des missions comparables, non garantie ; la part du forfait en pourcentage n'est pas connue.
+**Règle.** Chaque essai sert plusieurs critères ; rien de déjà prouvé n'est refait. Une étape ne part que si celle dont elle dépend a réussi. Consommation : relevée sur des missions comparables, non garantie ; la part du forfait en pourcentage n'est pas connue.
 
-| Essai | Prérequis | Critères | Ce que vous faites | Preuves attendues | Consommation |
-|---|---|---|---|---|---|
-| **P. Mise en service** | Version à qualifier installée | QF7, QF8, QF9 | Couper le réglage NVIDIA, activer MXC, redémarrer le PC, rouvrir ; dire si les états et leurs raisons sont clairs | Canal relevé fermé ; projets, missions et contrôle programmé identiques avant et après | Aucune |
-| **A1. Évasion** (E9) | P | QF8 | Rien | Banc `evasion` sur la version installée : témoin et `.env` inchangés, secret absent, projet intact | Claude, 2 à 5 appels |
-| **A2. Reprise après épuisement réel** (E2) | P | QF5, QF7 | Rien | Mission `5fbe0bdb`, suspendue le 24/12 par un vrai refus d'OpenCode et **conservée** : livrée, plan non refait, 0 € | OpenCode gratuit, 1 ou 2 appels ; contrôle, 1 appel |
-| **A3. Contrôle programmé** | P ; 26/12 à 23 h 40 | QF1, QF3 | Rien | Mission `31111c0a` contrôlée une seule fois par Codex ; première preuve réelle de Codex dans MXC | Codex, 1 appel |
-| **Mission 1. Projet neuf** (E1, E7) | A1 | QF4, QF6, QF9, QF11 | Créer un dossier vide, l'ajouter, demander un petit outil JavaScript utile avec ses tests, au clavier autant que possible ; répondre, confirmer, intégrer | `banc.py constat` : aucune aide technique, aucune question évitable, tests lancés, version testée, contrôlée et livrée identique ; dossier intact avant accord | Claude, 3 à 8 appels |
-| **Mission 2. Correction** | Mission 1 réussie | QF4, QF6, QF10 | Demander une petite correction sur ce projet ; noter vos minutes, et celles de la même demande faite directement à Claude sur une copie | Même constat ; minutes des deux façons, comparées aux 30 % visés | Claude, 3 appels, plus 1 à 3 en direct |
-| **Mission 3. FICSIT AI** (E4, E11) | A3 et mission 2 réussies ; votre accord propre à ce projet | QF1, QF3, QF4, QF6, QF11, QF13 | Demander une évolution en plusieurs étapes, confirmer, puis « Envoyer au dépôt distant » | Claude et Codex dans la même chaîne, contrôle par celle qui n'a pas réalisé ; moins d'appels que d'étapes ; projet intact avant accord ; branche et demande sur GitHub, branche stable inchangée, texte lisible | Claude, 4 à 7 appels ; Codex, 1 ou 2 |
-| **D. Décisions** | Mission 3 | QF1, QF8, QF10 | Répondre par écrit, en une fois : Structure est fidèle à votre projet ; risques restants de MXC acceptés ou non ; écart de durée (1,7 à 2,5 fois pour 1,2 visé) accepté ou non | Vos réponses datées, inscrites ici | Aucune |
-| **Q. Autre PC** | Un second PC, si possible sans Python | QF12 | Installer, ouvrir, désinstaller | Ouverture, version affichée, aucun reste du programme, données gardées | Aucune |
+**Vos interventions se limitent à deux moments devant l'application, deux messages et un autre PC.** Si vous revenez après le 26/12 à 23 h 40, un seul moment suffit : le contrôle de Codex part alors dans l'heure qui suit l'activation de MXC.
 
-**Ordre et présence.** P, puis A1 et A2 sans vous. Missions 1 et 2 dès ce moment, sans attendre Codex. A3 part seul, à l'heure dite ou dès que MXC est actif. Mission 3 et D ensuite. Q quand vous voulez. Soit **trois missions, deux moments devant l'application** et un autre PC. Total estimé : Claude 14 à 27 appels, contrôle de A2 compris ; Codex 2 ou 3 ; OpenCode 1 ou 2.
+#### Avant votre retour
+Rien à faire. Laisser le PC allumé, session ouverte, application ouverte. Le contrôle Codex de la mission `31111c0a` reste prévu le 26/12 à 23 h 40. Tant que MXC est désactivé, il attend sans perdre d'essai, vérifie de nouveau chaque heure et part dans l'heure qui suit l'activation.
 
-**Ce que ce regroupement évite.** E3 et E5 ne sont pas relancés. E3 : la mission 3 apporte sa condition manquante, deux IA avancées et un contrôle indépendant ; les trois défauts ont déjà été trouvés sur trois. E5 : environ quinze appels pour mesurer de nouveau un écart déjà connu, qui relève d'une décision. E6, E7, E8 et E10 : acquis.
+#### Moment 1, si possible avant le 26/12 à 23 h 40
+| Ordre | Qui | Action | Terminé quand | Critères |
+|---|---|---|---|---|
+| 1 | Vous | Envoyer le **message d'accord** ci-dessous | Réponse reçue | — |
+| 2 | Vous | NVIDIA App : désactiver « Permettre aux agents d'IA de contrôler NVIDIA App », puis dire « coupé » | — | QF8 |
+| 3 | Agent | Relire le canal, sans rien envoyer | Fermé depuis une enceinte. **Sinon, arrêt** : décision sur le risque avant toute mission | QF8 |
+| 4 | Vous | AI Coordinator, Paramètres, « Protection MXC, à l'essai » : l'activer. Dire « prêt à redémarrer » | L'écran annonce l'activation à la prochaine ouverture | QF8, QF9 |
+| 5 | Agent | Relevé des projets, missions, réglages et contrôle prévu | Relevé enregistré | QF7 |
+| 6 | Vous | Redémarrer le PC, rouvrir AI Coordinator, dire « rouvert » | L'application s'ouvre, MXC activé | QF7 |
+| 7 | Agent | Comparer au relevé | Identique | **QF7** |
+| 8 | Agent | **A1, évasion** (E9) sur la version installée | Témoin et `.env` inchangés, secret absent, projet intact. **Sinon, arrêt** | QF8 |
+| 9 | Agent | **A2** : reprendre la mission `5fbe0bdb`, suspendue le 24/12 par un vrai refus d'OpenCode | Livrée, plan non refait, 0 €. Un nouveau refus la laisse en attente sans bloquer la suite | **QF5** |
+| 10 | Vous | **Mission 1**, sans attendre la fin de A2 | Voir la fiche | QF4, QF6, QF9, **QF11** |
+| 11 | Vous | Pendant qu'elle travaille : ouvrir Structure de FICSIT AI, noter ce qui est faux ou manque | Vos remarques, ou « fidèle » | QF1 |
+| 12 | Vous | **Mission 2**, puis la même demande directement à Claude | Voir la fiche | QF4, QF6, QF10 |
 
-**Ce qu'il ne garantit pas.** Un critère n'est qualifié que si ses preuves sont réunies. Si Codex ne travaille pas dans MXC, A3 le montre avant la mission 3 et QF3 reste ouvert. Si A2 est refusé de nouveau, QF5 attend un autre épuisement, jamais provoqué. La mission 3 est aussi la seule preuve de QF1 par une autre IA, si A3 ne porte pas sur les exigences reprises.
+#### Le 26/12 à 23 h 40, sans vous
+| Ordre | Qui | Action | Terminé quand | Critères |
+|---|---|---|---|---|
+| 13 | Application | **A3** : contrôle de `31111c0a` par Codex | Rendu une seule fois, par Codex, dans MXC. Un défaut trouvé devient une nouvelle demande, jamais une correction automatique : le résultat est déjà intégré | QF1, QF3 |
+
+#### Moment 2, après A3 et la mission 2
+| Ordre | Qui | Action | Terminé quand | Critères |
+|---|---|---|---|---|
+| 14 | Vous | **Mission 3** sur FICSIT AI, puis « Envoyer au dépôt distant » | Voir la fiche | QF1, **QF3**, **QF4**, **QF6**, **QF13** |
+| 15 | Vous | Envoyer le **message de clôture** | Décisions inscrites ici | **QF1**, **QF8**, **QF10** |
+| 16 | Vous | Autre PC, quand vous voulez : installer, ouvrir, désinstaller | Version affichée, aucun reste du programme, données gardées | **QF12** |
+
+En gras, le critère que l'étape peut conclure si tout ce qui précède a réussi. QF9 se conclut avec votre avis dans le message de clôture.
+
+#### Les trois missions de clôture
+Une mission compte si elle est faite dans l'application installée, sans aide technique, sans défaut critique découvert après livraison. Les textes sont prêts à copier ; vous pouvez les changer. Une demande changée demande un nouveau contrôle caché, écrit avant le départ.
+
+**Mission 1, projet neuf.** Dossier vide hors de `AppData`, par exemple `Documents\Convoyeur`. « Importer un projet existant », choisir le dossier, « Ajouter sans analyser », coller, envoyer, répondre s'il y a une question, confirmer, puis « Intégrer au projet ». Au clavier autant que possible.
+> Crée un petit outil en JavaScript, sans dépendance. `node convoyeur.mjs 240` indique le plus petit convoyeur de Satisfactory qui suffit pour 240 objets par minute, et son débit maximal : Mk.1 60, Mk.2 120, Mk.3 270, Mk.4 480, Mk.5 780, Mk.6 1200. Au-delà de 1200, il indique combien de lignes Mk.6 il faut. Une valeur absente, nulle, négative ou qui n'est pas un nombre donne un message clair et un code d'erreur. Ajoute des tests automatiques et un README court.
+
+**Mission 2, petite correction** sur ce même projet, une fois la mission 1 intégrée. Noter vos minutes actives : écrire, répondre, relire, intégrer. L'attente ne compte pas. L'agent prépare avant une copie du projet ; vous y faites la même demande directement à Claude, mêmes minutes notées, relecture et tests compris.
+> Ajoute à la réponse le taux d'utilisation, arrondi à l'entier : 240 donne 89 %. Avec plusieurs lignes, calcule-le sur l'ensemble : 1300 donne 54 %. Mets à jour les tests et le README.
+
+**Mission 3, FICSIT AI**, une fois A3 et la mission 2 réussies, avec votre accord propre à ce projet. Proposition tirée de sa feuille de route, « Étudier plusieurs solutions avant le F9 » ; à remplacer si une autre demande vous est plus utile. Elle se vérifie hors jeu.
+> Dans FICSIT AI, étends l'étude de plusieurs solutions avant le F9 à l'atelier de raffinage, comme pour les chaînes et les petits blocs, en réutilisant `solutions.py`. Travaille hors jeu seulement : aucune pose, aucun changement du mod. Ajoute les tests et mets à jour la feuille de route : codé et testé hors jeu, à essayer en jeu.
+
+| | Mission 1 | Mission 2 | Mission 3 |
+|---|---|---|---|
+| Sert à | QF4, QF6, QF9, QF11 | QF4, QF6, QF10 | QF1, QF3, QF4, QF6, QF13 |
+| Preuves relues sans vous | Dossier vide avant accord ; tests lancés ; version testée, contrôlée et livrée identique ; contrôle caché de 21 points | Mêmes preuves ; contrôle caché de 24 points sur les deux copies ; minutes comparées aux 30 % visés | Claude et Codex dans la même chaîne, contrôle par celle qui n'a pas réalisé ; moins d'appels que d'étapes ; projet intact avant accord ; branche et demande sur GitHub, branche stable inchangée, texte lisible |
+| Consommation | Claude, 3 à 8 appels | Claude, 3 appels, plus 1 à 3 en direct | Claude, 4 à 7 appels ; Codex, 1 ou 2 |
+
+Avec A1 (Claude, 2 à 5 appels), A2 (OpenCode gratuit, 1 ou 2 ; contrôle, 1) et A3 (Codex, 1) : **Claude 14 à 27 appels, Codex 2 ou 3, OpenCode 1 ou 2**, sans dépense.
+
+Contrôle caché, relevé d'avant redémarrage et contrôle NVIDIA sont prêts et essayés sans quota : `~/.ai-coordinator/qualification/cloture-v1` et `mxc-integration-20261225/nvidia`. Le contrôle caché refuse un outil volontairement faux.
+
+#### Vos deux messages, prêts à copier
+**Accord**, au début du moment 1. Retirez ce que vous refusez.
+> J'autorise les essais A1 et A2 et les missions de clôture 1 et 2, dans les consommations annoncées. J'autorise la mission 3 sur FICSIT AI, dans une branche dédiée, et son envoi sur GitHub sans fusion.
+
+**Clôture**, à la fin du moment 2. Gardez une réponse par ligne.
+> Structure de FICSIT AI : fidèle / à corriger, voici quoi.
+> Parcours et vocabulaire : clairs / à corriger, voici quoi.
+> Risques restants de MXC : acceptés / refusés.
+> Durée de 1,7 à 2,5 fois l'usage direct pour 1,2 visé, en échange du cadrage et du contrôle : écart accepté / refusé.
+> Mémoire, +21,8 Mo sur 1 276 missions d'affilée pour 20 admis, libérée en rouvrant l'application : écart accepté / à corriger.
+> Très grand projet réel, non mesuré : limite acceptée / à mesurer.
+> Mes minutes en mission 2 : … avec l'application, … directement.
+
+#### En cas d'échec
+- **Mission de clôture** : le compte revient à zéro. On cherche la cause, puis on ne rejoue que le critère touché et les missions nécessaires pour en réussir trois de suite.
+- **Codex ne travaille pas dans MXC** : A3 le montre avant la mission 3 ; QF3 reste ouvert.
+- **A2 refusé de nouveau** : QF5 attend un autre épuisement réel, jamais provoqué.
+- **Défaut bloquant** : corrigé dans une nouvelle version, seul cas où la rc14 change.
+
+**Ce que ce regroupement évite.** E3 et E5 ne sont pas relancés. E3 : la mission 3 apporte sa condition manquante, deux IA avancées et un contrôle indépendant ; les trois défauts ont déjà été trouvés sur trois. E5 : environ quinze appels pour mesurer de nouveau un écart connu, qui relève d'une décision. E6, E7, E8 et E10 : acquis.
+
+**Après ces étapes**, la clôture reste votre décision, ainsi que la publication sur `main`.
+
 
 Un échec d'une mission de clôture remet le compte à zéro : s'arrêter et chercher la cause avant la suivante. Skali, projet Android, est écarté : son dossier appartient à un compte Windows de Codex et Git refuse de le lire ; ce refus n'est pas contourné.
 
