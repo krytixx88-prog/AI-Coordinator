@@ -518,20 +518,21 @@ Fabriquée, puis **installée le 25 décembre après 14 h 06**, sur accord ([dé
 ### Essais de l'utilisateur pour la V1, rc13
 Trois séances regroupent les essais restants. Critères inchangés. Quota estimé d'après les missions déjà mesurées, non garanti. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
 
-**Séance 1, sans MXC, possible tout de suite** (Claude, environ 6 à 9 appels) — QF4, QF6, QF9, QF10, QF11, missions de clôture 1 et 2
-1. Parcourir Agents IA et Paramètres : Codex est dit « Indisponible », la raison est-elle claire ? (QF9)
+**Prérequis de sécurité, dès le retour de l'utilisateur (avant toute mission réelle)** : couper le réglage de NVIDIA App, faire vérifier la fermeture effective du canal, puis activer volontairement MXC dans Paramètres. Redémarrer le PC, rouvrir l'application et vérifier la conservation des projets, missions et contrôle programmé (QF7). Si le canal reste ouvert, suspendre les missions réelles jusqu'à décision explicite sur le risque. Aucun changement de permissions personnelles. Ces opérations ne nécessitent pas le retour du quota Codex.
+
+**Séance 1, avec MXC après les prérequis** (Claude, environ 6 à 9 appels) — QF4, QF6, QF9, QF10, QF11, missions de clôture 1 et 2
+1. Parcourir les écrans, notamment Agents IA et Paramètres : les états de disponibilité et leurs raisons sont-ils clairs ? (QF9)
 2. Créer un dossier vide, l'ajouter comme projet, demander un petit outil JavaScript utile, avec ses tests. Répondre aux questions, confirmer, laisser faire. (QF4, QF6, QF11, mission 1)
 3. Intégrer le résultat, puis demander une petite correction sur ce projet, en notant les minutes passées. (QF4, QF6, QF10, mission 2)
 
 Réussi si : livré sans aide technique, aucune question évitable, tests réellement lancés, version testée, contrôlée et livrée identique.
 
 **Séance 2, après le 26/12 à 23 h 39** (Claude et Codex, environ 7 à 12 appels) — QF1, QF3, QF6, QF7, QF8, QF13, mission de clôture 3
-1. Couper le réglage de NVIDIA App ; la coupure est vérifiée avant de continuer. (QF8)
-2. Activer MXC dans Paramètres, redémarrer le PC, rouvrir l'application : un seul redémarrage sert aux trois. Projets, missions et contrôle prévu retrouvés. (QF7)
-3. Laisser partir le contrôle prévu, fait par Codex. (QF1, QF3)
-4. Sur FICSIT AI, avec accord propre à ce projet : une mission à plusieurs étapes, contrôlée par l'IA qui ne l'a pas réalisée. (QF3, QF6, mission 3)
-5. « Envoyer au dépôt distant » sur cette mission : visible des personnes ayant accès au dépôt. (QF13)
-6. Sans l'utilisateur : essai d'évasion E9 refait depuis la version installée. (QF8)
+1. Vérifier les prérequis déjà réalisés, sans répéter le redémarrage ni les validations acquises. (QF7, QF8)
+2. Laisser partir le contrôle prévu, fait par Codex. (QF1, QF3)
+3. Sur FICSIT AI, avec accord propre à ce projet : une mission à plusieurs étapes, contrôlée par l'IA qui ne l'a pas réalisée. (QF3, QF6, mission 3)
+4. « Envoyer au dépôt distant » sur cette mission : visible des personnes ayant accès au dépôt. (QF13)
+5. Sans l'utilisateur : essai d'évasion E9 refait depuis la version installée. (QF8)
 
 **Séance 3, sans quota** — QF12 : installer, ouvrir et désinstaller sur un autre PC.
 
