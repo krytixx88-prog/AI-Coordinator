@@ -29,7 +29,7 @@ from uuid import uuid4
 from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
-from local_history import SAFE_GIT, active, merge, prefix, record, source
+from local_history import SAFE_GIT, active, bring, merge, prefix, record, source
 from reflection import git, head, outside
 from toolbox import findings
 import fiabilite
@@ -2652,13 +2652,15 @@ class Orchestrator:
             self.runs.event(run_id, f'Intégré dans {run["base_branch"]} : le projet contenait déjà ce résultat.')
             return
         try:
-            self._git(root, 'merge', '--ff-only', '--quiet', run['branch'])
-        except RuntimeError:
+            bring(root, run['branch'], lambda: self._git(root, 'merge', '--ff-only', '--quiet', run['branch']))
+        except RuntimeError as exc:
             if os.path.exists(Path(root) / git(root, 'rev-parse', '--git-path', 'index.lock')):
                 raise ValueError('Git travaille déjà dans ce projet, ou un autre outil y a été coupé. Rien n’a été modifié. '
                                  'Fermez l’outil qui utilise ce dossier, puis réessayez.') from None
-            raise ValueError('Le projet a changé depuis la mission : le résultat doit d’abord y être réuni et '
-                             'vérifié de nouveau. Rien n’a été modifié.') from None
+            if self.evolved(run_id):
+                raise ValueError('Le projet a changé depuis la mission : le résultat doit d’abord y être réuni et '
+                                 'vérifié de nouveau. Rien n’a été modifié.') from None
+            raise ValueError(f'Le résultat n’a pas pu être ajouté au projet. Rien n’a été modifié. {clip(str(exc), 300)}') from None
         self.runs.event(run_id, f'Intégré dans {run["base_branch"]} à la demande de l’utilisateur. Version précédente : {before[:12]}.')
 
     @staticmethod

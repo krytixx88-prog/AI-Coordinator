@@ -872,6 +872,75 @@ def test_git_busy_in_the_project_is_not_taken_for_a_changed_project(world):
     assert world.runs.run(run_id)['head_sha'] == sh(world.root, 'rev-parse', 'HEAD')
 
 
+def _files(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*') if p.is_file() and '.git' not in p.parts}
+
+
+@pytest.fixture(params=['git', 'sans git'])
+def delivered(request, world, tmp_path, monkeypatch):
+    """A delivered result that changes, deletes and adds files, ready to join a project with or without Git."""
+    import local_history
+    (world.root / 'zz.py').write_text('z = 1\n', encoding='utf-8')
+    (world.root / 'zy.py').write_text('y = 1\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'zz.py', 'zy.py')
+    sh(world.root, 'commit', '-m', 'deux fichiers')
+    if request.param == 'sans git':
+        monkeypatch.setattr(local_history, 'HOME', tmp_path / 'h')
+        (world.root / '.git').rename(tmp_path / 'ancien')
+        local_history.enable(world.root)
+        local_history.record(world.root)
+
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        (cwd / 'zz.py').write_text('z = 2\n', encoding='utf-8')
+        (cwd / 'zy.py').unlink()
+        (cwd / 'neuf').mkdir()
+        (cwd / 'neuf' / 'aa.py').write_text('n = 1\n', encoding='utf-8')
+    chain, run_id = world(Scripted('dev', build=build), Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered'
+    return chain, run_id, world.root
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows alone refuses to replace an open file')
+@pytest.mark.parametrize('name', ['zz.py', 'zy.py'])
+def test_a_project_file_open_elsewhere_never_leaves_half_a_result(delivered, name):
+    """Git had already written the other files, and the message said that nothing had changed."""
+    chain, run_id, root = delivered
+    before = _files(root)
+    with open(root / name, 'rb'), pytest.raises(ValueError, match='ouvert dans un autre logiciel') as said:
+        chain.integrate(run_id)
+    assert name in str(said.value) and _files(root) == before and not (root / 'neuf').exists()
+    assert not chain.integrated(run_id)
+    chain.integrate(run_id)
+    after = _files(root)
+    assert after['zz.py'].split() == b'z = 2'.split() and 'zy.py' not in after and 'neuf/aa.py' in after
+
+
+def test_a_join_cut_halfway_puts_the_project_back(delivered, monkeypatch):
+    """Full disk, or a file opened at the very moment Git writes: what was written is taken back."""
+    import local_history
+    chain, run_id, root = delivered
+    before, real = _files(root), local_history.bring
+
+    def cut(place, branch, join):
+        def half():
+            (root / 'zz.py').write_text('z =', encoding='utf-8')
+            (root / 'zy.py').unlink()
+            (root / 'neuf').mkdir()
+            (root / 'neuf' / 'aa.py').write_text('n', encoding='utf-8')
+            raise ValueError('Historique local impossible : No space left on device')
+        return real(place, branch, half)
+    monkeypatch.setattr('orchestrator.bring', lambda place, branch, join: cut(place, branch, join))
+    monkeypatch.setattr(local_history, 'bring', cut)
+    with pytest.raises(ValueError):
+        chain.integrate(run_id)
+    assert _files(root) == before and not (root / 'neuf').exists() and not chain.integrated(run_id)
+    monkeypatch.setattr('orchestrator.bring', real)
+    monkeypatch.setattr(local_history, 'bring', real)
+    chain.integrate(run_id)
+    assert (root / 'neuf' / 'aa.py').exists()
+
+
 def test_what_a_correction_had_to_repair_is_kept_and_summed_up_without_any_text(world):
     """The second review replaces the first one: without this, nobody knows any more what was wrong."""
     import json

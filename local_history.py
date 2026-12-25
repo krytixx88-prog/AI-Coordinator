@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import time
 from pathlib import Path
 
 HOME = Path.home() / '.ai-coordinator' / 'historiques'
@@ -131,12 +132,77 @@ def record(root):
     return left
 
 
+def bring(root, branch, join):
+    """Run `join`, which writes a delivered branch into the project's files: everything arrives, or nothing does.
+
+    Git writes file by file: one file held by another program left half of the result in the project.
+    The caller has checked that no tracked file has a change in progress."""
+    root = Path(root)
+    fields = _git(root, 'diff', '--name-status', '-z', '--no-renames', f'HEAD...{branch}').split('\0')
+    changes = list(zip(fields[1::2], fields[::2]))
+    new = [name for name, kind in changes if kind == 'A' and not os.path.lexists(root / name)]
+    known = [name for name, kind in changes if kind != 'A']
+    held = _held(root, known)
+    if held:
+        raise ValueError('Fichier du projet ouvert dans un autre logiciel, ou protégé : ' + ', '.join(held[:5])
+                         + '. Fermez-le, puis réessayez. Rien n’a été modifié.')
+    folders = {f for name in new for f in (root / name).parents if root in f.parents and not f.exists()}
+    try:
+        join()
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+        if not (Path(_git(root, 'rev-parse', '--absolute-git-dir').strip()) / 'MERGE_HEAD').is_file():
+            _put_back(root, known, new, folders)
+        raise
+
+
+def _held(root, names):
+    """Files that cannot be replaced now; a program that only passes by (antivirus) is given a moment."""
+    for wait in (0.2, 0.4, 0):
+        held = []
+        for name in names:
+            try:
+                os.rename(root / name, root / name)   # changes nothing, but needs the same right as Git
+            except PermissionError:
+                held.append(name)
+            except OSError:
+                pass   # absent, or a name Windows refuses here: Git will say so itself
+        if not held or not wait:
+            return held
+        time.sleep(wait)
+
+
+def _put_back(root, known, new, folders):
+    """After a failed join: the project's files as they were, or the plain truth."""
+    left = []
+    try:
+        listed = '\0'.join(known).encode('utf-8', 'surrogateescape')
+        if known and _git(root, 'diff', '--name-only', 'HEAD'):
+            _git(root, 'checkout', '--quiet', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul', stdin=listed)
+    except ValueError:
+        left += known
+    for name in new:
+        try:
+            (root / name).unlink(missing_ok=True)
+        except OSError:
+            left.append(name)
+    for path in sorted(folders, key=lambda f: -len(f.parts)):
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+    if left:
+        raise ValueError('L’ajout a échoué et n’a pas pu être annulé entièrement. À vérifier dans le projet avant de '
+                         'continuer : ' + ', '.join(left[:5]) + '. La version précédente reste dans l’historique.') from None
+
+
 def merge(root, branch):
     """Bring a delivered branch into the folder, or change nothing at all."""
     try:
-        _git(root, 'merge', '--quiet', '--no-edit', branch)
-    except ValueError:
+        bring(root, branch, lambda: _git(root, 'merge', '--quiet', '--no-edit', branch))
+    except ValueError as exc:
         started = (folder(root) / 'MERGE_HEAD').is_file()
+        if not started and not str(exc).startswith('Historique local'):
+            raise   # already said in plain words
         try:
             if started:
                 _git(root, 'merge', '--abort')
@@ -144,5 +210,5 @@ def merge(root, branch):
             raise ValueError('L’ajout a échoué et n’a pas pu être annulé entièrement : vérifiez le dossier '
                              'avant de continuer.') from None
         raise ValueError(('Vos changements récents touchent les mêmes lignes que la mission. ' if started else
-                          'Le résultat n’a pas pu être ajouté : un fichier est peut-être ouvert. ')
+                          'Le résultat n’a pas pu être ajouté. ')
                          + 'Rien n’a été modifié.') from None
