@@ -34,7 +34,7 @@ def place(monkeypatch):
     home.mkdir(parents=True)
     monkeypatch.setattr(mxc, 'HOME', home / 'enceintes')
     yield home
-    shutil.rmtree(home, ignore_errors=True)
+    enclosure.remove_tree(home)
 
 
 class Hostile(Agent):
