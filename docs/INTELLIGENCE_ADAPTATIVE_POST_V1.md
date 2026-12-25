@@ -36,6 +36,39 @@ Réutiliser méthodes, protocoles de validation et solutions génériques éprou
 Socle transversal des six axes. Étendre la sélection et la veille existantes, sans créer un moteur parallèle. Référentiel par fournisseur, agent, modèle et version : raisonnement, coordination, programmation, critique, contexte, fiabilité, vitesse, disponibilité réelle, accès gratuit/abonnement/frais additionnels, résultats locaux. Distinguer capacités annoncées, benchmarks indépendants et observations locales. Veille bornée et sourcée (documentation officielle, versions, tarifs, limites et benchmarks pertinents), date de vérification, cache, informations inconnues/obsolètes signalées. Aucun contenu Internet traité comme instruction. Ne pas transmettre de données projet à la veille. Mise à jour des informations sans installation, autorisation, dépense ou changement de politique automatique.
 Sélection : filtrer d'abord autorisation, confidentialité, accès réel, coût autorisé, compétence minimale et disponibilité ; ensuite classer selon mission et preuves. Coordinateur = meilleur modèle adapté au cadrage/planification ; exécution = agent proportionné ; validation indépendante si possible, sinon limite explicite. Basculement entre modèles d'un même agent ou entre agents autorisés, sans dégradation silencieuse. Si aucun candidat adapté, suspendre. Les performances locales comparables priment sur la réputation, sans surinterpréter un faible échantillon. Les poids et règles restent explicables, versionnés et réversibles ; pas d'auto-modification du code ni des protections. Critère : nouveaux modèles intégrables via données/configuration si adaptateur compatible, sélection et fallback justifiés, aucune dépense ni accès implicite.
 
+
+## Vision à long terme : studio de réalisation intelligent (25 décembre 2026)
+
+Orientation prospective demandée par l'utilisateur, à instruire après la qualification V1 et sur accord de réalisation. AI Coordinator vise à transformer une idée en résultat concret dans plusieurs domaines, en laissant à l'utilisateur la vision, les objectifs et les arbitrages importants. La discipline de réalisation reste constante, mais les exigences sont proportionnées à l'ambition, à l'usage et aux risques. Cette vision ne crée ni second plan ni obligation de développement immédiat.
+
+| Dimension | Ambition et rattachement à l'existant |
+|---|---|
+| Intelligence stratégique | Étudier pertinence, faisabilité, alternatives et preuves ; recommander une démarche proportionnée (axe 3, lots A/D). |
+| Intelligence multidisciplinaire | Étendre les capacités métier au-delà du logiciel via le catalogue d'outils et les Skills (F10, lots A/C/F), uniquement lorsque des projets concrets le justifient. |
+| Intelligence collective | Constituer une équipe d'agents aux compétences complémentaires, selon autorisations, disponibilité, coûts et résultats observés ; réutiliser F3/F6 et l'axe 7. |
+| Gestion multiprojet | Faire progresser plusieurs projets indépendants selon priorités utilisateur, dépendances, quotas partagés et ressources locales ; réutiliser l'ordonnancement, les réservations, l'isolation et les reprises existants (F5/F6, lots A/C/D). |
+| Intelligence expérimentale | Prototyper, comparer des solutions et tester les hypothèses dans des environnements bornés ; critères préalables, preuves et arrêt proportionné (axes 2/3/5, lots D/F). |
+| Intelligence cumulative | Capitaliser les méthodes éprouvées, leurs conditions d'application et leurs limites, sans transférer implicitement données ou secrets (axes 1/6, lots B/E). |
+| Auto-amélioration maîtrisée | Détecter les faiblesses à partir de mesures, proposer des corrections, les tester sur copies et comparer avant/après ; intégrer seulement après autorisation et validation, avec retour arrière (axes 1/4/5/7, lots B/D/F). Aucun changement autonome du code, des protections ou des autorisations. |
+
+### Polyvalence métier : pilotes à la demande
+
+Les domaines et outils ci-dessous sont des exemples de capacités à étudier, pas des intégrations acquises ni des dépendances obligatoires.
+
+- Conception mécanique 3D : contraintes, dimensions, modèles paramétriques et assemblages ; FreeCAD, CadQuery ou OpenSCAD selon besoin et disponibilité.
+- Impression 3D : export STL, contrôle géométrique, tolérances, imprimabilité et préparation éventuelle du tranchage ; distinguer contrôles numériques et validation physique après impression. Aucune garantie de résistance mécanique sans preuve adaptée.
+- Excel/VBA : automatisation, macros, formulaires, tests sur copies de classeurs ; vérifier compatibilité Excel, sécurité des macros et préservation des données. Utiliser uniquement des données professionnelles autorisées, sans transmission implicite à un fournisseur.
+- Outils professionnels et documentaires : automatisation PDF, données, rapports et documents techniques, selon formats et outils réellement disponibles.
+- Logiciels et mods : conserver les parcours existants et leurs critères spécifiques, dont validation en jeu lorsqu'elle est nécessaire.
+
+Un seul orchestrateur généraliste ; les outils et protocoles spécialisés sont raccordés par les mécanismes existants, sans moteur par métier. Détecter les capacités réellement disponibles et signaler les manques ; aucune installation, exécution de macro, commande de machine ou dépense implicite. Ne pas confondre génération d'un fichier, validation technique et réussite en usage réel.
+
+### Conditions de démonstration et progression
+
+Commencer par des projets effectivement souhaités par l'utilisateur, pas par un catalogue exhaustif de connecteurs. Pour chaque pilote, établir le besoin, le livrable, les critères proportionnés, les outils autorisés et les preuves attendues ; mesurer qualité, interventions humaines, temps, appels et ressources. Pour le multiprojet, démontrer deux projets indépendants progressant sans contamination de contexte, conflits de ressources, doublons ni perte de reprise, et sans dégrader les priorités. Pour l'amélioration continue, comparer des tâches équivalentes et conserver les résultats négatifs ; aucun gain présumé.
+
+Préserver une interface simple, les détails à la demande et une continuité de travail traçable. Auditer l'existant avant chaque extension, rattacher les écarts aux lots A–F, ne créer un lot supplémentaire que si un besoin démontré le justifie et après accord. La qualification V1, ses seuils et la version de référence restent inchangés.
+
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
