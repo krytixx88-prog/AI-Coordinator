@@ -564,6 +564,25 @@ class CoordinationGuiTests(unittest.TestCase):
         service.runs.runs()
         self.assertFalse(travail.exists())
 
+    def test_l_historique_s_affiche_par_pages_sans_en_cacher(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        projet, runs = self.vm.get_active_project(), self.vm.coordination.runs
+        with runs.transaction() as db:
+            for n in range(70):
+                db.execute("INSERT INTO runs(id,project_id,framing_id,title,root,state,message,base_branch,base_sha,head_sha,branch,commands,created_at)"
+                           " VALUES(?,?,?,?,'r','cancelled','','b','1','1','c','[]',?)", (f"m{n}", projet.coordination_id or "p", f"f{n}", f"Mission {n}", n))
+        view = self.win.missions_view
+        view._historique(runs.runs())
+        boutons = lambda debut: [b for b in view.history.findChildren(QPushButton) if b.text().startswith(debut)]
+        self.assertEqual(view.history.meta_label.text(), "70")
+        for vus, suite in ((30, "Afficher la suite (40)"), (60, "Afficher la suite (10)"), (70, None)):
+            self.assertEqual(len(boutons("Ouvrir")), vus)
+            reste = [b for b in boutons("Afficher la suite") if view.history.body_layout.indexOf(b) >= 0]
+            self.assertEqual([b.text() for b in reste], [suite] if suite else [])
+            if reste:
+                reste[0].click()
+
     def test_les_details_techniques_disent_l_etat_reel_du_depot(self) -> None:
         from PySide6.QtWidgets import QLabel
 

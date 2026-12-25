@@ -722,13 +722,17 @@ class CoordinationService:
         idea = " ".join([payload.get("objective") or "", *payload.get("lots", [])])
         return self.method(project_id, idea, MISSION_REFERENCE_MAX)["text"]
 
-    def method(self, project_id: str | None, idea: str = "", limit: int | None = None) -> dict:
-        """Référentiel du projet, rejoué depuis les cadrages validés, et état des sept phases."""
+    def method(self, project_id: str | None, idea: str = "", limit: int | None = None, runs: list | None = None) -> dict:
+        """Référentiel du projet, rejoué depuis les cadrages validés, et état des sept phases.
+
+        ``runs`` : la liste des missions, quand l'appelant vient de la lire.
+        """
         import method
         from orchestrator import lot_title
 
         framings = self.store.framings(project_id) if project_id else []
-        runs = self.runs.runs(project_id) if project_id else []
+        if runs is None:
+            runs = self.runs.runs(project_id) if project_id else []
         by_framing = {r["framing_id"]: r for r in runs}
 
         def outcome(framing_id: str) -> str | None:
@@ -752,8 +756,9 @@ class CoordinationService:
 
         import exigences
 
-        state = self.method(project_id, idea)
-        restes = self._restes(self.runs.runs(project_id))
+        runs = self.runs.runs(project_id)
+        state = self.method(project_id, idea, runs=runs)
+        restes = self._restes(runs)
         if restes:
             state["text"] += "\n[laissé ouvert par les missions précédentes]\n" + "\n".join(restes[:30])
         if idea and any(i.get("enonces") for i in state["items"]):
@@ -867,11 +872,12 @@ class CoordinationService:
             except OSError:
                 found = {}
         partial = bool(known and known.get("partial"))
-        tree = self.structure(project_id, found, None if partial else root, listing, reread=known is None)
+        reference = self.method(project_id, runs=runs)
+        tree = self.structure(project_id, found, None if partial else root, listing, known is None, runs, reference)
         if known is None:
             base = self._foundations(project_id, root, found, tools, tree)
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),
-                "held": self.quarantine.held(root), "method": self.method(project_id),
+                "held": self.quarantine.held(root), "method": reference,
                 "found": found, "listing": listing,
                 "structure": tree, "base": compared(base, self.distant(root)), "local": base, "partial": partial}
 
@@ -951,7 +957,8 @@ class CoordinationService:
             return None
 
     def structure(self, project_id: str | None, found: dict | None = None,
-                  root: str | None = None, listing: tuple | None = None, reread: bool = True) -> dict:
+                  root: str | None = None, listing: tuple | None = None, reread: bool = True,
+                  runs: list | None = None, reference: dict | None = None) -> dict:
         """Arbre du projet : validé, proposé ou seulement détecté dans les fichiers ; rien d'ajouté."""
         from datetime import datetime, timezone
 
@@ -959,8 +966,9 @@ class CoordinationService:
         from orchestrator import lot_title
 
         framings = self.store.framings(project_id) if project_id else []
-        runs = self.runs.runs(project_id) if project_id else []
-        items = self.method(project_id)["items"]
+        if runs is None:
+            runs = self.runs.runs(project_id) if project_id else []
+        items = (reference or self.method(project_id, runs=runs))["items"]
         # La prochaine étape affichée suit la priorité déclarée par une source,
         # à périmètre égal (feuilles ouvertes de la feuille de route).
         # Seules les feuilles comptent : un parent et ses enfants ne sont pas
@@ -1280,13 +1288,13 @@ class CoordinationService:
             self.engine.sweep()
         resumed = []
         if any(run["state"] == "running" and run["id"] in self._active and not self.executing(run["id"])
-               for run in self.runs.runs()):
+               for run in self.runs.runs(states=("running",))):
             for run_id in self.runs.recover():
                 # Une seule relance : un vrai défaut se reproduirait et doit alors être montré.
                 again = not self.runs.run(run_id)["resumes"]
                 self.runs.update_run(run_id, message="Le travail s'est arrêté sans prévenir.",
                                      resume_at=now if again else None)
-        for run in self.runs.runs():
+        for run in self.runs.runs(states=("suspended",)):
             if run["state"] != "suspended" or not run["auto_resume"] or self.executing(run["id"]):
                 continue
             need, due = run["waiting"], run["resume_at"] and run["resume_at"] <= now
@@ -1418,10 +1426,11 @@ class CoordinationService:
         else:
             self.engine.cancel(run_id)
 
-    def close(self, run: dict) -> bool:
-        """Plus rien à décider : intégrée, arrêtée ou livrée sans changement."""
-        return run["state"] == "cancelled" or run["state"] == "delivered" and (
-            run["head_sha"] == run["base_sha"] or bool(self.engine.integrated(run["id"])))
+    def closes(self, runs: list[dict]) -> list[dict]:
+        """Celles où il n'y a plus rien à décider : intégrées, arrêtées ou livrées sans changement."""
+        integrees = self.runs.joined()
+        return [r for r in runs if r["state"] == "cancelled" or r["state"] == "delivered" and (
+            r["head_sha"] == r["base_sha"] or r["id"] in integrees)]
 
     def overview(self, run_id: str) -> dict:
         """Tout ce que l'écran de suivi affiche, issu des seuls faits enregistrés."""

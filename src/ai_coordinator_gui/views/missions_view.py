@@ -46,6 +46,7 @@ KINDS = {"execution": ("En cours", "running"), "basculement": ("Relais en cours"
 LEVELS = {"critique": ("À corriger", "danger_fg"), "a_voir": ("À lire", "status_wait"), "confirme": ("Confirmé", "status_ok")}
 GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
           "Terminées": ("delivered",)}
+PAGE = 30   # missions terminées affichées d'un coup
 
 
 def count_text(steps: list[dict]) -> str:
@@ -386,7 +387,7 @@ class MissionsView(QWidget):
                 if service and project and project.coordination_id else [])
         self.choice.blockSignals(True)
         self.choice.clear()
-        closed = [r for r in runs if service.close(r)]
+        closed = service.closes(runs) if runs else []
         self._closed = [r["id"] for r in closed]
         current = sorted((r for r in runs if r["id"] not in self._closed), key=lambda r: r["state"] == "delivered")   # à suivre d'abord
         if not any(r["id"] == self._run_id for r in runs):
@@ -417,11 +418,15 @@ class MissionsView(QWidget):
         self._tick()
 
     def _historique(self, closed: list[dict]) -> None:
-        service = self._vm.coordination
         self.history.setVisible(bool(closed))
         self.history.clear_body()
         self.history.set_title("Missions terminées", meta=str(len(closed)))
-        for run in closed:
+        self._page_historique(closed)
+
+    def _page_historique(self, closed: list[dict]) -> None:
+        """Les plus récentes, puis la suite sur demande : aucune n'est cachée, le reste est compté."""
+        service = self._vm.coordination
+        for run in closed[:PAGE]:
             state = "Intégrée" if run["state"] == "delivered" and run["head_sha"] != run["base_sha"] else (
                 "Sans changement" if run["state"] == "delivered" else RUN_STATES[run["state"]])
             planned = service.planned_control(run["id"])
@@ -435,6 +440,15 @@ class MissionsView(QWidget):
             line.setContentsMargins(0, 0, 0, 0)
             holder.setLayout(line)
             self.history.body_layout.addWidget(holder)
+        if closed[PAGE:]:
+            suite = link(f"Afficher la suite ({len(closed) - PAGE})")
+
+            def montrer() -> None:
+                self.history.body_layout.removeWidget(suite)
+                suite.deleteLater()
+                self._page_historique(closed[PAGE:])
+            suite.clicked.connect(montrer)
+            self.history.body_layout.addWidget(suite)
 
     def _entree(self, run: dict) -> str:
         when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")

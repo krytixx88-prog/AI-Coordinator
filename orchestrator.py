@@ -456,6 +456,9 @@ class RunStore:
             if version < 5:
                 db.execute('ALTER TABLE calls ADD COLUMN tokens_in INTEGER')
                 db.execute('PRAGMA user_version=5')
+            for table in ('steps', 'events', 'calls'):      # an earlier release simply ignores them
+                db.execute(f'CREATE INDEX IF NOT EXISTS {table}_of_run ON {table}(run_id)')
+            self._listed = ','.join(self.LISTED.get(r['name'], r['name']) for r in db.execute('PRAGMA table_info(runs)'))
 
     @contextmanager
     def transaction(self):
@@ -491,11 +494,26 @@ class RunStore:
             raise ValueError('Mission inconnue')
         return rows[0]
 
-    def runs(self, project_id=None):
-        if project_id is None:
-            return self._rows('SELECT * FROM runs ORDER BY created_at DESC')
-        return self._rows('SELECT * FROM runs WHERE project_id=? ORDER BY created_at DESC',
-                          (project_id,))
+    # In a list, a test result keeps its command, status and counts; SQLite leaves its raw text on the disk.
+    LISTED = {'baseline': "CASE WHEN baseline IS NOT NULL THEN (SELECT json_group_array(json(json_remove(value,'$.output',"
+                          "'$.incident'))) FROM json_each(baseline)) END AS baseline",
+              'tests': "json_replace(tests,'$.results',(SELECT json_group_array(json(json_remove(value,'$.output',"
+                       "'$.incident'))) FROM json_each(tests,'$.results'))) AS tests"}
+
+    def runs(self, project_id=None, states=()):
+        """Runs, the latest first, without the raw output of their tests: ``run`` reads one of them whole."""
+        where, args = [], []
+        if project_id is not None:
+            where, args = ['project_id=?'], [project_id]
+        if states:
+            where, args = [*where, f"state IN ({','.join('?' * len(states))})"], [*args, *states]
+        return self._rows(f"SELECT {self._listed} FROM runs{' WHERE ' * bool(where)}{' AND '.join(where)} "
+                          'ORDER BY created_at DESC', args)
+
+    def joined(self):
+        """Identifiers of the runs whose result was joined to its project."""
+        said = ' OR '.join(['message GLOB ?'] * len(INTEGRATED))
+        return {r['run_id'] for r in self._rows(f'SELECT DISTINCT run_id FROM events WHERE {said}', [s + '*' for s in INTEGRATED])}
 
     def run_for_framing(self, framing_id):
         rows = self._rows('SELECT * FROM runs WHERE framing_id=?', (framing_id,))

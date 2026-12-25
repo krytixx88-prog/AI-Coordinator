@@ -745,3 +745,24 @@ def test_reflection_is_medium_only_for_a_short_and_harmless_request():
                   "Reprendre l'existant", 'Vérifier la documentation : compare les documents au code réel'):
         assert not simple_request(broad), broad
     assert not simple_request('x' * 1501) and not simple_request('Change le mot de passe par défaut') and not simple_request('Corrige', 'parent')
+
+
+def test_a_list_leaves_raw_test_output_on_the_disk_and_a_run_gives_it_whole(tmp_path):
+    runs = orchestrator.RunStore(tmp_path / 'missions.db')
+    result = {'command': 'pytest', 'status': 'failed', 'code': 1, 'failed': ['t::a'], 'output': 'é"\\\n' * 4000, 'incident': 'x'}
+    for n, state in enumerate(('delivered', 'suspended', 'cancelled')):
+        with runs.transaction() as db:
+            db.execute("INSERT INTO runs(id,project_id,framing_id,title,root,state,message,base_branch,base_sha,head_sha,branch,commands,created_at)"
+                       " VALUES(?,'p',?,'t','r',?,'m','b','1','2','c','[]',?)", (f'm{n}', f'f{n}', state, n))
+    runs.update_run('m0', baseline=[result], tests={'commit': 'abc', 'reuni': True, 'results': [result, result]})
+    runs.update_run('m1', baseline=[], tests={'commit': 'abc', 'results': []})
+    light = {k: v for k, v in result.items() if k not in ('output', 'incident')}
+    listed = {r['id']: r for r in runs.runs('p')}
+    assert list(listed) == ['m2', 'm1', 'm0'] and set(listed['m0']) == set(runs.run('m0'))
+    assert listed['m0']['baseline'] == [light] and listed['m0']['tests'] == {'commit': 'abc', 'reuni': True, 'results': [light, light]}
+    assert (listed['m1']['baseline'], listed['m1']['tests']['results'], listed['m2']['baseline'], listed['m2']['tests']) == ([], [], None, None)
+    assert runs.run('m0')['baseline'] == [result] and runs.run('m0')['tests']['results'] == [result, result]
+    assert [r['id'] for r in runs.runs(states=('suspended', 'cancelled'))] == ['m2', 'm1']
+    runs.event('m0', 'Intégré dans principale')
+    runs.event('m1', 'Non Intégré dans principale')
+    assert runs.joined() == {'m0'}
