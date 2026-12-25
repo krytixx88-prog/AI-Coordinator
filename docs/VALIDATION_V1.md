@@ -242,16 +242,16 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 |---|---|---|---|---|---|
 | QF1 Compréhension | Fait | Partiel | FICSIT AI seulement | Relecture par une autre IA ; validation de l'utilisateur | 5 |
 | QF2 Cadrage | Fait | Qualifié | Oui | Aucune | — |
-| QF3 Coordination | Fait ; Codex rendu utilisable le 25/12, non installé | Partiel | Une seule IA avancée | Deux IA avancées dans une mission : quota de Codex le 26/12 à 23 h 39, rc13 installée et MXC activé | 5 |
+| QF3 Coordination | Fait ; Codex utilisable avec MXC, installé avec la rc13 | Partiel | Une seule IA avancée | Deux IA avancées dans une mission : quota de Codex le 26/12 à 23 h 39 et MXC activé | 5 |
 | QF4 Autonomie | Fait | Partiel | Une mission, avec attente | Une mission installée sans aide technique | 5 |
 | QF5 Quotas | Fait, corrigé le 24/12 | Partiel | Aucun | Livraison après un vrai épuisement | 2, 5 |
-| QF6 Qualité | Corrigé le 25/12, non installé | Partiel | Une mission, défauts corrigés depuis | Essai refait sur la version installée | 5 |
+| QF6 Qualité | Corrigé, installé avec la rc13 | Partiel | Une mission, défauts corrigés depuis | Essai refait sur la version installée | 5 |
 | QF7 Fiabilité | Fait, corrigé le 24/12 | Partiel | Fermetures et réouvertures normales | Redémarrage du PC | 2, 5 |
-| QF8 Sécurité | D37 à D39 corrigés le 25/12 ; IA enfermées par MXC, à l'essai, activation volontaire ; non installé | Partiel | Projet intact constaté | Canal NVIDIA et risques restants, puis version installée | 2, 5 |
+| QF8 Sécurité | D37 à D39 corrigés le 25/12 ; IA enfermées par MXC, à l'essai, activation volontaire ; installé avec la rc13 | Partiel | Projet intact constaté | Canal NVIDIA, risques restants, E9 sur la version installée | 2, 5 |
 | QF9 Ergonomie | Fait | Partiel | Interface acceptée ; huit retours corrigés | Essais du lot 9 par l'utilisateur | 4 |
 | QF10 Performances | Partiel : cible de 1,2 non atteinte (1,7 le 25/12) ; historique corrigé | Partiel | Aucune mesure du temps humain | Décision F4 ; temps humain ; grand projet réel | 3, 4 |
-| QF11 Polyvalence | Corrigé le 25/12, non installé | Partiel | FICSIT AI seulement | Essai refait sur la version installée | 5 |
-| QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc12 | Autre PC | 5, 6 |
+| QF11 Polyvalence | Corrigé, installé avec la rc13 | Partiel | FICSIT AI seulement | Essai refait sur la version installée | 5 |
+| QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc13 | Autre PC | 5, 6 |
 | QF13 Git et GitHub | Fait | Partiel | Un envoi, une intégration | Un envoi avec le texte corrigé | 5 |
 
 **Finalisation non engagée** : 1 domaine qualifié sur 13 (QF2) ; QF6 et QF8, montés le 24/12, sont redescendus le soir même après contre-épreuve, missions de clôture 0 sur 3.
@@ -495,7 +495,7 @@ Codex n'est donc utilisé que lorsque MXC est activé ; sinon il est dit indispo
 **Complément d'audit de ChatGPT.** Démarrage avant confinement : confirmé, corrigé (ci-dessus). Reprises simultanées, IA simulées, six missions sur deux projets, quatre déclenchements concurrents puis deux applications ouvertes : 6 livrées sur 6, un seul départ et une seule livraison chacune, avant comme après ; corrigés, un faux message « Démarrage impossible » et des réglages perdus (1 écriture gardée sur 12, maintenant 12). Limite : deux applications ouvertes peuvent encore écraser leurs réglages. Gros fichiers : `orchestrator.py` (une classe de 1 687 lignes) et `coordination.py` (une de 1 602) concentrent les changements, 28 et 27 commits depuis la V1 ; méthodes courtes pour la plupart et suite complète verte, donc aucun découpage avant la qualification, à reconsidérer après. Cadrage : déjà réduit de 57 à 59 % en jetons (D43), contrôle indépendant inchangé ; rien à ajouter.
 
 ### Version d'essai 1.1.0rc13 avec MXC, 25 décembre 2026
-Fabriquée, **non installée**. Preuves : `~/.ai-coordinator/qualification/version-rc13-20261225` et `bascule-rc13-20261225`. Aucun quota employé. Aucun critère modifié.
+Fabriquée, puis **installée le 25 décembre après 14 h 06**, sur accord ([détail](PACKAGING_V1.md)). MXC reste désactivé jusqu'à l'intervention de l'utilisateur sur NVIDIA App. Preuves : `~/.ai-coordinator/qualification/version-rc13-20261225` et `bascule-rc13-20261225`. Aucun quota employé. Aucun critère modifié.
 
 | Vérification | Constat | Nature |
 |---|---|---|
@@ -507,9 +507,37 @@ Fabriquée, **non installée**. Preuves : `~/.ai-coordinator/qualification/versi
 | IA et commandes depuis un programme empaqueté | Claude et OpenCode travaillent, connexion de Claude illisible par les commandes. Même contenu que la version livrée, autre point d'entrée | Vrais outils, faux fournisseur |
 | rc12 vers rc13, puis retour | 18 contrôles sur 18 : missions, réglages et contrôle du 26/12 à 23 h 40 gardés ; cinq ouvertures et fermetures propres | Vrais installateurs, identité d'essai, copie des données |
 | Contrôle indépendant prévu | Répété 5 fois sur 5 sur une copie : parti, fait par Codex, une seule fois, projet inchangé. Sans MXC : reste en attente, aucun essai consommé | Faux fournisseur ; **pas un contrôle réel** |
-| Suite de ce dépôt | MXC désactivé : 682 réussis, 1 ignoré. MXC activé : 681 réussis, 1 échec, 1 ignoré. L'échec venait du test, qui comptait les copies de travail d'essais voisins ; isolé, puis 18 passages sur 18 et son fichier entier réussi (52). Suite MXC entière non relancée | Tests automatiques |
+| Suite de ce dépôt | MXC désactivé : 682 réussis, 1 ignoré. MXC activé : 681 réussis, 1 échec, 1 ignoré. L'échec venait du test, qui comptait les copies de travail d'essais voisins ; isolé, puis 18 passages sur 18. **Suite MXC entière relancée avant l'installation : 682 réussis, aucun échec, 1 ignoré** | Tests automatiques |
 
-**Pour le contrôle réel du 26/12 à 23 h 40** : rc13 installée, MXC activé dans Paramètres puis application rouverte et laissée ouverte, PC allumé, quota de Codex revenu à 23 h 39. Avec la rc12, Codex ne lirait que les modifications jointes à la demande : ses commandes sont refusées, il ne peut pas vérifier le code.
+**Relevé de stabilité de la rc12, interrompu volontairement** à la demande de l'utilisateur, pour installer la rc13 : 199 mesures sur 16 h 30 au lieu de la fin prévue le 27/12 à 0 h 30. Même processus, toujours présent et répondant, 129 à 136 Mo, application au repos. Archive : `~/.ai-coordinator/qualification/stabilite-rc12-20261225`. Ce n'est pas un relevé complet.
+
+**Tant que MXC est désactivé, le contrôle du 26/12 à 23 h 40 attend** sans consommer d'essai, et part après l'activation.
+
+**Pour le contrôle réel** : MXC activé dans Paramètres puis application rouverte et laissée ouverte, PC allumé, quota de Codex revenu à 23 h 39. Avec la rc12, Codex ne lirait que les modifications jointes à la demande : ses commandes sont refusées, il ne peut pas vérifier le code.
+
+### Essais de l'utilisateur pour la V1, rc13
+Trois séances regroupent les essais restants. Critères inchangés. Quota estimé d'après les missions déjà mesurées, non garanti. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
+
+**Séance 1, sans MXC, possible tout de suite** (Claude, environ 6 à 9 appels) — QF4, QF6, QF9, QF10, QF11, missions de clôture 1 et 2
+1. Parcourir Agents IA et Paramètres : Codex est dit « Indisponible », la raison est-elle claire ? (QF9)
+2. Créer un dossier vide, l'ajouter comme projet, demander un petit outil JavaScript utile, avec ses tests. Répondre aux questions, confirmer, laisser faire. (QF4, QF6, QF11, mission 1)
+3. Intégrer le résultat, puis demander une petite correction sur ce projet, en notant les minutes passées. (QF4, QF6, QF10, mission 2)
+
+Réussi si : livré sans aide technique, aucune question évitable, tests réellement lancés, version testée, contrôlée et livrée identique.
+
+**Séance 2, après le 26/12 à 23 h 39** (Claude et Codex, environ 7 à 12 appels) — QF1, QF3, QF6, QF7, QF8, QF13, mission de clôture 3
+1. Couper le réglage de NVIDIA App ; la coupure est vérifiée avant de continuer. (QF8)
+2. Activer MXC dans Paramètres, redémarrer le PC, rouvrir l'application : un seul redémarrage sert aux trois. Projets, missions et contrôle prévu retrouvés. (QF7)
+3. Laisser partir le contrôle prévu, fait par Codex. (QF1, QF3)
+4. Sur FICSIT AI, avec accord propre à ce projet : une mission à plusieurs étapes, contrôlée par l'IA qui ne l'a pas réalisée. (QF3, QF6, mission 3)
+5. « Envoyer au dépôt distant » sur cette mission : visible des personnes ayant accès au dépôt. (QF13)
+6. Sans l'utilisateur : essai d'évasion E9 refait depuis la version installée. (QF8)
+
+**Séance 3, sans quota** — QF12 : installer, ouvrir et désinstaller sur un autre PC.
+
+**Hors séance** : QF5 attend un épuisement réel, jamais provoqué ; QF10 demande une décision sur l'écart de durée (1,7 fois l'usage direct pour 1,2 visé).
+
+Un échec d'une mission de clôture remet le compte à zéro : s'arrêter et chercher la cause avant la suivante. Skali, projet Android, est écarté : son dossier appartient à un compte Windows de Codex et Git refuse de le lire ; ce refus n'est pas contourné.
 
 ### Campagne de qualification
 Préparée le 24 décembre 2026. **E6 à E9 réussis le même jour**, avec l'accord de l'utilisateur ; E9 reste à refaire depuis la version installée. Le 25 : relais réel réussi, E3 et E5 passés mais non acquis, E10 remplacé par sept heures d'essai. E1, E2 et E4 restent à faire. Les preuves acquises restent dans la grille ; seuls les manques sont essayés. Un essai peut prouver plusieurs critères.

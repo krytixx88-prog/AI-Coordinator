@@ -564,7 +564,7 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 ### Intégration de MXC — expérimentale, désactivée
 Établi puis autorisé à titre expérimental le 25 décembre 2026 ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Doit remplacer l'enceinte actuelle, pas s'y ajouter ; les deux coexistent le temps de l'essai. Sert D44 et QF8.
 
-**État.** M1 fait, sauf le retrait des anciennes adaptations, qui attend l'acceptation. M2 fait pour Claude, OpenCode et Codex, ce dernier avec sa propre protection ; Antigravity écarté. Activation volontaire dans Paramètres. M3 fait. M4 écrit, renouvellement réel non prouvé. M5 : canaux recensés dans les constats, pas de relevé automatique. M6 fait sous une identité d'essai (rc13), non installé.
+**État.** M1 fait, sauf le retrait des anciennes adaptations, qui attend l'acceptation. M2 fait pour Claude, OpenCode et Codex, ce dernier avec sa propre protection ; Antigravity écarté. Activation volontaire dans Paramètres. M3 fait. M4 écrit, renouvellement réel non prouvé. M5 : canaux recensés dans les constats, pas de relevé automatique. M6 fait : rc13 installée le 25 décembre, MXC désactivé.
 
 
 | Étape | Travail, dans l'existant | Terminé quand |
