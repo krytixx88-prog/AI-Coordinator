@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 import shlex
@@ -17,6 +18,7 @@ class CoordinationService:
     """Façade unique entre l'interface et les moteurs de coordination."""
 
     def __init__(self, store, data_dir: Path, agents=None, catalogue_path: Path | None = None) -> None:
+        import mxc
         from agents import AgentPool
         from orchestrator import Orchestrator, RunStore
 
@@ -28,9 +30,14 @@ class CoordinationService:
         self._changes: dict = {}    # documents modifiés, recomptés à chaque lecture du dossier
         self._sections: dict = {}   # sections fondatrices par dossier, relues si la version change
         self._registres_lus: dict = {}   # registre des énoncés par fichier, relu si le fichier change
-        self.engine = Orchestrator(store, self.runs, self.pool, self.data_dir / "travail")
+        # Une enceinte ne peut pas examiner AppData : les copies de travail vont alors à côté des outils isolés.
+        near = mxc.enabled() and os.environ.get("LOCALAPPDATA") and self.data_dir.resolve().is_relative_to(
+            Path(os.environ["LOCALAPPDATA"]).resolve().parent)
+        self.engine = Orchestrator(store, self.runs, self.pool, mxc.BASE / "travail" if near else self.data_dir / "travail",
+                                   home=self.data_dir)
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
+        self._starting = threading.Lock()   # une reprise automatique et un clic ne lancent qu'une fois
         self._distants: dict[str, tuple] = {}       # réponse du dépôt distant par dossier
         self._avec_distant: dict[str, bool] = {}
         self._nommes: dict[tuple, bool] = {}        # fichiers cités que le code nomme lui-même
@@ -150,7 +157,9 @@ class CoordinationService:
                 "def moyenne(v):\n    return sum(v) / len(v)\n"
                 "Dis en une phrase courte quel cas échoue (defaut) et donne la ligne corrigée (correction). Ne lis aucun fichier.")
         try:
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            import mxc
+
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
                 result = choice.run(text, cwd=folder, schema=schema, timeout=180.0)
             fix = result.data["correction"].lower()
             good = "0" in fix and ("if" in fix or "or" in fix)
@@ -655,21 +664,23 @@ class CoordinationService:
     def start(self, run_id: str, *, alone: bool = False) -> None:
         from orchestrator import Control
 
-        if self.executing(run_id):
-            return
-        if not alone:      # l'utilisateur relance : les reprises automatiques passées ne comptent plus
-            self.runs.update_run(run_id, resumes=0, resumed_at=None)
         control = Control()
 
         def work() -> None:
             try:
                 self.engine.execute(run_id, control)
             except (RuntimeError, ValueError) as exc:
-                self.runs.event(run_id, f"Démarrage impossible : {exc}")
+                if self.runs.run(run_id)["state"] != "running":   # sinon une autre fenêtre l'exécute déjà
+                    self.runs.event(run_id, f"Démarrage impossible : {exc}")
 
-        thread = threading.Thread(target=work, name=f"mission-{run_id[:8]}")
-        self._active[run_id] = (thread, control)
-        thread.start()
+        with self._starting:
+            if self.executing(run_id):
+                return
+            if not alone:      # l'utilisateur relance : les reprises automatiques passées ne comptent plus
+                self.runs.update_run(run_id, resumes=0, resumed_at=None)
+            thread = threading.Thread(target=work, name=f"mission-{run_id[:8]}")
+            self._active[run_id] = (thread, control)
+            thread.start()
 
     # ------------------------------------------- méthode et historique local
 

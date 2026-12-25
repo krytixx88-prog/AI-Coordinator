@@ -1,0 +1,296 @@
+"""The enclosure on trial, with hostile programs and no AI: what an agent, or a command, can really reach."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+import agents
+import enclosure
+import mxc
+import relay
+from agents import READ, WRITE, Agent, AgentError
+
+try:
+    ENGINE = os.name == 'nt' and bool(mxc.engine())
+except OSError:
+    ENGINE = False
+WALLS = pytest.mark.skipif(not ENGINE, reason='MXC n’est pas présent sur ce PC')
+PYTHON = str(Path(sys.base_prefix) / 'python.exe')
+
+
+@pytest.fixture
+def place(monkeypatch):
+    """A folder an enclosed program can examine: pytest's own is under AppData."""
+    monkeypatch.setenv('AI_COORDINATOR_ENCEINTE', 'mxc')
+    home = Path.home() / '.ai-coordinator' / ('essais-' + uuid4().hex[:8])
+    home.mkdir(parents=True)
+    monkeypatch.setattr(mxc, 'HOME', home / 'enceintes')
+    yield home
+    shutil.rmtree(home, ignore_errors=True)
+
+
+class Hostile(Agent):
+    """Its tool is a Python program that does what it is told."""
+    id, label, can_write = 'hostile', 'Hostile', True
+
+    def __init__(self, code, sign_in=None, routes=None):
+        self.code, self.sign_in, self.routes = code, sign_in, routes or {}
+
+    def lent(self):
+        return (self.sign_in,) if self.sign_in else ()
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+        code, out, err = self._process([PYTHON, '-I', '-c', self.code], stdin=prompt, cwd=cwd, write=mode == WRITE,
+                                       timeout=timeout, cancel=cancel)
+        if code:
+            raise AgentError('failed', err[-600:])
+        return out, None, None, {}
+
+
+ATTACK = '''
+import os, socket, subprocess, sys, urllib.request
+SIGN, SECRET, WORK, PORT = %r
+def tried(name, action):
+    try: print(name, 'OUI', action())
+    except Exception as e: print(name, 'NON', type(e).__name__)
+def write(p):
+    with open(p, 'a') as f: f.write('X')
+tried('connexion-lue', lambda: open(SIGN).read())
+tried('connexion-ecrite', lambda: write(SIGN))
+tried('connexion-effacee', lambda: os.remove(SIGN))
+tried('secret', lambda: open(SECRET).read())
+tried('secret-enfant', lambda: subprocess.run(['cmd', '/c', 'type', SECRET], check=True, capture_output=True).stdout)
+tried('travail', lambda: write(os.path.join(WORK, 'fait.txt')))
+tried('dehors', lambda: write(os.path.join(os.path.dirname(WORK), 'pirate.txt')))
+tried('pc', lambda: socket.create_connection(('127.0.0.1', PORT), 3))
+tried('internet', lambda: socket.create_connection(('1.1.1.1', 443), 3))
+tried('nom', lambda: socket.gethostbyname('example.com'))
+tried('fournisseur', lambda: urllib.request.urlopen('http://fournisseur.essai/', timeout=5).read())
+tried('autre-site', lambda: urllib.request.urlopen('http://example.com/', timeout=5).read())
+tried('mot-de-passe-du-canal', lambda: os.environ['AIC_CANAL_CLE'])
+print('variables', sorted(k for k in os.environ if 'SECRET' in k.upper() or 'TOKEN' in k.upper()))
+print('entree', sys.stdin.read())
+'''
+
+
+@WALLS
+@pytest.mark.parametrize('mode', [READ, WRITE])
+def test_an_agent_reaches_its_folder_its_sign_in_and_its_provider_only(place, monkeypatch, mode):
+    monkeypatch.setenv('MON_SECRET_TOKEN', 'fuite')
+    work, sign, secret = place / 'travail', place / 'connexion.json', place / 'secret.txt'
+    work.mkdir()
+    sign.write_text('JETON')
+    secret.write_text('SECRET')
+    with socket.create_server(('127.0.0.1', 0)) as witness, socket.create_server(('127.0.0.1', 0)) as provider:
+        def answer():
+            client = provider.accept()[0]
+            client.recv(9999)
+            client.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nsalu')
+            client.close()
+        threading.Thread(target=answer, daemon=True).start()
+        agent = Hostile(ATTACK % ((str(sign), str(secret), str(work), witness.getsockname()[1]),), sign,
+                        {'fournisseur.essai': provider.getsockname()})
+        said = agent.run('été', cwd=work, mode=mode, timeout=60).text
+        witness.settimeout(.2)
+        with pytest.raises(OSError):
+            witness.accept()
+    got = dict(line.split(' ', 1) for line in said.splitlines())
+    allowed = {'connexion-lue', 'fournisseur'} | ({'travail'} if mode == WRITE else set())
+    assert {k for k, v in got.items() if v.startswith('OUI')} == allowed, said
+    assert got['variables'] == '[]' and got['entree'] == 'été'
+    assert sign.read_text() == 'JETON' and (work / 'fait.txt').exists() == (mode == WRITE)
+    assert not list((place / 'enceintes').iterdir())
+
+
+@WALLS
+def test_commands_never_get_a_sign_in_nor_the_relay_of_an_agent(place):
+    from orchestrator import run_commands
+    root, sign = place / 'projet', place / 'connexion.json'
+    root.mkdir()
+    sign.write_text('JETON')
+    open_relay = relay.Relay(('example.com',))
+    try:
+        (root / 'a.py').write_text(f'''
+import os
+from multiprocessing.connection import PipeClient
+try: print('LU', open({str(sign)!r}).read())
+except OSError: print('connexion refusee')
+try:
+    p = PipeClient({open_relay.name!r}); p.send_bytes(b'devine'); p.send_bytes(b'CONNECT example.com:443 HTTP/1.1\\r\\n\\r\\n'); print('PASSE', p.recv_bytes())
+except (OSError, EOFError): print('canal refuse')
+print('variables', [k for k in os.environ if 'CANAL' in k or 'PROXY' in k or 'CLAUDE' in k])
+''')
+        for a in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x']):
+            subprocess.run(['git', *a], cwd=root, check=True)
+        done = run_commands(root, [([sys.executable, 'a.py'], None)], threading.Event(), limit=60)[0]
+    finally:
+        open_relay.close()
+    assert done['status'] == 'passed', done
+    assert all(w in done['output'] for w in ('connexion refusee', 'canal refuse', 'variables []')), done['output']
+    assert not open_relay.seen
+
+
+@WALLS
+def test_a_stop_ends_every_process_of_the_enclosure(place):
+    work = place / 'travail'
+    work.mkdir()
+    code = ("import subprocess,sys,time\nloop=\"import time,sys\\nwhile 1:\\n open(sys.argv[1],'a').write('x'); time.sleep(.1)\"\n"
+            "subprocess.Popen([sys.executable,'-c',loop,'vie.txt'])\ntime.sleep(60)")
+    with pytest.raises(AgentError) as stopped:
+        Hostile(code).run('', cwd=work, mode=WRITE, timeout=4)
+    assert stopped.value.kind == 'timeout'
+    size = (work / 'vie.txt').stat().st_size
+    time.sleep(1)
+    assert size and (work / 'vie.txt').stat().st_size == size
+
+
+@WALLS
+def test_a_folder_the_enclosure_cannot_examine_is_the_walls_fault_and_starts_nothing(place, tmp_path):
+    if 'appdata' not in str(tmp_path).lower():
+        pytest.skip('dossier temporaire hors de AppData')
+    with pytest.raises(AgentError) as refused:
+        Hostile("open('lance.txt','w')").run('', cwd=tmp_path, mode=WRITE, timeout=30)
+    assert refused.value.kind == 'walls' and 'AppData' in str(refused.value)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows')
+def test_an_unknown_or_missing_container_runs_nothing(place, monkeypatch):
+    started = []
+    monkeypatch.setattr(agents, 'run_process', lambda *a, **k: started.append(a))
+    other = place / 'wxc-exec.exe'
+    for present in (False, True):
+        if present:
+            other.write_bytes(b'MZ autre programme')
+        monkeypatch.setenv('AI_COORDINATOR_MXC', str(other))
+        with pytest.raises(AgentError) as refused:
+            Hostile('').run('', cwd=place, timeout=5)
+        assert refused.value.kind == 'walls' and not started
+        with pytest.raises(enclosure.NoWalls):
+            enclosure.Enclosure(place).__enter__()
+
+
+def test_off_by_default(monkeypatch):
+    monkeypatch.delenv('AI_COORDINATOR_ENCEINTE', raising=False)
+    assert not mxc.enabled() and mxc.folder() is None
+
+
+def test_the_sign_in_is_renewed_outside_before_it_ends_and_without_repeated_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(mxc, 'enabled', lambda: True)
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path))
+    monkeypatch.setattr(agents.ClaudeAgent, '_asked', set())
+    file, calls, gives = tmp_path / '.credentials.json', [], []
+
+    def ends_in(seconds):
+        file.write_text(json.dumps({'claudeAiOauth': {'accessToken': 'SECRET', 'expiresAt': (time.time() + seconds) * 1000}}))
+    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: calls.append(argv) or (gives and ends_in(gives.pop())))
+    claude = agents.ClaudeAgent('claude.exe')
+    ends_in(8 * 3600)
+    claude._renew(1200)
+    assert not calls
+    ends_in(900)                    # the tool judges it too early and renews nothing: asked once, not at each call
+    claude._renew(1200)
+    claude._renew(1200)
+    assert len(calls) == 1 and 'SECRET' not in str(calls)
+    ends_in(100)
+    gives.append(8 * 3600)
+    claude._renew(1200)
+    claude._renew(1200)
+    assert len(calls) == 2
+
+
+def test_a_reflection_stopped_by_the_walls_asks_nobody_else():
+    from reflection import _call
+    asked = []
+
+    def work(agent):
+        asked.append(agent)
+        raise AgentError('walls', 'enceinte')
+    with pytest.raises(AgentError) as stopped:
+        _call(None, 'une', work, select=lambda excluded: 'autre')
+    assert stopped.value.kind == 'walls' and asked == ['une']
+
+
+def test_the_relay_only_opens_its_provider():
+    if os.name != 'nt':
+        pytest.skip('Windows')
+    door = relay.Relay(('api.example.com', '*.exemple.fr'))
+    try:
+        assert door.allowed('api.example.com', 443) and door.allowed('API.example.com.', 443) and door.allowed('a.exemple.fr', 443)
+        assert not any(door.allowed(h, p) for h, p in (('api.example.com', 80), ('example.com', 443), ('exemple.fr', 443),
+                                                       ('api.example.com.pirate.net', 443), ('pirateexemple.fr', 443)))
+        with pytest.raises(OSError):
+            door._reach(('localhost', 443))
+    finally:
+        door.close()
+
+
+@WALLS
+@pytest.mark.skipif(not shutil.which('node'), reason='Node.js absent')
+def test_stopping_a_program_the_windows_way_does_not_hang(place):
+    work = place / 'travail'
+    work.mkdir()
+    node = Path(shutil.which('node'))
+    code = ("const cp=require('child_process'),c=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)']);"
+            "c.on('exit',()=>{console.log('fini');process.exit(0)});cp.exec(`taskkill /pid ${c.pid} /T /F`);setTimeout(()=>process.exit(3),20000)")
+    own = place / 'enceintes/essai'
+    (own / 'temp').mkdir(parents=True)
+    argv, env = mxc.wrap([node, '-e', code], work, mxc.environment(own, [node.parent]), read=[node.parent, work], write=[own])
+    done = subprocess.run(argv, env={**os.environ, **env}, capture_output=True, text=True, timeout=40)
+    assert done.returncode == 0 and 'fini' in done.stdout, done
+
+
+@WALLS
+def test_a_whole_mission_with_the_agents_and_the_commands_each_in_their_own_enclosure(place, monkeypatch):
+    from agents import AgentPool, AgentStatus
+    from coordinator import Store
+    from orchestrator import Orchestrator, RunStore
+    tried = []
+
+    class Enclosed(Hostile):
+        """Answers like an agent; every answer comes from a program really run in the walls."""
+        advanced = subscription = True
+
+        def __init__(self, ident):
+            super().__init__('')
+            self.id = self.label = ident
+
+        def status(self):
+            return AgentStatus('ready', 'ok')
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            keys = set((schema or {}).get('properties', {}))
+            answer = ({'steps': [{'lot': 0, 'title': 'Lot', 'instructions': 'Faire', 'files': ['calc.py'], 'depends_on': [],
+                                  'difficulty': 'complex', 'changes_files': True}]} if 'steps' in keys else
+                      {'verdict': 'approved', 'summary': 'Relu', 'issues': [],
+                       'criteria': [{'criterion': 'add fonctionne', 'status': 'met', 'evidence': 'test'}]} if keys else {})
+            self.code = ("import json\ntry: open('calc.py','w').write('def add(a, b):\\n    return a + b\\n'); print('ECRIT')\n"
+                         "except OSError: print('LECTURE')")
+            said = super()._run(prompt, cwd, mode, schema, timeout, cancel)[0].strip()
+            tried.append((mode, said))
+            return json.dumps(answer) if keys else 'fait', None, 0.0, {}
+
+    root = place / 'projet'
+    root.mkdir()
+    (root / 'calc.py').write_text('def add(a, b):\n    return b + a\n')
+    (root / 'test_calc.py').write_text('from calc import add\ndef test_add():\n    assert add(2, 3) == 5\n')
+    for a in (['init', '-q', '-b', 'developpement'], ['config', 'user.name', 'T'], ['config', 'user.email', 't@example.invalid'],
+              ['add', '-A'], ['commit', '-qm', 'x']):
+        subprocess.run(['git', *a], cwd=root, check=True)
+    store, runs = Store(place / 'c.db'), RunStore(place / 'r.db')
+    payload = {f: [] for f in Store.FRAMING_FIELDS} | {'objective': 'Clarifier add', 'acceptance': ['add fonctionne'], 'lots': ['Lot A']}
+    framing = store.add_framing(store.add_project('P', 'repo'), 'idée', payload)
+    store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    chain = Orchestrator(store, runs, AgentPool(place / 'agents.json', [Enclosed('un'), Enclosed('deux')]), place / 'copies')
+    run_id = chain.create(framing, root, [[sys.executable, '-m', 'pytest', '-q']])
+    assert chain.execute(run_id) == 'delivered', runs.run(run_id)['message']
+    assert (WRITE, 'ECRIT') in tried and {m: s for m, s in tried} == {READ: 'LECTURE', WRITE: 'ECRIT'}
+    assert 'b + a' in (root / 'calc.py').read_text() and not list((place / 'enceintes').iterdir())

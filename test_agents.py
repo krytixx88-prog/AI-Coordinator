@@ -152,6 +152,36 @@ def test_process_timeout_kills_the_whole_tree(tmp_path):
     assert not mark.exists()
 
 
+def test_a_program_starts_only_once_inside_its_job(tmp_path, monkeypatch):
+    """Even when joining the job is slow, nothing runs before it: a grandchild cannot stay outside."""
+    if os.name != 'nt':
+        pytest.skip('Job Object : Windows')
+    from ai_coordinator.executor.windows_job import WindowsJobObject
+    done, early, assign = tmp_path / 'agi', [], WindowsJobObject.assign_handle
+
+    def slow(self, *args, **options):
+        time.sleep(.7)
+        early.append(done.exists())
+        return assign(self, *args, **options)
+    monkeypatch.setattr(WindowsJobObject, 'assign_handle', slow)
+    code, out, _ = run_process([sys.executable, '-c', f"open({str(done)!r}, 'w').close(); print(input())"], stdin='ok')
+    assert (code, out.strip(), early) == (0, 'ok', [False]) and done.exists()
+    monkeypatch.setattr(WindowsJobObject, 'assign_handle', lambda *a, **k: False)
+    done.unlink()
+    with pytest.raises(AgentError):
+        run_process([sys.executable, '-c', f"open({str(done)!r}, 'w').close()"])
+    time.sleep(.5)
+    assert not done.exists()
+
+
+def test_entries_saved_at_the_same_time_are_all_kept(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from agents import keep_one, load_kept
+    with ThreadPoolExecutor(12) as pool:
+        list(pool.map(lambda n: keep_one(tmp_path / 'r.json', str(n), n), range(24)))
+    assert len(load_kept(tmp_path / 'r.json')) == 24
+
+
 def test_process_output_limit_is_typed_even_when_the_child_exits_quickly():
     code = 'import sys; sys.stdout.buffer.write(b"x" * 32000001)'
     with pytest.raises(AgentError) as caught:

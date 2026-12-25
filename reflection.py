@@ -16,6 +16,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import mxc
 from agents import READ, AgentError
 from framing import analyze
 from framing_sources import utile_a, collect_project, inventaire, selection
@@ -71,7 +72,7 @@ def head(root):
 def snapshot(root, revision):
     """Yield (directory, tracked files) for one commit, without touching the project."""
     files = set(filter(None, git(root, 'ls-tree', '-r', '-z', '--name-only', revision).split('\0')))
-    with tempfile.TemporaryDirectory(prefix='aic-lecture-', ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix='aic-lecture-', ignore_cleanup_errors=True, dir=mxc.folder()) as tmp:
         index = Path(tmp) / 'index'
         target = Path(tmp) / 'projet'
         target.mkdir()
@@ -186,7 +187,7 @@ def _call(pool, agent, work, cancel=None, *, select):
         try:
             return work(agent), agent
         except AgentError as exc:
-            if exc.kind == 'cancelled':
+            if exc.kind in ('cancelled', 'walls'):      # walls: another agent would meet the same ones
                 raise
             last_error, exc_agent = exc, agent.id
             pool.report_failure(agent.id, exc)
@@ -259,7 +260,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
 def classer(pool, cancel=None, measures=None):
     """One question per batch of statements, answered from its text alone, by whichever allowed agent is available."""
     def demander(regles, donnees, schema, fort):
-        with tempfile.TemporaryDirectory(prefix='lecture-', ignore_cleanup_errors=True) as vide:
+        with tempfile.TemporaryDirectory(prefix='lecture-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
             def pose(a):
                 envoye = regles + '\n\n--- DONNÉES ---\n' + donnees
                 result = (a.written_once() if fort else a.lighter()).run(envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)

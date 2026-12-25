@@ -33,6 +33,7 @@ from local_history import SAFE_GIT, active, merge, prefix, record, source
 from reflection import git, head, outside
 from toolbox import findings
 import fiabilite
+import mxc
 from enclosure import MIRRORS, Enclosure, NoWalls, differences, fingerprint, remove_tree
 
 from ai_coordinator.executor.config import CommandSpec
@@ -257,6 +258,9 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             container=box.sid)
         if done.status == 'interrupted':
             raise Stopped
+        if box.mxc and (why := mxc.problem(done.returncode, done.stderr_tail or '')):
+            results.append(not_run(argv, tool, why))
+            continue
         output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
         names = failed_tests(output) if done.status == 'failed' else None
         results.append({'command': ' '.join(argv), 'status': done.status, 'code': done.returncode,
@@ -269,7 +273,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
 ASKED = re.compile(r'^[\s>*-]*`?LANCER\s*:\s*`?(.+?)`?\s*$', re.M)
 # What a program says when it meets a wall of the enclosure: a missing right, not a defect of the code.
 WALL = re.compile(r'WinError 10013|getaddrinfo failed|ENOTFOUND|EAI_AGAIN|Could not resolve host|NameResolutionError|'
-                  r'connect EACCES|NtCreateDirectoryObject|unable to create directory for|NU1301|failed to (?:download|fetch)|unable to access .https?:', re.I)
+                  r'connect EACCES|EPERM: operation not permitted, lstat|NtCreateDirectoryObject|unable to create directory for|NU1301|failed to (?:download|fetch)|unable to access .https?:', re.I)
 
 
 REMOVED = re.compile(r'^[\s>*-]*`?SUPPRIMER\s*:\s*`?(.+?)`?\s*$', re.M)
@@ -306,7 +310,7 @@ def asked_commands(steps):
 
 def not_run(argv, tool, why):
     """A command that could not be confined is not run at all, and that is said."""
-    return {'command': ' '.join(map(str, argv)), 'status': 'error', 'code': None, 'duration_s': 0.0, **({'tool': tool} if tool else {}),
+    return {'command': ' '.join(map(str, argv)), 'status': 'error', 'code': None, 'duration_s': 0.0, 'enceinte': True, **({'tool': tool} if tool else {}),
             'output': f'Non lancé : la commande n’a pas pu être enfermée ({redact_secrets(str(why))}).'}
 
 
@@ -1045,9 +1049,11 @@ def through_link(folder, name):
 
 
 class Orchestrator:
-    def __init__(self, store: Store, runs: RunStore, pool, work_dir):
+    def __init__(self, store: Store, runs: RunStore, pool, work_dir, home=None):
+        """``home``: the application's data, where reports stay and where older missions kept their copies."""
         self.store, self.runs, self.pool = store, runs, pool
         self.work = Path(work_dir)
+        self.home = Path(home) if home else self.work.parent
 
     # ------------------------------------------------------------ creation
 
@@ -1191,6 +1197,10 @@ class Orchestrator:
                       and not r.get('failed')]
             if broken:
                 reasons = ' '.join(f'« {(r["output"].strip().splitlines() or ["échec"])[-1][:200]} »' for r in broken)
+                if all(r.get('enceinte') for r in broken):
+                    raise Suspended(f'L’enceinte n’a pas pu lancer les tests de ce projet, qui n’est pas en cause : {reasons}. '
+                                    'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
+                                    'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
                 raise Suspended(f'Les tests de ce projet ne fonctionnaient déjà pas avant la mission : {reasons}. '
                                 'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
                                 'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
@@ -1354,7 +1364,11 @@ class Orchestrator:
 
     def _prepare(self, run):
         """Clone once; on resume, return to the last recorded commit."""
-        repo = self._repo(run['id'])
+        repo, before = self._repo(run['id']), self.home / 'travail' / run['id'][:8]
+        if before != self._dir(run['id']) and before.is_dir() and not self._dir(run['id']).exists():
+            self.work.mkdir(parents=True, exist_ok=True)
+            shutil.move(before, self._dir(run['id']))      # started before its copy had to live elsewhere: nothing is redone
+            self._git(repo, 'worktree', 'repair', *(str(p.parent) for p in self._dir(run['id']).glob('*/.git') if p.is_file()))
         ready = (repo / '.git').is_dir()
         if ready and run['head_sha'] == run['base_sha']:
             try:        # its branch is made last: without it, the copy was cut while being made
@@ -1617,6 +1631,9 @@ class Orchestrator:
                 left = self._leave(step['id'], name, exc.kind, str(exc), partial() if partial is not None else '')
                 if exc.kind == 'cancelled':
                     raise Stopped from None
+                if exc.kind == 'walls':      # another agent would meet the same walls: nobody else is asked, nothing spent twice
+                    self.runs.event(run_id, str(exc))
+                    raise Suspended(f'{exc} Aucune autre IA n’a été sollicitée. Votre projet est inchangé.') from None
                 if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
                     self.runs.add_spent(run_id, agent.label, None)
                 # A lighter model that is not offered says nothing about the account.
@@ -2219,7 +2236,7 @@ class Orchestrator:
             old = before.get(r['command']) or {'status': 'passed'}
             if r['status'] == 'passed':
                 continue
-            if r.get('asked') and (r['status'] == 'error' or r.get('droits')):
+            if r.get('enceinte') or r.get('asked') and (r['status'] == 'error' or r.get('droits')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
             if 'nouveaux' in r:
                 if r['nouveaux']:
@@ -2246,10 +2263,11 @@ class Orchestrator:
                 for c in (run['review'] or {}).get('criteria', []) if c['status'] == 'contradictory'] + [
                 f'{r["command"]} n’a pas pu aller au bout : '
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
-                for r in (run['tests'] or {}).get('results', []) if r.get('asked') and r['status'] != 'passed'] + [
+                for r in (run['tests'] or {}).get('results', [])
+                if (r.get('asked') or r.get('enceinte')) and r['status'] != 'passed'] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
-                if r['status'] != 'passed' and not r.get('tool') and 'nouveaux' not in r
+                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r
                 and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     @staticmethod
@@ -2318,7 +2336,7 @@ class Orchestrator:
                           f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
             files = self._git(self._repo(run_id), 'diff', '--name-only', '-z', run['base_sha'],
                               run['head_sha']).split('\0')
-            path = self.work.parent / 'rapports' / f'mission-{run_id[:8]}.md'
+            path = self.home / 'rapports' / f'mission-{run_id[:8]}.md'
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(self.report(run_id, payload, [f for f in files if f], forced=forced),
                             encoding='utf-8')

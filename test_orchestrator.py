@@ -151,6 +151,42 @@ def test_corrections_are_bounded_and_nothing_is_delivered(world):
     assert 'avec réserves' in Path(world.runs.run(run_id)['report']).read_text(encoding='utf-8')
 
 
+def test_walls_that_prevent_the_work_ask_nobody_else(world):
+    """The enclosure is at fault, not the agent: another one would spend quota on the same walls."""
+    first = Scripted('un', build=lambda c, p: (_ for _ in ()).throw(AgentError('walls', 'L’enceinte empêche ce travail.')))
+    second = Scripted('deux', build=lambda c, p: (_ for _ in ()).throw(AgentError('walls', 'L’enceinte empêche ce travail.')))
+    chain, run_id = world(first, second)
+    chain.execute(run_id)
+    run = world.runs.run(run_id)
+    assert (first.calls + second.calls).count('write') == 1
+    assert run['state'] == 'suspended' and run['resume_at'] is None and 'Aucune autre IA' in run['message']
+    assert all(chain.pool.status(a).ready for a in ('un', 'deux')) and not any(
+        v and not v[-1]['ok'] for v in chain.pool._results().values())      # nobody's record suffers
+
+
+def test_a_command_the_enclosure_cannot_start_is_a_reserve_and_never_a_paid_correction(world, monkeypatch):
+    import enclosure
+    dev, reviewer = Scripted('dev', build=good), Scripted('relecteur')
+    chain, run_id = world(dev, reviewer)
+    monkeypatch.setattr(enclosure.Enclosure, 'command', lambda *a: (_ for _ in ()).throw(enclosure.NoWalls('essai')))
+    assert chain.execute(run_id) == 'suspended' and not dev.calls + reviewer.calls
+    assert 'n’est pas en cause' in world.runs.run(run_id)['message']
+    assert chain.execute(run_id) == 'attention'
+    assert dev.calls.count('write') + reviewer.calls.count('write') == 1      # the work itself, no correction
+    assert 'n’a pas pu être lancée' in world.runs.run(run_id)['message']
+
+
+def test_a_mission_begun_where_copies_used_to_live_goes_on_without_starting_again(world):
+    dev = Scripted('dev', build=lambda c, p: (_ for _ in ()).throw(AgentError('quota', 'épuisé')))
+    chain, run_id = world(dev)
+    assert chain.execute(run_id) == 'suspended' and (world.tmp / 'travail' / run_id[:8]).is_dir()
+    dev.build = good
+    moved = Orchestrator(world.store, world.runs, AgentPool(world.tmp / 'autres.json', [dev, Scripted('relecteur')]),
+                         world.tmp / 'ailleurs', home=world.tmp)
+    assert moved.execute(run_id) == 'delivered', world.runs.run(run_id)['message']
+    assert dev.calls.count('plan') == 1 and not (world.tmp / 'travail' / run_id[:8]).exists()
+
+
 def test_quota_moves_to_another_agent_then_suspends_and_resumes(world):
     def exhausted(cwd, prompt):
         (cwd / 'calc.py').write_text('à moitié', encoding='utf-8')

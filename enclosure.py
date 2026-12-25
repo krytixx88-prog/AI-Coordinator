@@ -20,6 +20,7 @@ import zipfile
 from pathlib import Path
 from uuid import uuid4
 
+import mxc
 from enclosure_start import NODE_START, PYTHON_START
 from local_history import SAFE_GIT, prefix
 
@@ -122,8 +123,8 @@ def _start_file(made):
         (packages / '_enceinte.pth').write_text('import _enceinte\n', encoding='utf-8')
 
 
-def _python(exe):
-    """The same Python, environment included, from mirrors."""
+def _base(exe):
+    """The installation a Python, or its environment, comes from."""
     base = _known.get(('base', exe))
     if base is None:
         done = _quiet([str(exe), '-I', '-S', '-c', 'import sys; print(sys.base_prefix)'], cwd=exe.anchor, timeout=30)
@@ -131,6 +132,12 @@ def _python(exe):
         if done.returncode or not (base / 'python.exe').is_file():
             raise NoWalls(f'Python illisible : {exe}')
         _known['base', exe] = base
+    return base
+
+
+def _python(exe):
+    """The same Python, environment included, from mirrors."""
+    base = _base(exe)
     home = mirror(base, _start_file)
     if not (exe.parent.parent / 'pyvenv.cfg').is_file():
         return home / 'python.exe'
@@ -157,13 +164,16 @@ class Enclosure:
     def __init__(self, folder, root=None):
         """``root``: the user's own folder, whose installed Node packages are lent read-only."""
         self.root, self.origin, self.sid, self.name = root, Path(folder), None, 'AICoordinator.' + uuid4().hex
-        self.home = self.origin.parent / ('enceinte-' + uuid4().hex[:8])
+        self.mxc = mxc.enabled()      # on trial: the same commands, their own tools, nothing copied but the project
+        self.home = (mxc.HOME if self.mxc else self.origin.parent) / ('enceinte-' + uuid4().hex[:8])
         self.copy, self.own = self.home / 'projet', self.home / 'personnel'
 
     def __enter__(self):
         if os.name != 'nt':
             raise NoWalls('disponible seulement sous Windows')
         sid, text = ctypes.c_void_p(), ctypes.c_wchar_p()
+        if self.mxc:
+            return self._enter_mxc()
         self._sweep()
         try:
             self.home.mkdir(parents=True)
@@ -188,6 +198,64 @@ class Enclosure:
             raise
         return self
 
+    def _enter_mxc(self):
+        mxc.sweep()
+        self.lent = {}
+        try:
+            mxc.engine()
+            (self.own / 'temp').mkdir(parents=True)
+            self._copy()
+            installed = Path(self.root or self.origin) / 'node_modules'
+            if (self.copy / 'package.json').is_file() and installed.is_dir() and not (self.copy / 'node_modules').exists():
+                import _winapi
+                _winapi.CreateJunction(str(installed), str(self.copy / 'node_modules'))
+                self.lent[installed.resolve()] = True
+        except BaseException as exc:
+            self.close()
+            if isinstance(exc, (OSError, subprocess.SubprocessError)) and not isinstance(exc, NoWalls):
+                raise NoWalls(str(exc)) from None
+            raise
+        return self
+
+    def _command_mxc(self, argv):
+        """The user's own tools, read-only; no sign-in, no relay, no network."""
+        argv, lent, tools = [str(word) for word in argv], dict(self.lent), []
+
+        def lend(path):
+            path = Path(path).resolve()
+            if not _open_to_boxes(path) and path != Path(path.anchor) and path != Path.home():
+                lent[path] = True
+            return path
+        if Path(argv[0]).is_absolute() or not ('/' in argv[0] or '\\' in argv[0]):   # else: inside the copy
+            found = shutil.which(argv[0])
+            if not found:
+                raise NoWalls(f'outil introuvable : {argv[0]}')
+            exe = Path(found)
+            if exe.parent.name == 'WindowsApps' and re.fullmatch(r'python[\d.]*', exe.stem.lower()):
+                exe = _base(exe) / 'python.exe'      # Windows' shortcut to it cannot start in a container
+            argv[0] = str(exe)
+            place = exe.parent.parent if (exe.parent.parent / 'pyvenv.cfg').is_file() else exe.parent
+            lend(place)
+            tools.append(exe.parent)
+            for python in ([exe] if re.fullmatch(r'python[\d.]*', exe.stem.lower()) else
+                           [exe.parent / 'python.exe'] if place != exe.parent else []):
+                lend(_base(python))
+                for link in (place / 'Lib/site-packages').glob('*.pth'):      # libraries borrowed from another environment
+                    for line in link.read_text(encoding='utf-8', errors='replace').splitlines():
+                        if Path(line.strip()).name == 'site-packages' and Path(line.strip()).is_dir():
+                            lend(line.strip())
+        if (self.copy / 'package.json').is_file() and (node := shutil.which('node')):
+            tools.append(lend(Path(node).parent))
+        if git := shutil.which('git'):
+            tools.append(lend(Path(git).parent))
+        if Path(argv[0]).suffix.lower() in ('.cmd', '.bat'):
+            argv[:1] = [os.environ.get('SYSTEMROOT', r'C:\Windows') + r'\System32\cmd.exe', '/d', '/c', argv[0]]
+        env = mxc.environment(self.own, tools) | {
+            'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),
+            'PYTHONUNBUFFERED': '1', 'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8', 'PYTHONDONTWRITEBYTECODE': '1',
+            'npm_config_cache': str(self.own / 'npm')}
+        return mxc.wrap(argv, self.copy, env, read=lent, write=[self.home])
+
     def _copy(self):
         """A repository of its own, never linked to the first: same commit, same history, other files."""
         env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_TERMINAL_PROMPT': '0'}
@@ -209,6 +277,8 @@ class Enclosure:
 
     def command(self, argv):
         """(the same command with mirrored tools, its environment)."""
+        if self.mxc:
+            return self._command_mxc(argv)
         argv = [str(word) for word in argv]
         windows = os.environ.get('SYSTEMROOT', r'C:\Windows')
         env = {'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),

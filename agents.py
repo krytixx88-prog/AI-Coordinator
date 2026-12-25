@@ -38,10 +38,11 @@ _EXECUTOR = Path(__file__).resolve().parent / 'executor' / 'src'
 if _EXECUTOR.is_dir() and str(_EXECUTOR) not in sys.path:
     sys.path.append(str(_EXECUTOR))
 
+import mxc  # noqa: E402
 import ressources  # noqa: E402
 import telemetrie
 from ai_coordinator.executor.report import redact_secrets  # noqa: E402
-from ai_coordinator.executor.windows_job import Awake, WindowsJobObject  # noqa: E402
+from ai_coordinator.executor.windows_job import CREATE_SUSPENDED, Awake, WindowsJobObject  # noqa: E402
 
 READ, WRITE = 'read', 'write'
 MAX_OUTPUT_BYTES = 32_000_000   # Claude streams its answer piece by piece
@@ -97,13 +98,17 @@ def keep(path, data, *, indent=None):
         raise
 
 
+_ONE_AT_A_TIME = threading.RLock()     # read, change, write: two missions must not forget each other's entry
+
+
 def keep_one(path, key, value, *, indent=None):
     """Change one entry; a file that is only locked is never replaced by this entry alone."""
-    saved = load_kept(path)
-    if saved is None:
-        Path(path).read_bytes()        # locked: refuse, the other entries are still in it
-        saved = load_kept(path) or {}
-    keep(path, {**saved, key: value}, indent=indent)
+    with _ONE_AT_A_TIME:
+        saved = load_kept(path)
+        if saved is None:
+            Path(path).read_bytes()        # locked: refuse, the other entries are still in it
+            saved = load_kept(path) or {}
+        keep(path, {**saved, key: value}, indent=indent)
 
 
 UNKEPT = ' Cette information n’a pas pu être enregistrée : elle sera oubliée si l’application se ferme.'
@@ -163,11 +168,15 @@ def child_env(extra=None):
     return env
 
 
+LINGER_S = 3.0
+
+
 class _Follower:
     """Reads what a running tool has already written, through its own handle, and says what it is doing."""
 
-    def __init__(self, name, watch, describe):
+    def __init__(self, name, watch, describe, last=None):
         self.watch, self.describe, self.rest = watch, describe, b''
+        self.last, self.over = last, False      # over: the final event has been written, and nothing since
         flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_TEMPORARY', 0)
         self.fd = os.open(name, flags)
 
@@ -181,38 +190,50 @@ class _Follower:
         for line in lines:
             if line.lstrip().startswith(b'{'):
                 try:
-                    said = self.describe(json.loads(line)) or said
+                    event = json.loads(line)
+                    self.over = bool(self.last and self.last(event))
+                    said = self.describe(event) or said
                 except (ValueError, TypeError, AttributeError, KeyError):
                     continue   # an unknown event is still a sign of life
         self.watch(said)
         return True
 
 
+def _launch(argv, **options):
+    """(process, job): on Windows the program is created suspended and starts only once inside its job."""
+    if os.name != 'nt':
+        return subprocess.Popen(argv, start_new_session=True, **options), None
+    job = WindowsJobObject()
+    if not job.create():
+        raise AgentError('failed', 'Confinement du processus impossible.')
+    try:
+        proc = subprocess.Popen(argv, creationflags=subprocess.CREATE_NO_WINDOW | CREATE_SUSPENDED, **options)
+    except BaseException:
+        job.close()
+        raise
+    if not job.adopt(proc):
+        proc.kill()
+        proc.wait()
+        job.close()
+        raise AgentError('failed', 'Confinement du processus impossible.')
+    return proc, job
+
+
 def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=None, watch=None,
-                describe=lambda event: None, quiet=None):
+                describe=lambda event: None, quiet=None, last=None):
     """Run one confined process tree; return (code, stdout, stderr).
 
     ``watch(text or None)`` is told each time the tool writes; ``quiet`` seconds without a word stop it.
+    ``last`` recognises the final event of a tool that may not end by itself: closed ``LINGER_S`` later, its answer kept.
     """
     if cancel is not None and cancel.is_set():
         raise AgentError('cancelled', 'Arrêt demandé.')
-    flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-    job = None
     with tempfile.NamedTemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=out, stderr=err,
-                                    cwd=cwd, env=env if env is not None else child_env(),
-                                    creationflags=flags, start_new_session=os.name != 'nt')
+            proc, job = _launch(argv, stdin=subprocess.PIPE, stdout=out, stderr=err,
+                                cwd=cwd, env=env if env is not None else child_env())
         except OSError as exc:
             raise AgentError('unavailable', f'Lancement impossible : {exc.strerror or exc}') from None
-        if os.name == 'nt':
-            # The tool waits for stdin, so it is confined before it does any work.
-            job = WindowsJobObject()
-            if not job.create() or not job.assign_pid(proc.pid):
-                proc.kill()
-                proc.wait()
-                job.close()
-                raise AgentError('failed', 'Confinement du processus impossible.')
 
         def feed():
             try:
@@ -225,7 +246,8 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
         writer.start()
         deadline = time.monotonic() + timeout
         problem = None
-        follower = _Follower(out.name, watch, describe) if watch is not None else None
+        follower = _Follower(out.name, watch or (lambda said: None), describe, last) if watch is not None or last else None
+        ended = False
         heard, look = time.monotonic(), 0.0
         awake = Awake()
         try:
@@ -247,6 +269,9 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
                     problem = AgentError('output_limit', 'Sortie trop volumineuse.')
                 if problem:
                     break
+                if follower is not None and follower.over and time.monotonic() - heard >= LINGER_S:
+                    ended = True
+                    break
                 time.sleep(0.1)
         finally:
             awake.__exit__()
@@ -266,7 +291,7 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
             raise AgentError('output_limit', 'Sortie trop volumineuse.')
         out.seek(0)
         err.seek(0)
-        return (proc.returncode, out.read(MAX_OUTPUT_BYTES).decode('utf-8', 'replace'),
+        return (0 if ended else proc.returncode, out.read(MAX_OUTPUT_BYTES).decode('utf-8', 'replace'),
                 err.read(200_000).decode('utf-8', 'replace'))
 
 
@@ -644,10 +669,48 @@ class Agent:
         """Short French words for one event of the tool, or None."""
         return None
 
-    def _process(self, argv, **options):
-        if self.watch is None:
-            return run_process(argv, **options)
-        return run_process(argv, watch=self.watch, describe=self.describe, quiet=self.QUIET_S, **options)
+    hosts = ()        # the only addresses its tool may reach from an enclosure
+    routes = {}       # made-up addresses, for trials without any provider
+
+    def lent(self):
+        """Sign-in files its tool must read; the enclosure lends them read-only, never a copy."""
+        return ()
+
+    def tools(self):
+        """Folders of programs its tool normally downloads for itself, lent read-only."""
+        return ()
+
+    def at_home(self, home):
+        """Variables its tool needs in an enclosure whose personal folder is ``home``."""
+        return {}
+
+    unproven = ''     # why its tool is not used inside the enclosure on trial: no call is spent to find out again
+
+    def kept_out(self):
+        return AgentStatus('unavailable', self.unproven) if self.unproven and mxc.enabled() else None
+
+    last = None       # recognises the final event of a tool that does not end by itself in an enclosure
+
+    def _process(self, argv, *, write=False, shared=(), extra=None, **options):
+        """Run its tool for one piece of work. ``shared``: other folders it exchanges files in."""
+        if self.watch is not None:
+            options |= {'watch': self.watch, 'describe': self.describe, 'quiet': self.QUIET_S}
+        if not mxc.enabled():
+            return run_process(argv, **({'env': child_env(extra)} if extra else {}), **options)
+        try:
+            with mxc.AgentWalls(self, argv, options.pop('cwd'), write=write, shared=shared, extra=extra) as walls:
+                code, out, err = run_process(walls.argv, env={**child_env(), **walls.env}, cwd=str(walls.home), last=self.last, **options)
+                relay = walls.relay
+        except OSError as exc:
+            raise AgentError('walls', f'Enceinte impossible, rien n’a été lancé : {exc}') from None
+        why = mxc.problem(code, err)
+        if not why and code and relay.refused and not relay.seen:
+            why = 'adresse non prévue pour cet outil : ' + ', '.join(sorted(set(relay.refused))[:3])
+        if relay.refused:
+            telemetrie.note('enceinte', agent=self.id, refus=sorted(set(relay.refused))[:10])
+        if why:
+            raise AgentError('walls', 'L’enceinte empêche ce travail, l’IA n’est pas en cause : ' + why)
+        return code, out, err
 
     def run(self, prompt, *, cwd, mode=READ, schema=None, timeout=1200.0, cancel=None):
         if mode == WRITE and not self.can_write:
@@ -753,6 +816,45 @@ class ClaudeAgent(Agent):
                                f'{_when(reset)}.', quota, reset, paid)
         return AgentStatus('ready', ready, quota, None, paid, used=used)
 
+    hosts = ('api.anthropic.com',)
+
+    @staticmethod
+    def _sign_in():
+        return Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / '.credentials.json'
+
+    def lent(self):
+        return (self._sign_in(),)
+
+    def at_home(self, home):
+        return {'CLAUDE_CONFIG_DIR': str(self._sign_in().parent), 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1',
+                'DISABLE_AUTOUPDATER': '1'}
+
+    def _expires(self):
+        """When the sign-in must be renewed; only this date is read. None: unknown."""
+        try:
+            return float(json.loads(self._sign_in().read_bytes())['claudeAiOauth']['expiresAt']) / 1000
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _renew(self, timeout):
+        """An enclosed tool cannot renew its sign-in: the official tool does it outside, before, without any tool nor project."""
+        if not mxc.enabled() or self.routes:
+            return
+        with self._renewing:
+            due = self._expires()
+            left = math.inf if due is None else due - time.time()
+            # The tool only renews at the last moment: asked once early, then again when it cannot refuse.
+            if left > timeout + 300 or due in self._asked and left > 240:
+                return
+            self._asked.add(due)
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
+                run_process([self.executable, '-p', '--model', 'haiku', '--tools', '', '--restricted', '--strict-mcp-config',
+                             '--no-session-persistence'], stdin='ok', cwd=empty, timeout=90)
+            again = self._expires()
+            telemetrie.note('connexion', agent=self.id, renouvelee=bool(again and again > due))
+
+    _renewing, _asked = threading.Lock(), set()
+
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         known = self.read_limits(self._limits)
         if not known.ready:
@@ -769,7 +871,8 @@ class ClaudeAgent(Agent):
                        'text around it. Do not draft it beforehand.\n' + json.dumps(schema))
         elif schema is not None:
             argv += ['--json-schema', json.dumps(schema)]
-        code, out, err = self._process(argv, stdin=prompt, cwd=cwd, timeout=timeout, cancel=cancel)
+        self._renew(timeout)
+        code, out, err = self._process(argv, stdin=prompt, cwd=cwd, write=mode == WRITE, timeout=timeout, cancel=cancel)
         messages = [m for m in json_lines(out) if m.get('type') != 'stream_event']
         if not messages:
             raise _failure(err or out, 'Réponse illisible de Claude.')
@@ -793,6 +896,8 @@ class ClaudeAgent(Agent):
             state = self.read_limits(self._limits)
             if state.state == 'quota':
                 problem = AgentError('quota', state.detail, reset_at=state.reset_at)
+            elif problem.kind == 'auth' and mxc.enabled() and (self._expires() or math.inf) < time.time():
+                problem = AgentError('transient', 'La connexion de Claude a expiré pendant ce travail ; elle est renouvelée au prochain appel.')
             raise problem
         models = answer.get('modelUsage') or {}
         main = max(models, key=lambda m: models[m].get('outputTokens') or 0, default='')
@@ -837,10 +942,8 @@ class CodexAgent(Agent):
 
     def _ask_server(self, method, timeout, params=None):
         """Ask the local Codex app-server; no model call, no consumption."""
-        flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        proc = subprocess.Popen([self.executable, 'app-server'], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                env=child_env(), creationflags=flags)
+        proc, job = _launch([self.executable, 'app-server'], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=child_env())
         timer = threading.Timer(timeout, proc.kill)
         timer.start()
 
@@ -865,6 +968,9 @@ class CodexAgent(Agent):
         finally:
             timer.cancel()
             proc.kill()
+            if job is not None:
+                job.terminate()
+                job.close()
             proc.wait(timeout=10)
             proc.stdin.close()
             proc.stdout.close()
@@ -873,6 +979,8 @@ class CodexAgent(Agent):
     def status(self):
         if not self.executable:
             return AgentStatus('absent', 'Codex introuvable.')
+        if out := self.kept_out():
+            return out
         try:
             _, out, err = run_process([self.executable, 'login', 'status'], timeout=30)
             if 'chatgpt' not in (out + err).lower():
@@ -916,13 +1024,29 @@ class CodexAgent(Agent):
             return _doing('edit', {'path': next((c.get('path') for c in item.get('changes') or []), '')})
         return {'reasoning': 'Réfléchit', 'agent_message': 'Rédige sa réponse'}.get(kind)
 
+    hosts = ('chatgpt.com',)
+    # Its own sandbox cannot be set up inside another one, and it then refuses every command.
+    unproven = 'Codex refuse ses commandes dans l’enceinte à l’essai : non utilisé.'
+
+    @staticmethod
+    def _sign_in():
+        return Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'auth.json'
+
+    def at_home(self, home):
+        """Its folder must be writable: a new one, with a copy of the sign-in, erased with it. The user's own file stays out of reach."""
+        place = Path(home) / 'codex'
+        place.mkdir()
+        if (file := self._sign_in()).is_file():
+            shutil.copyfile(file, place / file.name)
+        return {'CODEX_HOME': str(place)}
+
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         state = self.status()
         if not state.ready:
             kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable'}
             raise AgentError(kinds.get(state.state, 'failed'), state.detail,
                              reset_at=state.reset_at)
-        with tempfile.TemporaryDirectory(prefix='aic-codex-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='aic-codex-', dir=mxc.folder()) as tmp:
             last = os.path.join(tmp, 'last.txt')
             argv = [self.executable, 'exec', '--json', '--ephemeral', '--ignore-user-config',
                     '--skip-git-repo-check', '-C', cwd, '-o', last,
@@ -935,7 +1059,7 @@ class CodexAgent(Agent):
                 path = os.path.join(tmp, 'schema.json')
                 Path(path).write_text(json.dumps(schema), encoding='utf-8')
                 argv += ['--output-schema', path]
-            code, out, err = self._process(argv + ['-'], stdin=prompt, cwd=cwd,
+            code, out, err = self._process(argv + ['-'], stdin=prompt, cwd=cwd, write=mode == WRITE, shared=(tmp,),
                                          timeout=timeout, cancel=cancel)
             usage, problem = {}, ''
             for event in json_lines(out):
@@ -998,6 +1122,23 @@ class OpenCodeAgent(Agent):
             return _doing(part.get('tool'), (part.get('state') or {}).get('input') or {})
         return {'step_start': 'Réfléchit', 'text': 'Rédige sa réponse'}.get(event.get('type'))
 
+    hosts = ('opencode.ai', 'models.opencode.ai')
+    settings = {}
+
+    def tools(self):       # its search program: without it, a search never ends
+        found = shutil.which('rg')
+        kept = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'opencode/bin/ripgrep'
+        return (Path(found).parent,) if found else tuple(p.parent for p in sorted(kept.glob('*/rg.exe'), key=os.path.getmtime)[-1:])
+
+    def at_home(self, home):
+        # Its terminal helper cannot open its own pipe from an enclosure: told absent, it is not waited for.
+        return {'OPENCODE_PTY_BIN': str(Path(home) / 'aucun.exe'), 'OPENCODE_DISABLE_AUTOUPDATE': '1', 'CI': '1',
+                **{f'XDG_{k}_HOME': str(Path(home) / k.lower()) for k in ('DATA', 'CONFIG', 'CACHE', 'STATE')}}
+
+    @staticmethod
+    def last(event):
+        return event.get('type') == 'step_finish' and (event.get('part') or {}).get('reason') == 'stop'
+
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         deny = ('bash', 'webfetch', 'websearch', 'external_directory', 'task', 'skill')
         permission = {key: 'deny' for key in deny}
@@ -1006,8 +1147,8 @@ class OpenCodeAgent(Agent):
             prompt += ('\n\nRéponds uniquement par un objet JSON conforme à ce schéma, '
                        'sans texte autour :\n' + json.dumps(schema, ensure_ascii=False))
         argv = [self.executable, 'run', '--standalone', '--format', 'json', '-m', self.model]
-        env = child_env({'OPENCODE_CONFIG_CONTENT': json.dumps({'permission': permission})})
-        code, out, err = self._process(argv, stdin=prompt, cwd=cwd, env=env,
+        code, out, err = self._process(argv, stdin=prompt, cwd=cwd, write=mode == WRITE,
+                                     extra={'OPENCODE_CONFIG_CONTENT': json.dumps({'permission': permission, **self.settings})},
                                      timeout=timeout, cancel=cancel)
         messages, cost, usage, problem = {}, 0.0, {}, ''
         for event in json_lines(out):
@@ -1088,6 +1229,8 @@ class AntigravityAgent(Agent):
     id = 'antigravity'
     label, provider, access, note, can_write, subscription, models, advanced = described('antigravity')
 
+    unproven = 'Antigravity n’est pas encore éprouvé dans l’enceinte à l’essai : non utilisé.'
+
     def __init__(self, executable=None):
         self.executable = executable or self.find()
         self.model = self.models[0].name
@@ -1100,6 +1243,8 @@ class AntigravityAgent(Agent):
     def status(self):
         if not self.executable:
             return AgentStatus('absent', 'Antigravity CLI introuvable.')
+        if out := self.kept_out():
+            return out
         try:
             _, out, err = run_process([self.executable, 'usage', '--json'], timeout=30)
             answer = extract_object(out or err)
@@ -1138,13 +1283,13 @@ class AntigravityAgent(Agent):
             raise AgentError(kinds.get(state.state, 'failed'), state.detail, reset_at=state.reset_at)
         argv = [self.executable, '--model', self.model, '--mode', 'plan', '--sandbox',
                 '--input-format', 'stream-json', '--output-format', 'stream-json']
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
             if schema is not None:
                 path = Path(folder) / 'schema.json'
                 path.write_text(json.dumps(schema), encoding='utf-8')
                 argv += ['--json-schema', str(path)]
             line = json.dumps({'event': 'user', 'message': {'content': prompt}}, ensure_ascii=False) + '\n'
-            code, out, err = self._process(argv, stdin=line, cwd=cwd, timeout=timeout, cancel=cancel)
+            code, out, err = self._process(argv, stdin=line, cwd=cwd, shared=(folder,), timeout=timeout, cancel=cancel)
         result = next((e.get('result') or {} for e in json_lines(out) if e.get('event') == 'result'), {})
         if code or result.get('status') != 'SUCCESS':
             error = _failure(result.get('error') or err, 'Antigravity a échoué.')

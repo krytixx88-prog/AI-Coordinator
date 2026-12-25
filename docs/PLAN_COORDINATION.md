@@ -561,8 +561,11 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 | F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |
 
 
-### Intégration de MXC — plan proposé, non commencé
-Établi le 25 décembre 2026 après l'essai réel de Claude ([constats](VALIDATION_V1.md#qualification-du-25-décembre-2026)). Remplace l'enceinte actuelle, n'en ajoute pas une seconde. Clôt D44 et sert QF8. Rien ne commence sans l'accord de l'utilisateur.
+### Intégration de MXC — expérimentale, désactivée
+Établi puis autorisé à titre expérimental le 25 décembre 2026 ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Doit remplacer l'enceinte actuelle, pas s'y ajouter ; les deux coexistent le temps de l'essai. Sert D44 et QF8.
+
+**État.** M1 fait, sauf le retrait des anciennes adaptations, qui attend l'acceptation. M2 fait pour Claude et OpenCode ; Codex et Antigravity écartés. M3 fait. M4 écrit, renouvellement réel non prouvé. M5 : canaux recensés dans les constats, pas de relevé automatique. M6 non commencé.
+
 
 | Étape | Travail, dans l'existant | Terminé quand |
 |---|---|---|
@@ -579,7 +582,7 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 
 **On arrête et on garde l'enceinte actuelle si** une attaque passe, si une IA ne travaille plus, si un lancement coûte plus de 3 s, ou si MXC cesse d'être publié. Si l'enceinte ne démarre pas, rien n'est lancé.
 
-**À décider par l'utilisateur.** Intégrer MXC dans `developpement` ; accepter la télémétrie de Microsoft dans le produit, admise jusqu'ici pour l'essai seulement ; accepter ou couper le canal NVIDIA.
+**À décider par l'utilisateur.** Accepter la télémétrie de Microsoft dans le produit ; accepter ou couper le canal NVIDIA ; laisser Codex travailler sans son propre bac à sable, dans l'enceinte seulement.
 
 ## 5. Règles d'exécution
 - Un seul agent écrit dans un fichier à la fois. `framing_sources.py` et `reflection.py` sont visés par la branche `feature/r2-source-sections`, encore active : la terminer ou la geler avant les lots 1 et 3. Ses idées (sections, intention, révision unique) et ses tests sont réutilisables, son fichier actuel ne l'est pas.

@@ -301,6 +301,16 @@ class WindowsJobObject:
         finally:
             k32.CloseHandle(proc_handle)
 
+    def adopt(self, proc: Any) -> bool:
+        """Rattache un ``Popen`` cree suspendu (CREATE_SUSPENDED), puis le laisse demarrer : rien ne tourne avant."""
+        handle = wintypes.HANDLE(int(proc._handle))
+        if not self.assign_handle(handle, pid=proc.pid):
+            return False
+        if ctypes.WinDLL("ntdll").NtResumeProcess(handle) != 0:
+            self.last_error = f"Reprise du processus {proc.pid} refusee."
+            return False
+        return True
+
     def terminate(self, exit_code: int = 1) -> bool:
         """Termine au niveau noyau tous les processus rattaches au Job Object."""
         if not self._handle:
