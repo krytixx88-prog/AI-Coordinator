@@ -1257,14 +1257,19 @@ class Orchestrator:
         """Remove what a cut or a file still open left behind: copies nobody will read again, never unfinished work."""
         old = time.time() - 86400      # another window may be using a recent one
         left = [p for folder, name in ((self.work, 'mesure-*'), (self.work, 'enceinte-*'), (MIRRORS, '*.tmp'), (Path(tempfile.gettempdir()), 'aic-lecture-*'),
-                                       (Path(tempfile.gettempdir()), 'aic-codex-*')) if folder.is_dir()
+                                       (Path(tempfile.gettempdir()), 'aic-codex-*'), (Path(tempfile.gettempdir()), 'aic-appel-*')) if folder.is_dir()
                 for p in folder.glob(name)]
         for run in self.runs.runs():
-            if run['state'] != 'delivered' or not self._dir(run['id']).is_dir():
+            # The work begun always stays; not the copy cut tests were using, nor what a mission stopped for good tested.
+            home = self._dir(run['id'])
+            gone = [home] if run['state'] == 'delivered' else [
+                *home.glob('enceinte-*'), *([home / 'verification'] if run['state'] == 'cancelled' else [])]
+            if not any(p.is_dir() for p in gone):
                 continue
             try:
-                with self.runs.lock(run['id']):      # a second reading in progress owns its folder
-                    remove_tree(self._dir(run['id']))
+                with self.runs.lock(run['id']):      # whoever is working in this folder owns it
+                    for folder in gone:
+                        remove_tree(folder)
             except (OSError, RuntimeError):
                 continue
         for path in left:
@@ -2027,11 +2032,12 @@ class Orchestrator:
         return [argv for argv in found if argv not in commands]
 
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
-        related, results = self._related(run, folder), []
+        results = []
         before = {r['command']: r for r in run['baseline'] or []}
         for argv in commands:
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
-            for words in ([[*head_, '-q', *related]] if head_ and related else []) + [argv]:
+            related = self._related(run, folder, argv)
+            for words in ([[*head_, '-q', *related]] if related else []) + [argv]:
                 partial = words is not argv
                 result = self._sure(run, folder, words, control, watch, old, box)
                 if result['status'] == 'failed' and result.get('failed'):
@@ -2063,8 +2069,16 @@ class Orchestrator:
         self.runs.event(run['id'], f'« {" ".join(words)[-80:]} » a échoué puis réussi sans changement : incident, pas un défaut.')
         return {**again, 'incident': first['output'][-500:]}
 
-    def _related(self, run, folder):
-        """Test files that were changed or that name a changed file; [] when the suite is small anyway."""
+    def _related(self, run, folder, argv):
+        """Test files that were changed or that name a changed file, to know early that something broke.
+
+        [] when that would cost more than it can save: a small suite, a command that already names its own files,
+        or related files that are a good part of the suite, all run again right after."""
+        words, start = [str(word) for word in argv], len(pytest_head(argv) or argv)
+        if start == len(words) and not pytest_head(argv) or any(
+                word.split('::')[0].endswith('.py') and before not in ('--deselect', '--ignore') and not word.startswith('-')
+                for before, word in zip(words[start - 1:], words[start:])):
+            return []
         tracked = self._git(folder, 'ls-files').splitlines()
         tests = [f for f in tracked if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
         if len(tests) < 10:
@@ -2076,7 +2090,7 @@ class Orchestrator:
             text = (folder / name).read_text(encoding='utf-8', errors='replace')
             if name in changed or any(re.search(rf'\b{re.escape(word)}\b', text) for word in words):
                 found.append(name)
-        return found if len(found) <= 25 else []
+        return found if len(found) <= min(25, len(tests) // 4) else []
 
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""

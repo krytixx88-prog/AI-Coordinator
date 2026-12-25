@@ -260,7 +260,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
 def classer(pool, cancel=None, measures=None):
     """One question per batch of statements, answered from its text alone, by whichever allowed agent is available."""
     def demander(regles, donnees, schema, fort):
-        with tempfile.TemporaryDirectory(prefix='lecture-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
+        with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
             def pose(a):
                 envoye = regles + '\n\n--- DONNÉES ---\n' + donnees
                 result = (a.written_once() if fort else a.lighter()).run(envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)

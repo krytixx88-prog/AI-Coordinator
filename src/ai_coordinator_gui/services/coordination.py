@@ -160,7 +160,7 @@ class CoordinationService:
         try:
             import mxc
 
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
+            with tempfile.TemporaryDirectory(prefix="aic-appel-", ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
                 result = choice.run(text, cwd=folder, schema=schema, timeout=180.0)
             fix = result.data["correction"].lower()
             good = "0" in fix and ("if" in fix or "or" in fix)

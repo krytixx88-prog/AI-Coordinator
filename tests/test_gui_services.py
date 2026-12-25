@@ -7,7 +7,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +21,7 @@ from ai_coordinator_gui.services.executor_adapter import ExecutorAdapter
 from ai_coordinator_gui.services.module_registry import ModuleRegistry
 from ai_coordinator_gui.services.project_store import ProjectStore, ProjectStoreError
 from ai_coordinator_gui.viewmodels import CoordinatorViewModel
+from enclosure import remove_tree
 
 HAS_EXECUTOR = importlib.util.find_spec("ai_coordinator.executor") is not None
 HAS_PYSIDE6 = importlib.util.find_spec("PySide6") is not None
@@ -141,7 +141,7 @@ class TestModuleRegistryAndProjectStore(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="ai_coord_gui_test_"))
 
     def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        remove_tree(self.tmp)
 
     def test_unavailable_modules_are_honestly_reported(self) -> None:
         reg = ModuleRegistry(executor_available=False)
@@ -198,7 +198,7 @@ class TestExecutorAdapterIntegration(unittest.TestCase):
         self.vm = CoordinatorViewModel(project_store=self.store, executor_adapter=self.adapter)
 
     def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        remove_tree(self.tmp)
 
     def test_real_validation_dry_run_execution_and_reports(self) -> None:
         val = self.vm.validate_config_path(self.cfg_path)
@@ -336,7 +336,7 @@ class TestPySide6UISmoke(unittest.TestCase):
             self.assertNotIn(".toml", sous_titre)
             win.close()
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            remove_tree(tmp)
 
     @unittest.skipUnless(HAS_PYSIDE6, "PySide6 non installe dans cet environnement Linux.")
     def test_pyside6_main_window_offscreen(self) -> None:
@@ -355,4 +355,4 @@ class TestPySide6UISmoke(unittest.TestCase):
                 win.navigate_to(page)
             win.close()
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            remove_tree(tmp)

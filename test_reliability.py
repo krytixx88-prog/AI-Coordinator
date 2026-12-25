@@ -760,15 +760,57 @@ def test_what_a_cut_left_behind_is_removed_at_the_next_start_and_nothing_else(wo
     assert chain.execute(run_id) == 'delivered'
     monkeypatch.setattr(orchestrator.tempfile, 'gettempdir', lambda: str(world.tmp / 'temp'))
     old, waiting = time.time() - 3 * 86400, chain.work / 'autre'
-    folders = {n: world.tmp / 'temp' / n for n in ('aic-lecture-vieux', 'aic-lecture-recent', 'dossier-inconnu')}
+    folders = {n: world.tmp / 'temp' / n for n in ('aic-lecture-vieux', 'aic-appel-vieux', 'aic-lecture-recent', 'dossier-inconnu')}
     folders |= {'livree': chain.work / run_id[:8], 'mesure': chain.work / 'mesure-1', 'attente': waiting}
     for folder in folders.values():
         folder.mkdir(parents=True)
         (folder / 'x.txt').write_text('x')
-    for name in ('aic-lecture-vieux', 'dossier-inconnu', 'mesure', 'attente'):
+    for name in ('aic-lecture-vieux', 'aic-appel-vieux', 'dossier-inconnu', 'mesure', 'attente'):
         os.utime(folders[name], (old, old))
     chain.sweep()
     assert {n for n, f in folders.items() if f.exists()} == {'aic-lecture-recent', 'dossier-inconnu', 'attente'}
+
+
+def test_a_mission_stopped_for_good_keeps_its_work_not_the_copy_its_tests_used(world):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    home = chain.work / run_id[:8]
+    for name in ('depot', 'verification', 'enceinte-1'):
+        (home / name).mkdir(parents=True)
+        (home / name / 'x.txt').write_text('x')
+    with world.runs.lock(run_id):
+        chain.sweep()
+        assert (home / 'enceinte-1').is_dir()    # its tests are running
+    chain.sweep()                                # cut during its tests: their copy goes, the rest is needed to go on
+    assert (home / 'verification').is_dir() and not (home / 'enceinte-1').exists()
+    chain.cancel(run_id)
+    chain.sweep()
+    assert (home / 'depot/x.txt').is_file() and not (home / 'verification').exists()
+
+
+def test_a_call_of_an_agent_leaves_a_name_the_sweep_knows():
+    import re
+    from pathlib import Path
+    here = Path(__file__).parent
+    for name in ('agents.py', 'reflection.py', 'orchestrator.py', 'src/ai_coordinator_gui/services/coordination.py'):
+        for made in re.findall(r'(?:TemporaryDirectory|mkdtemp)\((.*)', (here / name).read_text(encoding='utf-8')):
+            assert re.match(r"""prefix=['"]aic-(?:appel|lecture|codex)-""", made), (name, made)
+
+
+@pytest.mark.parametrize('command, files, twice', [
+    (['-q'], 12, True), (['-q'], 5, False), (['-q', 'test_calc.py'], 12, False),
+    (['-q', '--deselect', 'test_autre1.py::test_rien'], 12, True)], ids=['suite', 'petite', 'fichiers nommés', 'exclusion'])
+def test_related_tests_come_first_only_when_they_can_save_time(world, monkeypatch, command, files, twice):
+    for n in range(files):
+        (world.root / f'test_autre{n}.py').write_text('def test_rien():\n    pass\n')
+    (world.root / 'test_calc.py').write_text('import calc\n\n\ndef test_add():\n    assert calc.add(2, 3) == 5\n')
+    sh(world.root, 'add', '--', 'test_calc.py', *(f'test_autre{n}.py' for n in range(files)))
+    sh(world.root, 'commit', '-qm', 'tests')
+    seen, real = [], orchestrator.run_commands
+    monkeypatch.setattr(orchestrator, 'run_commands', lambda folder, planned, *a, **k: seen.extend(p[0] for p in planned) or real(folder, planned, *a, **k))
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'), commands=[[sys.executable, '-m', 'pytest', *command]])
+    assert chain.execute(run_id) == 'delivered'
+    ran = [argv for argv in seen if '--collect-only' not in argv]
+    assert len(ran) == (2 if twice else 1) and ran[-1][3:] == command
 
 
 def test_a_full_disk_loses_nothing_and_is_said_plainly(world, monkeypatch):

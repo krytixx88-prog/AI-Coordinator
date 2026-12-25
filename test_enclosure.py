@@ -162,6 +162,9 @@ def test_installed_packages_are_lent_read_only_and_a_build_comes_before_the_test
     assert 'PERCEE' not in results[0]['output'] and package.read_text() == 'module.exports=7'
     kept = root / 'node_modules' if enclosure.mxc.enabled() else enclosure.mirror(root / 'node_modules')      # what was lent
     assert (kept / 'un-paquet/index.js').read_text() == 'module.exports=7'     # the link was removed, not followed
+    shutil.rmtree(root / 'node_modules')
+    enclosure.sweep_mirrors()       # nothing of this test stays beside the user's own copies
+    assert not kept.exists()
 
 
 def test_git_settings_of_a_copy_are_put_back_and_never_obeyed(tmp_path):
@@ -296,6 +299,35 @@ def test_a_long_document_is_cut_to_what_the_request_needs_and_the_cut_is_said():
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows')
+@pytest.mark.skipif(enclosure.mxc.enabled(), reason='MXC lends the tools themselves')
+@pytest.mark.parametrize('lost', [False, True], ids=['changés', 'copie disparue'])
+def test_borrowed_packages_are_never_an_old_copy_nor_a_missing_one(tmp_path, monkeypatch, lost):
+    monkeypatch.setattr(enclosure, 'MIRRORS', tmp_path / 'moteurs')
+    monkeypatch.setattr(enclosure, '_known', {})
+    base, venv, shared = tmp_path / 'base', tmp_path / 'venv', tmp_path / 'autre/site-packages'
+    for folder in (base, venv / 'Scripts', venv / 'Lib/site-packages', shared):
+        folder.mkdir(parents=True)
+    exe = venv / 'Scripts/python.exe'
+    for made in (base / 'python.exe', exe):
+        made.write_text('')
+    (venv / 'pyvenv.cfg').write_text(f'home = {base}\n')
+    (venv / 'Lib/site-packages/emprunt.pth').write_text(f'{shared}\n', encoding='utf-8')
+    (shared / 'outil.py').write_text('version = 1')
+    monkeypatch.setattr(enclosure, '_base', lambda _: base)
+
+    def seen():
+        enclosure._known.clear()        # as after five minutes, or the next opening
+        packages = enclosure._python(exe).parent.parent / 'Lib/site-packages'
+        return (Path((packages / 'emprunt.pth').read_text(encoding='utf-8').strip()) / 'outil.py').read_text()
+    assert seen() == 'version = 1'
+    if lost:
+        enclosure.remove_tree(enclosure.mirror(shared))
+        assert seen() == 'version = 1'
+    else:
+        (shared / 'outil.py').write_text('version = 22')
+        assert seen() == 'version = 22'
+
+
 def test_the_copy_of_a_tool_goes_with_the_tool(tmp_path, monkeypatch):
     monkeypatch.setattr(enclosure, 'MIRRORS', tmp_path / 'moteurs')
     kept, gone, disk = tmp_path / 'outil', tmp_path / 'projet/node_modules', tmp_path / 'debranche'

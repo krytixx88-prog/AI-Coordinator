@@ -169,6 +169,12 @@ def _python(exe):
     home = mirror(base, _start_file)
     if not (exe.parent.parent / 'pyvenv.cfg').is_file():
         return home / 'python.exe'
+    # Libraries borrowed from another environment: looked at each time, or an old copy would be used, or one that is gone.
+    borrowed = {}
+    for link in sorted((exe.parent.parent / 'Lib' / 'site-packages').glob('*.pth')):
+        for line in link.read_text(encoding='utf-8', errors='replace').splitlines():
+            if Path(line.strip()).name == 'site-packages' and Path(line.strip()).is_dir():
+                borrowed[line] = str(mirror(line.strip()))
 
     def finish(made):
         config = made / 'pyvenv.cfg'
@@ -178,12 +184,11 @@ def _python(exe):
         own = [p for n in ('python.exe', 'venvlauncher.exe') if (p := base / 'Lib/venv/scripts/nt' / n).is_file()]
         if own:
             shutil.copyfile(own[0], made / 'Scripts' / 'python.exe')
-        for link in (made / 'Lib' / 'site-packages').glob('*.pth'):   # libraries borrowed from another environment
+        for link in (made / 'Lib' / 'site-packages').glob('*.pth'):
             lines = link.read_text(encoding='utf-8', errors='replace').splitlines()
-            link.write_text('\n'.join(str(mirror(line.strip())) if Path(line.strip()).name == 'site-packages'
-                                      and Path(line.strip()).is_dir() else line for line in lines) + '\n', encoding='utf-8')
+            link.write_text('\n'.join(borrowed.get(line, line) for line in lines) + '\n', encoding='utf-8')
         _start_file(made)
-    return mirror(exe.parent.parent, finish, salt=f'{home} 2') / 'Scripts' / 'python.exe'
+    return mirror(exe.parent.parent, finish, salt=f'{home} 2' + ''.join(borrowed.values())) / 'Scripts' / 'python.exe'
 
 
 class Enclosure:

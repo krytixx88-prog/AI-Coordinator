@@ -849,7 +849,7 @@ class ClaudeAgent(Agent):
             if left > timeout + 300 or due in self._asked and left > 240:
                 return
             self._asked.add(due)
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
+            with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True) as empty:
                 run_process([self.executable, '-p', '--model', 'haiku', '--tools', '', '--restricted', '--strict-mcp-config',
                              '--no-session-persistence'], stdin='ok', cwd=empty, timeout=90)
             again = self._expires()
@@ -1056,7 +1056,7 @@ class CodexAgent(Agent):
             return
         if not mxc.enabled():
             raise AgentError('unavailable', self.EXPOSED)
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=mxc.folder()) as empty:
+        with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as empty:
             code, out, err = run_process([self.executable, '-c', 'windows.sandbox="mxc"', 'sandbox', '--permission-profile',
                                           ':workspace', '--', 'cmd.exe', '/d', '/c', 'echo PROTEGE'], cwd=empty, timeout=60)
         if code or 'PROTEGE' not in out:
@@ -1316,7 +1316,7 @@ class AntigravityAgent(Agent):
             raise AgentError(kinds.get(state.state, 'failed'), state.detail, reset_at=state.reset_at)
         argv = [self.executable, '--model', self.model, '--mode', 'plan', '--sandbox',
                 '--input-format', 'stream-json', '--output-format', 'stream-json']
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
+        with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
             if schema is not None:
                 path = Path(folder) / 'schema.json'
                 path.write_text(json.dumps(schema), encoding='utf-8')

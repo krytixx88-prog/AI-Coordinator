@@ -143,7 +143,7 @@ outils n'émettent pas toujours en continu : leur délai maximal de 20 minutes s
 
 ## Tests d'une mission
 Le coordinateur choisit, lance et interprète les tests ; l'utilisateur n'a pas à le faire. Avant toute IA, il vérifie que la commande
-se lance ; sinon il la remplace par celle que le projet révèle, vérifiée. Après modification : tests liés aux fichiers changés,
+se lance ; sinon il la remplace par celle que le projet révèle, vérifiée. Après modification : tests liés aux fichiers changés, seulement s'ils peuvent faire gagner du temps,
 puis suite entière. Chaque échec est rejoué sur la version d'origine puis seul, et classé nouveau, déjà présent ou
 instable. Seul un nouvel échec déclenche une correction. Rien n'est masqué : les autres sont nommés à la livraison et dans
 le rapport. Une commande qui échoue sans nommer de test est relancée une fois sur la même version : un incident passager ne coûte aucun

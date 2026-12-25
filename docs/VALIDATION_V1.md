@@ -249,7 +249,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF7 Fiabilité | Fait, corrigé le 24/12 | Partiel | Fermetures et réouvertures normales | Redémarrage du PC | 2, 5 |
 | QF8 Sécurité | D37 à D39 corrigés le 25/12 ; IA enfermées par MXC, à l'essai, activation volontaire ; installé avec la rc13 | Partiel | Projet intact constaté | Canal NVIDIA, risques restants, E9 sur la version installée | 2, 5 |
 | QF9 Ergonomie | Fait | Partiel | Interface acceptée ; huit retours corrigés | Essais du lot 9 par l'utilisateur | 4 |
-| QF10 Performances | Partiel : cible de 1,2 non atteinte (1,7 le 25/12) ; historique corrigé | Partiel | Aucune mesure du temps humain | Décision F4 ; temps humain ; grand projet réel | 3, 4 |
+| QF10 Performances | Partiel : cible de 1,2 non atteinte (1,7 le 25/12) ; historique corrigé ; surcoût local évitable corrigé, [non installé](#audit-des-douze-critères-qf10-et-hygiène-25-décembre-2026) | Partiel | Aucune mesure du temps humain | Décision F4 ; temps humain ; grand projet réel | 3, 4 |
 | QF11 Polyvalence | Corrigé, installé avec la rc13 | Partiel | FICSIT AI seulement | Essai refait sur la version installée | 5 |
 | QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc13 | Autre PC | 5, 6 |
 | QF13 Git et GitHub | Fait | Partiel | Un envoi, une intégration | Un envoi avec le texte corrigé | 5 |
@@ -523,12 +523,75 @@ Journal local complet (19 ouvertures, rc4 à rc13), relevé de la rc12 et essais
 | Écran figé en rouvrant le projet déjà actif, par la page Projets ou par Qualité | QF10 | 1,7 s, dossier relu sur le fil de l'écran ; cible 0,5 s | **Corrigé** : 0,10 à 0,13 s, lecture en arrière-plan. Test qui échoue sur l'ancien code |
 | Copie isolée d'un outil gardée après la disparition de l'outil | QF10, QF12 | 15 copies orphelines trouvées, toutes de nos tests ; pour un vrai projet, jusqu'à 700 Mo chacune | **Corrigé** : retirée à l'ouverture ; un disque débranché ne compte pas. Les copies faites avant, et jamais réutilisées, restent |
 | Dossiers temporaires laissés par les tests d'écran | — | 3 957 dossiers, 90 Mo ; outil de développement seulement | **Corrigé** : aucun après une série ; anciens retirés |
-| Retards de l'écran au repos, rc12 | QF10 | 20 en 16 h 30, de 0,33 à 0,70 s, dont 13 au-dessus de 0,5 s | **Cause non établie, rien corrigé.** Ni la charge du PC, ni un événement Windows, ni les tâches de fond rejouées douze fois plus vite ne les reproduisent |
+| Retards de l'écran au repos, rc12 | QF10 | 20 en 16 h 30, de 0,33 à 0,70 s, dont 13 au-dessus de 0,5 s | **Cause non établie, rien corrigé.** Ni la charge du PC, ni un événement Windows, ni les tâches de fond rejouées douze fois plus vite ne les reproduisent. Témoin de 50 min, deux fenêtres vides et deux fenêtres de l'application : aucun retard au-dessus de 0,15 s. rc13 installée : aucun en une heure, sauf 0,7 s à l'ouverture. À relire après plusieurs jours |
 | 738 s hors de toute étape, mission `31111c0a` | QF7 | Mission faite avec la rc4 | Déjà corrigé : la mesure de départ a sa propre étape |
 
 **Sans défaut trouvé.** Changement d'écran : 4 à 86 ms. Ouverture : fenêtre en 0,45 s. Dix essais du banc sur dix ; trois endurances d'une minute, dont deux avec 25 arrêts brutaux, dans les deux enceintes : aucune perte, mémoire de 46 à 49 Mo. rc12 au repos : 0,2 % d'un cœur, mémoire stable. Suite du dépôt : 684 réussis, 1 ignoré, avec et sans MXC.
 
 Les corrections sont publiées, **pas installées**.
+
+### Audit des douze critères, QF10 et hygiène, 25 décembre 2026
+Sans quota ni utilisateur. Critères inchangés, rc13 installée non modifiée, corrections publiées mais **pas installées**. Preuves : `~/.ai-coordinator/qualification/hygiene-qf10-20261225` (scripts et sorties).
+
+**Ce qui manque à chacun des douze critères**
+
+| Critère | Nature du manque | Manque exact | Fait aujourd'hui sans utilisateur |
+|---|---|---|---|
+| QF1 | Validation | Contrôle par une autre IA (Codex, 26/12) ; accord de l'utilisateur | Essai du banc rejoué, IA simulées |
+| QF3 | **Blocage externe** | Quota de Codex le 26/12 à 23 h 39, MXC activé | Chaîne à deux IA simulées, dans les deux enceintes |
+| QF4 | Validation | Une mission sans aide depuis la version installée | — |
+| QF5 | **Blocage externe** | Livraison après un vrai épuisement, jamais provoqué | Attente, reprise et relais simulés |
+| QF6 | Validation | Essai JavaScript refait sur la version installée | Contrôle à trois défauts, simulé |
+| QF7 | Validation | Redémarrage du PC | Arrêts brutaux à quatre instants, dans les deux enceintes ; essai de sept heures relancé sur le code corrigé |
+| QF8 | **Blocage à lever** | Canal NVIDIA, accord sur les risques restants, puis E9 installé | Évasion simulée, dans les deux enceintes |
+| QF9 | Validation | Essais de l'utilisateur | — |
+| QF10 | **Décision** et mesure | Écart avec 1,2 ; temps humain ; grand projet réel | Voir ci-dessous |
+| QF11 | Validation | Projet neuf refait sur la version installée | Trois types de projets, simulés |
+| QF12 | **Blocage externe** | Un autre PC | — |
+| QF13 | Accord | Un envoi réel sur GitHub, visible des personnes ayant accès | — |
+
+Aucun essai simulé ne qualifie un critère. Les séances ci-dessous couvrent toutes les validations restantes, sauf QF5 et la décision QF10.
+
+**QF10, où passe le temps.** Une mission complète, IA instantanées, chaque programme lancé mesuré :
+
+| Part | Mesure | Évitable ? |
+|---|---|---|
+| Travail propre de l'application, petit projet | 5 s par mission, avec ou sans MXC | Non : 76 programmes, surtout Git |
+| Même travail sur un clone de FICSIT AI, 823 fichiers et 150 Mo d'historique | 26 s, dont 12 s de copies du dépôt | Non : condenser le dépôt d'abord coûterait 25 s pour en gagner environ 5 |
+| Tests proches lancés avant la commande de tests, même quand elle les contient déjà | Essai réel du 24/12 : 38,7 s d'étape pour une commande de 18,5 s | **Oui, corrigé** |
+| Mesure de départ des tests, 734 s dans la mission `31111c0a` | Mission faite avec la rc4 | Déjà corrigé : les tests sont seulement chargés |
+| Cadrage et contrôle par une IA | 112 s sur 156, essai à quatre modules du 25/12 | Non, sans retirer une étape |
+
+*Corrigé :* les tests proches ne passent en premier que s'ils peuvent faire gagner du temps : grande suite, commande qui ne nomme pas ses fichiers, un quart des fichiers de tests au plus. La commande approuvée est toujours lancée en entier. Essai du 24/12 rejoué sans IA, deux passages : étape des tests de 13,5 et 13,8 s à 8,0 et 7,8 s ; mission de 24,4 et 23,7 s à 18,1 et 17,6 s.
+
+*Conclusion :* il ne reste pas de gros surcoût local évitable. À quatre modules, atteindre 1,2 demande de retirer 44 s, soit plus que tout le contrôle (38 s). **C'est une décision, pas un défaut.** Le gain réel de la correction reste à mesurer avec une vraie IA.
+
+**Cycle de vie de ce qui est créé.** Six fins de mission, avec et sans MXC, observées aussitôt, à la réouverture, puis un jour plus tard. Aucun processus ne survit.
+
+| Fin | Reste | Suite |
+|---|---|---|
+| Réussite | Rien | — |
+| Arrêt définitif | Copie du travail commencé, gardée ; copie de contrôle inutile | **Corrigé** : la seconde part à la réouverture. La première reste, sans limite de durée |
+| Coupure pendant le cadrage | Rien | — |
+| Coupure pendant l'écriture | Travail gardé pour la reprise ; petit dossier d'appel jamais reconnu | **Corrigé** : retiré après un jour |
+| Coupure pendant les tests, sans MXC | Copie isolée du projet dans le dossier de la mission, jamais balayée | **Corrigé** : retirée à la réouverture |
+| Coupure pendant les tests, avec MXC | Rien après réouverture | Déjà correct |
+
+Journal de l'application : taille bornée. Autre défaut trouvé en nettoyant : un environnement Python qui emprunte ses paquets à un autre gardait une ancienne copie, ou une copie disparue. Les tests tournaient alors avec de vieilles versions, ou échouaient en accusant le projet. **Corrigé**, test qui échoue sur l'ancien code ; FICSIT AI n'est pas dans ce cas.
+
+**Espace disque.** Uniquement des restes de nos essais, reconnus un à un ; clones vérifiés sans modification et présents dans leur dépôt d'origine.
+
+| Lieu | Retiré |
+|---|---|
+| Dossier de session des essais | 33 dossiers, 188 000 fichiers, 4,67 Go |
+| Dossier temporaire de Windows | 2 200 dossiers de tests, 5 Mo. Trois fichiers de tests en laissaient à chaque passage : corrigé, zéro après une série |
+| Copies d'outils de développement | 3 copies, 300 Mo ; deux refaites depuis, car utiles aux essais |
+
+Gain mesuré sur le disque : 4,35 Go. Les bases de 56 essais, dont des missions réelles, n'existaient que dans ce dossier temporaire : elles sont maintenant dans `~/.ai-coordinator/qualification/missions-reelles-20261224`.
+
+**Laissé en place, à décider par l'utilisateur** : environ 1,2 Go d'anciennes versions (programmes rc9 à rc11, installateurs d'essai jusqu'à la rc11, copie de travail de la mission `31111c0a`, déjà intégrée). Le retour à la rc12, à la 1.0.0 et à la 1.0.1 n'en dépend pas.
+
+Suite du dépôt : 692 réussis et 1 ignoré. Avec MXC : 690 réussis et 1 ignoré avant la dernière correction, qui ne le concerne pas ; tests de l'enceinte rejoués ensuite. Banc : dix essais sur dix dans chaque enceinte.
 
 ### Essais de l'utilisateur pour la V1, rc13
 Trois séances regroupent les essais restants. Critères inchangés. Quota estimé d'après les missions déjà mesurées, non garanti. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.

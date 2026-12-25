@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +18,7 @@ for _chemin in (GUI_SRC, RACINE):
         sys.path.insert(0, str(_chemin))
 
 from coordinator import Store  # noqa: E402
+from enclosure import remove_tree  # noqa: E402
 from ai_coordinator_gui.services.project_store import ProjectStore  # noqa: E402
 from ai_coordinator_gui.viewmodels import CoordinatorViewModel  # noqa: E402
 
@@ -69,7 +69,7 @@ class Fournisseur:
 class ScopingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="ai_coord_scoping_"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(remove_tree, self.tmp)
         self.repo = _depot(self.tmp)
         self.gui_store = ProjectStore(self.tmp / "projects.json")
         self.cadrage_store = Store(self.tmp / "coordinator.db")

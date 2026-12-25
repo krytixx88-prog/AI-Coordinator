@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +30,7 @@ from ai_coordinator_gui.services.project_store import (  # noqa: E402
     ProjectStoreError,
 )
 from ai_coordinator_gui.viewmodels import CoordinatorViewModel  # noqa: E402
+from enclosure import remove_tree  # noqa: E402
 
 
 def _git(repo: Path, *args: str) -> bytes:
@@ -73,7 +73,7 @@ def _instantane(dossier: Path) -> tuple[list[str], dict[str, bytes]]:
 class DiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="ai_coord_disc_"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(remove_tree, self.tmp)
 
     def test_git_project_discovery_is_read_only(self) -> None:
         repo = _depot(self.tmp)
@@ -147,7 +147,7 @@ class DiscoveryTests(unittest.TestCase):
 class ProjectStoreDiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="ai_coord_store_"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(remove_tree, self.tmp)
         self.store = ProjectStore(self.tmp / "projects.json")
 
     def test_folder_only_project_without_owner(self) -> None:
