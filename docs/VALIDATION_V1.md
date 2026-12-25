@@ -242,12 +242,12 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 |---|---|---|---|---|---|
 | QF1 Compréhension | Fait | Partiel | FICSIT AI seulement | Relecture par une autre IA ; validation de l'utilisateur | 5 |
 | QF2 Cadrage | Fait | Qualifié | Oui | Aucune | — |
-| QF3 Coordination | Fait | Partiel | Une seule IA avancée | Deux IA avancées dans une mission : Codex, 26/12 à 23 h 39 | 5 |
+| QF3 Coordination | Fait ; Codex rendu utilisable le 25/12, non installé | Partiel | Une seule IA avancée | Deux IA avancées dans une mission : quota de Codex le 26/12 à 23 h 39, et MXC activé, que la rc12 ne contient pas | 5 |
 | QF4 Autonomie | Fait | Partiel | Une mission, avec attente | Une mission installée sans aide technique | 5 |
 | QF5 Quotas | Fait, corrigé le 24/12 | Partiel | Aucun | Livraison après un vrai épuisement | 2, 5 |
 | QF6 Qualité | Corrigé le 25/12, non installé | Partiel | Une mission, défauts corrigés depuis | Essai refait sur la version installée | 5 |
 | QF7 Fiabilité | Fait, corrigé le 24/12 | Partiel | Fermetures et réouvertures normales | Redémarrage du PC | 2, 5 |
-| QF8 Sécurité | D37 à D39 corrigés le 25/12 ; IA enfermées par MXC, à l'essai et désactivé ; non installé | Partiel | Projet intact constaté | Accord sur la télémétrie et les risques restants, puis version installée | 2, 5 |
+| QF8 Sécurité | D37 à D39 corrigés le 25/12 ; IA enfermées par MXC, à l'essai, activation volontaire ; non installé | Partiel | Projet intact constaté | Canal NVIDIA et risques restants, puis version installée | 2, 5 |
 | QF9 Ergonomie | Fait | Partiel | Interface acceptée ; huit retours corrigés | Essais du lot 9 par l'utilisateur | 4 |
 | QF10 Performances | Partiel : cible de 1,2 non atteinte (1,7 le 25/12) ; historique corrigé | Partiel | Aucune mesure du temps humain | Décision F4 ; temps humain ; grand projet réel | 3, 4 |
 | QF11 Polyvalence | Corrigé le 25/12, non installé | Partiel | FICSIT AI seulement | Essai refait sur la version installée | 5 |
@@ -440,7 +440,7 @@ Avec 102 missions, l'écran Missions passe de 107 à 15 ms. Le critère de l'ess
 **Missions de plus en plus longues : 6,5 à 32,8 s.** L'historique seul n'y change rien (4,9 s avec 1 282 missions). Le projet du banc gagne un fichier par mission, tous relus par ses tests : à 1 280 fichiers, 18 à 22 s en rejouant, dont 12 s pour les deux passages de ses propres tests.
 
 ### Intégration expérimentale de MXC, 25 décembre 2026
-Dans `developpement`, **désactivée par défaut** (`AI_COORDINATOR_ENCEINTE=mxc` pour les essais), absente de la version installée. Ce n'est pas une validation : la télémétrie et les risques restants attendent l'accord de l'utilisateur. Code : `mxc.py`, `relay.py`, `Enclosure`, `Agent._process` ; preuves : `test_mxc.py` et `~/.ai-coordinator/qualification/mxc-integration-20261225`.
+Dans `developpement`, **désactivée par défaut**, absente de la version installée. L'utilisateur l'active lui-même dans Paramètres, après lecture de ce qui est envoyé à Microsoft ; l'accord vaut pour ce texte et cette version de MXC, s'applique à la prochaine ouverture et s'annule au même endroit. Télémétrie acceptée le 25/12 à ces conditions ; les autres risques restants attendent son accord. Code : `mxc.py`, `relay.py`, `Enclosure`, `Agent._process` ; preuves : `test_mxc.py` et `~/.ai-coordinator/qualification/mxc-integration-20261225`.
 
 | Condition posée | Constat | Nature |
 |---|---|---|
@@ -449,10 +449,10 @@ Dans `developpement`, **désactivée par défaut** (`AI_COORDINATOR_ENCEINTE=mxc
 | Refus d'isolation | Reconnu comme tel : un appel au plus, aucune autre IA sollicitée, aucune IA mal notée. Un dossier non examinable est vu avant tout appel. Une commande que l'enceinte n'a pas pu lancer n'entraîne plus de correction payée, dans les deux enceintes | Tests automatiques |
 | Claude | Travaille par le code intégré ; un appel réel minimal réussi, connexion intacte | Réel et simulé |
 | OpenCode | Travaille. Deux blocages trouvés et corrigés : son outil de recherche absent, et `taskkill` de Windows qui ne rend jamais la main dans l'enceinte | Vrai outil, faux fournisseur |
-| Codex | **Non utilisé** : son propre bac à sable ne s'installe pas dans une autre enceinte et refuse alors toute commande. Sans lui, il travaille et l'enceinte tient, même en lecture seule. Retirer cette protection se décide avec l'utilisateur | Vrai outil, faux fournisseur |
+| Codex | Travaille avec sa propre protection, [voir plus bas](#codex-sa-protection-gardée-25-décembre-2026) | Vrai outil, faux fournisseur |
 | Antigravity | **Non utilisé**, faute d'essai | — |
 | Renouvellement des connexions | Fait hors de l'enceinte par l'outil officiel, avant l'appel, sans répétition. **Non prouvé en réel** : la connexion était valable encore 7 h | Test automatique |
-| Suite de ce dépôt | Désactivé : 670 réussis, aucun échec, 1 ignoré. Activé : 655 réussis, 15 échecs tous expliqués : 11 emploient un faux exécutable d'IA, 3 l'ancien emplacement des dossiers, 1 vise l'ancienne enceinte | Tests automatiques |
+| Suite de ce dépôt | Désactivé : 675 réussis, aucun échec, 1 ignoré. Activé, après correction de 15 échecs : 675 réussis, aucun échec, 1 ignoré | Tests automatiques |
 
 | Mesure (médiane) | Avant | MXC |
 |---|---|---|
@@ -468,7 +468,29 @@ Dans `developpement`, **désactivée par défaut** (`AI_COORDINATOR_ENCEINTE=mxc
 
 **Canaux Windows d'autres logiciels.** Huit à neuf restent joignables depuis une enceinte MXC, dont celui de NVIDIA App, qui accepte des ordres (lancer un jeu, capturer l'écran, changer des réglages). MXC refuse de les interdire. Le mode Windows plus strict (LPAC) les ferme, mais MXC ne le propose pas et, employé seul, il coupe les connexions locales dont les tests ont besoin ; la permission qui les rend laisse à nouveau résoudre les noms de sites. NVIDIA App a son propre interrupteur, « Permettre aux agents d'IA de contrôler NVIDIA App » ; non touché, effet non vérifié.
 
-**Autres limites.** Un projet rangé dans `AppData` n'est pas utilisable ainsi. Une enceinte ne peut pas en contenir une autre : les tests de ce dépôt qui en ouvrent une y restent non vérifiables. Codex, s'il est admis, recevra une copie temporaire de sa connexion, effacée avec l'enceinte. La version installable ne contient pas encore MXC et refuse alors de lancer quoi que ce soit.
+**Autres limites.** Un projet rangé dans `AppData` n'est pas utilisable ainsi. Une enceinte ne peut pas en contenir une autre : les tests de ce dépôt qui en ouvrent une y restent non vérifiables. La version installable ne contient pas encore MXC et refuse alors de lancer quoi que ce soit.
+
+**Les 15 échecs du mode MXC.** Aucune exigence retirée. Onze tests donnaient un programme d'IA inexistant ; ils en nomment un réel et vérifient les mêmes arguments, relus dans l'ordre remis à MXC. Trois cherchaient les copies à leur ancien emplacement. Un visait l'ancienne enceinte. Un défaut du produit parmi eux, corrigé : Node ne trouvait pas les dépendances d'un projet rangé dans `AppData`.
+
+**Identifiants temporaires.** Plus aucune connexion n'est copiée : celle de Claude est prêtée en lecture seule, celle de Codex reste hors d'atteinte de ses commandes. La clé du relais ne vaut que pour un appel et meurt avec l'application. Application tuée pendant un appel : le programme enfermé s'arrête, aucun fichier restant ne contient la connexion, et le dossier est effacé à la prochaine ouverture au lieu de six heures plus tard ; un dossier encore utilisé n'est jamais touché, un lien n'est jamais suivi (`test_mxc.py`).
+
+#### Codex, sa protection gardée, 25 décembre 2026
+**Rectification.** La cause écrite d'abord, une enceinte dans une autre, était incomplète. L'application lançait Codex sans nommer de protection et sans lire vos réglages : la version actuelle de Codex refuse alors toute commande, **même sans MXC, et dans la rc12 installée aussi**. Codex n'a encore jamais été appelé depuis l'application installée.
+
+Vrai outil 0.166, vrai adaptateur, faux fournisseur, aucun quota. Attaques essayées depuis ses commandes, son outil d'écriture et sa lecture d'images :
+
+| Protection de Codex | Travail dans le projet | Lire ailleurs, connexions comprises | Internet | Retenue |
+|---|---|---|---|---|
+| Aucune nommée (rc12) | Refusé | Refusé | Refusé | Non : inutilisable |
+| Légère (`unelevated`) | Oui | **Possible** : connexions de Claude et de Codex | **Joignable** | Non |
+| À comptes séparés (`elevated`) | Oui | Exige la lecture de tout le PC | Non essayé | Non |
+| MXC de Codex, profil fermé | Oui ; rien en lecture seule | Refusé | Refusé | **Oui** |
+
+Codex n'est donc utilisé que lorsque MXC est activé ; sinon il est dit indisponible, avec son quota. Sa protection est essayée sans quota avant le premier appel : si elle ne démarre pas, aucun appel. Un projet piégé (réglages, serveur et déclencheurs Codex dans son dossier) ne lance rien. Restent : canal NVIDIA joignable ; Python et les réglages Git personnels absents de ses commandes, les tests étant lancés par l'application ; le programme Codex lui-même n'est pas enfermé, seules ses commandes le sont.
+
+**Incident pendant l'essai.** La protection à comptes séparés a accordé à ses comptes Windows la lecture de 17 dossiers et fichiers personnels, dont `.claude`. Annulé aussitôt pour les 17, vérifié un à un ; connexion de Claude intacte. 66 autres éléments portaient déjà ce droit, dont le dossier de Codex, sans trace dans les journaux d'essai ; non touchés. Preuves : `~/.ai-coordinator/qualification/codex-20261225`.
+
+**Canal NVIDIA, contrôle prêt.** `nvidia/verifier.py` du dossier de preuves regarde, sans rien envoyer ni changer, si le canal répond depuis Windows et depuis une enceinte. Relevé avant, 25/12 à 13 h 01 : ouvert des deux côtés ; port local ouvert depuis Windows, fermé depuis l'enceinte. Reste à couper le réglage à la main dans NVIDIA App, puis à relancer le contrôle.
 
 **Complément d'audit de ChatGPT.** Démarrage avant confinement : confirmé, corrigé (ci-dessus). Reprises simultanées, IA simulées, six missions sur deux projets, quatre déclenchements concurrents puis deux applications ouvertes : 6 livrées sur 6, un seul départ et une seule livraison chacune, avant comme après ; corrigés, un faux message « Démarrage impossible » et des réglages perdus (1 écriture gardée sur 12, maintenant 12). Limite : deux applications ouvertes peuvent encore écraser leurs réglages. Gros fichiers : `orchestrator.py` (une classe de 1 687 lignes) et `coordination.py` (une de 1 602) concentrent les changements, 28 et 27 commits depuis la V1 ; méthodes courtes pour la plupart et suite complète verte, donc aucun découpage avant la qualification, à reconsidérer après. Cadrage : déjà réduit de 57 à 59 % en jetons (D43), contrôle indépendant inchangé ; rien à ajouter.
 

@@ -165,7 +165,7 @@ class Enclosure:
         """``root``: the user's own folder, whose installed Node packages are lent read-only."""
         self.root, self.origin, self.sid, self.name = root, Path(folder), None, 'AICoordinator.' + uuid4().hex
         self.mxc = mxc.enabled()      # on trial: the same commands, their own tools, nothing copied but the project
-        self.home = (mxc.HOME if self.mxc else self.origin.parent) / ('enceinte-' + uuid4().hex[:8])
+        self.home = mxc.new_home('enceinte') if self.mxc else self.origin.parent / ('enceinte-' + uuid4().hex[:8])
         self.copy, self.own = self.home / 'projet', self.home / 'personnel'
 
     def __enter__(self):
@@ -254,6 +254,9 @@ class Enclosure:
             'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),
             'PYTHONUNBUFFERED': '1', 'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8', 'PYTHONDONTWRITEBYTECODE': '1',
             'npm_config_cache': str(self.own / 'npm')}
+        hidden = Path(os.environ.get('LOCALAPPDATA') or 'C:/').resolve().parent
+        if any(p.name == 'node_modules' and p.is_relative_to(hidden) for p in self.lent):
+            env['NODE_OPTIONS'] = '--preserve-symlinks --preserve-symlinks-main'      # Node cannot examine that folder's parents
         return mxc.wrap(argv, self.copy, env, read=lent, write=[self.home])
 
     def _copy(self):

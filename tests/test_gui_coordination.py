@@ -275,12 +275,13 @@ class CoordinationGuiTests(unittest.TestCase):
         start = time.monotonic()
         page.tests_run_btn.click()
         self.assertTrue(page.tests_stop_btn.isVisible())
-        self.attendre(lambda: list((self.vm.coordination.data_dir / "travail").glob("mesure-*/*")))
+        work = self.vm.coordination.engine.work
+        self.attendre(lambda: list(work.glob("mesure-*/*")))
         page.tests_stop_btn.click()
         self.attendre(lambda: not page._tests.busy())
         self.assertLess(time.monotonic() - start, 30)
         self.assertFalse(page.tests_stop_btn.isVisible())
-        self.assertEqual(list((self.vm.coordination.data_dir / "travail").glob("mesure-*")), [])
+        self.assertEqual(list(work.glob("mesure-*")), [])
         page._show_details({"commit": "abcdef1234", "results": [{"status": "passed", "duration_s": 3.0, "command": "pytest --deselect a::b",
                             "output": "SKIPPED [2] t.py:1: sans compilateur\n5 passed, 2 skipped, 1 deselected in 3.0s"}]}, None, True)
         said = "\n".join(l.text() for l in page.tests_details.body_widget.findChildren(QLabel) if not l.isHidden())
@@ -582,6 +583,32 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertEqual([b.text() for b in reste], [suite] if suite else [])
             if reste:
                 reste[0].click()
+
+    def test_la_protection_mxc_attend_un_accord_eclaire_et_la_prochaine_ouverture(self) -> None:
+        import mxc
+        from PySide6.QtWidgets import QMessageBox
+
+        service, view = self.vm.coordination, self.win.settings_view
+        with patch.dict(os.environ), patch.object(mxc, "engine", return_value=Path("x")), patch.object(mxc, "_choice", {"on": False}):
+            os.environ.pop("AI_COORDINATOR_ENCEINTE", None)
+            self.win.navigate_to("settings")
+            self.assertIn("Désactivée. Rien n'est envoyé à Microsoft", view.enclosure_state.text())
+            for answer, chosen in ((QMessageBox.StandardButton.No, False), (QMessageBox.StandardButton.Yes, True)):
+                with patch.object(QMessageBox, "question", return_value=answer) as asked:
+                    view.enclosure_btn.click()
+                self.assertIn("envoyé à Microsoft", asked.call_args.args[2])
+                self.assertEqual(asked.call_args.args[4], QMessageBox.StandardButton.No)
+                self.assertEqual(service.enclosure_choice()["chosen"], chosen)
+            self.assertFalse(mxc.enabled())                       # rien ne change sous une mission en cours
+            self.assertIn("activée à la prochaine ouverture", view.enclosure_state.text())
+            mxc.follow(service._read("enceinte.json"))
+            self.assertEqual(mxc.enabled(), os.name == "nt")
+            view.enclosure_btn.click()
+            self.assertFalse(service.enclosure_choice()["chosen"])
+        with patch.object(mxc, "engine", side_effect=mxc.Refused("MXC absent")):
+            view._enceinte()
+            self.assertFalse(view.enclosure_btn.isEnabled())
+            self.assertIn("MXC absent", view.enclosure_state.text())
 
     def test_les_details_techniques_disent_l_etat_reel_du_depot(self) -> None:
         from PySide6.QtWidgets import QLabel

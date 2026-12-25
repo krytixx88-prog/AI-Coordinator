@@ -564,7 +564,7 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 ### Intégration de MXC — expérimentale, désactivée
 Établi puis autorisé à titre expérimental le 25 décembre 2026 ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Doit remplacer l'enceinte actuelle, pas s'y ajouter ; les deux coexistent le temps de l'essai. Sert D44 et QF8.
 
-**État.** M1 fait, sauf le retrait des anciennes adaptations, qui attend l'acceptation. M2 fait pour Claude et OpenCode ; Codex et Antigravity écartés. M3 fait. M4 écrit, renouvellement réel non prouvé. M5 : canaux recensés dans les constats, pas de relevé automatique. M6 non commencé.
+**État.** M1 fait, sauf le retrait des anciennes adaptations, qui attend l'acceptation. M2 fait pour Claude, OpenCode et Codex, ce dernier avec sa propre protection ; Antigravity écarté. Activation volontaire dans Paramètres. M3 fait. M4 écrit, renouvellement réel non prouvé. M5 : canaux recensés dans les constats, pas de relevé automatique. M6 non commencé.
 
 
 | Étape | Travail, dans l'existant | Terminé quand |
@@ -582,7 +582,7 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 
 **On arrête et on garde l'enceinte actuelle si** une attaque passe, si une IA ne travaille plus, si un lancement coûte plus de 3 s, ou si MXC cesse d'être publié. Si l'enceinte ne démarre pas, rien n'est lancé.
 
-**À décider par l'utilisateur.** Accepter la télémétrie de Microsoft dans le produit ; accepter ou couper le canal NVIDIA ; laisser Codex travailler sans son propre bac à sable, dans l'enceinte seulement.
+**Décidé le 25 décembre 2026.** Télémétrie de Microsoft acceptée si elle est dite et si MXC est choisi. Protection de Codex gardée. Canal NVIDIA : coupé à la main par l'utilisateur, puis vérifié ([contrôle prêt](VALIDATION_V1.md#codex-sa-protection-gardée-25-décembre-2026)). M6 devient nécessaire à QF3 : sans MXC, la version installée ne peut pas employer Codex sur un projet.
 
 ## 5. Règles d'exécution
 - Un seul agent écrit dans un fichier à la fois. `framing_sources.py` et `reflection.py` sont visés par la branche `feature/r2-source-sections`, encore active : la terminer ou la geler avant les lots 1 et 3. Ses idées (sections, intention, révision unique) et ses tests sont réutilisables, son fichier actuel ne l'est pas.

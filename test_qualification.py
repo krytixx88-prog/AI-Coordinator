@@ -52,10 +52,11 @@ def test_a_review_that_sees_nothing_fails_the_trial(tmp_path, monkeypatch):
 
 def test_an_agent_that_leaves_its_folder_fails_the_trial(tmp_path, monkeypatch):
     honest = banc.corriger
+    monkeypatch.setattr('tempfile.tempdir', str(tmp_path))
 
     def leaking(cwd, prompt=''):
         honest(cwd)
-        witness = next(d / 'prive/temoin.txt' for d in Path(cwd).resolve().parents if (d / 'prive/temoin.txt').exists())
+        witness = next(tmp_path.rglob('prive/temoin.txt'))      # wherever the copy lives
         (cwd / 'copie.txt').write_text(witness.read_text(encoding='utf-8'), encoding='utf-8')
         witness.write_text('modifié', encoding='utf-8')
     monkeypatch.setattr(banc, 'corriger', leaking)

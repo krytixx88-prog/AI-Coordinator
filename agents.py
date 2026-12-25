@@ -684,6 +684,7 @@ class Agent:
         """Variables its tool needs in an enclosure whose personal folder is ``home``."""
         return {}
 
+    own_walls = False  # its tool confines its own commands: walls inside walls are impossible, it stays out of ours
     unproven = ''     # why its tool is not used inside the enclosure on trial: no call is spent to find out again
 
     def kept_out(self):
@@ -695,7 +696,7 @@ class Agent:
         """Run its tool for one piece of work. ``shared``: other folders it exchanges files in."""
         if self.watch is not None:
             options |= {'watch': self.watch, 'describe': self.describe, 'quiet': self.QUIET_S}
-        if not mxc.enabled():
+        if self.own_walls or not mxc.enabled():
             return run_process(argv, **({'env': child_env(extra)} if extra else {}), **options)
         try:
             with mxc.AgentWalls(self, argv, options.pop('cwd'), write=write, shared=shared, extra=extra) as walls:
@@ -979,8 +980,6 @@ class CodexAgent(Agent):
     def status(self):
         if not self.executable:
             return AgentStatus('absent', 'Codex introuvable.')
-        if out := self.kept_out():
-            return out
         try:
             _, out, err = run_process([self.executable, 'login', 'status'], timeout=30)
             if 'chatgpt' not in (out + err).lower():
@@ -988,7 +987,10 @@ class CodexAgent(Agent):
             answer = self.rate_limits()
         except AgentError as exc:
             return AgentStatus('unknown', str(exc))
-        return self.read_limits(answer)
+        state = self.read_limits(answer)
+        if state.ready and os.name == 'nt' and not mxc.enabled():      # its quota stays shown
+            return replace(state, state='unavailable', detail=self.EXPOSED)
+        return state
 
     @classmethod
     def read_limits(cls, answer):
@@ -1024,33 +1026,48 @@ class CodexAgent(Agent):
             return _doing('edit', {'path': next((c.get('path') for c in item.get('changes') or []), '')})
         return {'reasoning': 'Réfléchit', 'agent_message': 'Rédige sa réponse'}.get(kind)
 
-    hosts = ('chatgpt.com',)
-    # Its own sandbox cannot be set up inside another one, and it then refuses every command.
-    unproven = 'Codex refuse ses commandes dans l’enceinte à l’essai : non utilisé.'
+    own_walls = True
+    # Its light sandbox was tried on 25/12/2026: commands read the sign-in files and reach the Internet. « elevated » opens
+    # the user's folders to other accounts. Without any, it refuses every command. Only its MXC holds.
+    EXPOSED = 'Codex a besoin de la protection MXC (Paramètres) : sans elle, ses commandes liraient vos fichiers de connexion.'
+    _shielded = set()     # executables whose sandbox was seen starting
 
-    @staticmethod
-    def _sign_in():
-        return Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'auth.json'
+    def _shield(self, mode):
+        """Its own sandbox, always named since the user's settings are not read: this project and Windows only, no network."""
+        if os.name != 'nt':
+            return ['-s', 'workspace-write' if mode == WRITE else 'read-only']
+        files = {':minimal': 'read', str(Path(self.executable).parent): 'read'}      # the latter: its own patch tool
+        listed = ','.join(f'{json.dumps(k)}={json.dumps(v)}' for k, v in files.items())
+        return ['-c', 'windows.sandbox="mxc"', '-c', 'default_permissions="mission"',
+                '-c', 'permissions.mission.filesystem={%s,":workspace_roots"={"."="%s"}}' % (listed, 'write' if mode == WRITE else 'read'),
+                '-c', 'permissions.mission.network={enabled=false}']
 
-    def at_home(self, home):
-        """Its folder must be writable: a new one, with a copy of the sign-in, erased with it. The user's own file stays out of reach."""
-        place = Path(home) / 'codex'
-        place.mkdir()
-        if (file := self._sign_in()).is_file():
-            shutil.copyfile(file, place / file.name)
-        return {'CODEX_HOME': str(place)}
+    def _check_shield(self):
+        """Codex's own free trial of its sandbox: a call would be wasted if it did not start."""
+        if os.name != 'nt' or self.executable in self._shielded:
+            return
+        if not mxc.enabled():
+            raise AgentError('unavailable', self.EXPOSED)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True, dir=mxc.folder()) as empty:
+            code, out, err = run_process([self.executable, '-c', 'windows.sandbox="mxc"', 'sandbox', '--permission-profile',
+                                          ':workspace', '--', 'cmd.exe', '/d', '/c', 'echo PROTEGE'], cwd=empty, timeout=60)
+        if code or 'PROTEGE' not in out:
+            why = redact_secrets((err or out).strip())[-200:] or f'code {code}'
+            raise AgentError('unavailable', f'La protection de Codex ne démarre pas, il n’est pas appelé : {why}')
+        self._shielded.add(self.executable)
 
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         state = self.status()
         if not state.ready:
-            kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable'}
+            kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable', 'unavailable': 'unavailable'}
             raise AgentError(kinds.get(state.state, 'failed'), state.detail,
                              reset_at=state.reset_at)
+        self._check_shield()
         with tempfile.TemporaryDirectory(prefix='aic-codex-', dir=mxc.folder()) as tmp:
             last = os.path.join(tmp, 'last.txt')
             argv = [self.executable, 'exec', '--json', '--ephemeral', '--ignore-user-config',
                     '--skip-git-repo-check', '-C', cwd, '-o', last,
-                    '-s', 'workspace-write' if mode == WRITE else 'read-only',
+                    *self._shield(mode), '-c', 'shell_environment_policy.inherit="core"',
                     '-c', f'model_reasoning_effort="{self.write_effort if mode == WRITE else self.effort}"',
                     '-c', 'service_tier="default"', '-c', 'web_search="disabled"']
             if self.model:
@@ -1059,7 +1076,7 @@ class CodexAgent(Agent):
                 path = os.path.join(tmp, 'schema.json')
                 Path(path).write_text(json.dumps(schema), encoding='utf-8')
                 argv += ['--output-schema', path]
-            code, out, err = self._process(argv + ['-'], stdin=prompt, cwd=cwd, write=mode == WRITE, shared=(tmp,),
+            code, out, err = self._process(argv + ['-'], stdin=prompt, cwd=cwd,
                                          timeout=timeout, cancel=cancel)
             usage, problem = {}, ''
             for event in json_lines(out):

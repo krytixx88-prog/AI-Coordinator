@@ -77,11 +77,12 @@ def test_antigravity_quota_and_connection_are_read_without_a_call():
 
 
 def test_antigravity_answers_are_accepted_only_when_successful(monkeypatch, tmp_path):
-    agent, answer = AntigravityAgent('agy'), {'status': 'SUCCESS', 'response': 'ok', 'usage': {'output_tokens': 4}}
+    from test_agents import TOOL, asked
+    agent, answer = AntigravityAgent(TOOL), {'status': 'SUCCESS', 'response': 'ok', 'usage': {'output_tokens': 4}}
     agent.status = lambda: AgentStatus('ready', '')
     seen = []
     monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (
-        seen.append((argv, k['stdin'])), (0, json.dumps({'event': 'result', 'result': answer}), ''))[1])
+        seen.append((asked(argv, k), k['stdin'])), (0, json.dumps({'event': 'result', 'result': answer}), ''))[1])
     done = agent.run('bonjour', cwd=tmp_path)
     assert done.text == 'ok' and done.cost is None and '--sandbox' in seen[0][0] and 'bonjour' in seen[0][1]
     answer.update(status='ERROR', error='Individual quota reached. Resets in 108h5m57s')

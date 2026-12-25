@@ -25,6 +25,7 @@ class CoordinationService:
         self.store = store
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        mxc.follow(self._read("enceinte.json"))     # jamais changé pendant une mission : lu à l'ouverture seulement
         self.pool = AgentPool(self.data_dir / "agents.json", agents)
         self.runs = RunStore(self.data_dir / "missions.db")
         self._changes: dict = {}    # documents modifiés, recomptés à chaque lecture du dossier
@@ -804,6 +805,26 @@ class CoordinationService:
 
         return load_kept(self.data_dir / name) or {}
 
+    def enclosure_choice(self) -> dict:
+        """Protection MXC : choix enregistré, état de cette ouverture, et motif si elle ne peut pas être activée."""
+        import mxc
+
+        try:
+            mxc.engine()
+            why = ""
+        except OSError as exc:
+            why = str(exc)
+        return {"chosen": mxc.accepted(self._read("enceinte.json")), "running": mxc.enabled(), "problem": why, "notice": mxc.NOTICE}
+
+    def choose_enclosure(self, active: bool) -> None:
+        """Accord de l'utilisateur, daté et lié au texte montré ; s'applique à la prochaine ouverture."""
+        import mxc
+        from agents import keep
+
+        if active:
+            mxc.engine()
+        keep(self.data_dir / "enceinte.json", {"active": active, "texte": mxc.consent(), "decide_le": time.time()}, indent=1)
+
     def _save(self, name: str, key: str, value) -> None:
         from agents import keep_one
 
@@ -1295,7 +1316,10 @@ class CoordinationService:
 
         now = now if now is not None else time.time()
         if not self._balaye:
+            import mxc
+
             self._balaye = True
+            mxc.sweep()
             self.engine.sweep()
         resumed = []
         if any(run["state"] == "running" and run["id"] in self._active and not self.executing(run["id"])

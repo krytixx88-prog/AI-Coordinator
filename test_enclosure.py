@@ -93,7 +93,12 @@ def test_nothing_passes_the_walls_and_the_usual_work_goes_on(tmp_path, monkeypat
 
 def test_without_walls_nothing_runs(tmp_path, monkeypatch):
     root = project(tmp_path, a_py="open('trace', 'w').write('x')")
-    monkeypatch.setattr(enclosure, '_grant', lambda *a: (_ for _ in ()).throw(enclosure.NoWalls('essai')))
+    def refuse(*_):
+        raise enclosure.NoWalls('essai')
+    if enclosure.mxc.enabled():
+        monkeypatch.setattr(enclosure.mxc, 'engine', refuse)
+    else:
+        monkeypatch.setattr(enclosure, '_grant', refuse)
     result = run(root, sys.executable, 'a.py')
     assert result['status'] == 'error' and 'Non lancé' in result['output'] and not (root / 'trace').exists()
     assert [p.name for p in tmp_path.iterdir()] == ['projet']
@@ -155,7 +160,7 @@ def test_installed_packages_are_lent_read_only_and_a_build_comes_before_the_test
     results = run_commands(root, [(c, None) for c in commands], threading.Event(), limit=60)
     assert [r['status'] for r in results] == ['passed', 'passed'], results
     assert 'PERCEE' not in results[0]['output'] and package.read_text() == 'module.exports=7'
-    kept = enclosure.mirror(root / 'node_modules')
+    kept = root / 'node_modules' if enclosure.mxc.enabled() else enclosure.mirror(root / 'node_modules')      # what was lent
     assert (kept / 'un-paquet/index.js').read_text() == 'module.exports=7'     # the link was removed, not followed
 
 

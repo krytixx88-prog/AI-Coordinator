@@ -14,6 +14,23 @@ from agents import (AgentError, AgentPool, AgentStatus, ClaudeAgent, CodexAgent,
 from test_orchestrator import Scripted
 
 
+TOOL = sys.executable      # any real program: these tests never start it
+
+
+def asked(argv, options):
+    """The tool's own command, also when it was handed to the enclosure on trial: the same demands apply there."""
+    if '--config-env' not in argv:
+        return argv
+    import base64
+    import ctypes
+    line = json.loads(base64.b64decode(options['env']['MXC_CONFIG_BASE64']))['process']['commandLine']
+    split, count = ctypes.windll.shell32.CommandLineToArgvW, ctypes.c_int()
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    words = split(ctypes.c_wchar_p(line), ctypes.byref(count))
+    words = [words[i] for i in range(count.value)]
+    return words[words.index(TOOL):]
+
+
 def limits(used, *, credits=False, allowed=True):
     return {'ordinaryUsageAllowed': allowed, 'rateLimits': {
         'primary': {'usedPercent': 1, 'windowDurationMins': 300, 'resetsAt': 1798054421},
@@ -50,7 +67,7 @@ def test_only_free_opencode_models():
 def opencode(monkeypatch, *events, code=0):
     text = '\n'.join(json.dumps(e) for e in events)
     monkeypatch.setattr(agents, 'run_process', lambda *a, **k: (code, text, ''))
-    return OpenCodeAgent('x')
+    return OpenCodeAgent(TOOL)
 
 
 def test_reported_cost_is_an_error(monkeypatch, tmp_path):
@@ -82,10 +99,10 @@ def test_claude_requires_a_subscription(monkeypatch, info, state):
 def test_claude_command_has_no_shell_and_reads_structured_output(monkeypatch, tmp_path):
     seen = {}
     def fake(argv, **k):
-        seen['argv'] = argv
+        seen['argv'] = asked(argv, k)
         return 0, json.dumps({'type': 'result', 'result': '', 'structured_output': {'n': 1}}), ''
     monkeypatch.setattr(agents, 'run_process', fake)
-    result = ClaudeAgent('x').run('x', cwd=tmp_path, mode='write', schema={'type': 'object'})
+    result = ClaudeAgent(TOOL).run('x', cwd=tmp_path, mode='write', schema={'type': 'object'})
     assert result.data == {'n': 1} and result.cost is None
     assert seen['argv'][seen['argv'].index('--tools') + 1] == 'Read,Grep,Glob,Edit,Write'
 
@@ -98,7 +115,7 @@ def claude_answer(monkeypatch, **info):
                  'modelUsage': {'petit': {'outputTokens': 1}, 'grand': {'outputTokens': 9}}}]
     monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (
         0, json.dumps({'loggedIn': True, 'authMethod': 'claude.ai'}) if 'auth' in argv else '\n'.join(map(json.dumps, messages)), ''))
-    return ClaudeAgent('x')
+    return ClaudeAgent(TOOL)
 
 
 def test_claude_proves_no_extra_billing_and_reports_model_and_quota(monkeypatch, tmp_path):
@@ -114,7 +131,7 @@ def test_claude_quota_survives_a_restart_and_a_disabled_agent_is_named(monkeypat
     agent = claude_answer(monkeypatch, unifiedWindows=windows)
     AgentPool(tmp_path / 'agents.json', [agent])
     agent.run('x', cwd=tmp_path)
-    again = AgentPool(tmp_path / 'agents.json', [ClaudeAgent('x')])
+    again = AgentPool(tmp_path / 'agents.json', [ClaudeAgent(TOOL)])
     assert again.status('claude').quota.startswith('5 h : 50 % utilisé (renouvellement le ')
     again.set_enabled('claude', False)
     with pytest.raises(AgentError, match='désactivé dans Agents'):
@@ -295,8 +312,8 @@ def test_a_long_answer_is_written_once_and_only_an_empty_list_may_be_left_out(mo
               'properties': {'objective': {'type': 'string'}, 'risks': {'type': 'array', 'items': {'type': 'string'}}}}
     seen, answer = [], ['{"objective": "x"}']
     monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (
-        seen.append(argv), (0, json.dumps({'type': 'result', 'result': answer[0]}), ''))[1])
-    agent = ClaudeAgent('x')
+        seen.append(asked(argv, k)), (0, json.dumps({'type': 'result', 'result': answer[0]}), ''))[1])
+    agent = ClaudeAgent(TOOL)
     light = agent.lighter()
     assert light.run('x', cwd=tmp_path, schema=schema).data == {'objective': 'x', 'risks': []}
     assert '--json-schema' not in seen[-1] and light.effort == agent.write_effort and not agent.once
@@ -365,6 +382,7 @@ def test_codex_gives_its_return_date_even_when_the_refusal_has_none(monkeypatch)
     agent, back = CodexAgent(executable='x'), time.time() + 5000
     states = iter([AgentStatus('ready', 'ok'), AgentStatus('quota', 'épuisé', reset_at=back)])
     monkeypatch.setattr(agent, 'status', lambda: next(states))
+    monkeypatch.setattr(agent, '_check_shield', lambda: None)
     monkeypatch.setattr(agent, '_process', lambda *a, **k: (1, json.dumps({'type': 'turn.failed', 'error': 'usage limit reached'}), ''))
     with pytest.raises(AgentError) as refused:      # the error is a text here: it used to crash
         agent._run('p', '.', 'read', None, 5, None)

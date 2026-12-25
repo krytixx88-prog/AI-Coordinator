@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .. import __version__
 from ..models import ProjectHomeSummary
@@ -41,6 +41,15 @@ class SettingsView(QWidget):
             self._row(column, "data", "Données de l'application", str(folder), "Ouvrir le dossier",
                       lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
         if folder is not None:
+            self.enclosure = DisclosureRow("Protection MXC, à l'essai", show_top_hairline=False)
+            self.enclosure_state = label("", "muted")
+            self.enclosure.body_layout.addWidget(self.enclosure_state)
+            self.enclosure_btn = QPushButton()
+            self.enclosure_btn.setObjectName("LinkButton")
+            self.enclosure_btn.clicked.connect(self._choisir_enceinte)
+            self.enclosure.body_layout.addWidget(self.enclosure_btn, 0, Qt.AlignmentFlag.AlignLeft)
+            column.addWidget(self.enclosure)
+            self._enceinte()
             self.diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
             self.diagnostic.body_layout.addWidget(label(
                 "AI Coordinator note sur ce PC ses missions, attentes, erreurs et lenteurs, sans le texte de vos demandes ni votre code. "
@@ -57,6 +66,33 @@ class SettingsView(QWidget):
         column.addStretch()
         zone.setWidget(body)
         outer.addWidget(zone, 1)
+
+    def _enceinte(self) -> None:
+        """État réel : ce qui protège cette ouverture, puis ce qui changera à la prochaine."""
+        state = self._vm.coordination.enclosure_choice()
+        chosen, running = state["chosen"], state["running"]
+        text = ("Activée. Des informations techniques sont envoyées à Microsoft à chaque lancement d'une IA ou d'une commande." if running else
+                "Désactivée. Rien n'est envoyé à Microsoft. Les tests de vos projets restent isolés par Windows.")
+        if chosen != running:
+            text += " Elle sera " + ("activée" if chosen else "désactivée") + " à la prochaine ouverture d'AI Coordinator."
+        if state["problem"]:
+            text += f" Activation impossible : {state['problem']}."
+        self.enclosure_state.setText(text)
+        self.enclosure_btn.setText("Désactiver" if chosen else "Lire les conditions et activer")
+        self.enclosure_btn.setEnabled(chosen or not state["problem"])
+
+    def _choisir_enceinte(self) -> None:
+        service = self._vm.coordination
+        state = service.enclosure_choice()
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        try:
+            if state["chosen"]:
+                service.choose_enclosure(False)
+            elif QMessageBox.question(self, "Activer la protection MXC ?", state["notice"] + "\n\nActiver ?", yes | no, no) == yes:
+                service.choose_enclosure(True)     # Entrée ne donne jamais un accord
+        except OSError as exc:
+            QMessageBox.warning(self, "Choix non enregistré", str(exc))
+        self._enceinte()
 
     @staticmethod
     def _rapports(folder) -> None:
@@ -90,6 +126,8 @@ class SettingsView(QWidget):
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
+        if hasattr(self, "enclosure"):
+            self._enceinte()
         self._technique()
 
     def _technique(self) -> None:

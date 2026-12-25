@@ -1,20 +1,22 @@
-"""Microsoft's process container (MXC), on trial: off unless AI_COORDINATOR_ENCEINTE says ``mxc``.
+"""Microsoft's process container (MXC), on trial: off unless the user turned it on in Paramètres (or a test asks for it).
 
 Windows holds the walls, MXC only asks for them: nothing is copied, no right is changed on the user's files. Two
 enclosures never meet. The one of an agent lends its sign-in file, read-only, and a relay to its provider alone; the
 one of commands and tests has neither. When the container cannot be built, nothing runs.
 
 MXC tells Microsoft that a container started and ended, with its duration and exit code, never its content; this
-cannot be switched off in MXC. Hence a trial, until the user decides (docs/VALIDATION_V1.md).
+cannot be switched off in MXC. The user accepted it on 25/12/2026 provided it is said (``NOTICE``) and MXC chosen, not imposed.
 """
 from __future__ import annotations
 
 import base64
+import ctypes
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -39,7 +41,17 @@ if /i "%~1"=="/pid" (powershell -NoProfile -Command "Stop-Process -Force -ErrorA
 shift
 goto next
 """
+NOTICE = """MXC est un programme de Microsoft. Il isole chaque IA, et chaque commande qu'elle demande, du reste de votre PC.
+
+Ce qui est envoyé à Microsoft
+À chaque lancement : la version de MXC, le résultat, un code de fin, la durée, un type d'erreur et des numéros aléatoires. Selon Microsoft, jamais vos fichiers, vos demandes, vos commandes, vos dossiers ni vos comptes. L'envoi passe par le service de diagnostic de Windows. MXC ne permet pas de le couper ; sans MXC, rien de cela n'est envoyé.
+
+Ce qui reste ouvert
+Quelques programmes de ce PC restent joignables depuis l'enceinte, dont NVIDIA App si elle est installée. Un projet rangé dans AppData peut être refusé. Antigravity n'est pas utilisé dans ce mode ; Codex ne l'est que dans ce mode.
+
+C'est un essai, pas une protection garantie. Le choix s'applique à la prochaine ouverture d'AI Coordinator et peut être annulé ici à tout moment."""
 _checked = {}
+_choice = {'on': False}
 
 
 class Refused(OSError):
@@ -47,7 +59,23 @@ class Refused(OSError):
 
 
 def enabled():
-    return os.name == 'nt' and os.environ.get('AI_COORDINATOR_ENCEINTE', '').lower() == 'mxc'
+    return os.name == 'nt' and (os.environ.get('AI_COORDINATOR_ENCEINTE', '').lower() == 'mxc' or _choice['on'])
+
+
+def follow(choice):
+    """The user's recorded choice, read when the application opens: never changed under a running mission.
+
+    An agreement is worth for the version and the text that were shown.
+    """
+    _choice['on'] = accepted(choice)
+
+
+def accepted(choice):
+    return bool(choice.get('active')) and choice.get('texte') == consent()
+
+
+def consent():
+    return hashlib.sha256((VERSION + NOTICE).encode()).hexdigest()[:16]
 
 
 def engine():
@@ -76,14 +104,37 @@ def folder():
     return HOME
 
 
+def new_home(kind):
+    """Named after the program that uses it, so that what a sudden stop leaves is recognised at once."""
+    return HOME / f'{kind}-{os.getpid()}-{uuid4().hex[:12]}'
+
+
+def _running(pid):
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel.OpenProcess(0x100000, False, pid)      # SYNCHRONIZE
+    if not handle:
+        return ctypes.get_last_error() != 87      # 87: no such program; anything else is not a proof
+    try:
+        return kernel.WaitForSingleObject(ctypes.c_void_p(handle), 0) != 0
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
 def sweep():
-    """Folders left by a sudden stop. Those of agents may hold a sign-in: gone as soon as no call can still use them."""
-    for path in HOME.glob('*') if HOME.is_dir() else ():
+    """What a sudden stop left: at once when its program has ended, else after a day. Links are removed, never followed."""
+    for path in HOME.glob('*') if os.name == 'nt' and HOME.is_dir() else ():
         try:
-            if path.stat().st_mtime < time.time() - (BACKSTOP_S + 600 if path.name.startswith('ia-') else 86400):
-                shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink()
+            owner = re.fullmatch(r'(?:ia|enceinte)-(\d+)-[0-9a-f]{12}', path.name)
+            if path.stat().st_mtime < time.time() - 86400 or owner and not _running(int(owner[1])):
+                shutil.rmtree(path, onexc=_retry) if path.is_dir() else path.unlink()
         except OSError:
             continue
+
+
+def _retry(function, target, _):
+    os.chmod(target, stat.S_IWRITE)      # Git marks its files read-only
+    function(target)
 
 
 def environment(own, tools=()):
@@ -141,7 +192,7 @@ class AgentWalls:
 
     def __init__(self, agent, argv, cwd, *, write=False, shared=(), extra=None):
         self.agent, self.given, self.cwd, self.write, self.shared, self.extra = agent, list(argv), Path(cwd), write, shared, extra or {}
-        self.home, self.relay = HOME / ('ia-' + uuid4().hex[:12]), None
+        self.home, self.relay = new_home('ia'), None
 
     def __enter__(self):
         tool = Path(self.given[0]).resolve()

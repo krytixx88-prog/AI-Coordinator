@@ -294,3 +294,86 @@ def test_a_whole_mission_with_the_agents_and_the_commands_each_in_their_own_encl
     assert chain.execute(run_id) == 'delivered', runs.run(run_id)['message']
     assert (WRITE, 'ECRIT') in tried and {m: s for m, s in tried} == {READ: 'LECTURE', WRITE: 'ECRIT'}
     assert 'b + a' in (root / 'calc.py').read_text() and not list((place / 'enceintes').iterdir())
+
+
+@WALLS
+def test_a_killed_application_leaves_no_enclosed_program_and_its_folder_goes_at_the_next_start(place):
+    """The sign-in is lent, never copied; the key of the relay dies with the application."""
+    work, sign, kept = place / 'travail', place / 'connexion.json', place / 'garde'
+    for folder in (work, kept):
+        folder.mkdir()
+    (kept / 'a.txt').write_text('intact')
+    sign.write_text('JETON-TEMOIN')
+    loop = "import os,time\nprint(open(%r).read())\nwhile 1:\n open('vie.txt','a').write('x'); time.sleep(.1)" % str(sign)
+    app = f"""import sys
+sys.path[:0] = [{str(Path(mxc.__file__).parent)!r}]
+from pathlib import Path
+import mxc, test_mxc
+mxc.HOME = Path({str(mxc.HOME)!r})
+test_mxc.Hostile({loop!r}, Path({str(sign)!r})).run('', cwd=Path({str(work)!r}), mode='write', timeout=60)"""
+    running = subprocess.Popen([sys.executable, '-c', app])
+    try:
+        for _ in range(200):
+            if (work / 'vie.txt').exists():
+                break
+            time.sleep(.1)
+        left = next(mxc.HOME.glob('ia-*'))
+        mxc.sweep()
+        assert left.is_dir()      # still in use: never removed
+    finally:
+        running.kill()
+        running.wait()
+    time.sleep(1.5)
+    size = (work / 'vie.txt').stat().st_size
+    time.sleep(1)
+    assert size and (work / 'vie.txt').stat().st_size == size
+    assert not [p for p in left.rglob('*') if p.is_file() and b'JETON-TEMOIN' in p.read_bytes()]
+    import _winapi
+    _winapi.CreateJunction(str(kept), str(left / 'lien'))
+    mxc.sweep()
+    assert not left.exists() and (kept / 'a.txt').read_text() == 'intact' and sign.read_text() == 'JETON-TEMOIN'
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows')
+def test_codex_only_works_behind_its_own_closed_protection(monkeypatch, tmp_path):
+    """Always its MXC sandbox, never a wider one; its commands read the project only. Without MXC: no call, quota still shown."""
+    codex = agents.CodexAgent(str(tmp_path / 'codex.exe'))
+    for mode, right in ((READ, 'read'), (WRITE, 'write')):
+        said = ' '.join(codex._shield(mode))
+        assert 'windows.sandbox="mxc"' in said and 'danger' not in said and 'elevated' not in said and ':root' not in said
+        assert '-s ' not in said and '":workspace_roots"={"."="%s"}' % right in said and 'network={enabled=false}' in said
+    calls = []
+    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (calls.append(argv), (0, 'Logged in using ChatGPT', ''))[1])
+    monkeypatch.setattr(codex, 'rate_limits', lambda: {'rateLimits': {
+        'primary': {'usedPercent': 7, 'windowDurationMins': 300}, 'credits': {'hasCredits': False}}})
+    monkeypatch.setattr(mxc, 'enabled', lambda: False)
+    state = codex.status()
+    assert state.state == 'unavailable' and '7 %' in state.quota and 'MXC' in state.detail
+    with pytest.raises(AgentError) as refused:
+        codex.run('x', cwd=tmp_path)
+    assert refused.value.kind == 'unavailable' and not [a for a in calls if 'exec' in a]
+    monkeypatch.setattr(mxc, 'enabled', lambda: True)
+    assert codex.status().ready
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows')
+def test_codex_is_not_called_when_its_protection_does_not_start(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(mxc, 'enabled', lambda: True)
+    monkeypatch.setattr(mxc, 'HOME', tmp_path)
+    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (calls.append(argv), (1, '', 'refus'))[1])
+    monkeypatch.setattr(agents.CodexAgent, 'status', lambda self: agents.AgentStatus('ready', 'ok', paid_credits=False))
+    with pytest.raises(AgentError) as refused:
+        agents.CodexAgent(str(tmp_path / 'codex.exe')).run('x', cwd=tmp_path)
+    assert refused.value.kind == 'unavailable' and 'protection' in str(refused.value)
+    assert len(calls) == 1 and 'sandbox' in calls[0] and 'exec' not in calls[0]
+
+
+def test_the_choice_needs_the_agreement_given_to_this_text_and_version(monkeypatch):
+    monkeypatch.delenv('AI_COORDINATOR_ENCEINTE', raising=False)
+    monkeypatch.setattr(mxc, '_choice', {'on': False})
+    monkeypatch.setattr(mxc.os, 'name', 'nt')
+    for choice, expected in (({}, False), ({'active': True}, False), ({'active': True, 'texte': 'ancien'}, False),
+                             ({'active': False, 'texte': mxc.consent()}, False), ({'active': True, 'texte': mxc.consent()}, True)):
+        mxc.follow(choice)
+        assert mxc.enabled() is expected
