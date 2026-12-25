@@ -330,7 +330,13 @@ def relais(e):
     suite = vus[n + 1] if n is not None and n + 1 < len(vus) else None
     e.exige('une autre IA a repris', suite and suite['ia'] != vus[n]['ia'], [v['ia'] for v in vus])
     if suite:
-        e.exige('elle a reçu le travail commencé et la raison de la coupure', 'coupure injectée' in suite['recu'] and all(l in suite['recu'].replace('\\"', '"') for l in vus[n]['ajouts'][:3]))
+        # Le travail transmis est du JSON : il se lit décodé, sinon une ligne avec « \\ » ou une tabulation semble absente.
+        transmis = json.JSONDecoder().raw_decode(suite['recu'], suite['recu'].index('{', suite['recu'].index('--- TENTATIVE PRÉCÉDENTE')))[0] if '--- TENTATIVE PRÉCÉDENTE' in suite['recu'] else {}
+        recu = (transmis.get('travail_partiel') or {}).get('difference', '')
+        # Un simple changement de fin de ligne fait paraître « ajoutées » des lignes que le projet avait déjà.
+        deja = '\n'.join(P.NOEUD.values())
+        perdues = [l for l in vus[n]['ajouts'] if l not in recu and l not in deja]
+        e.exige('elle a reçu le travail commencé et la raison de la coupure', 'coupure injectée' in json.dumps(transmis, ensure_ascii=False) and recu and not perdues, {'perdues': perdues[:5], 'recu': recu[:1500]})
         final = git(root, 'show', f"{run['branch']}:duree.js") if run['state'] == 'delivered' else ''
         e.mesures |= {'ia': [v['ia'] for v in vus], 'delai_relais_s': round(suite['le'] - vus[n]['fin'], 2), 'consigne': [len(v['recu']) for v in vus],
                       'lignes_reprises': f"{sum(l in final for l in vus[n]['ajouts'])} sur {len(vus[n]['ajouts'])}",

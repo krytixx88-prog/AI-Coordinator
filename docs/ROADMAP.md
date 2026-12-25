@@ -26,7 +26,8 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 2. Première des trois missions de clôture, dans l'application installée (QF4) ; compte : 0 sur 3.
 3. Chaîne à deux IA avancées avec contrôle indépendant : Codex après le 26/12 à 23 h 39 (QF3).
 4. Écart de temps avec l'usage direct à accepter ou non (F4, QF10).
-5. Essais différés : nuit complète, redémarrage du PC, désinstallation, autre PC.
+5. Enfermer aussi les IA (D44) : essai de MXC fait le 25/12, arbitrage attendu.
+6. Essais restants : sept heures en cours, redémarrage du PC, autre PC.
 
 Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12. Contexte, choix des IA et expériences : mécanismes existants consolidés à la demande de l'utilisateur, livrés dans la prochaine version ; le reste demande son accord.
 
