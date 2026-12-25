@@ -515,6 +515,21 @@ Fabriquée, puis **installée le 25 décembre après 14 h 06**, sur accord ([dé
 
 **Pour le contrôle réel** : MXC activé dans Paramètres puis application rouverte et laissée ouverte, PC allumé, quota de Codex revenu à 23 h 39. Avec la rc12, Codex ne lirait que les modifications jointes à la demande : ses commandes sont refusées, il ne peut pas vérifier le code.
 
+### Défauts résiduels recherchés sans quota, 25 décembre 2026
+Journal local complet (19 ouvertures, rc4 à rc13), relevé de la rc12 et essais sur copie des données. Aucune vraie IA, rc13 installée non modifiée, aucun critère changé. Preuves : `~/.ai-coordinator/qualification/residuel-rc13-20261225`.
+
+| Constat | Critère | Mesure | Suite |
+|---|---|---|---|
+| Écran figé en rouvrant le projet déjà actif, par la page Projets ou par Qualité | QF10 | 1,7 s, dossier relu sur le fil de l'écran ; cible 0,5 s | **Corrigé** : 0,10 à 0,13 s, lecture en arrière-plan. Test qui échoue sur l'ancien code |
+| Copie isolée d'un outil gardée après la disparition de l'outil | QF10, QF12 | 15 copies orphelines trouvées, toutes de nos tests ; pour un vrai projet, jusqu'à 700 Mo chacune | **Corrigé** : retirée à l'ouverture ; un disque débranché ne compte pas. Les copies faites avant, et jamais réutilisées, restent |
+| Dossiers temporaires laissés par les tests d'écran | — | 3 957 dossiers, 90 Mo ; outil de développement seulement | **Corrigé** : aucun après une série ; anciens retirés |
+| Retards de l'écran au repos, rc12 | QF10 | 20 en 16 h 30, de 0,33 à 0,70 s, dont 13 au-dessus de 0,5 s | **Cause non établie, rien corrigé.** Ni la charge du PC, ni un événement Windows, ni les tâches de fond rejouées douze fois plus vite ne les reproduisent |
+| 738 s hors de toute étape, mission `31111c0a` | QF7 | Mission faite avec la rc4 | Déjà corrigé : la mesure de départ a sa propre étape |
+
+**Sans défaut trouvé.** Changement d'écran : 4 à 86 ms. Ouverture : fenêtre en 0,45 s. Dix essais du banc sur dix ; trois endurances d'une minute, dont deux avec 25 arrêts brutaux, dans les deux enceintes : aucune perte, mémoire de 46 à 49 Mo. rc12 au repos : 0,2 % d'un cœur, mémoire stable. Suite du dépôt : 684 réussis, 1 ignoré, avec et sans MXC.
+
+Les corrections sont publiées, **pas installées**.
+
 ### Essais de l'utilisateur pour la V1, rc13
 Trois séances regroupent les essais restants. Critères inchangés. Quota estimé d'après les missions déjà mesurées, non garanti. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
 

@@ -243,7 +243,7 @@ class MainWindow(QMainWindow):
         self.dashboard_view.keep_draft()
         self._vm.set_active_project(str(project_id) if project_id else None)
         self._sync_project_combo()
-        self._update_home_and_quality()
+        self._montrer_puis_relire()
         if not stay:
             self.navigate_to("dashboard")
 
@@ -256,7 +256,14 @@ class MainWindow(QMainWindow):
         project = self._vm.get_active_project()
         if project is not None and self._vm.coordination is not None:
             CleanupDialog(self._vm.coordination, project.root_path, self).exec()
-            self._update_workspace()
+            self._reread(quiet=True)
+
+    def _montrer_puis_relire(self) -> None:
+        """Projet déjà lu : l'écran répond avec ce qui est connu, le dossier est relu ensuite (1,7 s sur FICSIT AI)."""
+        lu, project = self._workspace[0], self._vm.get_active_project()
+        self._update_home_and_quality(reread=False)
+        if project is not None and project.root_path and project.root_path == lu:
+            self._reread(quiet=True)
 
     def _update_workspace(self, *, reread: bool = True) -> None:
         """``reread=False`` : naviguer ou suivre une mission ne relit pas le dossier du projet."""
@@ -338,7 +345,7 @@ class MainWindow(QMainWindow):
     def _open_quality_for_project(self, project_id: str) -> None:
         self._vm.set_active_project(project_id)
         self._sync_project_combo()
-        self._update_home_and_quality()
+        self._montrer_puis_relire()
         self.navigate_to("quality")
 
     def _sync_project_combo(self) -> None:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 import threading
@@ -30,12 +29,13 @@ class CoordinationGuiTests(unittest.TestCase):
         from ai_coordinator_gui.app import build_viewmodel
         from ai_coordinator_gui.main_window import MainWindow
         from coordinator import Store
+        from enclosure import remove_tree
         from test_orchestrator import Scripted, good, sh
 
         self.AgentError = AgentError
         self.app = QApplication.instance() or QApplication([])
         self.tmp = Path(tempfile.mkdtemp(prefix="aic_gui_"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(remove_tree, self.tmp)      # Git protège ses fichiers : une suppression simple les laissait
         self.root = self.tmp / "projet"
         self.root.mkdir()
         self.sh = sh
@@ -605,6 +605,26 @@ class CoordinationGuiTests(unittest.TestCase):
         for attendu in ("Indisponible", "Codex attend la protection MXC", "Paramètres", "rouvrir AI Coordinator"):
             self.assertIn(attendu, textes)
         self.assertNotIn("Disponible le", textes)
+
+    def test_rouvrir_le_projet_actif_ne_fige_pas_l_ecran(self) -> None:
+        import threading
+
+        self.attendre(lambda: not (self.win._workspace[1] or {"partial": True}).get("partial") and not self.win._read_runner.busy())
+        service, lus = self.vm.coordination, []
+        lire = service.workspace
+
+        def suivi(project_id, root, known=None):
+            if known is None:
+                lus.append(threading.current_thread() is threading.main_thread())
+            return lire(project_id, root, known)
+
+        actif = self.vm.active_project_id
+        with patch.object(service, "workspace", side_effect=suivi):
+            for action in (self.win._open_project, self.win._open_quality_for_project):
+                lus.clear()
+                action(actif)
+                self.attendre(lambda: lus and not self.win._read_runner.busy())
+                self.assertEqual(lus, [False])      # relu une fois, jamais sur le fil de l'écran
 
     def test_la_protection_mxc_attend_un_accord_eclaire_et_la_prochaine_ouverture(self) -> None:
         import mxc

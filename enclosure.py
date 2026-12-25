@@ -122,8 +122,26 @@ def mirror(folder, finish=None, salt=''):
                         remove_tree(old)
                     except OSError:
                         pass            # still in use
+        origin = MIRRORS / 'origines' / target.name
+        if not origin.is_file():
+            origin.parent.mkdir(exist_ok=True)
+            origin.write_text(str(folder), encoding='utf-8')
         _known[folder, salt] = (time.monotonic(), target)
         return target
+
+
+def sweep_mirrors():
+    """Copies whose tool no longer exists: a project deleted with its packages would keep its space for ever."""
+    for mark in (MIRRORS / 'origines').glob('*'):
+        try:
+            tool, made = Path(mark.read_text(encoding='utf-8')), MIRRORS / mark.name
+            if made.is_dir() and (tool.is_dir() or not Path(tool.anchor).exists()):      # a disk unplugged is not a tool deleted
+                continue
+            if tool.is_absolute():
+                remove_tree(made)
+                mark.unlink()
+        except (OSError, ValueError):
+            continue        # still in use
 
 
 def _start_file(made):

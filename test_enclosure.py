@@ -293,3 +293,19 @@ def test_a_long_document_is_cut_to_what_the_request_needs_and_the_cut_is_said():
     cut = utile_a('Ajoute un export pour tableur', text)
     assert len(cut) < 4500 < len(text) and 'point-virgule' in cut and '[Extrait' in cut and 'Lot 7' in cut
     assert utile_a('x', 'court') == 'court'
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows')
+def test_the_copy_of_a_tool_goes_with_the_tool(tmp_path, monkeypatch):
+    monkeypatch.setattr(enclosure, 'MIRRORS', tmp_path / 'moteurs')
+    kept, gone, disk = tmp_path / 'outil', tmp_path / 'projet/node_modules', tmp_path / 'debranche'
+    copies = []
+    for tool in (kept, gone, disk):
+        tool.mkdir(parents=True)
+        (tool / 'a.js').write_text('1')
+        copies.append(enclosure.mirror(tool))
+    (tmp_path / 'moteurs/origines' / copies[2].name).write_text(r'Q:\outil')      # its disk is not there today
+    shutil.rmtree(gone.parent)
+    enclosure.sweep_mirrors()
+    assert [c.is_dir() for c in copies] == [True, False, True] and (kept / 'a.js').read_text() == '1'
+    assert {m.name for m in (tmp_path / 'moteurs/origines').iterdir()} == {copies[0].name, copies[2].name}

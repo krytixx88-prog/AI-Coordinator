@@ -34,7 +34,7 @@ from reflection import git, head, outside
 from toolbox import findings
 import fiabilite
 import mxc
-from enclosure import MIRRORS, Enclosure, NoWalls, differences, fingerprint, remove_tree
+from enclosure import MIRRORS, Enclosure, NoWalls, differences, fingerprint, remove_tree, sweep_mirrors
 
 from ai_coordinator.executor.config import CommandSpec
 from ai_coordinator.executor.report import redact_secrets
@@ -1273,6 +1273,7 @@ class Orchestrator:
                     remove_tree(path)
             except OSError:
                 continue
+        sweep_mirrors()
 
     def _dir(self, run_id):
         return self.work / run_id[:8]
