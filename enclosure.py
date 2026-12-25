@@ -393,7 +393,7 @@ def fingerprint(root):
     Folders Git ignores (dependencies, caches) are left out; ignored files at the root, .env among them, are not.
     """
     root = Path(root)
-    done = _quiet(['git', *prefix(root), *SAFE_GIT, 'ls-files', '-z', '-co', '--exclude-standard'])
+    done = _quiet(['git', *prefix(root), 'ls-files', '-z', '-co', '--exclude-standard'])
     if done.returncode:
         raise OSError('fichiers du projet illisibles')
     names = {n for n in done.stdout.decode('utf-8', 'replace').split('\0') if n}

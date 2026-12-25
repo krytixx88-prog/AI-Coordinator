@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import time
+from functools import lru_cache
 from pathlib import Path
 
 HOME = Path.home() / '.ai-coordinator' / 'historiques'
@@ -36,8 +38,65 @@ def active(root):
 def prefix(root):
     """Git arguments that select the right history for this folder."""
     if active(root):
-        return ['-C', str(root), '--git-dir', str(folder(root)), '--work-tree', str(root)]
-    return ['-C', str(root)]
+        return ['-C', str(root), '--git-dir', str(folder(root)), '--work-tree', str(root), *SAFE_GIT]
+    return ['-C', str(root), *SAFE_GIT, *_without_filters(root)]
+
+
+# What a project may ask Git to start. Git obeys on a mere reading; a project from elsewhere must not decide.
+_FILTER = re.compile(r'filter\.(.+)\.(?:clean|smudge|process)', re.I | re.S)
+_DIAL = re.compile(r'core\.(?:sshcommand|gitproxy|askpass)|credential\.(?:.+\.)?helper'
+                   r'|remote\..+\.(?:uploadpack|receivepack|vcs)', re.I | re.S)
+# Well-known tools, called by their bare name, with plain arguments: ordinary projects need them.
+_KNOWN = re.compile(r"""git-(?:lfs|crypt)(?:\ [\w%.=-]+)*
+    |ssh(?:\ -i\ (?:"[^"$`\\]+"|'[^']+'|[\w./:~-]+)|\ -o\ ?IdentitiesOnly=(?:yes|no))*
+    |(?:manager|manager-core|store|cache|wincred|osxkeychain)?|!gh\ auth\ git-credential""", re.X)
+
+
+def _settings(root):
+    """{setting: value} written by the project itself, not by the user of this PC; starts nothing."""
+    done = subprocess.run(['git', '-C', str(root), 'config', '--includes', '--show-scope', '-z', '--list'], capture_output=True,
+                          timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    parts = done.stdout.decode('utf-8', 'surrogateescape').split('\0')
+    return [tuple(line.partition('\n')[::2]) for scope, line in zip(parts[::2], parts[1::2]) if scope in ('local', 'worktree')]
+
+
+def _foreign(root, kind):
+    return [(key, value) for key, value in _settings(root) if kind.fullmatch(key) and not _KNOWN.fullmatch(value.strip())]
+
+
+@lru_cache(maxsize=64)
+def _filters(root, _text):
+    names = dict.fromkeys(_FILTER.fullmatch(key)[1] for key, _ in _foreign(root, _FILTER))
+    if any('=' in name for name in names):      # Git could not be told to ignore it
+        raise ValueError('Réglage Git anormal dans ce projet : un filtre porte un nom interdit. Rien n’a été lancé.')
+    return tuple(part for name in names for key, value in (('clean', ''), ('smudge', ''), ('process', ''), ('required', 'false'))
+                 for part in ('-c', f'filter.{name}.{key}={value}'))
+
+
+def _without_filters(root):
+    """Options that switch off the project's own filters. Read again whenever its settings change."""
+    dot = Path(root) / '.git'
+    try:
+        text = (dot / 'config').read_bytes().lower() if dot.is_dir() else None
+    except OSError:
+        return ()
+    if text is not None and b'include' not in text and b'worktreeconfig' not in text:
+        return _filters(str(root), text) if b'filter' in text else ()
+    return _filters.__wrapped__(str(root), text)     # part of the settings is in another file
+
+
+def programs(root):
+    """Settings by which this project would start programs, and that the application ignores."""
+    if active(root):
+        return []
+    watch = [(k, v) for k, v in _settings(root) if k.lower() == 'core.fsmonitor'
+             and v.strip().lower() not in ('', 'true', 'false', 'yes', 'no', 'on', 'off', '0', '1')]
+    return list(dict.fromkeys(key for key, _ in [*watch, *_foreign(root, _FILTER)]))
+
+
+def dials(root):
+    """True when the project imposes its own program to reach its remote."""
+    return bool(_foreign(root, _DIAL))
 
 
 def source(root):
@@ -48,7 +107,7 @@ def source(root):
 def _git(root, *args, stdin=None):
     try:
         done = subprocess.run(
-            ['git', *prefix(root), *SAFE_GIT, '-c', 'user.name=AI Coordinator',
+            ['git', *prefix(root), '-c', 'user.name=AI Coordinator',
              '-c', 'user.email=ai-coordinator@localhost', '-c', 'commit.gpgsign=false', *args],
             input=stdin, capture_output=True, timeout=600,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -63,11 +122,11 @@ def versioned(root):
     """True when the folder itself has a history; a larger repository around it does not count."""
     if active(root):
         return True
-    done = subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], capture_output=True,
+    done = subprocess.run(['git', *prefix(root), 'rev-parse', '--verify', 'HEAD'], capture_output=True,
                           timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if done.returncode:
         return False
-    inside = subprocess.run(['git', '-C', str(root), 'rev-parse', '--show-prefix'], capture_output=True,
+    inside = subprocess.run(['git', *prefix(root), 'rev-parse', '--show-prefix'], capture_output=True,
                             timeout=30, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     return inside.returncode == 0 and not inside.stdout.strip()
 

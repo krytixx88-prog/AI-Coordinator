@@ -453,14 +453,14 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 
 | Lot | Domaines | État | Reste |
 |---|---|---|---|
-| 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | En cours | Voir le périmètre lu, ci-dessous |
-| 2. Robustesse | QF5, QF7, QF8 | En cours : défauts D1 à D36 corrigés et testés (D28 à D34 dans la rc12 installée ; D35 et D36 publiés, pas encore installés) | Reprise et relais réels |
-| 3. Intelligence et efficacité | QF1, QF3, QF10 | À faire | Coût du cadrage (F4), Codex le 26/12 |
-| 4. Ergonomie et performances | QF9, QF10 | À faire | Essais du lot 9, sans refonte |
-| 5. Qualification approfondie | QF1 à QF13 | Commencé : E6 à E9 | E1 à E5, E10, trois missions |
+| 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | Fait le 25/12, dernière [revue de maturité](#revue-de-maturité-technique-25-décembre-2026) comprise | — |
+| 2. Robustesse | QF5, QF7, QF8 | Défauts D1 à D48 corrigés et testés, sauf D44 qui attend l’activation de MXC ; ceux postérieurs à la rc13 sont dans la rc14 | Reprise et relais réels |
+| 3. Intelligence et efficacité | QF1, QF3, QF10 | Surcoût local évitable retiré ; cadrage et contrôle gardés (décision du 25/12) | Écart de durée à accepter ou non ; Codex le 26/12 |
+| 4. Ergonomie et performances | QF9, QF10 | Interface acceptée ; gels à l'ajout et à l'intégration corrigés | Missions 1 et 2 du [programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) |
+| 5. Qualification approfondie | QF1 à QF13 | E6 à E8 et sept heures d'essai faits | [Programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) : trois missions et essais automatiques |
 | 6. Consolidation finale | QF12, clôture | Non engagé | Conditions de clôture non remplies |
 
-**Défauts trouvés et corrigés le 24/12** (dans aucune version installée ; à livrer ensemble dans la prochaine). Cause commune des défauts D1 à D6 et D12 à D15 : un échec de lecture ou d'écriture traité comme une absence, sans le dire. Des défauts D7 à D9 : un texte d'erreur lu comme une phrase et non par ses champs.
+**Défauts trouvés et corrigés le 24/12**, tous livrés depuis. Cause commune des défauts D1 à D6 et D12 à D15 : un échec de lecture ou d'écriture traité comme une absence, sans le dire. Des défauts D7 à D9 : un texte d'erreur lu comme une phrase et non par ses champs.
 
 | N° | Défaut | Domaine, exigence | Correction et test |
 |---|---|---|---|
@@ -532,11 +532,11 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 | Point | Critères | Constaté | Reste |
 |---|---|---|---|
 | Résilience | QF5, QF7 ; Q4 à Q6 | Processus tué à des instants quelconques : campagnes d'une minute, 33 missions et 58 coupures, aucune perte ni doublon ; elles ont révélé D16 et D17. Disque plein, base non inscriptible, Git occupé, fichiers abîmés : testés | Réseau coupé pendant un vrai appel ; redémarrage du PC |
-| Sécurité | QF8 ; Q7 | Dossier privé, fichiers protégés et clés retirées : testés ; évasion refusée en réel (E9). **Limite :** les tests d'un projet, y compris ceux qu'une IA vient d'écrire, tournent avec vos droits Windows. La copie Git protège l'historique, elle n'enferme pas un programme | Pas d'enfermement par Windows ; E9 depuis la version installée |
+| Sécurité | QF8 ; Q7 | Dossier privé, fichiers protégés et clés retirées : testés ; évasion refusée en réel (E9). Depuis le 25/12, commandes et tests sont enfermés ; les IA aussi quand MXC est activé | Canal NVIDIA et activation par l'utilisateur ; E9 depuis la version installée |
 | Compréhension | QF1 | Exigences dispersées, contradictions, omissions : E6 réussi en réel sur douze énoncés piégés ; lecture par lots testée | Un second projet complexe réel |
 | Maturité | QF1, QF6 | 29 éléments faits de FICSIT AI confrontés à leurs sources : toutes existent, six preuves trop faibles (D20). Travaux anciens et missions comptés à part | — |
 | Endurance | QF7, QF10 ; Q10 | Douze minutes avec 147 coupures brutales : 66 missions livrées, aucune perte, aucun doublon, aucun processus ni fichier oublié. Pages de l'application, sur une copie des données réelles : 0,08 s au plus par clic, 0,6 s à l'ouverture. En continu, un seul processus : 162 missions, mémoire de 45 à 50 Mo, fils et poignées stables, 54 ko de données par mission. 300 missions anciennes ajoutent 0,05 s de calcul à une nouvelle | Nuit complète, avec l'interface |
-| Efficacité | QF10 | Comparaison réelle déjà faite (C17) : même qualité, 2,1 fois le temps d'un usage direct. Rien de neuf mesuré : l'essai E5 coûte trop de quota avant les essais prévus | E5 ; temps humain ; décision F4 |
+| Efficacité | QF10 | Comparaison réelle déjà faite (C17) : même qualité, 2,1 fois le temps d'un usage direct. Mesures suivantes dans [VALIDATION_V1](VALIDATION_V1.md#audit-des-douze-critères-qf10-et-hygiène-25-décembre-2026) | Temps humain ; écart à accepter ou non |
 | Architecture | Q8 | Cinq modules et trois fonctions sans aucun usage retirés, dont deux scripts d'essai qui appelaient un fournisseur sans passer par vos autorisations. Restent non raccordés : audit par lots (`audit_runner.py`), ancien parcours de cadrage de `viewmodels.py`, utilisé par ses seuls tests | Raccorder ou retirer ces deux mécanismes |
 
 **Anticipation.** Principe ajouté au [pilotage intelligent](PILOTAGE_INTELLIGENT.md) et aux consignes de réalisation et de contrôle données aux IA ; le cadrage le demandait déjà. Effet sur la qualité non encore mesuré avec de vraies IA.
@@ -551,15 +551,29 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 | UX10 clavier et états | Partiel | Neuf écrans : chaque commande visible est accessible par Tab et porte un nom. Parcours complet au clavier et lecteur d'écran non essayés | Agent |
 | UX1 temps humain | Non mesuré | Mesurer une demande réelle | Utilisateur |
 | Q1 performance | Mesuré | Médianes sur la copie des données : Projet 191 ms, Structure 170 ms, autres écrans moins de 10 ms, « Actualiser » 511 ms. Un seul PC, sans affichage réel | — |
-| Q2 réactivité | Amélioré | « Actualiser » lit le projet en arrière-plan : gel de 93 à 141 ms, contre 563 à 657. Changement de projet encore lu dans l'interface. Retard pendant une mission réelle : 0,33 à 0,39 s, deux fois en 11 min | Agent |
+| Q2 réactivité | Amélioré | « Actualiser » lit le projet en arrière-plan : gel de 93 à 141 ms, contre 563 à 657. Changement et ajout de projet, intégration : lus en arrière-plan depuis le 25/12. Retard pendant une mission réelle : 0,33 à 0,39 s, deux fois en 11 min | Agent |
 | Q3 ressources | Partiel | 38 cycles de neuf écrans et une lecture en 60 s : mémoire stable à 101 Mo, 926 éléments, 29 % d'un cœur ; au repos 3,7 %. Processus des agents non mesurés | Agent |
-| Q10 endurance | Non prouvé | Essai prolongé avec agents simulés ; durée de nuit à confirmer | Agent, accord |
-| Q4 à Q6 pannes, concurrence, données | Testé | Arrêt brutal et restauration sur la version installée non démontrés | Agent |
-| Q9 compatibilité | Partiel | Mise à jour prouvée ; fenêtre minimale à deux échelles (150 et 225 %) : aucun texte simple coupé. Désinstallation et autre PC non essayés | Agent, utilisateur |
+| Q10 endurance | Mesuré, IA simulées | Deux essais de sept heures le 25/12 : [résultats](VALIDATION_V1.md#rc14-et-endurance-25-décembre-2026) | — |
+| Q4 à Q6 pannes, concurrence, données | Testé | Arrêt brutal démontré sur le programme installé (rc10) et restauration d'une sauvegarde faite. Reste le redémarrage du PC | Utilisateur |
+| Q9 compatibilité | Partiel | Mise à jour prouvée ; fenêtre minimale à deux échelles (150 et 225 %) : aucun texte simple coupé. Cycle complet, désinstallation comprise, réussi le 25/12 ; autre PC non essayé | Utilisateur |
 | F3, F6, F7 plusieurs IA | Partiel | Chaîne avec deux IA avancées et relecture indépendante : Codex après le 26/12 à 23 h 39 | Quota |
 | F4 économie | Amélioré | Quatre modules : 2,1 fois le temps de Claude seul au lieu de 3,3 à 3,5 ; correction simple : 3,5 à 4,3 fois au lieu de 4 à 5,5 ; cible 1,2 non atteinte (C17). Reste le cadrage, moitié du temps (C18) | Décision |
 | F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |
 
+
+### Revue de maturité technique, 25 décembre 2026
+Demandée par l'utilisateur ; F1–F10, UX1–UX10 et Q1–Q10 confrontés au code, aux tests et aux documents. Seules les lacunes non couvertes sont listées.
+
+| N° | Constat | Exigence | Classement | Suite |
+|---|---|---|---|---|
+| D45 | Un fichier du projet ouvert dans un autre logiciel pendant l'intégration : une partie du résultat était écrite, l'application disait « Rien n'a été modifié », puis refusait de recommencer. Une suppression impossible était dite réussie | QF6, QF13 ; Q4, Q6 | **Bloquant** | Corrigé : fichiers vérifiés avant, remise en état après un échec. `test_a_project_file_open_elsewhere_never_leaves_half_a_result`, `test_a_join_cut_halfway_puts_the_project_back` |
+| D46 | Les réglages Git d'un projet venu d'ailleurs pouvaient lancer un programme dès son ajout. Les copies de mission étaient protégées, pas la lecture du projet | QF8 ; Q7 | Amélioration | Corrigé, accord du 25/12 : rien n'est lancé, le projet reste ajoutable, l'écran le dit. LFS, git-crypt et clés SSH d'un projet ordinaire gardés. `test_a_project_from_elsewhere_starts_nothing_and_is_still_accepted` |
+| D47 | Base abîmée ou plus récente : l'application ne s'ouvrait pas, message technique en anglais | QF7, QF9 ; Q4, UX10 | Amélioration | Corrigé, accord du 25/12 : message clair, reprise de la sauvegarde après accord, fichier abîmé gardé. `test_a_damaged_base_is_said_then_restored_with_agreement` |
+| D48 | Aucune sauvegarde automatique des bases | QF7 ; Q6 | Amélioration | Corrigé, accord du 25/12 : une copie vérifiée par jour où une base a changé, onze au plus par base, sur au moins trois semaines. `test_copies_are_bounded_and_nothing_else_is_ever_removed` |
+| — | Dossier d'un projet déplacé dit « Configuration invalide » ; Git absent pendant l'intégration dit « version introuvable » | UX8 | Amélioration, non faite | Après la V1 |
+| — | Fonctions très longues, `orchestrator.py` de 2 755 lignes, six façons d'appeler Git, audit par lots et ancien parcours de cadrage inutilisés, tests lancés sur un seul PC | Q8 | Évolution | Après la V1 |
+
+Sans perte constatée : base verrouillée quelques secondes, fichiers en lecture seule, base pleine, Git absent pendant une mission, projet déplacé puis remis, double ouverture.
 
 ### Intégration de MXC — expérimentale, désactivée
 Établi puis autorisé à titre expérimental le 25 décembre 2026 ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Doit remplacer l'enceinte actuelle, pas s'y ajouter ; les deux coexistent le temps de l'essai. Sert D44 et QF8.
@@ -591,6 +605,6 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 - Un lot n'est « démontré » qu'avec une preuve réelle inscrite dans [VALIDATION_V1.md](VALIDATION_V1.md).
 
 ## 6. Décisions à prendre
-1. **Demande de fusion n° 1.** Conseil : ne pas la fusionner telle quelle ; publier la 1.0.1 à partir de `8be0718`, la version installée.
+1. **Demande de fusion n° 1.** En attente : aucune fusion dans `main` avant l'accord final de l'utilisateur et la clôture de la V1.
 2. **Branche R2.** Conseil : demander à l'agent concerné de s'arrêter, puis reprendre ses tests au lot 3.
 3. **Agents à raccorder après Codex**, avec leurs conditions d'utilisation et de coût.

@@ -29,7 +29,7 @@ from uuid import uuid4
 from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
-from local_history import SAFE_GIT, active, bring, merge, prefix, record, source
+from local_history import active, bring, merge, prefix, record, source
 from reflection import git, head, outside
 from toolbox import findings
 import fiabilite
@@ -1290,7 +1290,7 @@ class Orchestrator:
         """Git in a private clone: no hooks, no prompt, explicit identity."""
         env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_TERMINAL_PROMPT': '0'}
         done = subprocess.run(
-            ['git', *prefix(where), *SAFE_GIT, '-c', 'core.longpaths=true',
+            ['git', *prefix(where), '-c', 'core.longpaths=true',
              '-c', 'user.name=AI Coordinator', '-c', 'user.email=ai-coordinator@localhost',
              '-c', 'commit.gpgsign=false', *args],
             input=stdin, capture_output=True, timeout=300, env=env,
@@ -1993,7 +1993,7 @@ class Orchestrator:
         refused = (run['tools'] or {}).get('forbidden', [])
         if not refused or run['base_sha'] == run['head_sha']:
             return []
-        lines = git(where, 'diff', '--unified=0', run['base_sha'], run['head_sha'],
+        lines = git(where, 'diff', '--no-ext-diff', '--no-textconv', '--unified=0', run['base_sha'], run['head_sha'],
                           '--', '*requirements*.txt', '*pyproject.toml', '*setup.cfg', '*setup.py',
                           '*package.json', '*Cargo.toml', '*go.mod', '*.csproj').splitlines()
         added = [l[1:].lower() for l in lines if l.startswith('+') and not l.startswith('+++')]

@@ -123,6 +123,18 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
         avertissements.append(
             "dossier sans Git : un historique privé, hors du dossier, sera proposé à la première demande"
         )
+    if branche:
+        from local_history import dials, programs
+
+        ordres = programs(dossier)
+        if ordres:
+            avertissements.append(
+                "ce projet demande à Git de lancer des programmes (" + ", ".join(ordres[:3])
+                + (f" et {len(ordres) - 3} autres" if len(ordres) > 3 else "") + "). AI Coordinator ne les lance pas ; "
+                "vous pouvez ajouter le projet. S'il ne vient pas de vous, méfiez-vous avant de l'ouvrir avec un autre outil Git")
+        if dials(dossier):
+            avertissements.append("ce projet impose son propre programme pour joindre son dépôt distant. AI Coordinator ne "
+                                  "l'utilisera que si vous demandez vous-même un envoi")
     tags |= langues
     return ProjectDiscovery(
         root_path=str(dossier),

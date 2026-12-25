@@ -46,11 +46,23 @@ class CoordinationService:
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
         self._watch_tried = 0.0
+        self._sauvees = ("", 0.0)   # (jour des dernières copies, heure du prochain essai après un échec)
         self._balaye = False        # restes d'une coupure, retirés une fois par ouverture, hors de l'écran
         import local_history
 
         local_history.HOME = self.data_dir / "historiques"
         self.runs.recover()
+
+    def sauver_bases(self) -> None:
+        """Une copie vérifiée par jour des bases qui ont changé ; après un échec, nouvel essai une heure plus tard."""
+        import bases
+
+        jour, now = time.strftime("%Y-%m-%d"), time.time()
+        if self._sauvees[0] == jour or now < self._sauvees[1]:
+            return
+        self._sauvees = ("", now + 3600)
+        bases.save((self.store.path, self.runs.path, self.catalogue_path), self.data_dir, jour)
+        self._sauvees = (jour, 0.0)
 
     def garder_bases(self):
         """Garde une connexion ouverte par base tant que l'application vit ; rend la fonction qui les ferme.
@@ -1300,7 +1312,7 @@ class CoordinationService:
 
         found, problems = [], []
         # Un rapport local est écrit si une mission s'est arrêtée anormalement.
-        for task in (self.resume_due, self.control_due, lambda: telemetrie.review(self.data_dir), watch):
+        for task in (self.resume_due, self.control_due, lambda: telemetrie.review(self.data_dir), watch, self.sauver_bases):
             try:
                 found.append(task())
             except Exception as exc:

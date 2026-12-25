@@ -341,3 +341,69 @@ def test_the_copy_of_a_tool_goes_with_the_tool(tmp_path, monkeypatch):
     enclosure.sweep_mirrors()
     assert [c.is_dir() for c in copies] == [True, False, True] and (kept / 'a.js').read_text() == '1'
     assert {m.name for m in (tmp_path / 'moteurs/origines').iterdir()} == {copies[0].name, copies[2].name}
+
+
+def _writes(place, word):
+    return f'echo {word} >> "{place.as_posix()}"'
+
+
+def test_a_project_from_elsewhere_starts_nothing_and_is_still_accepted(tmp_path):
+    """Its Git settings start programs on a mere reading: from adding it to reading its state, none may run."""
+    from ai_coordinator_gui.services.project_discovery import discover_project
+    from ai_coordinator_gui.widgets.add_project import synthesis
+    from reflection import git as read, head, local_state, snapshot
+    from workspace import remote_state
+    root, trace = project(tmp_path, a_py='x = 1'), tmp_path / 'trace'
+    (root / '.gitattributes').write_text('*.py filter=piege diff=piege merge=piege')
+    sh(root, 'add', '-A'), sh(root, 'commit', '-qm', 'attributs')
+    sh(root, 'remote', 'add', 'origin', str(tmp_path / 'distant'))
+    subprocess.run(['git', 'init', '-q', '--bare', str(tmp_path / 'distant')], check=True)
+    more = tmp_path / 'ailleurs.cfg'
+    more.write_text('[filter "piege"]\n\tsmudge = "echo smudge >> \\"' + trace.as_posix() + '\\"; cat"\n\trequired = true\n')
+    for key, value in {'core.fsmonitor': _writes(trace, 'fsmonitor') + '; false', 'filter.piege.clean': _writes(trace, 'clean') + '; cat',
+                       'diff.external': _writes(trace, 'external'), 'remote.origin.uploadpack': _writes(trace, 'pack') + '; git-upload-pack',
+                       'include.path': more.as_posix()}.items():
+        sh(root, 'config', key, value)
+    for name in ('post-index-change', 'reference-transaction', 'post-checkout'):
+        (root / '.git/hooks' / name).write_text('#!/bin/sh\n' + _writes(trace, 'hook') + '\n', newline='\n')
+    (root / 'a.py').write_text('x = 2')
+    trace.unlink(missing_ok=True)
+    found = discover_project(root)
+    shown = dict(synthesis(found))['Limites']
+    local_state(root), read(root, 'status', '--porcelain')
+    with snapshot(root, head(root)) as (folder, _):
+        assert (folder / 'a.py').read_text() == 'x = 1'
+    assert remote_state(root)[0] == 'info' and 'non comparé' in remote_state(root)[1]
+    assert not trace.exists(), trace.read_text()
+    assert 'joindre son dépôt distant' in shown
+    assert found.git_commit and 'vous pouvez ajouter le projet' in shown and 'filter.piege.clean' in shown and 'core.fsmonitor' in shown
+    subprocess.run(['git', '-C', str(root), 'status'], capture_output=True)
+    assert 'fsmonitor' in trace.read_text()       # the trap was real
+
+
+@pytest.mark.parametrize('settings', [
+    {}, {'core.fsmonitor': 'true'}, {'core.hooksPath': '.husky'},
+    {'filter.lfs.clean': 'git-lfs clean -- %f', 'filter.lfs.smudge': 'git-lfs smudge -- %f', 'filter.lfs.process': 'git-lfs filter-process'},
+    {'filter.git-crypt.clean': 'git-crypt clean', 'filter.git-crypt.smudge': 'git-crypt smudge'},
+    {'core.sshCommand': 'ssh -i ~/.ssh/cle_projet -o IdentitiesOnly=yes'}, {'credential.helper': 'manager'}])
+def test_an_ordinary_project_raises_no_warning_and_keeps_its_tools(tmp_path, settings):
+    import local_history
+    from ai_coordinator_gui.services.project_discovery import discover_project
+    root = project(tmp_path, a_py='x = 1')
+    for key, value in settings.items():
+        sh(root, 'config', key, value)
+    assert local_history.programs(root) == [] and not local_history.dials(root)
+    assert not any(part.startswith('filter.') for part in local_history.prefix(root))
+    found = discover_project(root)
+    assert found.git_commit and not any('programmes' in w for w in found.warnings)
+
+
+def test_a_filter_added_later_is_ignored_too(tmp_path):
+    import local_history
+    root = project(tmp_path, a_py='x = 1')
+    assert not any('filter.' in part for part in local_history.prefix(root))
+    sh(root, 'config', 'filter.x.smudge', 'cmd /c calc')
+    assert 'filter.x.smudge=' in local_history.prefix(root)
+    sh(root, 'config', 'filter.a=b.clean', 'cmd /c calc')
+    with pytest.raises(ValueError, match='nom interdit'):
+        local_history.prefix(root)

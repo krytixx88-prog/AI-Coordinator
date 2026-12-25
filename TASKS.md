@@ -5,7 +5,7 @@
 ### Nuit du 24 décembre 2026
 Lots 1 à 6 terminés, lot 8 partiel, lot 9 préparé. Résultats, mesures et limites : [PLAN_COORDINATION](docs/PLAN_COORDINATION.md). FICSIT AI, `main` et la demande de fusion n° 1 inchangés.
 
-Décisions attendues : autoriser ou non un autre modèle gratuit à la place de SubQ, retiré par OpenCode ; suite à donner au constat que l'application est plus lente que Claude seul sur une petite tâche.
+Décisions prises depuis : modèle gratuit remplacé dans OpenCode ; cadrage et contrôle gardés malgré l'écart de durée, à accepter ou non à la clôture. Essais restants : [programme regroupé](docs/VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1).
 
 ## Fiabilité du cadrage et du basculement, 23 décembre 2026
 Erreurs fournisseur distinguées (quota, limite de sortie, indisponibilité, authentification, panne temporaire et timeout), délais `Retry-After`/reset préservés, attentes répétées évitées et sélection limitée aux agents autorisés et compétents. Le cadrage bascule sans perdre le snapshot ni le contexte ; l'orchestration conserve ses checkpoints, suspend avec diagnostic lorsqu'aucun remplaçant n'est disponible et garde les protections de reprise sans dépense payante. Un changement utilisateur d'autorisation ou de coordinateur invalide le cache de disponibilité correspondant. Voir [COORDINATION.md](docs/COORDINATION.md).

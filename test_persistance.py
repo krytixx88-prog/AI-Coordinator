@@ -108,3 +108,143 @@ def test_a_search_that_failed_is_not_an_absence(tmp_path, monkeypatch):
     run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'a')
     assert '(aucun trouvé)' in workspace._tests(tmp_path, None)
     assert 'inconnu' in workspace._tests(tmp_path / 'absent', None)
+
+
+# ------------------------------------------------------------- databases: opening and daily copies
+
+def _bases(tmp_path):
+    from catalogue import Catalogue
+    from coordinator import Store
+    from orchestrator import RunStore
+    paths = [tmp_path / name for name in ('coordinator.db', 'missions.db', 'catalogue.db')]
+    store = Store(paths[0])
+    RunStore(paths[1]), Catalogue(paths[2])
+    store.add_project('P', 'depot')
+    return paths, store
+
+
+def test_the_known_structures_are_those_really_created(tmp_path):
+    import bases
+    import sqlite3
+    for path in _bases(tmp_path)[0]:
+        db = sqlite3.connect(path)
+        assert db.execute('PRAGMA user_version').fetchone()[0] == bases.NEWEST[path.name] and bases.problem(path, tmp_path) is None
+        db.close()
+
+
+def test_a_copy_is_made_once_a_day_only_when_something_changed(tmp_path):
+    import bases
+    paths, store = _bases(tmp_path)
+    bases.save(paths, tmp_path, '2026-01-01')
+    first = {p.name: p.read_bytes() for p in bases.folder(tmp_path).iterdir()}
+    assert len(first) == 3
+    store.add_project('Q', 'autre')
+    bases.save(paths, tmp_path, '2026-01-01')       # same day: the copy already there is never replaced
+    assert {p.name: p.read_bytes() for p in bases.folder(tmp_path).iterdir()} == first
+    bases.save(paths, tmp_path, '2026-01-02')
+    assert [d for d, _ in bases.copies(tmp_path, 'coordinator.db')] == ['2026-01-02', '2026-01-01']
+    assert [d for d, _ in bases.copies(tmp_path, 'missions.db')] == ['2026-01-01']
+
+
+def test_copies_are_bounded_and_nothing_else_is_ever_removed(tmp_path):
+    import bases
+    from datetime import date, timedelta
+    paths, store = _bases(tmp_path)
+    bases.folder(tmp_path).mkdir()
+    mine = [bases.folder(tmp_path) / n for n in ('coordinator.db', 'coordinator-ma copie.db', 'notes.txt')]
+    [p.write_text('à moi') for p in mine]
+    days = [str(date(2026, 1, 1) + timedelta(n)) for n in range(70)]
+    for n, day in enumerate(days):
+        store.add_project(str(n), 'x')
+        bases.save(paths[:1], tmp_path, day)
+        kept = [d for d, _ in bases.copies(tmp_path, 'coordinator.db')]
+        assert kept[0] == day and len(kept) <= bases.DAYS + bases.WEEKS
+    assert kept[:7] == days[:-8:-1] and len(kept) == 11
+    assert (date.fromisoformat(days[-1]) - date.fromisoformat(kept[-1])).days >= 21     # at least three weeks to notice a loss
+    assert all(p.read_text() == 'à moi' for p in mine)
+
+
+def test_a_damaged_base_never_replaces_nor_expels_a_good_copy(tmp_path):
+    import bases
+    paths, store = _bases(tmp_path)
+    bases.save(paths, tmp_path, '2026-01-01')
+    good = {p.name: p.read_bytes() for p in bases.folder(tmp_path).iterdir()}
+    paths[0].write_bytes(b'ceci n est pas une base ' * 500)
+    with pytest.raises(ValueError, match='impossible'):
+        bases.save(paths, tmp_path, '2026-01-02')
+    assert {p.name: p.read_bytes() for p in bases.folder(tmp_path).iterdir()} == good
+
+
+def _damage(path, how):
+    data = path.read_bytes()
+    path.write_bytes({'texte': b'pas une base ' * 900, 'coupee': data[:len(data) // 2], 'vide': b'',
+                      'milieu': data[:4096] + b'\xaa' * 8192 + data[12288:]}[how])
+
+
+@pytest.mark.parametrize('how', ['texte', 'coupee', 'vide', 'milieu'])
+@pytest.mark.parametrize('name', ['coordinator.db', 'missions.db', 'catalogue.db'])
+def test_a_damaged_base_is_said_then_restored_with_agreement(tmp_path, name, how):
+    import bases
+    from ai_coordinator_gui.app import bases_pretes
+    paths, _ = _bases(tmp_path)
+    bases.save(paths, tmp_path, '2026-01-01')
+    path = tmp_path / name
+    _damage(path, how)
+    broken, asked = path.read_bytes(), []
+    answers = iter(['Quitter', 'Reprendre la sauvegarde'])
+
+    def ask(title, text, details, choices):
+        asked.append((title, text, details, choices))
+        return next(answers)
+    assert not bases_pretes(tmp_path / 'projects.json', ask) and path.read_bytes() == broken     # leaving changes nothing
+    assert bases_pretes(tmp_path / 'projects.json', ask) and len(asked) == 2
+    title, text, details, choices = asked[1]
+    assert 'illisible' in title and '01/01/2026' in text and str(path) in details and choices[-1] == 'Quitter'
+    assert not any(word in title + text for word in ('.db', 'SQL', 'database'))
+    assert bases.problem(path, tmp_path) is None
+    assert [p.read_bytes() for p in tmp_path.glob(name + '.abime-*') if not p.name.endswith(('-wal', '-shm'))] == [broken]
+
+
+def test_without_any_copy_the_user_may_go_on_and_the_file_is_kept(tmp_path):
+    from ai_coordinator_gui.app import bases_pretes
+    paths, _ = _bases(tmp_path)
+    _damage(paths[1], 'texte')
+    assert bases_pretes(tmp_path / 'projects.json', lambda title, text, details, choices: choices[0])
+    assert not paths[1].exists() and list(tmp_path.glob('missions.db.abime-*'))
+    assert bases_pretes(tmp_path / 'projects.json', lambda *_: pytest.fail('plus rien à demander'))
+
+
+def test_newer_or_busy_bases_are_told_apart_and_left_alone(tmp_path):
+    import sqlite3
+    from ai_coordinator_gui.app import bases_pretes
+    paths, _ = _bases(tmp_path)
+    db = sqlite3.connect(paths[1], isolation_level=None)
+    db.execute('PRAGMA user_version=9')
+    seen = []
+    ask = lambda title, text, details, choices: seen.append((title, choices)) or 'Quitter'
+    assert not bases_pretes(tmp_path / 'projects.json', ask)
+    db.execute('PRAGMA user_version=5')
+    db.execute('PRAGMA journal_mode=DELETE')
+    db.execute('BEGIN EXCLUSIVE')
+    assert not bases_pretes(tmp_path / 'projects.json', ask)
+    db.execute('ROLLBACK')
+    db.close()
+    assert 'plus récente' in seen[0][0] and seen[0][1] == ('Quitter',) and 'autre programme' in seen[1][0]
+    assert not list(tmp_path.glob('*.abime-*')) and bases_pretes(tmp_path / 'projects.json', ask)
+
+
+def test_the_background_work_copies_once_and_a_failure_waits(tmp_path, monkeypatch):
+    import bases
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    paths, store = _bases(tmp_path)
+    service = CoordinationService(store, tmp_path, agents=[], catalogue_path=paths[2])
+    calls, real = [], bases.save
+    monkeypatch.setattr(bases, 'save', lambda *a: calls.append(a) or (_ for _ in ()).throw(ValueError('disque plein')))
+    with pytest.raises(ValueError):
+        service.sauver_bases()
+    service.sauver_bases()                                  # not again every minute
+    assert len(calls) == 1
+    monkeypatch.setattr(bases, 'save', lambda *a: calls.append(a) or real(*a))
+    service._sauvees = ('', 0.0)
+    service.sauver_bases(), service.sauver_bases()
+    assert len(calls) == 2 and len(list(bases.folder(tmp_path).iterdir())) == 3

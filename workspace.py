@@ -264,6 +264,7 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
 def remote_state(root):
     """(state, text) of the current branch on the remote now: 'ok', 'ecart' or 'info'; None without a remote. Writes nothing."""
     from cleanup import open_requests
+    from local_history import dials
     from method import plural
     from reflection import outside
 
@@ -272,6 +273,8 @@ def remote_state(root):
         return None
     remote = _ask(root, 'config', f'branch.{branch}.remote') or ('origin' if 'origin' in remotes else remotes[0])
     ref = _ask(root, 'config', f'branch.{branch}.merge') or 'refs/heads/' + branch
+    if dials(root):
+        return 'info', 'dépôt distant non comparé : ce projet impose son propre programme de connexion'
     done, text = outside(root, 'git', 'ls-remote', '--heads', remote, ref, timeout=8)
     if not done:
         return 'info', 'dépôt distant injoignable, comparaison impossible'

@@ -6,6 +6,7 @@ import argparse
 import os
 from pathlib import Path
 import sys
+import traceback
 from typing import Sequence
 
 # Lancement depuis les sources : les moteurs sont à la racine du dépôt.
@@ -30,6 +31,79 @@ def default_data_dir() -> Path:
     return Path(xdg) / "ai-coordinator-gui"
 
 
+def _emplacements(store_path: Path | None) -> tuple[Path, Path]:
+    """Dossier des données et catalogue d'outils ; un registre de test garde son propre catalogue."""
+    dossier = Path(store_path).parent if store_path is not None else default_data_dir()
+    return dossier, Path(os.environ.get("AI_COORDINATOR_CATALOGUE") or (
+        Path.home() / ".ai-coordinator" / "catalogue.db" if store_path is None else dossier / "catalogue.db"))
+
+
+CONTENUS = {"missions.db": "L'historique des missions", "coordinator.db": "La liste de vos demandes et propositions",
+            "catalogue.db": "Le catalogue d'outils"}
+
+
+def _demander(titre: str, texte: str, details: str, choix: tuple[str, ...]) -> str:
+    """Question posée avant que la fenêtre principale existe ; fermer la question revient au dernier choix."""
+    from PySide6.QtWidgets import QMessageBox
+
+    boite = QMessageBox(QMessageBox.Icon.Warning, "AI Coordinator", titre)
+    boite.setInformativeText(texte)
+    boite.setDetailedText(details)
+    boutons = [boite.addButton(nom, QMessageBox.ButtonRole.RejectRole if nom == choix[-1] else QMessageBox.ButtonRole.AcceptRole)
+               for nom in choix]
+    boite.setEscapeButton(boutons[-1])
+    boite.setDefaultButton(boutons[-1])
+    boite.exec()
+    return next((nom for nom, bouton in zip(choix, boutons) if bouton is boite.clickedButton()), choix[-1])
+
+
+def bases_pretes(store_path: Path | None = None, demander=_demander) -> bool:
+    """Vérifie que les bases s'ouvrent ; sinon l'explique et propose quoi faire. Faux : l'utilisateur quitte."""
+    import bases
+
+    dossier, catalogue = _emplacements(store_path)
+    for chemin in (dossier / "coordinator.db", dossier / "missions.db", catalogue):
+        while souci := bases.problem(chemin, dossier):
+            nature, cause = souci
+            contenu, details = CONTENUS[chemin.name], f"Fichier : {chemin}\nCause : {cause}"
+            if nature != bases.DAMAGED:
+                titre, texte, choix = {
+                    bases.BUSY: (f"{contenu} est utilisé par un autre programme.",
+                                 "Fermez l'autre fenêtre d'AI Coordinator ou le programme qui lit ce fichier, puis réessayez.",
+                                 ("Réessayer", "Quitter")),
+                    bases.NEWER: (f"{contenu} vient d'une version plus récente d'AI Coordinator.",
+                                  "Installez cette version plus récente pour l'ouvrir. Rien n'a été modifié.", ("Quitter",)),
+                    bases.REFUSED: (f"{contenu} ne peut pas être lu.",
+                                    "Vérifiez que le disque est accessible et n'est pas plein, puis réessayez. Rien n'a été modifié.",
+                                    ("Réessayer", "Quitter")),
+                }[nature]
+                if demander(titre, texte, details, choix) == "Quitter":
+                    return False
+                continue
+            copie = next(((jour, fichier) for jour, fichier in bases.copies(dossier, chemin.name) if bases.sound(fichier)), None)
+            garde = "Le fichier abîmé sera gardé à côté. Vos projets ne sont pas touchés."
+            if copie:
+                jour = "/".join(reversed(copie[0].split("-")))
+                texte, choix = (f"Une sauvegarde du {jour} est disponible. Ce qui a été fait depuis n'y figure pas. {garde}",
+                                ("Reprendre la sauvegarde", "Quitter"))
+            else:
+                texte, choix = (f"Aucune sauvegarde n'est disponible. Vous pouvez continuer sans ces données. {garde}",
+                                ("Continuer sans", "Quitter"))
+            if demander(f"{contenu} est illisible.", texte, details, choix) == "Quitter":
+                return False
+            try:
+                if copie:
+                    bases.restore(chemin, copie[1])
+                else:
+                    bases.set_aside(chemin)
+                    break       # une base neuve sera créée à l'ouverture
+            except (OSError, ValueError) as exc:
+                if demander("Rien n'a été modifié.", "Le fichier est peut-être ouvert dans un autre programme. Fermez-le, puis "
+                            "réessayez.", f"Fichier : {chemin}\nCause : {exc}", ("Réessayer", "Quitter")) == "Quitter":
+                    return False
+    return True
+
+
 def build_viewmodel(store_path: Path | None = None) -> CoordinatorViewModel:
     from coordinator import Store
 
@@ -51,10 +125,7 @@ def build_viewmodel(store_path: Path | None = None) -> CoordinatorViewModel:
         coordinator_store=coordinator_store,
         coordination=CoordinationService(
             coordinator_store, coordination_path.parent,
-            # Un registre de test garde son propre catalogue.
-            catalogue_path=Path(os.environ.get("AI_COORDINATOR_CATALOGUE") or (
-                Path.home() / ".ai-coordinator" / "catalogue.db" if store_path is None
-                else coordination_path.parent / "catalogue.db"))),
+            catalogue_path=_emplacements(store_path)[1]),
     )
 
 
@@ -117,10 +188,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from . import __version__
 
-    vm = build_viewmodel(args.projects_store)
-    telemetrie.start(vm.coordination.data_dir / "telemetrie", __version__)
-    liberer = vm.coordination.garder_bases()
-    window = MainWindow(vm)
+    if not bases_pretes(args.projects_store):
+        return 1
+    try:
+        vm = build_viewmodel(args.projects_store)
+        telemetrie.start(vm.coordination.data_dir / "telemetrie", __version__)
+        liberer = vm.coordination.garder_bases()
+        window = MainWindow(vm)
+    except Exception:
+        _demander("AI Coordinator n'a pas pu démarrer.", "Vos projets et vos données ne sont pas effacés. Fermez les autres "
+                  "fenêtres d'AI Coordinator, puis réessayez. Si cela se reproduit, le détail ci-dessous aide à trouver la cause.",
+                  traceback.format_exc(), ("Quitter",))
+        return 1
     window.show()
     try:
         return int(app.exec())

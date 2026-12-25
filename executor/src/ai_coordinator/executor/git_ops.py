@@ -117,7 +117,7 @@ def _run_git(
         # Desactive les hooks locaux potentiellement alters pour eviter l'execution implicite.
         null_hooks = "NUL" if os.name == "nt" else "/dev/null"
         cmd.extend(["-c", f"core.hooksPath={null_hooks}"])
-    cmd.extend(["-c", "submodule.recurse=false"])
+    cmd.extend(["-c", "submodule.recurse=false", "-c", "core.fsmonitor=false"])
     cmd.extend(args)
 
     creationflags = 0
