@@ -13,6 +13,16 @@ Avant modification, identifier composants concernés, dépendances directes et i
 ## 3. Arbitrage intelligent des solutions
 Pour les décisions significatives, comparer des approches selon fiabilité, simplicité, maintenabilité, compatibilité, coût, risques et effort. Respecter les décisions validées et les contraintes du projet. Justifier brièvement le choix, conserver les alternatives utiles et demander arbitrage humain si conséquence majeure. Pas de débat multi-IA systématique. Critère : choix traçable, proportionné, conforme aux exigences et sans dépenses non autorisées.
 
+
+### Étude de faisabilité et d'opportunité des nouveaux projets (25 décembre 2026)
+Orientation post-V1 à approfondir dans les lots A et D (axe 3), sans nouveau moteur ni écran obligatoire. Ne modifie pas la qualification V1 et ne déclenche aucun développement. Auditer d'abord le cadrage existant et ne compléter que les lacunes démontrées.
+
+Avant d'engager un projet significatif, transformer l'idée libre en besoin et objectifs vérifiables ; examiner pertinence, solutions existantes réutilisables, faisabilité technique, architecture, compétences et outils disponibles, coûts, délais, quotas, risques, dépendances et valeur attendue. Comparer les options, y compris ne pas réaliser le projet. Distinguer faits sourcés et datés, hypothèses, inconnues et limites ; une opinion IA ou un consensus ne constitue pas une preuve. Si une incertitude déterminante subsiste, proposer un prototype ou essai ciblé, isolé et borné, soumis aux autorisations existantes avant exécution. Aucun accès, coût ou installation implicite.
+
+Restituer une recommandation argumentée : poursuivre, réorienter, suspendre pour obtenir une preuve, ou abandonner ; indiquer conditions, risques résiduels et prochaine étape. L'utilisateur conserve la décision finale. En cas d'accord, alimenter le cahier des charges et les critères de validation existants sans ressaisie ni duplication. Adapter l'effort à la complexité : pas d'étude lourde pour une tâche simple.
+
+Validation post-V1 proposée : pilotes sur une idée réalisable, une idée avec obstacle technique déterminant et une idée insuffisamment documentée ; vérifier traçabilité des preuves, détection des limites, pertinence de la recommandation, absence d'engagement non autorisé et réutilisation du cadrage. Mesurer l'effort et les appels supplémentaires avant de généraliser. Aucun résultat de faisabilité ne doit être présenté comme validation du produit final.
+
 ## 4. Détection des dérives
 Comparer plan, travaux et livrables au périmètre approuvé, au référentiel et aux critères de sortie. Détecter ajouts non demandés, corrections répétitives, objectifs déplacés et effort disproportionné. Bloquer les modifications hors autorisation ; proposer un arbitrage si changement réellement nécessaire. Arrêter lorsque les critères sont satisfaits ; documenter les imperfections non bloquantes. Critère : scénarios de dérive détectés, tâche conforme terminée sans boucle d'analyse.
 
