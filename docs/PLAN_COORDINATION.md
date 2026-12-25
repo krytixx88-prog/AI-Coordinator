@@ -561,6 +561,26 @@ Déjà sains, vérifiés : date aberrante ignorée, refus gardé après une ferm
 | F8 apprentissage | Partiel | Un agent souvent en échec passe en dernier ; amélioration non démontrée | Plus tard |
 
 
+### Intégration de MXC — plan proposé, non commencé
+Établi le 25 décembre 2026 après l'essai réel de Claude ([constats](VALIDATION_V1.md#qualification-du-25-décembre-2026)). Remplace l'enceinte actuelle, n'en ajoute pas une seconde. Clôt D44 et sert QF8. Rien ne commence sans l'accord de l'utilisateur.
+
+| Étape | Travail, dans l'existant | Terminé quand |
+|---|---|---|
+| M1 Commandes | `Enclosure` garde son interface et ses trois appels dans `orchestrator.py` ; seule sa façon de lancer change. Copies d'outils et adaptations de Python et Node (`enclosure_start.py`) retirées après égalité prouvée | `test_enclosure.py` et les attaques du banc passent ; `node --test` n'échoue plus ou reste dit « non vérifiable » |
+| M2 IA | Une seule porte : `agents.run_process`. Par IA : sites permis, fichier de connexion en lecture seule, dossier. Relais : ébauche `relay.py` et canal du banc, sans interception | Claude, Codex, OpenCode livrent avec faux fournisseur, sorties refusées, aucun survivant. Antigravity : lecture seule tant que non prouvé |
+| M3 Emplacement et diagnostic | Copies de travail sous `~/.ai-coordinator`, à côté des outils ; missions suspendues reprises où elles sont. Un refus de l'enceinte est dit comme tel, sans relais vers une autre IA | Mission commencée avant le déplacement reprise ; un seul appel dépensé sur un refus |
+| M4 Connexions | Renouvelées hors de l'enceinte, par l'outil officiel, avant l'appel ; jamais copiées ni affichées. Aucune connexion dans l'enceinte des commandes | Un renouvellement réel réussi |
+| M5 Canaux d'autres logiciels | Relevé au lancement ; un canal tiers qui accepte des ordres, comme celui de NVIDIA, est signalé en clair | Canal d'essai détecté ; sur ce PC, NVIDIA signalé |
+| M6 Livraison | Un seul exécutable de 13 Mo, version et empreinte figées, licence et télémétrie dites | Installateur d'essai : installation, retour arrière, désinstallation |
+
+**Ordre.** M1 et M3 sont indépendants ; M2 suit M1 ; M4 et M5 suivent M2 ; M6 clôt.
+
+**Qualification, sans refaire l'acquis.** Suite complète ; attaques et arrêts du banc ; une mission réelle de quatre modules, comparée aux 156 s du 25 décembre ; Codex dès le retour de son quota, sur accord ; puis version candidate, installée après le contrôle du 26 décembre à 23 h 40 et sur accord. QF8 se juge sur la version installée.
+
+**On arrête et on garde l'enceinte actuelle si** une attaque passe, si une IA ne travaille plus, si un lancement coûte plus de 3 s, ou si MXC cesse d'être publié. Si l'enceinte ne démarre pas, rien n'est lancé.
+
+**À décider par l'utilisateur.** Intégrer MXC dans `developpement` ; accepter la télémétrie de Microsoft dans le produit, admise jusqu'ici pour l'essai seulement ; accepter ou couper le canal NVIDIA.
+
 ## 5. Règles d'exécution
 - Un seul agent écrit dans un fichier à la fois. `framing_sources.py` et `reflection.py` sont visés par la branche `feature/r2-source-sections`, encore active : la terminer ou la geler avant les lots 1 et 3. Ses idées (sections, intention, révision unique) et ses tests sont réutilisables, son fichier actuel ne l'est pas.
 - FICSIT AI reste en lecture seule ; les essais se font sur une copie.
