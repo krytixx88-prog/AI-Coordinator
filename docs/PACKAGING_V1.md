@@ -69,6 +69,8 @@ Version 1.1.0rc13, version d'essai du 25 décembre 2026 : MXC 1.3.0 livré avec 
 
 **Installée le 25 décembre 2026 après 14 h 06**, à distance, sur accord : rc12 fermée normalement ; 25 fichiers de données, 247 du programme, le catalogue d'outils et l'installateur rc12 sauvegardés (`~/.ai-coordinator/sauvegardes`, `avant-1.1.0rc13`, `avant-1.1.0rc13-complements` et `programme-1.1.0rc12`) ; programme conforme au fichier près ; 24 relevés de tables identiques après ouverture, réglages inchangés, contrôle du 26/12 à 23 h 40 gardé ; droits Windows de 304 éléments identiques avant et après. Première fenêtre en 4,6 s, 133 Mo. Écrans non vus (session Windows verrouillée).
 
+**Versions gardées depuis le 25 décembre 2026** : installateurs 1.0.0, 1.0.1, rc12 et rc13, programme rc12. Les autres installateurs d'essai et les programmes rc9 à rc11 cités plus haut ont été retirés, sur accord ; chacun se refabrique depuis son commit.
+
 **Passer à la rc13 et revenir**, application fermée, avec `~/.ai-coordinator/fabrication/bascule.py` ; chaque étape s'arrête au premier écart :
 1. `sauver` : copie vérifiée des données et du programme rc12.
 2. `installer 1.1.0rc13` : données comparées avant et après.

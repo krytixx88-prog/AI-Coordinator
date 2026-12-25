@@ -249,7 +249,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF7 Fiabilité | Fait, corrigé le 24/12 | Partiel | Fermetures et réouvertures normales | Redémarrage du PC | 2, 5 |
 | QF8 Sécurité | D37 à D39 corrigés le 25/12 ; IA enfermées par MXC, à l'essai, activation volontaire ; installé avec la rc13 | Partiel | Projet intact constaté | Canal NVIDIA, risques restants, E9 sur la version installée | 2, 5 |
 | QF9 Ergonomie | Fait | Partiel | Interface acceptée ; huit retours corrigés | Essais du lot 9 par l'utilisateur | 4 |
-| QF10 Performances | Partiel : cible de 1,2 non atteinte (1,7 le 25/12) ; historique corrigé ; surcoût local évitable corrigé, [non installé](#audit-des-douze-critères-qf10-et-hygiène-25-décembre-2026) | Partiel | Aucune mesure du temps humain | Décision F4 ; temps humain ; grand projet réel | 3, 4 |
+| QF10 Performances | Partiel : cible de 1,2 non atteinte (1,7 le 25/12) ; historique corrigé ; surcoût local évitable corrigé, [non installé](#audit-des-douze-critères-qf10-et-hygiène-25-décembre-2026) | Partiel | Aucune mesure du temps humain | Cadrage et contrôle conservés (décision du 25/12) ; écart à accepter ; temps humain ; grand projet réel | 3, 4 |
 | QF11 Polyvalence | Corrigé, installé avec la rc13 | Partiel | FICSIT AI seulement | Essai refait sur la version installée | 5 |
 | QF12 Maintenance | Fait | Partiel | Mises à jour rc1 à rc13 | Autre PC | 5, 6 |
 | QF13 Git et GitHub | Fait | Partiel | Un envoi, une intégration | Un envoi avec le texte corrigé | 5 |
@@ -589,9 +589,31 @@ Journal de l'application : taille bornée. Autre défaut trouvé en nettoyant : 
 
 Gain mesuré sur le disque : 4,35 Go. Les bases de 56 essais, dont des missions réelles, n'existaient que dans ce dossier temporaire : elles sont maintenant dans `~/.ai-coordinator/qualification/missions-reelles-20261224`.
 
-**Laissé en place, à décider par l'utilisateur** : environ 1,2 Go d'anciennes versions (programmes rc9 à rc11, installateurs d'essai jusqu'à la rc11, copie de travail de la mission `31111c0a`, déjà intégrée). Le retour à la rc12, à la 1.0.0 et à la 1.0.1 n'en dépend pas.
+**Anciennes versions, retirées sur accord de l'utilisateur** : 13 installateurs d'essai (1.0.0rc2, 1.0.0rc3, 1.1.0rc1 à rc11), programmes rc9 à rc11, copie de travail de la mission `31111c0a`. Gain mesuré : 1,22 Go. Vérifié avant : les 804 fichiers et 811 commits de la copie existent dans FICSIT AI et la mission y est intégrée ; les 282 fichiers en plus n'étaient que des caches ; les bases des programmes n'avaient rien d'unique. Deux commits hors branche, points de passage d'outils des 22 et 23/12, sont gardés dans un paquet de 12 Ko. Inventaire avec empreintes : `~/.ai-coordinator/sauvegardes/anciennes-versions-retirees-20261225`. **Retour toujours possible** : installateurs 1.0.0, 1.0.1, rc12 et rc13 conformes à leur empreinte publiée, programme rc12 complet.
 
-Suite du dépôt : 692 réussis et 1 ignoré. Avec MXC : 690 réussis et 1 ignoré avant la dernière correction, qui ne le concerne pas ; tests de l'enceinte rejoués ensuite. Banc : dix essais sur dix dans chaque enceinte.
+**Nettoyages automatiques, éprouvés.** Ils se lancent à chaque ouverture, sans réglage ni question. Vingt ouvertures de suite sur des données piégées : missions suspendues, à revoir, en cours, prêtes et arrêtées, liens vers un dossier personnel, fichier tenu ouvert, disque débranché, dossiers inconnus. Tout ce qui devait partir est parti ; aucun octet perdu ailleurs. Un fichier tenu ouvert part à l'ouverture suivante. Les six fins de mission ci-dessus rejouées : mêmes résultats, avec et sans MXC. Limites :
+- la rc13 installée n'a pas encore les corrections du 25/12 ;
+- une application laissée ouverte ne refait pas ce balayage avant sa prochaine ouverture ; une mission livrée nettoie sa copie aussitôt ;
+- le travail d'une mission arrêtée reste sans limite de durée, par prudence.
+
+**Suite complète après les dernières corrections**, sur `cbb1871` : sans MXC, 692 réussis et 1 ignoré ; avec MXC, 690 réussis et 3 ignorés ; aucun échec. Banc : dix essais sur dix dans chaque enceinte.
+
+**QF10 au-delà de la durée.** Décision de l'utilisateur, 25/12 : le cadrage et le contrôle indépendant restent. La cible de 1,2 n'est ni atteinte ni modifiée ; l'écart devra être accepté par écrit à la clôture. Même demande réelle (option CSV de ce dépôt, 203 fichiers), un seul essai par colonne :
+
+| | Claude, demande seule | Claude, mêmes étapes que l'application | Application |
+|---|---|---|---|
+| Durée | 95 s | 227 s | 218 s |
+| Jetons lus | 389 501 | 747 649 | 416 739 |
+| Jetons écrits | 9 575 | 24 356 | 24 552 |
+| Contrôle caché | Réussi | Non noté ici | 3 sur 3 |
+| Tests lancés, relecture faite | Non, non | Oui, oui | Oui, oui |
+| Gestes de l'utilisateur | 1 demande, puis tests et relecture à sa charge | 3 messages, 1 commande de tests, 2 transmissions | 1 demande, 2 réponses, 1 confirmation, 1 intégration |
+| À lire avant de décider | — | Plan de 6 384 caractères | 96 mots, détail replié |
+
+- **Durée** : à étapes égales, pas d'écart à retenir. Les tests de la colonne Application ont duré 2 s contre 18 s : moins de tests lancés.
+- **Quota** : à étapes égales, 44 % de jetons lus en moins et autant d'écrits. Face à une demande nue : 7 % de plus lus, 2,6 fois plus écrits. La part du forfait en pourcentage reste inconnue : le fournisseur ne l'attribue pas à une mission.
+- **Qualité** : 36 missions réelles conservées, la plupart petites et sur projets jetables, plusieurs versions mêlées : 30 livrées, dont 29 sans correction. Les 6 autres se sont arrêtées sans livrer. Le contrôle a bloqué un vrai défaut (fichier parasite) dans une seule ; au banc, il a trouvé trois défauts graves sur trois. Sur les petites demandes, Claude seul réussissait aussi le contrôle caché : **aucun gain de qualité n'y est démontré**. Aucun de ces 36 contrôles n'a été fait par une autre IA que celle qui a travaillé ; seuls deux essais de relais du 25/12 l'ont montré.
+- **Temps humain** : **jamais mesuré**. Les gestes comptés ci-dessus suppriment les transmissions, pas la demande ni les décisions. Aucun pourcentage n'en est déduit. À mesurer en séance 1, minutes notées, contre la même demande faite à la main.
 
 ### Essais de l'utilisateur pour la V1, rc13
 Trois séances regroupent les essais restants. Critères inchangés. Quota estimé d'après les missions déjà mesurées, non garanti. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
