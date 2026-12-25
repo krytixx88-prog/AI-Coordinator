@@ -24,6 +24,7 @@ from ..services.project_discovery import ProjectDiscoveryError
 from ..services.project_store import ProjectStoreError
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
+from ..workers import apart
 from .icons import pixmap
 
 TITLES = {"": "Ajouter un projet", "importer": "Importer un projet existant", "creer": "Créer un nouveau projet"}
@@ -289,8 +290,12 @@ class AddProjectDialog(QDialog):
             return
         proposed = self._found.name if self._found else ""
         self._found = None
+        def read() -> tuple:
+            found = self._vm.discover_project(folder)
+            return found, synthesis(found)
+
         try:
-            self._found = self._vm.discover_project(folder)
+            self._found, lines = apart(read)   # plusieurs lectures Git : des secondes sur un grand projet
         except ProjectDiscoveryError as exc:
             self._say(str(exc))
         else:
@@ -298,7 +303,7 @@ class AddProjectDialog(QDialog):
             self.import_folder.setText(self._found.root_path)
             if self.import_name.text().strip() in ("", proposed):
                 self.import_name.setText(self._found.name)
-            for fact, (_caption, text) in zip(self.facts, synthesis(self._found)):
+            for fact, (_caption, text) in zip(self.facts, lines):
                 fact.setText(text)
         self.summary.setVisible(self._found is not None)
         for button in (self.save_btn, self.analyse_btn):

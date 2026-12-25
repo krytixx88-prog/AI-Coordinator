@@ -6,7 +6,7 @@ import threading
 import time
 from typing import Callable, Any
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QEventLoop, QObject, Qt, QThread, QTimer, Signal, Slot
 
 
 class TaskWorker(QObject):
@@ -36,6 +36,28 @@ class TaskWorker(QObject):
             telemetrie.note("action", action=name, duree_s=round(time.monotonic() - began, 1))
         self.over = True
         self.finished.emit(result)
+
+
+def apart(fn: Callable[[], Any]) -> Any:
+    """Resultat de ``fn``, lue hors du fil de l'ecran : la fenetre reste vivante, clics et touches attendent la fin."""
+    done: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            done["result"] = fn()
+        except BaseException as exc:  # rendue telle quelle a l'appelant
+            done["error"] = exc
+
+    thread, loop, watch = threading.Thread(target=work, daemon=True), QEventLoop(), QTimer()
+    watch.timeout.connect(lambda: thread.is_alive() or loop.quit())
+    thread.start()
+    watch.start(10)
+    loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+    watch.stop()
+    thread.join()
+    if "error" in done:
+        raise done["error"]
+    return done["result"]
 
 
 class StoppableTaskController:

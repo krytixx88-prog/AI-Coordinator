@@ -771,6 +771,14 @@ def test_what_a_cut_left_behind_is_removed_at_the_next_start_and_nothing_else(wo
     assert {n for n, f in folders.items() if f.exists()} == {'aic-lecture-recent', 'dossier-inconnu', 'attente'}
 
 
+def test_a_delivered_report_is_read_in_the_project_not_in_a_copy_being_removed(world):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered'
+    known = chain.reliability(run_id)
+    (chain._repo(run_id) / '.git').mkdir(parents=True)     # a large copy goes away in seconds: half of it is still there
+    assert known == chain.reliability(run_id) and not orchestrator.fiabilite.critical(known)
+
+
 def test_a_mission_stopped_for_good_keeps_its_work_not_the_copy_its_tests_used(world):
     chain, run_id = world(Scripted('dev', build=good), Scripted('relecteur'))
     home = chain.work / run_id[:8]

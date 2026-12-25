@@ -2418,7 +2418,8 @@ class Orchestrator:
         """The report against the recorded facts: free, local, recomputed each time."""
         run, steps = self.runs.run(run_id), self.runs.steps(run_id)
         repo = self._repo(run_id)
-        here = repo if (repo / '.git').is_dir() else Path(run['root'])
+        # Once delivered, the project holds this version, and the mission's copy may be going away while it is read.
+        here = repo if run['state'] != 'delivered' and (repo / '.git').is_dir() else Path(run['root'])
         listed = lambda *args: [n for n in git(here, '-c', 'core.quotePath=false', *args).split('\0') if n]
         try:
             files = listed('diff', '--name-only', '-z', run['base_sha'], run['head_sha'])

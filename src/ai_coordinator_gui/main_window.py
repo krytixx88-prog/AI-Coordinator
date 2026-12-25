@@ -143,6 +143,7 @@ class MainWindow(QMainWindow):
         # Reprise après le retour du forfait : lue une fois par minute, hors de l'interface.
         self._resume_runner, self._read_runner, self._read_again = TaskRunner(self), TaskRunner(self), False
         self._read_stamp, self._read_at = None, time.monotonic()   # rien de lu encore
+        self._closed = False
         self._resume_timer = QTimer(self)
         self._resume_timer.setInterval(60_000)
         self._resume_timer.timeout.connect(self._resume_due)
@@ -393,6 +394,8 @@ class MainWindow(QMainWindow):
 
     def _reread(self, _checked: bool = False, *, quiet: bool = False) -> None:
         """« Actualiser » : le dossier et Git sont lus en arrière-plan, l'écran reste utilisable."""
+        if self._closed:   # demandée juste avant la fermeture : plus personne ne l'attendrait
+            return
         service, project, stamp = self._vm.coordination, self._vm.get_active_project(), self._stamp()
 
         def work() -> tuple:
@@ -466,5 +469,6 @@ class MainWindow(QMainWindow):
             event.ignore()
             self.statusBar().showMessage("Une activité se termine encore : réessayez dans un instant.")
             return
+        self._closed = True
         self.quality_view.shutdown()
         super().closeEvent(event)

@@ -27,7 +27,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import chiffres, constat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
-from ..workers import TaskRunner
+from ..workers import TaskRunner, apart
 from .dashboard_view import hairline, label, link
 
 STEP_STATES = {
@@ -704,7 +704,7 @@ class MissionsView(QWidget):
 
         engine, run_id = self._vm.coordination.engine, self._run_id
         run = self._vm.coordination.runs.run(run_id)
-        if engine.evolved(run_id):
+        if apart(lambda: engine.evolved(run_id)):
             if not self._demander("Réunir puis intégrer", "Votre projet a changé depuis cette mission. Réunir les deux sur une copie, relancer "
                                   "les tests, puis intégrer seulement si tout passe ? Aucune IA n'est appelée."):
                 return
@@ -727,7 +727,7 @@ class MissionsView(QWidget):
         stable = " C'est sa branche stable, celle qui sert de référence." if STABLE.fullmatch(run["base_branch"]) else ""
         if self._demander("Intégrer au projet", f"Ajouter ce résultat à la branche "
                           f"{run['base_branch']} de votre projet ?{stable}"):
-            if self._agir(lambda: self._vm.coordination.engine.integrate(self._run_id)):
+            if self._agir(lambda: apart(lambda: engine.integrate(run_id))):
                 QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} "
                                         "contient maintenant le résultat.")
 

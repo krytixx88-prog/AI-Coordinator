@@ -1128,6 +1128,38 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertTrue(view.shutdown())
         self.assertLess(time.monotonic() - debut, 5)
 
+    def test_une_fenetre_fermee_ne_lance_plus_de_lecture(self) -> None:
+        self.win.close()
+        with patch.object(self.win._read_runner, "start") as lecture:
+            self.win._reread(quiet=True)
+        lecture.assert_not_called()
+
+    def test_lire_un_projet_ne_fige_pas_la_fenetre(self) -> None:
+        from PySide6.QtCore import QTimer
+
+        from ai_coordinator_gui.services.project_discovery import ProjectDiscoveryError
+        from ai_coordinator_gui.widgets.add_project import AddProjectDialog
+
+        lire, battements, horloge = self.vm.discover_project, [], QTimer()
+        horloge.timeout.connect(lambda: battements.append(time.monotonic()))
+
+        def lent(folder):
+            time.sleep(0.6)
+            return lire(folder)
+
+        dialog = AddProjectDialog(self.vm, "importer", self.win)
+        dialog.import_folder.setText(str(self.root))
+        horloge.start(20)
+        with patch.object(self.vm, "discover_project", side_effect=lent):
+            dialog.discover()
+        horloge.stop()
+        self.assertTrue(dialog.save_btn.isEnabled())
+        self.assertGreater(len(battements), 10)   # 0 quand la lecture tient le fil de l'ecran
+        dialog.import_folder.setText(str(self.tmp / "absent"))
+        with patch.object(self.vm, "discover_project", side_effect=ProjectDiscoveryError("dossier absent")):
+            dialog.discover()
+        self.assertEqual((dialog.error.text(), dialog.save_btn.isEnabled()), ("dossier absent", False))
+
     def test_ajouter_un_projet_importe_ou_cree_sans_ia(self) -> None:
         from ai_coordinator_gui.widgets.add_project import AddProjectDialog
 
@@ -1157,6 +1189,8 @@ class CoordinationGuiTests(unittest.TestCase):
         create.create_folder.setText(str(folder))
         create.create_btn.click()
         self.assertEqual((create.action, create.idea, list(folder.iterdir())), ("fondations", "Un carnet simple", []))
+        self.vm.set_active_project(self.vm.active_project_id)   # comme la fenêtre après un ajout
+        self.win.refresh_all()
         self.win._prepare_action(create.action, create.idea)
         self.assertTrue(self.view.idee_edit.toPlainText().endswith("Un carnet simple"))
         self.assertEqual(self.prompts, [])
