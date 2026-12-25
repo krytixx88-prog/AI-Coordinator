@@ -26,7 +26,7 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 2. Première des trois missions de clôture, dans l'application installée (QF4) ; compte : 0 sur 3.
 3. Chaîne à deux IA avancées avec contrôle indépendant : Codex après le 26/12 à 23 h 39, dans une version contenant MXC (QF3).
 4. Écart de temps avec l'usage direct à accepter ou non (F4, QF10).
-5. Enfermer aussi les IA (D44) : MXC est intégré à l'essai, désactivé par défaut, avec Claude, OpenCode et Codex ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Attend la vérification du canal NVIDIA et la version installable.
+5. Enfermer aussi les IA (D44) : MXC est intégré à l'essai, désactivé par défaut, avec Claude, OpenCode et Codex ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Livré dans la rc13, version d'essai non installée. Attend la vérification du canal NVIDIA et l'accord pour installer.
 6. Essais restants : redémarrage du PC, autre PC. Sept heures faites le 25/12 : aucune perte ; critère de mémoire non tenu, cause corrigée depuis.
 
 Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12. Contexte, choix des IA et expériences : mécanismes existants consolidés à la demande de l'utilisateur, livrés dans la prochaine version ; le reste demande son accord.

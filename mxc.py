@@ -80,9 +80,8 @@ def consent():
 
 def engine():
     """The one executable that was tried, recognised by its content."""
-    if getattr(sys, 'frozen', False):
-        raise Refused('MXC n’est pas encore préparé pour la version installée')
-    path = Path(os.environ.get('AI_COORDINATOR_MXC') or BASE / 'moteurs' / f'mxc-{VERSION}' / 'wxc-exec.exe')
+    place = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else BASE      # delivered with the installed version
+    path = Path(os.environ.get('AI_COORDINATOR_MXC') or place / 'moteurs' / f'mxc-{VERSION}' / 'wxc-exec.exe')
     try:
         seen = path.stat()
         state = (str(path), seen.st_size, seen.st_mtime_ns)
@@ -183,6 +182,9 @@ def problem(code, err):
 
 def _python():
     """What runs the bridge: this Python without its environment."""
+    if getattr(sys, 'frozen', False):      # the installed version has no Python: the same file, made into a program
+        folder = Path(sys.executable).resolve().parent
+        return [folder / 'pont.exe'], [folder]
     home = Path(sys.base_prefix)
     return [home / 'python.exe', '-I', '-S', '-B', Path(relay.__file__)], [home, Path(relay.__file__)]
 

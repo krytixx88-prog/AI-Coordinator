@@ -242,7 +242,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 |---|---|---|---|---|---|
 | QF1 Compréhension | Fait | Partiel | FICSIT AI seulement | Relecture par une autre IA ; validation de l'utilisateur | 5 |
 | QF2 Cadrage | Fait | Qualifié | Oui | Aucune | — |
-| QF3 Coordination | Fait ; Codex rendu utilisable le 25/12, non installé | Partiel | Une seule IA avancée | Deux IA avancées dans une mission : quota de Codex le 26/12 à 23 h 39, et MXC activé, que la rc12 ne contient pas | 5 |
+| QF3 Coordination | Fait ; Codex rendu utilisable le 25/12, non installé | Partiel | Une seule IA avancée | Deux IA avancées dans une mission : quota de Codex le 26/12 à 23 h 39, rc13 installée et MXC activé | 5 |
 | QF4 Autonomie | Fait | Partiel | Une mission, avec attente | Une mission installée sans aide technique | 5 |
 | QF5 Quotas | Fait, corrigé le 24/12 | Partiel | Aucun | Livraison après un vrai épuisement | 2, 5 |
 | QF6 Qualité | Corrigé le 25/12, non installé | Partiel | Une mission, défauts corrigés depuis | Essai refait sur la version installée | 5 |
@@ -493,6 +493,23 @@ Codex n'est donc utilisé que lorsque MXC est activé ; sinon il est dit indispo
 **Canal NVIDIA, contrôle prêt.** `nvidia/verifier.py` du dossier de preuves regarde, sans rien envoyer ni changer, si le canal répond depuis Windows et depuis une enceinte. Relevé avant, 25/12 à 13 h 01 : ouvert des deux côtés ; port local ouvert depuis Windows, fermé depuis l'enceinte. Reste à couper le réglage à la main dans NVIDIA App, puis à relancer le contrôle.
 
 **Complément d'audit de ChatGPT.** Démarrage avant confinement : confirmé, corrigé (ci-dessus). Reprises simultanées, IA simulées, six missions sur deux projets, quatre déclenchements concurrents puis deux applications ouvertes : 6 livrées sur 6, un seul départ et une seule livraison chacune, avant comme après ; corrigés, un faux message « Démarrage impossible » et des réglages perdus (1 écriture gardée sur 12, maintenant 12). Limite : deux applications ouvertes peuvent encore écraser leurs réglages. Gros fichiers : `orchestrator.py` (une classe de 1 687 lignes) et `coordination.py` (une de 1 602) concentrent les changements, 28 et 27 commits depuis la V1 ; méthodes courtes pour la plupart et suite complète verte, donc aucun découpage avant la qualification, à reconsidérer après. Cadrage : déjà réduit de 57 à 59 % en jetons (D43), contrôle indépendant inchangé ; rien à ajouter.
+
+### Version d'essai 1.1.0rc13 avec MXC, 25 décembre 2026
+Fabriquée, **non installée**. Preuves : `~/.ai-coordinator/qualification/version-rc13-20261225` et `bascule-rc13-20261225`. Aucun quota employé. Aucun critère modifié.
+
+| Vérification | Constat | Nature |
+|---|---|---|
+| Droits Windows | 673 éléments relus avant et après les commandes, Claude, OpenCode et Codex, dans les deux enceintes : aucun changement. Un droit ne peut plus être posé que sur un dossier neuf de l'application | Vrais outils, faux fournisseur ; test permanent sur un échantillon |
+| 66 éléments déjà ouverts | Lecture seule, pour les comptes de l'application Codex de l'utilisateur, avant l'existence d'AI Coordinator. 11 d'origine non prouvée. Rien retiré : décision de l'utilisateur | Audit |
+| Codex sans MXC | Défaut corrigé : quota épuisé, il était annoncé « Disponible le… ». Il est maintenant « Indisponible », avec la raison et la marche à suivre ; un contrôle prévu dit pourquoi il attend | Test d'écran |
+| Réponse de Codex perdue | Défaut trouvé : 4 fois sur 41, son programme ne se fermait pas après avoir répondu, et la réponse était perdue au bout du délai. Elle est gardée 3 s après la fin du tour | Vrai outil, faux fournisseur |
+| Git dans Codex | Défaut corrigé : Git refusait tout, faute de lire les réglages personnels | Vrai outil, faux fournisseur |
+| IA et commandes depuis un programme empaqueté | Claude et OpenCode travaillent, connexion de Claude illisible par les commandes. Même contenu que la version livrée, autre point d'entrée | Vrais outils, faux fournisseur |
+| rc12 vers rc13, puis retour | 18 contrôles sur 18 : missions, réglages et contrôle du 26/12 à 23 h 40 gardés ; cinq ouvertures et fermetures propres | Vrais installateurs, identité d'essai, copie des données |
+| Contrôle indépendant prévu | Répété 5 fois sur 5 sur une copie : parti, fait par Codex, une seule fois, projet inchangé. Sans MXC : reste en attente, aucun essai consommé | Faux fournisseur ; **pas un contrôle réel** |
+| Suite de ce dépôt | MXC désactivé : 682 réussis, 1 ignoré. MXC activé : 681 réussis, 1 échec, 1 ignoré. L'échec venait du test, qui comptait les copies de travail d'essais voisins ; isolé, puis 18 passages sur 18 et son fichier entier réussi (52). Suite MXC entière non relancée | Tests automatiques |
+
+**Pour le contrôle réel du 26/12 à 23 h 40** : rc13 installée, MXC activé dans Paramètres puis application rouverte et laissée ouverte, PC allumé, quota de Codex revenu à 23 h 39. Avec la rc12, Codex ne lirait que les modifications jointes à la demande : ses commandes sont refusées, il ne peut pas vérifier le code.
 
 ### Campagne de qualification
 Préparée le 24 décembre 2026. **E6 à E9 réussis le même jour**, avec l'accord de l'utilisateur ; E9 reste à refaire depuis la version installée. Le 25 : relais réel réussi, E3 et E5 passés mais non acquis, E10 remplacé par sept heures d'essai. E1, E2 et E4 restent à faire. Les preuves acquises restent dans la grille ; seuls les manques sont essayés. Un essai peut prouver plusieurs critères.

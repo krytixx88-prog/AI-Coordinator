@@ -264,10 +264,14 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_les_tests_lances_a_la_main_s_arretent_et_leur_detail_nomme_la_version(self) -> None:
         import sys
         import time
+        import uuid
 
         from PySide6.QtWidgets import QLabel
 
-        page = self.win.quality_view
+        page, engine = self.win.quality_view, self.vm.coordination.engine
+        # Avec MXC, les copies de travail sont dans un dossier commun à tous les essais lancés en même temps.
+        engine.work = work = engine.work / f"essai-{uuid.uuid4().hex[:8]}"
+        self.addCleanup(lambda: work.is_dir() and work.rmdir())
         self.win.show()
         self.win.navigate_to("quality")
         self.attendre(lambda: page._snapshot is not None)
@@ -275,7 +279,6 @@ class CoordinationGuiTests(unittest.TestCase):
         start = time.monotonic()
         page.tests_run_btn.click()
         self.assertTrue(page.tests_stop_btn.isVisible())
-        work = self.vm.coordination.engine.work
         self.attendre(lambda: list(work.glob("mesure-*/*")))
         page.tests_stop_btn.click()
         self.attendre(lambda: not page._tests.busy())
@@ -583,6 +586,25 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertEqual([b.text() for b in reste], [suite] if suite else [])
             if reste:
                 reste[0].click()
+
+    @unittest.skipUnless(os.name == "nt", "Windows")
+    def test_codex_sans_mxc_est_dit_indisponible_avec_la_marche_a_suivre(self) -> None:
+        import mxc
+        from agents import CodexAgent
+        from PySide6.QtWidgets import QLabel
+
+        codex, service, vue = CodexAgent("codex.exe"), self.vm.coordination, self.win.agents_view
+        epuise = {"ordinaryUsageAllowed": False, "rateLimits": {"primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": time.time() + 600}}}
+        service.pool.agents["codex"] = codex
+        service.pool.set_enabled("codex", True)
+        with patch.object(mxc, "enabled", return_value=False), patch("agents.run_process", return_value=(0, "Logged in using ChatGPT", "")), \
+                patch.object(codex, "rate_limits", return_value=epuise):
+            vue._afficher(service.agents(refresh=True))
+            textes = "\n".join(l.text() for l in vue.zone.widget().findChildren(QLabel))
+            self.assertFalse(service.pool.select(exclude=("chef", "relecteur")))
+        for attendu in ("Indisponible", "Codex attend la protection MXC", "Paramètres", "rouvrir AI Coordinator"):
+            self.assertIn(attendu, textes)
+        self.assertNotIn("Disponible le", textes)
 
     def test_la_protection_mxc_attend_un_accord_eclaire_et_la_prochaine_ouverture(self) -> None:
         import mxc

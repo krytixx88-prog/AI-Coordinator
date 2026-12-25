@@ -65,6 +65,13 @@ Version 1.1.0rc11, candidate du 24 décembre 2026 : même recette (`4f906e8`). A
 
 Version 1.1.0rc12, candidate du 24 décembre 2026 : même recette (`60e0ea6`). Contexte allégé, choix des IA à travail égal, cause des corrections gardée, réponse inutilisable redemandée une fois, veille du PC, tâches de fond séparées (D28 à D34). 627 tests réussis, 1 ignoré ; dix essais du banc sur dix et une minute de coupures au hasard, IA simulées. Ouverte six fois sur une copie des données : 130 Mo, aucune bibliothèque extérieure, aucun ralentissement ni erreur relevés, fermeture en 0,1 s. Bases de même version que la rc11. SHA-256 de l'installateur : `0cf8070f07b9e333563e5986969b855dc88179dbff7f803013ed8647d19150fd`. **Installée le 24 décembre à 21 h 36**, avec accord : 25 fichiers de données et le programme rc11 (247 fichiers) sauvegardés, 245 fichiers conformes, 26 tables relues identiques, contrôle du 26/12 à 23 h 40 gardé, fenêtre en 1,1 s. Ce contrôle a été répété sur une copie des données après l'installation, IA simulées : parti à l'heure, gardé après un refus, abouti au second essai. Retour arrière : `~/.ai-coordinator/sauvegardes/programme-1.1.0rc11`.
 
+Version 1.1.0rc13, version d'essai du 25 décembre 2026, **non installée** : MXC 1.3.0 livré avec son empreinte vérifiée à la fabrication, désactivé par défaut, et un petit programme `pont.exe` pour les IA enfermées. Installateur de 33 Mo, SHA-256 `93c151cf417b3bb6ce92ab5e982a2a61470063bf9f626f5b8fecb8ccaab383d8`. Bases de même version que la rc12. Essais : [VALIDATION_V1](VALIDATION_V1.md#version-dessai-110rc13-avec-mxc-25-décembre-2026).
+
+**Passer à la rc13 et revenir**, application fermée, avec `~/.ai-coordinator/fabrication/bascule.py` ; chaque étape s'arrête au premier écart :
+1. `sauver` : copie vérifiée des données et du programme rc12.
+2. `installer 1.1.0rc13` : données comparées avant et après.
+3. `retour` : rc12 remise avec tout le travail fait depuis ; `retour --origine` : avec les données d'avant. Dans les deux cas, celles de la rc13 sont gardées à part.
+
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
 ## Limites

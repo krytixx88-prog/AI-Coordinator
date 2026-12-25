@@ -35,7 +35,7 @@ class CoordinationService:
         near = mxc.enabled() and os.environ.get("LOCALAPPDATA") and self.data_dir.resolve().is_relative_to(
             Path(os.environ["LOCALAPPDATA"]).resolve().parent)
         self.engine = Orchestrator(store, self.runs, self.pool, mxc.BASE / "travail" if near else self.data_dir / "travail",
-                                   home=self.data_dir)
+                                   home=self.data_dir, former=(mxc.BASE / "travail",))     # MXC a pu être activé puis retiré
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
         self._starting = threading.Lock()   # une reprise automatique et un clic ne lancent qu'une fois
@@ -1386,6 +1386,9 @@ class CoordinationService:
         at, offer = self.planned_control(run_id), self.control_offer(run_id)
         dit = lambda t: f"le {time.strftime('%d/%m à %H:%M', time.localtime(t))}"
         if at:
+            pret, raison = self.engine.independent(run_id)
+            if not pret and not offer:     # l'heure seule laisserait croire qu'il partira
+                return f"Contrôle indépendant programmé {dit(at)}, mais aucune IA ne peut le faire pour l'instant : il attendra. {raison}"
             return (f"Contrôle indépendant programmé {dit(at)}" + (f", par {offer[0]}" if offer else "")
                     + ". Il part plus tôt si une autre IA autorisée et assez compétente se libère. AI Coordinator doit être ouvert.")
         ready = self.engine.independent(run_id)[0]

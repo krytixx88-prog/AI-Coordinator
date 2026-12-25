@@ -31,3 +31,7 @@ SOFTWARE.
 ## Lucide
 
 Une partie des pictogrammes de `src/ai_coordinator_gui/widgets/icons.py` vient de https://lucide.dev, sous licence ISC. Certains tracés viennent de Feather (MIT, Cole Bemis 2013-2022). Le texte de la licence figure en tête du fichier.
+
+## MXC
+
+`wxc-exec.exe` 1.3.0, livré sans modification dans `moteurs/`, vient de Microsoft, sous licence MIT ; son texte est à côté du programme. Désactivé par défaut. Une fois activé par l'utilisateur, il envoie à Microsoft des informations techniques décrites dans Paramètres.

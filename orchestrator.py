@@ -1049,11 +1049,12 @@ def through_link(folder, name):
 
 
 class Orchestrator:
-    def __init__(self, store: Store, runs: RunStore, pool, work_dir, home=None):
-        """``home``: the application's data, where reports stay and where older missions kept their copies."""
+    def __init__(self, store: Store, runs: RunStore, pool, work_dir, home=None, former=()):
+        """``home``: the application's data, where reports stay. ``former``: other places where a mission may have left its copy."""
         self.store, self.runs, self.pool = store, runs, pool
         self.work = Path(work_dir)
         self.home = Path(home) if home else self.work.parent
+        self.former = (self.home / 'travail', *map(Path, former))
 
     # ------------------------------------------------------------ creation
 
@@ -1364,10 +1365,11 @@ class Orchestrator:
 
     def _prepare(self, run):
         """Clone once; on resume, return to the last recorded commit."""
-        repo, before = self._repo(run['id']), self.home / 'travail' / run['id'][:8]
-        if before != self._dir(run['id']) and before.is_dir() and not self._dir(run['id']).exists():
+        repo, here = self._repo(run['id']), self._dir(run['id'])
+        before = next((p for f in self.former if (p := f / here.name) != here and p.is_dir()), None)
+        if before and not here.exists():
             self.work.mkdir(parents=True, exist_ok=True)
-            shutil.move(before, self._dir(run['id']))      # started before its copy had to live elsewhere: nothing is redone
+            shutil.move(before, here)      # started before its copy had to live elsewhere: nothing is redone
             self._git(repo, 'worktree', 'repair', *(str(p.parent) for p in self._dir(run['id']).glob('*/.git') if p.is_file()))
         ready = (repo / '.git').is_dir()
         if ready and run['head_sha'] == run['base_sha']:

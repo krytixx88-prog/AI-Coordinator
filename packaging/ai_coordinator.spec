@@ -1,6 +1,7 @@
 # Recette PyInstaller : dossier autonome, sans console. Lancer packaging/construire.ps1.
 from pathlib import Path
 import re
+import sys
 
 from PyInstaller.utils.hooks import copy_metadata
 from PyInstaller.utils.win32.versioninfo import (
@@ -10,12 +11,17 @@ racine = Path(SPECPATH).parent
 icone = racine / "src" / "ai_coordinator_gui" / "assets" / "logo.ico"
 licences = copy_metadata("PySide6_Essentials") + copy_metadata("shiboken6") + copy_metadata("certifi")
 
+sys.path.insert(0, str(racine))
+import mxc
+moteur = mxc.engine()    # empreinte vérifiée : seul le fichier éprouvé est livré
+
 analyse = Analysis(
     [str(racine / "packaging" / "lancement.py")],
     pathex=[str(racine / "src"), str(racine / "executor" / "src"), str(racine)],
     datas=[(str(racine / "src" / "ai_coordinator_gui" / "assets"), "ai_coordinator_gui/assets"),
            (str(racine / "docs" / "VEILLE_OUTILS.md"), "docs"), (str(racine / "ressources_ia.json"), "."),
-           (str(racine / "THIRD_PARTY_NOTICES.md"), "."), *licences],
+           (str(racine / "THIRD_PARTY_NOTICES.md"), "."), *licences,
+           *((str(moteur.with_name(n)), f"moteurs/mxc-{mxc.VERSION}") for n in (moteur.name, "LICENSE.md"))],
     hiddenimports=["ai_coordinator.executor"],
     excludes=["tkinter", "pytest", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtPdf"],
 )
@@ -30,4 +36,7 @@ fiche = VSVersionInfo(
         VarFileInfo([VarStruct("Translation", [0x040C, 1200])])])
 exe = EXE(PYZ(analyse.pure), analyse.scripts, [], exclude_binaries=True, name="AI Coordinator",
           console=False, icon=str(icone), version=fiche)
-COLLECT(exe, analyse.binaries, analyse.datas, name="AI Coordinator")
+# Le relais des IA enfermées : petit programme à part, l'application n'étant pas une console.
+relais = Analysis([str(racine / "relay.py")], excludes=["tkinter"])
+pont = EXE(PYZ(relais.pure), relais.scripts, [], exclude_binaries=True, name="pont", console=True, icon=str(icone), version=fiche)
+COLLECT(exe, pont, analyse.binaries, relais.binaries, analyse.datas, relais.datas, name="AI Coordinator")

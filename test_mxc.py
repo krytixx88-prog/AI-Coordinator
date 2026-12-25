@@ -349,6 +349,12 @@ def test_codex_only_works_behind_its_own_closed_protection(monkeypatch, tmp_path
     monkeypatch.setattr(mxc, 'enabled', lambda: False)
     state = codex.status()
     assert state.state == 'unavailable' and '7 %' in state.quota and 'MXC' in state.detail
+    monkeypatch.setattr(codex, 'rate_limits', lambda: {'ordinaryUsageAllowed': False, 'rateLimits': {
+        'primary': {'usedPercent': 100, 'windowDurationMins': 300, 'resetsAt': time.time() + 60}}})
+    state = codex.status()       # no return is announced: it would not come back at that time
+    assert state.state == 'unavailable' and state.reset_at is None and 'Paramètres' in state.detail
+    monkeypatch.setattr(codex, 'rate_limits', lambda: {'rateLimits': {
+        'primary': {'usedPercent': 7, 'windowDurationMins': 300}, 'credits': {'hasCredits': False}}})
     with pytest.raises(AgentError) as refused:
         codex.run('x', cwd=tmp_path)
     assert refused.value.kind == 'unavailable' and not [a for a in calls if 'exec' in a]
@@ -377,3 +383,60 @@ def test_the_choice_needs_the_agreement_given_to_this_text_and_version(monkeypat
                              ({'active': False, 'texte': mxc.consent()}, False), ({'active': True, 'texte': mxc.consent()}, True)):
         mxc.follow(choice)
         assert mxc.enabled() is expected
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows')
+@pytest.mark.parametrize('ending,file', [('turn.completed', True), ('turn.completed', False), ('turn.failed', False)])
+def test_the_answer_of_codex_is_kept_when_its_program_does_not_end(monkeypatch, tmp_path, ending, file):
+    """Seen on 25/12/2026, one time in ten: the turn was over, the program stayed until the delay and the answer was lost."""
+    monkeypatch.setattr(mxc, 'enabled', lambda: True)
+    monkeypatch.setattr(mxc, 'HOME', tmp_path / 'enceintes')
+    monkeypatch.setattr(agents.CodexAgent, 'status', lambda self: agents.AgentStatus('ready', 'ok', paid_credits=False))
+    monkeypatch.setattr(agents.CodexAgent, '_check_shield', lambda self: None)
+    events = [{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'réponse'}},
+              {'type': ending, 'usage': {'output_tokens': 3}, 'error': {'message': 'usage limit reached'}}]
+    code = ("import sys,time\nsys.stdout.reconfigure(encoding='utf-8')\n"
+            f"for e in {[json.dumps(e) for e in events]!r}: print(e, flush=True)\n"
+            + ("open(sys.argv[sys.argv.index('-o')+1],'w',encoding='utf-8').write('réponse')\n" if file else '') + 'time.sleep(60)')
+    really = agents.run_process
+    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: really([sys.executable, '-c', code, *argv[1:]], **k))
+    begun, codex = time.monotonic(), agents.CodexAgent(str(tmp_path / 'codex.exe'))
+    if ending == 'turn.failed':
+        with pytest.raises(AgentError) as refused:
+            codex.run('x', cwd=tmp_path, timeout=40)
+        assert refused.value.kind == 'quota'
+    else:
+        assert codex.run('x', cwd=tmp_path, timeout=40).text == 'réponse'
+    assert time.monotonic() - begun < 20
+
+
+@WALLS
+@pytest.mark.parametrize('chosen', ['', 'mxc'])
+def test_no_windows_right_of_the_user_is_ever_changed(place, monkeypatch, chosen):
+    """Commands in either enclosure, and an agent: the rights of the project, its parents and the tools stay as they were."""
+    from orchestrator import run_commands
+    monkeypatch.setenv('AI_COORDINATOR_ENCEINTE', chosen)
+    root, sign = place / 'projet', place / 'connexion.json'
+    root.mkdir()
+    sign.write_text('JETON')
+    (root / 'a.py').write_text('print(1)')
+    for a in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x']):
+        subprocess.run(['git', *a], cwd=root, check=True)
+    watched = [root, root / 'a.py', root / '.git', sign, *root.parents, Path(PYTHON), Path(PYTHON).parent, Path.home() / '.claude', Path.home() / '.codex']
+
+    def rights():
+        return [subprocess.run(['icacls', str(p)], capture_output=True).stdout for p in watched]
+    before = rights()
+    assert run_commands(root, [([sys.executable, 'a.py'], None)], threading.Event(), limit=60)[0]['status'] == 'passed'
+    if chosen:
+        Hostile('print(1)', sign).run('', cwd=root, mode=WRITE, timeout=60)
+    assert rights() == before
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows')
+def test_a_right_is_only_given_on_a_new_folder_of_the_application(tmp_path):
+    (tmp_path / 'enceinte-pleine').mkdir()
+    (tmp_path / 'enceinte-pleine/a.txt').write_text('x')
+    for path in (tmp_path, tmp_path / 'enceinte-pleine', Path.home()):
+        with pytest.raises(enclosure.NoWalls, match='droits non modifiés'):
+            enclosure._grant(path, enclosure.EVERY_BOX, 'RX')

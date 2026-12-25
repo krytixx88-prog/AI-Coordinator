@@ -39,8 +39,15 @@ def remove_tree(path):
     def retry(function, target, _):
         os.chmod(target, stat.S_IWRITE)
         function(target)
-    if Path(path).is_dir():
-        shutil.rmtree(path, onexc=retry)
+    for wait in (.2, .5, 1, None):       # a program just stopped, or an antivirus, may hold a file for an instant
+        if not Path(path).is_dir():
+            return
+        try:
+            return shutil.rmtree(path, onexc=retry)
+        except OSError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def _quiet(argv, **options):
@@ -49,6 +56,9 @@ def _quiet(argv, **options):
 
 
 def _grant(path, who, rights):
+    """Only on what this application has just made for itself: a right is never added to the user's own files."""
+    if not (Path(path).name.startswith('enceinte-') or Path(path).parent == MIRRORS) or any(Path(path).iterdir()):
+        raise NoWalls(f'droits non modifiés : {path} n’est pas un dossier créé pour cela')
     done = _quiet([str(Path(os.environ.get('SYSTEMROOT', r'C:\Windows')) / 'System32' / 'icacls.exe'), str(path),
                    '/grant', f'{who}:(OI)(CI){rights}', '/q'])
     if done.returncode:

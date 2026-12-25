@@ -697,7 +697,8 @@ class Agent:
         if self.watch is not None:
             options |= {'watch': self.watch, 'describe': self.describe, 'quiet': self.QUIET_S}
         if self.own_walls or not mxc.enabled():
-            return run_process(argv, **({'env': child_env(extra)} if extra else {}), **options)
+            ending = {'last': self.last} if self.own_walls else {}
+            return run_process(argv, **({'env': child_env(extra)} if extra else {}), **ending, **options)
         try:
             with mxc.AgentWalls(self, argv, options.pop('cwd'), write=write, shared=shared, extra=extra) as walls:
                 code, out, err = run_process(walls.argv, env={**child_env(), **walls.env}, cwd=str(walls.home), last=self.last, **options)
@@ -988,8 +989,9 @@ class CodexAgent(Agent):
         except AgentError as exc:
             return AgentStatus('unknown', str(exc))
         state = self.read_limits(answer)
-        if state.ready and os.name == 'nt' and not mxc.enabled():      # its quota stays shown
-            return replace(state, state='unavailable', detail=self.EXPOSED)
+        # Exhausted or not: no date is promised for a return that would not happen. Its quota stays shown.
+        if state.state in ('ready', 'quota') and os.name == 'nt' and not mxc.enabled():
+            return replace(state, state='unavailable', detail=self.EXPOSED, reset_at=None)
         return state
 
     @classmethod
@@ -1027,9 +1029,15 @@ class CodexAgent(Agent):
         return {'reasoning': 'Réfléchit', 'agent_message': 'Rédige sa réponse'}.get(kind)
 
     own_walls = True
+
+    @staticmethod
+    def last(event):      # one time in ten (25/12/2026), its program never ends after its answer: the answer was lost
+        return event.get('type') in ('turn.completed', 'turn.failed')
+
     # Its light sandbox was tried on 25/12/2026: commands read the sign-in files and reach the Internet. « elevated » opens
     # the user's folders to other accounts. Without any, it refuses every command. Only its MXC holds.
-    EXPOSED = 'Codex a besoin de la protection MXC (Paramètres) : sans elle, ses commandes liraient vos fichiers de connexion.'
+    EXPOSED = ('Codex attend la protection MXC, désactivée. Sans elle, ses commandes pourraient lire vos fichiers de connexion. '
+               'Pour l’utiliser : Paramètres, « Protection MXC », puis rouvrir AI Coordinator.')
     _shielded = set()     # executables whose sandbox was seen starting
 
     def _shield(self, mode):
@@ -1063,11 +1071,13 @@ class CodexAgent(Agent):
             raise AgentError(kinds.get(state.state, 'failed'), state.detail,
                              reset_at=state.reset_at)
         self._check_shield()
-        with tempfile.TemporaryDirectory(prefix='aic-codex-', dir=mxc.folder()) as tmp:
+        with tempfile.TemporaryDirectory(prefix='aic-codex-', dir=mxc.folder(), ignore_cleanup_errors=True) as tmp:
             last = os.path.join(tmp, 'last.txt')
             argv = [self.executable, 'exec', '--json', '--ephemeral', '--ignore-user-config',
                     '--skip-git-repo-check', '-C', cwd, '-o', last,
                     *self._shield(mode), '-c', 'shell_environment_policy.inherit="core"',
+                    # The user's own Git settings are out of its reach, and Git then refuses everything.
+                    '-c', 'shell_environment_policy.set={GIT_CONFIG_GLOBAL="NUL"}',
                     '-c', f'model_reasoning_effort="{self.write_effort if mode == WRITE else self.effort}"',
                     '-c', 'service_tier="default"', '-c', 'web_search="disabled"']
             if self.model:
@@ -1078,15 +1088,18 @@ class CodexAgent(Agent):
                 argv += ['--output-schema', path]
             code, out, err = self._process(argv + ['-'], stdin=prompt, cwd=cwd,
                                          timeout=timeout, cancel=cancel)
-            usage, problem = {}, ''
+            usage, problem, failed, said = {}, '', False, ''
             for event in json_lines(out):
+                item = event.get('item') or {}
+                if event.get('type') == 'item.completed' and item.get('type') == 'agent_message':
+                    said = str(item.get('text') or '')
                 if event.get('type') == 'turn.completed':
                     usage = event.get('usage') or {}
                 elif event.get('type') == 'turn.failed':
-                    problem = event.get('error') or 'Tour interrompu.'
+                    problem, failed = event.get('error') or 'Tour interrompu.', True
                 elif event.get('type') == 'error':
                     problem = problem or event
-            if code:
+            if code or failed:
                 error = _failure(problem or err, 'Codex a échoué.')
                 if error.kind == 'quota' and not error.reset_at:
                     error.reset_at = self.status().reset_at
@@ -1094,7 +1107,10 @@ class CodexAgent(Agent):
             try:
                 text = Path(last).read_text(encoding='utf-8')
             except OSError:
-                raise AgentError('invalid', 'Codex n’a rendu aucune réponse.') from None
+                text = ''
+            text = text or said      # closed before it wrote its file: its last message is the same text
+            if not text:
+                raise AgentError('invalid', 'Codex n’a rendu aucune réponse.')
         # Without paid credits on the account, no extra spending is possible.
         return text, None, 0.0 if state.paid_credits is False else None, usage
 
