@@ -23,7 +23,7 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 
 **État au 26 décembre 2026, version 1.1.0rc15 installée et figée** pour la qualification. Aucun chantier en cours : la suite est le [programme de clôture](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1), en cours avec l'utilisateur. Maturité de chaque domaine : [grille](VALIDATION_V1.md#qualification-finale-du-produit). Restent, dans cet ordre :
 1. Reprise au retour d'un quota et relais avec un travail commencé, en réel (QF5).
-2. Première des trois missions de clôture, dans l'application installée (QF4) ; compte : 0 sur 3.
+2. Missions de clôture 2 et 3, dans l'application installée (QF4) ; compte : 1 sur 3 depuis le 26/12.
 3. Chaîne à deux IA avancées avec contrôle indépendant : Codex après le 26/12 à 23 h 39, avec MXC activé (QF3).
 4. Écarts de durée, de mémoire et de très grand projet : [acceptés sous condition](VALIDATION_V1.md#écarts-de-qf10-acceptés-sous-condition) le 26/12, à confirmer après les missions réelles (F4, QF10).
 5. Enfermer aussi les IA (D44) : MXC est intégré à l'essai, désactivé par défaut, avec Claude, OpenCode et Codex ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Activé par l'utilisateur le 26/12, canal NVIDIA fermé ; connecteurs de Codex fermés dans la [rc15](VALIDATION_V1.md#rc15-sécurité-et-logo-26-décembre-2026).
