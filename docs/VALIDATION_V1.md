@@ -953,7 +953,7 @@ Neuf appels et 2,47 millions de jetons lus, 79 % du total, viennent après le pr
 **Lot de corrections proposé, rc17** : D54 à D57, réalisés sur accord dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), installée. Essai final possible sur cette même mission : l'intégrer, sans appel IA.
 
 ### Plan consolidé des corrections avant la clôture V1
-Établi le 26 décembre 2026, à la demande de l'utilisateur. **Lots 1 à 5 réalisés sur son accord dans la [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), installée le 26 décembre à 20 h 54.** Étape 4 [faite, non concluante pour QF4 et QF9](#résultats-de-la-mission-de-clôture-4) ; causes corrigées dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026) ; étapes 5 et 6 sur son accord. Conditions et seuils inchangés.
+Établi le 26 décembre 2026, à la demande de l'utilisateur. **Lots 1 à 5 réalisés sur son accord dans la [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), installée le 26 décembre à 20 h 54.** Étape 4 [faite, non concluante pour QF4 et QF9](#résultats-de-la-mission-de-clôture-4) ; causes corrigées dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), mission [intégrée le 26 décembre](#mission-convoyeur-intégrée-26-décembre-2026-23-h-57), contrôle caché 23 sur 23 ; étapes 5 et 6 sur son accord. Conditions et seuils inchangés.
 
 | Lot | Contenu | Critères | Nécessaire à la clôture ? |
 |---|---|---|---|
@@ -1234,6 +1234,28 @@ D54 à D57 sur accord du 26 décembre, puis constats de l'audit indépendant de 
 - Un vrai défaut mal justifié devient une remarque visible, non bloquante. Seuls les dangers de sécurité et de perte restent bloquants sans justification.
 - La proportion du cadrage repose sur une consigne : elle reste à constater sur une vraie demande.
 - QF3, QF4 et QF9 ne changent pas de statut avant un essai par l'utilisateur sur la version installée.
+
+#### Mission Convoyeur intégrée, 26 décembre 2026, 23 h 57
+Faite par l'utilisateur dans la rc17 installée, sans appel IA : deux réserves acceptées à 23 h 57 min 14 s pour la version exacte `fa05513`, résultat ajouté 24 secondes plus tard. Contrôles faits ensuite, en lecture seule, sur le vrai dossier.
+
+| Vérification | Résultat |
+|---|---|
+| Contrôle caché sur `Documents/Convoyeur` | **23 sur 23** |
+| Tests du projet | 39 sur 39 |
+| Fichiers intégrés, comparés à `fa05513` | Les quatre identiques, aux fins de ligne Windows près |
+| Appels IA depuis la livraison | Aucun : 35 enregistrés, dernier à 22 h 05 |
+| Structure, alertes « cité mais absent du dépôt » | **0**, contre 2 si `exemple-reseau.json` manque : elles disparaissent grâce à l'intégration |
+| Page Missions | Aucune en attente, trois terminées |
+
+**Structure n'est que partiellement juste (D60).** Écrans relus avec le code de la rc17, sur une copie des données :
+- l'étape 3, intégrée avec réserves acceptées, reste « À vérifier » et compte dans « À tester ou à intégrer ». Ne pas la dire « prouvée » est juste. Mais rien ne dit qu'elle est intégrée, et « un contrôle sans réserve » est demandé sans action possible ;
+- Structure et Projet la proposent encore comme « Prochaine étape », et l'avancement reste à 67 % ;
+- avant l'intégration, l'alerte de fichier absent ne tenait pas compte de la livraison en attente : hypothèse du [retour d'usage](#retour-dusage-rc16--consolidation-du-référentiel-26-décembre-2026) confirmée par lecture du code.
+
+**Effet sur les critères**, conditions inchangées, toujours six sur treize :
+- QF4 : l'intégration bloquée (D55) fonctionne en réel. Reste « Partiel » : la mission a demandé une aide extérieure et l'intégration a suivi des indications écrites. Une mission complète avec la rc17 reste nécessaire.
+- QF9 : reste « Partiel », avis de l'utilisateur sur les messages non encore donné, D60 ouvert.
+- QF3 : inchangé, reprise bornée non constatée avec de vraies IA. QF1 : D60 touche la fidélité de Structure.
 
 #### En cas d'échec
 - **Mission de clôture** : le compte revient à zéro. On cherche la cause, puis on ne rejoue que le critère touché et les missions nécessaires pour en réussir trois de suite.
