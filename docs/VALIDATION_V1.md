@@ -952,6 +952,56 @@ Neuf appels et 2,47 millions de jetons lus, 79 % du total, viennent après le pr
 
 **Lot de corrections proposé, rc17** : D54 à D57, réalisés sur accord dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), installée. Essai final possible sur cette même mission : l'intégrer, sans appel IA.
 
+### Mission de clôture 5, préparée le 27 décembre 2026
+**Non lancée : départ sur accord de l'utilisateur.** Elle vise QF3 et QF4 et mesure QF10, avec la rc17 installée. Conditions et seuils inchangés ; la préparer ne qualifie rien.
+
+- **Projet** : `Documents\Convoyeur`, tel qu'intégré le 26 décembre. Ni ce dépôt ni FICSIT AI.
+- **Pourquoi cette demande** : un vrai besoin, une suite naturelle du projet, sur du code existant à comprendre, avec calcul, commande, tests et documentation. Le résultat se vérifie exactement. La taille des réseaux est donnée, pour ne pas laisser le cadrage l'inventer.
+- **Demande à coller** (`~/.ai-coordinator/qualification/cloture-v1/mission5/demande.txt`) :
+
+> Quand mon réseau manque de débit, je veux savoir quoi changer pour que toutes mes machines reçoivent ce qu'elles demandent, pas seulement la meilleure liaison à monter.
+>
+> `node convoyeur.mjs --reseau reseau.json --plan` ajoute à l'étude actuelle la liste des liaisons à monter et leur nouveau niveau. Je veux changer le moins de liaisons possible ; à nombre égal, monter le moins de niveaux au total. Mes réseaux ont une douzaine de liaisons au plus.
+>
+> Je n'ai pas encore débloqué tous les convoyeurs : `--niveau-max 4` interdit de proposer un niveau au-dessus de 4. Une liaison déjà plus haute reste comme elle est. Sans cette option, le maximum est 6.
+>
+> Si rien ne manque, l'outil dit qu'il n'y a rien à changer. Si c'est impossible même avec toutes les liaisons au maximum permis, il le dit et indique le débit qui manquera encore.
+>
+> Avec `--json`, le résultat contient en plus `plan` : `possible` (vrai ou faux), `changements` (`liaison`, son rang dans le fichier à partir de 1, `de`, `vers`, `avant`, `apres`) et `manque`, le débit qui manquera encore. Si c'est impossible, `changements` est vide.
+>
+> Sans `--plan`, rien ne change. Un niveau maximum invalide donne un message clair en français et un code d'erreur.
+>
+> Ajoute des tests automatiques et la documentation dans le README.
+
+**Contrôle caché, écrit avant l'essai** (`mission5/controle.mjs`), 20 points : dix réseaux choisis, 30 au hasard dont le meilleur plan est recalculé par une autre méthode, un réseau de douze liaisons, trois erreurs d'usage, lecture, documentation, et les 23 points de la mission 4. Solution témoin 20 sur 20 ; solution naïve, qui monte la meilleure liaison à chaque fois, refusée à 12 ; projet actuel 4.
+
+| Critère | Réussi si | Sinon |
+|---|---|---|
+| QF3 | Claude et Codex, tous deux de niveau avancé ; version finale contrôlée par une IA qui n'a rien écrit ; deux corrections au plus, une reprise au plus, annoncée | Reste « Partiel » |
+| QF4 | De l'envoi à l'intégration sans aide de quiconque, ni décision causée par l'application. Seuls comptent l'accord et un vrai choix de l'utilisateur. Une question posée à une autre IA est une aide | Reste « Partiel » |
+| Résultat | 20 sur 20, versions testée, contrôlée, livrée et intégrée identiques, dossier intact avant l'intégration | Mission non réussie |
+| QF10 | Temps humain chronométré dans les deux cas : au moins 30 % de moins que la demande directe ; durée au plus 1,2 fois | Écart consigné, seuils inchangés |
+| Cadrage (D57) | Aucune exigence absente de la demande | Défaut consigné |
+
+**Temps humain** : chronomètre lancé seulement pendant la lecture, la frappe et les clics, arrêté pendant que l'IA travaille. Une fois de l'envoi à l'intégration dans AI Coordinator ; une fois pour la même demande donnée directement à Claude, sur une copie du projet faite au départ, jusqu'à un résultat jugé utilisable. Même demande collée dans les deux cas. La demande directe passe en second, ce qui l'avantage : dit d'avance.
+
+**Consommation estimée**, corrections comprises, sans reprise. Ce n'est pas un plafond :
+
+| | Appels | Jetons lus | Jetons écrits |
+|---|---|---|---|
+| Claude, cadrage compris | 2 à 5 | 0,4 à 3 millions, surtout relus en mémoire | 20 000 à 110 000 |
+| Codex | 1 à 3 | 50 000 à 600 000 | 2 000 à 13 000 |
+| Demande directe | Claude, 1 session | environ 0,5 à 2,5 millions | 15 000 à 70 000 |
+
+L'application annonce, hors cadrage, 2 à 7 appels et 0,5 à 6,9 millions de jetons pour une ou deux étapes : une mission sur FICSIT AI tire sa fourchette vers le haut. La demande directe est une hypothèse.
+
+**Sans gêner le chantier d'optimisation de Codex** (`perf/tests-rc17`, dossier séparé, modifications en cours à 0 h 07, laissées intactes) :
+- attendre qu'il soit fini ou en pause : il partage le forfait Codex et le processeur, et fausserait les durées ;
+- aucune suite de tests ni fabrication pendant la mission ;
+- D60 et les retours QF9 touchent `orchestrator.py` ou les écrans : à réaliser après intégration de ce chantier, dans une seule livraison.
+
+**Forfaits à 0 h 08**, sans appel de modèle : Claude 35 % de la fenêtre de cinq heures, renouvelée à 2 h, et 35 % de la semaine ; Codex, dernier relevé de ses sessions, 81 % de la fenêtre, renouvelée à 2 h 44, et 16 % de la semaine. **Départ au plus tôt après 2 h 44**, relevés refaits. Les crédits payants de Claude sont activés sur le compte (5,29 $ déjà utilisés sur 40) : partir avec une fenêtre peu entamée, puis comparer ce montant avant et après.
+
 ### Plan consolidé des corrections avant la clôture V1
 Établi le 26 décembre 2026, à la demande de l'utilisateur. **Lots 1 à 5 réalisés sur son accord dans la [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), installée le 26 décembre à 20 h 54.** Étape 4 [faite, non concluante pour QF4 et QF9](#résultats-de-la-mission-de-clôture-4) ; causes corrigées dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), mission [intégrée le 26 décembre](#mission-convoyeur-intégrée-26-décembre-2026-23-h-57), contrôle caché 23 sur 23 ; étapes 5 et 6 sur son accord. Conditions et seuils inchangés.
 
@@ -1254,7 +1304,7 @@ Faite par l'utilisateur dans la rc17 installée, sans appel IA : deux réserves 
 
 **Effet sur les critères**, conditions inchangées, toujours six sur treize :
 - QF4 : l'intégration bloquée (D55) fonctionne en réel. Reste « Partiel » : la mission a demandé une aide extérieure et l'intégration a suivi des indications écrites. Une mission complète avec la rc17 reste nécessaire.
-- QF9 : reste « Partiel », avis de l'utilisateur sur les messages non encore donné, D60 ouvert.
+- QF9 : reste « Partiel ». **Avis de l'utilisateur, 27 décembre** : l'intégration fonctionne, mais les messages restent trop techniques et insuffisamment synthétiques. À corriger avec D60 et l'[harmonisation déjà documentée](#qf9--harmonisation-visuelle-et-compréhension-immédiate-retour-utilisateur-rc16), en une seule livraison. Sa décision : pas encore de rc18, la qualification réelle de la rc17 continue.
 - QF3 : inchangé, reprise bornée non constatée avec de vraies IA. QF1 : D60 touche la fidélité de Structure.
 
 #### En cas d'échec
