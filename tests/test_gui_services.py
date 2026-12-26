@@ -209,16 +209,12 @@ class TestExecutorAdapterIntegration(unittest.TestCase):
 
         rec = self.vm.add_project(name="Sandbox", config_path=str(self.cfg_path), tags=("test",))
 
-        # Dry-run reel : aucune ecriture de rapport execute
-        dry = self.vm.run_executor_action(rec.project_id, action="dry_run")
-        self.assertTrue(dry.ok, msg=dry.message)
-        self.assertEqual(dry.status, "dry_run_clean")
+        # Un cycle ecrit par l'outil en ligne de commande, jamais par l'application
+        from ai_coordinator import executor
 
-        # Execution reelle
-        run = self.vm.run_executor_action(rec.project_id, action="run_once")
-        self.assertTrue(run.ok, msg=run.message)
-        self.assertEqual(run.status, "passed")
-        self.assertIsNotNone(run.report_path)
+        engine = executor.LocalExecutor(executor.load_config(self.cfg_path))
+        self.assertEqual(engine.run_once(mode="manual", dry_run=True, force=False).status, "dry_run_clean")
+        self.assertEqual(engine.run_once(mode="manual", dry_run=False, force=False).status, "passed")
 
         # Lecture reelle du tableau de bord et des rapports
         summary = self.vm.refresh_dashboard()
@@ -259,15 +255,25 @@ class TestExecutorAdapterIntegration(unittest.TestCase):
         self.assertEqual(summary.suspended_projects, 1)
         self.assertEqual(summary.snapshots[0].display_status, "cleanup_suspended")
 
-        # Sans force : l'executeur refuse la reprise
-        blocked = self.vm.run_executor_action(rec.project_id, action="run_once")
-        self.assertFalse(blocked.ok)
-        self.assertEqual(blocked.status, "cleanup_suspended")
+        # Rien ne reprend depuis l'application, meme en forcant
+        for action in ("run_once", "force_resume"):
+            self.assertFalse(self.vm.run_executor_action(rec.project_id, action=action).ok)
+        self.assertEqual(self.vm.refresh_dashboard().suspended_projects, 1)
 
-        # Reprise explicite (force_resume)
-        resumed = self.vm.run_executor_action(rec.project_id, action="force_resume")
-        self.assertTrue(resumed.ok, msg=resumed.message)
-        self.assertEqual(resumed.status, "passed")
+    def test_a_project_cannot_have_its_own_program_run_by_the_application(self) -> None:
+        """26/12/2026 : la configuration d'un projet importe choisissait le Git lance a la simple lecture."""
+        seen, cmd = self.tmp / "lance.txt", self.tmp / "faux-git.bat"
+        cmd.write_text(f'@echo off\necho x>> "{seen}"\nexit /b 1\n', encoding="utf-8")
+        text = self.cfg_path.read_text(encoding="utf-8").replace("print('ok')", f"open(r'{seen.as_posix()}','a').write('x')")
+        self.assertIn("lance.txt", text)
+        self.cfg_path.write_text(f'git_executable = "{cmd.as_posix()}"\n' + text, encoding="utf-8")
+        self.assertTrue(self.vm.validate_config_path(self.cfg_path).valid)
+        rec = self.vm.add_project(name="Importe", config_path=str(self.cfg_path))
+        snap = self.vm.refresh_dashboard().snapshots[0]
+        self.assertEqual((snap.git_branch, snap.git_error), ("developpement", None))
+        for action in ("dry_run", "run_once", "force_resume"):
+            self.assertFalse(self.vm.run_executor_action(rec.project_id, action=action).ok)
+        self.assertFalse(seen.exists())
 
     def test_project_toml_is_not_an_executor_config(self) -> None:
         project_toml = self.repo / "pyproject.toml"

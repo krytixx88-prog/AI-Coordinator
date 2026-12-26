@@ -6,14 +6,13 @@ import json
 import time
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -25,19 +24,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import ExecutorActionResult, ProjectLiveSnapshot, ReportSummary
+from ..models import ProjectLiveSnapshot, ReportSummary
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import constat, text as fait
 from ..widgets.status_badge import StatusBadge
-from ..widgets.pulse import Pulse, beside
-from ..workers import StoppableTaskController, TaskRunner, TaskWorker
+from ..widgets.pulse import beside
+from ..workers import TaskRunner
 from .missions_view import duration_text, live_text
 
 
 class QualityView(QWidget):
-    """Pilote réellement l'exécuteur local en arrière-plan et lit ses rapports."""
+    """Tests du projet, et rapports déjà écrits par l'ancien moteur."""
 
     refresh_requested = Signal()
 
@@ -46,9 +45,6 @@ class QualityView(QWidget):
         self._vm = viewmodel
         self._snapshot: ProjectLiveSnapshot | None = None
         self._reports: list[ReportSummary] = []
-        self._thread: QThread | None = None
-        self._worker: TaskWorker | None = None
-        self._stop_ctrl = StoppableTaskController()
 
         # La page défile : dans une petite fenêtre, ou détails ouverts, aucun texte n'est écrasé
         zone, page, whole = QScrollArea(), QWidget(), QVBoxLayout(self)
@@ -156,44 +152,12 @@ class QualityView(QWidget):
         self.filler = QWidget()
         outer.addWidget(self.filler, 1)
 
-        # Barre d'actions épurée sur filet horizontal
-        ac_layout = QHBoxLayout()
-        ac_layout.setContentsMargins(0, 0, 0, 4)
-        ac_layout.setSpacing(8)
-
-        self.dry_run_btn = QPushButton("Simuler")
-        self.dry_run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.dry_run_btn.clicked.connect(lambda: self.trigger_action("dry_run"))
-
-        self.run_btn = QPushButton("Vérifier maintenant")
-        self.run_btn.setObjectName("PrimaryButton")
-        self.run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.run_btn.clicked.connect(lambda: self.trigger_action("run_once"))
-
-        self.force_btn = QPushButton("Reprendre (forcé)")
-        self.force_btn.setObjectName("DangerButton")
-        self.force_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.force_btn.clicked.connect(self.prompt_force_resume)
-
-        self.stop_btn = QPushButton("Arrêter")
-        self.stop_btn.setToolTip("Interrompt la vérification en cours.")
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self._on_stop_requested)
-
-        self.action_feedback = QLabel("Prêt.")
-        self.action_feedback.setProperty("role", "muted")
-        self.action_feedback.setWordWrap(True)
-
-        ac_layout.addWidget(self.dry_run_btn)
-        ac_layout.addWidget(self.run_btn)
-        ac_layout.addWidget(self.force_btn)
-        ac_layout.addWidget(self.stop_btn)
-        ac_layout.addSpacing(12)
-        self.action_pulse = Pulse()
-        self.action_pulse.hide()
-        ac_layout.addWidget(self.action_pulse)
-        ac_layout.addWidget(self.action_feedback, 1)
-        layout.addLayout(ac_layout)
+        # Ce moteur lançait ses commandes sans enceinte, dans le vrai dossier : l'historique se lit, rien ne se lance
+        closed = QLabel("Historique de l'ancien moteur de vérification, en lecture seule. Pour vérifier le projet, utilisez "
+                        "« Lancer maintenant » ci-dessus : les tests tournent sur une copie.")
+        closed.setProperty("role", "muted")
+        closed.setWordWrap(True)
+        layout.addWidget(closed)
 
         action_rule = QFrame()
         action_rule.setObjectName("HairlineH")
@@ -302,7 +266,6 @@ class QualityView(QWidget):
         splitter.setStretchFactor(1, 6)
         layout.addWidget(splitter, 1)
 
-        self._update_controls()
 
     def _clear_summary_grid(self) -> None:
         while self.summary_grid_layout.count():
@@ -364,7 +327,6 @@ class QualityView(QWidget):
             self.traces_viewer.setPlainText("")
             self.commands_viewer.setPlainText("")
             self.raw_viewer.setPlainText("")
-            self._update_controls()
             return
 
         self._sous_titre()
@@ -378,7 +340,7 @@ class QualityView(QWidget):
             )
             self.suspend_label.setText(
                 f"Pause de sécurité active : {cause} "
-                "Vérifiez qu'aucun processus ne reste actif avant de reprendre explicitement."
+                "Ce moteur n'est plus lancé depuis l'application : rien ne reprendra seul."
             )
             self.suspend_banner.setVisible(True)
         else:
@@ -408,7 +370,6 @@ class QualityView(QWidget):
             self.commands_viewer.setPlainText("")
             self.raw_viewer.setPlainText("")
 
-        self._update_controls()
 
     def _sous_titre(self) -> None:
         snapshot = self._snapshot
@@ -516,8 +477,6 @@ class QualityView(QWidget):
         now = time.monotonic()
         if "tests" in self._since:
             self.tests_live.setText(f"En cours depuis {live_text(now - self._since['tests'])} · {self._doing}")
-        if "cycle" in self._since and self._is_busy() and self.stop_btn.isEnabled():
-            self.action_feedback.setText(f"Vérification en cours depuis {live_text(now - self._since['cycle'])}")
         if not self._since:
             self._clock.stop()
 
@@ -526,24 +485,6 @@ class QualityView(QWidget):
             widget.setEnabled(enabled)
         self.tests_stop_btn.setVisible(not enabled)
         self.tests_stop_btn.setEnabled(not enabled)
-
-    def _is_busy(self) -> bool:
-        return self._thread is not None and self._thread.isRunning()
-
-    def _update_controls(self) -> None:
-        busy = self._is_busy()
-        ready = (
-            self._snapshot is not None
-            and self._snapshot.validation.valid
-            and self._vm.module_registry.executor_available
-        )
-        locked = bool(self._snapshot is not None and self._snapshot.locked)
-        self.dry_run_btn.setEnabled(ready and not busy)
-        self.run_btn.setEnabled(ready and not busy and not locked)
-        self.force_btn.setEnabled(ready and not busy)
-        self.stop_btn.setEnabled(busy)
-        self.action_pulse.show_state(busy, "accent")
-        self.action_pulse.setVisible(busy)
 
     def _on_report_selected(self) -> None:
         row = self.reports_table.currentRow()
@@ -658,81 +599,7 @@ class QualityView(QWidget):
             blocks.append("\n".join(parts))
         return "\n".join(blocks)
 
-    def prompt_force_resume(self) -> None:
-        if self._snapshot is None:
-            return
-        reply = QMessageBox.warning(
-            self,
-            "Confirmer la reprise forcée",
-            (
-                "Cette action relance une vérification en levant la pause de sécurité.\n\n"
-                "Assurez-vous qu'aucun processus enfant ou flux ne reste actif "
-                "avant de poursuivre."
-            ),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            self.trigger_action("force_resume")
-
-    def trigger_action(self, action: str) -> None:
-        if self._snapshot is None or self._is_busy():
-            return
-        project_id = self._snapshot.project.project_id
-        stop_event = self._stop_ctrl.reset()
-        self._since["cycle"] = time.monotonic()
-        self.action_feedback.setText("Vérification en cours")
-        self._clock.start()
-
-        self._thread = QThread(self)
-        self._worker = TaskWorker(
-            lambda: self._vm.run_executor_action(
-                project_id,
-                action=action,
-                stop_event=stop_event,
-            )
-        )
-        self._worker.moveToThread(self._thread)
-        self._thread.started.connect(self._worker.run)
-        self._worker.finished.connect(self._on_action_finished)
-        self._worker.failed.connect(self._on_action_failed)
-        self._worker.finished.connect(self._thread.quit)
-        self._worker.failed.connect(self._thread.quit)
-        self._thread.finished.connect(self._cleanup_thread)
-        self._thread.start()
-        self._update_controls()
-
-    def _on_stop_requested(self) -> None:
-        self._stop_ctrl.request_stop()
-        self.action_feedback.setText("Arrêt propre demandé…")
-        self.stop_btn.setEnabled(False)
-
-    def _on_action_finished(self, result: object) -> None:
-        if isinstance(result, ExecutorActionResult):
-            self.action_feedback.setText(result.message)
-        else:
-            self.action_feedback.setText("Cycle terminé.")
-        self.refresh_requested.emit()
-
-    def _on_action_failed(self, error_text: str) -> None:
-        self.action_feedback.setText(f"Erreur : {error_text}")
-        self.refresh_requested.emit()
-
-    def _cleanup_thread(self) -> None:
-        self._since.pop("cycle", None)
-        if self._worker is not None:
-            self._worker.deleteLater()
-            self._worker = None
-        if self._thread is not None:
-            self._thread.deleteLater()
-            self._thread = None
-        self._update_controls()
-
     def shutdown(self, timeout_ms: int = 3000) -> None:
         if self._tests.busy():
             self._vm.coordination.cancel_reflection()
             self._tests.shutdown()
-        if self._thread is not None and self._thread.isRunning():
-            self._stop_ctrl.request_stop()
-            self._thread.quit()
-            self._thread.wait(timeout_ms)

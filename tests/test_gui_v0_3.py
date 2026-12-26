@@ -170,7 +170,7 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertTrue(susp_home.blockers_analyzed)
         self.assertTrue(any(b.requires_explicit_confirmation for b in susp_home.blockers))
         self.assertTrue(
-            any(s.action_id == "force_resume_prompt" for s in susp_home.suggestions)
+            any(s.suggestion_id == "review_suspension" and not s.action_id for s in susp_home.suggestions)
         )
         self.assertLess(susp_home.technical_readiness.percent or 0, 100)
 

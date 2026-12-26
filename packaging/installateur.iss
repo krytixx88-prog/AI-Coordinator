@@ -20,6 +20,8 @@ OutputBaseFilename=AI-Coordinator-{#Version}-Installation
 UninstallDisplayIcon={app}\AI Coordinator.exe
 SetupIconFile=..\src\ai_coordinator_gui\assets\logo.ico
 WizardStyle=modern
+WizardImageFile=logo\installateur-grand-100.bmp,logo\installateur-grand-150.bmp,logo\installateur-grand-200.bmp
+WizardSmallImageFile=logo\installateur-petit-100.bmp,logo\installateur-petit-150.bmp,logo\installateur-petit-200.bmp
 Compression=lzma2
 SolidCompression=yes
 

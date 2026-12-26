@@ -212,7 +212,7 @@ def build_project_home_summary(
             BlockerItem(
                 blocker_id="cleanup_suspended",
                 title="Reprise automatique suspendue",
-                detail=detail + " Une vérification humaine est requise avant toute reprise.",
+                detail=detail + " Ce moteur n'est plus lancé depuis l'application.",
                 target_view="quality",
                 requires_explicit_confirmation=True,
             )
@@ -260,7 +260,7 @@ def build_project_home_summary(
             PriorityItem(
                 level="low",
                 title="Configurer l'exécuteur (optionnel)",
-                detail="La découverte et l'analyse fonctionnent sans TOML ; ajoutez-en un pour lancer des vérifications.",
+                detail="La découverte et l'analyse fonctionnent sans TOML ; les tests du projet aussi.",
                 target_view="projects",
             )
         )
@@ -269,9 +269,8 @@ def build_project_home_summary(
             PriorityItem(
                 level="high",
                 title="Examiner la pause de sécurité",
-                detail="Vérifiez qu'aucun processus ne tourne encore avant de reprendre.",
+                detail="Un ancien cycle s'est arrêté sans confirmer son nettoyage. Rien ne reprendra seul.",
                 target_view="quality",
-                action_id="force_resume_prompt",
             )
         )
     elif snapshot.last_status in {"failed", "error"}:
@@ -288,9 +287,8 @@ def build_project_home_summary(
             PriorityItem(
                 level="medium",
                 title="Confirmer l'état du dépôt",
-                detail="Relancez une simulation pour revalider le commit courant.",
+                detail="Relancez les tests du projet pour la version courante.",
                 target_view="quality",
-                action_id="dry_run",
             )
         )
 
@@ -324,10 +322,9 @@ def build_project_home_summary(
         priorities.append(
             PriorityItem(
                 level="medium",
-                title="Lancer une première simulation",
-                detail="Aucun rapport n'a encore été généré pour ce projet.",
+                title="Lancer les tests du projet",
+                detail="Ils tournent sur une copie, sans IA.",
                 target_view="quality",
-                action_id="dry_run",
             )
         )
     if not priorities:
@@ -366,9 +363,8 @@ def build_project_home_summary(
             ContextualSuggestion(
                 suggestion_id="review_suspension",
                 title="Examiner la suspension",
-                reason="Reprise manuelle explicite requise.",
+                reason="Rien ne reprendra seul.",
                 target_view="quality",
-                action_id="force_resume_prompt",
                 tone="danger",
             )
         )
@@ -376,10 +372,9 @@ def build_project_home_summary(
         suggestions.append(
             ContextualSuggestion(
                 suggestion_id="first_dry_run",
-                title="Lancer une simulation",
-                reason="Contrôle initial sans modification.",
+                title="Lancer les tests du projet",
+                reason="Sur une copie, sans IA.",
                 target_view="quality",
-                action_id="dry_run",
                 tone="primary",
             )
         )
@@ -387,10 +382,9 @@ def build_project_home_summary(
         suggestions.append(
             ContextualSuggestion(
                 suggestion_id="run_cycle",
-                title="Lancer une vérification",
-                reason="Exécute un cycle complet local.",
+                title="Lancer les tests du projet",
+                reason="Sur une copie, sans IA.",
                 target_view="quality",
-                action_id="run_once",
                 tone="primary",
             )
         )

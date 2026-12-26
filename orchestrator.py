@@ -29,7 +29,7 @@ from uuid import uuid4
 from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
-from local_history import active, bring, merge, prefix, record, source
+from local_history import active, bring, dials, merge, prefix, record, source
 from reflection import git, head, outside
 from toolbox import findings
 import fiabilite
@@ -258,7 +258,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             container=box.sid)
         if done.status == 'interrupted':
             raise Stopped
-        if box.mxc and (why := mxc.problem(done.returncode, done.stderr_tail or '')):
+        if box.mxc and (why := mxc.problem(done.returncode, done.stderr_tail or '', done.stdout_tail or '')):
             results.append(not_run(argv, tool, why))
             continue
         output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
@@ -2253,7 +2253,7 @@ class Orchestrator:
             old = before.get(r['command']) or {'status': 'passed'}
             if r['status'] == 'passed':
                 continue
-            if r.get('enceinte') or r.get('asked') and (r['status'] == 'error' or r.get('droits')):
+            if r.get('enceinte') or r.get('asked') and not r.get('failed') and (r['status'] == 'error' or r.get('droits')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
             if 'nouveaux' in r:
                 if r['nouveaux']:
@@ -2281,7 +2281,7 @@ class Orchestrator:
                 f'{r["command"]} n’a pas pu aller au bout : '
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
-                if (r.get('asked') or r.get('enceinte')) and r['status'] != 'passed'] + [
+                if (r.get('asked') and not r.get('failed') or r.get('enceinte')) and r['status'] != 'passed'] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
                 if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r
@@ -2574,6 +2574,8 @@ class Orchestrator:
             remotes = [] if active(root) else git(root, 'remote').split()
             if not remotes or not base:
                 raise ValueError('Ce projet n’a pas de dépôt distant ou n’est sur aucune branche. Rien n’a été envoyé.')
+            if dials(root):
+                raise ValueError('Ce projet impose son propre programme de connexion à son dépôt distant. Rien n’a été lancé ni envoyé.')
             remote = 'origin' if 'origin' in remotes else remotes[0]
             done, text = outside(root, 'git', 'push', '--quiet', remote, f'refs/heads/{branch}:refs/heads/{branch}', timeout=300)
             if not done:

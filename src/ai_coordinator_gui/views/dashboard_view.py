@@ -381,9 +381,8 @@ class DashboardView(QWidget):
         for blocker in home.blockers:
             self.blockers_row.body_layout.addWidget(label(f"{blocker.title}. {blocker.detail}"))
             button = link("Examiner")
-            action = "force_resume_prompt" if blocker.requires_explicit_confirmation else ""
-            button.clicked.connect(lambda _checked=False, view=blocker.target_view, key=action:
-                                   self.suggestion_triggered.emit(view, key))
+            button.clicked.connect(lambda _checked=False, view=blocker.target_view:
+                                   self.suggestion_triggered.emit(view, ""))
             self.blockers_row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
         self.blockers_row.set_expanded(bool(home.blockers))
 

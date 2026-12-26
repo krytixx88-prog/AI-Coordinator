@@ -114,13 +114,7 @@ class ExecutorAdapter:
 
         exec_mod = _import_executor()
         cfg = exec_mod.load_config(project.config_path)
-
-        git_snap = exec_mod.inspect_repo_state(
-            cfg.repo_path,
-            git_executable=cfg.git_executable,
-            timeout_s=cfg.git_timeout_s,
-            allow_hooks=cfg.allow_hooks,
-        )
+        git_snap = self._read_git(exec_mod, cfg.repo_path)
 
         state_store = exec_mod.StateStore(cfg.state_dir / "state.json")
         state, state_warning = state_store.load()
@@ -240,59 +234,24 @@ class ExecutorAdapter:
             is_latest=is_latest,
         )
 
-    def run_action(
-        self,
-        config_path: str | Path,
-        *,
-        action: str,
-        stop_event: threading.Event | None = None,
-    ) -> ExecutorActionResult:
-        """Execute une action explicite en deleguant integralement a LocalExecutor."""
-        if action not in {"dry_run", "run_once", "force_resume"}:
-            return ExecutorActionResult(
-                ok=False,
-                action=action,
-                status="error",
-                exit_code=1,
-                message=f"Action non reconnue: {action}",
-                errors=(f"Action non autorisee: {action}",),
-            )
-        try:
-            exec_mod = _import_executor()
-            cfg = exec_mod.load_config(config_path)
-            executor = exec_mod.LocalExecutor(cfg, stop_event=stop_event)
-            if action == "dry_run":
-                outcome = executor.run_once(mode="manual", dry_run=True, force=False)
-            elif action == "force_resume":
-                outcome = executor.run_once(mode="manual", dry_run=False, force=True)
-            else:
-                outcome = executor.run_once(mode="manual", dry_run=False, force=False)
-        except Exception as exc:
-            return ExecutorActionResult(
-                ok=False,
-                action=action,
-                status="error",
-                exit_code=1,
-                message=f"Echec lors de l'appel a l'executeur: {type(exc).__name__}: {exc}",
-                errors=(str(exc),),
-            )
+    @staticmethod
+    def _read_git(exec_mod: Any, repo: Path) -> Any:
+        """Lu avec le Git de ce PC : ni le programme nommé par la configuration, ni les filtres du projet ne sont lancés."""
+        from reflection import git
 
-        report = outcome.report if isinstance(outcome.report, dict) else {}
-        errors = tuple(str(e) for e in report.get("errors", []))
-        warnings = tuple(str(w) for w in report.get("warnings", []))
-        ok = outcome.exit_code == 0
-        summary_msg = f"Action '{action}' terminee avec le statut '{outcome.status}' (code {outcome.exit_code})."
-        return ExecutorActionResult(
-            ok=ok,
-            action=action,
-            status=outcome.status,
-            exit_code=outcome.exit_code,
-            message=summary_msg,
-            report_path=str(outcome.report_path) if outcome.report_path else None,
-            report=report,
-            errors=errors,
-            warnings=warnings,
-        )
+        try:
+            return exec_mod.GitSnapshot(
+                branch=git(repo, "rev-parse", "--abbrev-ref", "HEAD"), commit=git(repo, "rev-parse", "HEAD"),
+                dirty_entries=tuple(git(repo, "status", "--porcelain=v1", "-uall", binary=True).decode("utf-8", "replace").splitlines()[:20]))
+        except (ValueError, OSError) as exc:
+            return exec_mod.GitSnapshot(error=str(exc))
+
+    def run_action(self, config_path: str | Path, *, action: str,
+                   stop_event: threading.Event | None = None) -> ExecutorActionResult:
+        """Refuse toujours : ce moteur lance ses commandes sans enceinte, dans le vrai dossier du projet."""
+        message = ("Non lancé : ce moteur travaille sans protection dans votre projet. Utilisez « Lancer maintenant », "
+                   "qui essaie les tests sur une copie protégée.")
+        return ExecutorActionResult(ok=False, action=action, status="error", exit_code=1, message=message, errors=(message,))
 
     def redact(self, text: str) -> str:
         try:

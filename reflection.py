@@ -54,7 +54,7 @@ def outside(root, *argv, timeout=30):
     try:
         done = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
                               stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never', 'GH_PROMPT_DISABLED': '1',
-                                                                'GIT_CONFIG_COUNT': '2', 'GIT_CONFIG_KEY_0': 'core.fsmonitor', 'GIT_CONFIG_VALUE_0': 'false',
+                                                                'GIT_CONFIG_COUNT': '3', 'GIT_CONFIG_KEY_2': 'core.hooksPath', 'GIT_CONFIG_VALUE_2': os.devnull, 'GIT_CONFIG_KEY_0': 'core.fsmonitor', 'GIT_CONFIG_VALUE_0': 'false',
                                                                 'GIT_CONFIG_KEY_1': 'protocol.ext.allow', 'GIT_CONFIG_VALUE_1': 'never'},
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.SubprocessError):

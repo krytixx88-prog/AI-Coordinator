@@ -207,10 +207,6 @@ class MainWindow(QMainWindow):
 
     def _on_suggestion_triggered(self, target_view: str, action_id: str) -> None:
         self.navigate_to(target_view)
-        if action_id == "force_resume_prompt":
-            self.quality_view.prompt_force_resume()
-        elif action_id in {"dry_run", "run_once"}:
-            self.quality_view.trigger_action(action_id)
 
     def _open_page(self, page_key: str) -> None:
         if page_key == "scoping":  # « Ouvrir la proposition », même après « Nouvelle demande »

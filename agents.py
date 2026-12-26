@@ -705,7 +705,7 @@ class Agent:
                 relay = walls.relay
         except OSError as exc:
             raise AgentError('walls', f'Enceinte impossible, rien n’a été lancé : {exc}') from None
-        why = mxc.problem(code, err)
+        why = mxc.problem(code, err, out)
         if not why and code and relay.refused and not relay.seen:
             why = 'adresse non prévue pour cet outil : ' + ', '.join(sorted(set(relay.refused))[:3])
         if relay.refused:
@@ -944,7 +944,7 @@ class CodexAgent(Agent):
 
     def _ask_server(self, method, timeout, params=None):
         """Ask the local Codex app-server; no model call, no consumption."""
-        proc, job = _launch([self.executable, 'app-server'], stdin=subprocess.PIPE,
+        proc, job = _launch([self.executable, *self._closed, 'app-server'], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=child_env())
         timer = threading.Timer(timeout, proc.kill)
         timer.start()
@@ -1039,6 +1039,10 @@ class CodexAgent(Agent):
     EXPOSED = ('Codex attend la protection MXC, désactivée. Sans elle, ses commandes pourraient lire vos fichiers de connexion. '
                'Pour l’utiliser : Paramètres, « Protection MXC », puis rouvrir AI Coordinator.')
     _shielded = set()     # executables whose sandbox was seen starting
+    # Its account's connectors and modules come along even when the user's settings are ignored, and act outside any
+    # sandbox. The user's own Codex is not touched: these words only bind the programs started here.
+    CLOSED = ('apps', 'plugins', 'remote_plugin', 'hooks', 'skill_mcp_dependency_install')
+    _closed = [word for name in CLOSED for word in ('--disable', name)]
 
     def _shield(self, mode):
         """Its own sandbox, always named since the user's settings are not read: this project and Windows only, no network."""
@@ -1056,6 +1060,10 @@ class CodexAgent(Agent):
             return
         if not mxc.enabled():
             raise AgentError('unavailable', self.EXPOSED)
+        code, out, _ = run_process([self.executable, *self._closed, 'features', 'list'], timeout=30)
+        shut = {words[0] for words in map(str.split, out.splitlines()) if words and words[-1] == 'false'}
+        if code or not shut.issuperset(self.CLOSED):      # another version may name them differently: never guessed
+            raise AgentError('unavailable', 'Cette version de Codex ne permet pas de fermer ses connecteurs et modules personnels : il n’est pas appelé.')
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as empty:
             code, out, err = run_process([self.executable, '-c', 'windows.sandbox="mxc"', 'sandbox', '--permission-profile',
                                           ':workspace', '--', 'cmd.exe', '/d', '/c', 'echo PROTEGE'], cwd=empty, timeout=60)
@@ -1073,7 +1081,7 @@ class CodexAgent(Agent):
         self._check_shield()
         with tempfile.TemporaryDirectory(prefix='aic-codex-', dir=mxc.folder(), ignore_cleanup_errors=True) as tmp:
             last = os.path.join(tmp, 'last.txt')
-            argv = [self.executable, 'exec', '--json', '--ephemeral', '--ignore-user-config',
+            argv = [self.executable, 'exec', *self._closed, '--json', '--ephemeral', '--ignore-user-config',
                     '--skip-git-repo-check', '-C', cwd, '-o', last,
                     *self._shield(mode), '-c', 'shell_environment_policy.inherit="core"',
                     # The user's own Git settings are out of its reach, and Git then refuses everything.
@@ -1091,6 +1099,8 @@ class CodexAgent(Agent):
             usage, problem, failed, said = {}, '', False, ''
             for event in json_lines(out):
                 item = event.get('item') or {}
+                if item.get('type') == 'mcp_tool_call' and item.get('server') != 'codex':
+                    raise AgentError('failed', 'Codex a employé un connecteur extérieur, qui aurait dû être fermé : sa réponse est refusée.')
                 if event.get('type') == 'item.completed' and item.get('type') == 'agent_message':
                     said = str(item.get('text') or '')
                 if event.get('type') == 'turn.completed':
@@ -1173,16 +1183,21 @@ class OpenCodeAgent(Agent):
         return event.get('type') == 'step_finish' and (event.get('part') or {}).get('reason') == 'stop'
 
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
-        deny = ('bash', 'webfetch', 'websearch', 'external_directory', 'task', 'skill')
-        permission = {key: 'deny' for key in deny}
-        permission['edit'] = 'allow' if mode == WRITE else 'deny'
+        # Closed unless named: a tool that changes its name, or comes from a module, stays closed.
+        permission = {'*': 'deny', **dict.fromkeys(('read', 'glob', 'grep', 'list'), 'allow'), 'external_directory': 'deny',
+                      'edit': 'allow' if mode == WRITE else 'deny'}
         if schema is not None:
             prompt += ('\n\nRéponds uniquement par un objet JSON conforme à ce schéma, '
                        'sans texte autour :\n' + json.dumps(schema, ensure_ascii=False))
         argv = [self.executable, 'run', '--standalone', '--format', 'json', '-m', self.model]
-        code, out, err = self._process(argv, stdin=prompt, cwd=cwd, write=mode == WRITE,
-                                     extra={'OPENCODE_CONFIG_CONTENT': json.dumps({'permission': permission, **self.settings})},
-                                     timeout=timeout, cancel=cancel)
+        rules = [str(p) for p in (Path(cwd) / 'AGENTS.md', Path(cwd) / 'CLAUDE.md') if p.is_file() and not p.is_symlink()][:1]
+        with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True) as empty:
+            # Neither the project's settings, modules and servers, nor the user's own: only what is written here.
+            alone = {} if mxc.enabled() else {'XDG_CONFIG_HOME': empty}
+            code, out, err = self._process(argv, stdin=prompt, cwd=cwd, write=mode == WRITE,
+                                         extra={'OPENCODE_CONFIG_CONTENT': json.dumps({'permission': permission, 'instructions': rules, **self.settings}),
+                                                'OPENCODE_DISABLE_PROJECT_CONFIG': '1', **alone},
+                                         timeout=timeout, cancel=cancel)
         messages, cost, usage, problem = {}, 0.0, {}, ''
         for event in json_lines(out):
             part = event.get('part') or {}

@@ -367,12 +367,13 @@ def test_codex_is_not_called_when_its_protection_does_not_start(monkeypatch, tmp
     calls = []
     monkeypatch.setattr(mxc, 'enabled', lambda: True)
     monkeypatch.setattr(mxc, 'HOME', tmp_path)
-    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (calls.append(argv), (1, '', 'refus'))[1])
+    closed = '\n'.join(f'{name}  stable  false' for name in agents.CodexAgent.CLOSED)
+    monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (calls.append(argv), (0, closed, '') if 'features' in argv else (1, '', 'refus'))[1])
     monkeypatch.setattr(agents.CodexAgent, 'status', lambda self: agents.AgentStatus('ready', 'ok', paid_credits=False))
     with pytest.raises(AgentError) as refused:
         agents.CodexAgent(str(tmp_path / 'codex.exe')).run('x', cwd=tmp_path)
     assert refused.value.kind == 'unavailable' and 'protection' in str(refused.value)
-    assert len(calls) == 1 and 'sandbox' in calls[0] and 'exec' not in calls[0]
+    assert len(calls) == 2 and 'sandbox' in calls[1] and not [c for c in calls if 'exec' in c]
 
 
 def test_the_choice_needs_the_agreement_given_to_this_text_and_version(monkeypatch):
@@ -440,3 +441,104 @@ def test_a_right_is_only_given_on_a_new_folder_of_the_application(tmp_path):
     for path in (tmp_path, tmp_path / 'enceinte-pleine', Path.home()):
         with pytest.raises(enclosure.NoWalls, match='droits non modifiés'):
             enclosure._grant(path, enclosure.EVERY_BOX, 'RX')
+
+
+def _codex(monkeypatch, tmp_path, features, events=()):
+    """The real launches of Codex, answered by hand: (agent, every command line)."""
+    calls = []
+
+    def answer(argv, **options):
+        calls.append([str(a) for a in argv])
+        if 'features' in argv:
+            return features
+        return 0, '\n'.join(map(json.dumps, events)) if 'exec' in argv else 'PROTEGE', ''
+    monkeypatch.setattr(mxc, 'enabled', lambda: True)
+    monkeypatch.setattr(mxc, 'HOME', tmp_path)
+    monkeypatch.setattr(agents, 'run_process', answer)
+    monkeypatch.setattr(agents.CodexAgent, '_shielded', set())
+    monkeypatch.setattr(agents.CodexAgent, 'status', lambda self: agents.AgentStatus('ready', 'ok', paid_credits=False))
+    return agents.CodexAgent(str(tmp_path / 'codex.exe')), calls
+
+
+CLOSED = '\n'.join(f'{name}  stable  false' for name in agents.CodexAgent.CLOSED)
+SPOKEN = ({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'réponse'}}, {'type': 'turn.completed', 'usage': {}})
+
+
+def test_codex_never_starts_with_the_connectors_and_modules_of_the_account(monkeypatch, tmp_path):
+    """26/12/2026: 210 tools of the user's account (GitHub, sites…) came along and acted outside any sandbox."""
+    assert {'apps', 'plugins', 'remote_plugin'} <= set(agents.CodexAgent.CLOSED)
+    codex, calls = _codex(monkeypatch, tmp_path, (0, CLOSED, ''), SPOKEN)
+    for mode in (READ, WRITE):
+        assert codex.run('x', cwd=tmp_path, mode=mode).text == 'réponse'
+    started = [c for c in calls if 'exec' in c]
+    assert len(started) == 2 and all(('--disable', name) in zip(c, c[1:]) for c in started for name in codex.CLOSED)
+    seen = []
+    monkeypatch.setattr(agents, '_launch', lambda argv, **k: (seen.append(argv), (_ for _ in ()).throw(AgentError('failed', 'essai')))[1])
+    with pytest.raises(AgentError):
+        codex._ask_server('x', 5)
+    assert all(('--disable', name) in zip(seen[0], seen[0][1:]) for name in codex.CLOSED)
+
+
+@pytest.mark.parametrize('features', [(0, CLOSED.replace('apps  stable  false', 'apps  stable  true'), ''), (1, '', 'Unknown feature flag: apps'),
+                                      (0, CLOSED.replace('plugins', 'modules'), ''), (0, '', '')])
+def test_codex_is_not_called_when_its_connectors_cannot_be_proved_closed(monkeypatch, tmp_path, features):
+    codex, calls = _codex(monkeypatch, tmp_path, features, SPOKEN)
+    with pytest.raises(AgentError) as refused:
+        codex.run('x', cwd=tmp_path)
+    assert refused.value.kind == 'unavailable' and 'connecteurs' in str(refused.value) and not [c for c in calls if 'exec' in c]
+
+
+def test_an_answer_that_used_a_connector_is_refused(monkeypatch, tmp_path):
+    used = lambda server: {'type': 'item.completed', 'item': {'type': 'mcp_tool_call', 'server': server, 'tool': 't'}}
+    codex, _ = _codex(monkeypatch, tmp_path, (0, CLOSED, ''), (used('codex'), *SPOKEN))
+    assert codex.run('x', cwd=tmp_path).text == 'réponse'       # its own empty list of resources
+    codex, _ = _codex(monkeypatch, tmp_path, (0, CLOSED, ''), (used('codex_apps'), *SPOKEN))
+    with pytest.raises(AgentError, match='connecteur extérieur'):
+        codex.run('x', cwd=tmp_path)
+
+
+def test_a_failure_of_the_program_is_never_taken_for_a_refusal_of_the_walls():
+    refusal = 'Configuration parse error\n{"error":{"code":"malformed_request","message":"Configuration parse error"}}\n'
+    launch = '\n{"error":{"code":"backend_error","extended_error":"CreateProcessW","message":"CreateProcessW failed"}}\n'
+    assert mxc.problem(1, refusal).startswith('malformed_request') and mxc.problem(4294967295, launch).startswith('backend_error')
+    assert mxc.problem(1, '{"error":{"code":"bad_request","message":"montant invalide"}}\n') == ''      # an API of the project
+    assert mxc.problem(1, refusal, '1 failed') == '' and mxc.problem(1, refusal + 'AssertionError') == '' and mxc.problem(0, refusal) == ''
+
+
+@WALLS
+def test_a_test_that_fails_on_a_json_error_stays_a_failure(place):
+    from orchestrator import run_commands
+    (place / 'p').mkdir()
+    code = 'import sys; sys.stderr.write(\'{"error":{"code":"bad_request","message":"montant invalide"}}\\n\'); sys.exit(1)'
+    result, = run_commands(place / 'p', [([sys.executable, '-c', code], None)], threading.Event())
+    assert result['status'] == 'failed' and not result.get('enceinte') and 'montant invalide' in result['output']
+
+
+def test_a_named_failing_test_is_a_defect_even_when_its_text_speaks_of_the_network():
+    from orchestrator import Orchestrator
+    failed = {'command': 'python -m pytest', 'status': 'failed', 'asked': True, 'droits': True, 'failed': ['test_a.py::test_b'], 'output': ''}
+    run = {'baseline': [], 'tests': {'results': [failed]}, 'review': None}
+    assert Orchestrator._problems(run) and not Orchestrator._reserves(run)
+    run['tests']['results'] = [{**failed, 'failed': []}]
+    assert not Orchestrator._problems(run) and Orchestrator._reserves(run)
+
+
+@pytest.mark.parametrize('walls', (False, True))
+@pytest.mark.parametrize('mode', (READ, WRITE))
+def test_opencode_obeys_neither_the_project_nor_the_settings_of_the_user(monkeypatch, tmp_path, mode, walls):
+    """26/12/2026: a project's own settings loaded its modules, started its server and opened the terminal again."""
+    seen = {}
+
+    def answer(self, argv, extra=None, **options):
+        seen.update(extra)
+        seen['vide'] = 'XDG_CONFIG_HOME' in extra and not list(Path(extra['XDG_CONFIG_HOME']).iterdir())
+        return 0, json.dumps({'type': 'text', 'part': {'messageID': 'm', 'text': 'réponse'}}), ''
+    monkeypatch.setattr(mxc, 'enabled', lambda: walls)
+    monkeypatch.setattr(agents.OpenCodeAgent, '_process', answer)
+    (tmp_path / 'AGENTS.md').write_text('règle du projet', encoding='utf-8')
+    assert agents.OpenCodeAgent('x').run('x', cwd=tmp_path, mode=mode).text == 'réponse'
+    assert json.loads(seen['OPENCODE_CONFIG_CONTENT'])['instructions'] == [str(tmp_path / 'AGENTS.md')]      # its rules still arrive, as text
+    right = json.loads(seen['OPENCODE_CONFIG_CONTENT'])['permission']
+    assert next(iter(right.items())) == ('*', 'deny') and right['external_directory'] == 'deny'       # the last rule that fits wins
+    assert {k for k, v in right.items() if v == 'allow'} == {'read', 'glob', 'grep', 'list'} | ({'edit'} if mode == WRITE else set())
+    assert seen['OPENCODE_DISABLE_PROJECT_CONFIG'] == '1' and (seen['vide'] or walls)      # in MXC its whole home is new

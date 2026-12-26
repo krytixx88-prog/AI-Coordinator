@@ -467,6 +467,22 @@ def test_publishing_sends_only_the_mission_branch_and_never_forces(world, monkey
     branch, before = chain.runs.run(run_id)['branch'], sh(bare, 'rev-parse', 'developpement')
     assert 'pas sur GitHub' in chain.publish(run_id)
     assert sh(bare, 'rev-parse', branch) == chain.runs.run(run_id)['head_sha'] and sh(bare, 'rev-parse', 'developpement') == before
+    # Sending starts no program of the project: its hooks are cut, a connection of its own is refused.
+    seen = world.tmp / 'lance.txt'
+    (world.root / '.husky').mkdir()
+    (world.root / '.husky/pre-push').write_text(f'#!/bin/sh\necho x > "{seen.as_posix()}"\n', encoding='utf-8', newline='\n')
+    sh(world.root, 'config', 'core.hooksPath', '.husky')
+    sh(bare, 'update-ref', '-d', f'refs/heads/{branch}')
+    chain.publish(run_id)
+    assert sh(bare, 'rev-parse', branch) == chain.runs.run(run_id)['head_sha'] and not seen.exists()
+    sh(world.root, 'config', 'remote.origin.receivepack', f'sh -c "echo x > {seen.as_posix()}"')
+    with pytest.raises(ValueError, match='son propre programme'):
+        chain.publish(run_id)
+    assert not seen.exists()
+    sh(world.root, 'config', '--unset', 'remote.origin.receivepack')
+    sh(world.root, 'config', '--unset', 'core.hooksPath')
+    (world.root / '.husky/pre-push').unlink()
+    (world.root / '.husky').rmdir()
     # On GitHub, a pull request is opened once; its text names who did what and no folder of this PC.
     asked, real = [], orchestrator.outside
 

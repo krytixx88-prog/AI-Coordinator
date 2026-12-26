@@ -31,7 +31,9 @@ BASE = Path.home() / '.ai-coordinator'
 HOME = Path(os.environ.get('AI_COORDINATOR_ENCEINTES') or BASE / 'enceintes')     # never under AppData: see ``relay.unreadable``
 CONFIG_MAX = 30_000        # Windows refuses longer variables
 BACKSTOP_S = 6 * 3600      # the application's own delays come first
-FAILED = re.compile(r'"error"\s*:\s*\{\s*"code"\s*:\s*"(\w+)"[^}]*?"message"\s*:\s*"([^"]{0,300})')
+# Its own refusal: one of its codes, alone on the last line. Any other error in this form belongs to the program.
+FAILED = re.compile(r'\{"error":\{"code":"(malformed_request|unsupported\w*|backend_\w+|malformed_id|stale_id|not_provisioned|not_started|already_\w+|policy_validation)"'
+                    r'[^\n]*?"message":"([^"]{0,300})[^\n]*\}\s*\Z')
 # Windows' own ``taskkill`` never returns in a container, and tools built on Node wait for it. What a stopped program
 # had itself started ends with the enclosure.
 TASKKILL = r"""@echo off
@@ -170,13 +172,13 @@ def wrap(command, cwd, env, read=(), write=()):
     return [str(engine()), '--config', str(path)], {}
 
 
-def problem(code, err):
-    """Why the walls, not the program, ended this run; '' when they are not to blame."""
+def problem(code, err, out=''):
+    """Why the walls, not the program, ended this run; '' when they are not to blame. A program that spoke did start."""
     if not code:
         return ''
     if code == relay.UNREADABLE and 'ENCEINTE' in err:
         return err.strip().splitlines()[-1].removeprefix('ENCEINTE ')
-    found = FAILED.search(err)
+    found = None if out.strip() else FAILED.search(err)
     return f'{found[1]} : {found[2]}' if found else ''
 
 
