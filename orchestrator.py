@@ -7,6 +7,7 @@ observed fact; the run can be suspended, resumed or stopped at any time.
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
@@ -29,6 +30,7 @@ from uuid import uuid4
 from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
+from framing import conversation
 from local_history import active, bring, dials, merge, prefix, record, source
 from reflection import git, head, outside
 import toolbox
@@ -94,6 +96,7 @@ def _object(**properties):
             'required': list(properties), 'properties': properties}
 
 
+GRAVE = ('securite', 'perte')      # never waived, by lack of a justification or by an agreement
 PLAN_SCHEMA = _object(steps={'type': 'array', 'items': _object(
     lot={'type': 'integer'}, title={'type': 'string'}, instructions={'type': 'string'},
     files=STRINGS, depends_on={'type': 'array', 'items': {'type': 'integer'}},
@@ -105,6 +108,8 @@ REVIEW_SCHEMA = _object(
     summary={'type': 'string'},
     issues={'type': 'array', 'items': _object(
         severity={'type': 'string', 'enum': ['blocking', 'minor']}, fix={'type': 'boolean'},
+        nature={'type': 'string', 'enum': ['securite', 'perte', 'resultat_faux', 'demande_non_tenue', 'regression', 'autre']},
+        usage={'type': 'boolean'}, reproduction={'type': 'string'}, consequence={'type': 'string'},
         file={'type': 'string'}, description={'type': 'string'}, evidence={'type': 'string'})},
     criteria={'type': 'array', 'items': _object(
         criterion={'type': 'string'},
@@ -164,9 +169,19 @@ répétée, erreur de l'utilisateur, échec passé sous silence. Avant de signal
 existe-t-elle déjà ?) puis en aval (l'erreur est-elle traitée plus loin ?). Ne garde que ce qui
 reste non traité sur tout le chemin ; sinon, décris seulement le cas précis non couvert.
 evidence : ce chemin, avec fichiers et fonctions lus. alertes : faits mesurés par
-l'application, à examiner un par un. issues : `blocking` seulement pour un défaut démontrable qui doit
-être corrigé avant livraison. verdict : `changes` si et seulement s'il existe un défaut
-`blocking`. fix : true seulement pour un défaut prouvé, introduit ou déplacé par ce travail, dont la
+l'application, à examiner un par un. issues : `blocking` seulement pour un défaut démontrable, reproductible et
+grave pour l'utilisateur, à corriger avant livraison. verdict : `changes` si et seulement s'il existe un défaut
+`blocking`. Mesure la gravité à `demande`, les mots de l'utilisateur, et à l'usage qu'ils décrivent : une précision, un seuil ou une
+limite ajoutés par le cadrage ne rendent pas un défaut bloquant à eux seuls.
+nature : `securite` ; `perte` (données perdues ou abîmées) ; `resultat_faux` ; `demande_non_tenue` ; `regression` ; `autre`.
+usage : true si le cas survient dans l'usage décrit, avec des données ordinaires ; false pour une valeur extrême, un volume ou une
+précision que rien n'annonce. reproduction : entrée exacte, résultat obtenu, résultat attendu, de quoi le refaire.
+consequence : ce que l'utilisateur subirait, en une phrase simple sans terme technique. Un défaut bloquant sans ces éléments
+devient une remarque ; un danger réel reste toujours bloquant.
+historique : contrôles précédents de cette mission et corrections annoncées ; ce sont des affirmations, pas des preuves, et tu restes
+libre de les contredire. depuis : ce qui a changé depuis le dernier. Vérifie d'abord que chaque constat est réglé sans dommage,
+puis cherche ce que la correction a pu casser. Ne reprends pas un point réglé sous une autre forme.
+fix : true seulement pour un défaut prouvé, introduit ou déplacé par ce travail, dont la
 correction est locale, sans risque et dans le périmètre ; il sera corrigé une fois avant livraison.
 resumes : comptes rendus des agents. Reprends dans issues chaque défaut ou contradiction qu'ils
 signalent sans l'avoir réglé, avec les passages et la preuve qui les départage si elle existe.
@@ -181,7 +196,9 @@ ce travail, sauf preuve contraire dans le code."""
 FIX_RULES = COMMON + """Le travail d'une mission validée a été contrôlé et des défauts ont été
 trouvés. Corrige leur cause racine dans les fichiers du dossier de travail. N'affaiblis et
 ne supprime jamais un test pour le faire passer. Si un défaut signalé est infondé, ne
-change rien pour lui et explique pourquoi. Des lignes `LANCER : commande` remplacent les
+change rien pour lui et explique pourquoi. Pour chaque défaut corrigé, ajoute si possible l'essai qui le reproduit. Reste au plus petit
+changement : ne remplace pas une méthode qui convient à `demande` pour un cas extrême, chaque remaniement crée ses propres défauts.
+historique : ce qui a déjà été signalé et corrigé ; ne le défais pas. Des lignes `LANCER : commande` remplacent les
 vérifications demandées jusque-là ; sans elles, les mêmes sont refaites. Pour supprimer un fichier : une ligne
 `SUPPRIMER : chemin/relatif`. Termine par un résumé bref."""
 
@@ -248,18 +265,24 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
         def heard(chunk, doing=doing):
             seen = re.findall(rb'\[\s*(\d+)%\]', chunk)
             watch(f'{doing} : {seen[-1].decode()} % des tests passés en revue' if seen else None)
+
+        def launch(**how):
+            real, env = box.command(argv, **how)
+            done = run_allowlisted_command(
+                CommandSpec(id=f'verification-{index + 1}', argv=tuple(real), timeout_s=limit, env_extra=tuple(env.items())),
+                repo_path=box.copy, stop_event=stop_event, max_output_bytes=16000, on_output=heard if watch else None,
+                container=box.sid)
+            if done.status == 'interrupted':
+                raise Stopped
+            return done, box.mxc and mxc.problem(done.returncode, done.stderr_tail or '', done.stdout_tail or '')
         try:
-            real, env = box.command(argv)
+            done, why = launch()
+            if box.mxc and not why and mxc.silent(done.returncode, done.stdout_tail or '', done.stderr_tail or ''):
+                why = launch(plain=True)[1]
         except (NoWalls, subprocess.SubprocessError) as exc:
             results.append(not_run(argv, tool, exc))
             continue
-        done = run_allowlisted_command(
-            CommandSpec(id=f'verification-{index + 1}', argv=tuple(real), timeout_s=limit, env_extra=tuple(env.items())),
-            repo_path=box.copy, stop_event=stop_event, max_output_bytes=16000, on_output=heard if watch else None,
-            container=box.sid)
-        if done.status == 'interrupted':
-            raise Stopped
-        if box.mxc and (why := mxc.problem(done.returncode, done.stderr_tail or '', done.stdout_tail or '')):
+        if why:
             results.append(not_run(argv, tool, why))
             continue
         output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
@@ -403,7 +426,7 @@ AUTO = ['auto']           # the application's own suggestion, looked up after ea
 class RunStore:
     """Persistent runs, steps, events and opinions, next to the framing store."""
 
-    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content', 'tools', 'waiting', 'partial', 'actions')
+    JSON = ('plan', 'commands', 'baseline', 'tests', 'review', 'detail', 'content', 'tools', 'waiting', 'partial', 'actions', 'controls', 'accepted')
 
     def __init__(self, path):
         self.path = str(path)
@@ -440,6 +463,10 @@ class RunStore:
                 duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL, tokens_in INTEGER, tokens_out INTEGER)""")
             if 'actions' not in {r['name'] for r in db.execute('PRAGMA table_info(steps)')}:
                 db.execute('ALTER TABLE steps ADD COLUMN actions TEXT')
+            known = {r['name'] for r in db.execute('PRAGMA table_info(runs)')}
+            for column in ('controls', 'accepted'):      # every control so far; the reserves the user accepted
+                if column not in known:
+                    db.execute(f'ALTER TABLE runs ADD COLUMN {column} TEXT')
             if version < 2:
                 for column in ("tools TEXT", "resume_at REAL", "auto_resume INTEGER NOT NULL DEFAULT 1",
                                "resumes INTEGER NOT NULL DEFAULT 0", "resumed_at REAL"):
@@ -624,6 +651,14 @@ class RunStore:
             result.setdefault(MEASURED.get(row['kind'], row['kind']), []).append(row['duration_s'])
         return result
 
+    def reading(self):
+        """{kind of step: tokens read by each useful call}, for the calls whose agent said it, on this PC."""
+        found = {}
+        for row in self._rows("SELECT s.kind,c.tokens_in FROM calls c JOIN steps s ON s.id=c.step_id "
+                              "WHERE c.outcome='ok' AND c.tokens_in IS NOT NULL ORDER BY c.id DESC LIMIT 200"):
+            found.setdefault(row['kind'], []).append(row['tokens_in'])
+        return found
+
     def lock(self, run_id):
         return CheckpointLock(f'{self.path}.{run_id[:8]}')
 
@@ -720,6 +755,20 @@ def estimate(steps, durations, *, minimum=5, now=None):
         low += max(0.0, quarter[0] - spent) / (parallel if step['state'] == 'running' else 1)
         high += max(quarter[2] - spent, 0.1 * quarter[2])
     return low, high
+
+
+def forecast(lots, reading, *, minimum=3):
+    """{'appels': (few, most), 'jetons': (usual, high) or None, 'mesures': n} until the user is asked again, corrections included.
+
+    Calls come from the application's own bounds, tokens from past calls of the same kind; None when too few were measured.
+    """
+    kinds, lots = ('development', 'review', 'correction'), max(1, lots)
+    few, usual, most = (1, 1, 0), (lots, 2, 1), (lots, MAX_CORRECTIONS + 1, MAX_CORRECTIONS)
+    seen = [sorted(reading.get(k, [])) for k in kinds]
+    known = all(len(s) >= minimum for s in seen)
+    return {'appels': (sum(few), sum(most)), 'mesures': sum(map(len, seen)),
+            'jetons': (round(sum(n * statistics.median(s) for n, s in zip(usual, seen))),
+                       round(sum(n * s[-1 - len(s) // 10] for n, s in zip(most, seen)))) if known else None}
 
 
 def detect_commands(root):
@@ -1117,7 +1166,11 @@ class Orchestrator:
             if run['state'] not in ACTIVE:
                 raise ValueError('Cette mission est terminée.')
             if run['state'] == 'attention':
-                self.runs.update_run(run_id, corrections=0, review=None, tests=None)
+                # One more round, as announced; a version already controlled is not read, nor paid for, a second time.
+                same = (run['review'] or {}).get('commit') == run['head_sha']
+                green = run['tests'] and all(r['status'] == 'passed' for r in run['tests']['results'])
+                self.runs.update_run(run_id, corrections=min(run['corrections'], MAX_CORRECTIONS - 1),
+                                     tests=run['tests'] if green else None, review=run['review'] if same else None)
             self.runs.update_run(run_id, state='running', message='', running_since=time.time(),
                                  resume_at=None, waiting=None)
             resume_at = waiting = None
@@ -1226,7 +1279,8 @@ class Orchestrator:
                 break
             if problems:
                 try:
-                    self._correct(run_id, payload, problems + self._finishing(run), control)
+                    # Small points join the first round only: each extra change is one more thing to get wrong.
+                    self._correct(run_id, payload, problems + (self._finishing(run) if len(self._controls(run)) < 2 else []), control)
                     continue
                 except Suspended as exc:
                     if (run['review'] or {}).get('verdict') != 'approved' or exc.waiting or exc.resume_at:
@@ -1250,6 +1304,8 @@ class Orchestrator:
                                           else 'Le contrôle approuve le travail et aucune IA n’a trouvé de correction à faire.'})
         reserves = problems or self._reserves(run)
         if reserves:
+            if stuck := self.stalled(self.runs.run(run_id)):
+                self.runs.event(run_id, 'Arrêt des corrections : ' + stuck)
             return 'attention', ('Vérifications non concluantes : ' + clip(' '.join(reserves), 600)
                                  + ' Rien n’a été livré dans le projet.')
         return self._deliver(run_id, payload)
@@ -2228,7 +2284,8 @@ class Orchestrator:
         level = min(ADVANCED, max((s['level'] for s in makers), default=ADVANCED) + 1) if all(
             s['level'] for s in makers) else ADVANCED
         prompt = REVIEW_RULES + self._brief(
-            payload, referentiel=self._reference(run_id), difference=self._diff(run), alertes=self._alerts(run), tests_avant=brief_results(run['baseline']),
+            payload, demande=self._wish(run), referentiel=self._reference(run_id), difference=self._diff(run), **self._past(run),
+            alertes=self._alerts(run), tests_avant=brief_results(run['baseline']),
             tests_apres=brief_results((run['tests'] or {}).get('results')),
             resumes=[(s['detail'] or {}).get('text', '') for s in steps if s['lot'] is not None])
         # Everybody wrote something: at least, not whoever wrote last.
@@ -2243,7 +2300,11 @@ class Orchestrator:
                       'independent': agent.id not in builders,
                       'other_model': bool(agent.models) and all(
                           (s['agent'], s['model']) != (agent.id, agent.model or '') for s in makers)}
-            self.runs.update_run(run_id, review=review)
+            self.runs.update_run(run_id, review=review, controls=[*self._controls(run), {
+                'commit': run['head_sha'], 'agent': agent.id, 'verdict': review['verdict'], 'constats': [
+                    {k: clip(str(i[k]), 500) for k in ('severity', 'nature', 'file', 'description') if i.get(k)} for i in review['issues']]
+                + [{'severity': 'blocking', 'file': '', 'description': clip('Critère non atteint : ' + c['criterion'], 500)}
+                   for c in review['criteria'] if c['status'] == 'unmet']}])
             lines = [review['summary']]
             if not review['independent'] and review['other_model']:
                 lines.append(f'Relecture par un autre modèle du même fournisseur ({agent.model or "par défaut"}) : regard '
@@ -2269,11 +2330,17 @@ class Orchestrator:
             path = issue['file'].strip().replace('\\', '/').split(':')[0]
             known = bool(path) and ((repo / path).exists() or path in self._diff(self.runs.run(run_id)))
             proven = known and bool(issue['evidence'].strip())
-            issue = {**issue, 'fix': bool(issue.get('fix')) and proven}
+            # Worth paying for only when somebody can do it again, in an ordinary use, and it costs the user something.
+            real = issue['usage'] and all(issue[k].strip() for k in ('reproduction', 'consequence'))
+            issue = {**issue, 'fix': bool(issue.get('fix')) and proven and real}
             if issue['severity'] == 'blocking' and not (known and issue['evidence'].strip()):
                 issue = {**issue, 'severity': 'minor',
                          'description': issue['description'] + ' (non démontré par le contrôle)'}
                 self.runs.event(run_id, f'Défaut signalé sans preuve, non bloquant : {issue["file"]}.')
+            elif issue['severity'] == 'blocking' and issue['nature'] not in GRAVE and not real:
+                issue = {**issue, 'severity': 'minor',
+                         'description': issue['description'] + ' (sans effet démontré dans l’usage demandé)'}
+                self.runs.event(run_id, f'Point gardé comme remarque, sans effet démontré dans l’usage demandé : {issue["file"]}.')
             issues.append(issue)
         criteria = [{**c, 'status': 'unverified'} if c['status'] in ('met', 'contradictory') and not c['evidence'].strip() else c
                     for c in review['criteria']]
@@ -2289,9 +2356,123 @@ class Orchestrator:
         return {**review, 'issues': issues, 'criteria': criteria,
                 'verdict': 'changes' if blocked else 'approved'}
 
+    def _wish(self, run):
+        """The user's own words, before any framing added its precisions."""
+        framing = self._framing(run['framing_id'])
+        said = [*conversation(self.store, framing['project_id'], framing['parent_id']), framing['idea']]
+        return clip('\n\n'.join(said), 8000)
+
+    def _controls(self, run):
+        """Every control of this mission, the oldest first; rebuilt from its corrections when an earlier release ran it."""
+        if run['controls'] is not None:
+            return run['controls']
+        step = next((s for s in self.runs.steps(run['id']) if s['kind'] == 'correction'), None)
+        past = [{'commit': '', 'agent': '', 'verdict': 'changes', 'constats': [{'severity': '', 'file': '', 'description': t} for t in d['constats']]}
+                for d in ((step or {}).get('detail') or {}).get('defauts', [])]
+        review = run['review'] or {}
+        if review.get('agent') and review.get('commit') == run['head_sha']:
+            past.append({'commit': review['commit'], 'agent': review['agent'], 'verdict': review['verdict'], 'constats': [
+                {k: i[k] for k in ('severity', 'file', 'description')} for i in review.get('issues', [])]})
+        return past
+
+    def _past(self, run):
+        """What the next reader of this work needs to know of the previous rounds; nothing at the first."""
+        controls = self._controls(run)
+        if not controls:
+            return {}
+        step, since = self._step(run['id'], 'correction'), ''
+        if controls[-1]['commit'] and controls[-1]['commit'] != run['head_sha']:
+            since = clip(self._git(self._repo(run['id']), 'diff', controls[-1]['commit'], run['head_sha']), 15000)
+        return {'historique': {'controles': [{'controle': n, 'verdict': c['verdict'], 'constats': c['constats']}
+                                             for n, c in enumerate(controls, 1)][-6:],
+                               'corrections': clip((step['detail'] or {}).get('text', ''), 8000)},
+                **({'depuis': since} if since else {})}
+
+    def stalled(self, run):
+        """Why another round is not reasonable, from the controls alone, or ''."""
+        controls = self._controls(run)
+        if (run['review'] or {}).get('verdict') != 'changes' or len(controls) < 2:
+            return ''
+        blocking = [[c['description'] for c in k['constats'] if c['severity'] != 'minor'] for k in controls]
+        if any(difflib.SequenceMatcher(None, new, old).ratio() > .8 for new in blocking[-1] for old in blocking[-2]):
+            return 'un même point revient après sa correction.'
+        if len(controls) > 2 and len(blocking[-1]) >= len(blocking[-2]):
+            return 'chaque correction laisse la place à un nouveau point.'
+        if len(controls) > 2 and controls[-2]['agent'] == '' and blocking[-1]:       # an earlier release did not keep their weight
+            return 'chaque correction laisse la place à un nouveau point.'
+        return ''
+
+    def resume_plan(self, run_id):
+        """What « Reprendre » may use on a mission that waits for a decision: {'corrections', 'controles', 'jetons', 'agents'}.
+
+        Tokens are read from this mission's own calls; None when it has none of the kind. Starts nothing."""
+        run = self.runs.run(run_id)
+        rounds = MAX_CORRECTIONS - min(run['corrections'], MAX_CORRECTIONS - 1)
+        read = (run['review'] or {}).get('commit') == run['head_sha']
+        if read and not self._problems(run):
+            return {'corrections': 0, 'controles': 0, 'jetons': 0, 'agents': []}
+        kinds = {s['id']: s['kind'] for s in self.runs.steps(run_id)}
+        seen = {'correction': [], 'review': []}
+        who = {}
+        for call in self.runs.calls(run_id):
+            kind = kinds.get(call['step_id'])
+            if kind in seen and call['outcome'] == 'ok':
+                seen[kind].append(call['tokens_in'])
+                who[kind] = call['agent']
+        wanted = {'correction': rounds, 'review': rounds + (not read)}
+        known = all(v and None not in v for v in seen.values())
+        return {'corrections': wanted['correction'], 'controles': wanted['review'], 'agents': [who.get(k, '') for k in seen],
+                'jetons': round(sum(wanted[k] * statistics.mean(v) for k, v in seen.items())) if known else None}
+
+    @staticmethod
+    def _objections(run):
+        """[(text, grave)]: what the control blames. An opinion the user may overrule, except about a danger."""
+        review = run['review'] or {}
+        found = [(f'{i["file"]} : {i["description"]}', i.get('nature') in GRAVE) for i in review.get('issues', [])
+                 if i['severity'] == 'blocking']
+        found += [(f'Critère non atteint : {c["criterion"]}', False) for c in review.get('criteria', [])
+                  if c['status'] == 'unmet']
+        if review.get('verdict') == 'changes' and not found:
+            found.append((review.get('summary') or 'Contrôle défavorable.', False))
+        return found
+
     @staticmethod
     def _problems(run):
         """Defects a correction can address; earlier test failures are not among them."""
+        return Orchestrator._failures(run) + [text for text, _ in Orchestrator._objections(run)]
+
+    def reserves(self, run):
+        """(what the user may accept, what stays locked whatever they decide) for the version of this run."""
+        found = self._objections(run)
+        return ([text for text, grave in found if not grave],
+                self._forbidden(run) + self._failures(run) + [text for text, grave in found if grave])
+
+    def awaited(self, run_id):
+        """Reserves the user still has to accept, when nothing else stands in the way. Read from the records, at once."""
+        run = self.runs.run(run_id)
+        accept, locked = self.reserves(run)
+        given = run['accepted'] or {}
+        return [] if locked or given.get('commit') == run['head_sha'] and set(accept) <= set(given['reserves']) else accept
+
+    def _agree(self, run, seen):
+        """Record an agreement: it covers this exact version and the reserves that were shown, nothing else."""
+        open_ = [text for text, grave in self._objections(run) if not grave]
+        if seen is not None and list(seen) != open_:
+            raise ValueError('Les réserves ont changé depuis leur affichage. Relisez-les avant de les accepter. Rien n’a été modifié.')
+        self.runs.update_run(run['id'], accepted={'commit': run['head_sha'], 'reserves': open_, 'at': time.time()})
+
+    def accept_reserves(self, run_id, seen):
+        """The user accepts, for a delivered result, the reserves they were just shown."""
+        with self.runs.lock(run_id):
+            run = self.runs.run(run_id)
+            if run['state'] != 'delivered':
+                raise ValueError('La mission n’est pas livrée.')
+            self._agree(run, seen)
+            self.runs.event(run_id, f'Réserves acceptées par l’utilisateur pour la version {run["head_sha"][:12]} : {len(seen)}.')
+
+    @staticmethod
+    def _failures(run):
+        """Measured on this PC, not judged: new failures of the tests and of the tools."""
         before, found = {r['command']: r for r in run['baseline'] or []}, []
         for r in (run['tests'] or {}).get('results', []):
             old = before.get(r['command']) or {'status': 'passed'}
@@ -2309,13 +2490,6 @@ class Orchestrator:
                 now, then = findings(url, r['output']), findings(url, old.get('output', ''))
                 if now is not None and then is not None and now > then:
                     found.append(f'{r["tool"]} signale {now - then} point(s) de plus qu’avant la mission.')
-        review = run['review'] or {}
-        found += [f'{i["file"]} : {i["description"]}' for i in review.get('issues', [])
-                  if i['severity'] == 'blocking']
-        found += [f'Critère non atteint : {c["criterion"]}' for c in review.get('criteria', [])
-                  if c['status'] == 'unmet']
-        if review.get('verdict') == 'changes' and not found:
-            found.append(review.get('summary') or 'Contrôle défavorable.')
         return found
 
     @staticmethod
@@ -2343,7 +2517,7 @@ class Orchestrator:
         repo, base = self._repo(run_id), run['head_sha']
         number = run['corrections'] + 1
         prompt = FIX_RULES + self._brief(
-            payload, defauts=problems, controle=run['review'], difference=self._diff(run),
+            payload, demande=self._wish(run), defauts=problems, controle=run['review'], **self._past(run), difference=self._diff(run),
             tests=brief_results((run['tests'] or {}).get('results')))
         files = []
         makers = [s for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')
@@ -2361,7 +2535,8 @@ class Orchestrator:
                                       partial=lambda: self._partial(repo),
                                       check=lambda _: files.extend(self._changes(repo)),
                                       reset=lambda: self._reset(repo, base))
-            self._commit(repo, files, f'Correction {number}\n\nRéalisée par {agent.label}, '
+            nth = len((step['detail'] or {}).get('defauts', [])) + 1      # of the mission, a resume does not start again at one
+            self._commit(repo, files, f'Correction {nth}\n\nRéalisée par {agent.label}, '
                          f'mission {run_id[:8]}.')
             self._advance(run_id, repo)
             self.runs.update_run(run_id, corrections=number)
@@ -2369,8 +2544,8 @@ class Orchestrator:
             earlier = before.get('text', '')
             self.runs.update_step(step['id'], detail={
                 # The next review replaces this one: what it found would otherwise be lost.
-                'defauts': [*before.get('defauts', []), {'correction': number, 'constats': [clip(p, 500) for p in problems[:20]]}],
-                'text': clip(f'{earlier}\n\nCorrection {number} : {result.text}'.strip(), 20000)})
+                'defauts': [*before.get('defauts', []), {'correction': nth, 'constats': [clip(p, 500) for p in problems[:20]]}],
+                'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000)})
         for kind in ('tests', 'review'):
             self.runs.update_step(self._step(run_id, kind)['id'], state='pending')
 
@@ -2405,7 +2580,9 @@ class Orchestrator:
             path.write_text(self.report(run_id, payload, [f for f in files if f], forced=forced),
                             encoding='utf-8')
             self.runs.update_run(run_id, report=str(path))
-            where = ('Livré. Cliquez sur « Intégrer au projet » pour l’ajouter à votre dossier. '
+            locked = self.reserves(run)[1] if forced else []
+            where = ('Livré à part et conservé, mais son intégration restera bloquée : ' + clip(locked[0], 300) + ' ' if locked else
+                     'Livré. Cliquez sur « Intégrer au projet » pour l’ajouter à votre dossier. '
                      if active(run['root']) else f'Livré dans la branche {run["branch"]}. ') + self._intact(run)
             if not [t for t in (run['tests'] or {}).get('results', []) if not t.get('tool') and not t.get('asked')]:
                 where += ' Attention : résultat non testé, aucune commande de test n’a été lancée.'
@@ -2433,12 +2610,13 @@ class Orchestrator:
             self.runs.event(run_id, 'Tests modifiés par l’utilisateur : '
                             + (' && '.join(' '.join(a) for a in commands) or 'aucun'))
 
-    def deliver_anyway(self, run_id):
-        """Explicit user decision to receive a result whose checks were inconclusive."""
+    def deliver_anyway(self, run_id, seen=None):
+        """Explicit user decision to receive a result whose checks were inconclusive. ``seen``: the reserves shown to them."""
         with self.runs.lock(run_id):
             run = self.runs.run(run_id)
             if run['state'] != 'attention':
                 raise ValueError('Cette mission n’attend pas de décision de livraison.')
+            self._agree(run, seen)
             _, message = self._deliver(run_id, self._framing(run['framing_id'])['payload'], forced=True)
             self.runs.update_run(run_id, state='delivered', finished_at=time.time(),
                                  message=message + ' Livré malgré les réserves, à votre demande.')
@@ -2477,8 +2655,10 @@ class Orchestrator:
         except ValueError:
             return [{'niveau': fiabilite.CRITICAL, 'constat': 'La version contrôlée est introuvable dans le projet.',
                      'preuve': run['head_sha'][:12]}]
-        known = sum(s['duration_s'] for s in steps if s['kind'] != 'framing')
-        return fiabilite.examine(run, steps, self.runs.calls(run_id), files, tracked, problems=self._forbidden_in(run, here) + self._problems(run),
+        known, blamed = sum(s['duration_s'] for s in steps if s['kind'] != 'framing'), self._objections(run)
+        return fiabilite.examine(run, steps, self.runs.calls(run_id), files, tracked, problems=self._forbidden_in(run, here) + self._failures(run) + [t for t, grave in blamed if grave],
+                                 objections=[t for t, grave in blamed if not grave],
+                                 accepted=run['accepted']['reserves'] if (run['accepted'] or {}).get('commit') == run['head_sha'] else (),
                                  reserves=self._reserves(run), tip=tip, idle=max(0.0, elapsed(run) - known))
 
     def independent(self, run_id):
@@ -2567,9 +2747,7 @@ class Orchestrator:
             run = self.runs.run(run_id)
             if run['state'] != 'delivered' or run['head_sha'] == run['base_sha']:
                 raise ValueError('Seul un résultat livré peut être réuni au projet.')
-            blocked = fiabilite.critical(self.reliability(run_id))
-            if blocked:
-                raise ValueError('Intégration bloquée, rien n’a été modifié. ' + ' '.join(blocked[:3]))
+            self._let_through(run_id, 'Intégration bloquée, rien n’a été modifié.')
             if not run['base_branch']:
                 raise ValueError(NO_BRANCH)
             base, repo = git(run['root'], 'rev-parse', '--verify', 'refs/heads/' + run['base_branch']), self._repo(run_id)
@@ -2598,7 +2776,8 @@ class Orchestrator:
                                      + clip(' '.join(broken), 500))
                 self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
                 self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'],
-                                     review={**run['review'], 'commit': joined['head_sha'], 'avant_reunion': run['head_sha']})
+                                     review={**run['review'], 'commit': joined['head_sha'], 'avant_reunion': run['head_sha']},
+                                     accepted=run['accepted'] and {**run['accepted'], 'commit': joined['head_sha']})
                 files = self._git(repo, 'diff', '--name-only', '-z', base, joined['head_sha']).split('\0')
                 Path(run['report']).write_text(self.report(run_id, self._framing(run['framing_id'])['payload'], [f for f in files if f]), encoding='utf-8')
                 self.runs.event(run_id, 'Réuni aux changements récents du projet sur une copie, puis vérifié de nouveau : '
@@ -2652,9 +2831,7 @@ class Orchestrator:
             root, branch, base = run['root'], run['branch'], run['base_branch']
             if run['state'] != 'delivered' or run['head_sha'] == run['base_sha']:
                 raise ValueError('Seul un résultat livré peut être envoyé.')
-            blocked = fiabilite.critical(self.reliability(run_id))
-            if blocked:
-                raise ValueError('Envoi bloqué, rien n’a été envoyé. ' + ' '.join(blocked[:3]))
+            self._let_through(run_id, 'Envoi bloqué, rien n’a été envoyé.')
             remotes = [] if active(root) else git(root, 'remote').split()
             if not remotes or not base:
                 raise ValueError('Ce projet n’a pas de dépôt distant ou n’est sur aucune branche. Rien n’a été envoyé.')
@@ -2744,15 +2921,21 @@ class Orchestrator:
                           *(['', '**Déjà présents avant ce travail, non contrôlés ici**', *(f'- {sha} {title}' for sha, title in also['commits'])]
                             if also and also['commits'] else [])])
 
+    def _let_through(self, run_id, refusal):
+        """Stop here unless this very version may join the project or leave this PC: nothing locked, every reserve accepted."""
+        points = self.reliability(run_id)
+        if blocked := fiabilite.locked(points):
+            raise ValueError(refusal + ' ' + ' '.join(blocked[:3]))
+        if waiting := fiabilite.to_accept(points):
+            raise ValueError('Votre accord sur les réserves du contrôle est attendu, rien n’a été modifié. ' + ' '.join(waiting[:3]))
+
     def integrate(self, run_id):
         """Fast-forward the project's branch, only when it cannot lose anything."""
         run = self.runs.run(run_id)
         root = run['root']
         if run['state'] != 'delivered':
             raise ValueError('La mission n’est pas livrée.')
-        blocked = fiabilite.critical(self.reliability(run_id))
-        if blocked:
-            raise ValueError('Intégration bloquée, rien n’a été modifié. ' + ' '.join(blocked[:3]))
+        self._let_through(run_id, 'Intégration bloquée, rien n’a été modifié.')
         if active(root):
             # No Git for this user: their latest changes are recorded, then joined to the result.
             record(root)

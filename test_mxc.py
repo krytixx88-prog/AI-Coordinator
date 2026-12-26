@@ -564,3 +564,19 @@ def test_opencode_obeys_neither_the_project_nor_the_settings_of_the_user(monkeyp
     assert next(iter(right.items())) == ('*', 'deny') and right['external_directory'] == 'deny'       # the last rule that fits wins
     assert {k for k, v in right.items() if v == 'allow'} == {'read', 'glob', 'grep', 'list'} | ({'edit'} if mode == WRITE else set())
     assert seen['OPENCODE_DISABLE_PROJECT_CONFIG'] == '1' and (seen['vide'] or walls)      # in MXC its whole home is new
+
+
+@WALLS
+def test_a_command_finds_a_real_temporary_folder(place):
+    """Windows names one nobody creates: the tests of a real mission failed there although the code was right."""
+    from orchestrator import run_commands
+    (place / 'p').mkdir()
+    code = 'import os, sys, tempfile; d = tempfile.mkdtemp(); open(os.path.join(d, "a"), "w").close(); print("place", sys.argv[1])'
+    tricky = 'a "b" %PATH% & echo x > y ^ !Z!'
+    absent = str(place / 'absent.exe')
+    good, bad, never = run_commands(place / 'p', [([sys.executable, '-c', code, tricky], None),
+                                                  ([sys.executable, '-c', 'raise SystemExit(1)'], None), ([absent], None)], threading.Event())
+    assert good['status'] == 'passed' and 'place ' + tricky in good['output'], good
+    assert bad['status'] == 'failed' and bad['code'] == 1 and not bad.get('enceinte')      # a mute failure stays the project's own
+    assert never['status'] != 'passed'
+    assert not (place / 'p/y').exists()

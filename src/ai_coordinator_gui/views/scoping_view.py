@@ -240,6 +240,8 @@ class ScopingView(QWidget):
         rule = QFrame()
         rule.setObjectName("HairlineH")
         confirm.addWidget(rule)
+        self.prevision = _text("", role="muted")
+        confirm.addWidget(self.prevision)
         actions = QHBoxLayout()
         self.avis_btn = QPushButton("Avis d'une autre IA")
         self.avis_btn.clicked.connect(self._avis)
@@ -656,6 +658,9 @@ class ScopingView(QWidget):
         self._seul = payload is not None and not payload["lots"] and bool(payload.get("method"))
         self.confirmation.setVisible(ready and not busy and (open_draft or pending and bool(payload["lots"])))
         self.confirmer_btn.setText("Valider les fondations" if self._seul else "Confirmer et lancer")
+        said = service.prevision(payload) if ready and payload is not None and not self.confirmation.isHidden() else ""
+        self.prevision.setText(said)
+        self.prevision.setVisible(bool(said))
         self.valider_btn.setVisible(open_draft and not self._seul and bool(payload.get("method")))
         self.approfondir_btn.setVisible(open_draft)
         self.avis_btn.setVisible(open_draft)

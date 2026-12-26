@@ -25,8 +25,11 @@ def unsettled(text):
     return found
 
 
-def examine(run, steps, calls, files, tracked, *, problems=(), reserves=(), tip='', idle=0.0):
-    """[(level, claim, proof)] : ``problems`` and ``reserves`` come from the existing final control."""
+def examine(run, steps, calls, files, tracked, *, problems=(), objections=(), accepted=(), reserves=(), tip='', idle=0.0):
+    """[(level, claim, proof)] : ``problems`` and ``reserves`` come from the existing final control.
+
+    ``objections``: opinions of the control that the user may accept; ``accepted``: those they did, for this very version.
+    """
     points, review, tests = [], run['review'] or {}, run['tests'] or {}
     add = lambda level, claim, proof: points.append({'niveau': level, 'constat': claim, 'preuve': proof})
     head = run['head_sha']
@@ -44,6 +47,12 @@ def examine(run, steps, calls, files, tracked, *, problems=(), reserves=(), tip=
         add(CRITICAL, 'Aucun contrôle du résultat n’est enregistré.', 'Étape de contrôle sans résultat.')
     for text in problems:
         add(CRITICAL, 'Défaut non résolu.', text)
+    for text in objections:
+        if text in accepted:
+            add(CHECK, 'Réserve du contrôle, acceptée par vous.', text)
+        else:
+            add(CRITICAL, 'Réserve du contrôle, en attente de votre accord.', text)
+            points[-1]['accord'] = True
 
     results = [r for r in tests.get('results', []) if not r.get('tool')]
     if not results:
@@ -123,10 +132,25 @@ def critical(points):
     return [f'{p["constat"]} {p["preuve"]}' for p in points if p['niveau'] == CRITICAL]
 
 
+def to_accept(points):
+    """What only waits for the user's agreement."""
+    return [p['preuve'] for p in points if p.get('accord')]
+
+
+def locked(points):
+    """What no agreement can lift: another version, failing tests, a danger, a report contradicted by facts."""
+    return critical([p for p in points if not p.get('accord')])
+
+
 def summary(points):
     """One argued sentence, never a score."""
     if not points:
         return ''
+    waiting = len(to_accept(points))
+    if waiting and not locked(points):
+        return (f'{waiting} réserves du contrôle attendent votre accord : « Intégrer au projet » vous les présentera avant d’agir.'
+                if waiting > 1 else
+                'Une réserve du contrôle attend votre accord : « Intégrer au projet » vous la présentera avant d’agir.')
     bad, look, sure = (sum(p['niveau'] == level for p in points) for level in (CRITICAL, CHECK, CONFIRMED))
     if bad:
         return (f'Rapport non fiable en l’état : {bad} défaut{"s" * (bad > 1)} critique{"s" * (bad > 1)}. L’intégration est bloquée '

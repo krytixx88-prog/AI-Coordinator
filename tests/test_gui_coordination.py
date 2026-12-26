@@ -97,6 +97,52 @@ class CoordinationGuiTests(unittest.TestCase):
             row.update_step({**step, "detail": detail}, "AI Coordinator", 1)
             self.assertEqual(row.status.text(), expected)
 
+    def test_l_arret_est_explique_et_l_accord_demande_une_seule_fois(self) -> None:
+        self.questions = []
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        self.assertIn("2 à 6 appels à une IA, corrections comprises. Jetons : inconnus", self.view.prevision.text())
+        self.assertFalse(self.view.prevision.isHidden())
+        self.view.commandes_edit.setText("")
+        self.view.confirmer_btn.click()
+        missions, service = self.win.missions_view, self.vm.coordination
+        run_id = missions._run_id
+        self.attendre(lambda: not service.executing(run_id))
+        run = service.runs.run(run_id)
+        self.assertEqual(run["state"], "delivered", run["message"])
+        self.assertTrue(missions.choices.isHidden())
+        point = {"severity": "blocking", "fix": True, "nature": "resultat_faux", "usage": True, "reproduction": "1 et 2 donnent 4",
+                 "consequence": "Le total affiché est faux.", "file": "calc.py", "description": "Détail technique.", "evidence": "add()"}
+        service.runs.update_run(run_id, state="attention", finished_at=None, corrections=2,
+                                review=run["review"] | {"verdict": "changes", "issues": [point]})
+        missions.recharger()
+        self.assertFalse(missions.choices.isHidden())
+        said = " ".join(missions.choices_layout.itemAt(n).widget().text() for n in range(missions.choices_layout.count())
+                        if hasattr(missions.choices_layout.itemAt(n).widget(), "text"))
+        self.assertIn("Conseillé : ", said)
+        self.assertIn("Au plus 1 correction", said)
+        self.assertEqual(sum(missions.buttons[k].objectName() == "PrimaryButton" for k in ("resume", "force")), 1)
+        asked: list[str] = []
+        with patch.object(missions, "_demander", side_effect=lambda _title, text: asked.append(text)):      # refusé : rien ne part
+            missions.buttons["resume"].click()
+            missions.buttons["force"].click()
+        self.assertEqual(service.runs.run(run_id)["state"], "attention")
+        self.assertIn("Au plus 1 correction", asked[0])
+        self.assertIn("Détail technique.", asked[1])
+        with patch.object(missions, "_demander", return_value=True), patch.object(service.engine, "deliver_anyway") as livrer:
+            missions.buttons["force"].click()
+        livrer.assert_called_once_with(run_id, ["calc.py : Détail technique."])      # exactement ce qui a été montré
+        service.runs.update_run(run_id, state="delivered", accepted=None)      # livrée par une version qui ne notait pas l'accord
+        missions._trust = None
+        missions.recharger()
+        self.attendre(lambda: missions._trust is not None and missions.buttons["integrate"].isEnabled())
+        asked.clear()
+        with patch.object(missions, "_demander", side_effect=lambda _title, text: asked.append(text) or True), patch(
+                "ai_coordinator_gui.views.missions_view.QMessageBox.information"):
+            missions.buttons["integrate"].click()
+        self.assertEqual(sum("Détail technique." in text for text in asked), 1)
+        self.assertIn("a + b", (self.root / "calc.py").read_text(encoding="utf-8"))
+
     def test_parcours_complet(self) -> None:
         from PySide6.QtWidgets import QMessageBox
 

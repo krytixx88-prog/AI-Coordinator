@@ -79,3 +79,19 @@ def test_time_and_tokens_are_told_step_by_step_and_unknown_stays_unknown(tmp_pat
     assert read()['jetons_produits'] is None and read()['jetons_lus'] == 305
     text = telemetrie.write(tmp_path, run_id).read_text(encoding='utf-8')
     assert '## Temps et jetons par étape' in text and 'non communiqué' in text
+
+
+def test_the_comparison_counts_calls_and_tokens_over_the_same_work(tmp_path):
+    """Tokens included the framing and calls did not: the audit of 26 December 2026 found it by reading."""
+    store = RunStore(tmp_path / 'missions.db')
+    run_id = mission(store, 'f1', state='delivered', active_s=90.0)
+    step = store.steps(run_id)[0]
+    store.update_step(step['id'], state='completed')
+    store.add_call(run_id, step['id'], 'a', 'm', 2, 9.0, 100, 40, 'ok', 300)
+    with store.transaction() as db:
+        db.execute("INSERT INTO steps(run_id,position,kind,title,state) VALUES(?,9,'framing','Cadrage','completed')", (run_id,))
+    seen = lambda: next(iter(telemetrie.compare(tmp_path)['versions'].values()))
+    assert (seen()['appels'], seen()['jetons_lus'], seen()['jetons_produits']) == (None, None, None)      # its framing was not recorded: unknown
+    with store.transaction() as db:
+        db.execute("INSERT INTO framing_calls(framing_id,at,agent,model,duration_s,sent_chars,tokens_in,tokens_out) VALUES('f1',1,'a','m',1,1,700,60)")
+    assert (seen()['appels'], seen()['jetons_lus'], seen()['jetons_produits']) == (2, 1000, 100)

@@ -1,0 +1,310 @@
+"""What stops a mission, what the user may accept, and what another round costs. Scripted agents only.
+
+The controls replayed here are those of the real mission of 26 December 2026 on a conveyor calculator, which went
+round in circles: six controls, four corrections, and an integration refused after the user had accepted the reserves.
+"""
+import json
+from pathlib import Path
+
+import pytest
+
+import fiabilite
+import orchestrator
+from orchestrator import MAX_CORRECTIONS
+from test_orchestrator import Scripted, bad, sh, world  # noqa: F401
+
+
+def mission(world, *agents):
+    """Without a test command: these trials are about decisions, and starting an enclosure each time takes minutes."""
+    return world(*agents, commands=())
+
+
+def issue(text, *, usage=True, nature='resultat_faux', severity='blocking', **more):
+    return {'severity': severity, 'fix': True, 'nature': nature, 'usage': usage, 'reproduction': 'entrée 1, obtenu 2, attendu 3',
+            'consequence': 'Le résultat affiché est faux.', 'file': 'calc.py', 'description': text, 'evidence': 'add()', **more}
+
+
+def said(*issues, unmet=()):
+    return {'verdict': 'changes', 'summary': 'Relu', 'issues': list(issues), 'criteria': [
+        {'criterion': 'add fonctionne', 'status': 'met', 'evidence': 'test'},
+        *({'criterion': c, 'status': 'unmet', 'evidence': 'add()'} for c in unmet)]}
+
+
+class Writer(Scripted):
+    """Changes something each time, and keeps what it was asked."""
+
+    def __init__(self, id='dev', build=None):
+        super().__init__(id, build=self._work)
+        self.asked, self._made = [], build or self._valid
+
+    def _valid(self, cwd, prompt):
+        (cwd / 'calc.py').write_text(f'def add(a, b):\n    return a + b      # {len(self.asked)}\n', encoding='utf-8')
+
+    def _work(self, cwd, prompt):
+        self.asked.append(prompt)
+        return self._made(cwd, prompt)
+
+
+class Judge(Scripted):
+    """Gives the prepared controls in order, then approves; keeps what it was sent."""
+
+    def __init__(self, *controls, id='juge'):
+        super().__init__(id)
+        self.controls, self.asked = list(controls), []
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+        if 'issues' in (schema or {}).get('properties', {}):
+            self.asked.append(prompt)
+            self.review = lambda _cwd: self.controls.pop(0) if self.controls else {'verdict': 'approved', 'summary': 'Relu', 'issues': [], 'criteria': []}
+        return super()._run(prompt, cwd, mode, schema, timeout, cancel)
+
+
+def sent(prompt):
+    return json.loads(prompt.split('--- DONNÉES ---\n')[1])
+
+
+# The six real controls, shortened. ``usage``: whether the point can happen with ordinary flows, judged afterwards by hand.
+CONVOYEUR = [
+    said(issue('Le dossier temporaire des essais n’existe pas.', nature='regression'), unmet=['La suite est verte.']),
+    said(issue('Le texte annonce tout satisfait alors qu’il manque 0,00001.', usage=False),
+         issue('Un retour à la ligne dans un nom coupe la sortie.', usage=False, severity='minor')),
+    said(issue('La tolérance par liaison élimine des débits de 0,0000000008.', usage=False)),
+    said(issue('Le cumul des arrondis déclare un réseau insuffisant.', usage=False)),
+    said(issue('La tolérance relative peut choisir une liaison un peu moins bonne.', usage=False)),
+    said(issue('Un gain de 40,00015 est affiché 40,0001.', usage=False), issue('Les chiffres au-delà du dix-septième sont perdus.', usage=False)),
+]
+
+
+def test_the_real_mission_no_longer_goes_round_in_circles(world):
+    """Only the first control had an effect on the user's need; the next one now delivers, the rest is never paid for."""
+    judge, dev = Judge(*CONVOYEUR), Writer()
+    chain, run_id = mission(world, dev, judge)
+    assert chain.execute(run_id) == 'delivered'
+    assert len(judge.asked) == 2 and len(dev.asked) == 2      # the work, then one correction
+    run = world.runs.run(run_id)
+    assert run['review']['independent'] and run['review']['verdict'] == 'approved'
+    assert 'sans effet démontré' in run['review']['issues'][0]['description']      # kept in sight, not hidden
+    chain.integrate(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == run['head_sha']
+
+
+def test_a_blocking_point_needs_a_case_a_consequence_and_an_ordinary_use(world):
+    weak = [issue('a', usage=False), issue('b', reproduction=' '), issue('c', consequence='')]
+    chain, run_id = mission(world, Writer(), Judge(said(*weak)))
+    assert chain.execute(run_id) == 'delivered'
+    assert {i['severity'] for i in world.runs.run(run_id)['review']['issues']} == {'minor'}
+
+
+@pytest.mark.parametrize('nature', ['securite', 'perte'])
+def test_a_danger_blocks_even_badly_justified_and_no_agreement_lifts_it(world, nature):
+    danger = said(issue('Un fichier hors du projet est effacé.', nature=nature, usage=False, reproduction='', consequence=''))
+    chain, run_id = mission(world, Writer(), Judge(*[danger] * 5))
+    assert chain.execute(run_id) == 'attention'
+    accept, locked = chain.reserves(world.runs.run(run_id))
+    assert not accept and len(locked) == 1
+    chain.deliver_anyway(run_id, accept)
+    assert 'restera bloquée' in world.runs.run(run_id)['message'] and 'Cliquez' not in world.runs.run(run_id)['message']
+    for action in (chain.integrate, chain.reconcile):
+        with pytest.raises(ValueError, match='Intégration bloquée'):
+            action(run_id)
+
+
+def test_accepted_reserves_let_this_version_in_and_stay_written(world):
+    before = sh(world.root, 'rev-parse', 'HEAD')
+    chain, run_id = mission(world, Writer(), Judge(*[said(issue(f'Point réel {n}.')) for n in range(6)]))
+    assert chain.execute(run_id) == 'attention'
+    accept, locked = chain.reserves(world.runs.run(run_id))
+    assert len(accept) == 1 and not locked
+    with pytest.raises(ValueError, match='ont changé'):
+        chain.deliver_anyway(run_id, ['autre chose'])
+    chain.deliver_anyway(run_id, accept)
+    points = chain.reliability(run_id)
+    assert not fiabilite.critical(points) and any('acceptée par vous' in p['constat'] and p['niveau'] == fiabilite.CHECK for p in points)
+    run = world.runs.run(run_id)
+    assert 'acceptée par vous' in Path(run['report']).read_text(encoding='utf-8')
+    assert sh(world.root, 'rev-parse', 'HEAD') == before
+    chain.integrate(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == run['head_sha']
+
+
+def delivered_with_reserves(world):
+    chain, run_id = mission(world, Writer(), Judge(*[said(issue(f'Point réel {n}.')) for n in range(6)]))
+    chain.execute(run_id)
+    chain.deliver_anyway(run_id, chain.reserves(world.runs.run(run_id))[0])
+    return chain, run_id
+
+
+def test_a_mission_delivered_before_agreements_were_kept_asks_for_one(world):
+    chain, run_id = delivered_with_reserves(world)
+    world.runs.update_run(run_id, accepted=None)
+    with pytest.raises(ValueError, match='Votre accord'):
+        chain.integrate(run_id)
+    waiting = fiabilite.to_accept(chain.reliability(run_id))
+    with pytest.raises(ValueError, match='ont changé'):
+        chain.accept_reserves(run_id, [])
+    chain.accept_reserves(run_id, waiting)
+    chain.integrate(run_id)
+    assert sh(world.root, 'rev-parse', 'HEAD') == world.runs.run(run_id)['head_sha']
+
+
+def test_an_agreement_covers_neither_another_version_nor_a_new_reserve(world):
+    chain, run_id = delivered_with_reserves(world)
+    run = world.runs.run(run_id)
+    world.runs.update_run(run_id, review={**run['review'], 'issues': [*run['review']['issues'], issue('Nouveau.')]})
+    with pytest.raises(ValueError, match='Votre accord.*Nouveau'):
+        chain.integrate(run_id)
+    world.runs.update_run(run_id, review=run['review'], accepted={**run['accepted'], 'commit': 'a' * 40})
+    with pytest.raises(ValueError, match='Votre accord'):
+        chain.integrate(run_id)
+    world.runs.update_run(run_id, accepted=run['accepted'])
+    sh(world.root, 'branch', '-f', run['branch'], run['base_sha'])      # the delivered branch was moved
+    with pytest.raises(ValueError, match='Intégration bloquée'):
+        chain.integrate(run_id)
+
+
+def test_failing_tests_stay_locked_after_a_forced_delivery(world):
+    chain, run_id = world(Writer(build=bad), Judge())
+    assert chain.execute(run_id) in ('attention', 'suspended')
+    world.runs.update_run(run_id, state='attention')
+    accept, locked = chain.reserves(world.runs.run(run_id))
+    assert not accept and 'Nouveaux échecs' in locked[0]
+    chain.deliver_anyway(run_id, accept)
+    with pytest.raises(ValueError, match='Intégration bloquée'):
+        chain.integrate(run_id)
+
+
+def test_agreement_follows_the_result_joined_to_recent_changes(world):
+    chain, run_id = delivered_with_reserves(world)
+    (world.root / 'autre.py').write_text('x = 1\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'autre.py')
+    sh(world.root, 'commit', '-m', 'travail récent')
+    chain.reconcile(run_id)
+    chain.integrate(run_id)
+    assert (world.root / 'autre.py').is_file() and 'a + b' in (world.root / 'calc.py').read_text(encoding='utf-8')
+
+
+def test_the_next_reader_knows_the_history_and_the_users_own_words(world):
+    judge, dev = Judge(said(issue('Premier point.')), said(issue('Second point.'))), Writer()
+    chain, run_id = mission(world, dev, judge)
+    assert chain.execute(run_id) == 'delivered'
+    first, second, third = map(sent, judge.asked)
+    assert first['demande'] == 'idée' and 'historique' not in first
+    assert [c['constats'][0]['description'] for c in third['historique']['controles']] == ['Premier point.', 'Second point.']
+    assert 'Correction 2' in third['historique']['corrections'] and '# 2' in second['depuis'] + third['depuis']
+    assert 'Premier point.' in json.dumps(sent(dev.asked[2])['historique'], ensure_ascii=False)
+    assert world.runs.run(run_id)['review']['independent'] and 'write' not in judge.calls
+
+
+def test_a_resume_pays_one_round_and_never_reads_the_same_version_twice(world):
+    judge, dev = Judge(*[said(issue(f'Point réel {n}.')) for n in 'abcdefgh']), Writer()
+    chain, run_id = mission(world, dev, judge)
+    assert chain.execute(run_id) == 'attention'
+    assert (len(judge.asked), len(dev.asked)) == (3, 3)
+    plan = chain.resume_plan(run_id)
+    assert (plan['corrections'], plan['controles']) == (1, 1) and plan['jetons'] is None      # scripted agents say nothing
+    assert chain.execute(run_id) == 'attention'
+    assert (len(judge.asked), len(dev.asked)) == (4, 4)      # exactly what was announced
+    run = world.runs.run(run_id)
+    assert run['corrections'] == MAX_CORRECTIONS and len(run['controls']) == 4
+    assert [d['correction'] for d in chain._step(run_id, 'correction')['detail']['defauts']] == [1, 2, 3]
+
+
+def test_the_cost_of_a_resume_comes_from_this_missions_own_calls(world):
+    chain, run_id = mission(world, Writer(), Judge(*[said(issue(f'Point réel {n}.')) for n in 'abcd']))
+    chain.execute(run_id)
+    with world.runs.transaction() as db:
+        for kind, read in (('correction', 400000), ('review', 100000)):
+            db.execute('UPDATE calls SET tokens_in=? WHERE step_id=?', (read, chain._step(run_id, kind)['id']))
+    assert chain.resume_plan(run_id)['jetons'] == 500000
+
+
+@pytest.mark.parametrize('points,expected', [
+    (['Le total est faux.', 'Le total est faux.', 'Le total est faux.'], 'un même point'),
+    (['Total faux.', 'Nom coupé en deux.', 'Encodage refusé ici.'], 'nouveau point')])
+def test_the_lack_of_convergence_is_said(world, points, expected):
+    chain, run_id = mission(world, Writer(), Judge(*[said(issue(p)) for p in points]))
+    assert chain.execute(run_id) == 'attention'
+    assert expected in chain.stalled(world.runs.run(run_id))
+    assert any(e['message'].startswith('Arrêt des corrections') for e in world.runs.events(run_id))
+
+
+def test_a_mission_that_improves_is_not_called_stuck(world):
+    chain, run_id = mission(world, Writer(), Judge(said(issue('Total faux.'), issue('Nom coupé.'), issue('Encodage.')),
+                                          said(issue('Virgule absente.'), issue('Unité oubliée ici.')), said(issue('Accent perdu en route.'))))
+    assert chain.execute(run_id) == 'attention' and chain.stalled(world.runs.run(run_id)) == ''
+
+
+def test_the_history_of_a_mission_led_by_an_earlier_release_is_rebuilt(world):
+    chain, run_id = mission(world, Writer(), Judge(*[said(issue(p)) for p in ('Total faux.', 'Nom coupé en deux.', 'Encodage refusé ici.')]))
+    chain.execute(run_id)
+    world.runs.update_run(run_id, controls=None)
+    run = world.runs.run(run_id)
+    assert [len(c['constats']) for c in chain._controls(run)] == [1, 1, 1] and 'nouveau point' in chain.stalled(run)
+
+
+def test_small_points_join_the_first_round_only(world):
+    small = issue('Petit défaut.', severity='minor')
+    dev = Writer()
+    chain, run_id = mission(world, dev, Judge(said(issue('Premier.'), small), said(issue('Second.'), {**small, 'description': 'Autre détail.'})))
+    assert chain.execute(run_id) == 'delivered'
+    first, second = (sent(p)['defauts'] for p in dev.asked[1:])
+    assert len(first) == 2 and second == ['calc.py : Second.']
+
+
+def test_the_rules_say_what_they_enforce():
+    assert all(word in orchestrator.REVIEW_RULES for word in ('demande', 'usage', 'reproduction', 'consequence', 'historique', 'depuis'))
+    assert set(orchestrator.GRAVE) <= set(orchestrator.REVIEW_SCHEMA['properties']['issues']['items']['properties']['nature']['enum'])
+    from framing import RULES
+    assert 'did not ask' in RULES
+
+
+def test_the_use_announced_before_a_mission_covers_its_corrections():
+    """The real mission had been told 1.26 million tokens at most, and read 3.13: corrections and controls were left out."""
+    past = {'development': [100, 200, 300, 400], 'review': [10, 20, 30], 'correction': [50, 60, 70]}
+    seen = orchestrator.forecast(2, past)
+    assert seen['appels'] == (2, 2 + (MAX_CORRECTIONS + 1) + MAX_CORRECTIONS)
+    assert seen['jetons'] == (2 * 250 + 2 * 20 + 60, 2 * 400 + 3 * 30 + 2 * 70)
+    assert orchestrator.forecast(1, {**past, 'review': [10, 20]})['jetons'] is None      # too few: unknown, never guessed
+    assert orchestrator.forecast(1, {})['appels'] == (2, 6)
+
+
+def test_what_past_calls_read_ignores_failures_and_silence(world):
+    chain, run_id = mission(world, Writer(), Judge())
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'development')
+    for tokens, outcome in ((500, 'ok'), (None, 'ok'), (900, 'failed')):
+        world.runs.add_call(run_id, step['id'], 'a', 'm', 2, 1.0, 1, 1, outcome, tokens)
+    assert world.runs.reading() == {'development': [500]}
+
+
+def screen(world, chain, run_id):
+    from types import SimpleNamespace
+
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    stub = SimpleNamespace(engine=chain, runs=world.runs, agent_label=str, jetons=Service.jetons)
+    stub.cout_reprise = lambda r: Service.cout_reprise(stub, r)
+    return Service.decision(stub, world.runs.run(run_id))
+
+
+def test_the_stop_is_explained_simply_and_advises_one_action(world):
+    chain, run_id = mission(world, Writer(), Judge(*[said(issue(f'Point réel {n}.')) for n in range(6)]))
+    assert chain.execute(run_id) == 'attention'
+    seen = screen(world, chain, run_id)
+    assert seen['points'] == ['Le résultat affiché est faux.'] and "Rien n'a été ajouté à votre projet." in seen['situation']
+    assert seen['conseil'] == 'force' and [c[0] for c in seen['choix']] == ['resume', 'force', 'stop']
+    assert seen['choix'][0][2].startswith('Au plus 1 correction') and seen['choix'][1][2] == 'Aucun appel à une IA.'
+    assert seen['reserves'] == chain.reserves(world.runs.run(run_id))[0]
+
+
+def test_a_danger_is_never_presented_as_something_to_accept(world):
+    danger = said(issue('Un fichier hors du projet est effacé.', nature='perte'))
+    chain, run_id = mission(world, Writer(), Judge(*[danger] * 5))
+    chain.execute(run_id)
+    seen = screen(world, chain, run_id)
+    assert 'danger' in seen['situation'] and not seen['reserves'] and 'restera bloqué' in seen['choix'][1][4]
+
+
+def test_a_mission_that_still_improves_is_advised_to_go_on(world):
+    rounds = [said(issue('a'), issue('b très différent'), issue('zzz')), said(issue('Autre sujet complet'), issue('123456')), said(issue('Dernier reste'))]
+    chain, run_id = mission(world, Writer(), Judge(*rounds))
+    assert chain.execute(run_id) == 'attention'
+    assert screen(world, chain, run_id)['conseil'] == 'resume'

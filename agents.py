@@ -345,7 +345,7 @@ def _type_ok(value, kind):
 
 
 # Asked of every agent, but an answer without it stays usable: the cautious value is taken.
-DEFAULTS = {'fix': False}
+DEFAULTS = {'fix': False, 'nature': 'autre', 'usage': True, 'reproduction': '', 'consequence': ''}
 
 
 def check_schema(value, schema, path='réponse'):

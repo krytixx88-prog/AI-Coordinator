@@ -250,8 +250,8 @@ class Enclosure:
             raise
         return self
 
-    def _command_mxc(self, argv):
-        """The user's own tools, read-only; no sign-in, no relay, no network."""
+    def _command_mxc(self, argv, plain=False):
+        """The user's own tools, read-only; no sign-in, no relay, no network. ``plain``: started by the engine itself."""
         argv, lent, tools = [str(word) for word in argv], dict(self.lent), []
 
         def lend(path):
@@ -290,7 +290,7 @@ class Enclosure:
         hidden = Path(os.environ.get('LOCALAPPDATA') or 'C:/').resolve().parent
         if any(p.name == 'node_modules' and p.is_relative_to(hidden) for p in self.lent):
             env['NODE_OPTIONS'] = '--preserve-symlinks --preserve-symlinks-main'      # Node cannot examine that folder's parents
-        return mxc.wrap(argv, self.copy, env, read=lent, write=[self.home])
+        return mxc.wrap(argv, self.copy, env, read=lent, write=[self.home], temp=None if plain else self.own / 'temp')
 
     def _copy(self):
         """A repository of its own, never linked to the first: same commit, same history, other files."""
@@ -311,10 +311,10 @@ class Enclosure:
             import _winapi
             _winapi.CreateJunction(str(mirror(installed)), str(self.copy / 'node_modules'))
 
-    def command(self, argv):
+    def command(self, argv, plain=False):
         """(the same command with mirrored tools, its environment)."""
         if self.mxc:
-            return self._command_mxc(argv)
+            return self._command_mxc(argv, plain)
         argv = [str(word) for word in argv]
         windows = os.environ.get('SYSTEMROOT', r'C:\Windows')
         env = {'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),

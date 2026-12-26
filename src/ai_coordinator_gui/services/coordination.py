@@ -1623,7 +1623,7 @@ class CoordinationService:
         if run["state"] != "delivered" or run["head_sha"] == run["base_sha"]:
             return None
         points = self.engine.reliability(run_id)
-        return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.critical(points)),
+        return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.locked(points)),
                 "independant": bool((run["review"] or {}).get("independent")), "attente": self.etat_controle(run_id)}
 
     QUIET_S = 180.0  # au-delà, l'absence de signe est dite au lieu d'une activité supposée
@@ -1681,8 +1681,82 @@ class CoordinationService:
                     "title": "Suspendue" if asked else "Arrêtée par un obstacle", "lines": [message]}
         if state == "attention":
             return {"kind": "decision", "title": "Votre décision est nécessaire", "live": False,
-                    "action": "Votre décision", "lines": [message]}
+                    "action": "Votre décision", "lines": [self.decision(run)["situation"]]}
         return {"kind": "fin", "title": "", "live": False, "action": "Aucune", "lines": [message]}
+
+    @staticmethod
+    def jetons(nombre: float) -> str:
+        """Un ordre de grandeur, jamais une fausse précision."""
+        return (f"{nombre / 1e6:.1f}".replace(".", ",").removesuffix(",0") + (" million" if nombre < 2e6 else " millions") if nombre >= 950_000 else
+                f"{max(1, round(nombre / 1000))}\u202f000")
+
+    def prevision(self, payload: dict) -> str:
+        """Ce que la mission peut utiliser avant de redemander l'avis de l'utilisateur, corrections comprises."""
+        from orchestrator import forecast
+
+        if not payload["lots"]:
+            return ""
+        vu = forecast(len(payload["lots"]), self.runs.reading())
+        appels = f"Consommation prévue : {vu['appels'][0]} à {vu['appels'][1]} appels à une IA, corrections comprises"
+        if vu["jetons"] is None:
+            return appels + ". Jetons : inconnus, pas encore assez de missions mesurées sur ce PC."
+        return (appels + f". Environ {self.jetons(vu['jetons'][0])} de jetons lus d'ordinaire, jusqu'à {self.jetons(vu['jetons'][1])}. ".replace("000 de jetons", "000 jetons")
+                + "Estimé d'après vos missions passées ; ce n'est pas un plafond.")
+
+    def cout_reprise(self, run_id: str) -> str:
+        """Ce que « Reprendre » peut utiliser, d'après cette mission."""
+        plan = self.engine.resume_plan(run_id)
+        if not plan["controles"]:
+            return "Aucun appel à une IA : seules les vérifications sont relancées."
+        noms = [self.agent_label(a) if a else "" for a in plan["agents"]]
+        quoi = [f"{n} {mot}{'s' * (n > 1)}" + (f" ({nom})" if nom else "")
+                for n, mot, nom in zip((plan["corrections"], plan["controles"]), ("correction", "contrôle"), noms) if n]
+        return ("Au plus " + " et ".join(quoi) + (
+            f", environ {self.jetons(plan['jetons'])} de jetons lus".replace("000 de jetons", "000 jetons") + " d'après cette mission" if plan["jetons"] else
+            ", jetons inconnus") + ".")
+
+    def decision(self, run: dict) -> dict:
+        """Une mission arrêtée, dite simplement : la situation, l'action conseillée, et ce que chaque choix entraîne. Aucune IA."""
+        review, tests = run["review"] or {}, (run["tests"] or {}).get("results", [])
+        acceptables, bloquees = self.engine.reserves(run)
+        ouverts = [c for c in review.get("criteria", []) if c["status"] == "unmet"]
+        enlise = self.engine.stalled(run)
+        points = [i.get("consequence") or i["description"] for i in review.get("issues", []) if i["severity"] == "blocking"]
+        points += [f"Demande non remplie : {c['criterion']}" for c in ouverts]
+        echecs = bool(bloquees) and not any(i.get("nature") in ("securite", "perte") for i in review.get("issues", []) if i["severity"] == "blocking")
+        qui = self.agent_label(review["agent"]) if review.get("agent") else "Le contrôle"
+        if not review and not bloquees and not tests:
+            situation = run["message"]
+        elif echecs:
+            situation = "Le travail est fait, mais des vérifications échouent sur ce PC."
+        elif bloquees:
+            situation = f"Le travail est fait, mais {qui} signale un danger."
+        elif points:
+            fait = "Le travail est fait et ses vérifications réussissent" if tests and all(r["status"] == "passed" for r in tests) else "Le travail est fait"
+            situation = f"{fait}. {qui} signale encore {'un point' if len(points) == 1 else f'{len(points)} points'}."
+        else:
+            situation = "Le travail est fait. Un point n'a pas pu être vérifié et reste à lire."
+        situation += " Rien n'a été ajouté à votre projet."
+        if enlise:
+            situation += f" Les corrections n'avancent plus : {enlise}"
+
+        if not (acceptables or bloquees):
+            conseil, raison = ("force", "Reprendre ne changerait rien : ce point demande votre lecture, pas une correction.") if review else (
+                "resume", "Le travail a besoin d'une correction.")
+        elif enlise and bloquees:
+            conseil, raison = "force", "Gardez ce travail à part, sans payer d'autres corrections. Il n'entrera pas dans votre projet tel quel."
+        elif enlise and ouverts:
+            conseil, raison = "force", "Payer une correction de plus a peu de chances d'aider. Lisez d'abord ce qui manque : si c'est important, arrêtez plutôt."
+        elif enlise:
+            conseil, raison = "force", "Toutes vos demandes sont jugées remplies, et une correction de plus a peu de chances d'aider."
+        else:
+            conseil, raison = "resume", "Les corrections avancent encore : une de plus peut régler ce qui reste."
+        suite = ("Le résultat est gardé à part. « Intégrer au projet » restera bloqué : " + ("des vérifications échouent." if echecs else "ce danger ne peut pas être accepté.")
+                 if bloquees else "Vous pourrez ensuite l'intégrer à votre projet, ou le laisser à part.")
+        return {"situation": situation, "points": points, "conseil": conseil, "raison": raison, "reserves": acceptables, "choix": [
+            ("resume", "Reprendre", self.cout_reprise(run["id"]), "Peut régler les points restants, sans garantie.", "Vous serez de nouveau consulté s'il en reste."),
+            ("force", "Livrer malgré les réserves", "Aucun appel à une IA.", "Le résultat reste tel quel, avec les points signalés.", suite),
+            ("stop", "Arrêter", "Aucun appel à une IA.", "Ce travail n'est pas livré.", "Votre projet reste comme avant. La mission ne pourra plus reprendre.")]}
 
     def request_text(self, run_id: str) -> list[tuple[str, str]]:
         """La demande de l'utilisateur telle qu'il l'a écrite, ses réponses, puis ses décisions."""

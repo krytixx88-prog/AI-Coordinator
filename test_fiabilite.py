@@ -8,7 +8,7 @@ import pytest
 import fiabilite
 from agents import AgentError, AgentStatus
 from orchestrator import Orchestrator, RunStore, clip, clip_title, tally
-from test_orchestrator import Scripted, good, sh, verdict, world  # noqa: F401 (fixture)
+from test_orchestrator import REAL, Scripted, good, sh, verdict, world  # noqa: F401 (fixture)
 
 HEAD, BASE = 'b' * 40, 'a' * 40
 
@@ -84,7 +84,7 @@ def test_the_reviewer_reads_the_whole_summary_of_an_agent(world):
 
 
 def minor(fix):
-    return {**verdict(), 'issues': [{'severity': 'minor', 'file': 'calc.py', 'description': 'nom', 'evidence': 'l.1', 'fix': fix}]}
+    return {**verdict(), 'issues': [{'severity': 'minor', 'file': 'calc.py', 'description': 'nom', 'evidence': 'l.1', 'fix': fix, **REAL}]}
 
 
 @pytest.mark.parametrize('fix, writes', [(True, 2), (False, 1)])

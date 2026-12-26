@@ -277,20 +277,22 @@ def compare(folder):
     with _closing(_open(folder / 'missions.db')) as db:
         for run in _rows(db, "SELECT id,created_at FROM runs WHERE state NOT IN ('running') ORDER BY created_at"):
             data, steps, calls, _ = _load(db, run['id'])
-            produced = [c['jetons_produits'] for c in costs(steps, calls, _framing(db, data))]
+            # Calls and tokens cover the same work, framing included; its calls are unknown in an older version, never zero.
+            framing, spent = _framing(db, data), costs(steps, calls, _framing(db, data))
+            total = lambda name: None if None in (values := [c[name] for c in spent]) else sum(values)
             groups.setdefault(version_at(rows, run['created_at']) or 'antérieure', []).append({
-                'travail_s': data['active_s'], 'hors_etape_s': outside(data, steps, time.time()), 'appels': len(calls),
-                'appels_echoues': sum(c['outcome'] != 'ok' for c in calls), 'jetons_produits': None if None in produced else sum(produced), 'livree': data['state'] == 'delivered'})
+                'travail_s': data['active_s'], 'hors_etape_s': outside(data, steps, time.time()), 'appels': len(calls) + len(framing) if framing or 'framing' not in {s['kind'] for s in steps} else None,
+                'appels_echoues': sum(c['outcome'] != 'ok' for c in calls), 'jetons_lus': total('jetons_lus'), 'jetons_produits': total('jetons_produits'), 'livree': data['state'] == 'delivered'})
     out = {v: {'missions': len(g), 'livrees': sum(r['livree'] for r in g),
-               **{k: round(statistics.median(r[k] for r in g), 1) for k in ('travail_s', 'hors_etape_s', 'appels', 'appels_echoues')},
-               'jetons_produits': statistics.median(known) if (known := [r['jetons_produits'] for r in g if r['jetons_produits'] is not None]) else None}
+               **{k: round(statistics.median(known), 1) if (known := [r[k] for r in g if r[k] is not None]) else None
+                  for k in ('travail_s', 'hors_etape_s', 'appels', 'appels_echoues', 'jetons_lus', 'jetons_produits')}}
            for v, g in groups.items()}
     names, verdict = list(out), 'Une seule version mesurée : aucune comparaison possible.'
     if len(names) > 1:
         old, new = out[names[-2]], out[names[-1]]
         verdict = (f'Trop peu de missions pour conclure ({old["missions"]} et {new["missions"]}, il en faut {FEW} de chaque côté).'
                    if min(old['missions'], new['missions']) < FEW else
-                   ' ; '.join(f'{k} : {old[k]} → {new[k]}' for k in ('hors_etape_s', 'appels_echoues', 'travail_s', 'appels', 'jetons_produits') if None not in (old[k], new[k]))
+                   ' ; '.join(f'{k} : {old[k]} → {new[k]}' for k in ('hors_etape_s', 'appels_echoues', 'travail_s', 'appels', 'jetons_lus', 'jetons_produits') if None not in (old[k], new[k]))
                    + '. Le temps de travail dépend aussi de la taille des missions.')
     return {'versions': out, 'conclusion': verdict}
 

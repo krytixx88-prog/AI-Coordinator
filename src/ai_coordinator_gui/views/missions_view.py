@@ -242,6 +242,12 @@ class MissionsView(QWidget):
         self.now_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         said.addWidget(self.now_title)
         said.addWidget(self.now_text)
+        self.choices = QWidget()      # mission arrêtée : les points, le conseil, puis ce que chaque bouton entraîne
+        self.choices_layout = QVBoxLayout(self.choices)
+        self.choices_layout.setContentsMargins(0, 4, 0, 0)
+        self.choices_layout.setSpacing(6)
+        said.addWidget(self.choices)
+        self._decision: tuple | None = None
         line.addLayout(said, 1)
         body.addWidget(self.now)
         self.metrics: dict[str, QLabel] = {}
@@ -512,6 +518,7 @@ class MissionsView(QWidget):
         self.now_title.setText(current["title"])
         self.now_text.setText("\n".join(line for line in current["lines"] if line))
         self.now_text.setVisible(bool(self.now_text.text()))
+        self._choix(run if state == "attention" else None)
         self.pulse.show_state(current["live"], "accent" if tone == "running" and current["live"] else "status_wait")
         events = service.runs.events(self._run_id)
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
@@ -561,6 +568,34 @@ class MissionsView(QWidget):
         if trust.get("bloque"):
             self.buttons["integrate"].setEnabled(False)
             self.buttons["publish"].setEnabled(False)
+
+    def _choix(self, run: dict | None) -> None:
+        """La décision expliquée ; le bouton conseillé est le seul mis en avant."""
+        key = run and (run["id"], run["head_sha"], run["corrections"])
+        self.choices.setVisible(bool(run))
+        if key == self._decision:
+            return
+        self._decision = key
+        vider(self.choices_layout)
+        found = self._vm.coordination.decision(run) if run else None
+        for name in ("resume", "force"):
+            button, strong = self.buttons[name], "PrimaryButton" if (found["conseil"] if found else "resume") == name else ""
+            if button.objectName() != strong:
+                button.setObjectName(strong)
+                button.style().unpolish(button)
+                button.style().polish(button)
+        if not found:
+            return
+        for point in found["points"][:3]:
+            self.choices_layout.addWidget(constat(phrase(point), "status_wait"))
+        if len(found["points"]) > 3:
+            self.choices_layout.addWidget(label(f"Et {len(found['points']) - 3} autres, plus bas dans « Résultat du contrôle ».", "muted"))
+        names = {k: text for k, text, *_ in found["choix"]}
+        self.choices_layout.addWidget(label(f"Conseillé : {names[found['conseil']]}. {found['raison']}", "cardTitle"))
+        for name, text, quotas, qualite, suite in found["choix"]:
+            self.choices_layout.addWidget(label(text, "cardTitle" if name == found["conseil"] else ""))
+            self.choices_layout.addWidget(label(f"Consommation : {quotas}\nRésultat : {qualite}\nEnsuite : {suite}", "subtitle"))
+            self.buttons[name].setToolTip(f"{quotas} {suite}")
 
     def _replier(self, cacher: bool) -> None:
         self.steps_box.setVisible(not cacher)
@@ -702,6 +737,10 @@ class MissionsView(QWidget):
         return True
 
     def _reprendre(self) -> None:
+        service = self._vm.coordination
+        if service.runs.run(self._run_id)["state"] == "attention" and not self._demander(
+                "Reprendre la mission", service.cout_reprise(self._run_id) + " La mission s'arrêtera ensuite d'elle-même, réussie ou non. Continuer ?"):
+            return
         self._agir(lambda: self._vm.coordination.start(self._run_id))
 
     def _reprise_manuelle(self) -> None:
@@ -724,13 +763,34 @@ class MissionsView(QWidget):
             self._agir(lambda: self._vm.coordination.stop(self._run_id))
 
     def _forcer(self) -> None:
-        if self._demander("Livrer malgré les réserves", "Les vérifications ne sont pas concluantes. "
-                          "Livrer quand même le résultat dans une branche séparée ?"):
-            self._agir(lambda: self._vm.coordination.engine.deliver_anyway(self._run_id))
+        service = self._vm.coordination
+        found = service.decision(service.runs.run(self._run_id))
+        suite = next(c[4] for c in found["choix"] if c[0] == "force")
+        if self._demander("Livrer malgré les réserves", self._enoncer(found["reserves"]) + suite + " Livrer ?"):
+            self._agir(lambda: service.engine.deliver_anyway(self._run_id, found["reserves"]))
+
+    @staticmethod
+    def _enoncer(reserves: list[str]) -> str:
+        """Exactement ce que l'utilisateur accepte."""
+        return "Vous acceptez, pour cette version seulement :\n\n" + "\n".join("• " + r for r in reserves) + "\n\n" if reserves else ""
+
+    def _accord(self) -> bool:
+        """Réserves pas encore acceptées : les montrer, puis noter l'accord. Aucune protection n'est levée."""
+        service, run_id = self._vm.coordination, self._run_id
+        reserves = service.engine.awaited(run_id)
+        if not reserves:
+            return True
+        if not self._demander("Accepter les réserves", self._enoncer(reserves) + "Continuer ?"):
+            return False
+        done = self._agir(lambda: service.engine.accept_reserves(run_id, reserves))
+        self._trust = None
+        return done
 
     def _integrer(self) -> None:
         from orchestrator import STABLE, Control
 
+        if not self._accord():
+            return
         engine, run_id = self._vm.coordination.engine, self._run_id
         run = self._vm.coordination.runs.run(run_id)
         if apart(lambda: engine.evolved(run_id)):
@@ -762,6 +822,8 @@ class MissionsView(QWidget):
 
     def _publier(self) -> None:
         """Lit d'abord ce qui partirait en plus de la mission, puis demande l'accord en le disant."""
+        if not self._accord():
+            return
         engine, run_id = self._vm.coordination.engine, self._run_id
         self.deep_text.setText("Comparaison avec le dépôt distant.")
         self._deep_runner.start(lambda: engine.carried(run_id), lambda also: self._envoyer(run_id, also), self.deep_text.setText)

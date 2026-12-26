@@ -153,11 +153,33 @@ def environment(own, tools=()):
             **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(Path(own) / 'temp'))}
 
 
-def wrap(command, cwd, env, read=(), write=()):
+def settled(command, temp):
+    """The command line that puts our own temporary folder back before the program starts, or None when it is too long.
+
+    Windows gives each container a folder with an unforeseeable name, and nobody creates it: a program that writes there
+    fails for no fault of its own. The arguments travel in a variable read last, so that nothing in them is interpreted;
+    the program is named in clear, since cmd cuts a name read from a variable at the first quote it meets.
+    """
+    program, line = str(command[0]), subprocess.list2cmdline([str(c) for c in command[1:]])
+    if len(program) + len(line) > 7000 or '\n' in line or '\r' in line or set(program + str(temp)) & set('%!"\r\n'):
+        return None, {}      # cmd stops at 8191 characters and at a line break, and would interpret these signs
+    shell = os.environ.get('SYSTEMROOT', r'C:\Windows') + r'\System32\cmd.exe'
+    places = '&&'.join(f'set "{name}={temp}"' for name in ('TEMP', 'TMP', 'TMPDIR'))
+    return f'{shell} /d /v:on /s /c "{places}&&"{program}"{' !AIC_ARGUMENTS!' if line else ''}"', {'AIC_ARGUMENTS': line} if line else {}
+
+
+def silent(code, out, err):
+    """Did nothing but the shell speak? Then the program may never have started: only the engine itself can tell why."""
+    return code in (1, 5, 9009) and not out.strip() and len(err.strip().splitlines()) < 3
+
+
+def wrap(command, cwd, env, read=(), write=(), temp=None):
     """(command, environment) that run ``command`` in a container: these files, no network, no other window."""
+    line, more = settled(command, temp) if temp else (None, {})
+    env = {**env, **more}
     order = {
         'version': '1.0.0', 'containment': 'processcontainer',
-        'process': {'commandLine': subprocess.list2cmdline([str(c) for c in command]), 'cwd': str(cwd), 'timeout': BACKSTOP_S * 1000,
+        'process': {'commandLine': line or subprocess.list2cmdline([str(c) for c in command]), 'cwd': str(cwd), 'timeout': BACKSTOP_S * 1000,
                     'env': [f'{k}={v}' for k, v in env.items()], 'inheritDefaultEnv': False},
         'filesystem': {'readonlyPaths': list(dict.fromkeys(str(p) for p in read)),
                        'readwritePaths': list(dict.fromkeys(str(p) for p in write)), 'deniedPaths': []},

@@ -17,6 +17,9 @@ Identify task-specific contradictions, risks, dependencies, alternatives and mis
 evidence. Ask only questions whose answers materially change the deliverable and
 are not already settled by the sources. Use an empty questions list otherwise.
 Acceptance must describe observable outcomes, including relevant failure cases.
+Stay at the scale of the request: a tolerance, precision, volume, limit, speed or robustness level the user did not ask
+for is not a requirement nor an acceptance criterion. When the work needs one, choose the plainest value that ordinary
+use of the request calls for, and record it in assumptions as your own choice. Prefer ordinary values in examples.
 A computed value in an example must be recounted against the requirements before
 you write it; if you cannot be certain of it, state the rule instead of the value.
 Before proposing work, inventory the relevant existing implementation from code
