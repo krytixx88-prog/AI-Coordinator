@@ -253,6 +253,62 @@ Suites complètes : 763 réussis, 1 ignoré sans MXC ; 761 réussis, 3 ignorés 
 4. `cleanup.py` : ne plus prendre un certificat public pour un secret, et reconnaître les dossiers de fabrication de Gradle.
 5. Essai de nettoyage sur un projet réel autorisé, mesures avant et après.
 
+## Assistant personnel intelligent — vision JARVIS et amélioration continue (26 décembre 2026)
+
+**Statut :** orientation prospective demandée par l'utilisateur. Étendre progressivement le studio de réalisation intelligent décrit plus haut, après qualification V1 et accord sur chaque périmètre de réalisation. JARVIS est ici une référence d'expérience utilisateur, non un nom de produit arrêté ni une promesse d'équivalence avec une IA fictive ou ChatGPT. Aucun fournisseur, modèle, architecture vocale, coût ou délai n'est validé. Ne pas interrompre la consolidation V1.
+
+### Expérience cible
+
+L'utilisateur expose librement une idée, un besoin, une difficulté ou une instruction, par texte ou oralement, sans devoir rédiger de prompt technique. L'assistant comprend, reformule lorsque cela aide, confronte la demande aux sources de vérité, distingue exigences, hypothèses et inconnues, puis pose les questions réellement utiles à la compréhension. Une question à la fois par défaut ; regrouper les arbitrages seulement si cela simplifie la réponse. Ne pas acquiescer systématiquement : signaler incohérences, alternatives, faisabilité, risques et limites. Ne pas inventer une intention ou une décision importante. Une demande simple peut recevoir une réponse directe sans ouvrir une mission.
+
+- Conversation naturelle : continuité entre échanges, corrections et interruptions ; langage accessible, réponses synthétiques, détails sur demande ; distinguer discussion, proposition, autorisation et exécution.
+- Voix fluide, agréable, intelligible et naturelle en français en priorité ; rythme, volume et voix configurables parmi les options réellement disponibles. Réponses courtes par défaut, lecture détaillée à la demande. Possibilité d'interrompre la parole, de corriger une transcription, de revenir au texte et de couper immédiatement le microphone ou la restitution. Ne pas exiger une imitation de voix particulière.
+- Compréhension contextualisée : projet explicitement identifié, état réel et documents canoniques relus selon besoin, références aux décisions précédentes, vérification de leur fraîcheur. En cas d'ambiguïté interprojet, demander confirmation avant toute action.
+- Assistance stratégique : étude de faisabilité proportionnée, organisation des idées, priorités, dépendances, alternatives, critères de validation ; l'utilisateur reste auteur de la vision et arbitre des décisions majeures.
+- Pilotage opérationnel : créer une proposition de mission, consulter l'avancement et les preuves, transmettre une précision, demander un arbitrage, suspendre ou reprendre via les services autorisés. Aucune action implicite parce qu'une idée a été évoquée oralement.
+- Assistance proactive : signaler uniquement un incident, une décision, un risque ou une opportunité utile et étayée ; regrouper les alertes, respecter les préférences et ne pas interrompre inutilement. Pas de surveillance générale du PC ni d'écoute permanente par défaut.
+
+### Architecture à étudier, sans second orchestrateur
+
+Privilégier une couche conversationnelle au-dessus d'AI Coordinator : entrée texte/voix, compréhension et dialogue, contexte pertinent, interface métier bornée, restitution texte/voix. Réutiliser cadrage, arbitrage IA, missions, autorisations, journal, référentiels, isolation et reprise existants. L'assistant ne dispose pas d'un terminal généraliste ni d'un accès direct aux secrets, fichiers arbitraires ou bases métier. Les opérations passent par les mêmes contrôles que l'interface actuelle. Le PC demeure la source de vérité opérationnelle ; le compagnon mobile pourra réutiliser cette interface, sans dupliquer le moteur.
+
+Étudier reconnaissance et synthèse vocales locales ou distantes, conversation audio temps réel ou chaîne transcription–raisonnement–synthèse, qualité en français, latence, interruptions, bruit, confidentialité, fonctionnement hors ligne, matériel et consommation. Comparer les modèles disponibles sur des dialogues représentatifs plutôt que promettre une intelligence identique à celle d'un service particulier. Vérifier les droits et conditions d'utilisation des abonnements : un abonnement conversationnel ne garantit pas un accès API ou vocal automatisable. Aucun achat, compte, service distant, installation ou transfert audio implicite. Microphone activé explicitement ; état d'écoute visible ; pas de conservation audio brute par défaut. Une transcription incertaine portant sur une action sensible exige confirmation. Une voix reconnue n'est pas une preuve d'identité ni une autorisation. Prévoir un mode texte complet si la voix est indisponible.
+
+### Mémoire et apprentissage utiles
+
+Distinguer contexte conversationnel temporaire, préférences personnelles validées, référentiels canoniques des projets, historique des missions et connaissances génériques éprouvées. Relire les sources métier au lieu de créer une seconde vérité. Chaque apprentissage durable porte provenance, date, domaine, preuve, limites et possibilité de correction ou retrait. Une hypothèse, un échec, un avis IA ou un résultat simulé ne devient pas une règle validée. Ne pas réentraîner les modèles ni conserver indistinctement les conversations, secrets ou données professionnelles. Capitaliser entre projets uniquement sur les méthodes génériques compatibles et autorisées. Les préférences utilisateur restent modifiables ; aucune inférence sensible nécessaire à ce fonctionnement.
+
+### Amélioration continue pendant les projets
+
+Le développement de l'assistant et du coordinateur doit pouvoir progresser au fil des réalisations de l'utilisateur, sans attendre une campagne de refonte globale. Réutiliser les axes 1, 4, 5, 6 et 7 et les lots A–F. La boucle cible est :
+
+1. Observer les missions réelles : temps humain, latence, appels, jetons, corrections, défauts, interruptions, qualité, décisions évitables, satisfaction et limites observables ; collecte locale minimale et bornée, sans appel IA systématique.
+2. Identifier les causes et opportunités : distinguer incident isolé, défaut reproductible, friction ergonomique, manque de capacité, erreur de cadrage et problème fournisseur. Regrouper les constats et éviter les doublons.
+3. Proposer une amélioration proportionnée : preuve initiale, bénéfice attendu, risque, effort, critères mesurables, dépendances et possibilité de retour arrière. Prioriser selon utilité réelle, non selon le nombre de fonctionnalités.
+4. Expérimenter en arrière-plan sur une copie ou branche isolée d'AI Coordinator, uniquement dans un périmètre préautorisé et borné. Préférer tests déterministes et ressources locales ; appels IA seulement si nécessaires et autorisés.
+5. Comparer avant/après sur cas équivalents, contrôle indépendant de la version finale lorsque requis, non-régression et validation réelle adaptée. Conserver aussi les résultats négatifs et abandonner une piste non rentable.
+6. Soumettre une livraison synthétique avec preuves, limites, coût et action attendue. Intégration, installation et changement de politique uniquement selon autorisations explicites applicables ; sauvegarde, migration, retour arrière et vérification après installation.
+7. Réutiliser les améliorations validées dans les missions suivantes et mesurer leur effet durable. Une modification non intégrée ne devient pas un acquis du référentiel.
+
+**Concurrence et ressources :** les projets de l'utilisateur restent prioritaires. Réutiliser l'ordonnanceur, les réservations, quotas et mécanismes de reprise ; travaux d'amélioration à priorité inférieure, suspendables, bornés en temps, CPU, mémoire, disque et appels, sans monopoliser les modèles nécessaires aux missions. Éviter les analyses lourdes répétées, les boucles d'auto-amélioration et les copies non maîtrisées. Ne jamais modifier l'instance installée, les branches actives, les protections ou les permissions pendant une mission. Les améliorations préparées attendent une fenêtre de livraison sûre. Prévoir arrêt manuel, arrêt sur incident, quota ou dépassement de budget ; aucun travail en arrière-plan ne doit être présenté comme actif si le PC, le service ou l'agent est indisponible. Pas d'auto-autorisation, de dépense supplémentaire, de fusion ou d'installation silencieuse. Les améliorations des règles de sécurité et du mécanisme d'auto-amélioration lui-même exigent un contrôle externe approprié.
+
+### Progression incrémentale proposée
+
+| Étape | Livrable utile | Condition de passage |
+|---|---|---|
+| J0 — Faisabilité | Audit de l'existant, dialogue et interfaces disponibles, options vocales, coûts et risques | Prototype borné et choix utilisateur ; aucune échéance promise |
+| J1 — Conversation | Dialogue texte et voix, questions pertinentes, interruption, restitution naturelle | Essais réels en français, ambiguïtés correctement résolues, aucune action involontaire |
+| J2 — Pilotage | Conversation contextualisée et délégation aux missions existantes | Projet correct, autorisations respectées, états et résultats vérifiables, reprise et mode texte |
+| J3 — Capitalisation | Préférences et méthodes validées, observation des missions, propositions d'amélioration | Provenance, fraîcheur, retrait, séparation des projets et gain mesuré |
+| J4 — Amélioration continue | Missions d'auto-amélioration isolées pendant les projets, priorisation et livraison contrôlée | Deux travaux concurrents sans interférence, amélioration démontrée, arrêt et retour arrière |
+| J5 — Assistance étendue | Proactivité proportionnée, continuité multiprojet et mobile selon besoins réels | Pilotes autorisés, confidentialité, coût et fiabilité démontrés |
+
+Ces étapes sont des jalons de capacité, pas un second plan de développement obligatoire. Les rattacher aux lots A–F et au compagnon mobile existants ; les observations et la capitalisation peuvent commencer dès les premières missions post-V1, sans attendre la voix. Développer en petits lots utiles, testables et réversibles, paralléliser uniquement les travaux indépendants. L'intégration de Santé du projet peut constituer un premier pilote d'auto-amélioration déjà cadré, sous réserve d'audit et d'accord.
+
+### Validation et limites
+
+Établir une baseline avant chaque pilote : compréhension de demandes libres et ambiguës, pertinence et nombre de questions, erreurs d'interprétation, actions non autorisées (objectif zéro), fidélité aux sources, temps humain, qualité des livrables, latence vocale et d'interruption, intelligibilité perçue par l'utilisateur, consommation et impact sur les missions concurrentes. Fixer les seuils de confort et de performance après mesure, sans inventer de gains. Tester bruit, transcription erronée, changement de projet, refus, interruption, perte réseau, quota, redémarrage, données périmées, injection d'instructions et tentative d'action hors droits. Vérifier qu'une amélioration en arrière-plan n'altère ni la mission principale ni les données, et que son échec n'empêche pas l'utilisation normale. Distinguer simulation, intégration et usage réel. L'objectif est un assistant de plus en plus pertinent et fiable au fil des usages, non une autonomie illimitée ni une promesse d'apprentissage instantané.
+
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
