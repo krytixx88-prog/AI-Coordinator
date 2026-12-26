@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from method import plural
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -29,6 +30,7 @@ from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..workers import TaskRunner, apart
 from .dashboard_view import hairline, label, link
+from .scoping_view import PHRASES, phrase
 
 STEP_STATES = {
     "completed": ("valide", "Terminé", "status_ok"), "running": ("encours", "En cours", "accent"),
@@ -84,6 +86,9 @@ def left_text(overview: dict) -> str:
     unit = 5 if high >= 20 else 1
     low, high = unit * int(low // unit), unit * -int(-high // unit)
     return f"{low} à {high} min" if low else f"Moins de {high} min"
+
+
+ENTIERS = ("Suite du résumé du contrôle", "Remarques en entier", "Référentiel concerné")     # la suite d'un texte visible reste à côté de lui
 
 
 class StepRow(QWidget):
@@ -290,10 +295,15 @@ class MissionsView(QWidget):
         line = QHBoxLayout()
         line.addWidget(label("Déroulement de la mission", "sectionTitle"), 1)
         line.addWidget(self.steps_count)
+        self.steps_link = link("Afficher les étapes")
+        self.steps_link.clicked.connect(lambda: self._replier(not self.steps_box.isHidden()))
+        line.addWidget(self.steps_link)
         body.addLayout(line)
-        self.steps_layout = QVBoxLayout()
+        self.steps_box = QWidget()
+        self.steps_layout = QVBoxLayout(self.steps_box)
+        self.steps_layout.setContentsMargins(0, 0, 0, 0)
         self.steps_layout.setSpacing(0)
-        body.addLayout(self.steps_layout)
+        body.addWidget(self.steps_box)
 
         # Sous la fiche comme dans la maquette, mais toujours visibles quand la liste défile
         self.commands = QWidget()
@@ -472,6 +482,9 @@ class MissionsView(QWidget):
             return
         if self._shown is None:
             self._shown = (run["id"], state)
+            # Une fois livrée, le résultat passe avant son déroulement ; en cours, les étapes sont l'essentiel.
+            self.steps_link.setVisible(state == "delivered")
+            self._replier(state == "delivered")
             self.request.clear_body()
             for who, text in service.request_text(run["id"]):
                 self.request.body_layout.addWidget(label(who, "muted"))
@@ -549,6 +562,10 @@ class MissionsView(QWidget):
             self.buttons["integrate"].setEnabled(False)
             self.buttons["publish"].setEnabled(False)
 
+    def _replier(self, cacher: bool) -> None:
+        self.steps_box.setVisible(not cacher)
+        self.steps_link.setText("Afficher les étapes" if cacher else "Masquer les étapes")
+
     def _controle(self, run: dict, steps: list[dict]) -> None:
         """Résultat du contrôle et rapport lisible sur place ; le fichier technique reste accessible."""
         self.result.setVisible(bool(run["review"]))
@@ -556,7 +573,7 @@ class MissionsView(QWidget):
         if not run["review"] or key == self._result:
             return
         self._result, service = key, self._vm.coordination
-        found = service.controle(run)
+        found = service.controle(run) | service.restitution(run)
         vider(self.result_layout)
         head = QHBoxLayout()
         head.addWidget(label("Résultat du contrôle", "sectionTitle"), 1)
@@ -572,24 +589,36 @@ class MissionsView(QWidget):
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
             (str(found["bloquants"]), "Défaut bloquant signalé" if found["bloquants"] < 2 else "Défauts bloquants signalés", "status_alert" if found["bloquants"] else "text_primary"),
             (str(len(found["remarques"])), "Remarque" if len(found["remarques"]) < 2 else "Remarques", "status_wait" if found["remarques"] else "text_primary")]))
-        if found["resume"]:
-            self.result_layout.addWidget(fait(found["resume"]))
+        # Rien de grave ne se replie : ni un échec, ni un défaut, ni un critère non confirmé.
+        resume = [p for p in PHRASES.split(found["resume"]) if p]
+        if resume:
+            resume = [" ".join(resume)] if len(found["resume"]) <= 500 else resume       # ses limites sont souvent à la fin
+            self.result_layout.addWidget(fait(" ".join(resume[:2])))
+        for said, neuf in found["echecs"]:
+            self.result_layout.addWidget(constat(said, "status_alert" if neuf else "status_wait"))
         for issue in found["graves"]:
             self.result_layout.addWidget(constat(issue["description"], "status_alert"))
-        for issue in found["remarques"]:
-            self.result_layout.addWidget(constat(issue["description"], "status_wait"))
         for item in found["ouverts"]:
             self.result_layout.addWidget(constat("Critère non confirmé : " + item["criterion"], "status_wait"))
+        for issue in found["remarques"]:
+            self.result_layout.addWidget(constat(phrase(issue["description"]), "status_wait"))
+        if found["imprevus"]:
+            self.result_layout.addWidget(constat("Hors prévision du plan : " + ", ".join(found["imprevus"]), "status_wait"))
+        longues = [i["description"] for i in found["remarques"] if phrase(i["description"]).endswith("…")]
         fichiers = list(dict.fromkeys(f for s in steps for f in (s["detail"] or {}).get("files", [])))
         agents = [f"{s['title']} : {service.agent_label(s['agent'])}" + (f" · {s['model']}" if s.get("model") else "") for s in steps if s["agent"]]
-        for title, lines in (("Critères remplis", [c["criterion"] for c in found["remplis"]]), ("Fichiers modifiés", fichiers),
+        preuves = DisclosureRow("Preuves et détails techniques", meta=", ".join(filter(None, (
+            f"{len(found['remplis'])} critères remplis" if len(found["remplis"]) > 1 else "", plural(len(fichiers), "fichier") if fichiers else ""))))
+        for title, lines in (("Suite du résumé du contrôle", resume[2:]), ("Remarques en entier", longues),
+                             ("Référentiel concerné", found["referentiel"]), ("Critères remplis", [c["criterion"] for c in found["remplis"]]), ("Fichiers modifiés", fichiers),
                              ("Agents et modèles utilisés", agents), ("Temps et jetons par étape", service.couts(run, steps)),
                              ("Traçabilité technique", [f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
             if lines:
                 row = DisclosureRow(title, meta=str(len(lines)) if title != "Traçabilité technique" else "")
                 for value in lines:
                     row.body_layout.addWidget(fait(value, "subtitle"))
-                self.result_layout.addWidget(row)
+                (self.result_layout if title in ENTIERS else preuves.body_layout).addWidget(row)
+        self.result_layout.addWidget(preuves)
 
     def _fiabilite(self, delivered: bool) -> None:
         run_id, service = self._run_id, self._vm.coordination
@@ -726,16 +755,26 @@ class MissionsView(QWidget):
             return
         stable = " C'est sa branche stable, celle qui sert de référence." if STABLE.fullmatch(run["base_branch"]) else ""
         if self._demander("Intégrer au projet", f"Ajouter ce résultat à la branche "
-                          f"{run['base_branch']} de votre projet ?{stable}"):
+                          f"{run['base_branch']} de votre projet ?{stable}{self._vm.coordination.mise_en_garde(run)}"):
             if self._agir(lambda: apart(lambda: engine.integrate(run_id))):
                 QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} "
                                         "contient maintenant le résultat.")
 
     def _publier(self) -> None:
+        """Lit d'abord ce qui partirait en plus de la mission, puis demande l'accord en le disant."""
         engine, run_id = self._vm.coordination.engine, self._run_id
+        self.deep_text.setText("Comparaison avec le dépôt distant.")
+        self._deep_runner.start(lambda: engine.carried(run_id), lambda also: self._envoyer(run_id, also), self.deep_text.setText)
+        self._tick()
+
+    def _envoyer(self, run_id: str, also: dict) -> None:
+        engine = self._vm.coordination.engine
         run = self._vm.coordination.runs.run(run_id)
+        self.deep_text.setText("")
+        plus = engine.carried_text(also, run["base_branch"])
         if not self._demander("Envoyer au dépôt distant", f"Envoyer la branche de cette mission sur le dépôt distant et, sur GitHub, ouvrir une demande "
-                              f"de fusion vers {run['base_branch']} ? Les personnes qui ont accès au dépôt la verront. Vos branches ne changent pas."):
+                              f"de fusion vers {run['base_branch']} ? Les personnes qui ont accès au dépôt la verront. Vos branches ne changent pas."
+                              + (f"\n\nAttention : {plus}" if plus else "") + self._vm.coordination.mise_en_garde(run)):
             return
 
         def fini(message: object) -> None:
@@ -746,7 +785,7 @@ class MissionsView(QWidget):
             self.recharger()
             self.deep_text.setText(message)
         self.deep_text.setText("Envoi au dépôt distant.")
-        self._deep_runner.start(lambda: engine.publish(run_id), fini, echec)
+        self._deep_runner.start(lambda: engine.publish(run_id, also), fini, echec)
         self._tick()
 
     def shutdown(self) -> bool:

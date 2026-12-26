@@ -38,7 +38,7 @@ DEEPEN = ("Approfondis ta réflexion : vérifie tes hypothèses dans le code, co
           "solutions et signale ce que tu avais sous-estimé.")
 VERDICTS = {"favorable": "Favorable", "reserve": "Avec réserves", "defavorable": "Défavorable"}
 # Toujours visibles, jamais dans les détails.
-VISIBLE = ("objective", "questions", "choices", "missing_sources")
+VISIBLE = ("objective", "questions", "choices", "missing_sources", "exclusions", "risks", "assumptions")
 # Tout le cadrage reste consultable : chaque champ appartient à une section dépliable.
 SECTIONS = (
     ("Raisonnement et points de vigilance",
@@ -83,6 +83,35 @@ def _etats(counts: dict[str, int]) -> str:
     """« 3 nouveaux · 1 modifié »"""
     many = {"Nouveau": "nouveaux", "Modifié": "modifiés", "Retiré": "retirés", "Précisé": "précisés"}
     return " · ".join(f"{n} {many.get(state, state.lower()) if n > 1 else state.lower()}" for state, n in counts.items())
+
+
+CONSTATS = ("EXISTING", "MISSING", "PARTIAL", "OBSOLETE", "CONTRADICTORY", "Sans objet", "Relevé des documents", "Contradiction dans",
+            "Déjà tranché", "Évolution normale")
+
+
+def paris(assumptions: list[str]) -> list[str]:
+    """Ce qui a été supposé ou choisi pour vous : faux, il changerait le résultat. Les constats lus dans le projet restent dans les détails."""
+    return [a for a in assumptions if not a.startswith(CONSTATS)]
+
+
+PHRASES = re.compile(r"(?<=[^\W\d][.!?])\s+(?=[A-ZÉÈÊÀÂÎÔÇ«`(])|(?<=[)»`][.!?])\s+(?=[A-ZÉÈÊÀÂÎÔÇ«`(])")
+
+
+def phrase(text: str, limit: int = 220) -> str:
+    """Phrases entières, sans rien reformuler ; « … » dit que la suite est dans les détails.
+
+    Une nuance suit souvent dans la deuxième phrase : seul un texte vraiment long est raccourci."""
+    text = " ".join(text.replace("`", "").split())
+    if text.startswith("UNVERIFIED : "):
+        text = "Non vérifié : " + text[13:]
+    if len(text) <= limit:
+        return text
+    said = ""
+    for part in PHRASES.split(text):
+        if said and len(said) + len(part) >= limit:
+            return said.rstrip(" .") + "…"
+        said = f"{said} {part}".strip()
+    return said
 
 
 def _court(text: str, limit: int) -> str:
@@ -361,11 +390,9 @@ class ScopingView(QWidget):
         column.addWidget(rule)
         column.addWidget(_text(titre(cadrage["idea"]), style=f"font-size: 16px; font-weight: 600;"
                                                              f" color: {PALETTE['text_primary']};"))
+        # L'essentiel d'abord, dans l'ordre des décisions à prendre ; chaque phrase raccourcie est entière dans les détails.
         column.addWidget(_text(payload["objective"]))
         lots = payload.get("lots") or []
-        column.addWidget(_text("Travail proposé", role="sectionTitle"))
-        column.addWidget(_text("\n".join(f"•  {v}" for v in travail(
-            payload, [service.lot_title(v) for v in lots] if service else lots))))
         for problem, values in (("Informations indispensables manquantes", payload["missing_sources"]),
                                 ("Critères de réussite absents", [] if payload["acceptance"] else
                                  ["Demandez-les dans votre réponse : sans eux, rien ne peut être confirmé."])):
@@ -373,6 +400,19 @@ class ScopingView(QWidget):
                 column.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
                 column.addWidget(_text("\n".join(f"•  {v}" for v in values)))
         self._decisions(column, cadrage, service)
+        column.addWidget(_text("Travail proposé", role="sectionTitle"))
+        column.addWidget(_text("\n".join(f"•  {v}" for v in travail(
+            payload, [service.lot_title(v) for v in lots] if service else lots))))
+        for name, values, tone in (("Hors du périmètre", payload.get("exclusions"), ""),
+                                   ("Risques", payload.get("risks"), "status_wait"),
+                                   ("Supposé ou choisi pour vous, à corriger si c'est faux", paris(payload.get("assumptions") or []), "status_wait")):
+            if values and lots:
+                column.addWidget(_text(name, role="sectionTitle"))
+                if tone:
+                    for value in values:
+                        column.addWidget(constat(phrase(value), tone))
+                else:
+                    column.addWidget(_text("\n".join(f"•  {phrase(v)}" for v in values)))
         if payload.get("method") and service and self._projet.coordination_id:
             self._fondations(column, cadrage, service)
         from workspace import action_of

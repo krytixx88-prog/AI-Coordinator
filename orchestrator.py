@@ -31,6 +31,7 @@ from audit_checkpoint import CheckpointLock
 from coordinator import Store
 from local_history import active, bring, dials, merge, prefix, record, source
 from reflection import git, head, outside
+import toolbox
 from toolbox import findings
 import fiabilite
 import mxc
@@ -148,7 +149,7 @@ Envisage l'usage réel : donnée absente ou abîmée, fichier occupé, coupure, 
 durée. Traite les cas plausibles dans le périmètre à leur cause commune ; un échec n'est jamais pris pour une absence ou une réussite.
 Corrige avant de finir tout défaut que tu vois dans ton propre travail.
 Une vérification utile manque aux tests habituels (compilation, script, outil local) : finis par une ligne
-`LANCER : commande`, trois au plus. L'application la lance sur une copie isolée et sans réseau, et t'en rend le résultat.
+`LANCER : commande`, trois au plus, avec Python ou un outil que le projet emploie déjà. L'application la lance sur une copie isolée et sans réseau, et t'en rend le résultat.
 Un fichier est à supprimer (créé par erreur, devenu inutile) : une ligne `SUPPRIMER : chemin/relatif`, elle le fait.
 Termine par un résumé bref : ce qui a changé, pourquoi, et ce qui reste incertain."""
 
@@ -1549,6 +1550,7 @@ class Orchestrator:
         ``light`` asks for medium reflection; an answer with a schema is always written once, never drafted then copied.
         """
         failures, kinds, out = {}, set(), list(exclude)
+        kept = self._spare(run_id) if mode == WRITE else ()
         complex_task = level >= ADVANCED
         left = self._step_by_id(run_id, step['id'])['partial']
         while True:
@@ -1558,8 +1560,8 @@ class Orchestrator:
                 if coordinator and not failures:
                     choice = Choice(self.pool.coordinator(), ADVANCED, 'coordinateur de la mission')
                 else:
-                    choice = self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer,
-                                              exclude=tuple(out))
+                    ask = lambda *away: self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer, exclude=(*out, *away))
+                    choice = (ask(*kept) if kept else None) or ask()      # the last judge writes only if nobody else can
             except AgentError as exc:
                 raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
                                 waiting={'level': level, 'write': mode == WRITE}) from None
@@ -1926,6 +1928,9 @@ class Orchestrator:
         links = [f for f in files if through_link(folder, f)]
         if links:
             raise AgentError('invalid', f'Lien vers un autre dossier refusé : {links[:5]}')
+        self._keep_endings(folder, files)
+        if '?? ' not in raw and not self._git(folder, 'diff', '--name-only', 'HEAD').strip():
+            raise AgentError('invalid', NOTHING_DONE)      # the same text written again: only its date changed
         return files
 
     def _keep_endings(self, folder, files):
@@ -1949,9 +1954,8 @@ class Orchestrator:
 
     def _commit(self, folder, files, message):
         self._keep_endings(folder, files)
-        paths = '\0'.join(files).encode()
         self._git(folder, '--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-',
-                  '--pathspec-file-nul', stdin=paths)
+                  '--pathspec-file-nul', stdin='\0'.join(files).encode())
         self._git(folder, 'commit', '--quiet', '-F', '-', stdin=message.encode())
         return self._git(folder, 'rev-parse', 'HEAD').strip()
 
@@ -2028,8 +2032,32 @@ class Orchestrator:
         """Commands asked for by the agents and not already planned, with the project's own Python."""
         mine = next((argv[0] for argv in commands if 'python' in Path(argv[0]).stem.lower()), None) or next(
             (str(p) for p in (Path(run['root']) / d / 'Scripts/python.exe' for d in ('.venv', 'venv')) if p.is_file()), 'python')
-        found = [[mine if argv[0] == 'python' else argv[0], *argv[1:]] for argv in asked_commands(self.runs.steps(run['id']))]
-        return [argv for argv in found if argv not in commands]
+        found = []
+        for argv in asked_commands(self.runs.steps(run['id'])):
+            argv, url = toolbox.asked(argv, run['root'])
+            argv = [mine if argv[0] == 'python' else argv[0], *argv[1:]]
+            if argv not in commands and argv not in [a for a, _ in found]:
+                found.append((argv, url))
+        return found
+
+    def _already_said(self, run, folder, argv, url, result, control, watch):
+        """A catalogue tool that complains: only what it did not say of the original version is a defect of this mission."""
+        now = findings(url, result['output'])
+        if result['status'] != 'failed':
+            return
+        if now is None:       # it stopped before checking: a reserve to read, not a defect to pay for
+            result['status'] = 'error'
+            return
+        try:
+            self._checkout(run['id'], run['base_sha'])
+            first = run_commands(folder, [(argv, None)], control.event, watch)[0]      # its own walls: these hold the other version
+        finally:
+            self._checkout(run['id'], run['head_sha'])
+        then = 0 if first['status'] == 'passed' else findings(url, first['output'])
+        if then is None:      # a file born with the mission: nothing to compare with, everything counts
+            then = 0
+        result.update(deja_avant=[f'{min(now, then)} remarque(s) de {toolbox.CHECKERS[url][0]}'] if then else [], instables=[],
+                      nouveaux=[f'{now - then} remarque(s) de plus qu’avant la mission'] if now > then else [])
 
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
         results = []
@@ -2046,9 +2074,12 @@ class Orchestrator:
                     continue   # nothing broken nearby: only the whole suite proves it
                 results.append({**result, 'command': ' '.join(argv), **({'partial': True} if partial else {})})
                 break
-        for argv in self._asked(run, commands):
+        for argv, url in self._asked(run, commands):
             self.runs.event(run['id'], f'Vérification demandée par une IA, lancée sur une copie isolée : {" ".join(argv)[:300]}')
-            results.append({**self._sure(run, folder, argv, control, watch, box=box), 'command': ' '.join(argv), 'asked': True})
+            result = self._sure(run, folder, argv, control, watch, box=box)
+            if url:
+                self._already_said(run, folder, argv, url, result, control, watch)
+            results.append({**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True})
         # A tool runs only when the mission changed files it can check.
         files = self._git(folder, 'diff', '--name-only', run['base_sha'], run['head_sha']).splitlines()
         useful = [t for t, check in zip(tools, self._checks(run)) if any(f.endswith(check.get('only', '')) for f in files)]
@@ -2165,6 +2196,16 @@ class Orchestrator:
             diff = share(diff, MAX_DIFF_CHARS)
         return names + '\n' + diff
 
+    def _builders(self, run_id):
+        """Agents that wrote part of this result, or are writing it."""
+        return {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction') and s['agent'] not in ('', 'local')}
+
+    def _spare(self, run_id):
+        """The only competent agent that wrote nothing here, if there is only one: kept for the final control."""
+        builders = self._builders(run_id)
+        strangers = [a.id for a in self.pool.eligible(level=ADVANCED) if a.id not in builders and self.pool.status(a.id).ready]
+        return tuple(strangers) if builders and len(strangers) == 1 else ()
+
     def _review(self, run_id, payload, control, *, other=False):
         """``other``: asked again after delivery, only of somebody who built none of it."""
         run = self.runs.run(run_id)
@@ -2190,8 +2231,11 @@ class Orchestrator:
             payload, referentiel=self._reference(run_id), difference=self._diff(run), alertes=self._alerts(run), tests_avant=brief_results(run['baseline']),
             tests_apres=brief_results((run['tests'] or {}).get('results')),
             resumes=[(s['detail'] or {}).get('text', '') for s in steps if s['lot'] is not None])
+        # Everybody wrote something: at least, not whoever wrote last.
+        final = next((s['agent'] for s in reversed(makers) if s['kind'] == 'correction'), makers[-1]['agent'] if makers else '')
+        elder = next((a.id for a in self.pool.eligible(level=level) if a.id in builders and a.id != final), '')
         with self._running(step):
-            agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control,
+            agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control, prefer=elder,
                                       schema=REVIEW_SCHEMA, avoid=tuple(builders), level=level,
                                       exclude=tuple(builders) if other else (), light=not other and light_review(run, makers))
             self._reset(self._repo(run_id), run['head_sha'])
@@ -2281,7 +2325,7 @@ class Orchestrator:
                 f'{r["command"]} n’a pas pu aller au bout : '
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
-                if (r.get('asked') and not r.get('failed') or r.get('enceinte')) and r['status'] != 'passed'] + [
+                if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')) and r['status'] != 'passed'] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
                 if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r
@@ -2305,12 +2349,15 @@ class Orchestrator:
         makers = [s for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')
                   and s['agent'] not in ('', 'local') and s['state'] == 'completed']
         last = next((s for s in reversed(makers) if s['kind'] == 'correction'), makers[-1] if makers else None)
-        # Refused work goes a level up. Refused twice: someone else first, if anybody can.
+        # Refused work goes a level up. Refused twice: someone else first, if anybody can, but never the only judge left.
         level = min(ADVANCED, (last['level'] or ADVANCED) + refused) if last else ADVANCED
+        kept = self._spare(run_id)
+        fresh = last and number > 1 and any(a.id not in (last['agent'], *kept) and self.pool.status(a.id).ready
+                                            for a in self.pool.eligible(write=True, level=level))
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, repo, control, mode=WRITE, level=level,
-                                      prefer=last['agent'] if last and number == 1 else '',
-                                      avoid=(last['agent'],) if last and number > 1 else (),
+                                      prefer=last['agent'] if last and not fresh else '',
+                                      avoid=(last['agent'],) if fresh else (),
                                       partial=lambda: self._partial(repo),
                                       check=lambda _: files.extend(self._changes(repo)),
                                       reset=lambda: self._reset(repo, base))
@@ -2559,10 +2606,47 @@ class Orchestrator:
             finally:
                 remove_tree(self._dir(run_id))
 
-    def publish(self, run_id):
+    def carried(self, run_id):
+        """What sending would show besides this mission: work already on this PC that the remote's branch does not have.
+
+        {'commits': [(sha, subject)], 'files': n, 'requests': [(number, title)], 'doubt': why it cannot be known}. Sends nothing."""
+        run = self.runs.run(run_id)
+        root, base, found = run['root'], run['base_branch'], {'commits': [], 'files': 0, 'requests': [], 'doubt': ''}
+        remotes = [] if active(root) else git(root, 'remote').split()
+        if not remotes or not base or dials(root):
+            return found
+        remote = 'origin' if 'origin' in remotes else remotes[0]
+        done, text = outside(root, 'git', 'ls-remote', '--heads', remote, f'refs/heads/{base}')
+        if not done:
+            return {**found, 'doubt': 'Le dépôt distant n’a pas répondu : impossible de dire si d’autres changements partiraient aussi.'}
+        if not text:
+            return {**found, 'doubt': f'La branche {base} n’existe pas sur le dépôt distant : tout son contenu partirait avec cette mission.'}
+        there = text.split()[0]
+        try:
+            git(root, 'cat-file', '-e', there + '^{commit}')
+        except ValueError:
+            there, found['doubt'] = f'refs/remotes/{remote}/{base}', 'Le dépôt distant a des versions absentes de ce PC : liste établie d’après la dernière lecture.'
+        try:
+            lines = git(root, 'log', '--no-merges', '--format=%h %s', f'{there}..{run["base_sha"]}').splitlines()
+            found['commits'] = [tuple(line.split(' ', 1)) if ' ' in line else (line, '') for line in lines]
+            if lines:
+                found['files'] = len(git(root, 'diff', '--name-only', f'{there}...{run["base_sha"]}').splitlines())
+        except ValueError:
+            return {**found, 'commits': [], 'doubt': 'Le dépôt distant a des versions absentes de ce PC : impossible de dire si d’autres changements partiraient aussi.'}
+        if lines and 'github.com' in git(root, 'remote', 'get-url', remote):
+            done, text = outside(root, 'gh', 'pr', 'list', '--base', base, '--state', 'open', '--json', 'number,title,headRefOid')
+            mine = set(git(root, 'rev-list', f'{there}..{run["base_sha"]}').split())
+            try:
+                found['requests'] = [(p['number'], p['title']) for p in (json.loads(text) if done else []) if p.get('headRefOid') in mine]
+            except (ValueError, TypeError, KeyError):
+                pass       # the commits are named anyway
+        return found
+
+    def publish(self, run_id, known=None):
         """Send the mission's own branch to the project's remote and open its pull request; return its address, or why there is none.
 
-        Only this branch travels, never by force: a refusal of the remote is reported, never worked around."""
+        Only this branch travels, never by force: a refusal of the remote is reported, never worked around.
+        ``known``: what ``carried`` said and the user accepted; anything else that would leave with it stops the sending."""
         with self.runs.lock(run_id):
             run = self.runs.run(run_id)
             root, branch, base = run['root'], run['branch'], run['base_branch']
@@ -2576,6 +2660,9 @@ class Orchestrator:
                 raise ValueError('Ce projet n’a pas de dépôt distant ou n’est sur aucune branche. Rien n’a été envoyé.')
             if dials(root):
                 raise ValueError('Ce projet impose son propre programme de connexion à son dépôt distant. Rien n’a été lancé ni envoyé.')
+            also = self.carried(run_id)
+            if also['commits'] and also['commits'] != (known or {}).get('commits'):
+                raise ValueError('Rien n’a été envoyé. ' + self.carried_text(also, base) + ' Relancez l’envoi pour le confirmer.')
             remote = 'origin' if 'origin' in remotes else remotes[0]
             done, text = outside(root, 'git', 'push', '--quiet', remote, f'refs/heads/{branch}:refs/heads/{branch}', timeout=300)
             if not done:
@@ -2590,8 +2677,8 @@ class Orchestrator:
                 except ValueError:
                     known = []
                 if not known:
-                    done, text = outside(root, 'gh', 'pr', 'create', '--base', base, '--head', branch, '--title', clip(run['title'], 200),
-                                         '--body', redact_secrets(self._request(run)))
+                    done, text = outside(root, 'gh', 'pr', 'create', '--base', base, '--head', branch, '--title', self._request_title(run),
+                                         '--body', redact_secrets(self._request(run, also)))
                 url = known[0]['url'] if known else text.splitlines()[-1] if done and text else ''
                 why = f'Demande de fusion vers {base} : {url}' if url else 'Demande de fusion non ouverte : ' + (
                     clip(redact_secrets(text), 200) or 'l’outil GitHub (gh) est absent ou non connecté.')
@@ -2601,23 +2688,61 @@ class Orchestrator:
     @staticmethod
     def shown_command(run, result):
         """The command really run, exact and ready to copy, without the folders of this PC."""
-        known = [*run['commands'], *(c['argv'] for c in (run['tools'] or {}).get('checks', []))]
+        known = [*run['commands'], *(c['argv'] for c in (run['tools'] or {}).get('checks', [])), *([result['argv']] if result.get('argv') else [])]
         argv = next((list(a) for a in known if ' '.join(a) == result['command']), None)
-        if argv is None:
-            return redact_secrets(result['command'].replace(run['root'] + os.sep, ''))
+        if argv is None:       # recorded before its words were kept: every folder goes, whatever it is
+            return redact_secrets(re.sub(r'[A-Za-z]:\\(?:[^\\\n"]+\\)+', '', result['command'].replace(run['root'] + os.sep, '')))
         inside = [str(a).replace(run['root'] + os.sep, '') for a in argv]
         return subprocess.list2cmdline([PureWindowsPath(a).name if PureWindowsPath(a).is_absolute() else a for a in inside])
 
-    def _request(self, run):
+    @staticmethod
+    def carried_text(also, base):
+        """What leaves with the mission, in one paragraph; '' when nothing does."""
+        count, asked = len(also['commits']), ' et '.join(f'n° {n}' for n, _ in also['requests'])
+        said = '' if not count else (
+            f'Cet envoi montrera aussi {count} enregistrement{"s" * (count > 1)} fait{"s" * (count > 1)} avant cette mission et absent{"s" * (count > 1)} '
+            f'de {base} sur le dépôt distant ({also["files"]} fichier{"s" * (also["files"] > 1)}) : '
+            + ' ; '.join(clip(title or sha, 90) for sha, title in also['commits'][:5]) + (f' ; et {count - 5} autres' if count > 5 else '') + '.'
+            + (f' Ils sont déjà dans la demande de fusion {asked}.' if asked else '') + ' Fusionner cette demande les ferait entrer avec elle.')
+        return ' '.join(filter(None, (said, also['doubt'])))
+
+    def _request_title(self, run):
+        """The whole first sentence of the request, never cut in the middle: GitHub accepts 256 characters."""
+        try:
+            whole = ' '.join(self._framing(run['framing_id'])['payload']['objective'].split())
+        except (KeyError, TypeError, ValueError):
+            whole = run['title']
+        return clip_title(re.split(r'(?<=[^\d\W])[.](?=\s)', whole, maxsplit=1)[0].rstrip('.'), 240)
+
+    @staticmethod
+    def _verdict(run, result):
+        """What a check said, understandable without the report, which stays on this PC."""
+        if result['status'] == 'passed':
+            return 'réussi'
+        if result.get('nouveaux'):
+            return 'échec : ' + ', '.join(result['nouveaux'][:5])
+        if result.get('tool'):
+            old = next((r for r in run['baseline'] or [] if r['command'] == result['command']), {})
+            url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == result['tool']), None)
+            now, then = findings(url, result['output']), findings(url, old.get('output', ''))
+            if now is not None and then is not None:
+                return f'{now - then} remarque(s) de plus qu’avant ce travail' if now > then else 'aucune remarque de plus qu’avant ce travail'
+        elif result.get('deja_avant'):
+            return 'aucun échec de plus qu’avant ce travail'
+        return 'non terminé, sans conclusion' if result['status'] == 'error' else 'échec'
+
+    def _request(self, run, also=None):
         """Text of the pull request: recorded facts only, no path of this PC."""
         steps, review = self.runs.steps(run['id']), run['review'] or {}
         label = lambda i: self.pool.agents[i].label if i in self.pool.agents else i
         return '\n'.join(['Travail préparé par AI Coordinator, à relire avant fusion.', '', '**Réalisation**',
                           *(f"- {s['title']} : {label(s['agent'])}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
-                          '', '**Vérifications**', *(f'- `{self.shown_command(run, r)}`' + (' : réussi' if r['status'] == 'passed' else ' : voir le rapport')
+                          '', '**Vérifications**', *(f'- `{self.shown_command(run, r)}` : {self._verdict(run, r)}'
                             for r in (run['tests'] or {}).get('results', [])),
                           f"- Contrôle : {label(review.get('agent', ''))}, {'indépendant' if review.get('independent') else 'non indépendant'}",
-                          f"- Version contrôlée : {run['head_sha'][:12]}"])
+                          f"- Version contrôlée : {run['head_sha'][:12]}",
+                          *(['', '**Déjà présents avant ce travail, non contrôlés ici**', *(f'- {sha} {title}' for sha, title in also['commits'])]
+                            if also and also['commits'] else [])])
 
     def integrate(self, run_id):
         """Fast-forward the project's branch, only when it cannot lose anything."""
@@ -2679,33 +2804,54 @@ class Orchestrator:
         states = {'met': 'atteint', 'unmet': 'non atteint', 'unverified': 'non vérifié',
                   'contradictory': 'contradictoire dans le cadrage'}
         review = run['review'] or {}
-        lines = [f'# {run["title"]}', '', payload['objective'], '',
+        # First what was obtained and what stays open, then the proofs, then how it went (UX1, UX5).
+        first, lines = [f'# {run["title"]}', '', payload['objective'], ''], ['', '## Repères', '',
                  f'- Mission : {run_id}', f'- Branche livrée : `{run["branch"]}`',
                  f'- Départ : `{run["base_branch"]}` à `{run["base_sha"][:12]}`',
                  f'- Résultat : `{run["head_sha"][:12]}`',
                  f'- Durée active : {elapsed(run) / 60:.1f} min', f'- Corrections : {run["corrections"]}']
         if run['spent']:
-            lines.append(f'- Dépense supplémentaire constatée : {run["spent"]:.2f} €')
+            first.append(f'- Dépense supplémentaire constatée : {run["spent"]:.2f} €')
         if run['spent_unknown']:
-            lines.append(f'- Dépense non vérifiable pour : {run["spent_unknown"]}. Vérifiez sur le compte concerné.')
-        if forced:
-            lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
+            first.append(f'- Dépense non vérifiable pour : {run["spent_unknown"]}. Vérifiez sur le compte concerné.')
         calls = self.runs.calls(run_id)
         if calls:
             failed = sum(c['outcome'] != 'ok' for c in calls)
             known = [c['tokens_out'] for c in calls if c['tokens_out'] is not None]
             lines.append(f'- Appels à une IA pendant la mission : {len(calls)}, dont {failed} sans résultat ; '
                          + (self._tokens(calls) if len(known) == len(calls) else 'jetons non tous communiqués'))
-        points = self.reliability(run_id)
-        if points:
-            words = {fiabilite.CRITICAL: 'Critique', fiabilite.CHECK: 'À lire', fiabilite.CONFIRMED: 'Confirmé'}
-            lines += ['', '## Fiabilité de ce rapport', '', fiabilite.summary(points), ''] + [
-                f'- **{words[p["niveau"]]}.** {p["constat"]} {p["preuve"]}'
-                for level in words for p in points if p['niveau'] == level]
         lines += ['', '## Étapes', '', '| Étape | Agent | Raison du choix | Durée | Essais |', '|---|---|---|---|---|']
         lines += [f'| {s["title"].replace("|", "/")} | {names.get(s["agent"], s["agent"] or "—")}'
                   f'{" " + s["model"] if s["model"] else ""} | {s["reason"] or "—"} | '
                   f'{s["duration_s"]:.0f} s | {s["attempts"]} |' for s in steps if s['kind'] != 'delivery']
+        if payload.get('decisions'):
+            lines += ['', '## Vos décisions', ''] + [f'- {l}' for l in payload['decisions']]
+        choices = (run['tools'] or {}).get('choices', [])
+        if choices:
+            lines += ['', '## Outils du catalogue', ''] + [f'- {c.replace(" | ", " : ", 1).replace(" | ", ". ", 1)}'
+                                                         for c in choices]
+        lines += ['', '## Fichiers modifiés', ''] + ([f'- `{f}`' for f in files] or ['Aucun.'])
+        extra = sorted({f for s in steps for f in (s['detail'] or {}).get('unplanned', [])})
+        if extra:
+            lines += ['', 'Hors prévision du plan : ' + ', '.join(f'`{f}`' for f in extra)]
+        lines += ['', '## Résumés des agents', '']
+        for s in steps:
+            if s['kind'] in ('development', 'analysis', 'correction') and (s['detail'] or {}).get('text'):
+                lines += [f'### {s["title"]}', '', s['detail']['text'], '']
+        details, lines = lines, first
+        if forced:
+            lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
+        lines += ['', '## Contrôle', '', review.get('summary', ''), '',
+                  'Contrôle indépendant.' if review.get('independent') else
+                  'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
+                  'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
+        found = sorted(review.get('issues', []), key=lambda i: i['severity'] != 'blocking')
+        if found:
+            lines += ['### Points relevés', ''] + [
+                f'- {i["file"]} : {i["description"]} ({"bloquant" if i["severity"] == "blocking" else "mineur"})' for i in found]
+        if review.get('criteria'):
+            lines += ['', '### Critères', ''] + [f'- {c["criterion"]} : **{states[c["status"]]}**. {c["evidence"]}'
+                                                 for c in sorted(review['criteria'], key=lambda c: c['status'] == 'met')]
         lines += ['', '## Tests', '']
         results = (run['tests'] or {}).get('results', [])
         before = {r['command']: r for r in run['baseline'] or []}
@@ -2729,31 +2875,13 @@ class Orchestrator:
                                         'Aucune commande autorisée : **résultat non testé**.']
         if results and all(r.get('tool') for r in results):
             lines.append('Aucun test du projet autorisé : seuls les outils du catalogue ont été lancés.')
-        if payload.get('decisions'):
-            lines += ['', '## Vos décisions', ''] + [f'- {l}' for l in payload['decisions']]
+        points = self.reliability(run_id)
+        if points:
+            words = {fiabilite.CRITICAL: 'Critique', fiabilite.CHECK: 'À lire', fiabilite.CONFIRMED: 'Confirmé'}
+            lines += ['', '## Fiabilité de ce rapport', '', fiabilite.summary(points), ''] + [
+                f'- **{words[p["niveau"]]}.** {p["constat"]} {p["preuve"]}'
+                for level in words for p in points if p['niveau'] == level]
         if payload.get('method'):
             lines += ['', '## Évolution du référentiel', ''] + [f'- {l}' for l in payload['method']]
-        choices = (run['tools'] or {}).get('choices', [])
-        if choices:
-            lines += ['', '## Outils du catalogue', ''] + [f'- {c.replace(" | ", " : ", 1).replace(" | ", ". ", 1)}'
-                                                         for c in choices]
-        lines += ['', '## Contrôle', '', review.get('summary', ''), '',
-                  'Contrôle indépendant.' if review.get('independent') else
-                  'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
-                  'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
-        lines += [f'- {c["criterion"]} : **{states[c["status"]]}**. {c["evidence"]}'
-                  for c in review.get('criteria', [])]
-        minor = [i for i in review.get('issues', [])]
-        if minor:
-            lines += ['', '### Points relevés', ''] + [
-                f'- {i["file"]} : {i["description"]} ({"bloquant" if i["severity"] == "blocking" else "mineur"})'
-                for i in minor]
-        lines += ['', '## Fichiers modifiés', ''] + ([f'- `{f}`' for f in files] or ['Aucun.'])
-        extra = sorted({f for s in steps for f in (s['detail'] or {}).get('unplanned', [])})
-        if extra:
-            lines += ['', 'Hors prévision du plan : ' + ', '.join(f'`{f}`' for f in extra)]
-        lines += ['', '## Résumés des agents', '']
-        for s in steps:
-            if s['kind'] in ('development', 'analysis', 'correction') and (s['detail'] or {}).get('text'):
-                lines += [f'### {s["title"]}', '', s['detail']['text'], '']
+        lines += details
         return redact_secrets('\n'.join(lines)) + '\n'

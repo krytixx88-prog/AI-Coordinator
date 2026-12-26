@@ -1,7 +1,7 @@
 """Fabrique toutes les déclinaisons du logo à partir de original.webp, avec Qt seul : aucune image n'est retouchée à la main.
 
-- logo complet, avec le nom : à partir de 256 pixels ;
-- symbole de l'original, sans texte : de 64 à 128 pixels ;
+- logo complet, avec le nom : images de l'installateur et grands formats, jamais une icône, que Windows réduit jusqu'à rendre le nom illisible ;
+- symbole de l'original, sans texte : à partir de 64 pixels ;
 - symbole redessiné plus épais (symbole.svg) : jusqu'à 48 pixels, sans rouage jusqu'à 24, où il ne serait qu'une tache.
 """
 import re
@@ -112,7 +112,7 @@ def banner(width, height, share, picture):
 
 
 whole, alone = full(), symbol()
-images = [(size, png(drawn(size) if size <= 48 else down(alone, size) if size < 256 else down(whole, size)))
+images = [(size, png(drawn(size) if size <= 48 else down(alone, size)))
           for size in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)]
 offset, entries = 6 + 16 * len(images), b""
 for size, data in images:
@@ -122,10 +122,10 @@ for size, data in images:
 declinaisons = here / "declinaisons"
 declinaisons.mkdir(exist_ok=True)
 for size, data in images:
-    (declinaisons / f"{'logo-complet' if size == 256 else 'symbole'}-{size}.png").write_bytes(data)
+    (declinaisons / f"symbole-{size}.png").write_bytes(data)
 (declinaisons / "logo-complet-512.png").write_bytes(png(down(whole, 512)))
 (declinaisons / "logo-complet-1024.png").write_bytes(png(whole))
-(declinaisons / "symbole-256.png").write_bytes(png(down(alone, 256)))
+(declinaisons / "logo-complet-256.png").write_bytes(png(down(whole, 256)))
 for scale in (100, 150, 200):
     banner(164 * scale // 100, 314 * scale // 100, .92, whole).save(str(here / f"installateur-grand-{scale}.bmp"))
     banner(55 * scale // 100, 58 * scale // 100, 1, drawn(55 * scale // 100) if scale == 100 else alone).save(str(here / f"installateur-petit-{scale}.bmp"))

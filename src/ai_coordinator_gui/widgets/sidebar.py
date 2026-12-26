@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from ..theme import PALETTE
-from .icons import icon, pixmap
+from .icons import icon
 
+LOGO = Path(__file__).resolve().parent.parent / "assets" / "logo.ico"
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("ESPACE DE TRAVAIL", (("dashboard", "Projet"), ("structure", "Structure"), ("missions", "Missions"))),
     ("RESSOURCES", (("agents", "Agents IA"), ("catalog", "Outils"))),
@@ -28,7 +32,7 @@ class Header(QFrame):
         line.setContentsMargins(16, 0, 24, 0)
         line.setSpacing(12)
         mark = QLabel()
-        mark.setPixmap(pixmap("marque", PALETTE["accent"], 22))
+        mark.setPixmap(QIcon(str(LOGO)).pixmap(QSize(24, 24)))      # la même image que la barre des tâches et le raccourci
         line.addWidget(mark)
         brand = QLabel("AI Coordinator")
         brand.setProperty("role", "brand")

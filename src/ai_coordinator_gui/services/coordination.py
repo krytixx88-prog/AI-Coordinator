@@ -29,6 +29,7 @@ class CoordinationService:
         self.pool = AgentPool(self.data_dir / "agents.json", agents)
         self.runs = RunStore(self.data_dir / "missions.db")
         self._changes: dict = {}    # documents modifiés, recomptés à chaque lecture du dossier
+        self._reunis: dict = {}     # missions déjà présentes dans le projet : (oui ou non, heure de la lecture)
         self._sections: dict = {}   # sections fondatrices par dossier, relues si la version change
         self._registres_lus: dict = {}   # registre des énoncés par fichier, relu si le fichier change
         # Une enceinte ne peut pas examiner AppData : les copies de travail vont alors à côté des outils isolés.
@@ -717,6 +718,24 @@ class CoordinationService:
 
         return record(root) if active(root) else []
 
+    def _dans_le_projet(self, run: dict) -> bool:
+        """Le projet contient-il ce résultat, intégré ici ou fusionné ailleurs puis récupéré ? Une réponse impossible ne retire rien."""
+        if run["head_sha"] == run["base_sha"]:
+            return True
+        key = (run["id"], run["head_sha"])
+        known, at = self._reunis.get(key, (False, 0.0))
+        if not known and self.engine.integrated(run["id"]):
+            self._reunis[key] = known, at = True, time.time()
+        if not known and time.time() - at > 20:
+            from reflection import git
+
+            try:
+                known = not git(run["root"], "rev-list", "-1", run["head_sha"], "--not", "HEAD").strip()
+            except (ValueError, OSError):
+                known = True
+            self._reunis[key] = known, time.time()
+        return known
+
     @staticmethod
     def _proven(run: dict) -> str:
         """Une livraison ne prouve quelque chose que testée et contrôlée sans réserve."""
@@ -761,7 +780,10 @@ class CoordinationService:
 
         def outcome(framing_id: str) -> str | None:
             run = by_framing.get(framing_id)
-            return self._proven(run) if run and run["state"] == "delivered" else None
+            if run is None or run["state"] != "delivered":
+                return None if run is None else "abandonné" if run["state"] == "cancelled" else "prévu"
+            found = self._proven(run)
+            return found if self._dans_le_projet(run) else {"prouvé": "à intégrer"}.get(found, "à relire")
 
         items = method.reference(framings, outcome)
         registres = self._registres(project_id)
@@ -1032,13 +1054,20 @@ class CoordinationService:
             "ouvertes": total_feuilles - past - prouvees, "total": total_feuilles,
         }
         steps = [i for i in feuilles if i["state"] != method.PAST]
+        en_attente = [i for i in feuilles if i["state"] in ("à tester", "à vérifier", "à intégrer")]
+        avancement["a_tester"] = len(en_attente)
         prochaine = method.next_step(items)
         last, analysis = (framings[-1] if framings else None), ""
         if last is not None:
             author = self.runs.author(last["id"])
             when = datetime.fromisoformat(last["created_at"]).replace(tzinfo=timezone.utc).astimezone()
-            analysis = (f"Dernière analyse le {when:%d/%m/%Y à %H:%M}"
+            analysis = (f"Dernier cadrage le {when:%d/%m/%Y à %H:%M}"
                         + (f" par {self.agent_label(author['agent'])}" if author else ""))
+            lu = (self._lire_manifeste(project_id) or {}).get("cadrage")
+            lecture = next((f for f in framings if f["id"] == lu), None)
+            if lecture is not None and lecture is not last:
+                lue = datetime.fromisoformat(lecture["created_at"]).replace(tzinfo=timezone.utc).astimezone()
+                analysis += f", documents relus le {lue:%d/%m/%Y}"
         waiting = last is not None and last["decision"] is None
         proposed = last["payload"].get("method") or [] if waiting else []
         ecarts, changes = (), 0
@@ -1407,6 +1436,15 @@ class CoordinationService:
         return ("Contrôle indépendant non programmé. " + (f"{ready[0].label} peut le faire maintenant." if ready else
                 f"{offer[0]} sera disponible {dit(offer[1])}." if offer else "Aucune autre IA autorisée et assez compétente n'a de retour connu."))
 
+    def mise_en_garde(self, run: dict) -> str:
+        """À lire avant d'accepter un résultat que personne d'autre n'a contrôlé en entier ; vide sinon."""
+        review = run["review"] or {}
+        if review.get("independent") or run["head_sha"] == run["base_sha"]:
+            return ""
+        ready = self.engine.independent(run["id"])[0]
+        return ("\n\nAttention : le contrôle de cette version n'est pas indépendant. Une IA a contrôlé tout ou partie de son propre travail."
+                + (f" {ready[0].label} peut la relire maintenant : « Approfondir le contrôle »." if ready else ""))
+
     def plan_control(self, run_id: str, at: float | None, tries: int = 0) -> None:
         """Accord de l'utilisateur pour un seul contrôle abouti, ou son retrait (``at`` à None)."""
         self._save("controles-prevus.json", run_id, {"at": at, "essais": tries} if at else None)
@@ -1522,6 +1560,22 @@ class CoordinationService:
                 "graves": [i for i in issues if i["severity"] == "blocking"], "resume": review.get("summary", ""),
                 "remplis": [c for c in criteres if c["status"] == "met"], "ouverts": [c for c in criteres if c["status"] != "met"],
                 "independant": review.get("independent"), "agent": self.agent_label(review["agent"]) if review.get("agent") else ""}
+
+    def restitution(self, run: dict) -> dict:
+        """Ce qui doit rester sous les yeux en plus du contrôle : échecs, fichiers imprévus, référentiel concerné."""
+        return {"echecs": [(f"{self.engine.shown_command(run, r)} : {(dit := self.engine._verdict(run, r))}", dit.startswith("échec")) for r in (run["tests"] or {}).get("results", []) if r["status"] != "passed"],
+                "imprevus": sorted({f for s in self.runs.steps(run["id"]) for f in (s["detail"] or {}).get("unplanned", [])}),
+                "referentiel": self._referentiel_concerne(run)}
+
+    def _referentiel_concerne(self, run: dict) -> list[str]:
+        """Ce que cette mission change au référentiel, et si c'est déjà vrai dans le projet."""
+        lines = next((f["payload"].get("method") or [] for f in self.store.framings(run["project_id"]) if f["id"] == run["framing_id"]), [])
+        if not lines:
+            return []
+        import method
+
+        when = "" if self._dans_le_projet(run) else "Appliqué une fois le travail dans le projet : "
+        return [when + line for line in method.describe(lines, self.method(run["project_id"])["items"])]
 
     def fondations_proposees(self, project_id: str, framing: dict) -> dict:
         """Proposition rangée par catégorie : nouveau, modifié, retiré ; ce qui reste, et les contradictions relevées."""

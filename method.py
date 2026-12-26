@@ -48,7 +48,10 @@ ETATS = {'à réaliser': 'ouvert', 'en cours': 'en cours', 'à tester': 'à test
          'bloqué': 'bloqué', 'suspendu': 'suspendu', PAST: PAST}
 REPERE = re.compile(r'@[\w.-]+')
 FAIT = (PAST, 'terminé')
-OUVERTS = ('ouvert', 'en cours', 'à tester', 'à vérifier')
+OUVERTS = ('ouvert', 'en cours', 'à tester', 'à vérifier', 'à intégrer')
+# The project does not hold this work yet: words that describe it as done would be false there.
+ATTENDU = {'prévu': 'pas encore livrée', 'à intégrer': 'livrée, pas encore dans le projet',
+           'à relire': 'livrée avec des réserves, pas encore dans le projet'}
 
 
 def cible(target):
@@ -244,7 +247,7 @@ def notes_releve(lines, releve, incomplets=()):
 
 
 def _state(result, before='ouvert'):
-    return {'prouvé': 'terminé', 'à vérifier': 'à vérifier'}.get(result, before)
+    return {'prouvé': 'terminé', 'à vérifier': 'à vérifier', 'à relire': 'à vérifier', 'à intégrer': 'à intégrer'}.get(result, before)
 
 
 def _preciser(item, lu):
@@ -257,11 +260,14 @@ def _preciser(item, lu):
 
 
 def reference(framings, outcome=lambda framing_id: None):
-    """Replay approved framings. ``outcome``: 'prouvé', 'à vérifier' or None for one framing."""
+    """Replay approved framings. ``outcome`` of one framing: 'prouvé', 'à vérifier', a key of ATTENDU, 'abandonné', or None without a mission.
+
+    A step of the roadmap keeps its words until the mission that rewrites them has really joined the project."""
     items = {}
     approved = [f for f in framings if f['decision'] == 'approved']
     for framing in sorted(approved, key=lambda f: f['decided_at']):
-        reperes, a_relier = {}, []
+        reperes, a_relier, suite = {}, [], outcome(framing['id'])
+        attendu = suite in ATTENDU or suite == 'abandonné'
         for line in framing['payload'].get('method', []):
             phase, action, target, text = (p.strip() for p in line.split('|', 3))
             trace = {'action': action, 'text': text, 'framing': framing['id'], 'at': framing['decided_at'],
@@ -274,10 +280,11 @@ def reference(framings, outcome=lambda framing_id: None):
                     lu = cible(target) if action == 'ajouter' else cible('-')
                     if not lu['simple']:
                         items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
-                                      'parent': None, 'depends': (), 'state': lu['etat'] or 'ouvert'}
+                                      'parent': None, 'depends': (),
+                                      'state': 'ouvert' if attendu and phase == 'route' else lu['etat'] or 'ouvert'}
                         trace['claims'] = trace['claims'] or lu['ici']
                         if lu['ici']:
-                            items[key]['state'] = _state(outcome(framing['id']))
+                            items[key]['state'] = _state(suite)
                         reperes[lu['repere']] = key
                         items[key]['repere'] = lu['repere']
                         _preciser(items[key], lu)
@@ -287,25 +294,33 @@ def reference(framings, outcome=lambda framing_id: None):
                     items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
                                   'parent': parent,
                                   'priority': priorite_de(text), 'depends': dependances_de(text),
-                                  'state': _state(outcome(framing['id'])) if target == HERE else
+                                  'state': _state(suite) if target == HERE else
                                   PAST if target == PAST else 'ouvert'}
                 continue
             if item['state'] == 'retiré':
                 continue  # a removed element comes back only by being added again
             item['history'].append(trace)
+            if action == 'modifier' and attendu and item['phase'] == 'route':
+                if suite == 'abandonné':
+                    trace['sans_suite'] = True
+                else:
+                    trace['claims'], item['prevu'] = True, {'text': text, 'ou': ATTENDU[suite], 'framing': framing['id']}
+                continue
+            if action == 'modifier':
+                item.pop('prevu', None)
             if action == 'modifier' and lu:
                 item.update(text=text, state=lu['etat'] or item['state'])
                 _preciser(item, lu)
                 a_relier.append((item, lu))
             elif action == 'modifier':
                 # New words for the same work: its progress, rank and prerequisites stay, unless they are what changed.
-                item.update(text=text, state='ouvert' if item['state'] in (*FAIT, 'à vérifier') else item['state'],
+                item.update(text=text, state='ouvert' if item['state'] in (*FAIT, 'à vérifier', 'à intégrer') else item['state'],
                             priority=priorite_de(text) if priorite_de(text) is not None else item['priority'],
                             depends=dependances_de(text) or item['depends'])
             elif action == 'retirer':
                 item['state'] = 'retiré'
             else:
-                item['state'] = _state(outcome(framing['id']), item['state'])
+                item['state'] = _state(suite, item['state'])
         for item, lu in a_relier:       # parents and prerequisites may be written further down
             trouver = lambda ref: reperes.get(ref) if ref.startswith('@') else ref if ref in items else None
             if lu['dans'] and trouver(lu['dans']) not in (None, item['id']):
@@ -515,7 +530,7 @@ def phases(items, runs, proven, repris=frozenset()):
 
 # An approved decision, a finished step and a proof are three different things.
 ITEM_STATES = {'terminé': ('Prouvé par une mission', 'ok'), 'à vérifier': ('À vérifier', 'wait'),
-               'retiré': ('Retiré', 'none'), PAST: ('Déjà réalisé', 'set'),
+               'à intégrer': ('Livré, à intégrer', 'wait'), 'retiré': ('Retiré', 'none'), PAST: ('Déjà réalisé', 'set'),
                'en cours': ('En cours', 'info'), 'à tester': ('À tester', 'wait'),
                'bloqué': ('Bloqué', 'blocked'), 'suspendu': ('Suspendu', 'hold')}
 SOURCE_STATES = ITEM_STATES
@@ -657,10 +672,10 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             state, tone = ITEM_STATES['à vérifier']
         value = {'terminé': 100, 'ouvert': 0}.get(item['state'])
         current = next((r for r in linked if r['state'] in ACTIVE), None)
-        if item['state'] in OUVERTS and item['state'] != 'à vérifier' and current is not None:
+        if item['state'] in OUVERTS and item['state'] not in ('à vérifier', 'à intégrer') and current is not None:
             state, tone, value = 'En cours', 'info', progress(current)
         past = [f"{t['at'][:10]} · {'Repris de vos documents' if t['action'] == 'ajouter' and known.get(t['framing'], {}).get('idea', '').strip().startswith(REPRISE) else VERBS[t['action']]} : {sources_de(t['text'])[0]}"
-                + (f" (demande : {' '.join(known[t['framing']]['idea'].split())[:80]})" if t['framing'] in known else '')
+                + (' (mission arrêtée, sans effet)' if t.get('sans_suite') else '') + (f" (demande : {' '.join(known[t['framing']]['idea'].split())[:80]})" if t['framing'] in known else '')
                 for t in item['history']]
         after = {'ouvert': 'Une mission livrée, testée et contrôlée.' if item['phase'] in OPEN_STATES
                  else 'Aucune : décision validée, modifiable par un nouveau cadrage.',
@@ -669,6 +684,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                  'à tester': 'L’essai annoncé par vos documents, puis une mission si un défaut apparaît.',
                  'bloqué': 'La levée du blocage décrit dans vos documents.',
                  'suspendu': 'Votre décision de reprendre.',
+                 'à intégrer': 'Votre accord pour l’ajouter au projet : le travail est prouvé dans sa branche seulement.',
                  'à vérifier': 'Des tests réussis et un contrôle sans réserve.'}.get(item['state'], 'Aucune.')
         if sans_essai_reel(item):
             after = 'Un essai réel : vos documents annoncent ce travail réalisé, avec une preuve simulée ou hors conditions réelles.'
@@ -676,7 +692,9 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         # une dépendance vers un élément inconnu n'est pas montrée comme connue.
         texte, sources = sources_de(item['text'])
         texte, _, raison = texte.partition(' Raison : ')
-        faits = [('Contenu', texte), *([('Raison', raison)] if raison else []),
+        prevu = item.get('prevu')
+        faits = [('Contenu', texte), *([('Modification prévue', f"{sources_de(prevu['text'])[0].partition(' Raison : ')[0]}\nÉtat : {prevu['ou']}.")] if prevu else []),
+                 *([('Raison', raison)] if raison else []),
                  ('Sources', '\n'.join(sources) or 'Aucun document cité.')]
         if item.get('parent') in labels:
             faits.append(('Fait partie de', labels[item['parent']]))
@@ -829,7 +847,8 @@ def as_text(items, runs, title=lambda text: text, idea='', limit=REFERENCE_MAX):
     for key in WRITABLE:
         found = [i for i in items if i['phase'] == key and i['state'] != 'retiré']
         if found:
-            lines += [f'[{key}]', *(f'{i["id"]} ({_place(i)}) : {i["text"]}' for i in found)]
+            lines += [f'[{key}]', *(f'{i["id"]} ({_place(i)}) : {i["text"]}' + (
+                f" [modification {i['prevu']['ou']} : {i['prevu']['text']}]" if i.get('prevu') else '') for i in found)]
     if laisses:
         faits = sum(i['state'] in FAIT for i in laisses)
         lines.append(f'[non transmis, faute de place : {len(laisses)} éléments sans rapport apparent avec la demande, dont {faits} '
@@ -851,7 +870,8 @@ def as_markdown(name, items, rows, framings):
     for key in WRITABLE:
         found = [i for i in items if i['phase'] == key and i['state'] != 'retiré']
         if found:
-            lines += ['', f'## {LABELS[key]}', '', *(f'- **{i["id"]}** ({i["state"]}) {i["text"]}' for i in found)]
+            lines += ['', f'## {LABELS[key]}', '', *(f'- **{i["id"]}** ({i["state"]}) {i["text"]}' + (
+                f"\n  - Modification {i['prevu']['ou']} : {i['prevu']['text']}" if i.get('prevu') else '') for i in found)]
     lines += ['', '## Historique des décisions', '']
     for item in items:
         for trace in item['history']:

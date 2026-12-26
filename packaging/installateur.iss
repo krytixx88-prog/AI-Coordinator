@@ -15,6 +15,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Le programme ouvert possède ce verrou : la mise à jour demande de le fermer d'abord.
 AppMutex=AI-Coordinator-Ouvert
+; Windows garde l'image d'un raccourci par chemin : il lui est demandé de la relire à la fin.
+ChangesAssociations=yes
 OutputDir=..\dist
 OutputBaseFilename=AI-Coordinator-{#Version}-Installation
 UninstallDisplayIcon={app}\AI Coordinator.exe

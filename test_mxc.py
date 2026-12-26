@@ -443,7 +443,7 @@ def test_a_right_is_only_given_on_a_new_folder_of_the_application(tmp_path):
             enclosure._grant(path, enclosure.EVERY_BOX, 'RX')
 
 
-def _codex(monkeypatch, tmp_path, features, events=()):
+def _codex(monkeypatch, tmp_path, features, events=(), prompt=(0, '["ESSAI"]', '')):
     """The real launches of Codex, answered by hand: (agent, every command line)."""
     calls = []
 
@@ -451,6 +451,8 @@ def _codex(monkeypatch, tmp_path, features, events=()):
         calls.append([str(a) for a in argv])
         if 'features' in argv:
             return features
+        if 'prompt-input' in argv:
+            return prompt
         return 0, '\n'.join(map(json.dumps, events)) if 'exec' in argv else 'PROTEGE', ''
     monkeypatch.setattr(mxc, 'enabled', lambda: True)
     monkeypatch.setattr(mxc, 'HOME', tmp_path)
@@ -477,6 +479,26 @@ def test_codex_never_starts_with_the_connectors_and_modules_of_the_account(monke
     with pytest.raises(AgentError):
         codex._ask_server('x', 5)
     assert all(('--disable', name) in zip(seen[0], seen[0][1:]) for name in codex.CLOSED)
+
+
+def test_codex_never_carries_the_users_skills_nor_writes_in_the_users_settings(monkeypatch, tmp_path):
+    """26/12/2026: names and folders of the user's skills left at each call; each writing mission added its folder to config.toml."""
+    codex, calls = _codex(monkeypatch, tmp_path, (0, CLOSED, ''), SPOKEN)
+    for mode in (READ, WRITE):
+        codex.run('x', cwd=tmp_path, mode=mode)
+    started = [c for c in calls if 'exec' in c]
+    assert len(started) == 2 and all('skills.include_instructions=false' in c for c in started)
+    assert all('projects={%s={trust_level="untrusted"}}' % json.dumps(str(tmp_path)) in c for c in started)
+
+
+@pytest.mark.parametrize('prompt', [(0, '["ESSAI <skills_instructions>"]', ''), (0, '["ESSAI ma-competence"]', ''), (2, '', 'unrecognized subcommand'), (0, '[]', '')])
+def test_codex_is_not_called_when_it_would_carry_the_users_skills(monkeypatch, tmp_path, prompt):
+    (tmp_path / 'chez/skills/ma-competence').mkdir(parents=True)
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path / 'chez'))
+    codex, calls = _codex(monkeypatch, tmp_path, (0, CLOSED, ''), SPOKEN, prompt)
+    with pytest.raises(AgentError) as refused:
+        codex.run('x', cwd=tmp_path)
+    assert refused.value.kind == 'unavailable' and 'compétences' in str(refused.value) and not [c for c in calls if 'exec' in c]
 
 
 @pytest.mark.parametrize('features', [(0, CLOSED.replace('apps  stable  false', 'apps  stable  true'), ''), (1, '', 'Unknown feature flag: apps'),

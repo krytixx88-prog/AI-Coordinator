@@ -77,6 +77,8 @@ Version 1.1.0rc15, **version de qualification de la V1, figée**, 26 décembre 2
 
 **Installée le 26 décembre 2026 vers 17 h**, sur accord : rc14 fermée normalement en 0,5 s ; 30 fichiers de données, 251 du programme, le catalogue d'outils et l'installateur rc14 sauvegardés (`~/.ai-coordinator/sauvegardes`, `avant-1.1.0rc15`, `avant-1.1.0rc15-complements` et `programme-1.1.0rc14`) ; 248 fichiers conformes à la fabrication ; 21 tables et les réglages identiques, MXC toujours activé, réglages personnels des IA inchangés ; droits Windows comparés au relevé du 25 décembre : 291 éléments identiques, aucun différent, 12 disparus depuis et un nouveau fichier de Codex ; fenêtre en 2,9 s, 71 Mo. Nouvelle icône relevée sur les raccourcis, le programme, l'installateur et la fenêtre ouverte. Barre des tâches et pages de l'installateur non regardées à l'écran.
 
+Version 1.1.0rc16, 26 décembre 2026, **fabriquée, non installée** : même recette, lots 1 à 5 du plan de clôture ([contenu et essais](VALIDATION_V1.md#rc16-corrections-avant-la-clôture-26-décembre-2026)). 33 685 834 octets, SHA-256 `0513eea3f11e2526d5b249059d9a615838010f3c1b5da73fae0ddf2f1f837072`. Pour y passer et en revenir : `~/.ai-coordinator/fabrication/bascule-rc16.py`, mêmes commandes que pour la rc15.
+
 **Versions gardées depuis le 26 décembre 2026** : installateurs 1.0.0, 1.0.1, rc12, rc13, rc14 et rc15, programmes rc12, rc13 et rc14. Les autres installateurs d'essai et les programmes rc9 à rc11 cités plus haut ont été retirés, sur accord ; chacun se refabrique depuis son commit.
 
 **Passer à la rc15 et revenir**, application fermée, avec `~/.ai-coordinator/fabrication/bascule-rc15.py` ; chaque étape s'arrête au premier écart :

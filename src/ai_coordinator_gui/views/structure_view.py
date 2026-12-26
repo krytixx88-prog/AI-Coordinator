@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..theme import PALETTE
 from ..widgets.action_card import ActionCard
+from ..widgets.facts import chiffres, vider
 from ..widgets.icons import icon, pixmap
 from .dashboard_view import label, link
 
@@ -65,6 +66,19 @@ class ReferenceTree(QTreeWidget):
         following = self.itemBelow(item)
         return following is None or following.parent() is None
 
+    @staticmethod
+    def resume(node: dict) -> str:
+        """« 3 sur 8 réalisées » : ce que contient un chantier replié, compté sur ses dernières étapes."""
+        feuilles, pile = [], [c for c in node["children"] if not c["id"] in node["runs"]]
+        while pile:
+            child = pile.pop()
+            sous = [c for c in child["children"] if c["id"] not in child["runs"]]
+            pile += sous
+            if not sous:
+                feuilles.append(child)
+        faits = sum(c["state"] in ("Déjà réalisé", "Prouvé par une mission") for c in feuilles)
+        return f"{faits} sur {len(feuilles)} réalisée{'s' * (faits > 1)}" if feuilles else "mission liée"
+
     def drawRow(self, painter, option, index) -> None:  # type: ignore[override]
         item = self.itemFromIndex(index)
         node, depth, parent = item.data(0, NODE), 0, item.parent()
@@ -102,11 +116,12 @@ class ReferenceTree(QTreeWidget):
         font = QFont(self.font())
         font.setPixelSize(14 if depth == 0 else 13)
         painter.setFont(font)
-        state_width = painter.fontMetrics().horizontalAdvance(node["state"])
+        shown = node["state"] + (f" · {self.resume(node)}" if depth and node["children"] else "")
+        state_width = painter.fontMetrics().horizontalAdvance(shown)
         right = rect.right() - 12
         painter.setPen(QColor(PALETTE[color if node["tone"] != "none" else "text_secondary"]))
         painter.drawText(QRectF(right - state_width, line.top(), state_width + 1, line.height()),
-                         Qt.AlignmentFlag.AlignVCenter, node["state"])
+                         Qt.AlignmentFlag.AlignVCenter, shown)
         if depth == 0:
             font.setWeight(QFont.Weight.DemiBold)
             painter.setFont(font)
@@ -135,6 +150,7 @@ class StructureView(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._nodes: list[dict] | None = None
+        self._parts = None
         self._project = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 24, 16)
@@ -164,6 +180,9 @@ class StructureView(QWidget):
         card.addWidget(self.figure)
         card.addSpacing(4)
         card.addWidget(self.bar)
+        # Déclaré, à essayer, vérifié : trois choses différentes, jamais additionnées à l'écran.
+        self.parts = QVBoxLayout()
+        card.addLayout(self.parts)
         card.addLayout(foot)
         self.analysis = label("", "muted")
         card.addWidget(self.analysis)
@@ -252,21 +271,28 @@ class StructureView(QWidget):
                                 ("Non détecté", "non détectée"))
             if state in seen]))
         if projet is not None:
+            attente = av.get("a_tester", 0)
+            parts = [(av["prouvees"], "Vérifiées par une mission", "status_ok" if av["prouvees"] else "text_primary"),
+                     (av["historiques"], "Réalisées selon vos documents", "text_primary"),
+                     (attente, "À tester ou à intégrer", "status_wait" if attente else "text_primary"),
+                     (av["ouvertes"] - attente, "Autres étapes ouvertes", "text_primary")]
+            if parts != self._parts:
+                self._parts = parts
+                vider(self.parts)
+                self.parts.addWidget(chiffres([(str(n), caption, tone) for n, caption, tone in parts]))
             self.steps.setText(", ".join(filter(None, (
                 f"sur {plural(av['total'], 'étape')}",
-                f"{plural(av['prouvees'], 'vérifiée')} par une mission" if av["prouvees"] else "aucune vérifiée par une mission",
-                f"{plural(av['historiques'], 'réalisée')} selon vos documents"
-                + (f" (dont {av['sans_essai_reel']} sans essai réel)" if av.get("sans_essai_reel") else "")
-                if av["historiques"] else "",
-                f"{plural(av['ouvertes'], 'restante')}" if av["ouvertes"] else "",
+                f"{av['sans_essai_reel']} réalisée{'s' * (av['sans_essai_reel'] > 1)} sans essai réel" if av.get("sans_essai_reel") else "",
                 f"et hors feuille de route, {plural(av['hors_etapes'], 'règle vérifiée')} par une mission" if av.get("hors_etapes") else "",
             ))))
         else:
+            self._parts = None
+            vider(self.parts)
             self.steps.setText("Aucune feuille de route validée")
         ecarts = data.get("incoherences") or ()
-        lignes = [data["analysis"]] if data["analysis"] else []
-        if data.get("next"):
-            lignes.append(f"Prochaine étape : {data['next']}")
+        lignes = [f"Prochaine étape : {data['next']}"] if data.get("next") else []
+        if data["analysis"]:
+            lignes.append(data["analysis"])
         if ecarts:
             lignes.append(f"{plural(len(ecarts), 'incohérence')} à consolider : "
                           + " ; ".join(e["detail"] for e in ecarts[:3]))
@@ -290,8 +316,11 @@ class StructureView(QWidget):
                              f"• {e['titre'] + ' : ' if e.get('titre') else ''}{e['detail']}" for e in ecarts)),
                          tone="status_fix")
         elif data.get("changes"):
+            manquent = data.get("manquent") or 0
             self._notice(f"{plural(data['changes'], 'document')} du projet "
-                         + ("ont" if data["changes"] > 1 else "a") + " changé depuis la dernière reprise. "
+                         + ("ont" if data["changes"] > 1 else "a") + " changé depuis la dernière reprise"
+                         + (f", et {plural(manquent, 'section')} de vos documents fondateurs "
+                            + ("ne sont citées" if manquent > 1 else "n'est citée") + " par aucun élément" if manquent else "") + ". "
                          "L'actualisation ne relit que ce qui a changé.",
                          "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data.get("manquent"):

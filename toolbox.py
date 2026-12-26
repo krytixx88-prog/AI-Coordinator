@@ -100,6 +100,22 @@ def command(url, root):
     return [found, *args] if found else None
 
 
+def asked(argv, root):
+    """(command, catalogue address) of a check asked by an agent: a catalogue tool is the one ``command`` would run, wherever it is.
+
+    Named alone or through Python, it is not always known to Windows: the application installs its own apart."""
+    at = 3 if len(argv) > 3 and Path(argv[0]).stem.lower() == 'python' and argv[1] == '-m' else 1
+    name = argv[2] if at == 3 else Path(argv[0]).name.removesuffix('.exe')
+    url = next((u for u, c in CHECKERS.items() if u != BUILT_IN and c[3] == name), None)
+    ready = command(url, root) if url else None
+    if not ready:
+        return list(argv), None
+    words = list(argv[at:])
+    if url == RUFF and words[:1] == ['check'] and not _own_ruff_rules(root) and not any(w.startswith('--select') for w in words):
+        words[1:1] = RUFF_ERRORS
+    return [ready[0], *words], url
+
+
 def _own_ruff_rules(root):
     if any((Path(root) / n).is_file() for n in ('ruff.toml', '.ruff.toml')):
         return True

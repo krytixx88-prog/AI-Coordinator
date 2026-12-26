@@ -112,8 +112,8 @@ def examine(run, steps, calls, files, tracked, *, problems=(), reserves=(), tip=
         add(CHECK, 'Des appels à une IA manquent dans la comptabilité.', 'Étape réalisée sans appel enregistré.')
     elif calls:
         blind = [c for c in calls if c['tokens_out'] is None or c.get('tokens_in') is None]
-        add(CHECK if blind else CONFIRMED, 'La consommation annoncée est partielle.' if blind else 'Chaque appel est compté.',
-            f'{len(blind)} appel(s) sur {len(calls)} sans tous leurs jetons.' if blind else f'{len(calls)} appel(s).')
+        add(CHECK if blind else CONFIRMED, 'La consommation annoncée est partielle.' if blind else 'Chaque appel fait pendant la mission est compté.',
+            f'{len(blind)} appel(s) sur {len(calls)} sans tous leurs jetons.' if blind else f'{len(calls)} appel(s), sans celui du cadrage.')
     if idle > 60:
         add(CHECK, 'Une partie du temps de travail n’appartient à aucune étape.', f'{idle:.0f} s.')
     return points

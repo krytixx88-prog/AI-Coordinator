@@ -1042,7 +1042,17 @@ class CodexAgent(Agent):
     # Its account's connectors and modules come along even when the user's settings are ignored, and act outside any
     # sandbox. The user's own Codex is not touched: these words only bind the programs started here.
     CLOSED = ('apps', 'plugins', 'remote_plugin', 'hooks', 'skill_mcp_dependency_install')
-    _closed = [word for name in CLOSED for word in ('--disable', name)]
+    # Its request also carried the names and folders of the user's own skills (26/12/2026).
+    _closed = [*(word for name in CLOSED for word in ('--disable', name)), '-c', 'skills.include_instructions=false']
+
+    def _carries_skills(self, cwd):
+        """Codex keeps silent about a setting it does not know: what it would really send is read, on this PC, without any call."""
+        code, out, _ = run_process([self.executable, *self._closed, 'debug', 'prompt-input', 'ESSAI'], cwd=cwd, timeout=30)
+        try:
+            names = [d.name for d in (Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'skills').iterdir()]
+        except OSError:
+            names = []
+        return bool(code) or 'ESSAI' not in out or '<skills_instructions>' in out or any(name in out for name in names if len(name) > 6 and name[0] != '.')
 
     def _shield(self, mode):
         """Its own sandbox, always named since the user's settings are not read: this project and Windows only, no network."""
@@ -1067,6 +1077,9 @@ class CodexAgent(Agent):
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as empty:
             code, out, err = run_process([self.executable, '-c', 'windows.sandbox="mxc"', 'sandbox', '--permission-profile',
                                           ':workspace', '--', 'cmd.exe', '/d', '/c', 'echo PROTEGE'], cwd=empty, timeout=60)
+            private = not code and 'PROTEGE' in out and self._carries_skills(empty)
+        if private:
+            raise AgentError('unavailable', 'Cette version de Codex transmettrait vos compétences personnelles : il n’est pas appelé.')
         if code or 'PROTEGE' not in out:
             why = redact_secrets((err or out).strip())[-200:] or f'code {code}'
             raise AgentError('unavailable', f'La protection de Codex ne démarre pas, il n’est pas appelé : {why}')
@@ -1083,6 +1096,8 @@ class CodexAgent(Agent):
             last = os.path.join(tmp, 'last.txt')
             argv = [self.executable, 'exec', *self._closed, '--json', '--ephemeral', '--ignore-user-config',
                     '--skip-git-repo-check', '-C', cwd, '-o', last,
+                    # Otherwise Codex writes this folder in the user's own settings. Not trusted: nothing the project holds sets it up.
+                    '-c', 'projects={%s={trust_level="untrusted"}}' % json.dumps(str(cwd)),
                     *self._shield(mode), '-c', 'shell_environment_policy.inherit="core"',
                     # The user's own Git settings are out of its reach, and Git then refuses everything.
                     '-c', 'shell_environment_policy.set={GIT_CONFIG_GLOBAL="NUL"}',

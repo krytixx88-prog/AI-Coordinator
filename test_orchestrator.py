@@ -137,10 +137,10 @@ def test_corrections_are_bounded_and_nothing_is_delivered(world):
     count = iter(range(100))
     def still_bad(cwd, prompt):
         (cwd / 'calc.py').write_text(f'def add(a, b):\n    return {next(count)} - 1000\n', encoding='utf-8')
-    other = Scripted('relecteur', build=still_bad)
-    chain, run_id = world(Scripted('dev', build=still_bad), other)
+    others = Scripted('relecteur', build=still_bad), Scripted('tiers', build=still_bad)
+    chain, run_id = world(Scripted('dev', build=still_bad), *others)
     assert chain.execute(run_id) == 'attention'
-    assert other.calls.count('write') == 1                       # refused twice: somebody else tried
+    assert sum(a.calls.count('write') for a in others) == 1      # refused twice: somebody else tried, a judge remains
     run = world.runs.run(run_id)
     assert run['corrections'] == orchestrator.MAX_CORRECTIONS
     assert run['branch'] not in sh(world.root, 'branch', '--list', run['branch'])
@@ -506,7 +506,7 @@ def test_publishing_sends_only_the_mission_branch_and_never_forces(world, monkey
     sh(world.root, 'commit', '--allow-empty', '-qm', 'suite')
     chain.reconcile(run_id)
     with pytest.raises(ValueError, match='Rien n’a été forcé'):
-        chain.publish(run_id)
+        chain.publish(run_id, chain.carried(run_id))
     assert sh(bare, 'rev-parse', branch) == theirs
     before = sh(world.root, 'rev-parse', 'HEAD')
     chain.integrate(run_id)

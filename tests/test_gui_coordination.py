@@ -143,7 +143,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertFalse(missions.buttons["publish"].isHidden())
         with patch.object(missions, "_demander", return_value=True):
             missions.buttons["publish"].click()
-        self.attendre(lambda: not missions._deep_runner.busy())
+            self.attendre(lambda: not missions._deep_runner.busy() and missions.deep_text.text() != "Comparaison avec le dépôt distant.")
         self.assertIn("Envoyé sur le dépôt distant", missions.deep_text.text())
         self.assertEqual(self.sh(distant, "for-each-ref", "--format=%(refname)").strip(), "refs/heads/" + service.runs.runs()[0]["branch"])
         self.assertTrue(missions.buttons["publish"].isHidden())
@@ -260,6 +260,33 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual((found["tests"], found["verifications"], found["lancees"], found["bloquants"], found["independant"]), (1692, 1, 2, 1, False))
         self.assertEqual([c["criterion"] for c in found["ouverts"]], ["D"])
         self.assertEqual(self.vm.coordination.controle({"tests": None, "review": None})["tests"], None)
+
+    def test_la_mission_livree_montre_d_abord_ce_qui_reste_ouvert(self) -> None:
+        """rc16 : rien de grave n'est replié, et l'accord demandé dit quand le contrôle n'est pas indépendant."""
+        from PySide6.QtWidgets import QApplication, QLabel
+
+        service, missions, self.questions = self.vm.coordination, self.win.missions_view, []
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        run_id = service.confirm(service.reflect(key, str(self.root), "Rends add plus claire"), key, str(self.root), "")
+        self.attendre(lambda: not service.executing(run_id))
+        run = service.runs.run(run_id)
+        run["review"] = {**(run["review"] or {}), "independent": False, "summary": "Le travail atteint l'objectif. Aucun essai réel.",
+                         "issues": [{"severity": "minor", "file": "a.py", "description": "Le délai est long. Il reste acceptable."}],
+                         "criteria": [{"criterion": "Prix juste", "status": "unverified", "evidence": ""}]}
+        run["tests"] = {"results": [{"command": "pytest -q", "status": "failed", "output": "", "code": 1, "duration_s": 1.0, "nouveaux": ["t.py::a"]}]}
+        self.win.show()
+        self.win.navigate_to("missions")
+        missions._result = None
+        missions._controle(run, service.runs.steps(run_id))
+        QApplication.sendPostedEvents()
+        said = "\n".join(l.text() for l in missions.result.findChildren(QLabel) if l.isVisibleTo(missions.result))
+        for words in ("Aucun essai réel.", "échec : t.py::a", "Critère non confirmé : Prix juste", "Il reste acceptable.", "Contrôle non indépendant"):
+            self.assertIn(words, said)
+        self.assertIn("n'est pas indépendant", service.mise_en_garde(run))
+        self.assertEqual(service.mise_en_garde({**run, "review": {"independent": True}}), "")
+        self.assertTrue(missions.steps_box.isHidden() and not missions.steps_link.isHidden())
+        missions.steps_link.click()
+        self.assertFalse(missions.steps_box.isHidden())
 
     def test_les_tests_lances_a_la_main_s_arretent_et_leur_detail_nomme_la_version(self) -> None:
         import sys
