@@ -454,7 +454,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | Lot | Domaines | État | Reste |
 |---|---|---|---|
 | 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | Fait le 25/12, dernière [revue de maturité](#revue-de-maturité-technique-25-décembre-2026) comprise | — |
-| 2. Robustesse | QF5, QF7, QF8 | Défauts D1 à D48 corrigés et testés, sauf D44 qui attend l’activation de MXC ; ceux postérieurs à la rc13 sont dans la rc14, installée le 25/12 | Reprise et relais réels |
+| 2. Robustesse | QF5, QF7, QF8 | Défauts D1 à D48 corrigés et testés, D44 couvert par MXC, activé le 26/12 ; cinq défauts de sécurité fermés dans la [rc15](VALIDATION_V1.md#rc15-sécurité-et-logo-26-décembre-2026), installée le 26/12 | Reprise et relais réels |
 | 3. Intelligence et efficacité | QF1, QF3, QF10 | Surcoût local évitable retiré ; cadrage et contrôle gardés (décision du 25/12) | Écart de durée [accepté sous condition](VALIDATION_V1.md#écarts-de-qf10-acceptés-sous-condition) ; contrôle par Codex, une fois MXC activé |
 | 4. Ergonomie et performances | QF9, QF10 | Interface acceptée ; gels à l'ajout et à l'intégration corrigés | Missions 1 et 2 du [programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) |
 | 5. Qualification approfondie | QF1 à QF13 | E6 à E8 et sept heures d'essai faits | [Programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) : trois missions et essais automatiques |
@@ -578,7 +578,7 @@ Sans perte constatée : base verrouillée quelques secondes, fichiers en lecture
 ### Intégration de MXC — expérimentale, désactivée
 Établi puis autorisé à titre expérimental le 25 décembre 2026 ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Doit remplacer l'enceinte actuelle, pas s'y ajouter ; les deux coexistent le temps de l'essai. Sert D44 et QF8.
 
-**État.** M1 fait, sauf le retrait des anciennes adaptations, qui attend l'acceptation. M2 fait pour Claude, OpenCode et Codex, ce dernier avec sa propre protection ; Antigravity écarté. Activation volontaire dans Paramètres. M3 fait. M4 écrit, renouvellement réel non prouvé. M5 : canaux recensés dans les constats, pas de relevé automatique. M6 fait : livré depuis la rc13, MXC désactivé dans la rc14 installée le 25 décembre.
+**État.** M1 fait, sauf le retrait des anciennes adaptations, qui attend l'acceptation. M2 fait pour Claude, OpenCode et Codex, ce dernier avec sa propre protection ; Antigravity écarté. Activation volontaire dans Paramètres. M3 fait. M4 écrit, renouvellement réel non prouvé. M5 : canaux recensés dans les constats, pas de relevé automatique. M6 fait : livré depuis la rc13, MXC activé par l'utilisateur le 26 décembre.
 
 
 | Étape | Travail, dans l'existant | Terminé quand |

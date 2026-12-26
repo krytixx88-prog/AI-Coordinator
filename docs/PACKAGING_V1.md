@@ -20,7 +20,7 @@
 - Environnement de fabrication à part : `%USERPROFILE%\.ai-coordinator\fabrication\venv`. Les tests s'y ajoutent dans `fabrication\tests`, un environnement qui réutilise PySide6 de `venv` et pytest du `.venv` du dépôt, sans rien télécharger.
 
 ## Fabriquer
-Changer la version dans `src/ai_coordinator_gui/__init__.py`, puis lancer `packaging/construire.ps1` avec `-Python` et `-InnoSetup`. Résultat dans `dist/`, hors Git. L'icône vient de `packaging/logo/icone.py`.
+Changer la version dans `src/ai_coordinator_gui/__init__.py`, puis lancer `packaging/construire.ps1` avec `-Python` et `-InnoSetup`. Résultat dans `dist/`, hors Git. L'icône, ses déclinaisons PNG et les images de l'installateur viennent de `packaging/logo/icone.py`, à partir de `original.webp` et `symbole.svg`.
 
 ## Essais du 23 décembre 2026
 | Essai | Résultat |
@@ -73,12 +73,16 @@ Version 1.1.0rc14, **version de qualification de la V1, figée**, 25 décembre 2
 
 **Installée le 25 décembre 2026 à 22 h 16**, à distance, sur accord, après l'essai de sept heures : rc13 fermée normalement en 1,2 s ; 29 fichiers de données, 251 du programme, le catalogue d'outils et l'installateur rc13 sauvegardés (`~/.ai-coordinator/sauvegardes`, `avant-1.1.0rc14`, `avant-1.1.0rc14-complements` et `programme-1.1.0rc13`) ; 249 fichiers conformes à la fabrication ; 23 relevés identiques avant et après ouverture, réglages inchangés, contrôle du 26/12 à 23 h 40 gardé, MXC désactivé ; droits Windows de 106 éléments identiques ; 85 Mo. Un retard d'écran de 0,78 s relevé à l'ouverture. Première sauvegarde quotidienne des bases faite une minute après. Écrans non vus (session Windows verrouillée).
 
-**Versions gardées depuis le 25 décembre 2026** : installateurs 1.0.0, 1.0.1, rc12, rc13 et rc14, programmes rc12 et rc13. Les autres installateurs d'essai et les programmes rc9 à rc11 cités plus haut ont été retirés, sur accord ; chacun se refabrique depuis son commit.
+Version 1.1.0rc15, **version de qualification de la V1, figée**, 26 décembre 2026 : même recette (`a98e61d`), cinq défauts de sécurité corrigés et nouveau logo ([contenu et essais](VALIDATION_V1.md#rc15-sécurité-et-logo-26-décembre-2026)). Installateur de 33 743 010 octets, SHA-256 `90415bab415ca0cc1fb3418a33502c9e4dbe8122ea2d66625090f76827914749`. Bases de même version que la rc14. Passage et retour essayés avant sur une copie des données : 18 contrôles sur 18.
 
-**Passer à la rc14 et revenir**, application fermée, avec `~/.ai-coordinator/fabrication/bascule-rc14.py` ; chaque étape s'arrête au premier écart :
-1. `sauver` : copie vérifiée des données et du programme rc13.
-2. `installer 1.1.0rc14` : données comparées avant et après.
-3. `retour` : rc13 remise avec tout le travail fait depuis ; `retour --origine` : avec les données d'avant. Dans les deux cas, celles de la rc14 sont gardées à part.
+**Installée le 26 décembre 2026 vers 17 h**, sur accord : rc14 fermée normalement en 0,5 s ; 30 fichiers de données, 251 du programme, le catalogue d'outils et l'installateur rc14 sauvegardés (`~/.ai-coordinator/sauvegardes`, `avant-1.1.0rc15`, `avant-1.1.0rc15-complements` et `programme-1.1.0rc14`) ; 248 fichiers conformes à la fabrication ; 21 tables et les réglages identiques, MXC toujours activé, réglages personnels des IA inchangés ; droits Windows comparés au relevé du 25 décembre : 291 éléments identiques, aucun différent, 12 disparus depuis et un nouveau fichier de Codex ; fenêtre en 2,9 s, 71 Mo. Nouvelle icône relevée sur les raccourcis, le programme, l'installateur et la fenêtre ouverte. Barre des tâches et pages de l'installateur non regardées à l'écran.
+
+**Versions gardées depuis le 26 décembre 2026** : installateurs 1.0.0, 1.0.1, rc12, rc13, rc14 et rc15, programmes rc12, rc13 et rc14. Les autres installateurs d'essai et les programmes rc9 à rc11 cités plus haut ont été retirés, sur accord ; chacun se refabrique depuis son commit.
+
+**Passer à la rc15 et revenir**, application fermée, avec `~/.ai-coordinator/fabrication/bascule-rc15.py` ; chaque étape s'arrête au premier écart :
+1. `sauver` : copie vérifiée des données et du programme rc14.
+2. `installer 1.1.0rc15` : données comparées avant et après.
+3. `retour` : rc14 remise avec tout le travail fait depuis ; `retour --origine` : avec les données d'avant. Dans les deux cas, celles de la rc15 sont gardées à part.
 
 Défauts vus dans le programme installé, puis corrigés : fenêtre noire de Git à chaque lecture d'un projet ; écran figé une à trois secondes à l'ouverture de Projet ou de Structure.
 
