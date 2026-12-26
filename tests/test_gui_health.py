@@ -33,13 +33,14 @@ def test_la_rubrique_montre_le_rapport_et_renvoie_vers_l_existant(row, tmp_path)
     (tmp_path / "LISEZ.md").write_text("[a](absent.md)\n", encoding="utf-8")
     found, asked = report(tmp_path, deep=False), []
     assert not row.is_expanded() and row.meta_label.text() == "pas encore analysée"
-    row.show_report(found, str(tmp_path))
-    assert row.meta_label.text() == "1 point à entretenir" and "Documentation" in texts(row)
+    known = {"structure": {"empty": False, "incoherences": ({"detail": "« x.py » cité mais absent du dépôt"},), "changes": 0}, "suivi": True, "checks": {}}
+    row.show_report(found, str(tmp_path), known)
+    assert row.meta_label.text() == "2 points à entretenir, en partie non vérifiée" and "Documentation" in texts(row)
     assert any(t.startswith("Sans objet. Projet sans Git") for t in texts(row))
     row.action_requested.connect(asked.append)
     buttons = [b for b in row.body_widget.findChildren(QPushButton) if not b.isHidden()]
-    assert sorted(b.text() for b in buttons) == ["Actualiser", "Vérifier la documentation"]
-    next(b for b in buttons if b.text() != "Actualiser").click()
+    assert sorted(b.text() for b in buttons) == ["Actualiser", "Voir la structure", "Vérifier la documentation"]
+    next(b for b in buttons if b.text() == "Vérifier la documentation").click()
     assert asked == ["documentation"]
 
 

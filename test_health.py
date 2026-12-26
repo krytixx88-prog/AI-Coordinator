@@ -11,10 +11,12 @@ import pytest
 
 import health
 from cleanup import measure
-from health import ADVICE, CRITICAL, FINE, NONE, UNKNOWN, report, summary
+from health import ADVICE, CRITICAL, FINE, NONE, PARTIAL, STALE, UNKNOWN, report, summary
 from test_orchestrator import sh
 
 NOISE = bytes(range(256)) * 40
+KNOWN = {'structure': {'empty': False, 'incoherences': (), 'changes': 0}, 'suivi': True,
+         'checks': {'measure': {'results': [{'command': 'pytest', 'status': 'passed'}]}, 'current': True}}
 
 
 def write(root, files):
@@ -45,7 +47,7 @@ def test_a_sound_project_is_fine_and_nothing_is_written(root):
     assert found['complet'] and {r['sujet']: r['etat'] for r in found['constats']} == {
         'Stockage': FINE, 'Documentation': FINE, 'Fichiers': FINE, 'Git': FINE}
     json.dumps(found)
-    assert summary(found, root)[:2] == ('rien à signaler sur ce qui a été vérifié', 'ok')
+    assert summary(found, root, KNOWN)[:2] == ('conforme sur les contrôles effectués', 'ok')
 
 
 def test_each_file_counts_once_and_deliverables_are_kept(root):
@@ -76,9 +78,17 @@ def test_duplicates_need_the_same_content(root):
 
 def test_two_names_of_one_content_free_nothing(root):
     write(root, {'livrables/a.bin': NOISE * 5})
+    alone = report(root)
     os.link(root / 'livrables/a.bin', root / 'livrables/b.bin')
-    found = report(root)
-    assert not found['doublons'] and found['gains']['à confirmer, usage inconnu'] == 0
+    both = report(root)
+    # The disk holds it once, each name alone frees nothing, the two together free it once.
+    assert both['total']['occupe'] == alone['total']['occupe'] and both['zones'][health.OTHER]['fichiers'] == 2
+    assert not both['doublons'] and [e['gain'] for e in both['éléments'] if e['nom'].startswith('livrables/')] in ([0, 0], [])
+    assert both['gains']['à confirmer, usage inconnu'] == alone['gains']['à confirmer, usage inconnu'] > 0
+    (root / 'pkg').mkdir()
+    os.link(root / 'livrables/a.bin', root / 'app.bin')
+    sh(root, 'add', '--', 'app.bin')
+    assert report(root)['gains']['à confirmer, usage inconnu'] == 0      # a third name keeps it
 
 
 def test_secrets_are_never_opened(root, monkeypatch):
@@ -112,7 +122,7 @@ def test_a_locked_file_is_said_and_never_called_fine(root):
     finally:
         _winapi.CloseHandle(held)
     assert not found['complet'] and 'livrables/a.bin' in found['limites']['illisibles'][0]
-    assert not found['doublons'] and row(found, 'Stockage')['etat'] == health.PARTIAL and 'incomplète' in summary(found)[0]
+    assert not found['doublons'] and row(found, 'Stockage')['etat'] == PARTIAL and 'non vérifiée' in summary(found, None, KNOWN)[0]
 
 
 def test_time_or_stop_leaves_the_unknown_unknown(root):
@@ -121,8 +131,8 @@ def test_time_or_stop_leaves_the_unknown_unknown(root):
     stop.set()
     for found in (report(root, stop=stop), report(root, seconds=1e-6)):
         assert not found['complet'] and found['gains']['nettoyage sans risque'] is None and found['gains']['doublons locaux en plus'] is None
-        assert {r['etat'] for r in found['constats'] if r['sujet'] != 'Git'} == {UNKNOWN}
-        assert summary(found)[0] == 'analyse incomplète'
+        assert {r['etat'] for r in found['constats']} == {UNKNOWN}
+        assert summary(found, None, KNOWN)[:2] == ('en partie non vérifiée', 'info')
 
 
 def test_a_git_command_that_hangs_does_not_take_the_time_of_the_others(root, monkeypatch):
@@ -132,7 +142,7 @@ def test_a_git_command_that_hangs_does_not_take_the_time_of_the_others(root, mon
     began = time.monotonic()
     found = report(root)
     assert time.monotonic() - began < 20 and found['dépôt']['regroupement'] is None and found['gains']['entretien Git'] is None
-    assert row(found, 'Fichiers')['etat'] == FINE
+    assert row(found, 'Fichiers')['etat'] == FINE and row(found, 'Git')['etat'] == PARTIAL and any('trop long' in m for m in found['limites']['messages'])
 
 
 def test_documents_prove_broken_links_and_only_suspect_the_rest(root):
@@ -148,8 +158,8 @@ def test_a_file_nobody_names_is_a_suspicion(root):
     sh(root, 'add', '--', 'seul.py', 'essaye.py', 'test_essaye.py', 'lance.py')
     sh(root, 'commit', '-m', 'fichiers')
     found = report(root)
-    assert found['obsolètes'] == {'jamais nommés': ['seul.py'], 'nommés par leurs seuls tests': ['essaye.py']}
-    assert row(found, 'Fichiers')['confiance'] == health.SUSPECTED and '(à confirmer)' in summary(found)[2][2][2]
+    assert found['obsolètes'] == {'jamais nommés': ['seul.py'], 'nommés par leurs seuls tests': ['essaye.py'], 'non jugés': 0}
+    assert row(found, 'Fichiers')['confiance'] == health.SUSPECTED and '(à confirmer)' in next(text for name, _, text in summary(found)[2] if name == 'Fichiers')
 
 
 def test_a_project_without_git_is_not_blamed(tmp_path):
@@ -210,7 +220,10 @@ def test_a_report_grows_old(root):
     found = report(root, deep=False)
     assert not health.stale(found, root) and 'jours' in health.stale(found, root, found['le'] + 9 * 86400)
     write(root, {'nouveau.py': 'x\n'})
-    assert health.stale(found, root) and 'à actualiser' in summary(found, root)[0]
+    assert health.stale(found, root)
+    note, tone, rows = summary(found, root, KNOWN)
+    assert note.startswith('périmée') and tone == 'manque'
+    assert all(text.startswith('Périmé. État relevé : ') for name, _, text in rows if name in ('Documentation', 'Git'))
 
 
 def test_a_project_starts_no_program_when_examined(root, tmp_path):
@@ -243,4 +256,102 @@ def test_the_quick_look_opens_only_documents(root, monkeypatch):
     monkeypatch.setattr(Path, 'read_text', lambda p, *a, **k: (opened.append(p.name), real(p, *a, **k))[1])
     found = report(root, deep=False)
     assert sorted(opened) == ['README.md', 'plan.md'] and found['gains']['doublons locaux en plus'] is None
-    assert [r['sujet'] for r in found['constats']] == ['Stockage', 'Documentation', 'Git']
+    assert {r['sujet']: r['etat'] for r in found['constats']} == {'Stockage': PARTIAL, 'Documentation': FINE, 'Fichiers': UNKNOWN, 'Git': PARTIAL}
+    assert not found['complet'] and summary(found, root, KNOWN)[:2] == ('en partie non vérifiée', 'info')
+
+
+def test_a_stop_is_obeyed_inside_a_very_large_file(tmp_path):
+    for name in 'ab':
+        with open(tmp_path / name, 'wb') as f:
+            f.truncate(3_000_000_000)
+    files = [{'name': n, 'size': 3_000_000_000, 'taken': 0, 'links': 1, 'id': None, 'mtime': 0, 'area': health.OTHER} for n in 'ab']
+    stop, asked, note = threading.Event(), [], {'limites': [], 'illisibles': [], 'secrets': 0, 'octets lus': 0}
+    threading.Timer(.3, lambda: (asked.append(time.monotonic()), stop.set())).start()
+    assert health.twins(tmp_path, files, health.Budget(60, stop), note) == [] and note['limites']
+    assert time.monotonic() - asked[0] < 1
+
+
+def test_a_stop_does_not_wait_for_the_cleanup_reading(root, monkeypatch):
+    stop = threading.Event()
+    monkeypatch.setattr(health, 'scan', lambda *a, **k: (stop.set(), time.sleep(4))[1])
+    began = time.monotonic()
+    found = report(root, stop=stop)
+    assert time.monotonic() - began < 3 and row(found, 'Stockage')['etat'] == UNKNOWN
+
+
+@pytest.mark.parametrize('slow', ['fsck', 'status', 'ls-files'])
+def test_a_slow_git_is_never_called_damaged(root, monkeypatch, slow):
+    real = subprocess.Popen
+    monkeypatch.setattr(health, 'GIT_S', 3)
+    monkeypatch.setattr(health.subprocess, 'Popen', lambda args, **k: real([sys.executable, '-c', 'import time; time.sleep(30)'] if slow in args else args, **k))
+    states = {r['sujet']: r['etat'] for r in report(root)['constats']}
+    assert states['Git'] == (UNKNOWN if slow == 'status' else PARTIAL)
+    if slow == 'ls-files':      # what is tracked is unknown: nothing may be said about unused or cleanable files
+        assert states['Stockage'] == states['Fichiers'] == UNKNOWN
+
+
+def test_a_change_deep_in_the_folders_is_seen_without_watching(root):
+    write(root, {'livrables/a/b/c.txt': 'x', 'docs/__pycache__/m.pyc': 'x'})
+    found = report(root)
+    whole = lambda: health.stale(found, root, whole=True)
+    subprocess.run(['git', '-C', str(root), 'status'], capture_output=True)       # rewrites Git's index, changes nothing
+    write(root, {'docs/__pycache__/n.pyc': 'x', '.pytest_cache/v': 'x'})
+    assert not whole()
+    for change in (lambda: write(root, {'livrables/a/b/d.txt': 'y'}), lambda: write(root, {'docs/plan.md': '# Autre\n'})):
+        change()
+        assert whole() == 'des fichiers ont changé depuis'
+        found = report(root, deep=False)
+        assert not whole()
+    (root / 'livrables/a/b/d.txt').unlink()
+    assert whole()
+    stop = threading.Event()
+    stop.set()
+    assert health.stale(found, root, whole=True, stop=stop) == 'changements impossibles à vérifier'
+
+
+def test_an_unread_document_is_not_fine(root):
+    (root / 'docs/plan.md').write_text('x' * (health.TEXT_FILE + 1), encoding='utf-8')
+    papers = row(report(root, deep=False), 'Documentation')
+    assert papers['etat'] == PARTIAL and papers['non vérifié'] == ['1 document non lu']
+
+
+def test_structure_and_quality_come_from_the_application(tmp_path, root):
+    """The real service gives what is shown; nothing is measured again here."""
+    sys.path.insert(0, str(Path(__file__).parent / 'src'))
+    from ai_coordinator_gui.services.coordination import CoordinationService
+
+    from coordinator import Store
+    (tmp_path / 'donnees').mkdir()
+    store = Store(tmp_path / 'donnees/coordinator.db')
+    service, found = CoordinationService(store, tmp_path / 'donnees'), report(root)
+    project = store.add_project("P", str(root))
+    known = lambda: {'structure': service.workspace(project, str(root))['structure'], 'checks': service.checks(project, str(root)), 'suivi': False}
+    states = {r['sujet']: r['etat'] for r in health.carried(known(), found)}
+    assert states == {'Structure': UNKNOWN, 'Qualité': UNKNOWN}
+    commit = service.version(str(root))[0]
+    for status, version, state in (('passed', commit, FINE), ('failed', commit, CRITICAL), ('passed', '0' * 40, STALE)):
+        service._save('mesures.json', project, {'commit': version, 'at': 0, 'results': [{'command': 'pytest', 'status': status, 'duration_s': 1, 'output': ''}]})
+        assert {r['sujet']: r['etat'] for r in health.carried(known(), found)}['Qualité'] == state
+    tree = {'empty': False, 'incoherences': ({'detail': '« docs/parti.py » cité mais absent du dépôt'},), 'changes': 2}
+    found['documents']['à vérifier'] = [('README.md', 'docs/parti.py', 'fichier cité, absent du projet')]
+    gaps = health.carried({'structure': tree}, found)[0]
+    assert gaps['etat'] == ADVICE and 'dont 1 aussi dans Documentation' in gaps['texte'] and '2 documents changés' in gaps['texte']
+    assert health.carried({'structure': {**tree, 'incoherences': ()}, 'suivi': True}, found)[0]['etat'] == STALE
+    assert health.carried({'structure': {**tree, 'incoherences': (), 'changes': 0}}, found)[0]['etat'] == PARTIAL
+
+
+def test_an_ordinary_word_does_not_name_a_folder(root):
+    write(root, {'livrables/kotlin/a.dat': NOISE, 'livrables/kotlin/b.dat': NOISE[1:], 'livrables/autre.dat': NOISE[2:]})
+    (root / 'docs/plan.md').write_text('Écrit en kotlin.\n', encoding='utf-8')
+    cited = lambda: next(e['cité par'] for e in report(root)['éléments'] if e['nom'] == 'livrables/kotlin')
+    assert cited() == []
+    (root / 'docs/plan.md').write_text('Voir `livrables\\\\kotlin`.\n', encoding='utf-8')
+    assert cited() == ['docs/plan.md']
+
+
+def test_a_language_used_by_symbols_is_not_suspected(root):
+    write(root, {'app/Panier.kt': 'class Liste\n', 'app/Main.kt': 'val a = Liste()\n'})
+    sh(root, 'add', '--', 'app')
+    found = report(root)
+    assert found['obsolètes']['jamais nommés'] == [] and found['obsolètes']['non jugés'] == 2
+    assert row(found, 'Fichiers')['etat'] == PARTIAL and '2 fichiers dont le langage' in row(found, 'Fichiers')['texte']

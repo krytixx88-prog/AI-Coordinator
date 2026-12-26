@@ -27,8 +27,9 @@ from local_history import prefix
 from orchestrator import is_link
 
 # States: no global score. 'partiel' and 'non vérifié' are never shown as a success.
-FINE, ADVICE, CRITICAL, UNKNOWN, PARTIAL, NONE = ('conforme', 'entretien conseillé', 'anomalie critique', 'non vérifié',
-                                                'partiel', 'sans objet')
+# 'conforme' needs every check of its subject; 'périmé' is said when the report is shown, never stored.
+FINE, ADVICE, CRITICAL, UNKNOWN, PARTIAL, NONE, STALE = ('conforme', 'entretien conseillé', 'anomalie critique', 'non vérifié',
+                                                       'partiel', 'sans objet', 'périmé')
 PROVEN, ESTIMATED, SUSPECTED = 'prouvé', 'estimé', 'suspicion'
 QUICK_S, DEEP_S = 10.0, 120.0
 STALE_DAYS = 7
@@ -80,9 +81,9 @@ class Budget:
 # ------------------------------------------------------------------ disk
 
 def _allocator():
-    """(path, stat) -> (bytes really taken on the disk, links to the same content). The content is never opened."""
+    """(path, stat) -> (bytes really taken on the disk, names of the same content, its identity when several). Never reads the content."""
     if os.name != 'nt':
-        return lambda path, info: (info.st_blocks * 512, info.st_nlink)
+        return lambda path, info: (info.st_blocks * 512, info.st_nlink, (info.st_dev, info.st_ino) if info.st_nlink > 1 else None)
     import ctypes
     from ctypes import wintypes
 
@@ -93,6 +94,7 @@ def _allocator():
     kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     kernel.CreateFileW.restype = wintypes.HANDLE
     kernel.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel.GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     invalid = ctypes.c_void_p(-1).value
 
@@ -102,11 +104,15 @@ def _allocator():
         # No access asked for (0): only the description of the file; everything stays shared with the other programs.
         handle = kernel.CreateFileW(full, 0, 7, None, 3, 0x02200000, None)
         if handle in (None, invalid):
-            return None, 1
+            return None, 1, None
         try:
             found = Standard()
             done = kernel.GetFileInformationByHandleEx(handle, 1, ctypes.byref(found), ctypes.sizeof(found))
-            return (found.allocated, found.links) if done else (None, 1)
+            if not done or found.links < 2:
+                return (found.allocated if done else None), 1, None
+            facts = (wintypes.DWORD * 13)()     # BY_HANDLE_FILE_INFORMATION: volume at 7, file number at 11 and 12
+            known = kernel.GetFileInformationByHandle(handle, facts)
+            return found.allocated, found.links, (facts[7], facts[11], facts[12]) if known else None
         finally:
             kernel.CloseHandle(handle)
     return ask
@@ -114,7 +120,7 @@ def _allocator():
 
 def _rounded(path, info):
     """Quick estimate, without opening anything: whole blocks of 4 KB, very small files being kept in the disk's own table."""
-    return (0 if info.st_size < 700 else -(-info.st_size // 4096) * 4096), 1
+    return (0 if info.st_size < 700 else -(-info.st_size // 4096) * 4096), 1, None
 
 
 def _area(name, tracked, folders):
@@ -137,8 +143,8 @@ def _area(name, tracked, folders):
     return OTHER if tracked is not None else TRACKED
 
 
-def survey(root, tracked, budget, note, exact=True):
-    """Every file once: name, sizes, date, area. Links are counted, never followed."""
+def survey(root, tracked, budget, note, exact=True, skip=lambda name: False):
+    """Every file once: name, sizes, date, area. Links to another place are counted, never followed."""
     ask = _allocator() if exact else _rounded
     files, environments, links, todo = [], [], [], [(Path(root), '')]
     seen = 0
@@ -155,6 +161,8 @@ def survey(root, tracked, budget, note, exact=True):
                 environments.append(where.rstrip('/'))
             for entry in entries:
                 name = where + entry.name
+                if skip(name):
+                    continue
                 try:
                     if is_link(entry.path):
                         links.append(name)
@@ -162,8 +170,8 @@ def survey(root, tracked, budget, note, exact=True):
                         todo.append((Path(entry.path), name + '/'))
                     elif entry.is_file(follow_symlinks=False):
                         info = entry.stat(follow_symlinks=False) if os.name == 'nt' else os.lstat(entry.path)
-                        taken, count = ask(entry.path, info)
-                        files.append({'name': name, 'size': info.st_size, 'taken': taken, 'links': count, 'mtime': info.st_mtime})
+                        taken, count, same = ask(entry.path, info)
+                        files.append({'name': name, 'size': info.st_size, 'taken': taken, 'links': count, 'id': same, 'mtime': info.st_mtime_ns})
                 except OSError as exc:
                     note['illisibles'].append(f'{name} ({type(exc).__name__})')
                 seen += 1
@@ -177,23 +185,35 @@ def survey(root, tracked, budget, note, exact=True):
     return files
 
 
+def _once(files):
+    """The same files, a content with several names being kept once: the disk holds it once."""
+    seen = set()
+    return [f for f in files if f['id'] is None or not (f['id'] in seen or seen.add(f['id']))]
+
+
 def _sum(files):
-    known = [f['taken'] for f in files if f['taken'] is not None]
+    alone = _once(files)
+    known = [f['taken'] for f in alone if f['taken'] is not None]
     return {'fichiers': len(files), 'taille': sum(f['size'] for f in files),
-            'occupe': sum(known) if len(known) == len(files) else None}
+            'occupe': sum(known) if len(known) == len(alone) else None}
 
 
 def _taken(files):
-    """Space given back by removing these files: none for a content that keeps another name elsewhere."""
-    return sum(0 if f['links'] > 1 else f['size'] if f['taken'] is None else f['taken'] for f in files)
+    """Space given back by removing these files: a content is freed with its last name, and only once."""
+    names = defaultdict(int)
+    for f in files:
+        names[f['id']] += 1
+    return sum(f['size'] if f['taken'] is None else f['taken'] for f in _once(files)
+               if f['links'] == 1 or f['id'] is not None and names[f['id']] >= f['links'])
 
 
 # ------------------------------------------------------------ duplicates
 
-def _digest(path, whole=True):
+def _digest(path, budget, whole=True):
     digest = hashlib.sha256()
     with open(path, 'rb') as f:
         while block := f.read(1 << 20 if whole else 65536):
+            budget.check()      # a file of several GB must not outlast a stop
             digest.update(block)
             if not whole:
                 break
@@ -203,8 +223,8 @@ def _digest(path, whole=True):
 def twins(root, files, budget, note):
     """Groups of identical files, compared by full content. Names that may hold a secret are never opened."""
     sizes, groups, read = defaultdict(list), [], 0
-    for f in files:
-        if f['area'] == GIT or f['size'] < MIN_TWIN or f['links'] > 1:
+    for f in _once(files):
+        if f['area'] == GIT or f['size'] < MIN_TWIN:
             continue
         if SECRET.match(PurePosixPath(f['name']).name):
             note['secrets'] += 1
@@ -218,7 +238,7 @@ def twins(root, files, budget, note):
                 for f in sizes[size]:
                     budget.check()
                     try:
-                        found[_digest(Path(root) / f['name'], whole)].append(f)
+                        found[_digest(Path(root) / f['name'], budget, whole)].append(f)
                         read += size if whole else min(size, 65536)
                     except OSError as exc:
                         note['illisibles'].append(f"{f['name']} ({type(exc).__name__})")
@@ -260,6 +280,10 @@ def _is_test(name):
     return bool(re.search(r'(^|/)tests?/|(^|/)test_|[._]test\.|\.spec\.', name))
 
 
+# Used through the names they declare, not through the name of the file: silence proves nothing there.
+BY_SYMBOL = {'.kt', '.kts', '.java', '.scala', '.swift', '.go', '.cs', '.fs', '.vb'}
+
+
 def unused(names, texts):
     """Tracked files nobody names, and code named only by its own tests. A suspicion, never a proof."""
     words, silent, tested = defaultdict(set), [], []
@@ -271,7 +295,7 @@ def unused(names, texts):
     for name in names:
         path = PurePosixPath(name)
         # Started by hand, by its own tool, or by whoever opens it.
-        if (ALONE.match(path.name) or any(p.startswith('.') for p in path.parts[:-1]) or path.suffix.lower() in ('.cmd', '.bat')
+        if (path.suffix.lower() in BY_SYMBOL or ALONE.match(path.name) or any(p.startswith('.') for p in path.parts[:-1]) or path.suffix.lower() in ('.cmd', '.bat')
                 or re.search(r'^if __name__ == ', texts.get(name, ''), re.M)):
             continue
         users = (words.get(path.name, set()) | words.get(path.stem, set())) - {name}
@@ -340,7 +364,7 @@ def documents(root, names, texts):
 # ------------------------------------------------------------------ Git
 
 def _run(root, budget, *args, size=False):
-    """Output of a reading Git command (or only its length); None when refused. Never waits for an input, stops with the budget."""
+    """Output of a reading Git command (or only its length); None when Git refuses. Too long is not a refusal: Halt says it."""
     budget.check()
     end = min(budget.end, time.monotonic() + GIT_S)
     try:
@@ -355,17 +379,20 @@ def _run(root, budget, *args, size=False):
             total[0] += len(block)
             if not size:
                 got.append(block)
-    reader = threading.Thread(target=drain, daemon=True)
+    reader, late = threading.Thread(target=drain, daemon=True), False
     reader.start()
     while reader.is_alive():
         reader.join(.05)
         if time.monotonic() > end or budget.stop is not None and budget.stop.is_set():
+            late = True
             run.kill()
             break
     reader.join(5)
     code = run.wait()
     run.stdout.close()
     budget.check()
+    if late:
+        raise Halt(f'« git {args[0]} » trop long')
     if code:
         return None
     return total[0] if size else b''.join(got).decode('utf-8', 'replace').strip()
@@ -390,10 +417,15 @@ def repository(root, files, deep, budget, note):
     facts['copies de travail'] = [t.splitlines()[0].removeprefix('worktree ') for t in trees[1:] if t.strip()]
     facts['copies disparues'] = [p for p in facts['copies de travail'] if not Path(p).exists()]
     if deep and facts['lisible']:
-        budget.check()
-        facts['liens internes'] = ask('fsck', '--connectivity-only', '--no-dangling', '--no-progress') is not None
-        budget.check()
-        facts['regroupement'] = _repack(root, files, budget)
+        for name, work in (('liens internes', lambda: ask('fsck', '--connectivity-only', '--no-dangling', '--no-progress') is not None),
+                           ('regroupement', lambda: _repack(root, files, budget))):
+            try:
+                facts[name] = work()
+            except Halt as exc:
+                budget.check()
+                if name == 'regroupement':
+                    facts[name] = None      # the rest of the state stays known
+                note['limites'].append(f'Git, {name} : {exc}.')
     return facts
 
 
@@ -418,7 +450,7 @@ def _repack(root, files, budget):
         return None
     after = pack + 1100 + 32 * len(reached)             # and its index
     before = _taken([*packs, *(f for oid, f in loose.items() if oid in reached)])
-    return {'avant': before, 'partagé': sum(f['taken'] for f in stored.values() if f['links'] > 1), 'après': after, 'gain': max(0, before - after), 'espace temporaire': after,
+    return {'avant': before, 'partagé': _sum([*stored.values()])['occupe'] - _taken([*stored.values()]), 'après': after, 'gain': max(0, before - after), 'espace temporaire': after,
             'objets sans usage laissés': len(kept), 'duree_s': round(time.monotonic() - began, 1)}
 
 
@@ -455,7 +487,9 @@ def _cited(name, texts):
     """Documents that name this file, or the version it carries."""
     leaf = PurePosixPath(name).name
     version = re.search(r'\d+\.\d+\.\d+(?:[a-z]+\d+)?', leaf)
-    pattern = re.escape(leaf) + (r'|(?<![\w.])' + re.escape(version[0]) + r'(?![\w])' if version else '')
+    # An ordinary word is not a name: a folder called « Installed » is cited by its path.
+    said = re.escape(leaf) if re.search(r'[.\d]', leaf) else re.escape(name).replace('/', r'[\\/]+')
+    pattern = rf'(?<![\w-]){said}(?![\w-])' + (r'|(?<![\w.])' + re.escape(version[0]) + r'(?![\w])' if version else '')
     return [n for n, text in texts.items() if re.search(pattern, text)]
 
 
@@ -472,11 +506,12 @@ def _candidates(root, files, tracked, texts, deep, budget, note, requests):
             top = next(('/'.join(parts[:i + 1]) for i, p in enumerate(parts) if p.lower() in KNOWN), None)
             if top and top not in taken:
                 taken.add(top)
-                facts = measure(Path(root) / top, budget.end)
+                facts = _aside(lambda: measure(Path(root) / top, budget.end), budget)
                 category, use, risk = classify(root, top, facts)
                 found.append({'kind': 'fichier', 'name': top, 'category': category, 'use': use, 'risk': risk, 'mtime': facts and facts['mtime']})
     else:
-        found = scan(root, requests=requests, seconds=min(budget.left(), 45.0))
+        found = _aside(lambda: scan(root, requests=requests, seconds=min(budget.left(), 45.0)), budget)
+        note['trop gros'] = [i['name'] for i in found if i['kind'] == 'fichier' and i['size'] is None]
     rows, covered = [], []
     for item in found:
         if item['kind'] != 'fichier' or any(item['name'].startswith(c + '/') for c in covered):
@@ -499,7 +534,7 @@ def _candidates(root, files, tracked, texts, deep, budget, note, requests):
         covered.append(item['name'])
         for part, group in parts:
             row = {'nom': part['name'], 'avis': part['category'], 'usage': part['use'], 'risque': part['risk'], 'fichiers': len(group),
-                   'taille': sum(f['size'] for f in group), 'gain': _taken(group), 'cité par': [], 'confiance': PROVEN}
+                   'taille': sum(f['size'] for f in group), 'gain': _taken(group), 'cité par': [], 'confiance': PROVEN, '_fichiers': group}
             if part['category'] == PROTECTED:
                 doubt = [f['name'] for f in group if SECRET.match(PurePosixPath(f['name']).name)]
                 if doubt:
@@ -521,28 +556,77 @@ def _candidates(root, files, tracked, texts, deep, budget, note, requests):
     return sorted(rows, key=lambda r: -r['gain']), [i for i in found if i['kind'] == 'branche']
 
 
+def _aside(work, budget):
+    """Result of a reading that knows nothing of a stop: when stopped, it is left to end alone, at most 45 s, its result unused."""
+    box = {}
+
+    def run():
+        try:
+            box['done'] = work()
+        except Exception as exc:  # given back as it is
+            box['error'] = exc
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    while thread.is_alive():
+        thread.join(.05)
+        budget.check()
+    if 'error' in box:
+        raise box['error']
+    return box['done']
+
+
+def _passing(name):
+    """What changes by itself while working: caches, and Git's own files, whose useful part is in ``signature``."""
+    parts = name.lower().split('/')
+    return any(p == '.git' or p in KNOWN for p in parts) or parts[-1].endswith(('.pyc', '.pyo'))
+
+
+def _fingerprint(files):
+    lines = sorted(f"{f['name']}\0{f['size']}\0{f['mtime']}" for f in files if not _passing(f['name']))
+    return hashlib.sha256('\n'.join(lines).encode('utf-8', 'surrogatepass')).hexdigest()[:16]
+
+
 def signature(root):
-    """Cheap mark of what a report was made from; None when it cannot be read."""
+    """Mark read in a few milliseconds: versions, branches and the first level of the folder. None when it cannot be read."""
     root = Path(root)
     dot = root / '.git'
     try:
-        marks = [(n, os.stat(dot / n).st_mtime_ns) for n in ('index', 'HEAD', 'logs/HEAD') if (dot / n).exists()] if dot.is_dir() else []
-        marks += sorted((e.name, e.stat(follow_symlinks=False).st_mtime_ns) for e in os.scandir(root) if e.name != '.git')
+        # Not the index: Git rewrites it on a mere reading.
+        watched = [*(dot / n for n in ('HEAD', 'logs/HEAD', 'packed-refs', 'MERGE_HEAD', 'config')), *sorted((dot / 'refs').rglob('*'))] if dot.is_dir() else []
+        marks = [(p.relative_to(dot).as_posix(), p.stat().st_mtime_ns) for p in watched if p.is_file()]
+        marks += sorted((e.name, e.is_dir() or e.stat(follow_symlinks=False).st_mtime_ns) for e in os.scandir(root) if not _passing(e.name))
     except OSError:
         return None
     return hashlib.sha256(repr(marks).encode('utf-8', 'surrogatepass')).hexdigest()[:16]
 
 
-def stale(report, root, now=None):
-    """Why this report no longer describes the project, or ''."""
+def stale(report, root, now=None, *, whole=False, stop=None):
+    """Why this report no longer describes the project, or ''.
+
+    By default a few milliseconds, blind to a change deep in the folders. ``whole`` lists every name, size and date again,
+    without opening a file: to be asked for off the screen, at most every ten minutes. Nothing watches the disk."""
     if signature(root) != report['signature']:
         return 'le projet a changé depuis'
     days = ((now or time.time()) - report['le']) / 86400
-    return f'analyse vieille de {days:.0f} jours' if days > STALE_DAYS else ''
+    if days > STALE_DAYS:
+        return f'analyse vieille de {days:.0f} jours'
+    if whole:
+        note = {'limites': [], 'illisibles': [], 'liens': []}
+        files = survey(root, set(), Budget(QUICK_S, stop), note, False, _passing)
+        if note['limites'] or report['empreinte'] is None:
+            return 'changements impossibles à vérifier'
+        if _fingerprint(files) != report['empreinte']:
+            return 'des fichiers ont changé depuis'
+    return ''
 
 
-def _finding(subject, state, text, proof=(), sure=PROVEN, action=''):
-    return {'sujet': subject, 'etat': state, 'texte': text, 'preuves': list(proof)[:20], 'confiance': sure, 'action': action}
+def _finding(subject, state, text, proof=(), sure=PROVEN, action='', missing=()):
+    """``missing``: checks of this subject that were not done. With any of them, nothing is called fine."""
+    missing = [m for m in missing if m]
+    if missing:
+        state = PARTIAL if state == FINE else state
+        text += f". Non vérifié : {', '.join(missing)}"
+    return {'non vérifié': missing, 'sujet': subject, 'etat': state, 'texte': text, 'preuves': list(proof)[:20], 'confiance': sure, 'action': action}
 
 
 def report(root, *, deep=True, seconds=None, stop=None, requests=lambda root: None):
@@ -554,21 +638,25 @@ def report(root, *, deep=True, seconds=None, stop=None, requests=lambda root: No
     if not root.is_dir():
         raise ValueError(f'Dossier introuvable : {root}')
     budget = Budget(seconds or (DEEP_S if deep else QUICK_S), stop)
-    note = {'limites': [], 'illisibles': [], 'non lus': [], 'secrets': 0, 'liens': [], 'octets lus': 0}
+    note = {'limites': [], 'illisibles': [], 'non lus': [], 'secrets': 0, 'liens': [], 'octets lus': 0, 'trop gros': []}
     mark, tracked = signature(root), None
     try:
         listed = _run(root, budget, 'ls-files', '-z')
         versioned = listed is not None and _run(root, budget, 'rev-parse', '--verify', 'HEAD') is not None
     except Halt as exc:
         note['limites'].append(f'Git : {exc}.')
-        versioned = False
+        listed, versioned = None, False
+    lost = (root / '.git').exists() and not versioned and (listed is None or bool(listed))
     if versioned:
         tracked = set(filter(None, listed.split('\0')))
     own = (root / '.git').exists()
     files = survey(root, tracked, budget, note, deep)
+    whole = not note['limites']
+    if lost:        # what is tracked cannot be told from what is not
+        note['limites'].append('Fichiers suivis par Git impossibles à distinguer des autres.')
     names = sorted(tracked if tracked is not None else (f['name'] for f in files if f['area'] == TRACKED))
     names = [n for n in names if (root / n).is_file()]
-    out = {'version': 1, 'projet': str(root), 'le': time.time(), 'signature': mark, 'profond': deep, 'git': own,
+    out = {'version': 1, 'projet': str(root), 'le': time.time(), 'signature': mark, 'empreinte': _fingerprint(files) if whole else None, 'profond': deep, 'git': own,
            'zones': {a: _sum([f for f in files if f['area'] == a]) for a in AREAS}, 'total': _sum(files),
            'gros fichiers': [{k: f[k] for k in ('name', 'size', 'area')} for f in sorted(files, key=lambda f: -f['size'])[:10]],
            'éléments': [], 'branches': [], 'doublons': [], 'dépôt': None, 'documents': None, 'obsolètes': None}
@@ -577,8 +665,10 @@ def report(root, *, deep=True, seconds=None, stop=None, requests=lambda root: No
     def step(name, work):
         try:
             budget.check()
+            before = len(note['limites'])
             work()
-            done.add(name)
+            if len(note['limites']) == before:       # what was cut short is not done
+                done.add(name)
         except Halt as exc:
             note['limites'].append(f'{name} : {exc}.')
         except (OSError, ValueError, RuntimeError) as exc:
@@ -588,6 +678,8 @@ def report(root, *, deep=True, seconds=None, stop=None, requests=lambda root: No
         texts.update(_texts(root, names if deep else [n for n in names if n.lower().endswith(('.md', '.rst', '.txt'))], budget, note))
 
     def judge():
+        if lost:
+            raise ValueError('suivi de Git illisible')
         out['éléments'], out['branches'] = _candidates(root, files, tracked, texts, deep, budget, note, requests)
 
     def papers():
@@ -595,8 +687,11 @@ def report(root, *, deep=True, seconds=None, stop=None, requests=lambda root: No
         out['documents'] = {'nombre': sum(n.lower().endswith(('.md', '.rst')) for n in names), 'liens cassés': broken, 'à vérifier': gone}
 
     def idle():
+        if lost:
+            raise ValueError('suivi de Git illisible')
         silent, tested = unused(names, texts)
-        out['obsolètes'] = {'jamais nommés': silent, 'nommés par leurs seuls tests': tested}
+        out['obsolètes'] = {'jamais nommés': silent, 'nommés par leurs seuls tests': tested,
+                            'non jugés': sum(PurePosixPath(n).suffix.lower() in BY_SYMBOL for n in names)}
 
     def same():
         out['doublons'] = twins(root, files, budget, note)
@@ -605,20 +700,22 @@ def report(root, *, deep=True, seconds=None, stop=None, requests=lambda root: No
         out['dépôt'] = repository(root, files, deep, budget, note)
     step('Textes', read)
     step('Documentation', papers)
-    step('Éléments locaux', judge)
-    if own:
+    if own:         # quick to read: before what may use up the time
         step('Git', history)
+    step('Éléments locaux', judge)
     if deep:
         step('Usages', idle)
         step('Doublons', same)
     out['gains'] = _gains(out, files, done)
+    for e in out['éléments']:
+        del e['_fichiers']
     out['espace libre'] = shutil.disk_usage(root).free
     out['constats'] = _findings(out, note, done, own, versioned, tracked, plural, size_text)
     if signature(root) != mark:
         note['limites'].append('Le projet a changé pendant l’analyse : à relancer.')
     out['limites'] = {'messages': note['limites'], 'illisibles': note['illisibles'][:50], 'textes trop gros': note['non lus'][:50],
                       'fichiers sensibles non ouverts': note['secrets'], 'liens non suivis': note['liens'][:50]}
-    out['complet'] = not (note['limites'] or note['illisibles'])
+    out['complet'] = deep and not (note['limites'] or note['illisibles'] or note['non lus'] or note['trop gros'])
     out['coût'] = {'duree_s': round(time.monotonic() - began, 2), 'processeur_s': round(time.process_time() - cpu, 2), 'octets lus': note['octets lus']}
     return out
 
@@ -627,9 +724,9 @@ def _gains(out, files, done):
     """Each file counts once: first cleanup, then duplicates, then compression. Nothing here is a promise."""
     sure = [e for e in out['éléments'] if e['avis'] == REBUILD]
     maybe = [e for e in out['éléments'] if e['avis'] == CHECK]
-    gone = {f['name'] for e in out['éléments'] for f in _under(files, e['nom'])}
+    gone = {f['name'] for e in out['éléments'] for f in e['_fichiers']}
     by_name, copies, inside = {f['name']: f for f in files}, 0, 0
-    loose = {f['name'] for e in maybe if not e['cité par'] for f in _under(files, e['nom'])}
+    loose = {f['name'] for e in maybe if not e['cité par'] for f in e['_fichiers']}
     for group in out['doublons']:
         free = [n for n in group['noms'] if n not in gone and by_name[n]['area'] in (BUILD, SAVED, OTHER)]
         spare = free if len(free) < len(group['noms']) else free[1:]
@@ -638,11 +735,13 @@ def _gains(out, files, done):
         inside += _taken([by_name[n] for n in (held if len(held) < len(group['noms']) else held[1:])])
     pack = (out['dépôt'] or {}).get('regroupement') or {}
     unnamed = [e for e in maybe if not e['cité par']]
-    found = {'nettoyage sans risque': sum(e['gain'] for e in sure),
-            'protégés par prudence, mais recréables': sum(e['gain'] for e in out['éléments'] if e['avis'] == PROTECTED and 'recréé' in e['usage']),
-            'à confirmer, usage inconnu': sum(e['gain'] for e in unnamed),
+    # Together, not one by one: two names of a content may be in two of these elements.
+    freed = lambda rows: _taken([f for e in rows for f in e['_fichiers']])
+    found = {'nettoyage sans risque': freed(sure),
+            'protégés par prudence, mais recréables': freed([e for e in out['éléments'] if e['avis'] == PROTECTED and 'recréé' in e['usage']]),
+            'à confirmer, usage inconnu': freed(unnamed),
             'dont copies vérifiées': inside,        # already in the line above, but better proven
-            'nommés dans les documents, à garder': sum(e['gain'] for e in maybe if e['cité par']),
+            'nommés dans les documents, à garder': freed([e for e in maybe if e['cité par']]),
             'doublons locaux en plus': copies,
             'compression sur ce disque': sum(int(e['taille'] * (1 - e['reste après compression'])) for e in unnamed
                                               if e.get('reste après compression', 1) <= .8),
@@ -656,12 +755,15 @@ def _gains(out, files, done):
 
 def _findings(out, note, done, own, versioned, tracked, plural, size_text):
     rows, gains = [], out['gains']
-    short = bool(note['limites'] or note['illisibles'])
+    count = len(note['illisibles'])
+    unread = f"{plural(count, 'élément')} illisible{'s' if count > 1 else ''}" if count else ''
+    cut = 'inventaire incomplet' if any(m.startswith('Inventaire') for m in note['limites']) else ''
+    is_paper = lambda name: name.split(' (')[0].lower().endswith(('.md', '.rst'))
     # Storage
     free, sure = out['espace libre'], gains['nettoyage sans risque']
     total = out['total']['occupe'] if out['total']['occupe'] is not None else out['total']['taille']
     heavy = (sure or 0) >= max(WORTHWHILE, total * .02)
-    text = f"{size_text(total)} sur le disque" + (', éléments locaux non examinés' if sure is None else f", dont {size_text(sure)} à nettoyer sans risque" if heavy else ', rien d’utile à nettoyer sans risque')
+    text = f"{'' if out['profond'] else 'Environ '}{size_text(total)} sur le disque" + (', éléments locaux non examinés' if sure is None else f", dont {size_text(sure)} à nettoyer sans risque" if heavy else ', rien d’utile à nettoyer sans risque')
     if (gains['à confirmer, usage inconnu'] or 0) >= WORTHWHILE:
         text += f" ; {size_text(gains['à confirmer, usage inconnu'])} d’usage inconnu, à voir"
         if gains['dont copies vérifiées']:
@@ -670,12 +772,12 @@ def _findings(out, note, done, own, versioned, tracked, plural, size_text):
     state = CRITICAL if free < LOW_DISK else ADVICE if heavy or large else FINE
     if 'Éléments locaux' not in done:
         state = CRITICAL if state == CRITICAL else UNKNOWN
-    elif short and state == FINE:
-        state = PARTIAL
     rows.append(_finding('Stockage', state, (f'Il ne reste que {size_text(free)} sur ce disque. ' if free < LOW_DISK else '') + text,
                          [f"{e['nom']} : {size_text(e['gain'])}, {e['usage']}" for e in out['éléments'] if e['avis'] != PROTECTED]
                          + [' = '.join(g['noms'][:4]) + f" : {size_text(g['taille'])} chacun" for g in out['doublons'] if not g['suivis'] and g['taille'] >= WORTHWHILE],
-                         ESTIMATED, 'nettoyage local' if own or versioned else ''))
+                         ESTIMATED, 'nettoyage local' if own or versioned else '',
+                         [cut, unread, f"{plural(len(note['trop gros']), 'dossier')} trop volumineux" if note['trop gros'] else '',
+                          '' if 'Doublons' in done else 'doublons', '' if out['profond'] else 'place exacte']))
     # Documentation
     papers = out['documents']
     if papers is None:
@@ -684,32 +786,38 @@ def _findings(out, note, done, own, versioned, tracked, plural, size_text):
         rows.append(_finding('Documentation', NONE, 'Aucun document texte à contrôler'))
     else:
         bad = papers['liens cassés']
-        rows.append(_finding('Documentation', ADVICE if bad else PARTIAL if note['non lus'] else FINE,
+        rows.append(_finding('Documentation', ADVICE if bad else FINE,
                              f"{plural(papers['nombre'], 'document')}, " + (f"{plural(len(bad), 'lien')} cassé{'s' if len(bad) > 1 else ''}" if bad else 'aucun lien cassé')
                              + (f" ; {plural(len(papers['à vérifier']), 'mention')} à vérifier" if papers['à vérifier'] else ''),
-                             [f'{n} → {l} : {why}' for n, l, why in [*bad, *papers['à vérifier']]], PROVEN, 'documentation'))
+                             [f'{n} → {l} : {why}' for n, l, why in [*bad, *papers['à vérifier']]], PROVEN, 'documentation',
+                             [f"{plural(len(lost), 'document')} non lu{'s' if len(lost) > 1 else ''}" if (lost := [n for n in [*note['non lus'], *note['illisibles']] if is_paper(n)]) else '', cut]))
     # Files
-    if out['profond']:
+    if not out['profond']:
+        rows.append(_finding('Fichiers', UNKNOWN, 'Doublons et fichiers sans usage : seulement dans l’analyse complète'))
+    else:
         idle, same = out['obsolètes'], out['doublons']
-        if idle is None or 'Doublons' not in done:
-            rows.append(_finding('Fichiers', UNKNOWN, 'Usages et doublons non vérifiés dans le temps prévu'))
+        if idle is None:
+            rows.append(_finding('Fichiers', UNKNOWN, 'Usages et doublons non vérifiés'))
         else:
             mine = [g for g in same if g['suivis'] > 1]
             count = len(idle['jamais nommés']) + len(idle['nommés par leurs seuls tests'])
             text = ' ; '.join(filter(None, (f"{plural(count, 'fichier')} dont l’usage n’est pas démontré" if count else '',
                                             f"{plural(len(mine), 'groupe')} de fichiers identiques dans le projet" if mine else '')))
-            rows.append(_finding('Fichiers', ADVICE if text else PARTIAL if short else FINE, text or 'Ni doublon ni fichier sans usage repéré',
+            rows.append(_finding('Fichiers', ADVICE if text else FINE, text or 'Ni doublon ni fichier sans usage repéré',
                                  [*(f'{n} : jamais nommé ailleurs' for n in idle['jamais nommés']),
                                   *(f'{n} : nommé seulement par ses tests' for n in idle['nommés par leurs seuls tests']),
-                                  *(' = '.join(g['noms'][:4]) for g in mine)], SUSPECTED if count else PROVEN, 'nettoyage' if tracked is not None else ''))
+                                  *(' = '.join(g['noms'][:4]) for g in mine)], SUSPECTED if count else PROVEN, 'nettoyage' if tracked is not None else '',
+                                 ['' if 'Doublons' in done else 'doublons', f"usage de {plural(idle['non jugés'], 'fichier')} dont le langage ne passe pas par le nom" if idle['non jugés'] else '', cut, unread, f"{plural(len(note['non lus']), 'texte')} trop gros" if note['non lus'] else '']))
     # Git: its absence is never a fault
     facts = out['dépôt']
     if not own:
         rows.append(_finding('Git', NONE, 'Projet sans Git : rien à lui reprocher'))
-    elif facts is None or not facts['lisible']:
-        rows.append(_finding('Git', CRITICAL if facts is not None and versioned else UNKNOWN, 'Dépôt illisible ou sans version enregistrée', action='depot'))
+    elif facts is None:
+        rows.append(_finding('Git', UNKNOWN, 'Non lu dans le temps prévu'))
+    elif not facts['lisible']:
+        rows.append(_finding('Git', CRITICAL if versioned else UNKNOWN, 'Dépôt illisible ou sans version enregistrée', action='depot'))
     else:
-        hidden = sorted(n for n in tracked if SECRET.match(PurePosixPath(n).name) and not EXAMPLE.search(n))
+        hidden = sorted(n for n in tracked or () if SECRET.match(PurePosixPath(n).name) and not EXAMPLE.search(n))
         worst = [*(f'{n} : en conflit' for n in facts['en conflit']), *(['Historique incomplet ou abîmé'] if facts.get('liens internes') is False else [])]
         care = [*(f'{n} : nom de fichier secret, suivi par Git' for n in hidden), *(f'{p} : copie de travail disparue' for p in facts['copies disparues'])]
         pack = facts.get('regroupement') or {}
@@ -724,30 +832,66 @@ def _findings(out, note, done, own, versioned, tracked, plural, size_text):
         said.append(f"{plural(len(merged), 'branche')} déjà intégrée{'s' if len(merged) > 1 else ''}" if merged else '')
         rows.append(_finding('Git', CRITICAL if worst else ADVICE if care else FINE,
                              ' ; '.join([*worst[:2], *care[:2], *filter(None, said)]) or 'Rien à signaler', [*worst, *care, *(f"branche {b['name']}" for b in merged)],
-                             PROVEN, 'depot'))
+                             PROVEN, 'depot', ['' if 'liens internes' in facts else 'intégrité de l’historique', 'liste des fichiers suivis' if tracked is None else '',
+                              'gain d’un regroupement' if out['profond'] and not pack else '']))
     return rows
 
 
-def summary(found, root=None):
-    """(short note, tone, rows) for a folded line of the Project page; rows have the shape of workspace.foundations."""
+def carried(known, found):
+    """Structure and quality, taken from what the application already established; nothing is measured twice.
+
+    ``known``: {'structure': CoordinationService.structure(), 'checks': CoordinationService.checks(), 'suivi': documents recorded at the last study}."""
+    from method import plural
+
+    tree, checks = (known or {}).get('structure'), (known or {}).get('checks')
+    if not tree or tree['empty']:
+        rows = [_finding('Structure', UNKNOWN, 'Référentiel pas encore établi')]
+    else:
+        gaps = [g['detail'] for g in tree['incoherences']]
+        gone = {quoted for _, quoted, _ in (found['documents'] or {}).get('à vérifier', ())}
+        twice = sum(any(q in g for q in gone) for g in gaps)
+        text = (f"{plural(len(gaps), 'écart')} entre référentiel et projet" + (f", dont {twice} aussi dans Documentation" if twice else '')) if gaps else 'Aucun écart relevé'
+        if tree['changes']:
+            text += f" ; {plural(tree['changes'], 'document')} changé{'s' if tree['changes'] > 1 else ''} depuis la dernière reprise"
+        rows = [_finding('Structure', ADVICE if gaps else STALE if tree['changes'] else FINE, text, gaps, action='structure' if gaps or tree['changes'] else '',
+                         missing=[] if known.get('suivi') else ['changement des documents'])]
+    measure = (checks or {}).get('measure')
+    if not measure:
+        rows.append(_finding('Qualité', UNKNOWN, 'Aucun résultat de tests connu'))
+    else:
+        failed = [r['command'] for r in measure['results'] if r['status'] != 'passed']
+        said = 'Tests en échec' if failed else 'Tests réussis'
+        rows.append(_finding('Qualité', CRITICAL if failed else FINE, said, failed, action='tests' if failed else '') if checks['current'] else
+                    _finding('Qualité', STALE, said + ' sur une version plus ancienne', failed, action='tests'))
+    return rows
+
+
+def summary(found, root=None, known=None, old=None):
+    """(short note, tone, rows) for a folded line of the Project page; rows have the shape of workspace.foundations.
+
+    ``old``: what ``stale(..., whole=True)`` answered off the screen; otherwise only the immediate check is made."""
     from datetime import datetime
 
-    old = stale(found, root) if root else ''
-    states = [r['etat'] for r in found['constats']]
+    old = old or (stale(found, root) if root else '')
+    ours = [{**r, 'texte': f"État relevé : {r['etat']}. {r['texte']}", 'etat': STALE, 'avant': r['etat']} if old and r['etat'] not in (NONE, UNKNOWN) else r
+            for r in found['constats']]
+    shared = [*carried(known, found), *ours]
+    states = [r.get('avant', r['etat']) for r in shared]
     count = {s: states.count(s) for s in (CRITICAL, ADVICE, PARTIAL, UNKNOWN)}
     said = [f"{count[CRITICAL]} anomalie{'s' if count[CRITICAL] > 1 else ''} critique{'s' if count[CRITICAL] > 1 else ''}" if count[CRITICAL] else '',
             f"{count[ADVICE]} point{'s' if count[ADVICE] > 1 else ''} à entretenir" if count[ADVICE] else '',
-            'analyse incomplète' if count[PARTIAL] or count[UNKNOWN] or not found['complet'] else '', 'à actualiser' if old else '']
-    tone = 'ecart' if count[CRITICAL] else 'manque' if any(said) else 'ok'
-    shown = {FINE: 'ok', NONE: 'info', CRITICAL: 'ecart'}
+            'périmée' if old else 'en partie périmée' if STALE in states else '',
+            'en partie non vérifiée' if count[PARTIAL] or count[UNKNOWN] else '']
+    tone = 'ecart' if count[CRITICAL] else 'manque' if count[ADVICE] or old or STALE in states else 'info' if any(said) else 'ok'
+    shown = {FINE: 'ok', CRITICAL: 'ecart', ADVICE: 'manque'}
     rows = [(r['sujet'], shown.get(r['etat'], 'info'), f"{r['etat'].capitalize()}. {r['texte']}" + (' (à confirmer)' if r['confiance'] == SUSPECTED else ''))
-            for r in found['constats']]
+            for r in shared]
     when = datetime.fromtimestamp(found['le']).strftime('%d/%m/%Y à %H:%M')
     limits = found['limites']
     held = len(limits['illisibles']) + len(limits['messages'])
     rows.append(('Analyse', 'info', f"{'Complète' if found['profond'] else 'Rapide'}, le {when}" + (f' : {old}' if old else '')
                  + (f". {held} lecture{'s' if held > 1 else ''} impossible{'s' if held > 1 else ''} ou écourtée{'s' if held > 1 else ''}" if held else '')))
-    return ', '.join(filter(None, said)) or 'rien à signaler sur ce qui a été vérifié', tone, rows
+    return ', '.join(filter(None, said)) or 'conforme sur les contrôles effectués', tone, rows
 
 
 def main(argv):

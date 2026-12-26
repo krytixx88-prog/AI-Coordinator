@@ -201,19 +201,51 @@ Constats sans gain :
 | Analyse complète | 2,6 à 3,8 s, jusqu'à 8 s la première fois | 10,6 s |
 | Processeur, analyse complète | 1,1 à 1,4 s | 9,7 s |
 | Mémoire, pointe | Non mesurée | 53 Mo, dont 34 au départ |
-| Plus long retard de l'écran | 0,03 s | Non mesuré |
+| Plus long retard de l'écran | 0,05 s | Non mesuré |
 | Arrêt demandé | 0,02 à 0,05 s | Non mesuré |
 
 Défauts trouvés en l'essayant, corrigés avant publication : une commande Git attendait une entrée et bloquait 120 s ; des gains non mesurés valaient zéro ; un projet avec 1,3 Go d'usage inconnu était dit conforme ; l'analyse rapide ne finissait pas à froid sur 20 000 fichiers. Tests : `test_health.py` et `tests/test_gui_health.py`, sur copies avec doublons, secrets, liens, fichier verrouillé, dépôt abîmé, conflit et projet sans Git. Suite complète sans MXC : 753 réussis, 1 ignoré, aucun échec.
 
-**Limites.** « Jamais nommé » ne prouve pas l'inutilité. La fraîcheur se lit dans Git et à la racine : un fichier non suivi changé en profondeur n'est vu qu'à l'analyse suivante. Contradictions de sens entre documents : hors de portée sans IA. Formats VBA et CAO : inventoriés, contenu non contrôlé. Aucun essai sur un autre projet réel.
+**Limites.** « Jamais nommé » ne prouve pas l'inutilité. Fraîcheur : voir la consolidation ci-dessous. Contradictions de sens entre documents : hors de portée sans IA. Formats VBA et CAO : inventoriés, contenu non contrôlé. Autres projets réels : voir ci-dessous.
+
+**Consolidation du même jour**
+
+Chaque défaut a été reproduit sur le code publié (`b65cdef`), puis corrigé ; preuves au même endroit, `demontre-avant.txt` et `demontre-apres.txt`.
+
+| Point demandé | Démontré avant | Après |
+|---|---|---|
+| Fichiers liés (un contenu, plusieurs noms) | 10 Mo réels comptés 20 ; un dossier contenant les deux noms annoncé sans gain | Compté une fois ; le gain n'existe que si tous les noms partent, et une seule fois |
+| États | Analyse rapide dite « conforme » pour Stockage et Git sans doublons ni intégrité vérifiés, et ligne Fichiers absente ; un document verrouillé dit conforme ; une réponse trop lente de Git dite « anomalie critique » ; une analyse de 30 jours toujours « Conforme » ligne par ligne | « Conforme » exige tous les contrôles du sujet. Sinon « partiel » ou « non vérifié », avec ce qui manque écrit en clair. « Périmé » s'affiche sur chaque ligne, avec l'état relevé alors |
+| Arrêt pendant un très gros fichier | 3,6 s sur deux fichiers de 3 Go : il fallait finir la lecture | Immédiat ; au plus 0,8 s sur les projets réels |
+| Changements en profondeur | Fichier modifié ou ajouté en profondeur non vu ; un simple `git status` rendait le rapport périmé à tort | Deux niveaux : contrôle immédiat (3 à 5 ms), et relecture des noms, tailles et dates sans ouvrir un fichier (0,1 s ici, 1,3 à 2,2 s pour 73 500 fichiers), à lancer hors de l'écran. Aucune surveillance du disque |
+| Constats déjà établis | Structure et tests non repris | Lignes Structure et Qualité lues dans `CoordinationService` (`workspace` et `checks`), sans nouvelle mesure ; un écart déjà vu dans Documentation est signalé comme tel |
+
+*Copies jetables de FICSIT AI et de Skàli.* Les originaux n'ont été que lus : version, état de Git et dates de l'index identiques avant et après la copie. Les fichiers au nom de secret n'ont pas été copiés, ni les dossiers de clés et de sauvegardes de Skàli. Skàli est lisible aujourd'hui par le compte de l'utilisateur, contrairement à ce qui avait été relevé plus tôt.
+
+| | FICSIT AI | Skàli |
+|---|---|---|
+| Taille | 73 492 fichiers, 10,4 Go | 20 033 fichiers, 7,7 Go |
+| Analyse rapide | 8,4 s ; à froid et PC chargé, 10 s et incomplète, dite telle | 4,7 s |
+| Analyse complète | 120 s, limite atteinte pendant les doublons, dite « partielle » | 38 à 87 s |
+| Mémoire, pointe | 121 Mo | 65 Mo |
+| Stockage | Rien d'utile sans risque (5,8 Mo) ; 1,9 Go d'usage inconnu ; trois environnements Python protégés, 6,8 Go | Rien sans risque ; 6,7 Go d'usage inconnu, dont 1,7 Go de copies identiques et 5,9 Go dans `app/build` |
+| Documentation | 71 documents, aucun lien cassé | 44 documents, aucun lien cassé, 3 mentions à vérifier |
+| Git | 27,5 Mo à gagner par regroupement | 76 fichiers modifiés non enregistrés ; gain d'un regroupement non mesuré (historique de 597 Mo, limite 500) |
+
+Quatre défauts vus seulement sur ces projets, corrigés : un mot courant (« Installed », « kotlin ») suffisait à dire un dossier « nommé dans les documents » ; 155 fichiers de Skàli soupçonnés, 14 désormais, les langages utilisés par symboles (Kotlin, Java, C#, Go…) étant déclarés non jugés ; un regroupement non mesuré laissait Git « conforme » ; l'état de Git, rapide à lire, passait après ce qui épuise le temps.
+
+Sur AI Coordinator, les gains sont identiques à l'octet près à ceux du tableau plus haut.
+
+Suites complètes : 763 réussis, 1 ignoré sans MXC ; 761 réussis, 3 ignorés avec MXC, demandé pour l'essai seulement. Aucun échec. Ce lot n'utilise pas l'enceinte : ces suites prouvent l'absence de régression, pas une qualification de MXC.
+
+**Limites restantes.** `app/build` de Skàli est très probablement recréable par Gradle, mais `cleanup.py` ne le reconnaît pas : il reste « usage inconnu », par prudence. Au-delà de quelques dizaines de milliers de fichiers, la recherche de doublons peut ne pas finir en 120 s. Une modification qui garderait la même taille et la même date échappe à la relecture. À l'arrêt, une lecture déjà commencée par `cleanup.py` s'achève seule en tâche de fond, 45 s au plus, sans rien écrire ni afficher.
 
 **Raccordement, après la qualification V1 et sur accord**
 1. `CoordinationService` : lancer `health.report`, garder le dernier rapport par projet.
 2. Page Projet : placer la rubrique sous « Fondations du projet » et brancher ses liens sur les signaux existants.
-3. Analyse rapide en tâche de fond quand le projet a changé, au plus toutes les dix minutes ; analyse complète sur clic ; arrêt à la fermeture.
-4. `cleanup.py` : ne plus prendre un certificat public pour un secret.
-5. Essai sur un projet réel autorisé, mesures avant et après.
+3. En tâche de fond, au plus toutes les dix minutes, `stale(whole=True)` puis analyse rapide si le projet a changé ; analyse complète sur clic ; arrêt à la fermeture.
+4. `cleanup.py` : ne plus prendre un certificat public pour un secret, et reconnaître les dossiers de fabrication de Gradle.
+5. Essai de nettoyage sur un projet réel autorisé, mesures avant et après.
 
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
