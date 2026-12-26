@@ -29,6 +29,8 @@ Comparer plan, travaux et livrables au périmètre approuvé, au référentiel e
 ## 5. Mesure de la rentabilité des IA
 Mesurer temps, appels, quota lorsqu'observable, coûts supplémentaires, erreurs, reprises, qualité et validations. Comparer tâches comparables et distinguer temps de coordination/exécution/attente. Ne pas inventer les quotas ou coûts inconnus ; zéro frais supplémentaires n'est pas zéro consommation de quota. Évaluer le gain net face à une exécution directe sur pilotes comparables. Critère : mesures traçables, classement contextualisé, aucun score artificiel ni fausse économie.
 
+**Points de vigilance hérités de la V1 :** durée totale, mémoire en usage continu et très grand projet réel. Seuils, constats et suites dans [VALIDATION_V1](VALIDATION_V1.md#écarts-de-qf10-acceptés-sous-condition).
+
 ## 6. Capitalisation entre projets
 Réutiliser méthodes, protocoles de validation et solutions génériques éprouvées lorsque compatibles. Séparer référentiels, code, secrets et données de chaque projet ; aucun transfert de contenu confidentiel implicite. Provenance, contexte d'application, limites, licence et possibilité de retirer une recommandation. Critère : réutilisation utile entre deux projets distincts sans fuite ni contamination des décisions.
 

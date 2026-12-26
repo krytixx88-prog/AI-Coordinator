@@ -25,7 +25,7 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 1. Reprise au retour d'un quota et relais avec un travail commencé, en réel (QF5).
 2. Première des trois missions de clôture, dans l'application installée (QF4) ; compte : 0 sur 3.
 3. Chaîne à deux IA avancées avec contrôle indépendant : Codex après le 26/12 à 23 h 39, avec MXC activé (QF3).
-4. Écart de temps avec l'usage direct à accepter ou non (F4, QF10).
+4. Écarts de durée, de mémoire et de très grand projet : [acceptés sous condition](VALIDATION_V1.md#écarts-de-qf10-acceptés-sous-condition) le 26/12, à confirmer après les missions réelles (F4, QF10).
 5. Enfermer aussi les IA (D44) : MXC est intégré à l'essai, désactivé par défaut, avec Claude, OpenCode et Codex ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Livré depuis la rc13, désactivé dans la rc14 installée. Attend la vérification du canal NVIDIA puis l'activation par l'utilisateur.
 6. Essais restants : redémarrage du PC, autre PC. Sept heures faites deux fois le 25/12 : aucune perte ; critère de mémoire non tenu, de 1,8 Mo après corrections ([résultats](VALIDATION_V1.md#rc14-et-endurance-25-décembre-2026)).
 

@@ -455,7 +455,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 |---|---|---|---|
 | 1. Audit exhaustif | QF1 à QF13 ; F, UX, Q | Fait le 25/12, dernière [revue de maturité](#revue-de-maturité-technique-25-décembre-2026) comprise | — |
 | 2. Robustesse | QF5, QF7, QF8 | Défauts D1 à D48 corrigés et testés, sauf D44 qui attend l’activation de MXC ; ceux postérieurs à la rc13 sont dans la rc14, installée le 25/12 | Reprise et relais réels |
-| 3. Intelligence et efficacité | QF1, QF3, QF10 | Surcoût local évitable retiré ; cadrage et contrôle gardés (décision du 25/12) | Écart de durée à accepter ou non ; Codex le 26/12 |
+| 3. Intelligence et efficacité | QF1, QF3, QF10 | Surcoût local évitable retiré ; cadrage et contrôle gardés (décision du 25/12) | Écart de durée [accepté sous condition](VALIDATION_V1.md#écarts-de-qf10-acceptés-sous-condition) ; contrôle par Codex, une fois MXC activé |
 | 4. Ergonomie et performances | QF9, QF10 | Interface acceptée ; gels à l'ajout et à l'intégration corrigés | Missions 1 et 2 du [programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) |
 | 5. Qualification approfondie | QF1 à QF13 | E6 à E8 et sept heures d'essai faits | [Programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) : trois missions et essais automatiques |
 | 6. Consolidation finale | QF12, clôture | Non engagé | Conditions de clôture non remplies |
