@@ -89,9 +89,11 @@ def programs(root):
     """Settings by which this project would start programs, and that the application ignores."""
     if active(root):
         return []
-    watch = [(k, v) for k, v in _settings(root) if k.lower() == 'core.fsmonitor'
+    settings = _settings(root)
+    watch = [(k, v) for k, v in settings if k.lower() == 'core.fsmonitor'
              and v.strip().lower() not in ('', 'true', 'false', 'yes', 'no', 'on', 'off', '0', '1')]
-    return list(dict.fromkeys(key for key, _ in [*watch, *_foreign(root, _FILTER)]))
+    foreign = [(k, v) for k, v in settings if _FILTER.fullmatch(k) and not _KNOWN.fullmatch(v.strip())]
+    return list(dict.fromkeys(key for key, _ in [*watch, *foreign]))
 
 
 def dials(root):

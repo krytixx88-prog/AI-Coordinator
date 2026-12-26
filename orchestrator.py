@@ -1954,13 +1954,13 @@ class Orchestrator:
                     check=lambda _: files.extend(self._changes(folder)),
                     reset=lambda: self._reset(folder, base))
                 sha = self._commit(folder, files, f'{clip_title(spec["title"], 72)}\n\nRéalisé par {agent.label}, '
-                                   f'mission {run_id[:8]}, lot {spec["lot"] + 1}.')
+                                   f'mission {run_id[:8]}, lot {spec["lot"] + 1}.', normalized=True)
                 planned = {f.replace('\\', '/') for f in spec['files']} or set(files)
                 self.runs.update_step(step['id'], detail={
                     'text': clip(result.text, 20000), 'files': files, 'commit': sha,
                     'unplanned': [f for f in files if f not in planned]})
                 if integrate:
-                    self._advance(run_id, folder)
+                    self.runs.update_run(run_id, head_sha=sha)
                 now = self._step(run_id, lot=spec['lot'])
                 for lot in spec.get('with', ()):   # same call, same commit: said on each, counted once
                     own = {f.replace('\\', '/') for f in next(s for s in run['plan'] if s['lot'] == lot)['files']}
@@ -1970,7 +1970,7 @@ class Orchestrator:
                                               'files': [f for f in files if f in own], 'commit': sha, 'avec': spec['lot']})
             for lot in (spec['lot'], *spec.get('with', ())):
                 self._mission(run, lot, 'review')
-        return self._git(folder, 'rev-parse', 'HEAD').strip()
+        return sha if spec['changes_files'] else self._git(folder, 'rev-parse', 'HEAD').strip()
 
     def _changes(self, folder):
         """Files really changed by the agent; refuse none and protected ones."""
@@ -2008,8 +2008,9 @@ class Orchestrator:
             if wanted != data:
                 path.write_bytes(wanted)
 
-    def _commit(self, folder, files, message):
-        self._keep_endings(folder, files)
+    def _commit(self, folder, files, message, *, normalized=False):
+        if not normalized:  # _changes already normalized this exact list before checking the diff.
+            self._keep_endings(folder, files)
         self._git(folder, '--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-',
                   '--pathspec-file-nul', stdin='\0'.join(files).encode())
         self._git(folder, 'commit', '--quiet', '-F', '-', stdin=message.encode())
@@ -2137,6 +2138,8 @@ class Orchestrator:
                 self._already_said(run, folder, argv, url, result, control, watch)
             results.append({**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True})
         # A tool runs only when the mission changed files it can check.
+        if not tools:
+            return results
         files = self._git(folder, 'diff', '--name-only', run['base_sha'], run['head_sha']).splitlines()
         useful = [t for t, check in zip(tools, self._checks(run)) if any(f.endswith(check.get('only', '')) for f in files)]
         for argv, name in (t for t in tools if t not in useful):
@@ -2246,11 +2249,11 @@ class Orchestrator:
 
     def _diff(self, run):
         repo = self._repo(run['id'])
-        names = self._git(repo, 'diff', '--stat', run['base_sha'], run['head_sha'])
-        diff = self._git(repo, 'diff', run['base_sha'], run['head_sha'])
+        combined = self._git(repo, 'diff', '--stat', '--patch', run['base_sha'], run['head_sha'])
+        names, _, diff = combined.partition('\n\n')
         if len(diff) > MAX_DIFF_CHARS:
             diff = share(diff, MAX_DIFF_CHARS)
-        return names + '\n' + diff
+        return names + '\n\n' + diff if combined else '\n'
 
     def _builders(self, run_id):
         """Agents that wrote part of this result, or are writing it."""
@@ -2536,10 +2539,9 @@ class Orchestrator:
                                       check=lambda _: files.extend(self._changes(repo)),
                                       reset=lambda: self._reset(repo, base))
             nth = len((step['detail'] or {}).get('defauts', [])) + 1      # of the mission, a resume does not start again at one
-            self._commit(repo, files, f'Correction {nth}\n\nRéalisée par {agent.label}, '
-                         f'mission {run_id[:8]}.')
-            self._advance(run_id, repo)
-            self.runs.update_run(run_id, corrections=number)
+            sha = self._commit(repo, files, f'Correction {nth}\n\nRéalisée par {agent.label}, '
+                               f'mission {run_id[:8]}.', normalized=True)
+            self.runs.update_run(run_id, head_sha=sha, corrections=number)
             before = step['detail'] or {}
             earlier = before.get('text', '')
             self.runs.update_step(step['id'], detail={
