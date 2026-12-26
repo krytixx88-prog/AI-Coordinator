@@ -776,7 +776,32 @@ Par ordre d'intérêt. Aucune n'a été essayée : aucun gain n'est annoncé. rc
 | 5 | Dire avant l'accord les appels prévus par IA, et demander au-delà d'un plafond choisi | Consommation maîtrisée | Renforcée |
 | 6 | Au choix de l'utilisateur, accepter d'avance l'intégration d'une petite demande si tests et contrôle indépendant réussissent sans remarque à traiter | Un passage en moins | **Touche l'accord avant écriture (QF8) : décision de l'utilisateur, coupé par défaut** |
 
-**Principe retenu par l'utilisateur, 26 décembre 2026** : à terme, l'effort de cadrage, de réalisation et de contrôle devra être proportionné à la complexité et aux risques de chaque mission. Les six pistes s'évalueront à cette aune ; une petite demande risquée garde un contrôle complet.
+#### Restitution hiérarchisée du cadrage et des rapports
+Demande de l'utilisateur, 26 décembre 2026, issue de la qualification. **Documentée, non réalisée ; rc15 inchangée.** Elle regroupe et précise les pistes 1 et 2, et applique des règles déjà validées : [UX1 et UX5](FONDEMENTS_IHM.md), [cadrage](UX_CADRAGE_V1_0_1.md).
+
+**Principe** : toute la profondeur de l'analyse est conservée ; seule sa présentation change. D'abord une synthèse visuelle, courte et hiérarchisée ; ensuite, à la demande, les détails, les justifications et les sources.
+
+| Ordre | Proposition de cadrage | Rapport de mission |
+|---|---|---|
+| 1 | Objectif, en une phrase | Résultat obtenu, avec un exemple réel quand c'est possible |
+| 2 | Décisions nécessaires, avec la recommandation | Action attendue de l'utilisateur, ou « rien à faire » |
+| 3 | Travail prévu | Travail fait, comparé au travail prévu |
+| 4 | Périmètre : inclus et exclu | Tests et contrôle, avec leur indépendance réelle |
+| 5 | Risques significatifs | Défauts, réserves et risques restants |
+| 6 | Impact sur le référentiel | Référentiel modifié |
+| À la demande | Exigences, hypothèses, critères, critique, sources, étapes et outils | Critères et preuves, remarques sans action, appels et durées, journal, sources |
+
+**Adapter à la complexité réelle.** Une petite demande tient en quelques lignes ; une demande étendue ou risquée montre davantage. Une rubrique vide ne s'affiche pas. Repère, en mots enregistrés : environ 1 250 pour le cadrage de la mission 2, 2 400 pour celui de la mission 3.
+
+**Toujours visible, quelle que soit la taille** : décision à prendre, risque significatif, défaut non corrigé, test non lancé ou en échec, contrôle non indépendant, action hors du projet, dépense possible, hypothèse qui change le résultat. Un détail replié annonce son contenu et son nombre d'éléments. Un résumé ne dit jamais plus que ses preuves.
+
+**Réussi si**, sur une petite, une moyenne et une grande mission réelles :
+- l'utilisateur dit sans ouvrir de détail ce qui sera fait ou a été fait, ce qu'il doit décider et ce qui reste risqué ;
+- chaque information de l'analyse reste accessible, avec sa source, et aucune de la liste « toujours visible » n'est repliée ;
+- le temps humain actif, mesuré comme en mission 2, diminue sans erreur de compréhension ni décision manquée ;
+- aucun appel IA supplémentaire n'est nécessaire pour produire la synthèse, sauf justification mesurée.
+
+**Principe retenu par l'utilisateur, 26 décembre 2026** : à terme, l'effort de cadrage, de réalisation et de contrôle devra être proportionné à la complexité et aux risques de chaque mission. Toutes ces pistes s'évalueront à cette aune ; une petite demande risquée garde un contrôle complet.
 
 À mesurer ensuite sur une demande de taille moyenne, en alternant l'ordre, avec le temps relevé par étape. Rien ne prouve aujourd'hui que l'application fasse gagner du temps humain, même sur de plus grandes demandes.
 
