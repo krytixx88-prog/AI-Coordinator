@@ -154,6 +154,67 @@ Documentation : détecter documents modifiés depuis dernière analyse, liens ca
 
 Rattachement aux lots A/D et aux contrôles de rentabilité existants, sans nouveau moteur. Priorité à la fiabilité des constats et à l'utilité réelle plutôt qu'à la multiplication des indicateurs.
 
+### Lot préparatoire réalisé, 26 décembre 2026
+
+Étapes 1 et 2 faites, étape 3 préparée mais **non raccordée** : aucun écran n'importe ces fichiers, un test le vérifie. La rc14 installée, ses critères et le contrôle de Codex sont inchangés. Aucun appel à une IA, aucun nettoyage réel. Preuves : `~/.ai-coordinator/qualification/sante-20261226`.
+
+**Ce qui existait, lu dans le code**
+
+| Besoin | Mécanisme réutilisé | Ce qui manquait |
+|---|---|---|
+| Ce qui peut être nettoyé, protections, branches intégrées | `cleanup.py` : `scan`, `classify`, `measure`, quarantaine et fenêtre « Nettoyage local » | Place réelle sur le disque, projets sans Git, détail d'un gros dossier mélangé |
+| Lecture sûre d'un dépôt venu d'ailleurs | `local_history.prefix` | Durée bornée et arrêt sur demande |
+| Écarts entre documents, référentiel et code ; documents changés | `method.incoherences`, `CoordinationService._documents_changes`, affichés dans Structure | Liens et titres cassés, fichiers cités absents |
+| Constats affichés dans Projet | Format des lignes de `workspace.foundations`, `DisclosureRow` | Date, périmètre, fraîcheur et niveau de confiance |
+| Travail hors de l'écran | `TaskRunner` | — |
+| Audit par lots avec IA | `audit_runner.py`, `audit_analysis.py` | Toujours sans usage dans l'application, non employés ici |
+
+Aucun moteur n'existait pour les doublons, les fichiers sans usage, la compression, l'archivage et l'entretien de Git.
+
+**Ce qui est fait.** `health.py` mesure et recoupe ; il n'écrit rien, et n'a aucune fonction d'action. `widgets/health_row.py` est la rubrique repliée ; ses liens mènent au nettoyage local et aux demandes préparées existantes. `qualification/apercu_sante.py` la montre dans la vraie page, à part. Une limite de temps ou un fichier verrouillé donne « partiel » ou « non vérifié », jamais « conforme » ; un gain non mesuré reste inconnu. Les fichiers au nom de secret ne sont jamais ouverts, les liens jamais suivis.
+
+**Résultat sur AI Coordinator** : 354 Mo sur le disque, dont 5 Mo de fichiers du projet.
+
+| Proposition | Gain | Confiance | Avis |
+|---|---|---|---|
+| Caches de Python et des tests | 6,0 Mo | **Prouvé** : égal à l'octet près sur une copie, restauration identique | Sans risque, gain faible |
+| `build`, dossier de travail de la fabrication | 16,6 Mo | **Prouvé** : idem | Sans risque, se recrée |
+| `dist/AI Coordinator`, programme assemblé | 121,8 Mo | Estimé : recréé par la fabrication | Protégé par `cleanup.py` à cause d'un certificat public, `cacert.pem`, pris pour un secret. À garder jusqu'à la clôture : il sert de référence à la rc14 |
+| Cinq installateurs | 155,5 Mo | Nommés dans les documents | **À garder** : décision de l'utilisateur, retour arrière |
+| Compression ou archivage des installateurs | 0 | Mesuré par échantillon : déjà compressés | Inutile. Les déplacer sur un autre disque libérerait 155,5 Mo ici |
+| Regroupement de l'historique Git | 0 aujourd'hui, 12,5 Mo au mieux | **Prouvé** : 12,57 Mo annoncés, 12,52 obtenus sur une copie | Les objets sont partagés avec d'autres copies locales : regrouper maintenant prendrait 3,3 Mo de plus |
+| Doublons | 0 en plus | Prouvé, contenu comparé | Seulement des copies de fabrication, déjà comptées |
+
+Gain sans risque : **22,6 Mo, 6 %**. Rien ne presse. Les lignes ne s'additionnent pas toutes : seules les deux premières forment ce total. L'espace n'est rendu qu'après la suppression définitive, la quarantaine étant sur le même disque.
+
+Constats sans gain :
+- Documentation : 38 documents, aucun lien cassé ; 7 fichiers cités absents, dont 6 appartiennent à d'autres projets étudiés et 1 est un ancien test.
+- Fichiers dont l'usage n'est pas démontré, simple suspicion : quatre documents d'interface anciens, une capture, deux logos écartés, `audit_runner.py`.
+- Git : sain ; 6 branches locales déjà intégrées, 3 copies de travail d'autres outils.
+- Une base d'essai égarée le 24 décembre dans un dossier nommé `-q`, 66 Ko, laissée en place.
+
+**Fiabilité et ressources**
+
+| Mesure | AI Coordinator, 4 900 fichiers | Projet jetable, 20 000 fichiers et 1,3 Go |
+|---|---|---|
+| Analyse rapide | 0,9 s | 1,2 s |
+| Analyse complète | 2,6 à 3,8 s, jusqu'à 8 s la première fois | 10,6 s |
+| Processeur, analyse complète | 1,1 à 1,4 s | 9,7 s |
+| Mémoire, pointe | Non mesurée | 53 Mo, dont 34 au départ |
+| Plus long retard de l'écran | 0,03 s | Non mesuré |
+| Arrêt demandé | 0,02 à 0,05 s | Non mesuré |
+
+Défauts trouvés en l'essayant, corrigés avant publication : une commande Git attendait une entrée et bloquait 120 s ; des gains non mesurés valaient zéro ; un projet avec 1,3 Go d'usage inconnu était dit conforme ; l'analyse rapide ne finissait pas à froid sur 20 000 fichiers. Tests : `test_health.py` et `tests/test_gui_health.py`, sur copies avec doublons, secrets, liens, fichier verrouillé, dépôt abîmé, conflit et projet sans Git. Suite complète sans MXC : 753 réussis, 1 ignoré, aucun échec.
+
+**Limites.** « Jamais nommé » ne prouve pas l'inutilité. La fraîcheur se lit dans Git et à la racine : un fichier non suivi changé en profondeur n'est vu qu'à l'analyse suivante. Contradictions de sens entre documents : hors de portée sans IA. Formats VBA et CAO : inventoriés, contenu non contrôlé. Aucun essai sur un autre projet réel.
+
+**Raccordement, après la qualification V1 et sur accord**
+1. `CoordinationService` : lancer `health.report`, garder le dernier rapport par projet.
+2. Page Projet : placer la rubrique sous « Fondations du projet » et brancher ses liens sur les signaux existants.
+3. Analyse rapide en tâche de fond quand le projet a changé, au plus toutes les dix minutes ; analyse complète sur clic ; arrêt à la fermeture.
+4. `cleanup.py` : ne plus prendre un certificat public pour un secret.
+5. Essai sur un projet réel autorisé, mesures avant et après.
+
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
