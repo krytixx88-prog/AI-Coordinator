@@ -69,6 +69,63 @@ Commencer par des projets effectivement souhaités par l'utilisateur, pas par un
 
 Préserver une interface simple, les détails à la demande et une continuité de travail traçable. Auditer l'existant avant chaque extension, rattacher les écarts aux lots A–F, ne créer un lot supplémentaire que si un besoin démontré le justifie et après accord. La qualification V1, ses seuils et la version de référence restent inchangés.
 
+
+## Compagnon mobile de supervision et de pilotage (26 décembre 2026)
+
+**Statut :** orientation post-V1 demandée par l'utilisateur, cadrage fonctionnel prospectif ; réalisation uniquement sur décision ultérieure. Aucun impact sur la qualification V1. Objectif : permettre de suivre et débloquer les projets depuis un téléphone sans devoir accéder au bureau Windows, tout en préservant l'autonomie du coordinateur et le contrat de confiance. Android est le premier candidat à étudier ; choix de plateforme, technologie et transport à confirmer par une étude de faisabilité, sans dépendance imposée à ce stade.
+
+### Périmètre fonctionnel et ergonomie
+
+Le PC demeure l'autorité opérationnelle et la source de vérité des projets, missions, permissions et résultats. Le mobile est facultatif, ne fait pas tourner les agents et ne reproduit pas l'ensemble de l'interface PC. Parcours prioritaires :
+
+| Espace | Informations et actions |
+|---|---|
+| Accueil | PC connecté, dernière synchronisation, missions actives/en attente/bloquées, décisions requises et alertes importantes ; accès direct au projet concerné. |
+| Projets et missions | Objectif, état réel, étape actuelle, agent, dernières preuves, historique synthétique, erreurs et rapports ; détails à la demande. Progression chiffrée uniquement si calculable à partir d'étapes connues ; pas de pourcentage ou délai inventé. |
+| Instructions | Nouvelle demande ou précision en langage libre, liée au projet et soumise au cadrage et aux autorisations habituels ; accusé de réception distinct de l'exécution. |
+| Décisions | Consulter la proposition exacte, ses conséquences, alternatives, coûts et risques ; approuver, refuser ou demander une précision. Pas d'approbation globale implicite. |
+| Pilotage | Suspendre, reprendre, annuler ou modifier la priorité lorsque ces transitions sont supportées par le moteur ; expliquer les conséquences et demander confirmation si nécessaire. |
+| Ressources | Quotas observables, disponibilité des agents, état PC et ressources utiles ; distinguer mesures, estimations et inconnues. |
+| Notifications | Intervention nécessaire, incident bloquant, fin de mission selon préférences explicites ; regroupement et déduplication, lien vers le contexte, aucune donnée sensible sur écran verrouillé par défaut. |
+
+Afficher en priorité ce qui nécessite une action, éviter le flux permanent de journaux et les notifications répétitives. Les actions non disponibles doivent être expliquées, jamais simulées. Les rapports et aperçus de livrables sont consultables dans des formats autorisés et bornés ; pas de navigateur de fichiers généraliste, de terminal distant, de bureau distant ni d'accès aux secrets. Pas de modification directe du code depuis le mobile exigée.
+
+### Architecture et sécurité
+
+- Réutiliser les services métier, journal, états et contrôles d'autorisation existants ; ajouter seulement une interface de communication étroite et versionnée si nécessaire. Aucun accès direct du téléphone à SQLite, aux fichiers arbitraires, aux CLI agents ou aux identifiants fournisseurs. Ne pas contourner MXC ni les protections du PC.
+- Étudier d'abord une connexion locale authentifiée et chiffrée, puis l'accès hors domicile via réseau privé sécurisé/VPN ou relais chiffré de bout en bout selon faisabilité. Aucun port de contrôle exposé directement sur Internet, aucune redirection de port automatique, aucun compte cloud ou abonnement payant obligatoire. Les dépendances, métadonnées et coûts éventuels des solutions sont à comparer ; ne pas promettre l'accès distant avant essai réel.
+- Association explicite depuis le PC, preuve de possession à durée limitée, identité cryptographique par appareil, stockage sécurisé des clés, révocation immédiate côté PC, expiration et renouvellement des sessions. Vérifier l'identité du PC et du mobile, même sur LAN ; chiffrement en transit et protection du cache local. Ne jamais journaliser de secret.
+- Autorisations vérifiées côté PC pour chaque action et projet ; le mobile ne peut étendre ses propres droits, modifier l'isolation, activer un fournisseur, engager des dépenses ou autoriser une opération hors politique. Pour les décisions sensibles déjà autorisées à distance, réauthentification et confirmation contextualisée ; conserver les décisions exigeant présence locale si le risque le justifie.
+- Commandes structurées et bornées, identifiant unique, protection anti-rejeu, expiration, version de l'état attendu et contrôle de concurrence. Une approbation obsolète ou une commande contradictoire est refusée et expliquée. Journaliser appareil, action, cible, décision, résultat et horodatage sans données inutiles. Limiter débit et taille des échanges.
+- Aucun élargissement des droits du processus PC ni des agents pour servir le mobile. Désactivation du service et révocation des appareils possibles localement ; le PC doit continuer à fonctionner seul. Menaces à étudier : téléphone perdu, appareil non associé, réseau hostile, interception, rejeu, requête malformée, accès interprojet et déni de service.
+
+### Continuité, hors ligne et notifications
+
+Le PC doit être allumé, le service disponible et le réseau accessible ; veille, arrêt ou perte réseau sont affichés comme indisponibilité, avec date de dernière donnée reçue. Le mobile ne doit jamais présenter un état en cache comme actuel. Consultation hors ligne facultative et limitée aux données autorisées ; aucune décision sensible mise en file pour exécution silencieuse à la reconnexion. Après coupure, réconcilier l'état avec le PC et retrouver le résultat d'une commande déjà envoyée sans la rejouer. Les états reçu, accepté, exécuté, refusé et inconnu sont distincts. La perte du mobile ne suspend pas une mission autorisée.
+
+Étudier séparément la livraison des notifications Android lorsque l'application est en arrière-plan ou fermée : les contraintes du système peuvent nécessiter un service push externe ou une autre stratégie. Ne pas promettre une livraison instantanée sans preuve. Si un service tiers est retenu, limiter les données transmises au strict nécessaire, obtenir l'accord et documenter confidentialité, coûts et fonctionnement dégradé. Aucune notification n'est une preuve de réception ni une autorisation d'exécution.
+
+### Découpage proposé, à confirmer après audit
+
+1. **Faisabilité :** auditer services, modèle d'état, autorisations, concurrence et interfaces existantes ; comparer client Android natif et autres approches pertinentes, transport LAN et distant, notifications, sécurité, effort et coûts. Prototype isolé sans données réelles sensibles.
+2. **Supervision locale :** association, lecture seule, état de connexion, projets, missions et décisions en attente ; vérifier fraîcheur, révocation et absence de fuite.
+3. **Pilotage local :** décisions et instructions, puis transitions de mission réellement supportées ; vérifier idempotence, concurrence PC/mobile, refus et journal.
+4. **Accès distant sécurisé :** démontrer depuis un réseau extérieur (dont réseau mobile), coupures et reconnexion, sans exposition directe du service ; ajouter notifications selon solution validée.
+5. **Qualification :** pilote réel sur projet secondaire, comparaison du temps d'intervention et des blocages évités, tests de sécurité et non-régression PC, installation/mise à jour et désactivation. Étendre uniquement si bénéfice démontré.
+
+Ces étapes sont des sous-lots prospectifs, pas un chantier concurrent aux lots A–F. Rattacher l'audit et les preuves aux mécanismes existants ; confirmer la priorité après V1 et accord utilisateur. Une première version utile peut se limiter à supervision et décisions à distance, sans attendre toutes les fonctions.
+
+### Critères de validation
+
+- Sur une mission réelle, consulter l'état exact et résoudre une demande d'arbitrage depuis le téléphone hors domicile ; le PC reprend selon les règles existantes, avec preuve de décision et résultat.
+- Rejeter appareil non associé/révoqué, accès à un autre projet non autorisé, commande expirée, rejeu, approbation périmée et requête hors périmètre ; aucune fuite de secrets ni contournement des protections.
+- Une commande dupliquée ou une reconnexion ne provoque aucune double exécution ; une décision concurrente sur PC est traitée de manière cohérente. Redémarrage PC/mobile et perte réseau sans corruption ni perte de mission.
+- Les états indisponibles, données anciennes, erreurs et notifications non livrées restent compréhensibles ; parcours réel simple sur téléphone, sans obligation de consulter les journaux techniques.
+- Mesurer latence, consommation réseau/batterie, ressources PC, interventions et temps humain économisé ; fixer des seuils proportionnés après baseline, sans régression significative du PC ni appels IA inutiles pour rafraîchir l'interface.
+- Vérifier le fonctionnement PC autonome lorsque le mobile est absent ou désactivé ; aucune dépense supplémentaire ni transmission non autorisée. Documenter les limites et preuves réelles, distinctes des simulations.
+
+**Hors périmètre initial :** exécution des IA sur téléphone, contrôle général du PC, réveil à distance, hébergement cloud obligatoire, synchronisation intégrale des projets, multi-utilisateur complexe et application iOS dédiée. Ces éléments ne sont ni interdits à long terme ni présumés nécessaires ; ils demanderaient un besoin et un accord distincts.
+
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
