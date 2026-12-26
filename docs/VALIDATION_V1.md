@@ -785,7 +785,7 @@ Contrôle caché, relevé d'avant redémarrage et contrôle NVIDIA sont prêts e
 **Après ces étapes**, la clôture reste votre décision, ainsi que la publication sur `main`.
 
 
-Un échec d'une mission de clôture remet le compte à zéro : s'arrêter et chercher la cause avant la suivante. Skali, projet Android, est écarté : son dossier appartient à un compte Windows de Codex et Git refuse de le lire ; ce refus n'est pas contourné.
+Un échec d'une mission de clôture remet le compte à zéro : s'arrêter et chercher la cause avant la suivante. Skali, projet Android, reste hors du programme. Son dossier, que Git refusait de lire le 25, est lisible depuis le 26 ; il n'a servi qu'à un essai en lecture seule sur une copie.
 
 ### Campagne de qualification
 Préparée le 24 décembre 2026. **E6 à E9 réussis le même jour**, avec l'accord de l'utilisateur ; E9 reste à refaire depuis la version installée. Le 25 : relais réel réussi, E3 et E5 passés mais non acquis, E10 remplacé par sept heures d'essai. E1, E2, E4, E9 et E11 sont repris dans le [programme regroupé](#essais-de-lutilisateur-pour-la-v1), qui fait foi pour l'ordre et le nombre d'essais ; E3 et E5 ne sont pas relancés. Le tableau suivant garde leur protocole. Les preuves acquises restent dans la grille ; seuls les manques sont essayés. Un essai peut prouver plusieurs critères.

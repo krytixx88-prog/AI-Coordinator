@@ -156,6 +156,8 @@ Rattachement aux lots A/D et aux contrôles de rentabilité existants, sans nouv
 
 ### Lot préparatoire réalisé, 26 décembre 2026
 
+> **Validé par l'utilisateur le 26 décembre 2026, chantier suspendu** jusqu'à la qualification V1. Son raccordement est pressenti comme l'une des premières missions d'auto-amélioration d'AI Coordinator : réalisée par l'application elle-même, dans une branche dédiée, avec contrôle indépendant et accord avant intégration. Les étapes de raccordement ci-dessous en sont la base.
+
 Étapes 1 et 2 faites, étape 3 préparée mais **non raccordée** : aucun écran n'importe ces fichiers, un test le vérifie. La rc14 installée, ses critères et le contrôle de Codex sont inchangés. Aucun appel à une IA, aucun nettoyage réel. Preuves : `~/.ai-coordinator/qualification/sante-20261226`.
 
 **Ce qui existait, lu dans le code**
