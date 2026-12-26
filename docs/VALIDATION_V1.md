@@ -828,6 +828,11 @@ Cinq défauts démontrés, puis corrigés. Tous les essais emploient un faux fou
 
 **Logo.** Nouvelle identité validée par l'utilisateur : logo complet à partir de 256 pixels, symbole seul en dessous, redessiné plus épais jusqu'à 48 pixels. Même icône pour le programme, la barre des tâches, les raccourcis et l'installateur. Écrans inchangés, hors les boutons retirés ci-dessus.
 
+**Constaté par l'utilisateur après installation** : bon logo dans la barre de titre, anciens symboles sur le raccourci du bureau et dans l'en-tête. À corriger dans la prochaine livraison ; la rc15 ne change pas pour cela.
+- **Raccourci** : le fichier est bon, il pointe vers le programme de la rc15, qui ne contient que le nouveau logo. Cause probable : Windows garde l'image par chemin, et ce chemin n'a pas changé. L'installateur ne lui demande pas de la relire. Cache d'icônes reconstruit le 26/12 à 17 h 20, sans que l'origine soit établie ; Windows fournit depuis la nouvelle image. À faire : `ChangesAssociations=yes` dans `installateur.iss`, puis constater le bureau à l'écran après une mise à jour.
+- **En-tête** : oubli assumé, pas un défaut de cache. `Header` (`widgets/sidebar.py`) dessine l'ancien symbole « marque » de `widgets/icons.py`. À faire : y mettre le nouveau symbole à la même taille, sans autre changement.
+- **Grandes icônes** : entre 64 et 96 pixels, Windows réduit le logo complet au lieu de prendre le symbole ; le texte devient très petit. À revoir en même temps.
+
 **Tests.** Suite complète sans MXC : 777 réussis, 1 ignoré. Avec MXC : 775 réussis, 3 ignorés. Aucun échec.
 
 **Vérifié dans le programme installé** (`a98e61d`), sur des données séparées :
