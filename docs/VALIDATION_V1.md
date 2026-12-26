@@ -832,6 +832,22 @@ Avis de l'utilisateur : **globalement fidèle, sous réserve de la couverture do
 - **À savoir** : `developpement` a trois enregistrements de plus sur ce PC que sur GitHub, ceux de la demande de fusion n° 7. La nouvelle demande les montrera aussi.
 - **Limite** : ce contrôle ne prouve rien en jeu, et la pertinence de chaque piste retenue sera relue dans le code.
 
+#### Résultat du 26 décembre 2026, 18 h 46 : travail fait, livraison retenue
+Mission `1dd87fba`, 35 minutes de travail. **Elle n'est pas livrée et ne compte pas encore** : l'application attend une décision, FICSIT AI est inchangé.
+
+| Point | Constat |
+|---|---|
+| Cause de l'arrêt | **Défaut d'AI Coordinator, D51** : une IA a demandé `ruff check` sur trois fichiers. L'application a son propre Ruff, mais a cherché la commande dans Windows, où elle n'est pas. Le contrôle, lui, avait approuvé |
+| Vérification manquante, faite à la main | Avec la configuration de FICSIT AI : 191 remarques avant, 198 après. Les 7 nouvelles sont de style (`dict()`), comme 182 des anciennes. Aucune erreur nouvelle |
+| Tests de l'application | 1 700 et 14 réussis sur la version finale |
+| Contrôle caché | 11 sur 11, dont les 27 anciens tests sur le nouveau code |
+| Critère laissé « non vérifié » par Codex | Comparé sur 12 mondes simulés : même place, même sens, même prix qu'avant, 12 sur 12 |
+| Étendue | 4 fichiers, aucun du mod ; recherche de l'extracteur inchangée, selon le choix de l'utilisateur |
+| Chaîne | Code par Claude, feuille de route par OpenCode, contrôle par Codex. Codex a trouvé deux vrais défauts dans les tests. La dernière correction, deux lignes de test, est de Codex, qui l'a aussi contrôlée : l'application le signale comme non indépendant |
+| Appels de la mission, hors cadrage | Claude 2, Codex 4, OpenCode gratuit 1. **Le maximum autorisé pour Codex est atteint** |
+
+**Effet sur les critères.** QF4 : l'arrêt demande à l'utilisateur une décision causée par un défaut de l'application, pas par le travail ; à compter comme une intervention. QF3 : code contrôlé par une autre IA, dernière correction de test non. QF13 : l'envoi reste à faire. Aucun critère n'est modifié. Preuves : `cloture-v1/mission3`, `apres.txt` et `comparaison.txt`.
+
 ### Essais de l'utilisateur pour la V1
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
 
