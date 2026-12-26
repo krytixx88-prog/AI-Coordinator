@@ -1329,3 +1329,8 @@ Soit 24 à 40 appels au lieu des 29 à 45 d'un lancement complet, à répartir s
 Ordre dès le retour de Codex : Interrompue, Reprise d'un travail, Simple, Moyenne, puis Complexe après accord sur FICSIT AI.
 
 Ordre conseillé : E6, E7 avec E8, E9, puis E1 ; E3 au retour de Codex ; E4 ; E5. E2 et E3 bis quand ils se présentent, E10 sur accord. Les essais du lot 9 complètent QF9 et QF12.
+
+
+## Retour d'usage rc16 — consolidation du référentiel (26 décembre 2026)
+
+QF1 / QF9 : sur Convoyeur, Structure affiche deux occurrences de `exemple-reseau.json` cité mais absent du dépôt, alors que la mission correspondante est livrée mais non intégrée (intégration bloquée, D55). Le bouton « Consolider » ouvre une demande technique préremplie à envoyer à une IA. Aucun envoi effectué. L'absence du fichier dans le projet courant est réelle ; l'hypothèse à vérifier est que l'alerte ne tient pas suffisamment compte de la livraison en attente. Avant clôture V1, vérifier le rapprochement avec les missions et leurs états : expliquer une absence attendue, regrouper les constats redondants, recommander l'intégration lorsque autorisée ou indiquer son blocage, sans contourner les protections. Pour un écart réellement indépendant, présenter le constat, sa cause connue ou supposée et l'action proposée ; solliciter une IA seulement si nécessaire. Rejouer le cas avant/après intégration et un véritable écart documentaire sans mission associée. Réutiliser les mécanismes existants ; aucune refonte ni nouveau critère. Retour utilisateur à examiner avec D55/D56, sans interrompre le travail rc17 en cours.
