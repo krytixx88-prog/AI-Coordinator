@@ -126,6 +126,34 @@ Ces étapes sont des sous-lots prospectifs, pas un chantier concurrent aux lots 
 
 **Hors périmètre initial :** exécution des IA sur téléphone, contrôle général du PC, réveil à distance, hébergement cloud obligatoire, synchronisation intégrale des projets, multi-utilisateur complexe et application iOS dédiée. Ces éléments ne sont ni interdits à long terme ni présumés nécessaires ; ils demanderaient un besoin et un accord distincts.
 
+
+## Santé du projet et optimisation du stockage (26 décembre 2026)
+
+Conception validée par l'utilisateur : rubrique informative compacte dans Projet, sans nouvelle page. Structure donne accès aux détails des fichiers et documents, Qualité aux preuves et anomalies, Missions aux interventions autorisées. Lot préparatoire autorisé avant clôture V1 : audit et cadrage, diagnostic isolé en lecture seule si réalisable sans perturber la qualification. Intégration produit après qualification V1 ; aucun changement de ses critères.
+
+### Existant à réutiliser
+
+Audit documentaire initial : ESPACE_PROJET.md décrit cleanup.py, local_state, inventaire et tailles, quarantaine/restauration, double validation, protection des fichiers récents/non enregistrés et des éléments d'usage inconnu ; fichiers suivis traités par mission sur branche. project_audit.py, audit_priority.py, audit_plan.py, audit_runner.py et audit_analysis.py sont référencés ; le raccordement complet reste à vérifier dans le code actuel. PLAN_COORDINATION.md décrit les sources et niveaux de preuve de Structure. UX_UI_V1.md impose synthèse et détails à la demande. Ces constats documentaires ne constituent pas une validation du code actuel. Auditer les implémentations, tests et parcours avant modification ; ne pas créer un second moteur de nettoyage, inventaire ou audit.
+
+### Contrat fonctionnel
+
+Synthèse par projet : état de structure, documentation, stockage, Git si applicable, qualité et preuves existantes ; date, périmètre, fraîcheur et limites de l'analyse. États explicites (conforme sur contrôles effectués, entretien conseillé, anomalie critique, non vérifié, partiel ou périmé), sans note globale arbitraire. Chaque constat renvoie à une preuve et une action existante pertinente. Aucun projet sans Git pénalisé pour cette absence.
+
+Stockage : mesurer taille logique et occupation réelle lorsque disponible, distinguer dossier actif, Git, caches, builds, dépendances régénérables, sauvegardes, archives et fichiers volumineux. Identifier doublons par contenu vérifié, candidats obsolètes avec justification, références et usages connus ; absence de référence statique ne prouve pas l'inutilité. Ne pas suivre jonctions/liens hors périmètre, ni lire des secrets inutilement. Distinguer fichiers locaux et suivis, travail non commité, fichiers verrouillés, données uniques et preuves à conserver. Inventaire borné, annulation possible, erreurs et exclusions explicites.
+
+Proposer séparément nettoyage, archivage, compression sans perte et entretien Git non destructif. Mesurer ou estimer les gains nets avec méthode et confiance, sans double comptage, en tenant compte de la destination d'archive, de la quarantaine sur le même disque, des coûts CPU/temps, de l'espace temporaire et de la restauration. Une compression peut être inutile ou défavorable ; ne jamais compresser automatiquement les sources actives ou réécrire l'historique Git. Aucune suppression, compression, migration ou modification de permissions sans autorisation applicable. Préserver les règles existantes de quarantaine, revalidation avant action, restauration et confirmation définitive ; vérifier intégrité, récupération et non-régression. Mesurer l'espace réellement libéré après opération.
+
+Documentation : détecter documents modifiés depuis dernière analyse, liens cassés, contradictions vérifiables, écarts code/documentation ; distinguer suspicion et preuve. Réutiliser Structure et Qualité ; pas de réécriture automatique. Adapter contrôles au type de projet (logiciel, VBA, CAO, etc.) et à son ambition.
+
+### Intégration et validation
+
+1. Auditer code/tests et cartographier réutilisation/lacunes ; produire un diagnostic lecture seule sur copie du dépôt AI Coordinator, sans quota IA si possible.
+2. Consolider les mesures déterministes et le rapport ; actualisation légère asynchrone et bornée sur changement significatif, diagnostic profond à la demande, cache invalidé et état périmé visible. Pas de balayage lourd à chaque affichage.
+3. Intégrer la rubrique Projet après qualification V1, avec détails contextuels dans les espaces existants. Réutiliser les missions et le nettoyage sécurisé pour les actions ; aucune intervention automatique destructrice.
+4. Valider sur copies contenant doublons, fichiers protégés, caches, liens externes, fichiers verrouillés, archives et documentation contradictoire ; vérifier gains sans double comptage, intégrité/restauration, absence de fuite et réactivité. Puis pilote réel autorisé et mesure avant/après.
+
+Rattachement aux lots A/D et aux contrôles de rentabilité existants, sans nouveau moteur. Priorité à la fiabilité des constats et à l'utilité réelle plutôt qu'à la multiplication des indicateurs.
+
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
