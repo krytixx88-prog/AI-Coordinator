@@ -56,3 +56,26 @@ Appliquer [UX1–UX10](FONDEMENTS_IHM.md) aux lots existants R5/R6 et à la clô
 
 ## Consolidation qualité logicielle
 Appliquer [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md) aux lots existants et à la clôture Windows de PLAN_COORDINATION. Auditer et mesurer avant correction ; aucun chantier concurrent ni refonte implicite. Stabiliser les trois socles F1–F10, UX1–UX10 et Q1–Q10.
+
+## Projet personnel post-qualification : nettoyage et optimisation du PC
+
+**Décision utilisateur du 27/12/2026 — planifié, non démarré.** Regrouper le chantier personnel de tri, rangement et nettoyage du PC avec l'optimisation de ses performances. Projet distinct, piloté par AI Coordinator après qualification V1 ; aucun enrichissement du produit ni modification système autorisés par ce cadrage seul.
+
+Objectif : exploiter au mieux le matériel existant pour les jeux, le développement (compilations/tests) et les IA locales, tout en préservant stabilité, sécurité et données. Aucun gain chiffré promis avant mesures.
+
+| Lot | Périmètre et livrable |
+| --- | --- |
+| P1 — Diagnostic | Inventaire non destructif : matériel, Windows, pilotes, BIOS/UEFI, stockage, démarrage, services, températures, RAM/VRAM, réseau, projets et sauvegardes. Rapport local sans secrets. |
+| P2 — Référence | Mesures reproductibles : FPS et temps de trame, compilation/tests, débit IA locale, mémoire, températures, espace disque, stabilité. Identifier les goulots réels. |
+| P3 — Nettoyage et organisation | Plan de rangement, doublons et fichiers temporaires vérifiés, espace récupérable ; protéger dépôts, travaux non publiés, environnements, données personnelles, sauvegardes et accès IA. Aucune suppression sans accord explicite ; privilégier archivage réversible. |
+| P4 — Optimisation | Réglages Windows, stockage, pilotes, énergie, CPU/GPU/RAM, refroidissement, réseau et outils de développement/IA selon diagnostic. Étudier XMP/EXPO, undervolting ou overclocking raisonné seulement si matériel compatible et bénéfice justifié. |
+| P5 — Qualification | Comparaison avant/après à conditions identiques, tests ciblés de stabilité et non-régression, bilan des gains, coûts et limites ; retour arrière si dégradation. |
+
+### Pilotage et protections
+- Réutiliser les mécanismes existants de cadrage, missions, isolation, autorisations, contrôle indépendant et journalisation ; paralléliser uniquement les analyses indépendantes et économiser les quotas. PowerShell local pour les mesures et scripts adaptés.
+- Distinguer analyse en enceinte et intervention réelle sur l'hôte. Ne jamais contourner MXC, l'isolation ou les permissions ; si une opération hôte n'est pas prise en charge, fournir un script auditable à exécuter manuellement après accord, sans ouvrir de privilège global.
+- Avant toute modification : état initial, impact, justification, procédure de retour arrière et accord adapté. Suppressions, élévation de privilèges, pilotes, firmware/BIOS et réglages électriques ou de fréquence nécessitent un accord explicite spécifique ; sauvegarde préalable adaptée. Aucun affaiblissement des protections Windows ni accès aux secrets.
+- Ne pas interrompre les missions ou travaux concurrents. Conserver rapports et inventaires sensibles localement, hors dépôt public. Aucun changement de code d'AI Coordinator prévu ; tout manque avéré de capacité est signalé séparément.
+- Critère de clôture : gains réellement mesurés ou absence de gain documentée, données protégées, stabilité vérifiée et modifications traçables. Les simulations ne valent pas validation sur le PC réel.
+
+Prochaine étape après qualification V1 et lancement explicite : P1, audit en lecture seule. Les priorités et critères V1 ci-dessus restent inchangés.
