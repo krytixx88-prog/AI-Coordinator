@@ -776,11 +776,23 @@ Par ordre d'intérêt. Aucune n'a été essayée : aucun gain n'est annoncé. rc
 | 5 | Dire avant l'accord les appels prévus par IA, et demander au-delà d'un plafond choisi | Consommation maîtrisée | Renforcée |
 | 6 | Au choix de l'utilisateur, accepter d'avance l'intégration d'une petite demande si tests et contrôle indépendant réussissent sans remarque à traiter | Un passage en moins | **Touche l'accord avant écriture (QF8) : décision de l'utilisateur, coupé par défaut** |
 
+**Principe retenu par l'utilisateur, 26 décembre 2026** : à terme, l'effort de cadrage, de réalisation et de contrôle devra être proportionné à la complexité et aux risques de chaque mission. Les six pistes s'évalueront à cette aune ; une petite demande risquée garde un contrôle complet.
+
 À mesurer ensuite sur une demande de taille moyenne, en alternant l'ordre, avec le temps relevé par étape. Rien ne prouve aujourd'hui que l'application fasse gagner du temps humain, même sur de plus grandes demandes.
 
 **Consommation de Codex.** Trois appels au lieu d'environ deux autorisés : deux contrôles, puis la seconde correction. L'application n'a pas de plafond par IA et par mission. La mission 3 peut donc dépasser elle aussi.
 
 **Conséquence pour QF10.** La condition posée le 26/12 joue : le gain de temps humain n'étant pas démontré, l'acceptation conditionnelle des écarts tombe. QF10 reste partiel et la décision revient à l'utilisateur.
+
+### Mission de clôture 3, préparée le 26 décembre 2026
+**Accord de l'utilisateur** : 4 à 7 appels Claude, 2 à 4 appels Codex, sans dépense supplémentaire. Travaux existants de FICSIT AI préservés, aucune branche fusionnée, rc15 et critères inchangés.
+
+- **Demande encore utile** : la feuille de route de FICSIT AI dit « Pas encore : raffinage », et `raffinage.py` n'emploie pas `solutions.py`.
+- **Départ** : `developpement` à `3f923d3`, aucune modification en cours. Copie complète du dépôt et empreinte de 805 fichiers dans `~/.ai-coordinator/qualification/cloture-v1/mission3`.
+- **Contrôle caché** : onze points, écrit avant l'essai. Sur la version de départ, il en refuse trois : tests ajoutés, `solutions.py` réutilisé, feuille de route. La suite complète est lancée par l'application.
+- **Ne pas intégrer** : « Intégrer au projet » avancerait `developpement`. Cette mission se termine par « Envoyer au dépôt distant », qui envoie sa branche et ouvre une demande de fusion, sans la fusionner.
+- **À savoir** : `developpement` a trois enregistrements de plus sur ce PC que sur GitHub, ceux de la demande de fusion n° 7. La nouvelle demande les montrera aussi.
+- **Limite** : ce contrôle ne prouve rien en jeu, et la pertinence de chaque piste retenue sera relue dans le code.
 
 ### Essais de l'utilisateur pour la V1
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.

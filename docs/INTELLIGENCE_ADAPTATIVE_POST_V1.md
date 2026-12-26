@@ -31,6 +31,8 @@ Mesurer temps, appels, quota lorsqu'observable, coûts supplémentaires, erreurs
 
 **Points de vigilance hérités de la V1 :** durée totale, mémoire en usage continu et très grand projet réel. Seuils, constats et suites dans [VALIDATION_V1](VALIDATION_V1.md#écarts-de-qf10-acceptés-sous-condition).
 
+**Effort proportionné** (décision de l'utilisateur, 26 décembre 2026) : cadrage, réalisation et contrôle à la mesure de la complexité et des risques. Première comparaison réelle, causes du surcoût humain et pistes : [mission 2](VALIDATION_V1.md#mission-de-clôture-2-et-comparaison-26-décembre-2026).
+
 ## 6. Capitalisation entre projets
 Réutiliser méthodes, protocoles de validation et solutions génériques éprouvées lorsque compatibles. Séparer référentiels, code, secrets et données de chaque projet ; aucun transfert de contenu confidentiel implicite. Provenance, contexte d'application, limites, licence et possibilité de retirer une recommandation. Critère : réutilisation utile entre deux projets distincts sans fuite ni contamination des décisions.
 
