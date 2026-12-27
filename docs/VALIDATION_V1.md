@@ -237,7 +237,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 18 h, version 1.1.0rc23 installée : 12 critères qualifiés sur 12.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
+**État au 27 décembre 2026, 19 h, version 1.1.0rc24 installée : 12 critères qualifiés sur 12.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
 
 | Niveau | Critères | Suite |
 |---|---|---|
@@ -314,6 +314,8 @@ Copie propre du commit `0cd5b2e`, celui de la rc23 installée. Preuves : `~/.ai-
 | Sans MXC | **920 réussis, 2 ignorés, aucun échec** | 17 min 28 |
 | Avec MXC | **918 réussis, 4 ignorés, aucun échec** | 26 min 25 |
 
+**Suite de la rc24** (`d432953`, preuves dans `jalon-rc24-20261227`), sans MXC : 944 réussis, 2 ignorés, **un échec**, `test_the_only_judge_never_writes_the_correction_it_will_judge` : mission suspendue au lieu de livrée, après 110 s. Rejoué : trois fois seul et quatre fois en même temps, réussi en 12 à 16 s. Non reproduit, **cause non établie** ; un essai voisin avait aussi été très lent (97 s). Suite entière relancée dans les deux modes : aucune publication sur `main` avant un passage sans échec.
+
 #### Structure affichée à 0 %, diagnostic du 27 décembre 2026
 Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualification V1 « À réaliser », avancement 0 %. **Diagnostic fait sur une copie des données, aucun code corrigé.** Le calcul est exact pour ce qu'il lit : 0 étape terminée sur 2. Ce qu'il lit n'est pas à jour.
 
@@ -360,7 +362,7 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 **Rien n'est publié : accord final de l'utilisateur attendu.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
 
 À l'accord, dans cet ordre, avec arrêt au premier écart :
-0. Installer la rc24, réussir la troisième mission réelle avec elle, puis une suite complète sur ce code.
+0. rc24 installée le 27/12 vers 18 h 56. Réussir la troisième mission réelle avec elle, puis une suite complète sur ce code.
 1. Passer la version de `1.1.0rc24` à `1.1.0`, sans autre changement de code, puis fabriquer l'installateur.
 2. Éprouver l'aller-retour à part, sauvegarder, installer la 1.1.0 ; retour possible à la rc24.
 3. Avancer `main` jusqu'à ce commit, sans force, et poser l'étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
