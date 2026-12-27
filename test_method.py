@@ -562,3 +562,140 @@ def test_a_mission_receives_the_part_of_the_reference_its_own_request_is_about(t
     assert seen == [('Export tableur Garder les accents', method.MISSION_REFERENCE_MAX)]
     assert 'Export tableur avec accents' in text and 'Aucun envoi sur internet' in text
     assert 'non transmis' in text and len(text) < method.MISSION_REFERENCE_MAX
+
+
+RESERVE = 'Critère non atteint : export CSV'
+ACCORD = [{'id': 'f1', 'idea': 'demande 1', 'decision': 'approved', 'decided_at': '2026-01-01', 'parent_id': None,
+           'created_at': '2026-01-01T00:00:00', 'payload': {'method': ['route | ajouter | ici | Lecture : ouvrir un fichier',
+                                                                       'route | ajouter | - | Écriture, dépend de M1']}}]
+
+
+def _livree(**change):
+    """Mission livrée et dans le projet, testée, avec un critère du contrôle non rempli et un accord sur sa version."""
+    return {'id': 'r1', 'framing_id': 'f1', 'state': 'delivered', 'title': 'Lot', 'message': 'Livré', 'created_at': 1.0, 'branch': 'aic/lot',
+            'root': '.', 'base_sha': 'abc', 'head_sha': 'abc', 'accepted': {'commit': 'abc', 'reserves': [RESERVE], 'at': 1.0},
+            'tests': {'results': [{'command': 'pytest', 'status': 'passed'}]},
+            'review': {'verdict': 'approved', 'criteria': [{'criterion': 'export CSV', 'status': 'unmet'}]}} | change
+
+
+def _bureau(monkeypatch, reserves=lambda run: ([RESERVE], []), dedans=True):
+    """Service sans base ni mission simulée : seules les réserves et la présence dans le projet sont remplacées."""
+    from types import SimpleNamespace
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.engine = SimpleNamespace(reserves=reserves)
+    desk.store = SimpleNamespace(framings=lambda project_id: ACCORD)
+    desk.runs = SimpleNamespace(author=lambda framing_id: None)
+    monkeypatch.setattr(desk, '_dans_le_projet', lambda run: dedans)
+    monkeypatch.setattr(desk, '_registres', lambda project_id, aussi='': [])
+    monkeypatch.setattr(desk, '_lire_manifeste', lambda project_id: None)
+    return desk
+
+
+def _vue(desk, run):
+    reference = desk.method('p', runs=[run])
+    tree = desk.structure('p', runs=[run], reference=reference)
+    dev = next(n for n in tree['nodes'] if n['id'] == 'developpement')
+    return reference, tree, {c['id']: c for c in dev['children']}
+
+
+def test_an_integrated_step_with_accepted_reserves_is_shown_without_counting_as_proven(monkeypatch):
+    desk = _bureau(monkeypatch)
+    assert desk._issue(_livree()) == method.ACCEPTE
+    reference, tree, etapes = _vue(desk, _livree())
+    assert [i['state'] for i in reference['items']] == [method.ACCEPTE, 'ouvert']
+    etape, lignes = etapes['M1'], dict(etapes['M1']['lines'])
+    assert (etape['state'], etape['tone']) == ('Intégré, réserves acceptées', 'set') and etape['value'] != 100
+    assert lignes['Réserves acceptées'] == RESERVE and lignes['Prochaine validation'] == method.ACCEPTE_SUITE
+    mission = etape['children'][0]
+    assert (mission['state'], mission['tone']) == ('Livrée, réserves acceptées', 'set')
+    assert dict(mission['lines'])['Prochaine validation'].startswith('Aucune action requise')
+    # No longer the next step: the step that depends on it becomes doable.
+    assert method.next_step(reference['items'])['id'] == 'M2' and tree['next'].startswith('Écriture')
+    # The same figures as without the agreement: never a proof.
+    sans, tree_sans, etapes_sans = _vue(desk, _livree(accepted=None))
+    assert etapes_sans['M1']['state'] == 'À vérifier' and method.next_step(sans['items'])['id'] == 'M1'
+    assert reference['phases'] == sans['phases']
+    garde = ('projet_pct', 'missions_pct', 'prouvees', 'historiques', 'ouvertes', 'total')
+    assert {k: tree['avancement'][k] for k in garde} == {k: tree_sans['avancement'][k] for k in garde}
+    assert (tree['done'], tree['total']) == (tree_sans['done'], tree_sans['total'])
+    assert (tree['avancement']['a_tester'], tree_sans['avancement']['a_tester']) == (0, 1)
+
+
+def _leve(run):
+    raise ValueError('Opération Git impossible')
+
+
+@pytest.mark.parametrize('cas, run, reserves, dedans', [
+    ('accord sur une autre version', _livree(head_sha='def'), lambda r: ([RESERVE], []), True),
+    ('test en échec', _livree(tests={'results': [{'command': 'pytest', 'status': 'failed'}]}),
+     lambda r: ([RESERVE], ['pytest échoue.']), True),
+    ('danger', _livree(), lambda r: ([RESERVE], ['src/a.py : perte de données']), True),
+    ('réserve non acceptée', _livree(), lambda r: ([RESERVE, 'Critère non atteint : autre'], []), True),
+    ('hors du projet', _livree(), lambda r: ([RESERVE], []), False),
+    ('sans accord', _livree(accepted=None), lambda r: ([RESERVE], []), True),
+    ('accord abîmé', _livree(accepted='oui'), lambda r: ([RESERVE], []), True),
+    ('réserves illisibles', _livree(), _leve, True)])
+def test_reserves_count_only_for_this_exact_version_and_nothing_blocking(monkeypatch, cas, run, reserves, dedans):
+    desk = _bureau(monkeypatch, reserves, dedans)
+    assert desk._issue(run) == 'à vérifier', cas
+    reference, _, etapes = _vue(desk, run)
+    assert reference['items'][0]['state'] == 'à vérifier' and etapes['M1']['state'] == 'À vérifier'
+    assert etapes['M1']['children'][0]['state'] == 'Livrée, à vérifier'
+    assert method.next_step(reference['items'])['id'] == 'M1'
+
+
+def test_a_proven_mission_stays_proven_with_or_without_an_agreement(monkeypatch):
+    desk = _bureau(monkeypatch, lambda r: ([], []))
+    for accord in ({'commit': 'abc', 'reserves': [], 'at': 1.0}, None):
+        run = _livree(accepted=accord, review={'verdict': 'approved', 'criteria': [{'criterion': 'x', 'status': 'met'}]})
+        assert desk._issue(run) == 'prouvé'
+        etape = _vue(desk, run)[2]['M1']
+        assert (etape['state'], etape['value']) == ('Prouvé par une mission', 100)
+
+
+def test_accepted_reserves_through_terminer_are_neither_done_nor_open_and_new_words_reopen():
+    rows = [approved(1, 'route | ajouter | - | Socle'), approved(2, 'route | terminer | M1 | preuve'),
+            approved(3, 'route | ajouter | - | Suite, dépend de M1')]
+    suite = lambda f: method.ACCEPTE if f == 'f2' else None
+    items = method.reference(rows, suite)
+    assert [i['state'] for i in items] == [method.ACCEPTE, 'ouvert']
+    assert method.ACCEPTE not in method.FAIT and method.ACCEPTE not in method.OUVERTS
+    assert method.next_step(items)['id'] == 'M2'
+    sans = method.reference(rows, lambda f: 'à vérifier' if f == 'f2' else None)
+    assert method.next_step(sans)['id'] == 'M1'
+    assert method.phases(items, [], lambda r: 'à vérifier') == method.phases(sans, [], lambda r: 'à vérifier')
+    noeud = next(c for n in method.outline(items, [], lambda r: None) if n['id'] == 'developpement' for c in n['children'])
+    assert noeud['state'] == 'Intégré, réserves acceptées' and noeud['value'] is None
+    assert method.reference([*rows, approved(4, 'route | modifier | M1 | Socle revu')], suite)[0]['state'] == 'ouvert'
+
+
+def test_a_cited_file_waiting_in_a_delivery_is_not_called_absent():
+    items = [_item(texte='Voir docs/nouveau.md, outil.py et docs/absent.md')]
+    attente = '« {} » cité, en attente : présent dans une livraison pas encore ajoutée au projet'
+    trouve = method.incoherences(items, [], tracked={'TASKS.md'}, attente={'docs/nouveau.md', 'src/outil.py'})
+    assert [(e['type'], e['detail']) for e in trouve] == [
+        ('source_en_attente', attente.format('docs/nouveau.md')), ('source_en_attente', attente.format('outil.py')),
+        ('source_absente', '« docs/absent.md » cité mais absent du dépôt')]
+    seul = method.incoherences(items, [], tracked={'TASKS.md'})
+    assert seul == method.incoherences(items, [], tracked={'TASKS.md'}, attente=())
+    assert [e['type'] for e in seul] == ['source_absente'] * 3
+
+
+def test_pending_files_come_only_from_deliveries_not_yet_in_the_project(monkeypatch):
+    import reflection
+    desk = _bureau(monkeypatch)
+    desk._attente = {}
+    monkeypatch.setattr(desk, '_dans_le_projet', lambda run: run['id'] == 'dedans')
+    asked = []
+
+    def git(root, *args):
+        asked.append(args)
+        if root == 'illisible':
+            raise ValueError('Opération Git impossible')
+        return 'docs/a.md\0src/b.py\0'
+    monkeypatch.setattr(reflection, 'git', git)
+    runs = [_livree(id='hors', head_sha='def'), _livree(id='dedans'), _livree(id='casse', root='illisible', head_sha='fed'),
+            _livree(id='encours', state='running', head_sha='123')]
+    assert desk._en_attente(runs) == {'docs/a.md', 'src/b.py'}
+    assert asked == [('diff', '--name-only', '-z', '--diff-filter=d', 'abc', 'def'),
+                     ('diff', '--name-only', '-z', '--diff-filter=d', 'abc', 'fed')]
