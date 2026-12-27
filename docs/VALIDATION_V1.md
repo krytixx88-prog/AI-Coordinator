@@ -237,12 +237,12 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 22 h, version 1.1.0rc24 installée : 12 critères qualifiés sur 12, qualification close avec [dérogation](#clôture-de-la-qualification-avec-dérogation-27-décembre-2026) sur les trois missions.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
+**État au 27 décembre 2026, version 1.1.0 installée : 12 critères qualifiés sur 12, qualification close avec [dérogation](#clôture-de-la-qualification-avec-dérogation-27-décembre-2026) sur les trois missions.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
 
 | Niveau | Critères | Suite |
 |---|---|---|
 | **Qualifié** (12) | QF1, QF2, QF3, QF4, QF5, QF6, QF7, QF8, QF9, QF10, QF11, QF13 | QF1 : [fondations validées](#qf1-fondations-de-ficsit-ai-validées-27-décembre-2026) ; QF3 : [rotation des sauvegardes](#rotation-contrôlée-par-codex-qf3) ; QF8 : avec les risques acceptés ; QF10 : sur ses conditions révisées |
-| **À finir avant la sortie** | Accord final de publication | [Conditions de clôture](#conditions-de-clôture-vérifiées-le-27-décembre-2026) |
+| **À finir avant la sortie** | Rien : accord final donné le 27/12 | [Conditions de clôture](#conditions-de-clôture-vérifiées-le-27-décembre-2026) |
 | **Hors périmètre V1, non validé** | QF12 | [Après la V1](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026) |
 
 Le relevé suivant est gardé pour l'historique.
@@ -304,7 +304,7 @@ Règle des trois missions : **décision de l'utilisateur, 24 décembre 2026**. C
 | 2. Trois missions réelles consécutives réussies depuis l'application installée, sans aide | Deux sans réserve : `432e532c` et `050995b0`. La troisième, [`f06d7114`](#troisième-mission-réelle-caché-dessous-hors-jeu-27-décembre-2026), est livrée sans aide, mais son souhait principal n'est pas atteint et le contrôle caché donne 3 sur 11 : **pas comptée comme réussie**. Historique : rotation `3b3f6997` arrêtée volontairement et terminée autrement ; `bfaeac7e`, commande de tests corrigée à la main ; `6e385f88`, lancée par un script | **Non remplie, dérogation** explicite de l'utilisateur, 27/12 : [décision](#clôture-de-la-qualification-avec-dérogation-27-décembre-2026) |
 | 3. Plusieurs IA et contrôle indépendant | [Rotation](#rotation-contrôlée-par-codex-qf3) : écrite par Claude, contrôlée par Codex, sur le moteur de l'application. PC Optimizer : Claude et Codex, mais le contrôleur avait écrit une partie | **Remplie** au titre de QF3 ; non réunie dans une des missions du point 2 |
 | 4. Aucun défaut connu ne perd de données, ne sort du dossier de mission ni n'engage de dépense | Aucun connu. Risques restants de MXC [acceptés](#risques-restants-de-mxc-acceptés-qf8) | **Remplie** |
-| 5. Version contrôlée installée ; publication décidée par l'utilisateur | rc24 installée ; [suite complète](#suite-complète-du-jalon-final-27-décembre-2026) | Accord final attendu |
+| 5. Version contrôlée installée ; publication décidée par l'utilisateur | 1.1.0 installée le 27/12, code de la rc24 ; [suites complètes](#suite-complète-du-jalon-final-27-décembre-2026) ; accord final donné le 27/12 | **Remplie** |
 
 #### Troisième mission réelle, Caché dessous hors jeu (27 décembre 2026)
 Mission `f06d7114`, FICSIT AI, rc24 installée, lancée par l'utilisateur, sans aide technique. Livrée à 21 h 47 dans la branche `ai-coordinator/f06d7114` (`96f0183`), non intégrée.
@@ -404,12 +404,12 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 Premier aller-retour : **une fermeture non terminée en 20 s**, programme arrêté par l'essai ; 138 tests tournaient en même temps. Aucune donnée perdue. Ensuite, 72 fermetures sur 72 réussies sur des copies (56 hors écran, à différents moments d'une lecture du projet ; 16 avec le programme fabriqué), puis aller-retour complet 18 sur 18. Non reproduit, **cause non établie** : à surveiller, comme l'échec isolé de la rc24. Ce n'est pas propre à la 1.1.0, dont le code est celui de la rc24. Preuves et outils : `~/.ai-coordinator/qualification/bascule-1.1.0-20261227`.
 
 #### Publication de la V1 sur main, préparée le 27 décembre 2026
-**Rien n'est publié : accord final de l'utilisateur attendu.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
+**Accord final donné par l'utilisateur le 27 décembre 2026.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
 
 À l'accord, dans cet ordre, avec arrêt au premier écart :
 0. Fait : rc24 installée, suite complète sans échec, condition 2 levée par [dérogation](#clôture-de-la-qualification-avec-dérogation-27-décembre-2026).
 1. Version `1.1.0` : même code que la rc24, seul le numéro change. État de la fabrication : [PACKAGING_V1](PACKAGING_V1.md).
-2. Aller-retour éprouvé à part. Reste : application fermée, sauvegarder, installer la 1.1.0 ; retour possible à la rc24.
+2. Fait : aller-retour éprouvé à part, données sauvegardées, 1.1.0 installée ; retour possible à la rc24.
 3. Avancer `main` jusqu'à ce commit, sans force, et poser l'étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
 4. Vérifier que la demande de fusion n° 1 est close par cette avance ; mettre à jour son titre et son texte, qui parlent encore de la 1.0.1.
 
