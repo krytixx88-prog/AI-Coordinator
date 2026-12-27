@@ -410,8 +410,8 @@ Premier aller-retour : **une fermeture non terminée en 20 s**, programme arrêt
 0. Fait : rc24 installée, suite complète sans échec, condition 2 levée par [dérogation](#clôture-de-la-qualification-avec-dérogation-27-décembre-2026).
 1. Version `1.1.0` : même code que la rc24, seul le numéro change. État de la fabrication : [PACKAGING_V1](PACKAGING_V1.md).
 2. Fait : aller-retour éprouvé à part, données sauvegardées, 1.1.0 installée ; retour possible à la rc24.
-3. Avancer `main` jusqu'à ce commit, sans force, et poser l'étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
-4. Vérifier que la demande de fusion n° 1 est close par cette avance ; mettre à jour son titre et son texte, qui parlent encore de la 1.0.1.
+3. Fait : `main` avancé sans force jusqu'à `a102091`, étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
+4. Fait : demande de fusion n° 1 close par cette avance, titre et texte actualisés avec les réserves.
 
 Reste à part, sans bloquer la publication : une seule lecture complète d'AI Coordinator par « Nouvelle demande », puis validation des fondations par l'utilisateur.
 

@@ -624,6 +624,6 @@ Sans perte constatée : base verrouillée quelques secondes, fichiers en lecture
 - Un lot n'est « démontré » qu'avec une preuve réelle inscrite dans [VALIDATION_V1.md](VALIDATION_V1.md).
 
 ## 6. Décisions à prendre
-1. **Demande de fusion n° 1.** En attente : aucune fusion dans `main` avant l'accord final de l'utilisateur et la clôture de la V1.
+1. **Demande de fusion n° 1.** Close le 27/12 par la publication de la 1.1.0 sur `main`, sur accord final de l'utilisateur.
 2. **Branche R2.** Conseil : demander à l'agent concerné de s'arrêter, puis reprendre ses tests au lot 3.
 3. **Agents à raccorder après Codex**, avec leurs conditions d'utilisation et de coût.
