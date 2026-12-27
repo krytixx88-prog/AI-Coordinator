@@ -959,6 +959,23 @@ Neuf appels et 2,47 millions de jetons lus, 79 % du total, viennent après le pr
 
 **QF9 à traiter avec D60 et D61.** Après arrêt, le premier lot affiche « Codex · 14 min » et « À venir ». Vérifier avec le journal que l'interface distingue le lot interrompu des lots jamais commencés, conserve le temps écoulé et indique clairement ce qui a été livré ou conservé. Rejouer localement avec un agent simulé.
 
+**Relevé local de l'essai**, lu dans les journaux de l'application, sans appel d'IA :
+
+| | Constaté |
+|---|---|
+| Cadrage, Claude | 1 appel, 148 s, 97 442 jetons lus, 15 340 écrits |
+| Réalisation, Codex | 1 appel de 9 h 02 min 33 s à 9 h 17 min 03 s (870 s), interrompu ; jetons non rendus, donc inconnus. Dernière activité vue 40 s avant l'arrêt. L'appel le plus long de la mission 4 avait duré 326 s ; cause de la lenteur inconnue |
+| Travail interrompu | `convoyeur.mjs`, 121 lignes ajoutées, incomplet, non testé, conservé par l'application |
+| Projet réel | Quatre fichiers identiques au départ, empreintes vérifiées après l'arrêt |
+| Forfait Codex, cinq heures | 47 % à 9 h 02, 61 % à 9 h 18 |
+| Forfait Claude, cinq heures | 1 % à 8 h 54, 3 % à 9 h 17 ; crédits payants inchangés à 5,29 $ |
+
+**Condition de départ non tenue.** Le chantier `perf/tests-rc17` a travaillé jusqu'à 9 h 02, pendant le cadrage. Le contrôle fait avant le départ ne l'a pas vu, alors que le quota de Codex montait déjà. La durée du cadrage ne sert donc pas à QF10. À l'avenir : quota de Codex stable pendant plusieurs minutes avant tout départ.
+
+**Conséquence.** Mission définitivement abandonnée. Aucune version finale, aucun contrôle indépendant, aucune intégration, aucun temps humain mesuré : **QF3, QF4 et QF10 restent ouverts**.
+
+**Étape interrompue, vérifié dans le journal.** À l'arrêt, le moteur remet l'étape « en attente » en gardant sa durée, son IA et son travail partiel ; l'écran traduit toujours « en attente » par « À venir ». Les données permettent donc de distinguer une étape interrompue : le défaut est d'affichage. Ouvert, à corriger avec D60 et D61.
+
 #### Protocole initial archivé
 
 
