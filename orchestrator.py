@@ -228,6 +228,8 @@ def pytest_head(argv):
     return None
 
 
+# Given files, pytest may take a subfolder as its root and rename every test: before and after would never match.
+SAME_ROOT = '--rootdir=.'
 TOTAL = re.compile(r'^=*\s*((?:\d+ (?:subtests? )?\w+(?:, )?)+) in [\d.]+s', re.M)   # pytest's last line
 
 
@@ -2180,7 +2182,7 @@ class Orchestrator:
         for argv in commands:
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
             related = self._related(run, folder, argv)
-            for words in ([[*head_, '-q', *related]] if related else []) + [argv]:
+            for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
                 result = self._sure(run, folder, words, control, watch, old, box)
                 if result['status'] == 'failed' and result.get('failed'):
@@ -2251,11 +2253,11 @@ class Orchestrator:
             folder = self._checkout(run['id'], run['base_sha'])
             present = [f for f in files if (folder / f).is_file()]
             if present:
-                first = run_commands(folder, [([*head_, '-q', *present], None)], control.event, watch)[0]
+                first = run_commands(folder, [([*head_, '-q', SAME_ROOT, *present], None)], control.event, watch)[0]
                 known |= failed & set(first.get('failed', ()))
             left = sorted(failed - known)
             folder = self._checkout(run['id'], run['head_sha'])
-            alone = run_commands(folder, [([*head_, '-q', *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
+            alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
             unstable = left if alone.get('status') == 'passed' else (
                 sorted(set(left) - set(alone['failed'])) if alone.get('failed') else [])
         elif not head_ and old.get('status') != 'failed':

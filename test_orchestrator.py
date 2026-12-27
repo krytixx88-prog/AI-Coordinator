@@ -750,6 +750,21 @@ def test_a_lot_receives_whole_the_report_it_builds_on_even_joined_or_after_a_res
     assert len(seen[3][0]) < 700
 
 
+def test_an_old_failure_keeps_its_name_when_a_subfolder_has_its_own_settings(world):
+    """Rerun by file, pytest took the subfolder as its root and renamed every test: all looked new, and a correction was planned."""
+    (world.root / 'part').mkdir()
+    (world.root / 'part/pyproject.toml').write_text('[tool.pytest.ini_options]\naddopts = "-q"\n', encoding='utf-8')
+    for name in ('part/test_inside.py', 'test_old.py'):
+        (world.root / name).write_text(f'def test_{name[-6:-3].strip("_")}_old():\n    assert False\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'part/pyproject.toml', 'part/test_inside.py', 'test_old.py')
+    sh(world.root, 'commit', '-m', 'échecs anciens')
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    assert chain.execute(run_id) == 'delivered', world.runs.run(run_id)['message']
+    result = world.runs.run(run_id)['tests']['results'][0]
+    assert len(result['deja_avant']) == 2 and not result['nouveaux'] and dev.calls.count('write') == 1
+
+
 def test_an_old_failure_is_recognised_in_a_project_with_subtests(world):
     """« 24 subtests passed » in the last line hid the count: an old failure then cost two useless corrections."""
     (world.root / 'test_old.py').write_text(
