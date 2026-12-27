@@ -400,15 +400,20 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 
 **Limite** : un travail fait hors de l'application ne sera jamais dit « prouvé par une mission », seulement constaté dans le projet ou déclaré par un document.
 
+#### Fabrication de la 1.1.0, 27 décembre 2026
+Premier aller-retour : **une fermeture non terminée en 20 s**, programme arrêté par l'essai ; 138 tests tournaient en même temps. Aucune donnée perdue. Ensuite, 72 fermetures sur 72 réussies sur des copies (56 hors écran, à différents moments d'une lecture du projet ; 16 avec le programme fabriqué), puis aller-retour complet 18 sur 18. Non reproduit, **cause non établie** : à surveiller, comme l'échec isolé de la rc24. Ce n'est pas propre à la 1.1.0, dont le code est celui de la rc24. Preuves et outils : `~/.ai-coordinator/qualification/bascule-1.1.0-20261227`.
+
 #### Publication de la V1 sur main, préparée le 27 décembre 2026
 **Rien n'est publié : accord final de l'utilisateur attendu.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
 
 À l'accord, dans cet ordre, avec arrêt au premier écart :
 0. Fait : rc24 installée, suite complète sans échec, condition 2 levée par [dérogation](#clôture-de-la-qualification-avec-dérogation-27-décembre-2026).
 1. Version `1.1.0` : même code que la rc24, seul le numéro change. État de la fabrication : [PACKAGING_V1](PACKAGING_V1.md).
-2. Éprouver l'aller-retour à part, sauvegarder, installer la 1.1.0 ; retour possible à la rc24.
+2. Aller-retour éprouvé à part. Reste : application fermée, sauvegarder, installer la 1.1.0 ; retour possible à la rc24.
 3. Avancer `main` jusqu'à ce commit, sans force, et poser l'étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
-4. Vérifier que la demande de fusion n° 1 est close par cette avance ; mettre à jour son titre, qui parle encore de la 1.0.1.
+4. Vérifier que la demande de fusion n° 1 est close par cette avance ; mettre à jour son titre et son texte, qui parlent encore de la 1.0.1.
+
+Reste à part, sans bloquer la publication : une seule lecture complète d'AI Coordinator par « Nouvelle demande », puis validation des fondations par l'utilisateur.
 
 La suppression définitive de la quarantaine reste une décision séparée. **Observé, non bloquant** : Codex n'a pas pu lire les fichiers du projet à trois étapes de PC Optimizer ; l'application a relayé seule vers Claude. Suivi dans [Git et parallélisme](INTELLIGENCE_ADAPTATIVE_POST_V1.md#exploitation-intelligente-de-git-27-décembre-2026).
 
