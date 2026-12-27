@@ -1266,7 +1266,8 @@ class Orchestrator:
             run = self.runs.run(run_id)
             if run['state'] not in ACTIVE:
                 raise ValueError('Cette mission est terminée.')
-            only = False
+            # A verification alone interrupted before its results: still the verification alone, still without any AI.
+            only = self._again(run) is not None
             if run['state'] == 'attention':
                 # One more round, as announced; a version already controlled is not read, nor paid for, a second time.
                 same = (run['review'] or {}).get('commit') == run['head_sha']
@@ -2258,12 +2259,14 @@ class Orchestrator:
         again = self._again(run)
         # Acquired for this very version: kept as they are, never run a second time.
         results = [] if again is None else [r for r in run['tests']['results'] if r['command'] not in again]
+        # The whole suite was the form stopped, the related tests had passed: only the whole suite runs again.
+        whole = set() if again is None else {r['command'] for r in self._cut(run) if not r.get('partial')}
         before = {r['command']: r for r in run['baseline'] or []}
         for argv in commands:
             if again is not None and ' '.join(argv) not in again:
                 continue
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
-            related = self._related(run, folder, argv)
+            related = [] if ' '.join(argv) in whole else self._related(run, folder, argv)
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
                 result = self._sure(run, folder, words, control, watch, old, box)

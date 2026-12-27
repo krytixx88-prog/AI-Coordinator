@@ -425,3 +425,34 @@ def test_a_stop_is_said_with_minutes_from_the_limit_and_never_as_an_earlier_fail
     assert CUT in outcome_text([cut]) and Orchestrator._verdict(run, cut) == CUT and Orchestrator._reserves(run) == []
     fast = {**cut, 'origine': {'status': 'passed', 'duration_s': 150.0}}
     assert 'la version d’origine réussit en 150 s' in outcome_text([fast]) and '150 s' in Orchestrator._verdict(run, fast)
+
+
+def test_a_verification_alone_interrupted_stays_without_any_ai_on_the_next_resume(tmp_path):
+    from orchestrator import Stopped
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [_done('timeout')]}, review=_approved())
+    fake, asked = _engine(tmp_path, run), []
+    fake.pool = SimpleNamespace(settings=lambda: {'coordinator': None})
+
+    def deliver(_id, _control, only=False):
+        asked.append(only)
+        if len(asked) == 1:
+            raise Stopped()      # suspended during the verification
+        return 'attention', 'Toujours incomplète.'
+    fake._deliver_all = deliver
+    assert fake.execute('m') == 'suspended' and fake.runs.row['tests'].get('reprise')
+    fake.runs.events.clear()
+    assert fake.execute('m') == 'attention' and asked == [True, True]
+    assert any('sans aucun appel à une IA' in e for e in fake.runs.events)
+
+
+def test_the_verification_alone_runs_again_only_the_form_that_was_stopped(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run('ready', tests={'commit': HEAD, 'reprise': True, 'results': [_done('timeout')]}, review=_approved())
+    fake = _engine(tmp_path, run, related=['test_a.py'])
+    seen = _ran(monkeypatch, _done('passed', 900.0))
+    results = fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert seen == [ARGV] and results[0]['status'] == 'passed' and 'partial' not in results[0]
+    run['tests'] = {'commit': HEAD, 'reprise': True, 'results': [_done('timeout', partial=True)]}
+    seen = _ran(monkeypatch, _done('passed', 5.0), _done('passed', 900.0))
+    fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert seen[0][-1] == 'test_a.py' and seen[1] == ARGV
