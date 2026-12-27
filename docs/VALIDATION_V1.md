@@ -1198,14 +1198,31 @@ Par la rc18 installée, lecture seule, sur `3f923d3`. Deux appels de Claude, deu
 
 À savoir : l'élément « planification depuis le catalogue » est marqué acquis d'après l'ancienne fenêtre, preuve plus faible qu'un essai en jeu ; la proposition le dit. Preuves : `~/.ai-coordinator/qualification/cloture-v1/qf1`.
 
-#### Risques restants de MXC, à accepter ou refuser (QF8)
-| Risque | Protection en place | Ce qui reste |
-|---|---|---|
-| Canaux d'autres logiciels, huit à neuf joignables | Celui de NVIDIA, le seul connu pour accepter des ordres, coupé par l'utilisateur et vérifié fermé | Une mise à jour de NVIDIA ou un nouveau logiciel peut en ouvrir un |
-| Programme Codex lui-même | Ses commandes sont enfermées | Le programme ne l'est pas : confiance en OpenAI, comme hors de l'application |
-| Technologie de Microsoft encore expérimentale | Version figée ; si elle ne démarre pas, rien n'est lancé | Une faille inconnue reste possible |
+#### rc19, observations QF9 et tests préparés, 27 décembre 2026
+Vos trois observations reportées sont dans la [rc19 installée](PACKAGING_V1.md), avec D63 et D64. Design inchangé, aucun appel d'IA ajouté.
 
-Télémétrie de Microsoft : déjà acceptée le 25 décembre.
+| Votre observation | Ce qui change | Reste |
+|---|---|---|
+| [Comprendre la proposition](#d61--comprendre-la-proposition-avant-de-la-lancer) | Résultat attendu encadré ; étapes numérotées une fois ; « Aucune décision supplémentaire » seulement si c'est vrai ; trois risques visibles, les autres comptés et repliés ; suppositions, exclusions et vérifications repliées avec leur nombre ; badge « Prêt à confirmer » ; un seul bouton plein à la fois | Gravité de chaque risque en toutes lettres : l'IA ne la donne pas, l'écran ne l'invente pas |
+| [Missions en cours](#d61--missions-en-cours-et-étape-suivante) | « Ensuite : … » sous l'activité, tiré du plan ; « selon le résultat » quand la suite en dépend | Rien de connu |
+| [Comprendre un échec](#d61--comprendre-un-échec-avant-de-lire-les-journaux) | Sous l'étape : nouveau, déjà présent ou d'origine non établie ; correction en cours ou possible ; la mission continue ou non ; action requise ou non. Une remarque ancienne n'est plus en rouge | Volets séparés « anomalies » et « journaux » : un seul volet « Détails » |
+
+Vérifié : 64 tests de l'écran sur 64, dont quatre nouveaux ; écrans relus sur une copie des vraies données, puis cadrage et bandeau vus dans la rc19 installée pendant une mission réelle. Aide cyan et harmonisation fine : après la V1. **QF9 attend votre avis.**
+
+#### Risques restants de MXC, à accepter ou refuser (QF8)
+Gravité : ce qui se passerait dans le pire cas. Risque résiduel : jugement après protections, à partir des essais cités ; aucune probabilité chiffrée n'est connue.
+
+| | 1. Canaux d'autres logiciels | 2. Programme Codex | 3. MXC encore expérimental |
+|---|---|---|---|
+| Ce que c'est | Un logiciel du PC peut laisser une porte par laquelle un programme enfermé lui parle | Ses commandes sont enfermées, pas le programme lui-même : deux enceintes ne s'emboîtent pas | L'enceinte vient d'un outil de Microsoft récent ; une faille inconnue est possible |
+| Gravité au pire | Moyenne : selon ce que ce logiciel accepte de faire | Élevée : droits de votre compte Windows | Élevée : une commande sortirait avec les droits de votre compte |
+| Protections | Canal NVIDIA coupé ; réseau et ports locaux fermés aux commandes | Outils, connecteurs et réglages du projet neutralisés ; essai de sa protection avant chaque emploi ; contrôle en lecture seule | Version figée, empreinte vérifiée ; rien ne part si elle ne démarre pas ; copie privée, projet comparé avant et après ; jamais administrateur |
+| Preuves | 27/12 : 292 canaux essayés depuis l'enceinte, 6 joignables, aucun connu pour accepter des ordres : cinq rapports de plantage (Claude, ChatGPT deux fois, Chrome, Edge) et un service de Windows. NVIDIA fermé | 31 essais par mode, tous refusés hors du projet | 11 attaques sur 11 refusées par le moteur installé |
+| Risque résiduel | **Faible** aujourd'hui ; peut changer si un logiciel est ajouté ou mis à jour | **Faible à moyen** : le même que lorsque vous utilisez Codex hors de l'application, sans protection ajoutée contre lui | **Faible à moyen** : non mesurable, comme pour toute protection récente |
+| Mesure possible | Refaire la mesure à chaque nouvelle version : dix secondes, sans IA (`cloture-v1/qf8/canaux.py`). Relevé automatique dans l'application : après la V1 | Ne pas autoriser Codex : case dans Agents IA. Le limiter aux contrôles n'existe pas aujourd'hui | Rejouer les attaques à chaque version de MXC ou grande mise à jour de Windows. Machine virtuelle : protection plus forte, lourde, non retenue pour la V1 |
+| Si vous refusez | MXC reste actif, on traite d'abord le relevé automatique | Codex retiré ; QF3 devrait être prouvé autrement | MXC désactivé : enceinte précédente, moins stricte pour les IA, et plus de Codex |
+
+Limites de la mesure : canaux ouverts à cet instant, trente millièmes de seconde par essai ; un canal occupé a pu être manqué. Télémétrie de Microsoft : déjà acceptée le 25 décembre.
 
 #### Dossiers de travail, inventaire du 27 décembre 2026
 **Quarantaine faite le 27 décembre, sur accord** : 40 emplacements, 1,87 Go, dans `~/.ai-coordinator/quarantaine/2026-12-27`. Nombre de fichiers et tailles identiques avant et après. Retour : `python restaurer.py` dans ce dossier, essayé sur un dossier, n'écrase rien. Suppression définitive à la clôture V1, sur un second accord. L'inventaire d'origine suit.
