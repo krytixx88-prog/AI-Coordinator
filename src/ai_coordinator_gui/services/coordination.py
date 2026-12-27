@@ -30,6 +30,8 @@ class CoordinationService:
         self.pool = AgentPool(self.data_dir / "agents.json", agents)
         self.runs = RunStore(self.data_dir / "missions.db")
         self._changes: dict = {}    # documents modifiés, recomptés à chaque lecture du dossier
+        self._anciens: dict = {}    # échecs comparés à la version d'avant, par mission et version
+        self._relus: dict = {}      # états relus dans les documents : projet -> (version et cadrages, résultat)
         self._reunis: dict = {}     # missions déjà présentes dans le projet : (oui ou non, heure de la lecture)
         self._sections: dict = {}   # sections fondatrices par dossier, relues si la version change
         self._registres_lus: dict = {}   # registre des énoncés par fichier, relu si le fichier change
@@ -830,14 +832,30 @@ class CoordinationService:
         joined = self.engine.integrated(run["id"]) if run["state"] in ("delivered", "cancelled") else ""
         return joined or run["message"]
 
-    @staticmethod
-    def _proven(run: dict) -> str:
-        """Une livraison ne prouve quelque chose que testée et contrôlée sans réserve."""
+    def _proven(self, run: dict) -> str:
+        """Une livraison ne prouve quelque chose que testée et contrôlée sans réserve.
+
+        Un échec ne l'empêche pas s'il est démontré plus ancien que la mission, test par test."""
         review, tests = run["review"] or {}, (run["tests"] or {}).get("results", [])
         real = [t for t in tests if not t.get("tool")]
-        clean = (review.get("verdict") == "approved" and real and all(t["status"] == "passed" for t in tests)
-                 and all(c["status"] == "met" for c in review.get("criteria", [])))
+        clean = (review.get("verdict") == "approved" and real and all(c["status"] == "met" for c in review.get("criteria", []))
+                 and self._echecs(run)[0])
         return "prouvé" if clean else "à vérifier"
+
+    def _echecs(self, run: dict) -> tuple:
+        """(aucun échec dû à la mission, ce qui le montre ou ce qui manque), relu une fois par version."""
+        if all(t["status"] == "passed" for t in (run["tests"] or {}).get("results", [])):
+            return True, []
+        cle = (run.get("id"), run.get("head_sha"))
+        if cle not in self._anciens:
+            try:       # la liste des missions ne porte pas les textes des tests
+                entier = self.runs.run(run["id"])
+                if entier["head_sha"] != run["head_sha"]:
+                    return False, []
+                self._anciens[cle] = self.engine.earlier_failures(entier)
+            except (ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+                return False, []      # rien d'établi
+        return self._anciens[cle]
 
     def _issue(self, run: dict) -> str:
         """« prouvé », « réserves acceptées » ou « à vérifier ».
@@ -902,10 +920,39 @@ class CoordinationService:
         idea = " ".join([payload.get("objective") or "", *payload.get("lots", [])])
         return self.method(project_id, idea, MISSION_REFERENCE_MAX)["text"]
 
-    def method(self, project_id: str | None, idea: str = "", limit: int | None = None, runs: list | None = None) -> dict:
+    def _relire(self, project_id: str, root: str | None, framings: list, items: list) -> dict:
+        """États écrits aujourd'hui dans les documents cités : Git et texte, aucune IA. Sans dossier, la dernière lecture sert."""
+        import method
+        from framing_sources import relire_etats
+        from reflection import head
+
+        faits = tuple(f["id"] for f in framings if f["decision"] == "approved")
+        connu = self._relus.get(project_id)
+        if root is None:
+            return connu[1] if connu and connu[0][1] == faits else {}
+        try:
+            cle = (head(root), faits)
+            if connu is None or connu[0] != cle:
+                dates = {f["id"]: f["created_at"] for f in framings}
+                citations = []
+                for item in items:
+                    # Une étape portée par une mission se juge sur ses preuves, jamais sur un texte.
+                    if item["phase"] not in method.OPEN_STATES or item["state"] not in method.RELISIBLES:
+                        continue
+                    trace = next((t for t in reversed(item["history"]) if t["action"] in ("ajouter", "modifier")), None)
+                    texte, sources = method.sources_de(item["text"])
+                    if trace and sources and dates.get(trace["framing"]):
+                        citations.append((item["id"], texte, sources, dates[trace["framing"]], item["state"] == method.INCONNU))
+                connu = self._relus[project_id] = (cle, relire_etats(root, citations) if citations else {})
+            return connu[1]
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            return {}       # lecture impossible : les derniers états connus restent
+
+    def method(self, project_id: str | None, idea: str = "", limit: int | None = None, runs: list | None = None,
+               root: str | None = None) -> dict:
         """Référentiel du projet, rejoué depuis les cadrages validés, et état des sept phases.
 
-        ``runs`` : la liste des missions, quand l'appelant vient de la lire.
+        ``runs`` : la liste des missions, quand l'appelant vient de la lire. ``root`` : relit aussi les états des documents.
         """
         import method
         from orchestrator import lot_title
@@ -920,11 +967,12 @@ class CoordinationService:
             run = by_framing.get(framing_id)
             if run is None or run["state"] != "delivered":
                 return None if run is None else "prévu" if run["state"] != "cancelled" else (
-                    "à vérifier" if self.engine.integrated(run["id"]) else "abandonné")
+                    self._proven(run) if self.engine.integrated(run["id"]) else "abandonné")
             found = decisions[run["id"]] = self._issue(run)
             return found if self._dans_le_projet(run) else {"prouvé": "à intégrer"}.get(found, "à relire")
 
         items = method.reference(framings, outcome)
+        method.actualiser(items, self._relire(project_id, root, framings, items))
         registres = self._registres(project_id)
         if registres:
             import exigences
@@ -943,7 +991,7 @@ class CoordinationService:
         import exigences
 
         runs = self.runs.runs(project_id)
-        state = self.method(project_id, idea, runs=runs)
+        state = self.method(project_id, idea, runs=runs, root=root)
         restes = self._restes(runs)
         if restes:
             state["text"] += "\n[laissé ouvert par les missions précédentes]\n" + "\n".join(restes[:30])
@@ -1078,7 +1126,7 @@ class CoordinationService:
             except OSError:
                 found = {}
         partial = bool(known and known.get("partial"))
-        reference = self.method(project_id, runs=runs)
+        reference = self.method(project_id, runs=runs, root=root if known is None else None)
         tree = self.structure(project_id, found, None if partial else root, listing, known is None, runs, reference)
         if known is None:
             base = self._foundations(project_id, root, found, tools, tree)
@@ -1174,7 +1222,7 @@ class CoordinationService:
         framings = self.store.framings(project_id) if project_id else []
         if runs is None:
             runs = self.runs.runs(project_id) if project_id else []
-        reference = reference or self.method(project_id, runs=runs)
+        reference = reference or self.method(project_id, runs=runs, root=root if reread else None)
         items = reference["items"]
         # L'étape, son détail et le nœud de sa mission reprennent la même décision, même si une relecture échoue.
         decisions = dict(reference.get("decisions") or {})
@@ -1190,7 +1238,9 @@ class CoordinationService:
         # missions AI Coordinator, jamais présentés comme des preuves de mission.
         route = [i for i in items if i["phase"] == "route" and i["state"] != "retiré"]
         parents = {i.get("parent") for i in route if i.get("parent")}
-        feuilles = [i for i in route if i["id"] not in parents]
+        toutes, tard = [i for i in route if i["id"] not in parents], method.plus_tard(items)
+        # L'après-version n'est mis à part que si un document le dit. Un état inconnu reste dans le total, jamais dans le fait.
+        feuilles = [i for i in toutes if i["id"] not in tard]
         past = sum(i["state"] == method.PAST for i in feuilles)
         prouvees = sum(i["state"] == "terminé" for i in feuilles)
         total_feuilles = len(feuilles)
@@ -1200,6 +1250,7 @@ class CoordinationService:
             "prouvees": prouvees, "historiques": past, "sans_essai_reel": sum(map(method.sans_essai_reel, feuilles)),
             "hors_etapes": sum(i["state"] == "terminé" and i["phase"] != "route" for i in items),
             "ouvertes": total_feuilles - past - prouvees, "total": total_feuilles,
+            "inconnues": sum(i["state"] == method.INCONNU for i in feuilles), "plus_tard": len(toutes) - len(feuilles),
         }
         steps = [i for i in feuilles if i["state"] != method.PAST]
         en_attente = [i for i in feuilles if i["state"] in ("à tester", "à vérifier", "à intégrer")]
@@ -1235,7 +1286,8 @@ class CoordinationService:
                                              attente=attente)
             except Exception:  # vue informative : une lecture impossible ne la casse pas
                 ecarts = ()
-        nodes = method.outline(items, [{**r, "message": self.message(r)} for r in runs], self._proven, framings, lot_title,
+        nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
+                                        "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"]))} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)
@@ -1256,7 +1308,8 @@ class CoordinationService:
                 "vision_full": next((method.sources_de(i["text"])[0].split(" Raison : ")[0] for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": method.nommer(prochaine["text"], 100) if prochaine else "",
                 "analysis": analysis, "empty": not items,
-                "incoherences": ecarts, "changes": changes, "waiting": waiting}
+                "incoherences": ecarts, "changes": changes, "waiting": waiting,
+                "perimees": sum(bool(i.get("relu")) and not i["relu"]["etat"] for i in items)}
 
     # --------------------------------------------------- nettoyage local
 

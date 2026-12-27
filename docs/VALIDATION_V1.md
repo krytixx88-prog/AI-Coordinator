@@ -237,12 +237,12 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 17 h 35, version 1.1.0rc23 installée : 11 critères qualifiés sur 12, soit 91,7 %.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
+**État au 27 décembre 2026, 18 h, version 1.1.0rc23 installée : 12 critères qualifiés sur 12.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
 
 | Niveau | Critères | Suite |
 |---|---|---|
-| **Qualifié** (11) | QF1, QF2, QF3, QF4, QF5, QF6, QF7, QF8, QF10, QF11, QF13 | QF1 : [fondations validées](#qf1-fondations-de-ficsit-ai-validées-27-décembre-2026) ; QF3 : [rotation des sauvegardes](#rotation-contrôlée-par-codex-qf3) ; QF8 : avec les risques acceptés ; QF10 : sur ses conditions révisées |
-| **À finir avant la sortie** (1) | QF9 | [Critères de sortie restants](#mission-d60-résultat-et-livraison-regroupée-27-décembre-2026) ; QF9 : [principe d'affichage commun](#qf9-principe-daffichage-commun-27-décembre-2026) |
+| **Qualifié** (12) | QF1, QF2, QF3, QF4, QF5, QF6, QF7, QF8, QF9, QF10, QF11, QF13 | QF1 : [fondations validées](#qf1-fondations-de-ficsit-ai-validées-27-décembre-2026) ; QF3 : [rotation des sauvegardes](#rotation-contrôlée-par-codex-qf3) ; QF8 : avec les risques acceptés ; QF10 : sur ses conditions révisées |
+| **À finir avant la sortie** | — | [Conditions de clôture](#conditions-de-clôture-vérifiées-le-27-décembre-2026) |
 | **Hors périmètre V1, non validé** | QF12 | [Après la V1](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026) |
 
 Le relevé suivant est gardé pour l'historique.
@@ -296,6 +296,76 @@ Décisions laissées à l'utilisateur : intégrer, envoyer, trancher un conflit 
 Règle des trois missions : **décision de l'utilisateur, 24 décembre 2026**. Compte actuel : 0 sur 3.
 
 **Ensuite, amélioration continue.** Plus de nouveau chantier de structure : chaque changement part d'un défaut constaté, d'une mesure de la télémétrie ou d'une demande de l'utilisateur, avec un test qui échoue avant et réussit après. Un critère qui redescend rouvre seulement son domaine.
+
+#### Conditions de clôture vérifiées le 27 décembre 2026
+| Condition | Constat | État |
+|---|---|---|
+| 1. Critères qualifiés | 12 sur 12 ; QF12 hors du périmètre V1, décision de l'utilisateur | **Remplie** |
+| 2. Trois missions réelles consécutives réussies depuis l'application installée, sans aide | **Deux depuis le dernier écart** : `432e532c` (FICSIT AI, copie) et `050995b0` (PC Optimizer, intégrée). Entre elles, la rotation `3b3f6997`, arrêtée volontairement et terminée autrement. Avant, `bfaeac7e` : résultat juste, mais commande de tests corrigée à la main. La mission `6e385f88` ne compte pas : lancée par un script | **Non remplie à la lettre** : une troisième mission, ou l'accord écrit de l'utilisateur |
+| 3. Plusieurs IA et contrôle indépendant | [Rotation](#rotation-contrôlée-par-codex-qf3) : écrite par Claude, contrôlée par Codex, sur le moteur de l'application. PC Optimizer : Claude et Codex, mais le contrôleur avait écrit une partie | **Remplie** au titre de QF3 ; non réunie dans une des missions du point 2 |
+| 4. Aucun défaut connu ne perd de données, ne sort du dossier de mission ni n'engage de dépense | Aucun connu. Risques restants de MXC [acceptés](#risques-restants-de-mxc-acceptés-qf8) | **Remplie** |
+| 5. Version contrôlée installée ; publication décidée par l'utilisateur | rc23 installée ; [suite complète](#suite-complète-du-jalon-final-27-décembre-2026) | Décision attendue |
+
+#### Suite complète du jalon final, 27 décembre 2026
+Copie propre du commit `0cd5b2e`, celui de la rc23 installée. Preuves : `~/.ai-coordinator/qualification/jalon-v1-20261227`.
+
+| Mode | Résultat | Durée |
+|---|---|---|
+| Sans MXC | **920 réussis, 2 ignorés, aucun échec** | 17 min 28 |
+| Avec MXC | **918 réussis, 4 ignorés, aucun échec** | 26 min 25 |
+
+#### Structure affichée à 0 %, diagnostic du 27 décembre 2026
+Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualification V1 « À réaliser », avancement 0 %. **Diagnostic fait sur une copie des données, aucun code corrigé.** Le calcul est exact pour ce qu'il lit : 0 étape terminée sur 2. Ce qu'il lit n'est pas à jour.
+
+| Cause | Preuve |
+|---|---|
+| 1. Une mission arrêtée dont le travail est déjà dans le projet laisse toujours son étape « À vérifier », quelles que soient ses preuves | Règle fixe dans `coordination.method`. Reconnue prouvée, la même étape donnerait « terminé » et 50 % |
+| 2. Même livrée, elle ne serait pas prouvée : l'indicateur exige que tous les tests passent | Dans MXC, 206 tests d'AI Coordinator ont échoué dans cette mission. Sur une autre mission du jour, les 212 échecs étaient les mêmes avant et après la modification. Aucune mission lançant toute la suite de ce projet ne peut donc être dite prouvée |
+| 3. Le travail fait hors de l'application installée lui est inconnu | Quatre commits de la rotation après la mission (`e4207b2` à `f5d18e0`), contrôle par Codex, et mission `6e385f88` : absents de ses données, qui ne contiennent qu'une mission pour ce projet |
+| 4. Une étape sans mission ne change que par une relecture confirmée | « Qualification de la V1 » vient du cadrage de 12 h 31 et n'a pas bougé. L'alerte « documents changés » ne peut pas s'afficher : elle compare à une reprise, et ce projet n'en a jamais eu |
+
+**Résultat de « Compléter »** (`bbb97860`, 18 h 17, sept minutes, réponse de Codex) : 263 éléments proposés, **non validés**. Effet simulé sans rien enregistrer :
+
+| Point | Constat |
+|---|---|
+| Avancement | 84 étapes faites sur 169, soit 50 % |
+| Étapes « À réaliser » | 68, dont **49 sans état donné par l'IA** : l'application écrit alors « À réaliser » sans le dire. Exemple : « Lots 1 à 6 annoncés terminés » deviendrait « À réaliser » |
+| Rotation | Toujours « À vérifier » |
+| Qualification V1 | « En cours », onze critères : exact selon les documents publiés, déjà dépassé par la validation de QF9 |
+| Prochaine étape | Un audit prévu après la V1. 24 étapes de l'après-V1 comptent dans l'avancement |
+
+**Cause 5, établie ainsi** : un état absent est lu comme « à réaliser » (`method.reference`), au lieu d'être dit inconnu.
+
+**Correction acceptée par l'utilisateur le 27/12, faite dans la 1.1.0rc24**, avec deux précautions : justifier les échecs préexistants, ne jamais gonfler l'avancement par les états inconnus
+1. Une mission close dont le travail est dans le projet est jugée sur ses preuves, comme une mission livrée.
+2. Un échec plus ancien que la mission n'empêche plus la preuve, seulement si chaque test en échec est nommé, échouait déjà sur la version d'avant et n'est pas dans un fichier de la mission. La justification est écrite dans le détail de l'étape. Un échec nouveau, instable, non lancé ou jamais comparé empêche toujours la preuve.
+3. Un état absent est dit « État non précisé », jamais « À réaliser ». Il **reste dans le total** et n'est jamais compté comme fait : l'en sortir aurait fait monter le pourcentage.
+4. L'avancement et la prochaine étape portent sur la version en cours. Une étape n'est mise à part que si une lecture la déclare « plus tard » ; sinon elle reste dans le total.
+5. À chaque changement du projet, l'application compare sans IA les documents cités par chaque étape. Elle reprend seule un état écrit sans ambiguïté, avec la mention « selon vos documents » ; sinon elle marque l'étape « à actualiser ». Seuls un état écrit en entier dans la colonne d'état d'un tableau et une case cochée sont repris. « Terminé, sauf un essai » ne l'est pas.
+
+| Vérification | Constat | Nature |
+|---|---|---|
+| Écrans | 72 sur 72 | Tests automatiques |
+| Référentiel, cadrage, reprise | 114 sur 114 | Tests automatiques, dont 25 nouveaux |
+| Rotation `3b3f6997` | Reste « À vérifier », raison dite : échecs jamais comparés un par un | Copie des vraies données |
+| `432e532c` et `bfaeac7e` | Prouvées : un test et 41 remarques, déjà là avant, nommés ou comptés | Copie des vraies données |
+| Proposition `bbb97860` | 49 étapes « État non précisé » au lieu de « À réaliser », toujours 84 sur 169 | Copie des vraies données |
+| FICSIT AI, 141 étapes | 5 éléments à actualiser, aucun état changé à tort ; 2 s la première fois | Copie des vraies données |
+
+**À vérifier en réel** : la troisième mission, puis une nouvelle lecture d'AI Coordinator avec les nouvelles consignes. La proposition `bbb97860` a été écrite avec les anciennes : ne pas la valider.
+
+**Limite** : un travail fait hors de l'application ne sera jamais dit « prouvé par une mission », seulement constaté dans le projet ou déclaré par un document.
+
+#### Publication de la V1 sur main, préparée le 27 décembre 2026
+**Rien n'est publié : accord final de l'utilisateur attendu.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
+
+À l'accord, dans cet ordre, avec arrêt au premier écart :
+1. Passer la version de `1.1.0rc23` à `1.1.0`, sans autre changement de code, puis fabriquer l'installateur.
+2. Éprouver l'aller-retour à part, sauvegarder, installer la 1.1.0 ; retour possible à la rc23.
+3. Avancer `main` jusqu'à ce commit, sans force, et poser l'étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
+4. Vérifier que la demande de fusion n° 1 est close par cette avance ; mettre à jour son titre, qui parle encore de la 1.0.1.
+
+La suppression définitive de la quarantaine reste une décision séparée. **Observé, non bloquant** : Codex n'a pas pu lire les fichiers du projet à trois étapes de PC Optimizer ; l'application a relayé seule vers Claude. Suivi dans [Git et parallélisme](INTELLIGENCE_ADAPTATIVE_POST_V1.md#exploitation-intelligente-de-git-27-décembre-2026).
 
 ### Essais isolés de la rc12, 24 décembre 2026
 Vraies IA (Claude seul autorisé), données et projets séparés. Le programme lancé est celui fabriqué dans `dist`, identique fichier par fichier à la rc12 installée ; celle-ci n'a pas été touchée. Rien n'a été cliqué : ces essais ne comptent pas parmi les trois missions de clôture.
@@ -1134,7 +1204,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 |---|---|---|
 | QF3 | Rien : [qualifié le 27/12](#rotation-contrôlée-par-codex-qf3) | — |
 | QF4 | Rien : [qualifié le 27/12](#mission-convoyeur-vertical-résultat-du-27-décembre-2026) | — |
-| QF9 | Remarques du 27/12 sur la page Demande [corrigées](#qf9-page-demande-harmonisée-27-décembre-2026), installées dans la rc22. Avis du 27/12 : **ergonomie globalement satisfaisante**, améliorations visuelles restantes non bloquantes. [Trois défauts signalés](#qf9-mission-restée-suspendue-et-page-outils-27-décembre-2026), corrigés et installés dans la rc23 ; confirmation de l’utilisateur | Utilisateur |
+| QF9 | Remarques du 27/12 sur la page Demande [corrigées](#qf9-page-demande-harmonisée-27-décembre-2026), installées dans la rc22. Avis du 27/12 : **ergonomie globalement satisfaisante**, améliorations visuelles restantes non bloquantes. [Trois défauts signalés](#qf9-mission-restée-suspendue-et-page-outils-27-décembre-2026), corrigés et installés dans la rc23. **Qualifié le 27/12**, réserves de l’utilisateur levées | — |
 | QF1 | Rien : [qualifié le 27/12](#qf1-fondations-de-ficsit-ai-validées-27-décembre-2026) | — |
 | QF8 | Rien : [qualifié le 27/12](#risques-restants-de-mxc-acceptés-qf8) | — |
 | QF10 | Rien : [conditions révisées, qualifié le 27/12](#qf10-révisé-selon-lusage-réel-décision-du-27-décembre-2026) | — |
@@ -1288,7 +1358,7 @@ Même livraison : une relance partielle des tests garde leurs noms d’origine (
 Vérifié avec des IA simulées et un projet jetable : trois nouveaux tests d’écran, neuf écrans relus, dont la plus petite fenêtre. 469 tests ciblés réussis (68 sur l’écran principal, 46 sur les autres écrans, 355 sur le cadrage et les modules qui en dépendent). La suite entière reste pour le jalon final.
 
 #### QF9, mission restée suspendue et page Outils, 27 décembre 2026
-Avis de l’utilisateur sur la rc22 : ergonomie globalement satisfaisante, améliorations visuelles restantes non bloquantes. Trois défauts signalés, **corrigés, installés dans la [rc23](PACKAGING_V1.md)**. Vu dans l’application installée : la mission de rotation s’est close seule une minute après l’ouverture. La page Outils reste à regarder par l’utilisateur.
+Avis de l’utilisateur sur la rc22 : ergonomie globalement satisfaisante, améliorations visuelles restantes non bloquantes. Trois défauts signalés, **corrigés, installés dans la [rc23](PACKAGING_V1.md)**. Vu dans l’application installée : la mission de rotation s’est close seule une minute après l’ouverture. **QF9 validé par l’utilisateur sous deux réserves, levées le 27/12** : l’essai de Gitleaks, fait seul par la rc23 installée à 17 h 34 (présent, version 8.30.1, un point signalé, la fausse alerte connue) ; le détail de GitHub Actions, « Pertinent » et « Rien à installer » lus dans la fenêtre installée, texte complet relu avec le même code sur une copie des données : facultatif, 45 fichiers de test, aucune automatisation, conclusion sans mission ni IA.
 
 | Constat | Cause | Correction |
 |---|---|---|

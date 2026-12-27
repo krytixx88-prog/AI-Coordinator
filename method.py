@@ -45,7 +45,9 @@ def dependances_de(texte):
 # Reprise d'un projet existant : la cible décrit l'élément tel que ses documents le donnent.
 # « @k3 ; dans @k ; après @k2 ; à tester ; preuve validé hors jeu ; priorité avant F1 »
 ETATS = {'à réaliser': 'ouvert', 'en cours': 'en cours', 'à tester': 'à tester', 'à vérifier': 'à tester',
-         'bloqué': 'bloqué', 'suspendu': 'suspendu', PAST: PAST}
+         'bloqué': 'bloqué', 'suspendu': 'suspendu', PAST: PAST, 'non précisé': 'non précisé'}
+INCONNU = 'non précisé'     # nobody said where this stands: neither to do nor done
+PLUS_TARD = 'plus tard'     # the documents place it after the version being finished
 REPERE = re.compile(r'@[\w.-]+')
 FAIT = (PAST, 'terminé')
 OUVERTS = ('ouvert', 'en cours', 'à tester', 'à vérifier', 'à intégrer')
@@ -61,7 +63,7 @@ ATTENDU = {'prévu': 'pas encore livrée', 'à intégrer': 'livrée, pas encore 
 def cible(target):
     """What the third field of a line says; ``inconnu`` keeps what was not understood."""
     lu = {'id': None, 'repere': None, 'ici': False, 'dans': None, 'apres': None, 'etat': None,
-          'preuve': '', 'priorite': '', 'inconnu': [], 'releve': [], 'simple': ';' not in target and '@' not in target and not re.match(r'\s*R\d', target)}
+          'preuve': '', 'priorite': '', 'plus_tard': False, 'inconnu': [], 'releve': [], 'simple': ';' not in target and '@' not in target and not re.match(r'\s*R\d', target)}
     for part in filter(None, (p.strip() for p in target.split(';'))):
         mot, _, reste = part.partition(' ')
         mot, bas = mot.lower().rstrip(':'), part.lower()
@@ -72,6 +74,8 @@ def cible(target):
             continue
         if bas == HERE:
             lu['ici'] = True
+        elif bas == PLUS_TARD:
+            lu['plus_tard'] = True
         elif bas in ETATS:
             lu['etat'] = ETATS[bas]
         elif re.fullmatch(r'm\d+', bas):
@@ -98,7 +102,7 @@ def ecrire_cible(lu):
     return ' ; '.join(filter(None, (
         lu['id'], lu['repere'], HERE if lu['ici'] else '', lu['dans'] and 'dans ' + lu['dans'],
         None if lu['apres'] is None else 'après ' + (', '.join(lu['apres']) or '-'),
-        noms.get(lu['etat']), lu['preuve'] and 'preuve ' + lu['preuve'],
+        noms.get(lu['etat']), PLUS_TARD if lu['plus_tard'] else '', lu['preuve'] and 'preuve ' + lu['preuve'],
         lu['priorite'] and 'priorité ' + lu['priorite']))) or '-'
 
 
@@ -108,13 +112,41 @@ def rang(texte):
     return int(trouve.group(1)) if trouve else None
 
 
+RELISIBLES = ('ouvert', 'en cours', 'à tester', 'bloqué', 'suspendu', PAST, INCONNU)     # states that come from documents
+
+
+def actualiser(items, relus):
+    """States the documents state today, on the elements that cite them. Never a proof by a mission."""
+    for item in items:
+        relu = relus.get(item['id'])
+        if relu and item['state'] in RELISIBLES:
+            item['relu'] = relu
+            if relu['etat']:
+                item['state'], item['proof'] = relu['etat'], relu['dit']
+
+
+def plus_tard(items):
+    """Ids the documents explicitly place after the current version, with everything inside them."""
+    par_id, trouves = {i['id']: i for i in items}, set()
+    for item in items:
+        haut, vus = item, set()
+        while haut is not None and haut['id'] not in vus:
+            if haut.get('plus_tard'):
+                trouves.add(item['id'])
+                break
+            vus.add(haut['id'])
+            haut = par_id.get(haut.get('parent'))
+    return trouves
+
+
 def next_step(items):
     """Prochaine étape utile : priorité déclarée d'abord, sinon l'ordre du référentiel.
 
     Seules les feuilles de la feuille de route comptent : un parent dont un
     sous-chantier reste ouvert n'est pas « la » prochaine étape.
     """
-    route = [i for i in items if i['phase'] == 'route' and i['state'] in OUVERTS]
+    route, tard = [i for i in items if i['phase'] == 'route' and i['state'] in OUVERTS], plus_tard(items)
+    route = [i for i in route if i['id'] not in tard] or route      # the version being finished comes first
     parents = {i.get('parent') for i in items if i.get('parent')}
     connus = {i['id']: i for i in items}
     feuilles = [(rang, i) for rang, i in enumerate(route) if i['id'] not in parents]
@@ -166,8 +198,9 @@ write one line per chantier, one per sub-chantier, and one per remaining task or
 documents list separately; never merge several of them into one line. For these lines the target
 is a list separated by " ; " in which only what the documents state appears:
 "@k3" a short marker you choose, unique in this answer; "dans @k" the parent (marker, or id of an
-active element); "après @k2, @k4" the elements that must come first; one state among à réaliser, en
-cours, à tester, bloqué, suspendu, acquis; "preuve ..." the level of evidence or status in the
+active element); "après @k2, @k4" the elements that must come first; always one state among à réaliser, en
+cours, à tester, bloqué, suspendu, acquis, non précisé (what the documents do not say, never « à réaliser » by
+default); "plus tard" when they place it after the version being finished; "preuve ..." the level of evidence or status in the
 project's own few words (annoncé, testé hors ligne, validé par l'utilisateur...); "priorité ..." the
 priority in the project's own words, with its number if it has one. Example:
 "route | ajouter | @k3 ; dans @k ; après @k2 ; à tester ; preuve testé hors ligne | K3 : Import des
@@ -176,7 +209,7 @@ own names, never ids. Order the lines as the project orders its next steps. For 
 reference whose state changed, use modifier with the target "M4 ; en cours ; preuve ...". Use acquis only
 when a project document or test already shows it done; never use terminer for work done before the import.
 Historical achievements are not AI Coordinator missions: keep the two apart. Never mark as acquis
-something only planned, or announced without evidence: leave it "-" and say why. Put real absences
+something only planned, or announced without evidence: write non précisé and say why. Put real absences
 in critique."""
 
 
@@ -273,6 +306,8 @@ def reference(framings, outcome=lambda framing_id: None):
     for framing in sorted(approved, key=lambda f: f['decided_at']):
         reperes, a_relier, suite = {}, [], outcome(framing['id'])
         attendu = suite in ATTENDU or suite == 'abandonné'
+        # A takeover describes what exists: a step it gives no state to is unknown, never « to do ».
+        muet = INCONNU if (framing.get('idea') or '').strip().startswith(REPRISE) else 'ouvert'
         for line in framing['payload'].get('method', []):
             phase, action, target, text = (p.strip() for p in line.split('|', 3))
             trace = {'action': action, 'text': text, 'framing': framing['id'], 'at': framing['decided_at'],
@@ -286,7 +321,8 @@ def reference(framings, outcome=lambda framing_id: None):
                     if not lu['simple']:
                         items[key] = {'id': key, 'phase': phase, 'text': text, 'history': [trace],
                                       'parent': None, 'depends': (),
-                                      'state': 'ouvert' if attendu and phase == 'route' else lu['etat'] or 'ouvert'}
+                                      'state': 'ouvert' if attendu and phase == 'route' else lu['etat'] or (muet if phase == 'route' else 'ouvert'),
+                                      'plus_tard': lu['plus_tard']}
                         trace['claims'] = trace['claims'] or lu['ici']
                         if lu['ici']:
                             items[key]['state'] = _state(suite)
@@ -300,7 +336,7 @@ def reference(framings, outcome=lambda framing_id: None):
                                   'parent': parent,
                                   'priority': priorite_de(text), 'depends': dependances_de(text),
                                   'state': _state(suite) if target == HERE else
-                                  PAST if target == PAST else 'ouvert'}
+                                  PAST if target == PAST else muet if phase == 'route' else 'ouvert'}
                 continue
             if item['state'] == 'retiré':
                 continue  # a removed element comes back only by being added again
@@ -314,7 +350,7 @@ def reference(framings, outcome=lambda framing_id: None):
             if action == 'modifier':
                 item.pop('prevu', None)
             if action == 'modifier' and lu:
-                item.update(text=text, state=lu['etat'] or item['state'])
+                item.update(text=text, state=lu['etat'] or item['state'], plus_tard=lu['plus_tard'])
                 _preciser(item, lu)
                 a_relier.append((item, lu))
             elif action == 'modifier':
@@ -433,6 +469,7 @@ def describe(lines, items):
                 lu['dans'] and 'Dans : ' + names.get(lu['dans'], lu['dans']),
                 lu['apres'] and 'Après : ' + ', '.join(names.get(r, r) for r in lu['apres']),
                 lu['etat'] and 'État : ' + SOURCE_STATES.get(lu['etat'], ('À réaliser',))[0],
+                lu['plus_tard'] and 'Prévu après la version en cours',
                 lu['preuve'] and 'Selon vos documents : ' + lu['preuve'],
                 lu['priorite'] and 'Priorité : ' + lu['priorite'])))
             text += f' ({facts})' if facts else ''
@@ -538,7 +575,8 @@ ITEM_STATES = {'terminé': ('Prouvé par une mission', 'ok'), 'à vérifier': ('
                'à intégrer': ('Livré, à intégrer', 'wait'), 'retiré': ('Retiré', 'none'), PAST: ('Déjà réalisé', 'set'),
                ACCEPTE: ('Intégré, réserves acceptées', 'set'),
                'en cours': ('En cours', 'info'), 'à tester': ('À tester', 'wait'),
-               'bloqué': ('Bloqué', 'blocked'), 'suspendu': ('Suspendu', 'hold')}
+               'bloqué': ('Bloqué', 'blocked'), 'suspendu': ('Suspendu', 'hold'),
+               INCONNU: ('État non précisé', 'none')}
 SOURCE_STATES = ITEM_STATES
 OPEN_STATES = {'route': ('À réaliser', 'none'), 'livraison': ('À prouver', 'none')}
 PHASE_TONES = {'renseignée': 'set', 'terminée': 'ok', 'vérifiée': 'ok', 'atteinte': 'ok', 'en cours': 'info', 'à établir': 'none'}
@@ -668,7 +706,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
     ``found`` ({phase: files}) and ``proposed`` (method lines awaiting an answer) keep a project that is
     not initialised here apart from a project without foundations.
     ``issue`` of a delivered mission: ``proven``'s answer, or ACCEPTE; the phases are always measured by ``proven``."""
-    found, index = found or {}, liens(items)
+    found, index, tard = found or {}, liens(items), plus_tard(items)
     issue = issue or proven
     proposals = [[p.strip() for p in line.split('|', 3)] for line in proposed]
 
@@ -701,15 +739,22 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
     def accepte(run):
         return run['state'] == 'delivered' and proven(run) != 'prouvé' and issue(run) == ACCEPTE
 
+    def constat(run):
+        """Why checks that failed do, or do not, count against this mission."""
+        etabli, dits = run.get('echecs') or (True, [])
+        return [('Échecs plus anciens que la mission' if etabli else 'Preuve incomplète', '\n'.join(dits))] if dits else []
+
     def mission(run):
         reserve = accepte(run)
-        state = {'delivered': ('Livrée et prouvée', 'ok') if proven(run) == 'prouvé' else
+        dedans = run['state'] == 'cancelled' and run.get('integre')
+        state = (('Dans le projet, prouvée', 'ok') if proven(run) == 'prouvé' else ('Dans le projet, à vérifier', 'wait')) if dedans else {
+                 'delivered': ('Livrée et prouvée', 'ok') if proven(run) == 'prouvé' else
                  ('Livrée, réserves acceptées', 'set') if reserve else ('Livrée, à vérifier', 'wait'),
                  'running': ('En cours', 'info'), 'cancelled': ('Arrêtée', 'none')}.get(
                      run['state'], ('En attente', 'wait'))
         needs = known.get(run['framing_id'], {}).get('payload', {}).get('dependencies') or []
         return {'id': run['id'], 'label': title(run['title']), 'state': state[0], 'tone': state[1], 'children': [],
-                'runs': [run['id']], 'lines': [('Résultat', run['message']),
+                'runs': [run['id']], 'lines': [('Résultat', run['message']), *constat(run),
                                                *([('Dépendances connues', '\n'.join(needs))] if needs else []),
                                                *([('Prochaine validation', ACCEPTE_SUITE)] if reserve else [])]}
 
@@ -719,6 +764,9 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             item['phase'], ('Repris de vos documents', 'info') if item['id'] in repris else ('Validé par vous', 'set'))
         if sans_essai_reel(item):
             state, tone = ITEM_STATES['à vérifier']
+        relu = item.get('relu')
+        if relu and not relu['etat'] and item['state'] in ('ouvert', 'en cours', INCONNU):
+            state, tone = 'À actualiser', 'wait'
         value = {'terminé': 100, 'ouvert': 0}.get(item['state'])
         current = next((r for r in linked if r['state'] in ACTIVE), None)
         if item['state'] in OUVERTS and item['state'] not in ('à vérifier', 'à intégrer') and current is not None:
@@ -730,6 +778,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                  else 'Aucune : décision validée, modifiable par un nouveau cadrage.',
                  PAST: 'Aucune : réalisé avant l’import, d’après le document cité. Aucune mission ne l’a vérifié.',
                  'en cours': 'Une mission livrée, testée et contrôlée.',
+                 INCONNU: 'Un état écrit dans vos documents, une actualisation ou une mission. En attendant, rien n’est compté comme fait.',
                  'à tester': 'L’essai annoncé par vos documents, puis une mission si un défaut apparaît.',
                  'bloqué': 'La levée du blocage décrit dans vos documents.',
                  'suspendu': 'Votre décision de reprendre.',
@@ -745,6 +794,12 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         faits = [('Contenu', texte), *([('Modification prévue', f"{sources_de(prevu['text'])[0].partition(' Raison : ')[0]}\nÉtat : {prevu['ou']}.")] if prevu else []),
                  *([('Raison', raison)] if raison else []),
                  ('Sources', '\n'.join(sources) or 'Aucun document cité.')]
+        if relu:
+            faits.append(('État relu dans vos documents' if relu['etat'] else 'À actualiser', relu['dit']))
+        if item['state'] in ('à vérifier', 'terminé'):
+            faits += [c for r in linked for c in constat(r)]
+        if item['id'] in tard:
+            faits.append(('Calendrier', 'Prévu après la version en cours, compté à part.'))
         if item.get('parent') in labels:
             faits.append(('Fait partie de', labels[item['parent']]))
         if current is not None and item['state'] in OUVERTS:

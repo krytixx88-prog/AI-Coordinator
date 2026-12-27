@@ -2584,6 +2584,44 @@ class Orchestrator:
         return found
 
     @staticmethod
+    def earlier_failures(run):
+        """(True, what was compared) when every failing check is shown to fail for reasons older than the mission,
+        else (False, what is missing). Nothing is presumed: named tests, all of them, seen failing on the original version."""
+        before = {r['command']: r for r in run['baseline'] or []}
+        ours = {f.replace('\\', '/').lower() for step in run['plan'] or [] for f in step.get('files') or []}
+        said, missing = [], []
+        for r in (run['tests'] or {}).get('results', []):
+            if r['status'] == 'passed':
+                continue
+            name = r.get('tool') or clip(re.sub(r'^.*[\\/]([^\\/ ]+)\.exe\b', r'\1', r['command']), 90)
+            names = r.get('deja_avant') or []
+            if r.get('enceinte') or r['status'] != 'failed':
+                missing.append(f'{name} : n’a pas pu aller au bout.')
+            elif 'nouveaux' in r:
+                tests = [n for n in names if '::' in n]
+                if r['nouveaux'] or r.get('instables') or not names or set(r.get('failed') or ()) - set(names):
+                    missing.append(f'{name} : des échecs ne sont pas expliqués par la version d’avant.')
+                elif any(n.split('::')[0].replace('\\', '/').lower() in ours for n in tests):
+                    missing.append(f'{name} : un test des fichiers de la mission échoue, même s’il échouait avant.')
+                elif tests and not re.search(r'\b[1-9]\d* passed', r.get('output', '')):
+                    missing.append(f'{name} : aucun test réussi ne prouve ce travail.')
+                else:
+                    said.append(f'{name} : {len(tests) or " ".join(names)}{" échec(s), les mêmes" if tests else ""} sur la version d’avant '
+                                f'({run["base_sha"][:7]}), aucun nouveau' + (f' : {", ".join(tests[:20])}' if tests else '')
+                                + (f' et {len(tests) - 20} autres' if len(tests) > 20 else '') + '.')
+            elif r.get('tool') and r['command'] in before:
+                url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == r['tool']), None)
+                now, then = findings(url, r.get('output', '')), findings(url, before[r['command']].get('output', ''))
+                then = 0 if before[r['command']]['status'] == 'passed' else then
+                if now is None or then is None or now > then:
+                    missing.append(f'{name} : comparaison avec la version d’avant impossible ou défavorable.')
+                else:
+                    said.append(f'{name} : {now} remarque(s), {then} avant la mission.')
+            else:
+                missing.append(f'{name} : échecs jamais comparés un par un à la version d’avant.')
+        return (False, missing) if missing else (True, said)
+
+    @staticmethod
     def _reserves(run):
         return [f'Un critère du cadrage se contredit, à vous de trancher : {c["criterion"]} ({c["evidence"]}).'
                 for c in (run['review'] or {}).get('criteria', []) if c['status'] == 'contradictory'] + [

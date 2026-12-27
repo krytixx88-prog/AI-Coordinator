@@ -133,6 +133,32 @@ def test_progress_includes_history_and_separates_missions(desk):
     assert av['projet_pct'] == 50 and av['missions_pct'] == 0
 
 
+def test_unknown_states_stay_in_the_total_and_never_in_what_is_done(desk):
+    service = desk(Scripted('dev'))
+    payload = framing(lots=[], method=['route | ajouter | @a ; acquis | Fait [TASKS.md]', 'route | ajouter | @b ; preuve annoncé | Muet [TASKS.md]',
+                                       'route | ajouter | @c ; à réaliser | Reste [TASKS.md]', 'route | ajouter | @d ; acquis ; plus tard | Ensuite [TASKS.md]'])
+    ident = desk.store.add_framing(service.project, "Reprendre l'existant : tout", payload)
+    desk.store.decide_framing(ident, 'approved', 'test', 'accord')
+    av = service.structure(service.project)['avancement']
+    assert (av['total'], av['historiques'], av['inconnues'], av['ouvertes'], av['plus_tard']) == (3, 1, 1, 2, 1)
+    assert av['projet_pct'] == 33      # not 50: what nobody stated is not taken out to look better
+
+
+def test_a_mission_closed_because_its_work_is_already_there_is_judged_on_its_proofs(monkeypatch):
+    desk = _bureau(monkeypatch)
+    desk.engine.integrated = lambda run_id: 'Intégré dans dev'
+    run = _livree(state='cancelled', accepted=None)
+    run['review'] = {'verdict': 'approved', 'criteria': [{'criterion': 'c', 'status': 'met'}]}
+    run['tests'] = {'results': [{'command': 'pytest', 'status': 'passed'}]}
+    reference, tree, etapes = _vue(desk, run)
+    assert reference['items'][0]['state'] == 'terminé' and etapes['M1']['children'][0]['state'] == 'Dans le projet, prouvée'
+    run['tests'] = {'results': [{'command': 'pytest', 'status': 'failed'}]}
+    reference, tree, etapes = _vue(desk, run)
+    assert reference['items'][0]['state'] == 'à vérifier' and etapes['M1']['children'][0]['state'] == 'Dans le projet, à vérifier'
+    desk.engine.integrated = lambda run_id: ''
+    assert _vue(desk, run)[0]['items'][0]['state'] == 'ouvert'
+
+
 def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
     root, prompts = desk.root, []
     lines = ['vision | ajouter | - | Une calculatrice', 'route | ajouter | - | Addition',
@@ -585,6 +611,7 @@ def _bureau(monkeypatch, reserves=lambda run: ([RESERVE], []), dedans=True):
     desk.engine = SimpleNamespace(reserves=reserves, integrated=lambda run_id: '')
     desk.store = SimpleNamespace(framings=lambda project_id: ACCORD)
     desk.runs = SimpleNamespace(author=lambda framing_id: None)
+    desk._anciens, desk._relus = {}, {}
     monkeypatch.setattr(desk, '_dans_le_projet', lambda run: dedans)
     monkeypatch.setattr(desk, '_registres', lambda project_id, aussi='': [])
     monkeypatch.setattr(desk, '_lire_manifeste', lambda project_id: None)

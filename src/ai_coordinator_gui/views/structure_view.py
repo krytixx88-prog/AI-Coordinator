@@ -278,13 +278,15 @@ class StructureView(QWidget):
             parts = [(av["prouvees"], "Vérifiées par une mission", "status_ok" if av["prouvees"] else "text_primary"),
                      (av["historiques"], "Réalisées selon vos documents", "text_primary"),
                      (attente, "À tester ou à intégrer", "status_wait" if attente else "text_primary"),
-                     (av["ouvertes"] - attente, "Autres étapes ouvertes", "text_primary")]
+                     (av["ouvertes"] - attente - av.get("inconnues", 0), "Autres étapes ouvertes", "text_primary"),
+                     *([(av["inconnues"], "État non précisé", "text_primary")] if av.get("inconnues") else [])]
             if parts != self._parts:
                 self._parts = parts
                 vider(self.parts)
                 self.parts.addWidget(chiffres([(str(n), caption, tone) for n, caption, tone in parts]))
             self.steps.setText(", ".join(filter(None, (
-                f"sur {plural(av['total'], 'étape')}",
+                f"sur {plural(av['total'], 'étape')}" + (" de la version en cours" if av.get("plus_tard") else ""),
+                f"{av['plus_tard']} prévue{'s' * (av['plus_tard'] > 1)} après, à part" if av.get("plus_tard") else "",
                 f"{av['sans_essai_reel']} réalisée{'s' * (av['sans_essai_reel'] > 1)} sans essai réel" if av.get("sans_essai_reel") else "",
                 f"et hors feuille de route, {plural(av['hors_etapes'], 'règle vérifiée')} par une mission" if av.get("hors_etapes") else "",
             ))))
@@ -329,6 +331,11 @@ class StructureView(QWidget):
                          + (f", et {plural(manquent, 'section')} de vos documents fondateurs "
                             + ("ne sont citées" if manquent > 1 else "n'est citée") + " par aucun élément" if manquent else "") + ". "
                          "L'actualisation ne relit que ce qui a changé.",
+                         "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
+        elif data.get("perimees"):
+            n = data["perimees"]
+            self._notice(f"{plural(n, 'élément')} du référentiel cite{'nt' * (n > 1)} un document modifié depuis, sans état écrit "
+                         "clairement. Le dernier état connu est gardé, et rien n'est compté comme fait par supposition.",
                          "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data.get("manquent"):
             self._notice(f"{plural(data['manquent'], 'section')} de vos documents fondateurs "

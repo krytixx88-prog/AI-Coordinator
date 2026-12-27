@@ -486,3 +486,106 @@ def collect_sources(root, paths=None, *, max_chars=30000):
     """Return (sources, missing) for one immutable local HEAD snapshot."""
     data = collect_project(root, max_chars=max_chars, paths=paths)
     return data['sources'], data['missing']
+
+
+# States a tracking table writes in full. Anything else is left to a reading that the user confirms.
+STATUT = re.compile(r'^(?:[ée]tats?|statuts?|status|state|avancement)\b', re.I)
+ECRITS = (('acquis', r'(?:qualifi|termin|réalis|valid)[ée]e?s?|faite?|faits|done|closed'), ('en cours', r'en cours|in progress'),
+          ('à tester', r'à (?:tester|vérifier)'), ('ouvert', r'à (?:faire|réaliser)|to ?do'),
+          ('bloqué', r'bloquée?s?|blocked'), ('suspendu', r'suspendue?s?|reportée?s?'))
+# Beside a word that says « done », any of these makes the cell more than a state: it is not read alone.
+NUANCE = re.compile(r'\b(?:partiel\w*|partly|sauf|hors|réserves?|non|pas|sans|reste\w*|attente|manqu\w*|mais|simul\w*|à \w+er)\b', re.I)
+CITE = re.compile(r'^([\w./-]+\.\w+)(?::(\d+))?$')
+
+
+def _rangees(texte):
+    """{line number: (kind, name, state cell or None, whole line)} for table rows and check boxes."""
+    lignes, sortie, tete, dans_code = texte.splitlines(), {}, None, False
+    for n, ligne in enumerate(lignes, 1):
+        nue = ligne.strip()
+        if nue.startswith(('```', '~~~')):
+            dans_code = not dans_code
+        if dans_code or not nue.startswith('|'):
+            tete = None
+            case = None if dans_code else re.match(r'^(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.+)', nue)
+            if case:
+                sortie[n] = ('case', case[2].strip(), 'fait' if case[1] != ' ' else 'à faire', nue)
+            continue
+        cellules = [c.strip() for c in nue.strip('|').split('|')]
+        if not set(nue) - set('|-: '):
+            continue
+        if tete is None:
+            tete = tuple(cellules)
+            continue
+        colonne = next((k for k, c in enumerate(tete) if STATUT.match(c.strip('*_` '))), None)
+        etat = cellules[colonne] if colonne is not None and colonne < len(cellules) else None
+        sortie[n] = (tete, cellules[0].strip('*_` '), etat, nue)
+    return sortie
+
+
+def etat_ecrit(cellule):
+    """The state a cell states by itself, or None: never a guess from a sentence."""
+    nue = re.sub(r'[*_`]', '', cellule or '').strip()
+    for etat, mots in ECRITS:
+        if re.match(rf'(?:{mots})(?!\w)', nue, re.I):
+            return None if etat == 'acquis' and NUANCE.search(nue) else etat
+    return None
+
+
+def relire_etats(root, citations):
+    """{id: {'etat', 'dit'}} for the elements whose cited document says something else now. Git and text only, no AI.
+
+    ``citations``: (id, text, sources, UTC date of the reading, state unknown). Each source is compared with the version of
+    the project at that date; a table row is followed by its first cell, a check box by its words."""
+    revision, documents = inventaire(root)
+    bases, tables, trouves = {}, {}, {}
+
+    def rangees(oid):
+        if oid not in tables:
+            texte = blobs(root, [oid])[oid].decode('utf-8', 'replace')
+            tables[oid] = (_rangees(texte), texte.splitlines())
+        return tables[oid]
+
+    for ident, texte, sources, date, muet in citations:
+        if date not in bases:
+            base = _git(root, 'rev-list', '-1', f'--before={date} +0000', revision).stdout.decode('ascii').strip()
+            bases[date] = {} if not base else {
+                r.split(b'\t', 1)[1].decode('utf-8', 'replace'): r.split()[2].decode('ascii')
+                for r in _arbre(str(root), base).split(b'\0') if r}
+        lus, perimes = [], []
+        for source in sources:
+            cite = CITE.match(source)
+            avant = cite and bases[date].get(cite[1])
+            if not avant:
+                continue              # nothing to compare with: nothing is concluded
+            chemin, ligne = cite[1], int(cite[2] or 0)
+            apres = documents.get(chemin, ('', 0))[0]
+            if not ligne:
+                if apres != avant:
+                    perimes.append(chemin)
+                continue
+            vieilles, brut = rangees(avant)
+            ancienne = brut[ligne - 1].strip() if 0 < ligne <= len(brut) else ''
+            if not ancienne:
+                continue
+            nouvelles, brut = rangees(apres) if apres else ({}, [])
+            change = apres != avant and ancienne not in {x.strip() for x in brut}
+            if not change and not muet:
+                continue
+            rangee = vieilles.get(ligne)
+            nom = rangee and rangee[1]
+            suivies = [(n, r) for n, r in nouvelles.items() if rangee and r[0] == rangee[0] and r[1] == nom]
+            # The row must be about this element: a line that moved could otherwise lend it another one's state.
+            connue = nom and re.search(rf'(?<!\w){re.escape(nom)}(?!\w)', texte, re.I)
+            etat = etat_ecrit(suivies[0][1][2]) if connue and len(suivies) == 1 else None
+            if etat:
+                lus.append((etat, f'{chemin}:{suivies[0][0]}', ' '.join(re.sub(r'[*_`]', '', suivies[0][1][2]).split())[:240]))
+            elif change:
+                perimes.append(source)
+        if lus and len({e for e, _, _ in lus}) == 1 and not perimes:
+            trouves[ident] = {'etat': lus[0][0], 'dit': f'{lus[0][2]} ({lus[0][1]})'}
+        elif lus or perimes:
+            ou = list(dict.fromkeys(perimes or [s for _, s, _ in lus]))
+            trouves[ident] = {'etat': None, 'dit': 'Modifié depuis la dernière lecture, sans état écrit clairement : ' + ', '.join(ou[:5])
+                              + (f' et {len(ou) - 5} autres' if len(ou) > 5 else '') + '. Le dernier état connu est gardé.'}
+    return trouves

@@ -491,6 +491,43 @@ Mesurer temps total, débit, charge CPU, mémoire, disque, concurrence, durée p
 
 Rattacher les propositions d'amélioration aux règles d'autonomie graduée et d'interpellation intelligente. Les protections, tests obligatoires et seuils de qualification ne sont jamais modifiables par apprentissage autonome. Aucun développement ni nouvelle suite de qualification déclenchés par cette documentation.
 
+## Exploitation intelligente de Git, 27 décembre 2026
+Demande de l'utilisateur, rattachée à l'optimisation existante (axes 1 et 2, lots A, B, D et F). **Après la V1, aucun développement avant.** But : aller plus vite à plusieurs IA sans perdre la stabilité, la traçabilité ni les accords.
+
+**Audit du code, 27 décembre 2026**
+
+| Sujet | Déjà en place, à réutiliser | Limite |
+|---|---|---|
+| Isolation | Copie privée et branche par mission ; le projet n'est modifié qu'à l'intégration, sur accord | Même parcours pour une retouche d'une ligne et pour un gros chantier |
+| Travaux parallèles | Les étapes sans dépendance ni fichier commun s'écrivent ensemble, chacune dans sa copie ; deux à la fois, trois si le forfait et les durées le permettent (`levels`, `pace`) | Dans une même mission seulement. Fichiers comparés par nom ; une étape sans liste de fichiers attend seule |
+| Conflits | Entre étapes : l'étape est refaite à la suite. Avec le projet : réunion sur une copie, tests rejoués, puis nouvelle version (`reconcile`) | Découverts à la réunion, pas prévus avant. Rien ne signale que deux missions ouvertes visent les mêmes fichiers |
+| Relecture croisée | Contrôle par une autre IA quand il y en a une ; contrôle final obligatoire | Profondeur peu liée au risque réel du changement |
+| Demande de fusion | Une par mission, sur accord, branche de la mission seule, jamais de force | Les avis et vérifications laissés sur GitHub ne sont pas relus |
+| Tests | Tests voisins d'abord ; un résultat n'est repris que pour la même version | Rejoués après chaque réunion, même sans fichier commun |
+
+**Premier gain mesuré**, mission `050995b0` (PC Optimizer, six étapes) : 71 min 30 de réalisation cumulée faites en 53 min, soit 18 min gagnées, environ 26 %. La préparation du plan a pris 9 min 38. Aucun conflit. **Frein constaté** : trois essais de Codex se sont arrêtés sans rien écrire, faute de pouvoir lire les fichiers du projet, et Claude a repris le travail. Cause à établir avant d'augmenter le parallélisme.
+
+**Stratégie attendue, choisie par l'application et expliquée en une phrase**
+
+| Mission | Parcours |
+|---|---|
+| Petite, réversible, bien testée | Une étape, tests touchés, contrôle léger, livraison. Pas de demande de fusion sauf souhait |
+| Courante | Branche de mission, tests touchés puis suite utile, contrôle habituel |
+| Grande, parties indépendantes | Étapes ou missions parallèles, fichiers réservés à l'avance, réunion dans l'ordre des dépendances, une seule suite complète à la fin |
+| Sensible ou structurante | Branche isolée, contrôle par une IA qui n'a rien écrit, demande de fusion si le projet est sur GitHub, intégration après accord explicite |
+
+« Livraison directe » veut dire un parcours plus court, jamais une écriture sans copie, sans test ou sans accord.
+
+**À réaliser, dans cet ordre**
+1. Mesurer temps d'attente, conflits, tests rejoués et relais, avec la télémétrie existante.
+2. Établir et corriger la cause des arrêts de Codex ci-dessus.
+3. Prévoir les conflits : comparer les fichiers des missions ouvertes avant de lancer, puis essayer la réunion sur une copie sans attendre la fin.
+4. Lancer ensemble des missions indépendantes d'un même projet, dans la limite du PC et des forfaits.
+5. Ne rejouer que les tests touchés par la réunion ; suite complète une fois, sur la version finale.
+6. Relire les avis et vérifications d'une demande de fusion et proposer la correction ; rien n'est envoyé ni fusionné sans accord.
+
+**Réussi si**, sur au moins trois missions à parties indépendantes comparées à la même demande faite à la suite : durée réduite d'au moins 25 % ; qualité égale au contrôle caché ; pas plus d'appels d'IA que 10 % en plus ; aucun test nécessaire omis ; chaque changement rattaché à sa mission et à son IA. Sur une petite mission : aucune étape ajoutée. **Refusé si** : travail perdu ou écrasé, envoi de force, fusion ou écriture sur une branche stable sans accord. Seuils proposés, à confirmer après la première mesure.
+
 ## Ordre proposé après V1
 Priorités de l'utilisateur, critères mesurables et répartition : [ROADMAP](ROADMAP.md#trois-priorités-après-la-qualification-v1). Le lot C passe en premier en cas de concurrence.
 
