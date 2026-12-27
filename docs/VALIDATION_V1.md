@@ -1062,7 +1062,7 @@ Décision du 27 décembre 2026, prioritaire sur les anciens scénarios de lancem
 - Utiliser les simulations et tests locaux pour les vérifications reproductibles. Réutiliser les preuves valides sans omettre les contrôles de sécurité, de fiabilité et de non-régression requis.
 
 #### Mission D60, préparée le 27 décembre 2026
-**Non lancée : l'utilisateur supervise les quotas et décide du départ.** Première mission de la règle ci-dessus : corriger D60 dans AI Coordinator, avec la rc17 installée. La préparer ne qualifie rien. D61 et l'affichage des étapes interrompues rejoignent la même livraison finale, hors de cette mission.
+**Lancement annoncé par l'utilisateur, résultat à venir.** Première mission de la règle ci-dessus : corriger D60 dans AI Coordinator, avec la rc17 installée. La préparer ne qualifie rien. D61 et l'affichage des étapes interrompues rejoignent la même livraison finale, hors de cette mission.
 
 - **Copie isolée** : `Documents\AI-Coordinator-D60`, branche `mission/d60`, départ `8c40edd`. Son dépôt distant est le dossier local, pas GitHub.
 - **Chantier de Codex** (`perf/tests-rc17`, `c0ab8c8`) : aucun fichier commun avec le code visé, `method.py`, `coordination.py` et `test_method.py`. Il modifie en revanche `orchestrator.py`, interdit à cette mission, et `tests/test_gui_coordination.py`, que la mission lance sans avoir à le modifier.
@@ -1087,6 +1087,8 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 **Tests ciblés, éprouvés dans l'enceinte MXC** : 26 réussis, 24 dans `test_method.py` et 2 sur les écrans, 21 et 16 s. Cinq autres essais lancent une mission simulée, donc une enceinte dans l'enceinte, et y échouent déjà avant toute modification : quatre dans `test_method.py`, un dans `test_gui_coordination.py`. Ils sont écartés de la mission, pas supprimés : à passer hors enceinte après elle, avec la suite complète avant toute livraison.
 
 **Contrôle caché, écrit avant l'essai** (`mission-d60/controle.py`), 18 points sur une copie des données réelles de Convoyeur : code actuel 11, solution témoin 18, solution naïve qui se fie à tout accord 8.
+
+**Départ** : décidé par l'utilisateur le 27 décembre vers 9 h 36, sans attendre le renouvellement de Codex, selon le [principe de continuité](COORDINATION.md#sélection-et-repli). L'application choisit les IA ; si Codex manque, une autre poursuit et QF3 reste ouvert. Relevé à 9 h 36, fenêtres de cinq heures : Claude 7 %, Codex 74 %, crédits payants de Claude 5,29 $.
 
 **Estimation peu sûre**, corrections comprises : Claude 3 à 6 appels, Codex 1 à 3. **Mesures** : QF3, QF4 et QF9 aux conditions déjà fixées ; pour QF10, durées, temps humain et consommation, sans gain démontrable faute de référence comparable.
 

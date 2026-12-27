@@ -17,6 +17,7 @@ Exigences validées :
 - **Espace projet** : demande libre, missions, résultats et outils compatibles du projet sélectionné, au même endroit.
 - **Huit actions** : auditer, contrôler le code, vérifier les tests, consolider le dépôt, optimiser, vérifier la documentation, nettoyer, rechercher des outils. Elles alimentent le parcours existant, sans exécution parallèle.
 - **Catalogue actif** : il influence réellement le raisonnement, la sélection et l'utilisation des outils.
+- **Continuité** : principe fondamental, le développement continue malgré l'indisponibilité d'une IA ([règle et limites](COORDINATION.md#sélection-et-repli)).
 - **Fiabilité** : reprise automatique sans frais, erreurs distinguées, contrôle qualité renforcé.
 - **Outils** : choix selon les technologies, besoins, capacités, autorisations et ressources. Recherche publique avec licence, sécurité, maturité, compatibilité, maintenance et coûts vérifiés avant toute proposition au catalogue.
 - **Nettoyage** : vérifiable, réversible, validé avant suppression.

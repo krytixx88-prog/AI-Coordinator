@@ -66,6 +66,12 @@ signalait déjà des points avant la mission ne la bloque que s'il en signale da
 réflexion : les adopter passe par une mission.
 
 ## Sélection et repli
+**Principe fondamental : le développement continue malgré l'indisponibilité d'une IA** (utilisateur, 27 décembre 2026).
+- Aucune attente de renouvellement tant qu'une autre IA autorisée, disponible et assez compétente peut prendre l'étape. L'application choisit et bascule seule.
+- La mission n'attend que s'il ne reste personne. Elle reprend dès qu'une IA suffisante revient, sans attendre le forfait de la première, application ouverte.
+- Sans seconde IA pour contrôler, la mission continue et le contrôle est annoncé non indépendant. QF3 reste alors ouvert.
+- La continuité ne passe jamais avant la sécurité, le niveau exigé ou l'absence de dépense. Avec des crédits payants actifs ou d'état inconnu, aucun nouvel appel à Claude ou Codex dès 90 % du forfait. Un appel déjà parti peut dépasser ce point : une dépense constatée chez Claude l'arrête ensuite.
+
 Chaque étape reçoit un niveau minimal, puis va au plus petit modèle suffisant. Aucune IA n'est appelée
 pour choisir. Le modèle et la raison du choix sont enregistrés, affichés dans Missions et repris dans le rapport.
 
