@@ -5,6 +5,7 @@ import pytest
 
 import orchestrator
 from agents import ADVANCED, ECONOMY, STANDARD, AgentError, AgentPool, AgentStatus, ClaudeAgent, CodexAgent, Model
+from test_agents import agent_workspace  # noqa: F401
 from test_orchestrator import FIX, Scripted, good, step, world  # noqa: F401
 from test_reliability import raising, service
 
@@ -205,22 +206,22 @@ def test_waiting_never_loops(world):
         assert desk.resume_due() == []
 
 
-def test_real_agents_send_the_chosen_model(monkeypatch, tmp_path):
+def test_real_agents_send_the_chosen_model(monkeypatch, agent_workspace):
     from test_agents import TOOL, asked
     claude, sent = ClaudeAgent(TOOL), []
     monkeypatch.setattr('agents.run_process', lambda argv, **k: (sent.append(asked(argv, k)), (1, '', 'x'))[1])
     for level, model in ((ECONOMY, 'haiku'), (STANDARD, 'sonnet'), (ADVANCED, 'opus')):
         with pytest.raises(AgentError):
-            claude.fitted(level).run('x', cwd=tmp_path)
+            claude.fitted(level).run('x', cwd=agent_workspace)
         assert sent[-1][sent[-1].index('--model') + 1] == model
     codex = CodexAgent('codex.exe')
     monkeypatch.setattr(CodexAgent, '_check_shield', lambda self: None)
     monkeypatch.setattr(CodexAgent, 'status', lambda self: AgentStatus('ready', 'ok', paid_credits=False))
     with pytest.raises(AgentError):
-        codex.fitted(STANDARD).run('x', cwd=tmp_path)
+        codex.fitted(STANDARD).run('x', cwd=agent_workspace)
     assert sent[-1][sent[-1].index('-m') + 1] == 'gpt-6.2-sol'
     with pytest.raises(AgentError):
-        codex.fitted(ADVANCED).run('x', cwd=tmp_path)
+        codex.fitted(ADVANCED).run('x', cwd=agent_workspace)
     assert '-m' not in sent[-1]
 
 
