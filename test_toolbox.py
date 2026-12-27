@@ -3,6 +3,8 @@ import sys
 
 import pytest
 
+from pathlib import Path
+
 import toolbox
 from catalogue import Catalogue
 from toolbox import mission_tools, offers, prepare, settle
@@ -46,7 +48,7 @@ def test_a_validated_local_program_becomes_a_real_command(catalogue, tmp_path, m
     catalogue.modifier(ruff['id'], statut='valide', justification='ok')
     monkeypatch.setattr(toolbox, 'project_python', lambda root: None)
     monkeypatch.setenv('AI_COORDINATOR_OUTILS', str(tmp_path / 'outils'))
-    monkeypatch.setattr(shutil, 'which', lambda name: 'C:/outils/ruff.exe' if name == 'ruff' else None)
+    monkeypatch.setattr(shutil, 'which', lambda name, **_: 'C:/outils/ruff.exe' if name == 'ruff' else None)
     checks = lambda: mission_tools({'tools': ['Ruff | utiliser | x']}, catalogue, tmp_path)['checks']
     # Without rules of the project, only probable errors: style is never turned into corrections.
     assert checks() == [{'name': 'Ruff', 'argv': ['C:/outils/ruff.exe', 'check', '--no-cache', '--select', 'E9,F', '.'], 'url': RUFF, 'only': '.py'}]
@@ -103,7 +105,7 @@ def test_installed_is_not_used_until_a_mission_really_ran_it(tmp_path, monkeypat
     from ai_coordinator_gui.services.coordination import CoordinationService
     from coordinator import Store
     monkeypatch.setenv('AI_COORDINATOR_OUTILS', str(tmp_path / 'outils'))
-    monkeypatch.setattr(shutil, 'which', lambda name: 'C:/outils/ruff.exe' if name == 'ruff' else None)
+    monkeypatch.setattr(shutil, 'which', lambda name, **_: 'C:/outils/ruff.exe' if name == 'ruff' else None)
     (tmp_path / 'a.py').write_text('x = 1\n')
     desk, root = CoordinationService(Store(tmp_path / 'p.db'), tmp_path / 'd', []), str(tmp_path)
     ruff = lambda: next(t for t in desk.tool_choices('p', root) if t['nom'] == 'Ruff')
@@ -163,3 +165,50 @@ def test_a_refusal_binds_until_the_user_reconsiders_and_changes_are_shown(tmp_pa
     assert settle(['T1 | utiliser | x'], [ruff()])[0].startswith('Ruff | écarter')
     desk.decide_tool('p', RUFF, 'candidat', root=root)
     assert ruff()['decision_utilisateur'] == 'candidat'
+
+
+def test_a_program_installed_since_the_application_started_is_found(tmp_path, monkeypatch):
+    """Seen on 27/12: winget had installed Gitleaks, the open application kept its old path and said « Non installé »."""
+    import os
+    import shutil
+
+    if os.name != 'nt':
+        return
+    import winreg
+    (tmp_path / 'neuf').mkdir()
+    (tmp_path / 'neuf' / 'gitleaks.exe').write_bytes(b'')
+    monkeypatch.setenv('PATH', str(tmp_path))
+    monkeypatch.setenv('AI_COORDINATOR_OUTILS', str(tmp_path / 'outils'))
+    monkeypatch.setattr(winreg, 'QueryValueEx', lambda key, name: (r'%SystemRoot%;' + str(tmp_path / 'neuf'), 2))
+    assert shutil.which('gitleaks') is None
+    assert Path(toolbox.command(toolbox.GITLEAKS, tmp_path)[0]) == tmp_path / 'neuf' / 'gitleaks.EXE'
+    (tmp_path / 'neuf' / 'gitleaks.exe').unlink()
+    assert toolbox.command(toolbox.GITLEAKS, tmp_path) is None
+
+
+def test_github_actions_is_concluded_from_the_project_alone(tmp_path):
+    import subprocess
+
+    say = lambda: toolbox.fit({'url': toolbox.ACTIONS, 'nom': 'GitHub Actions', 'utilisable': False}, {'python'}, toolbox.named_in(tmp_path), root=tmp_path)
+    sh = lambda *args: subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True)
+    assert say()[0] == toolbox.USELESS                               # no repository at all
+    sh('init', '-q')
+    assert say()[0] == toolbox.USELESS                               # not on GitHub
+    sh('remote', 'add', 'origin', 'https://github.com/x/y.git')
+    assert say()[0] == toolbox.USELESS and 'test' in say()[1]        # nothing to run
+    (tmp_path / 'test_a.py').write_text('')
+    sh('add', 'test_a.py')
+    found, why = say()
+    assert found == toolbox.FIT and '1 fichier de test' in why and 'Facultatif' in why
+    flows = tmp_path / '.github' / 'workflows'
+    flows.mkdir(parents=True)
+    (flows / 'publie.yml').write_text('on: push\njobs: {a: {steps: [{run: echo}]}}')
+    assert say()[0] == toolbox.USED and 'aucun lancement de tests' in say()[1]
+    (flows / 'tests.yml').write_text('on: push\njobs: {a: {steps: [{run: python -m pytest -q}]}}')
+    assert say()[0] == toolbox.USED and 'à chaque envoi (.github/workflows/tests.yml)' in say()[1]
+
+
+def test_a_possible_secret_says_where_never_what():
+    said = 'Finding:     token=REDACTED\nSecret:      REDACTED\nRuleID:      generic-api-key\nFile:        a/b.py\nLine:        12\n\nWRN leaks found: 1\n'
+    assert toolbox.kinds(toolbox.GITLEAKS, said) == [(1, 'SECRET', 'secret possible dans a/b.py, ligne 12')]
+    assert toolbox.findings(toolbox.GITLEAKS, said) == 1

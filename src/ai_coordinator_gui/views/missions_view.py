@@ -472,7 +472,7 @@ class MissionsView(QWidget):
         service = self._vm.coordination
         for run in closed[:PAGE]:
             state = "Intégrée" if run["state"] == "delivered" and run["head_sha"] != run["base_sha"] else (
-                "Sans changement" if run["state"] == "delivered" else RUN_STATES[run["state"]])
+                "Sans changement" if run["state"] == "delivered" else "Déjà dans le projet" if service.engine.integrated(run["id"]) else RUN_STATES[run["state"]])
             planned = service.planned_control(run["id"])
             line = QHBoxLayout()
             line.addWidget(label(f"{datetime.fromtimestamp(run['created_at']):%d/%m %H:%M} · {state} · {service.titre(run)}"

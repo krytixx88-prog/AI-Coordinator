@@ -237,13 +237,13 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 16 h 45, version 1.1.0rc22 installée : 11 critères qualifiés sur 13.**
+**État au 27 décembre 2026, 17 h 30, version 1.1.0rc22 installée : 11 critères qualifiés sur 12, soit 91,7 %.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
 
 | Niveau | Critères | Suite |
 |---|---|---|
 | **Qualifié** (11) | QF1, QF2, QF3, QF4, QF5, QF6, QF7, QF8, QF10, QF11, QF13 | QF1 : [fondations validées](#qf1-fondations-de-ficsit-ai-validées-27-décembre-2026) ; QF3 : [rotation des sauvegardes](#rotation-contrôlée-par-codex-qf3) ; QF8 : avec les risques acceptés ; QF10 : sur ses conditions révisées |
 | **À finir avant la sortie** (1) | QF9 | [Critères de sortie restants](#mission-d60-résultat-et-livraison-regroupée-27-décembre-2026) ; QF9 : [principe d'affichage commun](#qf9-principe-daffichage-commun-27-décembre-2026) |
-| **Reporté, non validé** (1) | QF12 | [Après la V1](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026) |
+| **Hors périmètre V1, non validé** | QF12 | [Après la V1](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026) |
 
 Le relevé suivant est gardé pour l'historique.
 
@@ -1134,7 +1134,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 |---|---|---|
 | QF3 | Rien : [qualifié le 27/12](#rotation-contrôlée-par-codex-qf3) | — |
 | QF4 | Rien : [qualifié le 27/12](#mission-convoyeur-vertical-résultat-du-27-décembre-2026) | — |
-| QF9 | Remarques du 27/12 sur la page Demande [corrigées](#qf9-page-demande-harmonisée-27-décembre-2026), installées dans la rc22 ; avis de l’utilisateur | Utilisateur |
+| QF9 | Remarques du 27/12 sur la page Demande [corrigées](#qf9-page-demande-harmonisée-27-décembre-2026), installées dans la rc22. Avis du 27/12 : **ergonomie globalement satisfaisante**, améliorations visuelles restantes non bloquantes. [Trois défauts signalés](#qf9-mission-restée-suspendue-et-page-outils-27-décembre-2026), corrigés, à installer | Installation, puis utilisateur |
 | QF1 | Rien : [qualifié le 27/12](#qf1-fondations-de-ficsit-ai-validées-27-décembre-2026) | — |
 | QF8 | Rien : [qualifié le 27/12](#risques-restants-de-mxc-acceptés-qf8) | — |
 | QF10 | Rien : [conditions révisées, qualifié le 27/12](#qf10-révisé-selon-lusage-réel-décision-du-27-décembre-2026) | — |
@@ -1157,7 +1157,7 @@ Aucune incohérence signalée, aucun document changé depuis la lecture. Structu
 #### QF12, reporté après la V1, décision du 27 décembre 2026
 **Décision de l'utilisateur** : « je décide de reporter la qualification de l'installation sur un autre PC. Elle ne doit plus bloquer la sortie V1. »
 
-- **Statut** : QF12 reste **partiel**, non validé. Condition et seuil inchangés. Le compte reste sur 13 critères ; la sortie de la V1 dépend des 12 autres.
+- **Statut** : QF12 reste **partiel**, non validé. Condition et seuil inchangés. Hors du périmètre V1 et du compte, décision de l’utilisateur du 27/12 : la qualification se lit sur les 12 autres critères.
 - **Prouvé sur ce PC** : mises à jour jusqu'à la rc19 sans perte, sauvegarde, retour à la version précédente et désinstallation, avec les vrais installateurs ([PACKAGING_V1.md](PACKAGING_V1.md)).
 - **Non prouvé** : installation, ouverture et désinstallation sur un PC qui n'a jamais eu l'application ni ses outils. Un composant manquant ou un blocage de Windows n'y serait découvert qu'à l'essai. À dire avant toute remise de l'installateur à une autre personne.
 - **Conservé sans changement** : installateur, sauvegarde avant chaque version, retour arrière, anciens installateurs.
@@ -1286,6 +1286,19 @@ Le cadrage demande désormais à l’IA de préciser qui peut trancher chaque po
 Même livraison : une relance partielle des tests garde leurs noms d’origine (`--rootdir=.`), ce qui évite de prendre d’anciens échecs pour de nouveaux.
 
 Vérifié avec des IA simulées et un projet jetable : trois nouveaux tests d’écran, neuf écrans relus, dont la plus petite fenêtre. 469 tests ciblés réussis (68 sur l’écran principal, 46 sur les autres écrans, 355 sur le cadrage et les modules qui en dépendent). La suite entière reste pour le jalon final.
+
+#### QF9, mission restée suspendue et page Outils, 27 décembre 2026
+Avis de l’utilisateur sur la rc22 : ergonomie globalement satisfaisante, améliorations visuelles restantes non bloquantes. Trois défauts signalés, **corrigés dans le dépôt, pas encore dans la version installée**.
+
+| Constat | Cause | Correction |
+|---|---|---|
+| Rotation des sauvegardes « Suspendue » après son intégration | La mission `3b3f6997` a été mise en pause, son travail repris par la mission `38a8d39b`, sur une copie du dépôt, puis intégré. La rc22 ne cherchait une intégration faite ailleurs que pour une mission livrée | Une mission arrêtée est close si toute sa réalisation est finie et déjà dans le projet : « Travail déjà dans votre projet ». Elle ne compte pas comme prouvée. Une réalisation inachevée ou une reprise promise n’est jamais close |
+| Gitleaks installé mais « Non installé » | winget ajoute le dossier au chemin de Windows ; l’application ouverte garde l’ancien. De plus, rien ne relisait la page | Le chemin enregistré par Windows est relu. La page se met à jour seule en quelques secondes et note la version |
+| GitHub Actions sans conclusion | Seule la présence d’un fichier d’automatisation était cherchée ; sinon, renvoi vers une mission | Conclusion tirée du projet : dépôt relié à GitHub, tests présents, automatisations et ce qu’elles lancent. Sans clic, sans mission, sans IA |
+
+**Automatisé** : un outil présent, utile et jamais essayé l’est de lui-même à l’ouverture de la page, sur une copie, sauf si une mission travaille. Installer et autoriser restent des décisions de l’utilisateur.
+
+**Vérifié en réel**, sur copie des données : la mission de rotation est la seule close ; Gitleaks 8.30.1 trouvé avec l’ancien chemin, essayé en moins d’une seconde ; FICSIT AI « déjà exploité », AI Coordinator « facultatif », PC Optimizer « non nécessaire ». Gitleaks signale un secret possible dans AI Coordinator : **fausse alerte**, un jeton inventé dans `tests/test_gui_services.py`. La conclusion disait alors « rien de grave » : elle demande désormais de vérifier d’abord. **Limite** : Semgrep, sans essai automatique possible, reste « à évaluer ». **Tests** : 72 sur l’écran principal, 104 sur le moteur et le référentiel, 14 sur les outils, tous réussis ; la suite entière reste pour le jalon final.
 
 #### QF9, anomalies, confirmations et titres, 27 décembre 2026
 Derniers retours de l’utilisateur, réunis dans QF9 et la rc22, sans nouveau chantier. L’existant a été relu avant toute modification.

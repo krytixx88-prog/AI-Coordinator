@@ -24,6 +24,44 @@ Décision utilisateur du 24 décembre 2026. Cible normative, non preuve de réal
 - Paramètres : réglages à effet réel, conséquences compréhensibles, protections inchangées.
 - Cadrage : synthèse, recommandation, arbitrages nécessaires, réponse libre et confirmation explicite selon UX_CADRAGE_V1_0_1.
 
+## Aide pédagogique cyan
+Exigence de l'utilisateur du 27 décembre 2026. **Objectif : se servir d'AI Coordinator seul, sans accompagnement extérieur.** Précise UX1, UX5 et UX6, ainsi que la règle de couleur déjà écrite sous [QF9](VALIDATION_V1.md#qf9--harmonisation-visuelle-et-compréhension-immédiate-retour-utilisateur-rc16). Réalisation après la qualification V1.
+
+**Ce que dit une aide**, seulement ce qui est utile à cet endroit :
+1. À quoi sert la fonction.
+2. Pourquoi elle est utile.
+3. Ce que l'application fait toute seule.
+4. Ce que l'utilisateur doit faire, et pourquoi. S'il n'y a rien à faire, le dire.
+
+**Règles**
+- Une à trois phrases courtes, sans mot technique ; un mot inévitable est expliqué sur place.
+- Le cyan est réservé à l'aide. Ambre : attention ; rouge : blocage ; bleu : action ou progression. Un risque ou une décision ne s'écrit jamais en cyan.
+- Icône et titre avec la couleur, jamais la couleur seule. Même composant partout.
+- Une aide par sujet et par écran, jamais une répétition de ce qui est visible. Elle se replie, reste repliée, et se rouvre au même endroit.
+- Elle dépend de la situation : premier usage, attente, blocage, travail livré non intégré.
+
+**Audit du code, 27 décembre 2026**
+
+| Constat | Suite |
+|---|---|
+| **Aucune aide cyan n'existe** : ni couleur dans le thème, ni composant. La règle de QF9 n'est pas réalisée sur ce point | Une teinte cyan nettement distincte du bleu d'action `#8DB5E5`, et un seul composant commun |
+| Les explications sont surtout dans une trentaine de bulles, visibles seulement au survol de la souris | Garder la bulle pour un détail ; ce qui est nécessaire pour comprendre devient visible |
+| Quelques phrases grises existent (Projet, Projets, Qualité, Outils, Demande) ; rien sur Structure, Agents IA et Paramètres | Reprendre ces phrases dans l'aide commune au lieu d'en ajouter d'autres ; compléter les écrans qui n'en ont pas |
+
+**Sujets à couvrir en premier**
+
+| Écran | À expliquer |
+|---|---|
+| Projet | Ce qui se passe après l'envoi d'une demande ; rien n'est modifié avant votre accord |
+| Demande | Pourquoi un accord est demandé ; différence entre une décision et un point que l'application vérifiera seule |
+| Missions | « Livrée » : prête, pas encore dans votre projet. « Intégrée » : elle y est. Suspendue, réserve, contrôle indépendant |
+| Structure | Différence entre prévu, à vérifier et prouvé |
+| Agents IA | Quota, reprise automatique, repli sur une autre IA, aucun crédit payant |
+| Outils | Présent, autorisé et utile sont trois choses différentes ; l'essai se fait sur une copie |
+| Qualité et Paramètres | Ce que les tests montrent ; effet de chaque réglage ; à quoi sert l'enceinte de protection |
+
+**Réussi si** : une personne débutante dit, devant chaque écran et sans aide extérieure, à quoi il sert et quoi faire ; aucune phrase en double sur un même écran ; aucune aide indispensable au seul survol ; à la plus petite fenêtre, l'action principale reste visible ; contraste vérifié.
+
 ## Discipline de conception et validation
 Avant chaque modification : identifier intention utilisateur, information utile, action naturelle, automatisation autorisée, états et erreurs, composants réutilisables, preuves attendues. Écarter toute complexité sans bénéfice démontrable. Auditer le code et les captures actuelles avant correction ; tracer CONSERVÉ / À CORRIGER / NON PROUVÉ avec source et lot. Les spécifications ne prouvent pas la conformité.
 Rattacher les écarts aux lots R5/R6 et PLAN_COORDINATION existants, notamment clôture Windows ; ne pas interrompre les travaux concurrents ni ouvrir de chantier parallèle. Les améliorations futures suivent les mêmes contrats.

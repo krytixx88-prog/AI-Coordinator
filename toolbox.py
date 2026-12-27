@@ -56,8 +56,12 @@ PROFILES = {
     'https://github.com/semgrep/semgrep': ('projet', 'Repère des défauts et des failles dans de nombreux langages.'),
     'https://github.com/features/actions': ('projet', 'Lance les tests sur GitHub à chaque envoi.')}
 # Installed and allowed is not used: only the project's own files or a mission that ran it prove use.
+ACTIONS = 'https://github.com/features/actions'
+_TESTS = re.compile(r'\b(pytest|unittest|tox|nox|ctest|jest|vitest|(?:npm|pnpm|yarn|dotnet|cargo|go|mvn|gradlew?)\s+(?:run\s+)?test|automation runtests?)\b')
+_TEST_FILE = re.compile(r'(?i)(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go)|[^/]*\.(test|spec)\.[jt]sx?|[^/]*tests?\.(cs|java|kt|cpp))$')
 USED, READY, FIT, STUDY, USELESS = 'déjà exploité', 'prêt à servir', 'pertinent', 'à évaluer', 'non nécessaire'
 RUFF = 'https://github.com/astral-sh/ruff'
+GITLEAKS = 'https://github.com/gitleaks/gitleaks'
 # Without rules of its own, a project is only told about probable errors, never about style.
 RUFF_ERRORS = ['--select', 'E9,F']
 KINDS = {'F401': 'import inutile', 'F841': 'variable inutile', 'F821': 'nom peut-être inexistant',
@@ -83,6 +87,24 @@ def tools_folder():
     return Path(os.environ.get('AI_COORDINATOR_OUTILS', str(Path.home() / '.ai-coordinator' / 'outils')))
 
 
+def on_path(program):
+    """Where Windows finds this program now. An open application keeps the path it was started with: a program
+    installed since, by winget for example, is only named in the path Windows records."""
+    found = shutil.which(program)
+    if found or os.name != 'nt':
+        return found
+    import winreg
+
+    folders = []
+    for hive, key in ((winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'), (winreg.HKEY_CURRENT_USER, 'Environment')):
+        try:
+            with winreg.OpenKey(hive, key) as opened:
+                folders.append(os.path.expandvars(winreg.QueryValueEx(opened, 'Path')[0]))
+        except OSError:
+            continue
+    return shutil.which(program, path=os.pathsep.join(folders)) if folders else None
+
+
 def command(url, root):
     """Trusted argv when the checker is present on this computer, else None."""
     checker = CHECKERS.get(url)
@@ -94,7 +116,7 @@ def command(url, root):
         return [python, '-m', program, *args] if python else None
     local = Path(python).with_name(program + '.exe') if python else None
     own = tools_folder() / program / 'Scripts' / (program + '.exe')
-    found = (str(local) if local and local.is_file() else str(own) if own.is_file() else shutil.which(program))
+    found = (str(local) if local and local.is_file() else str(own) if own.is_file() else on_path(program))
     if found and url == RUFF and not _own_ruff_rules(root):
         args = [*args[:-1], *RUFF_ERRORS, args[-1]]
     return [found, *args] if found else None
@@ -128,6 +150,8 @@ def _own_ruff_rules(root):
 def trial_command(url, root):
     """The same check for a trial, with its findings grouped by kind when the tool can do it."""
     argv = command(url, root)
+    if argv and url == GITLEAKS:
+        return [*argv, '--verbose', '--no-color']      # says where; the secret itself stays hidden by --redact
     return [*argv[:-1], '--statistics', argv[-1]] if argv and url == RUFF else argv
 
 
@@ -135,6 +159,8 @@ def kinds(url, output):
     """[(count, code, words)] of a trial, probable failures first; empty when the report does not say."""
     if url == RUFF:
         rows = [(int(n), code, KINDS.get(code, name)) for n, code, name in re.findall(r'(?m)^\s*(\d+)\s+([A-Z]+\d+)\s+\[.\]\s+(\S+)', output)]
+    elif url == GITLEAKS:
+        rows = [(1, 'SECRET', f'secret possible dans {f}, ligne {n}') for f, n in re.findall(r'(?m)^File:\s+(.+?)\s*\nLine:\s+(\d+)', output)]
     else:
         seen = re.findall(r'Issue: \[(\w+):([\w-]+)\]', output)
         rows = [(seen.count(pair), pair[0], pair[1].replace('_', ' ')) for pair in dict.fromkeys(seen)]
@@ -203,9 +229,38 @@ def named_in(root):
     return texts
 
 
-def fit(tool, technologies, texts, trial=None, runs=None):
+def automation(root, texts):
+    """(status, reason) of GitHub Actions here, read in the project itself: its automations, its tests, where it is kept. No mission, no AI."""
+    from reflection import git
+
+    flows = {f: text for f, text in texts.items() if f.startswith('.github/workflows')}
+    testing = [f for f, text in flows.items() if _TESTS.search(text)]
+    if testing:
+        often = 'à chaque envoi' if any('push' in flows[f] or 'pull_request' in flows[f] for f in testing) else 'à la demande ou à heure fixe'
+        return USED, f'Le projet l’utilise déjà : ses tests sont lancés sur GitHub {often} ({", ".join(testing)}).'
+    if not (Path(root) / '.git').exists():
+        return USELESS, 'Le projet n’est pas relié à GitHub : cet outil ne peut pas y servir.'
+    try:
+        remotes = git(root, 'remote', '-v')
+        tests = sum(bool(_TEST_FILE.search(f)) for f in git(root, '-c', 'core.quotePath=false', 'ls-files').splitlines())
+    except (ValueError, OSError):
+        return STUDY, 'Le contenu du projet n’a pas pu être lu : aucune conclusion.'
+    if flows:
+        return USED, f'Le projet l’utilise déjà ({", ".join(flows)}), mais aucun lancement de tests n’y est reconnu.'
+    if 'github.com' not in remotes.lower():
+        return USELESS, 'Le projet n’est pas relié à GitHub : cet outil ne peut pas y servir.'
+    if not tests:
+        return USELESS, 'Aucun fichier de test reconnu dans le projet : il n’aurait rien à lancer aujourd’hui.'
+    return FIT, (f'Facultatif. Le projet est sur GitHub et contient {tests} fichier{"s" * (tests > 1)} de test, mais aucune automatisation. '
+                 'Vos missions lancent déjà les tests sur ce PC ; GitHub Actions les relancerait en plus à chaque envoi, sur une machine neuve. '
+                 'Gratuit pour un dépôt public ; la durée gratuite est limitée pour un dépôt privé.')
+
+
+def fit(tool, technologies, texts, trial=None, runs=None, root=None):
     """(status, reason) of a tool for this project, from local facts only; ``runs``: missions that really ran it here."""
     url, technologies = tool['url'], {t.lower() for t in technologies}
+    if url == ACTIONS and root is not None:
+        return automation(root, texts)
     checker, profile = CHECKERS.get(url), PROFILES.get(url)
     word = lambda name: next((f for f, text in texts.items() if re.search(rf'(?<![\w-]){re.escape(name)}(?![\w-])', text)), None)
     if url.endswith('/features/actions'):

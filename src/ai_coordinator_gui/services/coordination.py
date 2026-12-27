@@ -48,6 +48,7 @@ class CoordinationService:
         self._revus: dict[str, float] = {}          # dernière recherche d'une IA pour un contrôle prévu
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
+        self._essai = threading.Event()      # essai d'un outil : l'arrêter ne touche jamais une demande en cours
         self._prets: dict = {}           # tests essayés pendant la réflexion, par projet
         self.essai_avant = True
         self._watch_tried = 0.0
@@ -826,7 +827,7 @@ class CoordinationService:
 
     def message(self, run: dict) -> str:
         """Le message de la mission, tant qu'il est vrai : une fois le résultat dans le projet, l'inviter à l'intégrer serait faux."""
-        joined = self.engine.integrated(run["id"]) if run["state"] == "delivered" else ""
+        joined = self.engine.integrated(run["id"]) if run["state"] in ("delivered", "cancelled") else ""
         return joined or run["message"]
 
     @staticmethod
@@ -918,7 +919,8 @@ class CoordinationService:
         def outcome(framing_id: str) -> str | None:
             run = by_framing.get(framing_id)
             if run is None or run["state"] != "delivered":
-                return None if run is None else "abandonné" if run["state"] == "cancelled" else "prévu"
+                return None if run is None else "prévu" if run["state"] != "cancelled" else (
+                    "à vérifier" if self.engine.integrated(run["id"]) else "abandonné")
             found = decisions[run["id"]] = self._issue(run)
             return found if self._dans_le_projet(run) else {"prouvé": "à intégrer"}.get(found, "à relire")
 
@@ -1299,8 +1301,14 @@ class CoordinationService:
         for row in rows:
             study = tried.get(f"{project_id}:{row['url']}")
             row["missions"] = runs.get(row["nom"])
-            row["pertinence"], row["analyse"] = toolbox.fit(row, technologies, texts, (study or {}).get("essai"), row["missions"])
+            row["pertinence"], row["analyse"] = toolbox.fit(row, technologies, texts, (study or {}).get("essai"), row["missions"], root)
             row["evaluation"] = study if every else None
+            row["automatique"] = row["url"] == toolbox.ACTIONS
+            if row["automatique"] and every:      # relu à chaque ouverture : jamais une conclusion d'hier
+                row["evaluation"] = {"at": time.time(), "essai": None, "criteres": {}, "texte": {
+                    toolbox.USED: "Rien à faire : il sert déjà.", toolbox.USELESS: "Rien à faire : il n'apporterait rien à ce projet aujourd'hui.",
+                    toolbox.FIT: "Rien d'obligatoire : c'est un complément, à ajouter seulement si vous le souhaitez."}.get(
+                        row["pertinence"], "Le projet n'a pas pu être lu.") + "\nConclusion tirée des fichiers du projet, sans mission ni IA."}
             if every:
                 row["veille"] = self.watched(catalogue).get(row["id"], {})
                 row["installable"] = toolbox.INSTALLERS.get(row["url"])
@@ -1376,15 +1384,17 @@ class CoordinationService:
             unread = "" if notes else "\nLicence, activité et sécurité non lues : GitHub ne répond pas ou sa limite gratuite est atteinte. À relancer plus tard."
         argv, trial = toolbox.trial_command(url, root), None
         if argv:
-            self._reflection.clear()
+            self._essai.clear()
             self.refresh_history(root)
-            done = self.engine.measure(root, [argv], self._reflection)["results"][0]
+            done = self.engine.measure(root, [argv], self._essai)["results"][0]
             count = 0 if done["status"] == "passed" else toolbox.findings(url, done["output"])
             trial = {"status": done["status"], "duration_s": done["duration_s"], "findings": count,
                      "natures": toolbox.kinds(url, done["output"])[:4],
                      "extrait": done["output"][-1500:]}
+            if not tool.get("version_installee") and (got := self._version(url, root)):
+                catalogue.modifier(tool["id"], version_installee=got)
         technologies = self.technologies(root)
-        fit, why = toolbox.fit(tool, technologies, toolbox.named_in(root), trial, tool.get("missions"))
+        fit, why = toolbox.fit(tool, technologies, toolbox.named_in(root), trial, tool.get("missions"), root)
         if trial and trial["findings"] is not None:
             shown = (f"Démontré par un essai sur une copie du projet : {trial['findings']} point(s) signalé(s), à vérifier, en {trial['duration_s']:.0f} s."
                      + ("" if trial["findings"] else " Son intérêt serait surtout préventif.")
@@ -1395,7 +1405,8 @@ class CoordinationService:
             shown = ("Rien n'est encore démontré : " + ("l'outil doit d'abord être installé pour être essayé." if tool["installable"]
                                                         else "un essai demande une mission."))
         grave = sum(n for n, code, _ in (trial or {}).get("natures", ()) if code.startswith(toolbox.SERIOUS))
-        essaye = (f"Je le recommande : {grave} point(s) signalé(s) seraient de vraies pannes s'ils se confirment." if grave else
+        essaye = (f"Je le recommande, et {trial['findings']} secret(s) possible(s) sont à vérifier en premier : un vrai mot de passe ou une vraie clé devrait être remplacé."
+                  if trial and trial["findings"] and url == toolbox.GITLEAKS else f"Je le recommande : {grave} point(s) signalé(s) seraient de vraies pannes s'ils se confirment." if grave else
                   "Je le recommande pour contrôler les prochaines modifications ; rien de grave n'a été trouvé aujourd'hui." if trial and trial["findings"] else
                   "Il peut convenir ; son bénéfice reste à démontrer." if not trial or trial["findings"] is None else "Il peut être autorisé, sans urgence.")
         advice = {toolbox.USED: "Rien à faire : il sert déjà.", toolbox.USELESS: "Je ne le recommande pas pour ce projet.",
@@ -1407,6 +1418,32 @@ class CoordinationService:
                 catalogue.evaluer(tool["id"], name, value["note"], value["justification"])
         self._save("evaluations-outils.json", f"{project_id}:{url}", study)
         return study
+
+    @staticmethod
+    def _version(url: str, root: str) -> str | None:
+        """Version d'un outil installé par son propre installateur ; illisible, elle reste inconnue."""
+        import toolbox
+
+        try:
+            return toolbox.version(url, root)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return None
+
+    @staticmethod
+    def tool_there(root: str, url: str) -> bool:
+        """L'outil est-il arrivé sur ce PC ? Lecture immédiate, sans rien lancer."""
+        import toolbox
+
+        return toolbox.command(url, root) is not None
+
+    def a_essayer(self, tools: list[dict]) -> dict | None:
+        """Un outil présent, utile ici et jamais essayé : l'essai, gratuit et sur une copie, n'a pas à être demandé. Une mission en cours passe avant."""
+        import toolbox
+
+        if any(self.executing(run_id) for run_id in list(self._active)):
+            return None
+        return next((t for t in tools if t["present"] and t["installable"] and not t["evaluation"]
+                     and t["decision_utilisateur"] != "rejete" and t["pertinence"] in (toolbox.READY, toolbox.FIT)), None)
 
     def install_tool(self, root: str, url: str) -> str | None:
         """Après l'accord de l'utilisateur : installe à part du projet, puis vérifie que l'outil répond."""
@@ -1521,6 +1558,12 @@ class CoordinationService:
                 again = not self.runs.run(run_id)["resumes"]
                 self.runs.update_run(run_id, message="Le travail s'est arrêté sans prévenir.",
                                      resume_at=now if again else None)
+        for run in self.runs.runs(states=("suspended", "attention")):
+            if not run["auto_resume"] and not self.executing(run["id"]):
+                try:
+                    self.engine.settle(run["id"])
+                except (ValueError, RuntimeError, OSError):
+                    continue      # occupée ou illisible : revue au prochain passage
         for run in self.runs.runs(states=("suspended",)):
             if run["state"] != "suspended" or not run["auto_resume"] or self.executing(run["id"]):
                 continue
@@ -1876,6 +1919,10 @@ class CoordinationService:
 
     def synthese(self, run: dict, trust: dict | None = None) -> dict | None:
         """La conclusion d'une mission finie, dite une fois : verdict, résultat, points qui comptent, action. Faits enregistrés, aucune IA."""
+        if run["state"] == "cancelled" and self.engine.integrated(run["id"]):
+            return {"ton": "status_ok", "titre": "Travail déjà dans votre projet", "resultat": "", "volet": "Anomalies et remarques",
+                    "points": [("Il y est entré par un autre chemin que cette mission, qui n'est pas allée jusqu'à sa livraison.", "text_secondary")],
+                    "suite": "Aucune action requise. Il n'y a rien à reprendre."}
         if run["state"] == "cancelled":
             return {"ton": "text_secondary", "titre": "Mission arrêtée", "resultat": "", "points": [], "volet": "Anomalies et remarques",
                     "suite": "Aucune action requise. Rien n'a été ajouté à votre projet."}
@@ -2206,6 +2253,7 @@ class CoordinationService:
 
     def shutdown(self, timeout_s: float = 30.0) -> bool:
         """Suspend proprement toute activité ; elle pourra reprendre plus tard."""
+        self._essai.set()
         self.cancel_reflection()
         for thread, control in self._active.values():
             if thread.is_alive():

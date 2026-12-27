@@ -2729,6 +2729,27 @@ class Orchestrator:
                 if step['lot'] is not None:
                     self._mission(run, step['lot'], 'cancelled')
 
+    def settle(self, run_id):
+        """Close a stopped run whose work the project already holds, taken up elsewhere. The project is only read; True when closed.
+
+        Only when all its building is done: a run with lots left keeps waiting, even if its first ones were merged."""
+        with self.runs.lock(run_id):
+            run, steps = self.runs.run(run_id), self.runs.steps(run_id)
+            built = [s for s in steps if s['kind'] == 'development']
+            if (run['state'] not in ('suspended', 'attention') or run['auto_resume'] or run['head_sha'] == run['base_sha']
+                    or not built or any(s['state'] not in FINISHED_STEPS for s in built) or active(run['root'])):
+                return False
+            try:
+                if git(run['root'], 'rev-list', '-1', run['head_sha'], '--not', 'HEAD').strip():
+                    return False
+                where = git(run['root'], 'branch', '--show-current').strip() or 'votre projet'
+            except (ValueError, OSError):
+                return False      # nothing established: the mission keeps waiting
+            self.runs.event(run_id, f'Intégré dans {where} : le projet contenait déjà ce travail. Mission close.')
+            self.runs.update_run(run_id, state='cancelled', finished_at=time.time(),
+                                 message='Ce travail est déjà dans votre projet. Il n’y a rien à reprendre.')
+            return True
+
     def reliability(self, run_id):
         """The report against the recorded facts: free, local, recomputed each time."""
         run, steps = self.runs.run(run_id), self.runs.steps(run_id)

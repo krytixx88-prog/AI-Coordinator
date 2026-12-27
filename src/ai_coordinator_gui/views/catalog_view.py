@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QScrollArea, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -35,7 +35,9 @@ def presence(tool: dict) -> str:
         return "Présent"
     if tool["installable"]:
         return "Non installé"
-    return "Dans le projet" if tool["pertinence"] == "déjà exploité" else "Non vérifié"
+    if tool["pertinence"] == "déjà exploité":
+        return "Dans le projet"
+    return "Rien à installer" if tool.get("automatique") else "Non vérifié"
 
 
 def efficacite(tool: dict) -> str:
@@ -61,6 +63,8 @@ def conseil(tool: dict) -> str:
     if tool["pertinence"] == "prêt à servir":
         return ("Autorisé et installé : la prochaine mission qui modifie des fichiers concernés le lancera."
                 + ("" if tool["evaluation"] else " Vous pouvez l'essayer avant, sur une copie."))
+    if tool.get("automatique") and tool["pertinence"] == "pertinent":
+        return "Complément facultatif : rien à faire si vous n'en voulez pas."
     if place(tool) == "Interne":
         return "Relève du coordinateur lui-même, pas de votre projet."
     if tool["pertinence"] == "non nécessaire":
@@ -78,6 +82,10 @@ class CatalogView(QWidget):
     def __init__(self, viewmodel=None) -> None:
         super().__init__()
         self._vm, self._runner = viewmodel, TaskRunner(self)
+        self._essayes: set = set()      # essais lancés seuls : une seule fois par outil et par ouverture
+        self._presence = QTimer(self)   # une installation se finit dans sa fenêtre : la page le voit d'elle-même
+        self._presence.setInterval(3000)
+        self._presence.timeout.connect(self._guetter)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(12)
@@ -154,7 +162,21 @@ class CatalogView(QWidget):
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
+        self._presence.start()
         self.refresh()
+
+    def hideEvent(self, event) -> None:  # type: ignore[override]
+        super().hideEvent(event)
+        self._presence.stop()
+
+    def _guetter(self) -> None:
+        """Un outil arrivé ou retiré depuis la lecture : la page se relit, sans qu'on le lui demande."""
+        place = self._place()
+        if place is None or self._runner.busy():
+            return
+        tools = [self.tree.topLevelItem(i).data(0, DATA) for i in range(self.tree.topLevelItemCount())]
+        if any(t["installable"] and self._vm.coordination.tool_there(place[1], t["url"]) != t["present"] for t in tools):
+            self.refresh()
 
     def shutdown(self) -> bool:
         return self._runner.shutdown()
@@ -233,6 +255,23 @@ class CatalogView(QWidget):
                                      if when else "Informations publiques pas encore lues."))
         self.raw.setPlainText(resume(report["resume"]) if report else "Aucune veille enregistrée.")
         self._details()
+        QTimer.singleShot(0, self._essayer_seul)
+
+    def _essayer_seul(self) -> None:
+        """L'essai d'un outil présent et jamais essayé part de lui-même : gratuit, sans IA, sur une copie."""
+        place = self._place()
+        if place is None or not self.isVisible() or self._runner.busy():
+            return
+        tools = [self.tree.topLevelItem(i).data(0, DATA) for i in range(self.tree.topLevelItemCount())]
+        tool = self._vm.coordination.a_essayer([t for t in tools if (place[0], t["url"]) not in self._essayes])
+        if tool is None:
+            return
+        self._essayes.add((place[0], tool["url"]))
+
+        def work() -> str:
+            self._vm.coordination.evaluate_tool(*place, tool["url"])
+            return f"{tool['nom']} est présent : il vient d'être essayé sur une copie du projet."
+        self._agir(f"{tool['nom']} est présent : essai sur une copie du projet…", work)
 
     def _unneeded(self) -> None:
         count = sum(self.tree.topLevelItem(i).data(0, DATA)["pertinence"] == "non nécessaire" for i in range(self.tree.topLevelItemCount()))
@@ -255,7 +294,7 @@ class CatalogView(QWidget):
         self.watch_btn.setEnabled(True)
         decision = tool["decision_utilisateur"] if tool else ""
         study = tool["evaluation"] if tool else None
-        shown = {"evaluer": bool(tool), "installer": bool(tool and tool["installable"] and not tool["present"]
+        shown = {"evaluer": bool(tool) and not tool.get("automatique"), "installer": bool(tool and tool["installable"] and not tool["present"]
                                                          and decision != "rejete" and tool["pertinence"] != "non nécessaire"),
                  "valide": decision in ("candidat", "evalue"), "rejete": bool(tool) and decision != "rejete",
                  "candidat": decision == "rejete",
@@ -269,7 +308,7 @@ class CatalogView(QWidget):
             self.advice.setText("")
             return
         self.advice.setText(f"{tool['nom']} · {conseil(tool)}")
-        seen, lines = tool["veille"], [f"{place(tool)}. {tool['analyse']}", f"Efficacité : {efficacite(tool)}."]
+        seen, lines = tool["veille"], [f"{place(tool)}. {tool['analyse']}", *([] if tool.get("automatique") else [f"Efficacité : {efficacite(tool)}."])]
         if study:
             lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", study["texte"]]
             lines += [f"{CRITERIA.get(key, key)} : {value['justification']}" for key, value in study["criteres"].items()]
@@ -302,14 +341,14 @@ class CatalogView(QWidget):
         how = (f"Le paquet officiel « {what} » sera téléchargé depuis PyPI, dans un dossier réservé à AI Coordinator. "
                "Votre projet n'est pas modifié." if kind == "pip" else
                f"L'installateur officiel s'ouvre dans une fenêtre visible : {what}")
-        if QMessageBox.question(self, f"Installer {tool['nom']}", how + ("\n\nIl sera ensuite essayé, sans IA, sur une copie du projet." if kind == "pip" else "") + "\n\nInstaller cet outil ne l'autorise pas dans vos "
+        if QMessageBox.question(self, f"Installer {tool['nom']}", how + "\n\nIl sera ensuite essayé, sans IA, sur une copie du projet." + "\n\nInstaller cet outil ne l'autorise pas dans vos "
                                 "missions : ce choix reste séparé.\n\nInstaller ?") != QMessageBox.StandardButton.Yes:
             return
 
         def work() -> str:
             got = self._vm.coordination.install_tool(root, tool["url"])
             if not got:
-                return "Suivez l'installation dans sa fenêtre."
+                return "Suivez l'installation dans sa fenêtre. Cette page se mettra à jour d'elle-même."
             self._vm.coordination.evaluate_tool(project, root, tool["url"])
             return f"{tool['nom']} {got} est installé, répond et vient d'être essayé sur une copie du projet."
         self._agir(f"Installation puis essai de {tool['nom']}…", work)

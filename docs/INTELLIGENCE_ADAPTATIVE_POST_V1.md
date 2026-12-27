@@ -112,9 +112,9 @@ Vrai moteur de `developpement`, enceinte MXC, une seule IA autorisée, projet je
 | Consommation | 3 appels, 212 068 jetons lus, 17 754 écrits, 0 € |
 | Qualité | Deux fichiers modifiés, quatre tests ajoutés, dont deux échouent sans le changement. L'IA a vu seule un risque absent de la demande : deux écritures simultanées dans le même relevé |
 | Contrôle | Non indépendant, annoncé comme tel ; relu ensuite par Claude Code, hors application |
-| Résultat | Mission `6e385f88`, **non intégrée** : `~/.ai-coordinator/qualification/independance/mission-agents-ensemble` |
+| Résultat | Mission `6e385f88`, **intégrée à `developpement`** le 27/12 sur accord de l’utilisateur ; pas encore dans la version installée |
 
-**Gain réel plus faible que prévu** : lectures forcées avec les vraies IA, 22,3 puis 16,3 s avant ; 18,8 puis 11,5 s après. Deux mesures de chaque côté seulement. La lecture d'OpenCode domine : sa liste de modèles est demandée deux fois de suite, 6 à 9 s chacune. La lire une fois est la suite utile. La demande, écrite par Claude Code, n'avait pas mesuré la cause avant.
+**Gain réel plus faible que prévu** : lectures forcées avec les vraies IA, 22,3 puis 16,3 s avant ; 18,8 puis 11,5 s après. Deux mesures de chaque côté seulement. La lecture d'OpenCode domine : sa liste de modèles est demandée deux fois de suite, 6 à 9 s chacune. La lire une fois est la suite utile, inscrite dans les [exigences du lot](#exigences-de-lutilisateur-pour-le-lot-ia-27-décembre-2026). La demande, écrite par Claude Code, n'avait pas mesuré la cause avant.
 
 **Établi** : une IA gratuite peut mener seule une petite tâche utile, du cadrage à la livraison. **Non établi** : un travail complexe, la constance dans le temps, le contrôle croisé entre deux IA gratuites. Lancée par un script, pas depuis la fenêtre.
 
@@ -124,6 +124,8 @@ Consolidées dans le lot C existant, sans nouveau lot. Rien n'est développé av
 | Exigence | Aujourd'hui | Attendu | Vérifié par |
 |---|---|---|---|
 | Raccorder toutes les ressources compatibles, accessibles et autorisées, sans frais | OpenCode : deux modèles gratuits déclarés sur huit proposés ; `mimo-v2.6-flash-free`, réussi à l'essai, n'est pas déclaré. Ollama : un modèle déclaré sur neuf installés | Un modèle gratuit ou local détecté est proposé, puis employé après accord. Une ressource payante à l'usage reste refusée | Aucune ressource gratuite détectée n'est absente de l'écran |
+| Lire une seule fois la liste des modèles d’OpenCode | `status()` et `offers()` lancent chacun `opencode models` : 6 à 9 s à chaque fois | Une lecture partagée par actualisation, sans garder une liste périmée | Un seul lancement compté par actualisation ; durée mesurée avant et après dans les mêmes conditions |
+| Mesurer la cause d’une lenteur avant d’optimiser | La mission `6e385f88` a visé l’ordre des lectures, pas la plus lente : gain de 3 à 5 s seulement | Une demande d’optimisation commence par une mesure par étape ; la cible est la part dominante, avec un gain attendu chiffré | Mesures avant et après jointes ; gain obtenu comparé au gain attendu |
 | Agents IA en tableau de supervision compact, actualisé seul | Page détaillée, relue seule, mais lente | Une ligne par IA : état, quota et retour connus, travail en cours, réussite récente, action attendue. Détails repliés ; composants existants | État compris en quelques secondes ; affichage immédiat du dernier état connu avec son heure, puis mise à jour |
 | Dire précisément l'intervention humaine nécessaire | Actions existantes : connexion, installation, vérification | Une phrase et un bouton : quoi faire, où, pourquoi, et ce que cela débloque. Rien d'affiché si rien n'est à faire | Chaque IA non raccordée a sa cause et son action, ou « rien à faire de votre côté » |
 | Qualification initiale légère, puis évaluation en usage réel | Essai de vérification court déjà en place ; niveau déclaré | Connexion, réponse lisible et un petit travail vérifiable suffisent pour commencer. La suite s'apprend sur les missions réelles | Une IA nouvelle reçoit un premier vrai travail sans campagne d'essais |
@@ -146,6 +148,24 @@ Consolidées dans le lot C existant, sans nouveau lot. Rien n'est développé av
 | Antigravity | Essai dans l'enceinte MXC ; quota annoncé de retour le 28/12 à 21 h 08 | AI Coordinator d'abord ; vous seulement si une connexion est demandée |
 | Autres modèles gratuits d'OpenCode | Déclaration et court essai | AI Coordinator, puis votre accord : le contenu utile du projet leur est envoyé |
 | Modèles locaux d'Ollama | Écriture encore impossible ; réponses souvent inutilisables en contrôle | AI Coordinator ; commencer par classement et résumé, vérifiables |
+
+#### Même logique pour les agents et les outils spécialisés
+Demande de l’utilisateur du 27/12, consolidée dans ce lot. **Principe commun aux IA, agents et outils** : maximiser l’exploitation pertinente, réduire au minimum les interventions humaines, aucune dépense supplémentaire, aucune installation inutile. Existant audité le 27/12 dans le code ; [VEILLE_OUTILS](VEILLE_OUTILS.md) reste la règle de la veille.
+
+| Exigence | Déjà là, à réutiliser | Ce qui manque |
+|---|---|---|
+| Identifier les outils connus et pertinents | Au cadrage, l’IA reçoit jusqu’à 20 outils du catalogue avec leur pertinence locale | Le refaire à l’ajout d’un projet et quand une mission change de besoin. Pertinence limitée aux langages : l’étendre au besoin réel (documents, données, images, 3D, CAO) |
+| Rechercher de nouvelles ressources publiques | Recherche GitHub bornée : quatre besoins par langage, cinq candidats, mots généraux seulement. Veille chaque semaine sur les outils déjà connus | La recherche ne part que sur un clic et ne lit que GitHub. La lancer seule quand un besoin reste sans outil, avec d’autres sources publiques gratuites, sans jamais envoyer de contenu du projet |
+| Capitaliser entre projets | Un seul catalogue pour tous les projets | Candidats trouvés et essais rangés par projet : ils ne profitent pas aux autres. Garder la découverte et le résultat en commun, la pertinence par projet |
+| Exploiter les outils disponibles, adaptés et autorisés | Un outil autorisé et présent est lancé par les missions, même si l’IA l’oublie | Seuls quatre contrôleurs de code sont exécutables. Un outil d’un autre métier demande un petit raccordement, vérifié avant emploi |
+| Signaler ce qui manque, ne solliciter que l’indispensable | Installation guidée pour trois outils ; détection et essai automatiques depuis le 27/12 | Une demande groupée par projet : quoi, pourquoi, ce que cela débloque, coût. Aucune question si un outil présent suffit |
+| Évaluer progressivement l’efficacité réelle | Essai sur une copie ; nombre de missions qui ont lancé l’outil | Retenir ce que l’outil a apporté : défauts confirmés, fausses alertes, durée. Le proposer moins s’il n’apporte rien, avec la raison |
+
+**Page Outils** : espace compact en trois parties. **Supervision** : une ligne par outil, état, dernier usage et apport. **Recherche assistée** : décrire un besoin avec ses mots, recevoir quelques propositions expliquées. **Autorisation** : seules les décisions en attente, regroupées. Même présentation que le tableau Agents IA ; composants existants, détails repliés.
+
+**Accord toujours demandé** : installer, autoriser, dépenser, envoyer un contenu du projet. Un outil trouvé sur Internet n’est jamais lancé avant cet accord, et rien de lu en ligne ne devient une commande.
+
+**Réussi si** : sur un projet nouveau, les outils utiles sont proposés sans clic ; un outil évalué dans un projet est reconnu dans un autre sans nouvel essai inutile ; un besoin sans outil donne une proposition ou « rien trouvé », avec les sources lues ; une seule demande groupée par projet ; 0 € ; aucun mot propre au projet dans une recherche. **Refusé si** : outil installé ou lancé sans accord ; outil proposé alors qu’un outil présent suffit.
 
 **Réussite** : pour chaque nature de travail, au moins une IA hors Claude et Codex démontrée, contrôle caché réussi et aucune étape faite par eux. **Limites à garder visibles** : un service gratuit reçoit le contenu utile du projet, peut changer ou disparaître ; un petit modèle local peut ne jamais suffire aux travaux complexes.
 

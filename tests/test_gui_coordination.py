@@ -562,6 +562,42 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Intégrée à votre projet", service.synthese(run)["titre"])
         self.assertIn(run_id, [r["id"] for r in service.closes([run])])
 
+    def test_une_mission_en_pause_dont_le_travail_est_dans_le_projet_se_clot(self) -> None:
+        """Vu le 27/12 : reprise et corrigée par une autre mission, elle restait « Suspendue » après la fusion."""
+        service, missions = self.vm.coordination, self.win.missions_view
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        self.questions = []
+        run_id = service.confirm(service.reflect(key, str(self.root), "Rends add plus claire"), key, str(self.root), "")
+        self.attendre(lambda: not service.executing(run_id))
+        service.runs.update_run(run_id, state="suspended", finished_at=None, auto_resume=0, message="À votre demande. Le travail terminé est conservé.")
+        etat = lambda: service.runs.run(run_id)["state"]
+        service.resume_due()
+        self.assertEqual(etat(), "suspended")                 # pas dans le projet : elle attend toujours
+        self.sh(self.root, "merge", "-q", "--ff-only", service.runs.run(run_id)["branch"])
+        fait = next(s for s in service.runs.steps(run_id) if s["kind"] == "development")
+        service.runs.update_step(fait["id"], state="pending")
+        service.resume_due()
+        self.assertEqual(etat(), "suspended")                 # un lot reste à faire : une fusion partielle ne la clôt pas
+        service.runs.update_step(fait["id"], state="completed")
+        service.runs.update_run(run_id, auto_resume=1, resume_at=time.time() + 3600)
+        service.resume_due()
+        self.assertEqual(etat(), "suspended")                 # reprise promise : elle est tenue
+        service.runs.update_run(run_id, auto_resume=0, resume_at=None)
+        avant = self.sh(self.root, "rev-parse", "HEAD")
+        for _ in range(2):
+            service.resume_due()
+        run = service.runs.run(run_id)
+        self.assertEqual(run["state"], "cancelled")
+        self.assertEqual(sum("contenait déjà" in e["message"] for e in service.runs.events(run_id)), 1)
+        self.assertEqual(self.sh(self.root, "rev-parse", "HEAD"), avant)      # le projet n'est que lu
+        self.assertEqual(service.synthese(run)["titre"], "Travail déjà dans votre projet")
+        self.assertIn(run_id, [r["id"] for r in service.closes([run])])
+        self.win.navigate_to("missions")
+        missions.ouvrir(run_id)
+        self.assertEqual(missions.counts["En attente"].text(), "0")
+        self.assertTrue(missions.buttons["resume"].isHidden() and missions.buttons["stop"].isHidden())
+        self.assertNotIn("Le projet est inchangé", missions.notice.text())
+
     def test_les_anomalies_disent_ce_qui_est_corrige_ouvert_ou_facultatif(self) -> None:
         """QF9 : une phrase, l'intervention attendue, puis des groupes ; un constat corrigé change de groupe sans disparaître."""
         service = self.vm.coordination
@@ -1144,6 +1180,39 @@ class CoordinationGuiTests(unittest.TestCase):
             attendre()
         self.assertEqual((install.call_count, essai.call_count), (1, 1))
         self.assertIn("vient d'être essayé", page.status.text())
+        self.assertEqual(self.prompts, [])
+
+    def test_un_outil_installe_ailleurs_apparait_et_s_essaie_seul(self) -> None:
+        """QF9 : Gitleaks installé dans sa propre fenêtre restait « Non installé », et rien ne l'essayait."""
+        from PySide6.QtCore import Qt
+
+        import toolbox
+        page, service = self.win.catalog_view, self.vm.coordination
+        libre = lambda: self.attendre(lambda: not page._runner.busy())
+        ligne = lambda: page.tree.findItems("Gitleaks", Qt.MatchFlag.MatchExactly)[0]
+        vrai, la = toolbox.command, []
+        service.catalogue().importer_documentes()
+        avec = lambda url, root: ["gitleaks.exe", "dir", "."] if la and url == toolbox.GITLEAKS else None if url == toolbox.GITLEAKS else vrai(url, root)
+        with patch.object(toolbox, "command", avec), patch.object(service, "evaluate_tool") as essai:
+            self.win.show()
+            self.win.navigate_to("catalog")
+            libre()
+            self.assertEqual(ligne().text(3), "Non installé")
+            page._guetter()
+            self.assertFalse(page._runner.busy())         # rien n'a changé : aucune relecture
+            la.append(1)
+            page._guetter()                                # ce que la minuterie fait toutes les trois secondes
+            self.attendre(lambda: essai.call_count and not page._runner.busy())
+            self.assertEqual(ligne().text(3), "Présent")
+            self.assertEqual(essai.call_args.args[2], toolbox.GITLEAKS)
+            self.assertIn("vient d'être essayé", page.status.text())
+            page.refresh()
+            libre()
+            self.assertEqual(essai.call_count, 1)          # une seule fois, même si l'essai n'a rien donné
+        page.tree.setCurrentItem(page.tree.findItems("GitHub Actions", Qt.MatchFlag.MatchExactly)[0])
+        self.assertTrue(page.buttons["evaluer"].isHidden())      # déjà conclu, rien à demander
+        self.assertIn("sans mission ni IA", page.details.text())
+        self.assertNotIn("demande une mission", page.details.text())
         self.assertEqual(self.prompts, [])
 
     def test_les_huit_actions_restent_modifiables_et_n_appellent_personne(self) -> None:
