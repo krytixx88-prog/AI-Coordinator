@@ -266,6 +266,26 @@ def test_a_command_that_needs_the_network_is_a_reserve_not_a_defect(world):
     assert 'demande un accès que la mission n’a pas' in world.runs.run(run_id)['message']
 
 
+@pytest.mark.parametrize('broken', [False, True])
+def test_a_wider_command_asked_by_an_agent_only_counts_what_this_mission_broke(world, broken):
+    """Mission of 27/12/2026: four tests already red before it blocked a right result, and a correction was paid for nothing."""
+    (world.root / 'test_vieux.py').write_text('def test_deja_rouge():\n    assert False\n', encoding='utf-8')
+    for words in (['add', '-A'], ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'rouge']):
+        subprocess.run(['git', '-C', str(world.root), *words], check=True)
+
+    def build(cwd, prompt):
+        good(cwd, prompt)
+        (cwd / 'test_neuf.py').write_text(f'def test_neuf():\n    assert {not broken}\n', encoding='utf-8')
+        return f'Fait.\nLANCER : "{sys.executable}" -m pytest -q -p no:cacheprovider test_vieux.py test_neuf.py'
+    dev = Scripted('dev', build=build)
+    chain, run_id = world(dev, Scripted('relecteur'))
+    state = chain.execute(run_id)
+    asked = [r for r in world.runs.run(run_id)['tests']['results'] if r.get('asked')]
+    assert [r['deja_avant'] for r in asked] == [['test_vieux.py::test_deja_rouge']]      # named, never hidden
+    assert [r['nouveaux'] for r in asked] == [['test_neuf.py::test_neuf'] if broken else []]
+    assert (state == 'delivered') is not broken and (dev.calls.count('write') == 1 or broken)
+
+
 def test_a_correction_replaces_the_commands_asked_before():
     one = lambda kind, text: {'state': 'completed', 'kind': kind, 'detail': {'text': text}}
     first = one('development', 'ok\n- `LANCER : npm run build`\nLANCER : a\nLANCER : a')

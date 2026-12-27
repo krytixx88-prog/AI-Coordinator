@@ -2136,6 +2136,8 @@ class Orchestrator:
             result = self._sure(run, folder, argv, control, watch, box=box)
             if url:
                 self._already_said(run, folder, argv, url, result, control, watch)
+            elif result['status'] == 'failed' and result.get('failed'):      # it was never measured before the mission: compared now
+                self._tell_apart(run, result, argv, {}, control, watch)
             results.append({**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True})
         # A tool runs only when the mission changed files it can check.
         if not tools:
