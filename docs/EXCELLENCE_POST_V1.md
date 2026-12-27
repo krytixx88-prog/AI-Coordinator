@@ -12,7 +12,7 @@ Programme intégré à la demande de l’utilisateur, après la publication de l
 |---|---|---|
 | Validation intelligente et optimisation des tests | Qualification en P0, durée et ressources en P1 | **Tout en P0**, décision de l’utilisateur. La référence de détection reste un préalable à toute réduction |
 | Concurrence entre chantiers | IA d’abord | TESTS d’abord, puis IA |
-| Première mission | D66 | Ordre proposé : D67, puis D66, puis D65. Le mandat D66 de la section 7 reste valable. **À confirmer par l’utilisateur** avant le premier départ |
+| Première mission | D66 | D67, puis D66, puis D65 : **ordre confirmé par l’utilisateur** le 27/12. Le mandat D66 de la section 7 reste valable. Chaque départ demande encore son accord |
 | Relance de pytest à limite inchangée | Hypothèse à confirmer | **Confirmé** le 27/12 sur `f06d7114` : deux arrêts à 1 205 s, sans test nommé. C’est D67 du [registre](PLAN_COORDINATION.md) |
 | Publication de la V1 | Non déduite de l’audit | 1.1.0 publiée sur `main` ; qualification close avec une [dérogation](VALIDATION_V1.md#clôture-de-la-qualification-avec-dérogation-27-décembre-2026) |
 
@@ -274,7 +274,7 @@ Ces exigences transversales complètent les 18 activités sans ajouter de moteur
 
 ### Complément — priorisation dynamique sans dérive
 
-Conserver D67, puis D66, puis D65 comme ordre initial proposé, avec préparation des preuves indépendantes et travaux DOC/TESTS en lecture seule lorsque compatibles. Réexaminer la priorité à la fin d’un lot ou lorsqu’un fait nouveau change réellement les dépendances, la sécurité, la valeur ou le coût. Utiliser le suivi existant : gravité, fréquence observée ou inconnue, impact sur les objectifs, dépendances, effort estimé, confiance et preuve. Un défaut critique avéré prime ; un gain hypothétique ne déplace pas automatiquement un travail validé. Ne pas interrompre une mission saine pour un enrichissement facultatif. Documenter les changements de priorité et soumettre les changements de périmètre ou de protections à accord. Les travaux indépendants autorisés continuent même si une IA ou un contrôle particulier est indisponible.
+Conserver D67, puis D66, puis D65 comme ordre initial confirmé, avec préparation des preuves indépendantes et travaux DOC/TESTS en lecture seule lorsque compatibles. Réexaminer la priorité à la fin d’un lot ou lorsqu’un fait nouveau change réellement les dépendances, la sécurité, la valeur ou le coût. Utiliser le suivi existant : gravité, fréquence observée ou inconnue, impact sur les objectifs, dépendances, effort estimé, confiance et preuve. Un défaut critique avéré prime ; un gain hypothétique ne déplace pas automatiquement un travail validé. Ne pas interrompre une mission saine pour un enrichissement facultatif. Documenter les changements de priorité et soumettre les changements de périmètre ou de protections à accord. Les travaux indépendants autorisés continuent même si une IA ou un contrôle particulier est indisponible.
 
 ## 7. Mandat de la première mission à confier à AI Coordinator
 
