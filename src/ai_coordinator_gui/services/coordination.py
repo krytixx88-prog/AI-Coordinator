@@ -2269,9 +2269,10 @@ class CoordinationService:
         enlise = self.engine.stalled(run)
         points = [i.get("consequence") or i["description"] for i in review.get("issues", []) if i["severity"] == "blocking"]
         points += [f"Demande non remplie : {c['criterion']}" for c in ouverts]
-        from orchestrator import cut_text
+        from orchestrator import cut_text, slower
 
         coupes = self.engine._cut(run)
+        lents = [r for r in tests if slower(r)]
         incompletes = self.engine._incomplete(run)
         danger = any(i.get("nature") in ("securite", "perte") for i in review.get("issues", []) if i["severity"] == "blocking")
         echecs = any(b not in incompletes for b in bloquees) and not danger
@@ -2279,6 +2280,10 @@ class CoordinationService:
         qui = self.agent_label(review["agent"]) if review.get("agent") else "Le contrôle"
         if not review and not bloquees and not tests:
             situation = run["message"]
+        elif echecs and lents:
+            autres = len([b for b in bloquees if b not in incompletes]) > len(lents)
+            situation = (f"Le travail est fait, mais une vérification est {cut_text(lents[0])} : écart démontré."
+                         + (" D'autres vérifications échouent aussi sur ce PC." if autres else ""))
         elif echecs:
             situation = "Le travail est fait, mais des vérifications échouent sur ce PC."
         elif coupes and not danger:

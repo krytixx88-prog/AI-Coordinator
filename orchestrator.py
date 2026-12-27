@@ -1272,8 +1272,10 @@ class Orchestrator:
                 same = (run['review'] or {}).get('commit') == run['head_sha']
                 green = run['tests'] and all(r['status'] == 'passed' for r in run['tests']['results'])
                 only = self.check_only(run)
+                # The verification alone: what this version already acquired is kept, only the stopped commands run again.
+                kept = {**run['tests'], 'reprise': True} if only else run['tests'] if green else None
                 self.runs.update_run(run_id, corrections=min(run['corrections'], MAX_CORRECTIONS - 1),
-                                     tests=run['tests'] if green else None, review=run['review'] if same else None)
+                                     tests=kept, review=run['review'] if same else None)
             self.runs.update_run(run_id, state='running', message='', running_since=time.time(),
                                  resume_at=None, waiting=None)
             resume_at = waiting = None
@@ -2218,9 +2220,11 @@ class Orchestrator:
         if (old or {}).get('status') == 'passed':
             said = ' '.join(map(str, words))
             step = self._step(run['id'], 'tests')
-            earlier = [*(run['tests'] or {}).get('results', []), *((step or {}).get('detail') or {}).get('results', [])]
-            known = next((r['origine'] for r in earlier if (r.get('origine') or {}).get('base') == run['base_sha']
-                          and r['origine'].get('words') == said and not r['origine'].get('enceinte')), None)
+            detail = (step or {}).get('detail') or {}
+            earlier = [*(run['tests'] or {}).get('results', []), *detail.get('results', [])]
+            measured = [*(r['origine'] for r in earlier if r.get('origine')), *detail.get('origines', [])]
+            known = next((o for o in measured if o.get('base') == run['base_sha'] and o.get('words') == said
+                          and not o.get('enceinte')), None)
             if known is None:
                 try:
                     self._checkout(run['id'], run['base_sha'])
@@ -2229,6 +2233,9 @@ class Orchestrator:
                     self._checkout(run['id'], run['head_sha'])
                 known = {'base': run['base_sha'], 'words': said, 'status': first['status'], 'duration_s': first.get('duration_s'),
                          **({'enceinte': True} if first.get('enceinte') else {})}      # not run at all: tried again next time
+                if step and not known.get('enceinte'):      # kept at once: a later stop of the series must not lose it
+                    detail = (self._step(run['id'], 'tests') or {}).get('detail') or {}
+                    self.runs.update_step(step['id'], detail={**detail, 'origines': [*detail.get('origines', []), known]})
             result['origine'] = known
         took = (result.get('origine') or {}).get('duration_s')
         state = {'passed': 'réussie', 'failed': 'en échec', 'timeout': 'arrêtée elle aussi par la limite'}.get(
@@ -2239,10 +2246,22 @@ class Orchestrator:
                            + ('Écart démontré : chercher ce qui bloque ou ralentit.' if slower(result) else
                               'Cause non établie, aucun test en échec constaté : ce n’est pas un test en échec.'))
 
+    @staticmethod
+    def _again(run):
+        """On a resume limited to the verification: the commands stopped by the limit, the only ones run again; else None."""
+        tests = run['tests'] or {}
+        if tests.get('reprise') and tests.get('commit') == run['head_sha']:
+            return {r['command'] for r in Orchestrator._cut(run)}
+        return None
+
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
-        results = []
+        again = self._again(run)
+        # Acquired for this very version: kept as they are, never run a second time.
+        results = [] if again is None else [r for r in run['tests']['results'] if r['command'] not in again]
         before = {r['command']: r for r in run['baseline'] or []}
         for argv in commands:
+            if again is not None and ' '.join(argv) not in again:
+                continue
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
             related = self._related(run, folder, argv)
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
@@ -2257,6 +2276,8 @@ class Orchestrator:
                 results.append({**result, 'command': ' '.join(argv), **({'partial': True} if partial else {})})
                 break
         for argv, url in self._asked(run, commands):
+            if again is not None and ' '.join(argv) not in again:
+                continue
             self.runs.event(run['id'], f'Vérification demandée par une IA, lancée sur une copie isolée : {" ".join(argv)[:300]}')
             result = self._sure(run, folder, argv, control, watch, box=box)
             if result['status'] == 'timeout':      # never measured before the mission: nothing to compare with
@@ -2266,8 +2287,8 @@ class Orchestrator:
             elif result['status'] == 'failed' and result.get('failed'):      # it was never measured before the mission: compared now
                 self._tell_apart(run, result, argv, {}, control, watch)
             results.append({**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True})
-        # A tool runs only when the mission changed files it can check.
-        if not tools:
+        # A tool runs only when the mission changed files it can check; on the verification alone, its result is kept.
+        if not tools or again is not None:
             return results
         files = self._git(folder, 'diff', '--name-only', run['base_sha'], run['head_sha']).splitlines()
         useful = [t for t, check in zip(tools, self._checks(run)) if any(f.endswith(check.get('only', '')) for f in files)]
@@ -2372,7 +2393,7 @@ class Orchestrator:
     def _test(self, run_id, control):
         run = self.runs.run(run_id)
         step = self._step(run_id, 'tests')
-        if run['tests'] is not None and run['tests'].get('commit') == run['head_sha']:
+        if run['tests'] is not None and run['tests'].get('commit') == run['head_sha'] and not run['tests'].get('reprise'):
             return
         if not run['commands'] and not self._checks(run) and not self._asked(run, []):
             self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': []})
@@ -2656,7 +2677,8 @@ class Orchestrator:
             if r.get('enceinte') or r.get('asked') and not r.get('failed') and (r['status'] == 'error' or r.get('droits')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
             if slower(r):
-                found.append(f'{r["command"]} échoue. Arrêtée par la limite de {TEST_TIMEOUT_S:.0f} s, alors que la version d’origine '
+                found.append(f'{r["command"]} échoue. Arrêtée après {r.get("duration_s") or TEST_TIMEOUT_S:.0f} s par la limite de '
+                             f'{TEST_TIMEOUT_S:.0f} s, alors que la version d’origine '
                              f'réussit en {r["origine"]["duration_s"]:.0f} s : chercher d’abord ce qui bloque ou ralentit, '
                              'et ne rien changer si rien n’est trouvé.')
             elif timed_out(r):

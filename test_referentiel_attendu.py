@@ -341,7 +341,62 @@ def test_a_resume_with_only_an_incomplete_verification_calls_no_ai_and_says_so(t
     fake._deliver_all = lambda _id, _control, only=False: asked.append(only) or ('attention', 'Toujours incomplète.')
     assert fake.execute('m') == 'attention' and asked == [True]
     assert any('sans aucun appel à une IA' in e for e in fake.runs.events)
-    assert fake.runs.row['tests'] is None and fake.runs.row['review']['commit'] == HEAD
+    assert fake.runs.row['tests']['results'] == [_done('timeout')] and fake.runs.row['review']['commit'] == HEAD
+
+
+def test_the_verification_alone_runs_only_the_stopped_command_and_keeps_the_others(monkeypatch, tmp_path):
+    from orchestrator import Control
+    other = [*ARGV, 'autre']
+    passed, tool = _done('passed', 900.0), {'command': 'ruff check', 'status': 'passed', 'tool': 'Ruff', 'output': ''}
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [passed, {**_done('timeout'), 'command': ' '.join(other)}, tool]},
+                   review=_approved())
+    fake = _engine(tmp_path, run)
+    fake.pool = SimpleNamespace(settings=lambda: {'coordinator': None})
+    fake._deliver_all = lambda _id, _control, only=False: ('attention', 'Toujours incomplète.')
+    fake.execute('m')
+    step = {'id': 't', 'run_id': 'm', 'kind': 'tests', 'lot': None, 'detail': None, 'attempts': 0, 'duration_s': 0.0}
+    fake.runs.steps = lambda _id: [step]
+    fake._watch = lambda _id: None
+    fake._verify = lambda r, control, watch: fake._verify_in(None, r, tmp_path, [ARGV, other], [(['ruff', 'check'], 'Ruff')], control, watch)
+    seen = _ran(monkeypatch, _done('passed', 5.0))
+    fake._test('m', Control())
+    assert seen == [other] and 'reprise' not in fake.runs.row['tests']
+    results = fake.runs.row['tests']['results']
+    assert passed in results and tool in results and any(r['command'] == ' '.join(other) and r['status'] == 'passed' for r in results)
+
+
+def test_the_original_measure_survives_a_stop_later_in_the_series(monkeypatch, tmp_path):
+    from orchestrator import Control, Stopped
+    other, run = [*ARGV, 'autre'], _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    step = {'id': 't', 'kind': 'tests', 'lot': None, 'detail': None}
+    fake.runs.steps = lambda _id: [step]
+    fake.runs.update_step = lambda _id, **fields: step.update(fields)
+    _ran(monkeypatch, _done('timeout'), _done('passed', 700.0), Stopped())
+    with pytest.raises(Stopped):
+        fake._verify_in(None, run, tmp_path, [ARGV, other], [], Control(), None)
+    fake.checkouts.clear()
+    seen = _ran(monkeypatch, _done('timeout'), _done('passed', 5.0))
+    results = fake._verify_in(None, run, tmp_path, [ARGV, other], [], Control(), None)
+    assert seen == [ARGV, other] and fake.checkouts == [] and results[0]['origine']['duration_s'] == 700.0
+
+
+def test_the_correction_is_told_the_measured_duration_and_the_limit(tmp_path):
+    cut = {**_done('timeout', 1205.0), 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]})
+    failures = _engine(tmp_path, run)._failures(run)
+    assert len(failures) == 1 and all(w in failures[0] for w in ('1205 s', '1200 s', '150 s'))
+
+
+def test_the_decision_shows_the_comparison_when_the_gap_is_demonstrated(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    cut = {**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
+    stub.cout_reprise = lambda r: Service.cout_reprise(stub, r)
+    situation = Service.decision(stub, run)['situation']
+    assert 'la version d’origine réussit en 150 s' in situation and 'écart démontré' in situation and 'échouent' not in situation
 
 
 def test_the_screen_says_incomplete_never_failed_and_advises_the_verification_alone(tmp_path):
