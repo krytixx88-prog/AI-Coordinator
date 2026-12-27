@@ -456,3 +456,11 @@ def test_the_verification_alone_runs_again_only_the_form_that_was_stopped(monkey
     seen = _ran(monkeypatch, _done('passed', 5.0), _done('passed', 900.0))
     fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
     assert seen[0][-1] == 'test_a.py' and seen[1] == ARGV
+
+
+def test_the_summary_never_calls_an_incomplete_verification_a_defect():
+    import fiabilite
+    cut = {'niveau': fiabilite.CRITICAL, 'constat': fiabilite.INCOMPLETE, 'preuve': 'x'}
+    defect = {**cut, 'constat': 'Défaut non résolu.'}
+    assert 'défaut critique' not in fiabilite.summary([cut]) and 'bloquée' in fiabilite.summary([cut])
+    assert '1 défaut critique.' in fiabilite.summary([cut, defect])      # a real one beside it stays said

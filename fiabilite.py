@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 CONFIRMED, CHECK, CRITICAL = 'confirme', 'a_voir', 'critique'
+INCOMPLETE = 'Vérification incomplète.'
 UNSETTLED = re.compile(r'désaccord|contradiction|non réglé|sans correction|à trancher', re.I)
 UNTOUCHED = re.compile(r"aucun fichier (.{0,300}?)n['’](?:a été|est)\s+(?:touché|modifié)", re.I | re.S)
 RAN_TESTS = re.compile(r"\bj['’]ai (?:bien )?(?:lancé|relancé|exécuté)[^.\n]{0,60}\btests?\b", re.I)
@@ -50,7 +51,7 @@ def examine(run, steps, calls, files, tracked, *, problems=(), objections=(), ac
     for text in problems:
         add(CRITICAL, 'Défaut non résolu.', text)
     for text in incomplete:
-        add(CRITICAL, 'Vérification incomplète.', text)
+        add(CRITICAL, INCOMPLETE, text)
     for text in objections:
         if text in accepted:
             add(CHECK, 'Réserve du contrôle, acceptée par vous.', text)
@@ -156,6 +157,11 @@ def summary(points):
                 if waiting > 1 else
                 'Une réserve du contrôle attend votre accord : « Intégrer au projet » vous la présentera avant d’agir.')
     bad, look, sure = (sum(p['niveau'] == level for p in points) for level in (CRITICAL, CHECK, CONFIRMED))
+    cut = sum(p['constat'] == INCOMPLETE for p in points)
+    if cut and cut == bad:
+        return ('Vérification incomplète : elle a été arrêtée avant la fin, sans défaut démontré. L’intégration est bloquée '
+                'jusqu’à ce qu’elle aille au bout.')
+    bad -= cut      # said apart in the list, never counted as a defect
     if bad:
         return (f'Rapport non fiable en l’état : {bad} défaut{"s" * (bad > 1)} critique{"s" * (bad > 1)}. L’intégration est bloquée '
                 'jusqu’à correction.')
