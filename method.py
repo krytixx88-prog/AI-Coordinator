@@ -49,6 +49,10 @@ ETATS = {'à réaliser': 'ouvert', 'en cours': 'en cours', 'à tester': 'à test
 REPERE = re.compile(r'@[\w.-]+')
 FAIT = (PAST, 'terminé')
 OUVERTS = ('ouvert', 'en cours', 'à tester', 'à vérifier', 'à intégrer')
+# In the project, reserves accepted by the user for this exact version: no longer to do, never a proof.
+ACCEPTE = 'réserves acceptées'
+ACCEPTE_SUITE = ('Aucune action requise : les réserves ont été acceptées pour cette version. '
+                 'Seule une nouvelle mission testée et contrôlée sans réserve la rendra prouvée.')
 # The project does not hold this work yet: words that describe it as done would be false there.
 ATTENDU = {'prévu': 'pas encore livrée', 'à intégrer': 'livrée, pas encore dans le projet',
            'à relire': 'livrée avec des réserves, pas encore dans le projet'}
@@ -116,7 +120,7 @@ def next_step(items):
     feuilles = [(rang, i) for rang, i in enumerate(route) if i['id'] not in parents]
     # Un travail qui attend un autre travail inachevé n'est pas encore faisable.
     faisables = [(rang, i) for rang, i in feuilles
-                 if all(connus[d]['state'] in (*FAIT, 'retiré') for d in i.get('depends', ()) if d in connus and d != i['id'])]
+                 if all(connus[d]['state'] in (*FAIT, 'retiré', ACCEPTE) for d in i.get('depends', ()) if d in connus and d != i['id'])]
     feuilles = faisables or feuilles
     if not feuilles:
         return None
@@ -247,7 +251,8 @@ def notes_releve(lines, releve, incomplets=()):
 
 
 def _state(result, before='ouvert'):
-    return {'prouvé': 'terminé', 'à vérifier': 'à vérifier', 'à relire': 'à vérifier', 'à intégrer': 'à intégrer'}.get(result, before)
+    return {'prouvé': 'terminé', 'à vérifier': 'à vérifier', 'à relire': 'à vérifier', 'à intégrer': 'à intégrer',
+            ACCEPTE: ACCEPTE}.get(result, before)
 
 
 def _preciser(item, lu):
@@ -260,7 +265,7 @@ def _preciser(item, lu):
 
 
 def reference(framings, outcome=lambda framing_id: None):
-    """Replay approved framings. ``outcome`` of one framing: 'prouvé', 'à vérifier', a key of ATTENDU, 'abandonné', or None without a mission.
+    """Replay approved framings. ``outcome`` of one framing: 'prouvé', 'à vérifier', ACCEPTE, a key of ATTENDU, 'abandonné', or None without a mission.
 
     A step of the roadmap keeps its words until the mission that rewrites them has really joined the project."""
     items = {}
@@ -314,7 +319,7 @@ def reference(framings, outcome=lambda framing_id: None):
                 a_relier.append((item, lu))
             elif action == 'modifier':
                 # New words for the same work: its progress, rank and prerequisites stay, unless they are what changed.
-                item.update(text=text, state='ouvert' if item['state'] in (*FAIT, 'à vérifier', 'à intégrer') else item['state'],
+                item.update(text=text, state='ouvert' if item['state'] in (*FAIT, 'à vérifier', 'à intégrer', ACCEPTE) else item['state'],
                             priority=priorite_de(text) if priorite_de(text) is not None else item['priority'],
                             depends=dependances_de(text) or item['depends'])
             elif action == 'retirer':
@@ -531,6 +536,7 @@ def phases(items, runs, proven, repris=frozenset()):
 # An approved decision, a finished step and a proof are three different things.
 ITEM_STATES = {'terminé': ('Prouvé par une mission', 'ok'), 'à vérifier': ('À vérifier', 'wait'),
                'à intégrer': ('Livré, à intégrer', 'wait'), 'retiré': ('Retiré', 'none'), PAST: ('Déjà réalisé', 'set'),
+               ACCEPTE: ('Intégré, réserves acceptées', 'set'),
                'en cours': ('En cours', 'info'), 'à tester': ('À tester', 'wait'),
                'bloqué': ('Bloqué', 'blocked'), 'suspendu': ('Suspendu', 'hold')}
 SOURCE_STATES = ITEM_STATES
@@ -559,17 +565,24 @@ def sans_essai_reel(item):
 CHEMIN_CITE = re.compile(r'[\w./-]+\.(?:md|rst|txt|py|json|toml|ya?ml)', re.IGNORECASE)
 
 
-def incoherences(items, runs, tracked=None, local_propre=None, cree=lambda nom: False):
+def _fins(chemins):
+    """Every ending of these paths: a document often names a file without its folder."""
+    propres = {str(p).replace('\\', '/') for p in chemins}
+    return {'/'.join(p.split('/')[n:]) for p in propres for n in range(p.count('/') + 1)}
+
+
+def incoherences(items, runs, tracked=None, local_propre=None, cree=lambda nom: False, attente=()):
     """Écarts démontrables entre le référentiel, les missions et l'état du dépôt.
 
     ``tracked`` : chemins suivis du projet (inventaire Git) ; ``local_propre`` :
     None si inconnu, sinon l'absence de modifications locales. Chaque écart porte
     sa preuve, son élément et l'action existante qui peut le consolider.
     ``cree`` dit si le code nomme lui-même ce fichier : écrit en marche, il n'a pas à être dans le dépôt.
+    ``attente`` : chemins présents dans une livraison pas encore ajoutée au projet.
     """
     suivis = {str(p).replace('\\', '/') for p in (tracked or ())}
     # A document often names a file without its folder: any tracked file ending that way is the one.
-    fins = {'/'.join(p.split('/')[n:]) for p in suivis for n in range(p.count('/') + 1)}
+    fins, en_attente = _fins(suivis), _fins(attente or ())
     par_cadrage = {r.get('framing_id'): r for r in runs or ()}
     trouves = []
     for item in items:
@@ -579,7 +592,16 @@ def incoherences(items, runs, tracked=None, local_propre=None, cree=lambda nom: 
             for chemin in CHEMIN_CITE.findall(texte):
                 if chemin.startswith(('http', 'www')):
                     continue
-                if suivis and chemin.removeprefix('./') not in fins and not cree(chemin):
+                nom = chemin.removeprefix('./')
+                if nom in fins:
+                    continue
+                # Waiting in a delivery is known even when no file is tracked yet, and even if the code names it.
+                if nom in en_attente:
+                    trouves.append({'type': 'source_en_attente', 'element': item['id'],
+                                    'detail': f"« {chemin} » cité, en attente : présent dans une livraison "
+                                              'pas encore ajoutée au projet',
+                                    'action': 'documentation'})
+                elif suivis and not cree(chemin):
                     trouves.append({'type': 'source_absente', 'element': item['id'],
                                     'detail': f"« {chemin} » cité mais absent du dépôt",
                                     'action': 'documentation'})
@@ -619,14 +641,16 @@ def short(text, limit=80):
 
 
 def outline(items, runs, proven, framings=(), title=lambda text: text, progress=lambda run: None,
-            found=None, proposed=(), couvert=None):
+            found=None, proposed=(), couvert=None, issue=None):
     """The seven phases as a tree of facts: state, detail lines, linked missions, children.
 
     ``value`` exists for steps only: 100 once proven, the measured progress of the mission in hand,
     0 when nothing started, None when a delivered result still has to be checked.
     ``found`` ({phase: files}) and ``proposed`` (method lines awaiting an answer) keep a project that is
-    not initialised here apart from a project without foundations."""
+    not initialised here apart from a project without foundations.
+    ``issue`` of a delivered mission: ``proven``'s answer, or ACCEPTE; the phases are always measured by ``proven``."""
     found, index = found or {}, liens(items)
+    issue = issue or proven
     proposals = [[p.strip() for p in line.split('|', 3)] for line in proposed]
 
     def suggestion(n, line):
@@ -655,14 +679,20 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
     known, repris = {f['id']: f for f in framings}, importes(items, framings)
     labels = {i['id']: short(i['text']) for i in items}
 
+    def accepte(run):
+        return run['state'] == 'delivered' and proven(run) != 'prouvé' and issue(run) == ACCEPTE
+
     def mission(run):
-        state = {'delivered': ('Livrée et prouvée', 'ok') if proven(run) == 'prouvé' else ('Livrée, à vérifier', 'wait'),
+        reserve = accepte(run)
+        state = {'delivered': ('Livrée et prouvée', 'ok') if proven(run) == 'prouvé' else
+                 ('Livrée, réserves acceptées', 'set') if reserve else ('Livrée, à vérifier', 'wait'),
                  'running': ('En cours', 'info'), 'cancelled': ('Arrêtée', 'none')}.get(
                      run['state'], ('En attente', 'wait'))
         needs = known.get(run['framing_id'], {}).get('payload', {}).get('dependencies') or []
         return {'id': run['id'], 'label': title(run['title']), 'state': state[0], 'tone': state[1], 'children': [],
                 'runs': [run['id']], 'lines': [('Résultat', run['message']),
-                                               *([('Dépendances connues', '\n'.join(needs))] if needs else [])]}
+                                               *([('Dépendances connues', '\n'.join(needs))] if needs else []),
+                                               *([('Prochaine validation', ACCEPTE_SUITE)] if reserve else [])]}
 
     def leaf(item, children=()):
         linked = [by_framing[t['framing']] for t in item['history'] if t['claims'] and t['framing'] in by_framing]
@@ -685,7 +715,8 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                  'bloqué': 'La levée du blocage décrit dans vos documents.',
                  'suspendu': 'Votre décision de reprendre.',
                  'à intégrer': 'Votre accord pour l’ajouter au projet : le travail est prouvé dans sa branche seulement.',
-                 'à vérifier': 'Des tests réussis et un contrôle sans réserve.'}.get(item['state'], 'Aucune.')
+                 'à vérifier': 'Des tests réussis et un contrôle sans réserve.',
+                 ACCEPTE: ACCEPTE_SUITE}.get(item['state'], 'Aucune.')
         if sans_essai_reel(item):
             after = 'Un essai réel : vos documents annoncent ce travail réalisé, avec une preuve simulée ou hors conditions réelles.'
         # Priorité et dépendances : déclarées par une source, restituées telles quelles ;
@@ -707,6 +738,10 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             faits.append(('Priorité', item['priority_text']))
         if item.get('proof'):
             faits.append(('Preuve d’origine', item['proof']))
+        porteuse = next((r for r in reversed(linked) if accepte(r)), None) if item['state'] == ACCEPTE else None
+        if porteuse is not None:
+            dites = [str(r) for r in (porteuse.get('accepted') or {}).get('reserves') or ()]
+            faits.append(('Réserves acceptées', '\n'.join(dites) or 'Aucune réserve ouverte au moment de l’accord.'))
         depends = [d for d in item.get('depends', ()) if d in labels]
         if depends:
             faits.append(('Dépend de', '\n'.join(f"{d} · {labels[d]}" for d in depends)))

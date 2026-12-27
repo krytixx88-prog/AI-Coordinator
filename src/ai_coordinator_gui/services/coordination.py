@@ -43,6 +43,7 @@ class CoordinationService:
         self._distants: dict[str, tuple] = {}       # réponse du dépôt distant par dossier
         self._avec_distant: dict[str, bool] = {}
         self._nommes: dict[tuple, bool] = {}        # fichiers cités que le code nomme lui-même
+        self._attente: dict[tuple, frozenset] = {}  # fichiers d'une livraison pas encore ajoutée, par versions
         self._revus: dict[str, float] = {}          # dernière recherche d'une IA pour un contrôle prévu
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
@@ -745,6 +746,49 @@ class CoordinationService:
                  and all(c["status"] == "met" for c in review.get("criteria", [])))
         return "prouvé" if clean else "à vérifier"
 
+    def _issue(self, run: dict) -> str:
+        """« prouvé », « réserves acceptées » ou « à vérifier ».
+
+        Les réserves acceptées ne comptent que pour un travail dans le projet, avec un accord sur cette version
+        exacte qui couvre chaque réserve acceptable, et rien de bloquant. Une lecture impossible n'accorde rien.
+        """
+        from method import ACCEPTE
+
+        found = self._proven(run)
+        given = run.get("accepted")
+        if run["state"] != "delivered" or found != "à vérifier" or not isinstance(given, dict):
+            return found
+        if not run.get("head_sha") or given.get("commit") != run["head_sha"]:
+            return found
+        dites = given.get("reserves") or []
+        if not isinstance(dites, (list, tuple)) or not all(isinstance(r, str) for r in dites):
+            # accord abîmé : seule une liste de textes vaut accord
+            return found
+        try:
+            acceptables, bloquantes = self.engine.reserves(run)
+            couvert = not bloquantes and set(acceptables) <= set(dites)
+        except Exception:  # dépôt de la mission illisible ou accord abîmé : rien n'est accordé
+            return found
+        return ACCEPTE if couvert and self._dans_le_projet(run) else found
+
+    def _en_attente(self, runs: list) -> set:
+        """Fichiers ajoutés ou modifiés par les livraisons pas encore dans le projet ; une lecture impossible est ignorée."""
+        from reflection import git
+
+        chemins: set = set()
+        for run in runs:
+            if run["state"] != "delivered" or not run.get("base_sha") or not run.get("head_sha") or self._dans_le_projet(run):
+                continue
+            key = (run.get("root"), run["base_sha"], run["head_sha"])   # deux versions figées : la liste ne change plus
+            if key not in self._attente:
+                try:
+                    sortie = git(run["root"], "diff", "--name-only", "-z", "--diff-filter=d", run["base_sha"], run["head_sha"])
+                except (ValueError, OSError, KeyError, TypeError):
+                    continue
+                self._attente[key] = frozenset(filter(None, sortie.split("\0")))
+            chemins |= self._attente[key]
+        return chemins
+
     @staticmethod
     def _restes(runs: list, limit: int = 6) -> list[str]:
         """Ce que les missions précédentes laissent : critères non remplis, étapes non faites, réserves du contrôle."""
@@ -777,12 +821,13 @@ class CoordinationService:
         if runs is None:
             runs = self.runs.runs(project_id) if project_id else []
         by_framing = {r["framing_id"]: r for r in runs}
+        decisions: dict = {}    # une seule décision par mission, reprise par structure
 
         def outcome(framing_id: str) -> str | None:
             run = by_framing.get(framing_id)
             if run is None or run["state"] != "delivered":
                 return None if run is None else "abandonné" if run["state"] == "cancelled" else "prévu"
-            found = self._proven(run)
+            found = decisions[run["id"]] = self._issue(run)
             return found if self._dans_le_projet(run) else {"prouvé": "à intégrer"}.get(found, "à relire")
 
         items = method.reference(framings, outcome)
@@ -794,7 +839,8 @@ class CoordinationService:
             for item in items:
                 item["enonces"] = exige.get(item["id"], [])
         return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),
-                "text": method.as_text(items, runs, lot_title, idea, limit or method.REFERENCE_MAX)}
+                "text": method.as_text(items, runs, lot_title, idea, limit or method.REFERENCE_MAX),
+                "decisions": decisions}
 
     def _method_for(self, project_id: str, root: str, idea: str = "") -> dict:
         """Référentiel transmis à la réflexion, avec ce que l'historique local laisse de côté."""
@@ -1034,7 +1080,15 @@ class CoordinationService:
         framings = self.store.framings(project_id) if project_id else []
         if runs is None:
             runs = self.runs.runs(project_id) if project_id else []
-        items = (reference or self.method(project_id, runs=runs))["items"]
+        reference = reference or self.method(project_id, runs=runs)
+        items = reference["items"]
+        # L'étape, son détail et le nœud de sa mission reprennent la même décision, même si une relecture échoue.
+        decisions = dict(reference.get("decisions") or {})
+
+        def issue(run: dict) -> str:
+            if run["id"] not in decisions:
+                decisions[run["id"]] = self._issue(run)
+            return decisions[run["id"]]
         # La prochaine étape affichée suit la priorité déclarée par une source,
         # à périmètre égal (feuilles ouvertes de la feuille de route).
         # Seules les feuilles comptent : un parent et ses enfants ne sont pas
@@ -1079,12 +1133,17 @@ class CoordinationService:
         couvert = self._couverture(project_id, items, root, reread)
         if listing:
             try:
-                ecarts = method.incoherences(items, runs, *listing, cree=lambda nom: self._nomme_par_le_code(root, nom, reread))
+                attente = self._en_attente(runs)
+            except Exception:  # vue informative : sans cette lecture, le fichier reste dit absent
+                attente = set()
+            try:
+                ecarts = method.incoherences(items, runs, *listing, cree=lambda nom: self._nomme_par_le_code(root, nom, reread),
+                                             attente=attente)
             except Exception:  # vue informative : une lecture impossible ne la casse pas
                 ecarts = ()
         nodes = method.outline(items, runs, self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
-                                        found, proposed, couvert)
+                                        found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)
         while file:
             node = file.pop()
