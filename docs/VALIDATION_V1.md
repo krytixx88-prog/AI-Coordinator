@@ -1245,6 +1245,15 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 
 **Écart vu dans la rc20 installée** : sur l'accueil, la carte de mission garde l'ancien titre long et répète « Suspendue ». Corrigé dans le code après l'installation, tests ciblés réussis ; sera dans la prochaine version.
 
+**Lot visuel final de QF9, demandé par l'utilisateur le 27/12, à faire** : un seul lot, réglé dans le thème et les composants communs, sans refonte ni perte de fonction.
+- Contrastes : titre, essentiel, secondaire, technique.
+- Couleurs d'état existantes : réussite, avertissement, erreur, attente, activité.
+- Cadres fins et fonds légèrement teintés pour l'important seulement.
+- Alignements, espacements et regroupements ; synthèse d'abord, technique repliée.
+- Mêmes composants et mêmes états sur tous les écrans, rendu vérifié sur les états réels.
+
+**Critère** : comprendre en quelques secondes la situation, son importance et l'action attendue. Inclut la correction de l'accueil. Installation sur accord, puis avis de l'utilisateur.
+
 #### Mission rotation des sauvegardes, 27 décembre 2026 (en cours)
 `3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.
 
@@ -1252,7 +1261,10 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 - **Développement terminé** par Claude en 7 min 28 s, commit `c39d18e` de la copie de mission. Contrôle caché, écrit avant la mission : 3/13 au départ, **15/15** sur ce commit (deux contrôles de plus s'exécutent lorsque l'outil existe).
 - **Règle livrée** : seules les copies de programme peuvent bouger ; les deux plus récentes, la version installée et toute version sans installateur restent. Déplacement en quarantaine avec empreintes et retour ; aucune suppression.
 - **Plan calculé sur le vrai dossier, sans rien déplacer** : 5 copies, rc12 à rc16, **592 Mo**. Les données d'avant installation restent toutes. L'espace disque n'est rendu qu'à la suppression de la quarantaine, soumise à un second accord.
-- **Suspendue à 12 h 45** pendant les tests, avant le contrôle : quota Claude à 88 % sur 5 heures. Restent les tests du projet, le contrôle et la livraison. Elle n'est donc ni livrée ni intégrée.
+- **Suspendue à 12 h 45** pour le quota, reprise à 12 h 53 dans la rc20, travail conservé. **Contrôle par Claude : approuvé**, quatre remarques mineures ; non indépendant, puisque Claude a aussi développé.
+- **Arrêt à 13 h 06, avant une correction** : la suite complète compte 206 échecs et 6 erreurs. L'application s'est arrêtée d'elle-même avant les crédits payants ; reprise automatique prévue à 13 h 51.
+- **Cause de la correction prévue, défaut démontré** : le bilan des tests était coupé à 16 000 caractères, la liste des échecs incomplète, et la comparaison avec l'état d'avant sautée. Corrigé dans le code, absent de la rc20 (`test_a_long_list_of_failures_is_read_whole`, en échec sans la correction).
+- **Origine des échecs, non établie pour l'ensemble** : le seul rejoué hors de l'enceinte passe avant comme après la mission ; les 22 tests de l'outil passent, un ignoré. Hypothèse : les tests d'AI Coordinator ne peuvent pas ouvrir leur enceinte dans celle de la mission. La mission n'est ni livrée ni intégrée.
 
 #### Risques restants de MXC, acceptés (QF8)
 **Décision de l'utilisateur, 27 décembre 2026** : « J'accepte les trois risques résiduels de QF8 avec les mesures de protection et de surveillance proposées. » L'accord porte sur le tableau ci-dessous, tel que présenté, et tient tant que ces faits tiennent. **QF8 est qualifié** : le constat en mission réelle était déjà [favorable](#mission-machine-isolée-résultat-du-27-décembre-2026).

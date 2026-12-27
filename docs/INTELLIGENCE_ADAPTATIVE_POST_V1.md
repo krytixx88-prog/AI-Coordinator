@@ -41,6 +41,32 @@ Socle transversal des six axes. Étendre la sélection et la veille existantes, 
 Sélection : filtrer d'abord autorisation, confidentialité, accès réel, coût autorisé, compétence minimale et disponibilité ; ensuite classer selon mission et preuves. Coordinateur = meilleur modèle adapté au cadrage/planification ; exécution = agent proportionné ; validation indépendante si possible, sinon limite explicite. Basculement entre modèles d'un même agent ou entre agents autorisés, sans dégradation silencieuse. Si aucun candidat adapté, suspendre. Les performances locales comparables priment sur la réputation, sans surinterpréter un faible échantillon. Les poids et règles restent explicables, versionnés et réversibles ; pas d'auto-modification du code ni des protections. Critère : nouveaux modèles intégrables via données/configuration si adaptateur compatible, sélection et fallback justifiés, aucune dépense ni accès implicite.
 
 
+### Indépendance vis-à-vis des fournisseurs (exigence de l'utilisateur, 27 décembre 2026)
+**Exigence fondamentale** : AI Coordinator doit pouvoir cadrer, développer, contrôler et corriger sans abonnement Claude ni Codex. Ils restent des ressources performantes, mais facultatives. Choix selon compétence démontrée, disponibilité, coût et efficacité ; IA gratuites, locales et alternatives pleinement employées lorsqu'elles suffisent. Relève du lot C, sans nouveau mécanisme et sans condition ajoutée à la V1.
+
+**Audit du 27/12, code et historique de ce PC, sans appel d'IA. Aujourd'hui, l'application n'est pas indépendante.**
+
+| Dépendance | Constat | Suite dans le mécanisme existant |
+|---|---|---|
+| Noms dans le moteur | Aucune règle de choix ne nomme Claude ou Codex : ils ne sont que deux adaptateurs sur cinq (`agents.py`) | Rien à refaire |
+| **Niveau avancé** (principale) | Seuls Claude Opus et le modèle principal de Codex l'ont. Cadrage, plan, second avis, reprise d'une correction, travail complexe ou sensible l'exigent. Sans eux, la mission attend, sauf si l'utilisateur choisit lui-même une autre IA comme coordinateur | Niveau par nature de travail au lieu d'un niveau unique, dans `ressources_ia.json` et `AgentPool.select` |
+| Niveau déclaré, jamais gagné | Il vient du référentiel. Les résultats locaux départagent deux IA de même niveau, sans jamais en faire monter une | Le relever ou l'abaisser sur preuves locales, avec raison visible et retour possible |
+| Écriture | Hors Claude et Codex, seul OpenCode peut modifier des fichiers. Antigravity (Gemini) et Ollama lisent seulement | Étudier l'écriture pour un modèle local, sous les mêmes protections |
+| Contrôle indépendant | Exige une IA avancée qui n'a rien écrit : sans Codex, Claude se relit lui-même | Contrôle par une autre IA démontrée pour cette nature de travail |
+| Enceinte MXC | Antigravity n'y est pas admis | Le garder hors service tant que ce n'est pas résolu ; ne pas affaiblir la protection |
+| Local | Un modèle déclaré, `qwen3:8b`, sur une carte de 8 Go ; d'autres sont installés. Échecs réels passés : deux cadrages, une relecture illisible | Mesurer par nature de travail avant tout rôle ; découper les demandes |
+| Preuves | Sur les appels de mission enregistrés, un seul n'est ni Claude ni Codex : un développement par OpenCode, réussi en 21 s. Avant cet historique, le 23/12, SubQ, gratuit, a mené seul une petite mission complète sur un projet jetable (cadrage, plan, deux étapes, contrôle, livraison en 4,5 min ; [suivi](../TASKS.md)), puis son fournisseur l'a retiré | Accumuler des preuves par missions réelles ; ne jamais dépendre d'un seul modèle gratuit |
+| Développement de l'application | Fait surtout par des sessions Claude Code et Codex, hors application | Confier les évolutions à l'application elle-même, comme la mission de rotation du 27/12 |
+
+**Démonstration progressive**, chaque palier sur un travail utile, avec contrôle caché écrit avant, protections inchangées et 0 € :
+1. **Une tâche simple de bout en bout**, Claude et Codex désactivés dans Agents IA, coordinateur gratuit choisi. Possible sans développement, d'après la lecture du code ; non essayé.
+2. **Deux IA alternatives différentes** : l'une réalise, l'autre contrôle ; une erreur volontaire doit être trouvée et corrigée.
+3. **Une fonction courante sur un vrai projet**, du cadrage à la livraison.
+4. **Une tâche simple avec les seuls modèles locaux**, réseau des IA coupé.
+5. **Un travail complexe.** S'il échoue, le dire : aucune baisse silencieuse d'exigence.
+
+**Réussite** : pour chaque nature de travail, au moins une IA hors Claude et Codex démontrée, contrôle caché réussi et aucune étape faite par eux. **Limites à garder visibles** : un service gratuit reçoit le contenu utile du projet, peut changer ou disparaître ; un petit modèle local peut ne jamais suffire aux travaux complexes.
+
 ## Vision à long terme : studio de réalisation intelligent (25 décembre 2026)
 
 Orientation prospective demandée par l'utilisateur, à instruire après la qualification V1 et sur accord de réalisation. AI Coordinator vise à transformer une idée en résultat concret dans plusieurs domaines, en laissant à l'utilisateur la vision, les objectifs et les arbitrages importants. La discipline de réalisation reste constante, mais les exigences sont proportionnées à l'ambition, à l'usage et aux risques. Cette vision ne crée ni second plan ni obligation de développement immédiat.
@@ -366,7 +392,7 @@ Rattacher les propositions d'amélioration aux règles d'autonomie graduée et d
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
-C. Étendre référentiel et arbitrage IA (7).
+C. Étendre référentiel et arbitrage IA (7), avec l'[indépendance vis-à-vis des fournisseurs](#indépendance-vis-à-vis-des-fournisseurs-exigence-de-lutilisateur-27-décembre-2026).
 D. Consolider analyse d'impact, arbitrage technique et garde-fous de dérive (2, 3, 4).
 E. Capitalisation interprojets (6).
 F. Pilotes comparatifs, validation des gains et non-régression.

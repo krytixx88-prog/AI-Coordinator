@@ -29,7 +29,7 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 5. Enfermer aussi les IA (D44) : MXC est intégré à l'essai, désactivé par défaut, avec Claude, OpenCode et Codex ([constats](VALIDATION_V1.md#intégration-expérimentale-de-mxc-25-décembre-2026)). Activé par l'utilisateur le 26/12, canal NVIDIA fermé ; connecteurs de Codex fermés dans la [rc15](VALIDATION_V1.md#rc15-sécurité-et-logo-26-décembre-2026).
 6. Autre PC : [reporté après la V1](VALIDATION_V1.md#qf12-reporté-après-la-v1-décision-du-27-décembre-2026), non validé. Redémarrage du PC : fait le 26/12.
 
-Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12. Contexte, choix des IA et expériences : mécanismes existants consolidés à la demande de l'utilisateur, livrés dans la prochaine version ; le reste demande son accord.
+Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12. Contexte, choix des IA et expériences : mécanismes existants consolidés à la demande de l'utilisateur, livrés dans la prochaine version ; le reste demande son accord. **Exigence fondamentale du 27/12** : [fonctionner sans abonnement Claude ni Codex](INTELLIGENCE_ADAPTATIVE_POST_V1.md#indépendance-vis-à-vis-des-fournisseurs-exigence-de-lutilisateur-27-décembre-2026), lot C, démontré par paliers ; sans effet sur la V1.
 
 ## Phases historiques
 1. Socle Python, SQLite, projets et missions.

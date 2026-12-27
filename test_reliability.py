@@ -1032,3 +1032,16 @@ def test_a_command_that_fails_once_then_passes_is_an_incident_not_a_defect(world
     assert chain.execute(run_id) == expected and (dev.calls + other.calls).count('write') == calls
     said = ' '.join(e['message'] for e in world.runs.events(run_id))
     assert ('a échoué puis réussi sans changement' in said) == (expected == 'delivered')
+
+
+def test_a_long_list_of_failures_is_read_whole(tmp_path):
+    """Cut, it can no longer be compared with the version before the mission: a needless correction would be paid for."""
+    import sys
+    import threading
+
+    names = [f'test_{"a_name_as_long_as_real_ones_" * 3}{n}' for n in range(230)]
+    (tmp_path / 'test_many.py').write_text('\n'.join(f'def {name}():\n    assert 0' for name in names), encoding='utf-8')
+    result = orchestrator.run_commands(tmp_path, [([sys.executable, '-m', 'pytest', '-q', '--tb=no', '-p', 'no:cacheprovider'], None)],
+                                       threading.Event())[0]
+    assert result['status'] == 'failed' and len(result['output']) <= 12000      # what is kept stays short
+    assert result['failed'] == sorted(f'test_many.py::{name}' for name in names)

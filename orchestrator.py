@@ -272,7 +272,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             real, env = box.command(argv, **how)
             done = run_allowlisted_command(
                 CommandSpec(id=f'verification-{index + 1}', argv=tuple(real), timeout_s=limit, env_extra=tuple(env.items())),
-                repo_path=box.copy, stop_event=stop_event, max_output_bytes=16000, on_output=heard if watch else None,
+                repo_path=box.copy, stop_event=stop_event, max_output_bytes=400_000, on_output=heard if watch else None,
                 container=box.sid)
             if done.status == 'interrupted':
                 raise Stopped
