@@ -1829,6 +1829,8 @@ class CoordinationService:
 
     def anomalies(self, run: dict) -> list[tuple[str, str, str]]:
         """[(ce que c'est, commande et verdict, teinte)] : une seule source pour la synthèse et pour le volet « Anomalies »."""
+        from orchestrator import slower, timed_out
+
         found = []
         for r in (run["tests"] or {}).get("results", []):
             if r["status"] == "passed":
@@ -1836,6 +1838,8 @@ class CoordinationService:
             verdict = self.engine._verdict(run, r)
             ancien = verdict.startswith("aucun")
             quoi = "déjà présent avant la mission, rien de plus" if ancien else (
+                "plus lent que la version d'origine, écart démontré" if slower(r) else
+                "vérification incomplète, cause non établie" if timed_out(r) else
                 "nouveau, apparu pendant la mission" if r.get("nouveaux") or "de plus" in verdict else "échec, origine non établie")
             found.append((f"{self.verification(run, r)} : {quoi}.", f"{self.engine.shown_command(run, r)} : {verdict}", "text_secondary" if ancien else "status_alert"))
         return found
@@ -2204,15 +2208,24 @@ class CoordinationService:
             "Si nécessaire, une correction automatique suivra. " if etat == "running" else "")
         if demande:
             return ("Corrections demandées", "status_wait", f"Le contrôle a relevé des points à corriger. {correction}{suite}")
+        from orchestrator import cut_text, slower, timed_out
+
         verdicts = [(r, self.engine._verdict(run, r)) for r in rates]
         neufs = [r for r, v in verdicts if r.get("nouveaux") or "de plus" in v and not v.startswith("aucun")]
-        flous = [r for r, v in verdicts if r not in neufs and not v.startswith("aucun")]
+        lents = [r for r in rates if slower(r)]
+        coupes = [r for r in rates if timed_out(r) and r not in lents]
+        flous = [r for r, v in verdicts if r not in neufs + lents + coupes and not v.startswith("aucun")]
         if neufs:
             noms = sum(len(r.get("nouveaux") or [1]) for r in neufs)
             return ("Nouvel échec" if noms == 1 else "Nouveaux échecs", "status_alert", f"Apparu pendant la mission, absent avant. {correction}{suite}")
+        if lents:
+            return ("Plus lent qu'avant", "status_alert", f"Vérification {cut_text(lents[0])} : écart démontré. {correction}{suite}")
         if flous:
             return ("Échec constaté", "status_alert", f"Origine non établie : la comparaison avec l'état d'avant n'est pas possible. {correction}"
                     + ("La mission a été livrée avec ce doute : lisez « Résultat du contrôle »." if etat == "delivered" else suite))
+        if coupes:
+            return ("Vérification incomplète", "status_alert", f"Vérification {cut_text(coupes[0])}. Aucune correction automatique "
+                    "n'est lancée pour cela, et « Intégrer au projet » reste bloqué tant qu'elle n'est pas allée au bout. " + suite)
         return ("Rien de nouveau", "status_wait", f"Mêmes remarques qu'avant la mission, aucune de plus. {suite}")
 
     @staticmethod
@@ -2237,6 +2250,8 @@ class CoordinationService:
     def cout_reprise(self, run_id: str) -> str:
         """Ce que « Reprendre » peut utiliser, d'après cette mission."""
         plan = self.engine.resume_plan(run_id)
+        if plan.get("verification"):
+            return "Aucun appel à une IA : seule la vérification incomplète est relancée, une fois, sans correction ni contrôle."
         if not plan["controles"]:
             return "Aucun appel à une IA : seules les vérifications sont relancées."
         noms = [self.agent_label(a) if a else "" for a in plan["agents"]]
@@ -2254,12 +2269,20 @@ class CoordinationService:
         enlise = self.engine.stalled(run)
         points = [i.get("consequence") or i["description"] for i in review.get("issues", []) if i["severity"] == "blocking"]
         points += [f"Demande non remplie : {c['criterion']}" for c in ouverts]
-        echecs = bool(bloquees) and not any(i.get("nature") in ("securite", "perte") for i in review.get("issues", []) if i["severity"] == "blocking")
+        from orchestrator import cut_text
+
+        coupes = self.engine._cut(run)
+        incompletes = self.engine._incomplete(run)
+        danger = any(i.get("nature") in ("securite", "perte") for i in review.get("issues", []) if i["severity"] == "blocking")
+        echecs = any(b not in incompletes for b in bloquees) and not danger
+        seule = self.engine.check_only(run)
         qui = self.agent_label(review["agent"]) if review.get("agent") else "Le contrôle"
         if not review and not bloquees and not tests:
             situation = run["message"]
         elif echecs:
             situation = "Le travail est fait, mais des vérifications échouent sur ce PC."
+        elif coupes and not danger:
+            situation = f"Le travail est fait, mais sa vérification est incomplète : {cut_text(coupes[0])}."
         elif bloquees:
             situation = f"Le travail est fait, mais {qui} signale un danger."
         elif points:
@@ -2271,7 +2294,10 @@ class CoordinationService:
         if enlise:
             situation += f" Les corrections n'avancent plus : {enlise}"
 
-        if not (acceptables or bloquees):
+        if seule:
+            conseil, raison = "resume", ("Reprendre relance seulement la vérification, une fois, sans aucun appel à une IA. "
+                                         "D'ici là, « Intégrer au projet » reste bloqué : la vérification est incomplète.")
+        elif not (acceptables or bloquees):
             conseil, raison = ("force", "Reprendre ne changerait rien : ce point demande votre lecture, pas une correction.") if review else (
                 "resume", "Le travail a besoin d'une correction.")
         elif enlise and bloquees:
@@ -2282,10 +2308,13 @@ class CoordinationService:
             conseil, raison = "force", "Toutes vos demandes sont jugées remplies, et une correction de plus a peu de chances d'aider."
         else:
             conseil, raison = "resume", "Les corrections avancent encore : une de plus peut régler ce qui reste."
-        suite = ("Le résultat est gardé à part. « Intégrer au projet » restera bloqué : " + ("des vérifications échouent." if echecs else "ce danger ne peut pas être accepté.")
+        suite = ("Le résultat est gardé à part. « Intégrer au projet » restera bloqué : " + (
+                    "des vérifications échouent." if echecs else "ce danger ne peut pas être accepté." if danger else "la vérification est incomplète.")
                  if bloquees else "Vous pourrez ensuite l'intégrer à votre projet, ou le laisser à part.")
         return {"situation": situation, "points": points, "conseil": conseil, "raison": raison, "reserves": acceptables, "choix": [
-            ("resume", "Reprendre", self.cout_reprise(run["id"]), "Peut régler les points restants, sans garantie.", "Vous serez de nouveau consulté s'il en reste."),
+            ("resume", "Reprendre", self.cout_reprise(run["id"]),
+             "Relance la seule vérification, une fois : elle peut aller au bout, sans garantie." if seule else "Peut régler les points restants, sans garantie.",
+             "Vous serez de nouveau consulté s'il en reste."),
             ("force", "Livrer malgré les réserves", "Aucun appel à une IA.", "Le résultat reste tel quel, avec les points signalés.", suite),
             ("stop", "Arrêter", "Aucun appel à une IA.", "Ce travail n'est pas livré.", "Votre projet reste comme avant. La mission ne pourra plus reprendre.")]}
 

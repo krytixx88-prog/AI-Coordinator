@@ -25,10 +25,12 @@ def unsettled(text):
     return found
 
 
-def examine(run, steps, calls, files, tracked, *, problems=(), objections=(), accepted=(), reserves=(), tip='', idle=0.0):
+def examine(run, steps, calls, files, tracked, *, problems=(), objections=(), accepted=(), reserves=(), tip='', idle=0.0,
+            incomplete=()):
     """[(level, claim, proof)] : ``problems`` and ``reserves`` come from the existing final control.
 
     ``objections``: opinions of the control that the user may accept; ``accepted``: those they did, for this very version.
+    ``incomplete``: verifications stopped by the time limit, neither a defect nor a success: locked whatever is accepted.
     """
     points, review, tests = [], run['review'] or {}, run['tests'] or {}
     add = lambda level, claim, proof: points.append({'niveau': level, 'constat': claim, 'preuve': proof})
@@ -47,6 +49,8 @@ def examine(run, steps, calls, files, tracked, *, problems=(), objections=(), ac
         add(CRITICAL, 'Aucun contrôle du résultat n’est enregistré.', 'Étape de contrôle sans résultat.')
     for text in problems:
         add(CRITICAL, 'Défaut non résolu.', text)
+    for text in incomplete:
+        add(CRITICAL, 'Vérification incomplète.', text)
     for text in objections:
         if text in accepted:
             add(CHECK, 'Réserve du contrôle, acceptée par vous.', text)
@@ -57,7 +61,7 @@ def examine(run, steps, calls, files, tracked, *, problems=(), objections=(), ac
     results = [r for r in tests.get('results', []) if not r.get('tool')]
     if not results:
         add(CHECK, 'Aucun test du projet n’a vérifié ce résultat.', 'Aucune commande de tests lancée.')
-    elif not problems and not reserves and all(r['status'] == 'passed' for r in results):
+    elif not problems and not incomplete and not reserves and all(r['status'] == 'passed' for r in results):
         add(CONFIRMED, 'Les tests réussissent sur la version livrée.', f'{len(results)} commande(s) lancée(s) par l’application.')
     for text in reserves:
         add(CHECK, 'Un échec existait déjà avant la mission.', text)

@@ -364,10 +364,34 @@ def tally(result):
 BASELINE = 'Tests avant modification'
 
 
+def minutes(seconds=TEST_TIMEOUT_S):
+    return f'{seconds / 60:g} minutes'
+
+
+def timed_out(result):
+    """A test command stopped by the time limit: neither a success nor a failure, an incomplete verification."""
+    return result['status'] == 'timeout' and not result.get('tool') and not result.get('enceinte')
+
+
+def slower(result):
+    """Stopped by the limit while the original version passes in less than half of it: the only demonstrated gap."""
+    origin = result.get('origine') or {}
+    took = origin.get('duration_s')
+    return (timed_out(result) and origin.get('status') == 'passed' and isinstance(took, (int, float))
+            and took < TEST_TIMEOUT_S / 2)
+
+
+def cut_text(result):
+    """What a stop by the limit means, said the same way everywhere."""
+    if slower(result):
+        return f'arrêtée après {minutes()} avant la fin, alors que la version d’origine réussit en {result["origine"]["duration_s"]:.0f} s'
+    return f'arrêtée après {minutes()} avant la fin, cause non établie, aucun test en échec constaté'
+
+
 def outcome_text(results):
     lines = []
     for r in results:
-        line = {'passed': 'réussi', 'ready': 'se lance correctement' + (
+        line = cut_text(r) if timed_out(r) else {'passed': 'réussi', 'ready': 'se lance correctement' + (
             f', {r["collected"]} tests trouvés' if r.get('collected') else '')}.get(r['status'], 'échec')
         lines.append(f'{r.get("tool") or r["command"]} : {line}'
                      + (' (seulement les tests liés aux fichiers modifiés)' if r.get('partial') else ''))
@@ -1242,10 +1266,12 @@ class Orchestrator:
             run = self.runs.run(run_id)
             if run['state'] not in ACTIVE:
                 raise ValueError('Cette mission est terminée.')
+            only = False
             if run['state'] == 'attention':
                 # One more round, as announced; a version already controlled is not read, nor paid for, a second time.
                 same = (run['review'] or {}).get('commit') == run['head_sha']
                 green = run['tests'] and all(r['status'] == 'passed' for r in run['tests']['results'])
+                only = self.check_only(run)
                 self.runs.update_run(run_id, corrections=min(run['corrections'], MAX_CORRECTIONS - 1),
                                      tests=run['tests'] if green else None, review=run['review'] if same else None)
             self.runs.update_run(run_id, state='running', message='', running_since=time.time(),
@@ -1253,12 +1279,15 @@ class Orchestrator:
             resume_at = waiting = None
             progress = self._progress(run_id)
             self.runs.event(run_id, 'Mission démarrée.' if run['plan'] is None else 'Mission reprise.')
+            if only:
+                self.runs.event(run_id, 'Seule la vérification incomplète est relancée, une fois, sans aucun appel à une IA : '
+                                'ni correction, ni finition, ni contrôle.')
             chosen = self.pool.settings()['coordinator']
             if chosen and not self.pool.status(chosen).ready:
                 self.runs.event(run_id, f'{self.pool.agents[chosen].label}, votre coordinateur, est indisponible : '
                                 f'{self.pool.status(chosen).detail} Une autre IA autorisée le remplace si elle convient.')
             try:
-                state, message = self._deliver_all(run_id, control)
+                state, message = self._deliver_all(run_id, control, only)
             except Stopped:
                 state, message = (('cancelled', 'Mission arrêtée. Le projet est inchangé.')
                                   if control.final else ('suspended', 'À votre demande. Le travail terminé est conservé.'))
@@ -1318,7 +1347,8 @@ class Orchestrator:
             return None
         return reset_at + RESUME_MARGIN_S * (2 ** run['resumes'] if passing else 1)
 
-    def _deliver_all(self, run_id, control):
+    def _deliver_all(self, run_id, control, only=False):
+        """``only``: a resume announced as the verification alone, without any AI, whatever it finds."""
         run = self.runs.run(run_id)
         payload = self._framing(run['framing_id'])['payload']
         repo = self._prepare(run)
@@ -1347,9 +1377,12 @@ class Orchestrator:
             refusal = self._refusal(run_id, payload)
             if refusal:
                 return 'attention', refusal
-            self._review(run_id, payload, control)
+            if not only:
+                self._review(run_id, payload, control)
             run = self.runs.run(run_id)
             problems = self._forbidden(run) + self._problems(run)
+            if only:
+                break
             if problems:
                 self._blame(run)
             if run['corrections'] >= MAX_CORRECTIONS:
@@ -1377,9 +1410,11 @@ class Orchestrator:
         if correction['state'] != 'completed':
             self.runs.update_step(correction['id'], state='skipped',
                                   detail={'text': 'Aucune correction nécessaire.' if not problems
+                                          else 'Reprise limitée à la vérification : aucune correction lancée.' if only
                                           else 'Limite de corrections atteinte.' if run['corrections'] >= MAX_CORRECTIONS
                                           else 'Le contrôle approuve le travail et aucune IA n’a trouvé de correction à faire.'})
-        reserves = problems or self._reserves(run)
+        # Stopped by the limit, cause not established: nothing to correct, never a success either.
+        reserves = (problems or self._reserves(run)) + self._incomplete(run)
         if reserves:
             if stuck := self.stalled(self.runs.run(run_id)):
                 self.runs.event(run_id, 'Arrêt des corrections : ' + stuck)
@@ -2176,6 +2211,34 @@ class Orchestrator:
         result.update(deja_avant=[f'{min(now, then)} remarque(s) de {toolbox.CHECKERS[url][0]}'] if then else [], instables=[],
                       nouveaux=[f'{now - then} remarque(s) de plus qu’avant la mission'] if now > then else [])
 
+    def _origin(self, run, folder, words, old, result, control, watch):
+        """A command stopped by the limit: the same words once on the original version, only when it passed in full before.
+
+        Only a clear gap is a defect; anything else leaves the cause unknown, said as such to the user and to the agents."""
+        if (old or {}).get('status') == 'passed':
+            said = ' '.join(map(str, words))
+            step = self._step(run['id'], 'tests')
+            earlier = [*(run['tests'] or {}).get('results', []), *((step or {}).get('detail') or {}).get('results', [])]
+            known = next((r['origine'] for r in earlier if (r.get('origine') or {}).get('base') == run['base_sha']
+                          and r['origine'].get('words') == said and not r['origine'].get('enceinte')), None)
+            if known is None:
+                try:
+                    self._checkout(run['id'], run['base_sha'])
+                    first = run_commands(folder, [(words, None)], control.event, watch)[0]      # its own walls, as in _already_said
+                finally:
+                    self._checkout(run['id'], run['head_sha'])
+                known = {'base': run['base_sha'], 'words': said, 'status': first['status'], 'duration_s': first.get('duration_s'),
+                         **({'enceinte': True} if first.get('enceinte') else {})}      # not run at all: tried again next time
+            result['origine'] = known
+        took = (result.get('origine') or {}).get('duration_s')
+        state = {'passed': 'réussie', 'failed': 'en échec', 'timeout': 'arrêtée elle aussi par la limite'}.get(
+            (result.get('origine') or {}).get('status'), 'non terminée')
+        then = (f' Version d’origine ({run["base_sha"][:7]}) : {state}'
+                + (f' en {took:.0f} s.' if isinstance(took, (int, float)) else '.')) if result.get('origine') else ''
+        result['cause'] = (f'Arrêtée par la limite de {TEST_TIMEOUT_S:.0f} s ({minutes()}) avant la fin.{then} '
+                           + ('Écart démontré : chercher ce qui bloque ou ralentit.' if slower(result) else
+                              'Cause non établie, aucun test en échec constaté : ce n’est pas un test en échec.'))
+
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
         results = []
         before = {r['command']: r for r in run['baseline'] or []}
@@ -2187,13 +2250,17 @@ class Orchestrator:
                 result = self._sure(run, folder, words, control, watch, old, box)
                 if result['status'] == 'failed' and result.get('failed'):
                     self._tell_apart(run, result, argv, old, control, watch)
-                if partial and not result.get('nouveaux'):
+                if result['status'] == 'timeout':
+                    self._origin(run, folder, words, old, result, control, watch)   # the whole suite would only stop too
+                elif partial and not result.get('nouveaux'):
                     continue   # nothing broken nearby: only the whole suite proves it
                 results.append({**result, 'command': ' '.join(argv), **({'partial': True} if partial else {})})
                 break
         for argv, url in self._asked(run, commands):
             self.runs.event(run['id'], f'Vérification demandée par une IA, lancée sur une copie isolée : {" ".join(argv)[:300]}')
             result = self._sure(run, folder, argv, control, watch, box=box)
+            if result['status'] == 'timeout':      # never measured before the mission: nothing to compare with
+                self._origin(run, folder, argv, {}, result, control, watch)
             if url:
                 self._already_said(run, folder, argv, url, result, control, watch)
             elif result['status'] == 'failed' and result.get('failed'):      # it was never measured before the mission: compared now
@@ -2211,8 +2278,8 @@ class Orchestrator:
     def _sure(self, run, folder, words, control, watch, old=None, box=None):
         """One command; failed without naming a test, it is run once more: an incident is not a defect to pay for."""
         first = run_commands(folder, [(words, None)], control.event, watch, box=box)[0]
-        if first['status'] == 'passed' or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
-            return first
+        if first['status'] in ('passed', 'timeout') or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
+            return first       # stopped by the limit: the same limit would only stop it again
         usual = old and old['status'] == 'passed' and old.get('duration_s')      # a real endless loop must not cost as long twice
         limit = min(TEST_TIMEOUT_S, max(120, 10 * usual)) if usual else TEST_TIMEOUT_S
         again = run_commands(folder, [(words, None)], control.event, watch, limit, box)[0]
@@ -2501,7 +2568,7 @@ class Orchestrator:
         rounds = MAX_CORRECTIONS - min(run['corrections'], MAX_CORRECTIONS - 1)
         read = (run['review'] or {}).get('commit') == run['head_sha']
         if read and not self._problems(run):
-            return {'corrections': 0, 'controles': 0, 'jetons': 0, 'agents': []}
+            return {'corrections': 0, 'controles': 0, 'jetons': 0, 'agents': [], 'verification': self.check_only(run)}
         kinds = {s['id']: s['kind'] for s in self.runs.steps(run_id)}
         seen = {'correction': [], 'review': []}
         who = {}
@@ -2536,7 +2603,24 @@ class Orchestrator:
         """(what the user may accept, what stays locked whatever they decide) for the version of this run."""
         found = self._objections(run)
         return ([text for text, grave in found if not grave],
-                self._forbidden(run) + self._failures(run) + [text for text, grave in found if grave])
+                self._forbidden(run) + self._failures(run) + self._incomplete(run) + [text for text, grave in found if grave])
+
+    @staticmethod
+    def _cut(run):
+        """Test commands stopped by the limit, no gap demonstrated: never a success, never a defect to pay for."""
+        return [r for r in (run['tests'] or {}).get('results', []) if timed_out(r) and not slower(r)]
+
+    @staticmethod
+    def _incomplete(run):
+        """What stays locked while a verification could not go to its end, apart from the defects a correction addresses."""
+        return [f'{r["command"]} : vérification incomplète, {cut_text(r)}.' for r in Orchestrator._cut(run)]
+
+    def check_only(self, run):
+        """True when nothing is left but an incomplete verification of a version the control approved without a blocking point:
+        « Reprendre » then runs the verification alone, once, without any AI."""
+        review = run['review'] or {}
+        return (review.get('commit') == run['head_sha'] and review.get('verdict') == 'approved' and bool(self._cut(run))
+                and not self._problems(run) and not self._forbidden(run))
 
     def awaited(self, run_id):
         """Reserves the user still has to accept, when nothing else stands in the way. Read from the records, at once."""
@@ -2571,7 +2655,13 @@ class Orchestrator:
                 continue
             if r.get('enceinte') or r.get('asked') and not r.get('failed') and (r['status'] == 'error' or r.get('droits')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
-            if 'nouveaux' in r:
+            if slower(r):
+                found.append(f'{r["command"]} échoue. Arrêtée par la limite de {TEST_TIMEOUT_S:.0f} s, alors que la version d’origine '
+                             f'réussit en {r["origine"]["duration_s"]:.0f} s : chercher d’abord ce qui bloque ou ralentit, '
+                             'et ne rien changer si rien n’est trouvé.')
+            elif timed_out(r):
+                continue       # cause not established: locked apart (_incomplete), never corrected
+            elif 'nouveaux' in r:
                 if r['nouveaux']:
                     found.append(f'{r["command"]} échoue. Nouveaux échecs : {", ".join(r["nouveaux"][:20])}.')
             elif old['status'] in ('passed', 'ready'):
@@ -2628,10 +2718,11 @@ class Orchestrator:
                 f'{r["command"]} n’a pas pu aller au bout : '
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
-                if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')) and r['status'] != 'passed'] + [
+                if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')) and r['status'] != 'passed'
+                and not timed_out(r)] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
-                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r
+                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r)
                 and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     @staticmethod
@@ -2806,7 +2897,7 @@ class Orchestrator:
                      'preuve': run['head_sha'][:12]}]
         known, blamed = sum(s['duration_s'] for s in steps if s['kind'] != 'framing'), self._objections(run)
         return fiabilite.examine(run, steps, self.runs.calls(run_id), files, tracked, problems=self._forbidden_in(run, here) + self._failures(run) + [t for t, grave in blamed if grave],
-                                 objections=[t for t, grave in blamed if not grave],
+                                 objections=[t for t, grave in blamed if not grave], incomplete=self._incomplete(run),
                                  accepted=run['accepted']['reserves'] if (run['accepted'] or {}).get('commit') == run['head_sha'] else (),
                                  reserves=self._reserves(run), tip=tip, idle=max(0.0, elapsed(run) - known))
 
@@ -2923,6 +3014,9 @@ class Orchestrator:
                 if broken:
                     raise ValueError('Réunis, vos changements récents et la mission ne passent plus les tests. Rien n’a été modifié. '
                                      + clip(' '.join(broken), 500))
+                if cut := self._incomplete(joined):
+                    raise ValueError('Réunis, vos changements récents et la mission n’ont pas pu être vérifiés jusqu’au bout : '
+                                     'vérification incomplète. Rien n’a été modifié. ' + clip(' '.join(cut), 500))
                 self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
                 self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'],
                                      review={**run['review'], 'commit': joined['head_sha'], 'avant_reunion': run['head_sha']},
@@ -3045,6 +3139,8 @@ class Orchestrator:
         """What a check said, understandable without the report, which stays on this PC."""
         if result['status'] == 'passed':
             return 'réussi'
+        if timed_out(result):
+            return cut_text(result)
         if result.get('nouveaux'):
             return 'échec : ' + ', '.join(result['nouveaux'][:5])
         if result.get('tool'):

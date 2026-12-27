@@ -1,6 +1,8 @@
 """rc16: the reference never describes as done what the project does not hold yet (D50)."""
+from contextlib import contextmanager
 import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -144,3 +146,227 @@ def test_documents_change_a_state_by_themselves_only_when_they_state_it(world):
     items = method.reference(takeover('route | ajouter | @a ; en cours | L1 : import [S.md:5]', 'route | ajouter | @b ; en cours | L2 : export [S.md:6]'))
     method.actualiser(items, lu)
     assert [i['state'] for i in items] == [method.PAST, 'en cours']
+
+
+# D67: a test command stopped by the time limit is an incomplete verification. No mission, no real wait, no Git.
+ARGV = ['python', '-m', 'pytest', '-q']
+BASE, HEAD = 'a' * 40, 'b' * 40
+CUT = 'arrêtée après 20 minutes avant la fin, cause non établie, aucun test en échec constaté'
+
+
+def _done(status, duration=1200.0, **more):
+    return {'command': ' '.join(ARGV), 'status': status, 'code': None if status == 'timeout' else int(status != 'passed'),
+            'duration_s': duration, 'output': '', **more}
+
+
+class _Runs:
+    def __init__(self, run):
+        self.row, self.events = run, []
+
+    def run(self, _id):
+        return self.row
+
+    def update_run(self, _id, **fields):
+        self.row.update(fields)
+
+    def event(self, _id, message):
+        self.events.append(message)
+
+    def steps(self, _id):
+        return []
+
+    def update_step(self, *_args, **_fields):
+        pass
+
+    def close_steps(self, *_args):
+        pass
+
+    def calls(self, _id):
+        return []
+
+    @contextmanager
+    def lock(self, _id):
+        yield
+
+
+def _engine(tmp_path, run, related=()):
+    """The real methods on a fake: checkouts are only recorded, nothing runs."""
+    from orchestrator import Orchestrator
+    fake = Orchestrator.__new__(Orchestrator)
+    fake.work, fake.runs, fake.checkouts = tmp_path, _Runs(run), []
+    fake._checkout = lambda _id, sha: fake.checkouts.append(sha) or tmp_path
+    fake._related = lambda _run, _folder, argv: list(related) if argv == ARGV else []
+    fake._asked = lambda _run, _commands: []
+    return fake
+
+
+def _ran(monkeypatch, *answers):
+    """Replace run_commands: each call takes the next answer, an exception is raised; returns the words run."""
+    import orchestrator
+    seen, left = [], list(answers)
+
+    def run_commands(folder, planned, stop_event, watch=None, limit=orchestrator.TEST_TIMEOUT_S, box=None, root=None):
+        seen.append(list(planned[0][0]))
+        answer = left.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return [{**answer, 'command': ' '.join(map(str, planned[0][0]))}]
+    monkeypatch.setattr(orchestrator, 'run_commands', run_commands)
+    return seen
+
+
+def _cut_run(before='passed', **more):
+    return {'id': 'm', 'base_sha': BASE, 'head_sha': HEAD, 'root': 'C:\\projet', 'commands': [ARGV], 'tools': None,
+            'plan': [{'files': ['calc.py']}], 'tests': None, 'review': None, 'controls': [], 'accepted': None, 'corrections': 0,
+            'baseline': [] if before is None else [{'command': ' '.join(ARGV), 'status': before, 'duration_s': 900.0}],
+            'state': 'attention', 'active_s': 0.0, 'running_since': None, 'framing_id': 'c', 'branch': 'b', 'auto_resume': False, **more}
+
+
+def _approved(**more):
+    return {'commit': HEAD, 'verdict': 'approved', 'issues': [], 'criteria': [], 'agent': 'juge', 'independent': True, **more}
+
+
+def test_a_stop_by_the_limit_is_run_once_but_an_incident_still_twice(monkeypatch, tmp_path):
+    from orchestrator import Control
+    fake = _engine(tmp_path, _cut_run())
+    seen = _ran(monkeypatch, _done('timeout'))
+    assert fake._sure(fake.runs.row, tmp_path, ARGV, Control(), None, {'status': 'passed', 'duration_s': 900.0})['status'] == 'timeout'
+    assert len(seen) == 1
+    seen = _ran(monkeypatch, _done('failed', 3.0, output='boom'), _done('passed', 3.0))
+    result = fake._sure(fake.runs.row, tmp_path, ARGV, Control(), None, {'status': 'passed', 'duration_s': 3.0})
+    assert len(seen) == 2 and result['status'] == 'passed' and 'incident' in result
+
+
+def test_a_stopped_related_form_never_starts_the_whole_suite_and_the_next_command_still_runs(monkeypatch, tmp_path):
+    from orchestrator import Control
+    other, run = [*ARGV, 'autre'], _cut_run('ready')
+    fake = _engine(tmp_path, run, related=['test_a.py'])
+    seen = _ran(monkeypatch, _done('timeout'), _done('passed', 5.0))
+    results = fake._verify_in(None, run, tmp_path, [ARGV, other], [], Control(), None)
+    assert ARGV not in seen and seen[0][-1] == 'test_a.py' and seen[1] == other and fake.checkouts == []
+    assert results[0]['partial'] is True and results[0]['status'] == 'timeout' and results[0]['command'] == ' '.join(ARGV)
+    assert results[1]['status'] == 'passed'
+
+
+@pytest.mark.parametrize('before', ['ready', None])
+def test_without_a_full_success_before_nothing_runs_on_the_original_and_nothing_is_corrected(monkeypatch, tmp_path, before):
+    from orchestrator import Control
+    run = _cut_run(before)
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('timeout'))
+    results = fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert len(seen) == 1 and fake.checkouts == [] and 'origine' not in results[0] and 'Cause non établie' in results[0]['cause']
+    run.update(tests={'commit': HEAD, 'results': results}, review=_approved())
+    assert fake._failures(run) == [] and fake._problems(run) == [] and fake.resume_plan('m')['corrections'] == 0
+    assert any('vérification incomplète' in text and CUT in text for text in fake.reserves(run)[1])
+
+
+@pytest.mark.parametrize('origin, gap', [
+    (_done('passed', 150.0), True), (_done('passed', 600.0), False), (_done('passed', 700.0), False),
+    (_done('timeout'), False), (_done('failed', 3.0), False)])
+def test_only_an_original_passing_in_less_than_half_the_limit_shows_a_gap(monkeypatch, tmp_path, origin, gap):
+    from orchestrator import Control
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('timeout'), origin)
+    results = fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert seen == [ARGV, ARGV] and fake.checkouts == [BASE, HEAD]
+    assert (results[0]['origine']['status'], results[0]['origine']['duration_s']) == (origin['status'], origin['duration_s'])
+    run['tests'] = {'commit': HEAD, 'results': results}
+    failures = fake._failures(run)
+    if gap:
+        assert len(failures) == 1 and all(w in failures[0] for w in ('1200 s', '150 s', 'bloque ou ralentit', 'rien n’est trouvé'))
+        assert fake._incomplete(run) == [] and 'Écart démontré' in results[0]['cause']
+    else:
+        assert failures == [] and fake._problems(run) == [] and len(fake._incomplete(run)) == 1
+        assert 'Cause non établie' in results[0]['cause']
+
+
+def test_the_folder_comes_back_even_when_stopped_and_the_original_runs_only_once(monkeypatch, tmp_path):
+    from orchestrator import Control, Stopped
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    _ran(monkeypatch, _done('timeout'), Stopped())
+    with pytest.raises(Stopped):
+        fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert fake.checkouts == [BASE, HEAD]
+    fake.checkouts.clear()
+    _ran(monkeypatch, _done('timeout'), _done('timeout'))
+    first = fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    run.update(tests={'commit': HEAD, 'results': first}, head_sha='c' * 40)      # a correction, same original version
+    seen = _ran(monkeypatch, _done('timeout'))
+    again = fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert len(seen) == 1 and fake.checkouts == [BASE, HEAD] and again[0]['origine'] == first[0]['origine']
+
+
+def test_an_incomplete_verification_stays_locked_whatever_is_accepted(monkeypatch, tmp_path):
+    import fiabilite
+    import orchestrator
+    issue = {'severity': 'blocking', 'file': 'calc.py', 'description': 'Nom peu clair.', 'nature': 'demande_non_tenue'}
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [_done('timeout')]}, review=_approved(verdict='changes', issues=[issue]),
+                   accepted={'commit': HEAD, 'reserves': ['calc.py : Nom peu clair.']})
+    fake = _engine(tmp_path, run)
+    monkeypatch.setattr(orchestrator, 'git', lambda *args: 'calc.py\0')
+    points = fake.reliability('m')
+    blocked = fiabilite.locked(points)
+    assert any(b.startswith('Vérification incomplète.') for b in blocked) and not any('Défaut non résolu' in b for b in blocked)
+    assert not fiabilite.to_accept(points)
+    with pytest.raises(ValueError, match='Vérification incomplète'):
+        fake._let_through('m', 'Intégration bloquée, rien n’a été modifié.')
+
+
+@pytest.mark.parametrize('only', [False, True])
+def test_the_end_of_a_mission_never_delivers_an_incomplete_verification(tmp_path, only):
+    from orchestrator import Control
+    small = {'severity': 'minor', 'file': 'calc.py', 'description': 'Détail.', 'fix': True}
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [_done('timeout')]}, review=_approved(issues=[small] if only else []))
+    fake, tested = _engine(tmp_path, run), []
+    fake._framing = lambda _id: {'payload': {}}
+    fake._prepare = lambda _run: tmp_path
+    fake._develop = lambda *args: None
+    fake._test = lambda *args: tested.append(1)
+    fake._refusal = lambda *args: None
+    fake._review = (lambda *args: pytest.fail('aucun contrôle payé')) if only else (lambda *args: None)
+    fake._correct = lambda *args, **more: pytest.fail('ni correction ni finition')
+    fake._deliver = lambda *args, **more: pytest.fail('rien ne doit être livré')
+    fake._step = lambda _id, kind=None, lot=None: {'id': 's', 'state': 'pending'}
+    state, message = fake._deliver_all('m', Control(), only)
+    assert state == 'attention' and 'vérification incomplète' in message and tested == [1]
+
+
+def test_a_resume_with_only_an_incomplete_verification_calls_no_ai_and_says_so(tmp_path):
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [_done('timeout')]}, review=_approved())
+    fake, asked = _engine(tmp_path, run), []
+    fake.pool = SimpleNamespace(settings=lambda: {'coordinator': None})
+    fake._deliver_all = lambda _id, _control, only=False: asked.append(only) or ('attention', 'Toujours incomplète.')
+    assert fake.execute('m') == 'attention' and asked == [True]
+    assert any('sans aucun appel à une IA' in e for e in fake.runs.events)
+    assert fake.runs.row['tests'] is None and fake.runs.row['review']['commit'] == HEAD
+
+
+def test_the_screen_says_incomplete_never_failed_and_advises_the_verification_alone(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [_done('timeout')]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
+    stub.cout_reprise = lambda r: Service.cout_reprise(stub, r)
+    seen = Service.decision(stub, run)
+    assert 'Aucun appel à une IA' in seen['choix'][0][2] and 'vérification incomplète' in seen['choix'][0][2]
+    assert seen['conseil'] == 'resume' and 'sans aucun appel à une IA' in seen['raison'] and 'incomplète' in seen['raison']
+    assert 'la vérification est incomplète' in seen['choix'][1][4] and 'échouent' not in seen['situation']
+    quoi, dit, _ = Service.anomalies(stub, run)[0]
+    assert 'échec' not in quoi.lower() and CUT in dit
+    titre, _, texte = Service.explication(stub, {**run, 'state': 'running'}, [], {'state': 'completed', 'kind': 'tests',
+                                                                               'detail': {'results': run['tests']['results']}})
+    assert titre == 'Vérification incomplète' and 'suivra' not in texte and CUT in texte
+
+
+def test_a_stop_is_said_with_minutes_from_the_limit_and_never_as_an_earlier_failure():
+    import orchestrator
+    from orchestrator import Orchestrator, outcome_text
+    cut = _done('timeout')
+    run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]})
+    assert orchestrator.minutes() == f'{orchestrator.TEST_TIMEOUT_S / 60:g} minutes' == '20 minutes'
+    assert CUT in outcome_text([cut]) and Orchestrator._verdict(run, cut) == CUT and Orchestrator._reserves(run) == []
+    fast = {**cut, 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    assert 'la version d’origine réussit en 150 s' in outcome_text([fast]) and '150 s' in Orchestrator._verdict(run, fast)
