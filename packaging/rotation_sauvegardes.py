@@ -133,6 +133,16 @@ def executable_present(fichiers):
     return EXECUTABLE in fichiers and fichiers[EXECUTABLE][1] > 0
 
 
+def executable_a_la_racine(dossier):
+    """Même règle, vérifiée directement quand le reste du dossier est illisible ; faux au moindre doute."""
+    chemin = Path(dossier) / EXECUTABLE
+    try:
+        st = os.lstat(chemin)
+    except OSError:
+        return False
+    return not est_lien(chemin, st) and stat.S_ISREG(st.st_mode) and st.st_size > 0
+
+
 def plan(sauvegardes, installateurs, installee=None):
     """Éléments de premier niveau du dossier des sauvegardes, triés par nom : dicts nom, decision, taille, raison.
 
@@ -165,7 +175,7 @@ def plan(sauvegardes, installateurs, installee=None):
         try:
             fichiers, liens = parcourir(chemin)
         except OSError as e:
-            if cle is not None:
+            if cle is not None and executable_a_la_racine(chemin):   # seule une vraie copie prend une place récente
                 programmes.append((cle, version, element))
             element['raison'] = f'contenu illisible ({texte_os(e)})'
             continue

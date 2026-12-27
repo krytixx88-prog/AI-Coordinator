@@ -392,6 +392,34 @@ def test_dossier_sans_executable_garde_et_sans_place_recente(lieux, capsys, cont
     assert (s / 'programme-1.2.0').is_dir() and not (s / 'programme-1.0.0').exists()
 
 
+@pytest.mark.parametrize('avec_executable', [False, True])
+def test_dossier_illisible_sans_executable_sans_place_recente(lieux, monkeypatch, avec_executable):
+    s, i, _ = lieux
+    for v in ('1.0.0rc9', '1.0.0rc12'):
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', v.encode())
+        installateur(i, v)
+    ecrire(s / 'programme-1.0.0' / 'illisible' / 'donnees.db', b'x')
+    if avec_executable:
+        ecrire(s / 'programme-1.0.0' / 'AI Coordinator.exe', b'programme 1.0.0')
+    installateur(i, '1.0.0')
+    vrai = rot.parcourir
+
+    def parcourir(racine):                    # sous-dossier dont la lecture est refusée
+        if Path(racine).name == 'programme-1.0.0':
+            raise PermissionError(13, 'Accès refusé')
+        return vrai(racine)
+
+    monkeypatch.setattr(rot, 'parcourir', parcourir)
+    elements = {e['nom']: e for e in rot.plan(s, i, '1.0.0rc12')}
+    assert elements['programme-1.0.0']['decision'] == rot.GARDE
+    assert 'contenu illisible' in elements['programme-1.0.0']['raison']
+    if avec_executable:                       # vraie copie : elle garde sa place parmi les récentes
+        assert elements['programme-1.0.0rc9']['decision'] == rot.DEPLACER
+    else:
+        assert elements['programme-1.0.0rc9']['decision'] == rot.GARDE
+        assert 'récentes' in elements['programme-1.0.0rc9']['raison']
+
+
 def test_executable_disparu_avant_le_deplacement(lieux):
     s, _, _ = lieux
     ecrire(s / 'programme-1.0.0' / 'AI Coordinator.exe', b'x')
