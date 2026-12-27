@@ -223,7 +223,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 
 | N° | Domaine | Conditions de réussite | Protocole | Statut et preuves | Reste ou blocage |
 |---|---|---|---|---|---|
-| QF1 | Compréhension des projets | Rappel d'au moins 80 %, 100 % des priorités explicites, aucune invention, omissions dites ; les sections fondatrices (vision, exigences, architecture) sont reprises ou écartées avec raison | Mesure R6 sur commit épinglé et référence indépendante ; couverture locale de chaque énoncé, sans IA | **Partiel.** *Réel* : suivi, 20 chantiers sur 20 ; reprise refaite après des exigences perdues en rc6, 1 077 énoncés, aucun sans réponse, 334 exclusions relues ; quinze énoncés mal écartés, repris ([C15, C18](PLAN_COORDINATION.md)) ; E6, douze énoncés piégés, aucun perdu ; second projet, 34 points sur 34, 5 priorités sur 5 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) | Structure jugée globalement fidèle, sous réserve : 33 sections non citées, 9 documents changés ([constats](#page-structure-de-ficsit-ai-constats-du-26-décembre-2026)). Mission 3 : demande comprise, choix de l'utilisateur respecté. D50 corrigé dans la [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026). Reste à actualiser le référentiel de FICSIT AI, avec une IA : [plan](#plan-consolidé-des-corrections-avant-la-clôture-v1) |
+| QF1 | Compréhension des projets | Rappel d'au moins 80 %, 100 % des priorités explicites, aucune invention, omissions dites ; les sections fondatrices (vision, exigences, architecture) sont reprises ou écartées avec raison | Mesure R6 sur commit épinglé et référence indépendante ; couverture locale de chaque énoncé, sans IA | **Partiel.** *Réel* : suivi, 20 chantiers sur 20 ; reprise refaite après des exigences perdues en rc6, 1 077 énoncés, aucun sans réponse, 334 exclusions relues ; quinze énoncés mal écartés, repris ([C15, C18](PLAN_COORDINATION.md)) ; E6, douze énoncés piégés, aucun perdu ; second projet, 34 points sur 34, 5 priorités sur 5 ([essais isolés](#essais-isolés-de-la-rc12-24-décembre-2026)) | Structure jugée globalement fidèle, sous réserve : 33 sections non citées, 9 documents changés ([constats](#page-structure-de-ficsit-ai-constats-du-26-décembre-2026)). Mission 3 : demande comprise, choix de l'utilisateur respecté. D50 corrigé dans la [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026). Référentiel de FICSIT AI relu par une IA le 27/12 : 33 énoncés sur 33 traités, aucune invention trouvée ; **reste la validation des fondations par l'utilisateur** ([résultat](#référentiel-de-ficsit-ai-actualisation-du-27-décembre-2026)) |
 | QF2 | Cadrage | Demande comprise, questions utiles seulement, rien d'engagé sans accord | Missions réelles et journal des décisions | **Qualifié** avec Claude : projets jetables et FICSIT AI | — |
 | QF3 | Coordination | Répartition proportionnée, au moins deux IA avancées dans une même chaîne, contrôle par une autre que la réalisation; lots compatibles regroupés sans perdre une étape ; taille d'un appel et d'une mission bornée | Mission réelle à deux IA ; lecture des appels et du contrôle; plans réels et types, avant et après regroupement | **Partiel.** *Réel* : Claude et SubQ le 23/12, plus reproductible ; attributions adaptées sur FICSIT AI, contrôle par la même IA ; étapes regroupées et parallèles, planification évitée dans quatre missions (C17) ; contrôle par une autre IA, dont une chaîne à trois le 25/12, mais aucune seconde IA de niveau avancé. *Simulé* : contrôle différé au retour d'un quota (C18) ; Codex contrôle le travail de Claude deux fois dans la même mission ([mission 1](#mission-de-clôture-1-26-décembre-2026)), mais la réalisation y était de niveau courant et en une seule étape ; [mission 3](#envoi-et-vérification-de-la-mission-3) : deux IA avancées dans une chaîne à deux étapes, Codex contrôle le code de Claude, mais corrige ensuite deux lignes de test et contrôle sa propre correction | **Non atteint à la mission 3** : contrôle final non indépendant (D52). Corrigé dans la [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), prouvé avec des IA simulées seulement. Reste une mission réelle : [plan](#plan-consolidé-des-corrections-avant-la-clôture-v1). [mission 4](#résultats-de-la-mission-de-clôture-4) : condition constatée en réel ; reprise bornée dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), installée, IA simulées |
 | QF4 | Autonomie | De la demande à la livraison sans aide technique ; seuls les arbitrages reviennent à l'utilisateur | Mission réelle depuis la version installée ; compter les interventions et leur motif | **Partiel.** *Réel* : mission `31111c0a` livrée, mais 75 min d'attente pour deux tests instables antérieurs ; cause corrigée dans la rc4 ; [mission 1](#mission-de-clôture-1-26-décembre-2026) livrée depuis la version installée, sans aide ni attente ; [mission 2](#mission-de-clôture-2-et-comparaison-26-décembre-2026) livrée de même | **Non atteint à la mission 3** : livraison retenue par un défaut de l'application (D51), décision demandée à l'utilisateur. Corrigé dans la [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), prouvé avec des IA simulées seulement. Reste une mission réelle : [plan](#plan-consolidé-des-corrections-avant-la-clôture-v1). **Non atteint à la [mission 4](#résultats-de-la-mission-de-clôture-4)** : D54 à D57, corrigés dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), installée, IA simulées |
@@ -1167,13 +1167,50 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 | Critère | Conclusion |
 |---|---|
 | QF3 | **Ouvert** : Claude seul. Le contrôle approfondi par Codex de ce même résultat reste possible à son retour ; la version finale serait alors contrôlée par une IA avancée qui n'a rien écrit |
-| QF4 | **Non atteint** : commande de tests corrigée à la main |
+| QF4 | **Non atteint** : commande de tests corrigée à la main. Cause corrigée dans le code (D64), non installée |
 | QF8 | Constat favorable. Reste la décision de l'utilisateur sur les risques restants |
 | QF9 | Un écart (D63). Avis de l'utilisateur attendu |
 | QF10 | Durée et consommation relevées ; temps humain non mesuré, l'utilisateur n'ayant pas conduit la mission |
 
+#### Tests vérifiés avant le lancement, 27 décembre 2026
+D64, dans le code (`f7eef34`), **non installé**. Pendant la réflexion, sans IA, l'application cherche le bon Python (projet, puis dossier d'origine si c'est une copie, puis PC), écarte celui qui n'a pas pytest et essaie la commande sur une copie enfermée. Le résultat est dit avant la confirmation. Une commande différente de pytest est seulement cherchée, pas essayée.
+
+| Vérification | Constat | Nature |
+|---|---|---|
+| Copie FICSIT AI, celle de l'arrêt du matin | Environnement du projet d'origine trouvé seul ; 1 717 tests prêts en 21 s, dans MXC | Réel, sans IA, depuis le code |
+| Python sans pytest ou absent | Remplacé, ou dit avant le lancement avec sa raison | Tests automatiques |
+| Lancement en connaissance de cause | La mission ne s'arrête plus pour le redire ; son résultat n'est pas présenté comme prouvé | Test automatique |
+| Parties touchées | Moteur, écran, fiabilité, référentiel : tous réussis. Suite complète réservée au jalon final | Tests automatiques |
+
+QF4 se conclura sur une mission réelle sans aide, avec une version installée qui contient D64.
+
+#### Référentiel de FICSIT AI, actualisation du 27 décembre 2026
+Par la rc18 installée, lecture seule, sur `3f923d3`. Deux appels de Claude, deux minutes, aucun crédit payant. Référence écrite avant l'essai.
+
+| Mesure | Constat |
+|---|---|
+| Rappel | 33 énoncés sur 33 : 32 rattachés à un élément, 1 exclu avec raison. Conforme à la référence sur tous les points obligatoires |
+| Priorités explicites | Les 8 prochaines étapes de `TASKS.md` sont présentes |
+| Inventions | Aucune : les 13 changements proposés, relus un à un, se retrouvent aux lignes citées |
+| Omissions | Dites : 337 lignes relevées, 317 écartées avec raison ; relevé incomplet sur les documents longs et `HANDOVER.md` lu en partie |
+| Après validation, sur une copie des données | 198 éléments gardés, 2 précisés, 11 ajoutés ; plus aucune section non lue ; référentiel à jour |
+| Projet | Inchangé |
+
+À savoir : l'élément « planification depuis le catalogue » est marqué acquis d'après l'ancienne fenêtre, preuve plus faible qu'un essai en jeu ; la proposition le dit. Preuves : `~/.ai-coordinator/qualification/cloture-v1/qf1`.
+
+#### Risques restants de MXC, à accepter ou refuser (QF8)
+| Risque | Protection en place | Ce qui reste |
+|---|---|---|
+| Canaux d'autres logiciels, huit à neuf joignables | Celui de NVIDIA, le seul connu pour accepter des ordres, coupé par l'utilisateur et vérifié fermé | Une mise à jour de NVIDIA ou un nouveau logiciel peut en ouvrir un |
+| Programme Codex lui-même | Ses commandes sont enfermées | Le programme ne l'est pas : confiance en OpenAI, comme hors de l'application |
+| Technologie de Microsoft encore expérimentale | Version figée ; si elle ne démarre pas, rien n'est lancé | Une faille inconnue reste possible |
+
+Télémétrie de Microsoft : déjà acceptée le 25 décembre.
+
 #### Dossiers de travail, inventaire du 27 décembre 2026
-**Lecture seule, rien de supprimé.** L'application centralise déjà son travail dans `~/.ai-coordinator/travail` et supprime l'espace d'une mission dès sa livraison. Le reste vient des essais.
+**Quarantaine faite le 27 décembre, sur accord** : 40 emplacements, 1,87 Go, dans `~/.ai-coordinator/quarantaine/2026-12-27`. Nombre de fichiers et tailles identiques avant et après. Retour : `python restaurer.py` dans ce dossier, essayé sur un dossier, n'écrase rien. Suppression définitive à la clôture V1, sur un second accord. L'inventaire d'origine suit.
+
+L'application centralise déjà son travail dans `~/.ai-coordinator/travail` et supprime l'espace d'une mission dès sa livraison. Le reste vient des essais.
 
 | Lot proposé | Taille | Preuve que rien n'est perdu |
 |---|---|---|
@@ -1181,7 +1218,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 | Essais MXC et installateurs d'essai (`mxc-20261225/essai` et `paquet`, `qf12-20261225`) | 0,65 Go | Rapports, résultats et scripts gardés |
 | `Documents/AI-Coordinator-D60` et espace `0e3a63a6` | 52 Mo | Tous leurs commits sont dans ce dépôt |
 | `Documents/Convoyeur-direct-5` | 0,1 Mo | Identique à `Convoyeur`, quatre fichiers sur quatre |
-| `Documents/Convoyeur-direct` | moins de 0,1 Mo | Preuve de comparaison : déplacée dans `qualification`, pas supprimée |
+| `Documents/Convoyeur-direct` | moins de 0,1 Mo | Preuve de comparaison : déjà gardée dans `qualification`, doublon mis en quarantaine |
 | Neuf petits espaces d'essai de `travail`, `essai-a1`, copie `livraison` | 10 Mo | Projets factices ; branche `livraison/d60-d61` réunie à `developpement` |
 
 **Gardés** : sauvegardes et retours rc12 à rc17, `Convoyeur`, mission `e0796cdc`, copies d'outils `moteurs` (en service), espaces d'autres outils, et `Documents/FICSIT-AI-mission` jusqu'au contrôle par Codex.
