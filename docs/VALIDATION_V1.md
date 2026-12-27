@@ -360,8 +360,9 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 **Rien n'est publié : accord final de l'utilisateur attendu.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
 
 À l'accord, dans cet ordre, avec arrêt au premier écart :
-1. Passer la version de `1.1.0rc23` à `1.1.0`, sans autre changement de code, puis fabriquer l'installateur.
-2. Éprouver l'aller-retour à part, sauvegarder, installer la 1.1.0 ; retour possible à la rc23.
+0. Installer la rc24, réussir la troisième mission réelle avec elle, puis une suite complète sur ce code.
+1. Passer la version de `1.1.0rc24` à `1.1.0`, sans autre changement de code, puis fabriquer l'installateur.
+2. Éprouver l'aller-retour à part, sauvegarder, installer la 1.1.0 ; retour possible à la rc24.
 3. Avancer `main` jusqu'à ce commit, sans force, et poser l'étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
 4. Vérifier que la demande de fusion n° 1 est close par cette avance ; mettre à jour son titre, qui parle encore de la 1.0.1.
 
