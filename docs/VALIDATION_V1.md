@@ -314,7 +314,14 @@ Copie propre du commit `0cd5b2e`, celui de la rc23 installée. Preuves : `~/.ai-
 | Sans MXC | **920 réussis, 2 ignorés, aucun échec** | 17 min 28 |
 | Avec MXC | **918 réussis, 4 ignorés, aucun échec** | 26 min 25 |
 
-**Suite de la rc24** (`d432953`, preuves dans `jalon-rc24-20261227`), sans MXC : 944 réussis, 2 ignorés, **un échec**, `test_the_only_judge_never_writes_the_correction_it_will_judge` : mission suspendue au lieu de livrée, après 110 s. Rejoué : trois fois seul et quatre fois en même temps, réussi en 12 à 16 s. Non reproduit, **cause non établie** ; un essai voisin avait aussi été très lent (97 s). Suite entière relancée dans les deux modes : aucune publication sur `main` avant un passage sans échec.
+**Suite de la rc24** (`d432953`, preuves dans `jalon-rc24-20261227`), sans MXC : 944 réussis, 2 ignorés, **un échec**, `test_the_only_judge_never_writes_the_correction_it_will_judge` : mission suspendue au lieu de livrée, après 110 s. Rejoué : trois fois seul et quatre fois en même temps, réussi en 12 à 16 s. Non reproduit, **cause non établie** ; un essai voisin avait aussi été très lent (97 s). Suite entière relancée sur le même code, **sans échec dans les deux modes** :
+
+| Mode | Réussis | Ignorés | Échecs | Durée |
+|---|---|---|---|---|
+| Sans MXC | 945 | 2 | 0 | 27 min, essais annexes en même temps |
+| Avec MXC | 943 | 4 | 0 | 12 min |
+
+L'échec du premier passage reste sans cause établie : à surveiller, comme un essai sensible à un PC très chargé peut-être, sans preuve. Depuis `d432953`, seuls des documents ont changé.
 
 #### Structure affichée à 0 %, diagnostic du 27 décembre 2026
 Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualification V1 « À réaliser », avancement 0 %. **Diagnostic fait sur une copie des données, aucun code corrigé.** Le calcul est exact pour ce qu'il lit : 0 étape terminée sur 2. Ce qu'il lit n'est pas à jour.
