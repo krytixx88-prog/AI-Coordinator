@@ -71,7 +71,7 @@ Sélection : filtrer d'abord autorisation, confidentialité, accès réel, coût
 | Capitaliser sur les résultats | Dix résultats gardés par modèle et par nature, causes des corrections comptées | Ils ne font évoluer ni le niveau, ni l'effort (lots B et C) |
 
 **Démonstration progressive**, chaque palier sur un travail utile, avec contrôle caché écrit avant, protections inchangées et 0 € :
-1. **Une tâche simple de bout en bout**, Claude et Codex désactivés dans Agents IA, coordinateur gratuit choisi. **Fait le 27/12 sur projet jetable** ([résultats](#premiers-essais-sans-claude-ni-codex-27-décembre-2026)) ; reste à le faire sur un travail utile.
+1. **Une tâche simple de bout en bout**, Claude et Codex désactivés dans Agents IA, coordinateur gratuit choisi. **Fait le 27/12 sur projet jetable** ([résultats](#premiers-essais-sans-claude-ni-codex-27-décembre-2026)) ; puis **sur un travail utile, le même jour** ([mission](#première-mission-utile-sans-claude-ni-codex-27-décembre-2026)).
 2. **Deux IA alternatives différentes** : l'une réalise, l'autre contrôle ; une erreur volontaire doit être trouvée et corrigée.
 3. **Une fonction courante sur un vrai projet**, du cadrage à la livraison.
 4. **Une tâche simple avec les seuls modèles locaux**, réseau des IA coupé.
@@ -97,23 +97,55 @@ Vrai moteur de `developpement`, enceinte MXC, une seule IA autorisée, projet je
 **Ce que cela établit**
 - Le premier palier est franchi : **deux IA gratuites** sur quatre réussissent entièrement l'essai aux défauts, ce qui rend possible le deuxième palier (l'une réalise, l'autre contrôle). Le niveau « avancé » déclaré n'était pas nécessaire pour ces deux travaux.
 - Le contrôle n'est pas indépendant quand une seule IA est autorisée ; l'application le dit.
-- **Un modèle faible peut approuver un mauvais travail.** Une IA ne doit pas contrôler seule avant de l'avoir prouvé, par exemple sur ce même essai à défauts connus : c'est la règle à construire au lot C, à la place du niveau déclaré.
+- **Un modèle faible peut approuver un mauvais travail.** Une IA peu connue ne doit donc pas être seule à approuver un travail à risque ; elle reste employée ailleurs, avec un contrôle renforcé ([exigences](#exigences-de-lutilisateur-pour-le-lot-ia-27-décembre-2026)). Règle à construire au lot C, à la place du niveau déclaré.
 - Limites locales constatées : lecture seule, réponses vides ou trop indulgentes. Une évaluation sur d'autres natures de travail reste à faire.
 - Le banc notait « défauts non trouvés » pour OpenCode : il lit la réponse trop tôt. Le tableau vient du registre des missions. Résultats réutilisables : [evaluations-ia-20261227.json](../qualification/evaluations-ia-20261227.json).
 - Agents IA interroge les IA l'une après l'autre : 2 à 15 s dans l'usage réel. Les interroger ensemble suffirait.
 
-### Prochaine mission réelle sans Claude ni Codex, préparée le 27 décembre 2026, non lancée
-Premier travail utile de la démonstration (paliers 1 et 3). **Sujet** : la page Agents IA interroge les IA l’une après l’autre, 2 à 15 s d’attente dans l’usage réel ; les interroger ensemble ramène l’attente à celle de la plus lente. Petit, visible à l’usage, et mesurable sans jugement.
+### Première mission utile sans Claude ni Codex, 27 décembre 2026
+**Réussie, sur accord de l'utilisateur.** Sujet : la page Agents IA interrogeait les IA l'une après l'autre. OpenCode gratuit (`deepseek-v4.1-flash-free`) était la seule IA autorisée, du cadrage au contrôle. Moteur de la rc22, enceinte MXC, réglages et données à part, copie du projet sans dépôt distant.
 
-| Point | Choix |
+| | Constat |
 |---|---|
-| Réalisation | OpenCode gratuit, `deepseek-v4.1-flash-free` : 3 défauts graves vus sur 3 à l’essai du 27/12 |
-| Contrôle | Antigravity si son quota est revenu (28/12, 21 h 08 annoncé) et s’il répond : ce serait un contrôle indépendant. Sinon OpenCode se relit, et l’application dit que le contrôle n’est pas indépendant |
-| Preuve qui tranche | Contrôle caché écrit avant : `~/.ai-coordinator/qualification/independance/mission-agents-ensemble`. **6 points sur 9 au départ, 9 sur 9** avec une solution jetable, non reprise |
-| Lancement | Depuis la rc22, Claude et Codex décochés dans Agents IA le temps de la mission, sur la copie privée du projet |
-| Réussite | 9 sur 9, aucune étape faite par Claude ou Codex, 0 €. Un échec sera noté comme tel |
+| Contrôle caché, écrit avant | **9 sur 9** ; 6 sur 9 au départ |
+| Déroulement | Aucune question, aucune correction, aucune intervention ; environ 9 min 30, dont 4 min 30 de cadrage |
+| Consommation | 3 appels, 212 068 jetons lus, 17 754 écrits, 0 € |
+| Qualité | Deux fichiers modifiés, quatre tests ajoutés, dont deux échouent sans le changement. L'IA a vu seule un risque absent de la demande : deux écritures simultanées dans le même relevé |
+| Contrôle | Non indépendant, annoncé comme tel ; relu ensuite par Claude Code, hors application |
+| Résultat | Mission `6e385f88`, **non intégrée** : `~/.ai-coordinator/qualification/independance/mission-agents-ensemble` |
 
-**Accord nécessaire avant le lancement** : OpenCode gratuit recevrait des extraits du code d’AI Coordinator, dépôt privé. **Limites** : deux modèles d’OpenCode comptent pour une seule IA ; aucune IA locale ne sait encore écrire. Le jeu simulé de FICSIT AI, plus complexe, vient ensuite.
+**Gain réel plus faible que prévu** : lectures forcées avec les vraies IA, 22,3 puis 16,3 s avant ; 18,8 puis 11,5 s après. Deux mesures de chaque côté seulement. La lecture d'OpenCode domine : sa liste de modèles est demandée deux fois de suite, 6 à 9 s chacune. La lire une fois est la suite utile. La demande, écrite par Claude Code, n'avait pas mesuré la cause avant.
+
+**Établi** : une IA gratuite peut mener seule une petite tâche utile, du cadrage à la livraison. **Non établi** : un travail complexe, la constance dans le temps, le contrôle croisé entre deux IA gratuites. Lancée par un script, pas depuis la fenêtre.
+
+### Exigences de l'utilisateur pour le lot IA, 27 décembre 2026
+Consolidées dans le lot C existant, sans nouveau lot. Rien n'est développé avant la fin de la qualification V1. **Principe : évaluer sert à mieux employer les ressources, pas à les exclure.**
+
+| Exigence | Aujourd'hui | Attendu | Vérifié par |
+|---|---|---|---|
+| Raccorder toutes les ressources compatibles, accessibles et autorisées, sans frais | OpenCode : deux modèles gratuits déclarés sur huit proposés ; `mimo-v2.6-flash-free`, réussi à l'essai, n'est pas déclaré. Ollama : un modèle déclaré sur neuf installés | Un modèle gratuit ou local détecté est proposé, puis employé après accord. Une ressource payante à l'usage reste refusée | Aucune ressource gratuite détectée n'est absente de l'écran |
+| Agents IA en tableau de supervision compact, actualisé seul | Page détaillée, relue seule, mais lente | Une ligne par IA : état, quota et retour connus, travail en cours, réussite récente, action attendue. Détails repliés ; composants existants | État compris en quelques secondes ; affichage immédiat du dernier état connu avec son heure, puis mise à jour |
+| Dire précisément l'intervention humaine nécessaire | Actions existantes : connexion, installation, vérification | Une phrase et un bouton : quoi faire, où, pourquoi, et ce que cela débloque. Rien d'affiché si rien n'est à faire | Chaque IA non raccordée a sa cause et son action, ou « rien à faire de votre côté » |
+| Qualification initiale légère, puis évaluation en usage réel | Essai de vérification court déjà en place ; niveau déclaré | Connexion, réponse lisible et un petit travail vérifiable suffisent pour commencer. La suite s'apprend sur les missions réelles | Une IA nouvelle reçoit un premier vrai travail sans campagne d'essais |
+| Aucune exclusion par manque d'expérience ou seuil arbitraire | Dix résultats de chaque côté avant que la réussite compte (`ENOUGH`) ; niveau avancé réservé à deux IA | Le peu de résultats réduit la confiance et renforce le contrôle, il n'écarte pas. Poids progressif dès le premier résultat, raison affichée | IA inconnue et disponible, travail simple : elle est retenue si elle est la plus économique |
+| Sélection et contrôles adaptés aux compétences, à la complexité et aux risques | Niveau minimal par type de travail, contrôle un niveau au-dessus | Voir ci-dessous | Cas connus rejoués ; aucun défaut grave livré |
+
+**Contrôle selon la confiance et le risque**
+
+| | Travail simple et vérifiable | Travail courant | Sensible ou complexe |
+|---|---|---|---|
+| IA peu connue | Acceptée, avec tests et contrôle déterministe | Acceptée, avec relecture par une autre IA | Contribution possible ; décision finale à une IA démontrée pour ce travail |
+| IA démontrée pour ce travail | Acceptée, contrôle léger | Acceptée, contrôle habituel | Acceptée, contrôle indépendant recherché |
+
+**Trois causes d'écart restent valables**, et doivent être dites : protection ou confidentialité non assurée, dépense, échecs répétés constatés sur ce type de travail. Même dans ce dernier cas, l'IA garde les autres travaux et retrouve sa chance quand son modèle change ou après un délai.
+
+**Interventions connues à ce jour**
+
+| Ressource | Ce qui manque | Qui |
+|---|---|---|
+| Antigravity | Essai dans l'enceinte MXC ; quota annoncé de retour le 28/12 à 21 h 08 | AI Coordinator d'abord ; vous seulement si une connexion est demandée |
+| Autres modèles gratuits d'OpenCode | Déclaration et court essai | AI Coordinator, puis votre accord : le contenu utile du projet leur est envoyé |
+| Modèles locaux d'Ollama | Écriture encore impossible ; réponses souvent inutilisables en contrôle | AI Coordinator ; commencer par classement et résumé, vérifiables |
 
 **Réussite** : pour chaque nature de travail, au moins une IA hors Claude et Codex démontrée, contrôle caché réussi et aucune étape faite par eux. **Limites à garder visibles** : un service gratuit reçoit le contenu utile du projet, peut changer ou disparaître ; un petit modèle local peut ne jamais suffire aux travaux complexes.
 
@@ -504,7 +536,7 @@ Elles relient des faits déjà enregistrés, sans nouvel appel IA.
 | Cible | Gain attendu | Complexité | Risque | Critère objectif |
 |---|---|---|---|---|
 | Référentiel limité au nécessaire | **Mesuré :** 36 % de jetons lus en moins sur FICSIT AI | Faible | Contradiction manquée avec un chantier non transmis | **Atteint sur un jeu de 16 faits ;** à confirmer en mission réelle |
-| Choix selon la réussite par type de travail (en place) | À mesurer | Faible | Conclure sur trop peu de cas | Aucun effet sous dix résultats comparables ; choix expliqué ; retour arrière |
+| Choix selon la réussite par type de travail (en place) | À mesurer | Faible | Conclure sur trop peu de cas | Seuil actuel de dix résultats, à remplacer par un poids progressif ([exigences](#exigences-de-lutilisateur-pour-le-lot-ia-27-décembre-2026)) ; choix expliqué ; retour arrière |
 | Causes de défauts réutilisées au cadrage | Moins de corrections, à mesurer | Moyenne | Règle fausse qui s'installe | Baisse des corrections sur dix missions comparables ; chaque règle citée et retirable |
 | Coût réel à côté des options | Décision plus rapide, à mesurer | Faible | Fausse précision | Fourchette affichée seulement avec cinq étapes comparables |
 | Impact annoncé avant de coder | À mesurer ; essai ci-dessus décevant | Moyenne | Bruit, périmètre élargi | Deux défauts évités sur un jeu connu, sans fichier modifié en trop |
