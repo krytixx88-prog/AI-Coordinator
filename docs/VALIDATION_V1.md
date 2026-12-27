@@ -953,7 +953,14 @@ Neuf appels et 2,47 millions de jetons lus, 79 % du total, viennent après le pr
 **Lot de corrections proposé, rc17** : D54 à D57, réalisés sur accord dans la [rc17](#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), installée. Essai final possible sur cette même mission : l'intégrer, sans appel IA.
 
 ### Mission de clôture 5, préparée le 27 décembre 2026
-**Non lancée : départ sur accord de l'utilisateur.** Elle vise QF3 et QF4 et mesure QF10, avec la rc17 installée. Conditions et seuils inchangés ; la préparer ne qualifie rien.
+**Arrêt volontaire le 27 décembre 2026 à 9 h 17.** La rc17 affiche 2 étapes terminées sur 8 et indique que le projet est inchangé. Cadrage Claude en 2 min, tests initiaux en 5 s, premier lot attribué à Codex à 9 h 02. La capture ne mesure ni les jetons ni les crédits. Aucune livraison ou intégration constatée. Cet arrêt ne valide aucun critère et ne démontre pas une panne.
+
+**Décision de l'utilisateur.** Retirer cette mission du programme actif. Ne relancer ni Convoyeur pour cet essai ni la réalisation directe par Claude. Le protocole ci-dessous est archivé pour traçabilité. La [règle de qualification en usage réel](#qualification-en-usage-réel) s'applique désormais.
+
+**QF9 à traiter avec D60 et D61.** Après arrêt, le premier lot affiche « Codex · 14 min » et « À venir ». Vérifier avec le journal que l'interface distingue le lot interrompu des lots jamais commencés, conserve le temps écoulé et indique clairement ce qui a été livré ou conservé. Rejouer localement avec un agent simulé.
+
+#### Protocole initial archivé
+
 
 - **Projet** : `Documents\Convoyeur`, tel qu'intégré le 26 décembre. Ni ce dépôt ni FICSIT AI.
 - **Pourquoi cette demande** : un vrai besoin, une suite naturelle du projet, sur du code existant à comprendre, avec calcul, commande, tests et documentation. Le résultat se vérifie exactement. La taille des réseaux est donnée, pour ne pas laisser le cadrage l'inventer.
@@ -1027,6 +1034,17 @@ L'application annonce, hors cadrage, 2 à 7 appels et 0,5 à 6,9 millions de jet
 6. Message de clôture, puis fusion dans `main`, sur accord.
 
 ### Essais de l'utilisateur pour la V1
+
+#### Qualification en usage réel
+
+Décision du 27 décembre 2026, prioritaire sur les anciens scénarios de lancement et de comparaison. Les critères QF1 à QF13 et leurs seuils restent inchangés.
+
+- Réserver les appels réels aux travaux utiles. Privilégier FICSIT AI pour le prochain besoin déjà prévu, limité, vérifiable et autorisé, sur une branche dédiée. Respecter les prérequis de sécurité et lever la réserve AppData avant ce pilote. Cette décision ne lance aucune mission et n'autorise aucune modification de FICSIT AI.
+- Mesurer la coopération et le contrôle indépendant (QF3), l'autonomie de l'envoi à l'intégration (QF4) et la compréhension des écrans (QF9) lorsque la mission s'y prête. Consigner les limites et les preuves réelles, sans provoquer d'épuisement de quota.
+- Pour QF10, relever durée totale, temps humain actif, qualité du résultat, appels et consommation observables. Réutiliser uniquement une référence directe comparable. Sans référence valable, le gain reste non démontré et QF10 partiel. Aucune seconde réalisation à seule fin de comparaison.
+- Utiliser les simulations et tests locaux pour les vérifications reproductibles. Réutiliser les preuves valides sans omettre les contrôles de sécurité, de fiabilité et de non-régression requis.
+
+#### Programme antérieur et prérequis conservés
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
 
 **Prérequis de sécurité, dès le retour de l'utilisateur (avant toute mission réelle)** : couper le réglage de NVIDIA App, faire vérifier la fermeture effective du canal, puis activer volontairement MXC dans Paramètres. Redémarrer le PC, rouvrir l'application et vérifier la conservation des projets, missions et contrôle programmé (QF7). Si le canal reste ouvert, suspendre les missions réelles jusqu'à décision explicite sur le risque. Aucun changement de permissions personnelles. Ces opérations ne nécessitent pas le retour du quota Codex.
