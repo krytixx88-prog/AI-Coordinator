@@ -458,7 +458,7 @@ Organisation du travail demandée par l'utilisateur le 24/12/2026, pas un nouvea
 | 3. Intelligence et efficacité | QF1, QF3, QF10 | Surcoût local évitable retiré ; cadrage et contrôle gardés (décision du 25/12) | Écart de durée [accepté sous condition](VALIDATION_V1.md#écarts-de-qf10-acceptés-sous-condition) ; contrôle par Codex, une fois MXC activé |
 | 4. Ergonomie et performances | QF9, QF10 | Interface acceptée ; gels à l'ajout et à l'intégration corrigés | Missions 1 et 2 du [programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) |
 | 5. Qualification approfondie | QF1 à QF13 | E6 à E8 et sept heures d'essai faits | [Programme regroupé](VALIDATION_V1.md#essais-de-lutilisateur-pour-la-v1) : trois missions et essais automatiques |
-| 6. Consolidation finale | QF12, clôture | Non engagé | Conditions de clôture non remplies |
+| 6. Consolidation finale | Clôture ; QF12 [reporté après la V1](VALIDATION_V1.md#qf12-reporté-après-la-v1-décision-du-27-décembre-2026), non validé | Non engagé | Conditions de clôture non remplies |
 
 **Défauts trouvés et corrigés le 24/12**, tous livrés depuis. Cause commune des défauts D1 à D6 et D12 à D15 : un échec de lecture ou d'écriture traité comme une absence, sans le dire. Des défauts D7 à D9 : un texte d'erreur lu comme une phrase et non par ses champs.
 
