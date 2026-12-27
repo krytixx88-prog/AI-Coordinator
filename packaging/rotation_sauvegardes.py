@@ -18,6 +18,7 @@ MO = 1024 * 1024                      # comme l'Explorateur Windows
 GARDEES = 2                           # versions les plus récentes toujours gardées
 INVENTAIRE = 'inventaire.json'
 PREFIXE = 'programme-'
+EXECUTABLE = 'AI Coordinator.exe'     # packaging/ai_coordinator.spec, packaging/installateur.iss
 GARDE, DEPLACER = 'gardé', 'à déplacer'
 EN_COURS, DEPLACE, ANNULE, RENDU = 'en cours', 'déplacé', 'annulé', 'rendu'
 VERSION = re.compile(r'([0-9]+(?:\.[0-9]+)*)(?:(a|b|rc)([0-9]+))?')
@@ -28,14 +29,15 @@ DEPOT = Path(__file__).resolve().parent.parent
 AIDE = """Usage : python packaging/rotation_sauvegardes.py [appliquer | rendre <dossier>] [options]
 
 Sans commande : affiche le plan, sans rien créer, déplacer ni écrire.
-  appliquer            met en quarantaine les anciens programmes prévus par le plan
+  appliquer            met en quarantaine les anciens programmes prévus par le plan ; exige --installee
   rendre <dossier>     remet à leur place les éléments d'un dossier de quarantaine
 
 Options :
   --sauvegardes D      dossier des sauvegardes (défaut : ~/.ai-coordinator/sauvegardes)
   --installateurs D    dossier des installateurs (défaut : dist/ à la racine du dépôt)
   --quarantaine D      dossier de quarantaine (défaut : ~/.ai-coordinator/quarantaine)
-  --installee V        version installée, toujours gardée (exemple : 1.1.0rc19)
+  --installee V        version installée, toujours gardée (exemple : 1.1.0rc19) ; obligatoire pour appliquer,
+                       sans elle le plan n'annonce aucun déplacement
   -h, --aide           affiche cette aide
 
 Rien n'est jamais supprimé : la place n'est rendue au disque qu'une fois la quarantaine vidée par vous."""
@@ -124,6 +126,11 @@ def manque_installateur(installateurs, version):
     return None
 
 
+def executable_present(fichiers):
+    """Vrai si la racine d'une copie contient un fichier ordinaire non vide « AI Coordinator.exe »."""
+    return EXECUTABLE in fichiers and fichiers[EXECUTABLE][1] > 0
+
+
 def plan(sauvegardes, installateurs, installee=None):
     """Éléments de premier niveau du dossier des sauvegardes, triés par nom : dicts nom, decision, taille, raison.
 
@@ -153,18 +160,23 @@ def plan(sauvegardes, installateurs, installee=None):
             continue
         version = nom[len(PREFIXE):] if nom.startswith(PREFIXE) else None
         cle = cle_version(version)
-        if cle is not None:
-            programmes.append((cle, version, element))
         try:
             fichiers, liens = parcourir(chemin)
         except OSError as e:
+            if cle is not None:
+                programmes.append((cle, version, element))
             element['raison'] = f'contenu illisible ({texte_os(e)})'
             continue
         element['taille'] = sum(taille for _, taille in fichiers.values())
         if cle is None:
             element['raison'] = ('compléments' if nom.endswith('-complements') else
                                  'données d’avant une installation' if nom.startswith('avant-') else 'nom inconnu')
-        elif liens:
+            continue
+        if not executable_present(fichiers):    # pas une copie de programme : ne prend pas de place récente
+            element['raison'] = 'contient un lien' if liens else f'pas une copie de programme : {EXECUTABLE} absent ou vide'
+            continue
+        programmes.append((cle, version, element))
+        if liens:
             element['raison'] = 'contient un lien'
     recentes = sorted({cle for cle, _, _ in programmes}, reverse=True)[:GARDEES]
     for cle, version, element in programmes:
@@ -178,6 +190,8 @@ def plan(sauvegardes, installateurs, installee=None):
             manque = manque_installateur(installateurs, version)
             if manque:
                 element['raison'] = manque
+            elif gardee is None:
+                element['raison'] = 'version installée inconnue : préciser --installee pour permettre le déplacement'
             else:
                 element.update(decision=DEPLACER, raison='ancienne version, installateur présent')
     return elements
@@ -211,6 +225,8 @@ def inventorier(chemin):
     fichiers, liens = parcourir(chemin)
     if liens:
         raise Echec(f'{chemin.name} contient désormais un lien ({liens[0]}). Rien n’a été déplacé.')
+    if not executable_present(fichiers):
+        raise Echec(f'{chemin.name} a changé depuis le plan : {EXECUTABLE} a disparu ou est vide. Rien n’a été déplacé.')
     liste = [{'chemin': r, 'taille': t, 'sha256': empreinte(p)} for r, (p, t) in sorted(fichiers.items())]
     return {'nom': chemin.name, 'taille': sum(f['taille'] for f in liste), 'fichiers': liste}
 
@@ -461,6 +477,8 @@ def lire_arguments(argv):
         raise Usage(f'trop d’arguments : {" ".join(mots)}')
     if len(mots) > 1 and not mots[1].strip():
         raise Usage('rendre attend le dossier de quarantaine à remettre en place')
+    if mots[:1] == ['appliquer'] and args.installee is None:
+        raise Usage('appliquer exige l’option --installee (version installée, toujours gardée ; exemple : 1.1.0rc19)')
     base = Path.home() / '.ai-coordinator'
     return (mots[0] if mots else None, vers_chemin(mots[1]) if len(mots) > 1 else None, {
         'sauvegardes': vers_chemin(args.sauvegardes, base / 'sauvegardes'),

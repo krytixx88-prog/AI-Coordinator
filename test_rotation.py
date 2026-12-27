@@ -118,7 +118,7 @@ def test_versions_comparees_comme_des_versions(jeu):
     # Un tri alphabétique garderait rc9 parmi les deux plus récentes ; le plan le déplace.
     versions = ['1.1.0rc9', '1.1.0rc12', '1.1.0rc17', '1.1.0rc19', '1.1.0']
     assert '1.1.0rc9' in sorted(versions)[-2:]
-    elements = {e['nom']: e for e in rot.plan(s, i)}
+    elements = {e['nom']: e for e in rot.plan(s, i, '1.1.0')}
     assert elements['programme-1.1.0rc9']['decision'] == rot.DEPLACER
 
 
@@ -167,7 +167,7 @@ def test_appliquer_puis_rendre(jeu, capsys):
 def test_echec_au_deuxieme_deplacement_annule_tout(lieux, capsys, monkeypatch):
     s, i, q = lieux
     for v in ('1.0.0', '1.0.1', '1.1.0rc19', '1.1.0'):
-        ecrire(s / f'programme-{v}' / 'a.txt', v.encode())
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', v.encode())
         installateur(i, v)
     avant = photo(s)
     vrai, appels = os.rename, []
@@ -179,9 +179,9 @@ def test_echec_au_deuxieme_deplacement_annule_tout(lieux, capsys, monkeypatch):
         vrai(source, cible)
 
     monkeypatch.setattr(os, 'rename', renommer)
-    code, _, err = lancer(capsys, lieux, 'appliquer')
+    code, _, err = lancer(capsys, lieux, 'appliquer', '--installee', '1.1.0')
     assert code == 1
-    assert len(appels) == 3                    # deux déplacements tentés, un retour
+    assert len(appels) == 3                   # deux déplacements tentés, un retour
     assert photo(s) == avant
     [dossier] = q.iterdir()
     assert [p.name for p in dossier.iterdir()] == ['inventaire.json']
@@ -244,15 +244,15 @@ def test_rendre_refuse_un_inventaire_abime_ou_absent(jeu, capsys, tmp_path):
 
 def test_rien_a_deplacer(lieux, capsys, tmp_path):
     s, i, q = lieux
-    code, out, err = lancer(capsys, lieux, 'appliquer')            # dossier vide
+    code, out, err = lancer(capsys, lieux, 'appliquer', '--installee', '1.1.0')            # dossier vide
     assert code == 0 and err == '' and 'Rien à déplacer' in out and not q.exists()
     code, out, _ = lancer(capsys, lieux)
     assert code == 0 and out.splitlines()[-1] == 'Place libérée dans le dossier des sauvegardes : 0,0 Mo'
 
     for v in ('1.0.0', '1.1.0rc19', '1.1.0'):
-        ecrire(s / f'programme-{v}' / 'a.txt', b'a')
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', b'a')
     installateur(i, '1.1.0rc19')
-    code, out, _ = lancer(capsys, lieux, 'appliquer')
+    code, out, _ = lancer(capsys, lieux, 'appliquer', '--installee', '1.1.0')
     assert code == 0 and 'installateur absent' in out and 'Rien à déplacer' in out and not q.exists()
 
     elements = {e['nom']: e for e in rot.plan(s, tmp_path / 'pas-de-dist')}
@@ -263,7 +263,7 @@ def test_quarantaine_sur_un_autre_disque_refusee(jeu, capsys, monkeypatch):
     s, _, q = jeu
     avant = photo(s)
     monkeypatch.setattr(rot, 'meme_disque', lambda a, b: False)
-    code, _, err = lancer(capsys, jeu, 'appliquer')
+    code, _, err = lancer(capsys, jeu, 'appliquer', '--installee', '1.1.0rc17')
     assert code == 1 and 'même disque' in err and photo(s) == avant and not q.exists()
 
 
@@ -290,11 +290,11 @@ def test_lien_ou_jonction_jamais_suivi_ni_deplace(lieux, capsys, tmp_path, creer
     cible = tmp_path / 'cible'
     ecrire(cible / 'precieux.txt', b'garder' * 1000)
     for v in ('1.1.0rc19', '1.1.0'):
-        ecrire(s / f'programme-{v}' / 'a.txt', b'a')
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', b'a')
     for v in ('1.0.0', '1.0.1', '1.1.0rc19', '1.1.0'):
         installateur(i, v)
     creer(s / 'programme-1.0.0', cible)
-    ecrire(s / 'programme-1.0.1' / 'a.txt', b'a')
+    ecrire(s / 'programme-1.0.1' / 'AI Coordinator.exe', b'a')
     creer(s / 'programme-1.0.1' / 'interne', cible)
 
     elements = {e['nom']: e for e in rot.plan(s, i)}
@@ -303,7 +303,7 @@ def test_lien_ou_jonction_jamais_suivi_ni_deplace(lieux, capsys, tmp_path, creer
     assert elements['programme-1.0.1']['decision'] == rot.GARDE
     assert elements['programme-1.0.1']['raison'] == 'contient un lien'
     assert elements['programme-1.0.1']['taille'] == 1          # la cible n'est pas mesurée
-    code, out, err = lancer(capsys, lieux, 'appliquer')
+    code, out, err = lancer(capsys, lieux, 'appliquer', '--installee', '1.1.0')
     assert code == 0, err
     assert 'Rien à déplacer' in out and not q.exists()
     assert photo(cible) == {'precieux.txt': b'garder' * 1000}
@@ -335,12 +335,72 @@ def test_option_sans_valeur_et_dossier_absent(lieux, capsys, tmp_path):
     assert not any(mot in err for mot in ANGLAIS)
 
     absent = tmp_path / 'absent'
-    for commande in ([], ['appliquer']):
+    for commande in ([], ['appliquer', '--installee', '1.1.0']):
         code = rot.main([*commande, '--sauvegardes', str(absent), '--installateurs', str(i), '--quarantaine', str(q)])
         err = capsys.readouterr().err
         assert code == 1 and 'Dossier des sauvegardes introuvable' in err
         assert not any(mot in err for mot in ANGLAIS)
     assert not absent.exists() and not q.exists()
+
+
+def test_appliquer_sans_installee_refuse_sans_rien_creer(jeu, capsys, tmp_path):
+    avant = photo(tmp_path)
+    code, out, err = lancer(capsys, jeu, 'appliquer')
+    assert code == 2 and out == '' and '--installee' in err and 'Erreur d’utilisation' in err
+    assert not any(mot in err for mot in ANGLAIS)
+    assert photo(tmp_path) == avant and not jeu[2].exists()
+    vide = tmp_path / 'autre'
+    vide.mkdir()
+    code = rot.main(['appliquer', '--sauvegardes', str(vide), '--quarantaine', str(tmp_path / 'q2')])
+    assert code == 2 and not (tmp_path / 'q2').exists()
+    assert '--installee' in capsys.readouterr().err
+
+
+def test_plan_sans_installee_ne_deplace_rien(jeu, capsys, tmp_path):
+    s, i, q = jeu
+    avant = photo(tmp_path)
+    code, out, err = lancer(capsys, jeu)
+    assert code == 0 and err == '' and 'à déplacer,' not in out and ': à déplacer' not in out
+    elements = {e['nom']: e for e in rot.plan(s, i)}
+    assert all(e['decision'] == rot.GARDE for e in elements.values())
+    assert 'version installée inconnue' in elements['programme-1.1.0rc9']['raison']
+    assert '--installee' in elements['programme-1.1.0rc9']['raison']
+    assert photo(tmp_path) == avant and not q.exists()
+
+
+@pytest.mark.parametrize('contenu', [None, 'donnees', 'vide'])
+def test_dossier_sans_executable_garde_et_sans_place_recente(lieux, capsys, contenu):
+    s, i, q = lieux
+    for v in ('1.0.0', '1.1.0rc19', '1.1.0'):
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', v.encode())
+        installateur(i, v)
+    faux = s / 'programme-1.2.0'
+    faux.mkdir()
+    if contenu == 'donnees':
+        ecrire(faux / 'donnees.db', b'x')
+    elif contenu == 'vide':
+        ecrire(faux / 'AI Coordinator.exe', b'')
+    installateur(i, '1.2.0')
+    elements = {e['nom']: e for e in rot.plan(s, i, '1.1.0rc19')}
+    assert elements['programme-1.2.0']['decision'] == rot.GARDE
+    assert 'AI Coordinator.exe' in elements['programme-1.2.0']['raison']
+    assert 'récentes' in elements['programme-1.1.0']['raison']
+    assert 'récentes' in elements['programme-1.1.0rc19']['raison']
+    assert elements['programme-1.0.0']['decision'] == rot.DEPLACER
+    code, _, err = lancer(capsys, lieux, 'appliquer', '--installee', '1.1.0rc19')
+    assert code == 0, err
+    assert (s / 'programme-1.2.0').is_dir() and not (s / 'programme-1.0.0').exists()
+
+
+def test_executable_disparu_avant_le_deplacement(lieux):
+    s, _, _ = lieux
+    ecrire(s / 'programme-1.0.0' / 'AI Coordinator.exe', b'x')
+    assert rot.inventorier(s / 'programme-1.0.0')['nom'] == 'programme-1.0.0'
+    os.rename(s / 'programme-1.0.0' / 'AI Coordinator.exe', s / 'programme-1.0.0' / 'autre.exe')
+    avant = photo(s)
+    with pytest.raises(rot.Echec, match='Rien n’a été déplacé'):
+        rot.inventorier(s / 'programme-1.0.0')
+    assert photo(s) == avant
 
 
 def test_aide_en_francais(capsys):
