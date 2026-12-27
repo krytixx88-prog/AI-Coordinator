@@ -1061,6 +1061,35 @@ Décision du 27 décembre 2026, prioritaire sur les anciens scénarios de lancem
 - Pour QF10, relever durée totale, temps humain actif, qualité du résultat, appels et consommation observables. Réutiliser uniquement une référence directe comparable. Sans référence valable, le gain reste non démontré et QF10 partiel. Aucune seconde réalisation à seule fin de comparaison.
 - Utiliser les simulations et tests locaux pour les vérifications reproductibles. Réutiliser les preuves valides sans omettre les contrôles de sécurité, de fiabilité et de non-régression requis.
 
+#### Mission D60, préparée le 27 décembre 2026
+**Non lancée : l'utilisateur supervise les quotas et décide du départ.** Première mission de la règle ci-dessus : corriger D60 dans AI Coordinator, avec la rc17 installée. La préparer ne qualifie rien. D61 et l'affichage des étapes interrompues rejoignent la même livraison finale, hors de cette mission.
+
+- **Copie isolée** : `Documents\AI-Coordinator-D60`, branche `mission/d60`, départ `8c40edd`. Son dépôt distant est le dossier local, pas GitHub.
+- **Chantier de Codex** (`perf/tests-rc17`, `c0ab8c8`) : aucun fichier commun avec le code visé, `method.py`, `coordination.py` et `test_method.py`. Il modifie en revanche `orchestrator.py`, interdit à cette mission, et `tests/test_gui_coordination.py`, que la mission lance sans avoir à le modifier.
+
+Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/demande.txt`) :
+
+> Quand j'ajoute à mon projet une étape livrée avec des réserves que j'ai acceptées, Structure et Projet la proposent encore comme « Prochaine étape », « À vérifier ». Constaté sur Convoyeur.
+>
+> Je veux :
+> - qu'elle affiche « Intégré, réserves acceptées », avec ces réserves dans son détail ;
+> - qu'elle ne soit plus la prochaine étape ; une étape qui dépend d'elle peut l'être ;
+> - qu'elle ne compte jamais comme prouvée : les pourcentages ne changent pas ;
+> - que rien ne change sans accord, si l'accord vise une autre version, s'il reste un test en échec ou un défaut bloquant, ou si elle n'est pas encore dans le projet ;
+> - qu'un fichier cité, absent du projet mais présent dans une livraison pas encore ajoutée, soit annoncé en attente et non absent. Absent des deux, il reste signalé.
+>
+> Déjà vérifié : dans coordination.py, `_proven` et `method()` ignorent `run["accepted"]` ({commit, reserves, at}, valable si commit == head_sha) ; `engine.reserves(run)` rend (acceptables, bloquantes). Dans method.py : `_state`, `next_step`, `ITEM_STATES`, `outline`, `incoherences`.
+>
+> Un seul lot. N'ouvre que ces deux fichiers et test_method.py, plus le strict nécessaire ; les documents cités par AGENTS.md sont inutiles ici. Ne modifie pas orchestrator.py. Essais dans test_method.py, sans mission simulée : elle ne démarre pas dans l'enceinte de test.
+
+**Contexte réduit**, mesuré sans IA : la demande tient en 1 380 caractères et relève de la réflexion allégée ; le cadrage recevrait environ 9 600 caractères de documents. Le diagnostic donné évite de relire les documents cités par `AGENTS.md`, environ 100 Ko, à chaque appel. Une IA peut encore les ouvrir : la demande le déconseille, l'application ne l'interdit pas.
+
+**Tests ciblés, éprouvés dans l'enceinte MXC** : 26 réussis, 24 dans `test_method.py` et 2 sur les écrans, 21 et 16 s. Cinq autres essais lancent une mission simulée, donc une enceinte dans l'enceinte, et y échouent déjà avant toute modification : quatre dans `test_method.py`, un dans `test_gui_coordination.py`. Ils sont écartés de la mission, pas supprimés : à passer hors enceinte après elle, avec la suite complète avant toute livraison.
+
+**Contrôle caché, écrit avant l'essai** (`mission-d60/controle.py`), 18 points sur une copie des données réelles de Convoyeur : code actuel 11, solution témoin 18, solution naïve qui se fie à tout accord 8.
+
+**Estimation peu sûre**, corrections comprises : Claude 3 à 6 appels, Codex 1 à 3. **Mesures** : QF3, QF4 et QF9 aux conditions déjà fixées ; pour QF10, durées, temps humain et consommation, sans gain démontrable faute de référence comparable.
+
 #### Programme antérieur et prérequis conservés
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.
 
