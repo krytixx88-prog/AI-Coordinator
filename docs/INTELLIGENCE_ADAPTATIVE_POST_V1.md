@@ -131,6 +131,7 @@ Consolidées dans le lot C existant, sans nouveau lot. Rien n'est développé av
 | Qualification initiale légère, puis évaluation en usage réel | Essai de vérification court déjà en place ; niveau déclaré | Connexion, réponse lisible et un petit travail vérifiable suffisent pour commencer. La suite s'apprend sur les missions réelles | Une IA nouvelle reçoit un premier vrai travail sans campagne d'essais |
 | Aucune exclusion par manque d'expérience ou seuil arbitraire | Dix résultats de chaque côté avant que la réussite compte (`ENOUGH`) ; niveau avancé réservé à deux IA | Le peu de résultats réduit la confiance et renforce le contrôle, il n'écarte pas. Poids progressif dès le premier résultat, raison affichée | IA inconnue et disponible, travail simple : elle est retenue si elle est la plus économique |
 | Sélection et contrôles adaptés aux compétences, à la complexité et aux risques | Niveau minimal par type de travail, contrôle un niveau au-dessus | Voir ci-dessous | Cas connus rejoués ; aucun défaut grave livré |
+| Tenir compte d'une préférence écrite dans la demande, par exemple « une IA gratuite » | Sans effet, et non dit : D66 du [registre](PLAN_COORDINATION.md) | Préférence appliquée si une IA de ce type suffit ; sinon la raison est dite avant l'envoi | Même demande avec et sans la préférence |
 
 **Contrôle selon la confiance et le risque**
 

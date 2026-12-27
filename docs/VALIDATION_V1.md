@@ -360,8 +360,8 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 
 - **Non repris** : six points encore ouverts (bascule entre deux comptes, reprise sans heure connue, arrêt pendant l'écriture, renouvellement réel des connexions sous MXC, retards d'écran au repos, qualité du cadrage Ollama), et C5, C13 à C18.
 - **À corriger** : R1–R6 « acquis » alors que ROADMAP dit « non attestée » et que R1 à R5 sont sans état ; D51 dit ouvert, corrigé en rc16.
-- **Défaut constaté, non corrigé** : refuser une reprise en écrivant une correction saute le relevé des documents et la lecture des 127 énoncés fondateurs (`CoordinationService.reflect`, condition `parent_id is None`). La proposition refusée les couvrait tous, celle-ci n'en enregistre aucun.
-- **Défaut constaté, non corrigé** : « Privilégie une IA gratuite » dans une demande n'agit pas sur le choix. `AgentPool.coordinator` prend le coordinateur choisi, sinon la première IA avancée prête. Les IA gratuites déclarées sont de niveau 1 sur 3 (OpenCode, Ollama) ou 2 (Antigravity, indisponible).
+- **Deux défauts non corrigés**, D65 et D66 dans le [registre](PLAN_COORDINATION.md). Cette proposition n'enregistre aucun des 127 énoncés fondateurs : **ne pas la valider**.
+- **Contournement de D65, éprouvé dans la vraie fenêtre sur une copie des données, IA simulée** : Demande, « Nouvelle demande », texte commençant par « Reprendre l'existant », Envoyer. Relevé de 297 lignes et 127 énoncés sur 127 lus et enregistrés ; répondre à la proposition en attente en donne 0. Une vraie lecture reste à faire, une seule fois, après la troisième mission et la mise à jour des documents.
 
 **Limite** : un travail fait hors de l'application ne sera jamais dit « prouvé par une mission », seulement constaté dans le projet ou déclaré par un document.
 
