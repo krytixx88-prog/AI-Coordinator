@@ -237,7 +237,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 12 h 20, version 1.1.0rc19 installée : 9 critères qualifiés sur 13.**
+**État au 27 décembre 2026, 12 h 55, version 1.1.0rc20 installée : 9 critères qualifiés sur 13.**
 
 | Niveau | Critères | Suite |
 |---|---|---|
@@ -1134,7 +1134,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 |---|---|---|
 | QF3 | Un contrôle par Codex d'un travail de Claude, sans qu'il le corrige lui-même : « Approfondir le contrôle » sur la [mission livrée](#mission-convoyeur-vertical-résultat-du-27-décembre-2026) | Quota de Codex, annoncé pour le 27/12 à 13 h 51 |
 | QF4 | Rien : [qualifié le 27/12](#mission-convoyeur-vertical-résultat-du-27-décembre-2026) | — |
-| QF9 | Avis sur les écrans de la rc19 | Utilisateur |
+| QF9 | Vérification directe des écrans de la rc20 ; principe déjà accepté | Utilisateur |
 | QF1 | Référentiel actualisé ; reste à cliquer sur « Valider les fondations » | Utilisateur |
 | QF8 | Rien : [qualifié le 27/12](#risques-restants-de-mxc-acceptés-qf8) | — |
 | QF10 | Rien : [conditions révisées, qualifié le 27/12](#qf10-révisé-selon-lusage-réel-décision-du-27-décembre-2026) | — |
@@ -1239,9 +1239,11 @@ Vérifié : 64 tests de l'écran sur 64, dont quatre nouveaux ; écrans relus su
 3. trois points au plus, les plus graves d'abord ; le reste est compté ;
 4. ce que l'utilisateur doit faire, ou « Aucune action requise ».
 
-Jamais de commande, de branche ni de nom de fichier de tests dans cette synthèse. Dessous, repliés : « Anomalies et remarques », avec la commande qui prouve chaque point, puis « Preuves et détails techniques ». Le premier s'ouvre seul s'il contient un problème grave. Titre : celui de l'étape quand il n'y en a qu'une. Une mission en cours ou en attente garde son bandeau. Pas de nouvel appel à une IA, design inchangé. **Dans le code, pas encore installé** ; avis de l'utilisateur attendu.
+Jamais de commande, de branche ni de nom de fichier de tests dans cette synthèse. Dessous, repliés : « Anomalies et remarques », avec la commande qui prouve chaque point, puis « Preuves et détails techniques ». Le premier s'ouvre seul s'il contient un problème grave. Titre : celui de l'étape quand il n'y en a qu'une. Une mission en cours ou en attente garde son bandeau. Pas de nouvel appel à une IA, design inchangé. **Principe accepté par l'utilisateur, [rc20 installée](PACKAGING_V1.md) le 27/12** ; QF9 sera validé par l'utilisateur après vérification directe des écrans.
 
 Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autres tests d'interface après la dernière retouche. Rendu vérifié sur une copie des données réelles : mission `432e532c` et proposition de fondations.
+
+**Écart vu dans la rc20 installée** : sur l'accueil, la carte de mission garde l'ancien titre long et répète « Suspendue ». Corrigé dans le code après l'installation, tests ciblés réussis ; sera dans la prochaine version.
 
 #### Mission rotation des sauvegardes, 27 décembre 2026 (en cours)
 `3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.

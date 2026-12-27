@@ -386,7 +386,7 @@ class DashboardView(QWidget):
             self.blockers_row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
         self.blockers_row.set_expanded(bool(home.blockers))
 
-    def update_workspace(self, data: dict | None, title=lambda text: text, overview=None) -> None:
+    def update_workspace(self, data: dict | None, title=lambda run: run["title"], overview=None) -> None:
         """Avancement, mission et outils, lus dans les registres réels."""
         from method import plural
 
@@ -454,8 +454,8 @@ class DashboardView(QWidget):
             self.mission_box.show_state(
                 ("Mission en cours" if now["kind"] in ("execution", "basculement") else "Mission en attente") if run["state"] in ACTIVE
                 else "Dernière mission", view["progress"] if run["state"] in ACTIVE else None,
-                f"{title(run['title'])}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
-                                                       if now["title"] else ""), "Ouvrir la mission", now["live"])
+                f"{title(run)}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
+                                                       if now["title"] and now["title"] != state else ""), "Ouvrir la mission", now["live"])
 
         used = sum(t["utilisable"] for t in data["tools"])
         self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else

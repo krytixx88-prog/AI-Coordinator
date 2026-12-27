@@ -464,6 +464,12 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertNotIn("pytest", premier)
         self.assertIn("n'est pas indépendant", service.mise_en_garde(run))
         self.assertEqual(service.mise_en_garde({**run, "review": {"independent": True}}), "")
+        accueil = self.win.dashboard_view
+        self.win.navigate_to("dashboard")
+        self.win._update_workspace()
+        dit = " ".join(l.text() for l in accueil.mission_box.findChildren(QLabel))
+        self.assertIn(service.titre(service.runs.run(run_id)), dit)      # le même titre court partout
+        self.win.navigate_to("missions")
         self.assertTrue(missions.steps_box.isHidden() and not missions.steps_link.isHidden())
         missions.steps_link.click()
         self.assertFalse(missions.steps_box.isHidden())
