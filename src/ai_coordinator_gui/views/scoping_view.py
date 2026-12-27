@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -29,7 +30,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
-from ..widgets.facts import Synthese, constat, fiche, pastille, text as fait
+from ..widgets.facts import Synthese, constat, fiche, longueur, pastille, poser_etat, text as fait
 from ..widgets.icons import icon
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -86,12 +87,36 @@ def _etats(counts: dict[str, int]) -> str:
 
 
 CONSTATS = ("EXISTING", "MISSING", "PARTIAL", "OBSOLETE", "CONTRADICTORY", "Sans objet", "Relevé des documents", "Contradiction dans",
-            "Déjà tranché", "Évolution normale")
+            "Déjà tranché", "Évolution normale", "EXISTANT", "MANQUANT", "PARTIEL")
+ETAPES = ("Votre demande", "Réflexion", "Votre accord", "Mission")      # le même repère pendant tout le parcours
 
 
 def paris(assumptions: list[str]) -> list[str]:
     """Ce qui a été supposé ou choisi pour vous : faux, il changerait le résultat. Les constats lus dans le projet restent dans les détails."""
     return [a for a in assumptions if not a.startswith(CONSTATS)]
+
+
+NON_VERIFIE = re.compile(r"^(?:UNVERIFIED|NON VÉRIFIÉ)\s*(?:\((mission|user)\))?\s*:\s*", re.I)
+
+
+def hypotheses(assumptions: list[str]) -> dict[str, list[str]]:
+    """Qui peut trancher chaque point : la mission seule, l'utilisateur, personne de prévu, ou un choix déjà fait et modifiable."""
+    found: dict[str, list[str]] = {"user": [], "mission": [], "": [], "choix": []}
+    for value in paris(assumptions):
+        mark = NON_VERIFIE.match(value)
+        found[(mark[1] or "").lower() if mark else "choix"].append(value[mark.end():] if mark else value)
+    return found
+
+
+def en_mots(value: str) -> str:
+    """Un constat du cadrage, avec son étiquette technique dite en français."""
+    mark = NON_VERIFIE.match(value)
+    if mark:
+        return {"mission": "À vérifier pendant la mission : ", "user": "À vérifier par vous : "}.get((mark[1] or "").lower(), "Non vérifié : ") + value[mark.end():]
+    for word, said in (("EXISTING", "Existe déjà"), ("MISSING", "Absent"), ("PARTIAL", "Partiel"), ("OBSOLETE", "Dépassé"), ("CONTRADICTORY", "Contradictoire")):
+        if value.startswith(word):
+            return said + value[len(word):]
+    return value
 
 
 PHRASES = re.compile(r"(?<=[^\W\d][.!?])\s+(?=[A-ZÉÈÊÀÂÎÔÇ«`(])|(?<=[)»`][.!?])\s+(?=[A-ZÉÈÊÀÂÎÔÇ«`(])")
@@ -107,8 +132,7 @@ def phrase(text: str, limit: int = 220) -> str:
 
     Une nuance suit souvent dans la deuxième phrase : seul un texte vraiment long est raccourci."""
     text = " ".join(sans_balises(text).split())
-    if text.startswith("UNVERIFIED : "):
-        text = "Non vérifié : " + text[13:]
+    text = en_mots(text)
     if len(text) <= limit:
         return text
     said = ""
@@ -179,11 +203,12 @@ class ScopingView(QWidget):
         self._dernier: dict | None = None
         self._nouvelle = False
         self._debut = 0
-        self._sujet = self._activity = self._echec = ""
+        self._sujet = self._activity = self._echec = self._envoye = self._suite = ""
         self._annulee = False
         self._choix: dict[int, str] = {}
         self._boutons_choix: dict[int, dict[str, QPushButton]] = {}
         self._notes: dict[int, QLabel] = {}
+        self._cadres: dict[int, QFrame] = {}
         self._statut = self._details = None
         self._bloque = self._seul = False
         self._runner = TaskRunner(self)
@@ -205,24 +230,57 @@ class ScopingView(QWidget):
         head.addWidget(self.nouvelle_btn)
         layout.addLayout(head)
 
+        # Où l'on en est, puis ce qui se passe : à la même place pendant la saisie, la réflexion et la réponse.
+        self.parcours = QWidget()
+        steps = QHBoxLayout(self.parcours)
+        steps.setContentsMargins(0, 0, 0, 0)
+        steps.setSpacing(8)
+        self._reperes = []
+        for number, name in enumerate(ETAPES, 1):
+            if number > 1:
+                steps.addWidget(_text("›", role="muted"))
+            repere = QLabel(f"{number}. {name}")
+            self._reperes.append(repere)
+            steps.addWidget(repere)
+        steps.addStretch()
+        layout.addWidget(self.parcours)
+
+        self.bandeau = QFrame()
+        bande = QHBoxLayout(self.bandeau)
+        bande.setContentsMargins(14, 10, 14, 10)
+        bande.setSpacing(12)
+        dit = QVBoxLayout()
+        dit.setSpacing(4)
+        self.activite_label = _text("", role="cardTitle")
+        dit.addLayout(beside(self.activite_label, self._runner))
+        self.detail_label = _text("")
+        self.suite_label = _text("", role="subtitle")
+        self.erreur_label = _text("", style=f"color: {PALETTE['status_alert']}; font-weight: 600;")
+        for line in (self.detail_label, self.suite_label, self.erreur_label):
+            line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)     # seule, une ligne se tassait au centre
+            dit.addWidget(line)
+        bande.addLayout(dit, 1)
+        self.annuler_btn = QPushButton("Annuler")
+        self.annuler_btn.setObjectName("GhostButton")
+        self.annuler_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.annuler_btn.clicked.connect(self._bouton_envoyer)
+        bande.addWidget(self.annuler_btn, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(self.bandeau)
+
         self.zone = QScrollArea()
         self.zone.setWidgetResizable(True)
         self.zone.setFrameShape(QFrame.Shape.NoFrame)
         self.zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         layout.addWidget(self.zone, 1)
 
-        self.activite_label = QLabel("")
-        self.activite_label.setProperty("role", "muted")
-        layout.addLayout(beside(self.activite_label, self._runner))
-        self.erreur_label = _text("", style=f"color: {PALETTE['status_alert']};")
-        layout.addWidget(self.erreur_label)
-
         # Réponse libre, toujours accessible
-        saisie = QFrame()
-        saisie.setObjectName("InputFrame")
-        inner = QVBoxLayout(saisie)
-        inner.setContentsMargins(8, 8, 8, 8)
+        self.saisie = QFrame()
+        self.saisie.setObjectName("InputFrame")
+        inner = QVBoxLayout(self.saisie)
+        inner.setContentsMargins(12, 8, 8, 8)
         inner.setSpacing(4)
+        self.saisie_titre = _text("Votre demande", role="cardTitle")
+        inner.addWidget(self.saisie_titre)
         self.idee_edit = QPlainTextEdit()
         self.idee_edit.setObjectName("IntentInput")
         self.idee_edit.setAccessibleName("Votre réponse")
@@ -234,8 +292,12 @@ class ScopingView(QWidget):
         self.envoyer_btn.setObjectName("PrimaryButton")
         self.envoyer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.envoyer_btn.clicked.connect(self._bouton_envoyer)
-        inner.addWidget(self.envoyer_btn, 0, Qt.AlignmentFlag.AlignRight)
-        layout.addWidget(saisie)
+        pied = QHBoxLayout()
+        self.longueur_label = _text("", role="muted")
+        pied.addWidget(self.longueur_label, 1)
+        pied.addWidget(self.envoyer_btn)
+        inner.addLayout(pied)
+        layout.addWidget(self.saisie)
 
         # Confirmation distincte, tout en bas
         self.confirmation = QWidget()
@@ -299,10 +361,33 @@ class ScopingView(QWidget):
 
     # ---------------------------------------------------------- affichage
 
-    def _signaler(self, *, activite: str = "", erreur: str = "") -> None:
-        for label, text in ((self.activite_label, activite), (self.erreur_label, erreur)):
+    def _signaler(self, *, activite: str = "", detail: str = "", suite: str = "", erreur: str = "") -> None:
+        """Le bandeau commun : ce qui se passe, ce qui est fait à l'instant, puis la suite quand elle est connue."""
+        for label, text in ((self.activite_label, activite), (self.detail_label, detail), (self.suite_label, suite), (self.erreur_label, erreur)):
             label.setText(text)
             label.setVisible(bool(text))
+        busy = self._runner.busy()
+        poser_etat(self.bandeau, "danger" if erreur else "running" if busy else "neutral")
+        self.annuler_btn.setVisible(busy)
+        self.bandeau.setVisible(bool(activite or erreur))
+
+    def _situer(self) -> None:
+        """Le repère du parcours : l'étape en cours porte la couleur de son état, comme sur les autres écrans."""
+        if self._envoye:
+            now, famille = 1, "running"
+        elif self._dernier is None:
+            now, famille = 0, "running"
+        elif self._dernier["decision"] == "approved" and not self._seul:
+            now, famille = 3, "success"
+        else:
+            now, famille = 2, "success" if self._dernier["decision"] == "approved" or not self._bloque and not self._seul else "warning"
+        self.parcours.setVisible(self._projet is not None)
+        for index, repere in enumerate(self._reperes):
+            repere.setAccessibleName(repere.text() + (", étape en cours" if index == now else ", fait" if index < now else ""))
+            if index == now:
+                pastille(repere, famille)
+            else:
+                repere.setStyleSheet(f"color: {PALETTE['text_secondary' if index < now else 'text_muted']}; font-size: 12px;")
 
     def demande(self) -> dict | None:
         """La demande en cours, ou celle qui vient d'échouer : de quoi la suivre depuis un autre écran."""
@@ -340,7 +425,7 @@ class ScopingView(QWidget):
     def _afficher(self) -> None:
         self.technique.setParent(self)  # l'ancien contenu est détruit, pas ces champs
         self.technique.hide()
-        self._boutons_choix, self._notes = {}, {}
+        self._boutons_choix, self._notes, self._cadres = {}, {}, {}
         self._statut = self._details = None
         body = QWidget()
         column = QVBoxLayout(body)
@@ -348,28 +433,35 @@ class ScopingView(QWidget):
         column.setSpacing(14)
         service = self._vm.coordination
         chain = [] if self._projet is None or self._nouvelle else self._conversation()
-        self._dernier = chain[-1] if chain else None
+        if not self._envoye:
+            self._dernier = chain[-1] if chain else None
+        elif self._dernier is None or self._dernier["decision"] == "approved":
+            chain = []          # une nouvelle demande : l'ancienne conversation n'en fait pas partie
         self.projet_label.setText(self._projet.name if self._projet else "Aucun projet actif")
-        if not chain:
-            column.addWidget(_text(
-                "Dites simplement ce que vous voulez obtenir. Le coordinateur lit votre projet, "
-                "réfléchit et vous propose une solution avant toute modification."
-                if self._projet else "Ajoutez d'abord un projet depuis l'écran Projet.",
-                role="subtitle"))
+        if not chain and not self._envoye:
+            accueil = Synthese()
+            accueil.montrer({"ton": "accent", "volet": "", "titre": "Que voulez-vous obtenir ?",
+                             "resultat": "Dites-le simplement. Le coordinateur lit votre projet, réfléchit et vous propose une solution avant toute modification.",
+                             "suite": "À vous : décrivez votre besoin ci-dessous, puis envoyez."} if self._projet else
+                            {"ton": "status_wait", "volet": "", "titre": "Aucun projet actif", "suite": "À vous : ajoutez d'abord un projet depuis l'écran Projet."})
+            column.addWidget(accueil)
         for index, cadrage in enumerate(chain):
             message = cadrage["idea"] if index == 0 else chain[index - 1]["reason"]
-            if index or len(chain) > 1:  # seule, la demande est déjà le titre ; son texte est dans les détails
+            if index or len(chain) > 1 or self._envoye:  # seule, la demande est déjà le titre ; son texte est dans les détails
                 bulle = self._bulle(message)
                 column.addWidget(bulle)
-            if index < len(chain) - 1:
+            if index < len(chain) - 1 or self._envoye:
                 old = CollapsibleTechPanel("Proposition précédente")
                 old.set_entries({"Objectif": cadrage["payload"]["objective"]})
                 column.addWidget(old)
             else:
                 self._proposition(column, cadrage, service)
+        if self._envoye:
+            bulle = self._bulle(self._envoye)
+            column.addWidget(bulle)
         column.addStretch()
         self.zone.setWidget(body)
-        if len(chain) > 1:
+        if len(chain) > 1 or chain and self._envoye:
             # Montrer le dernier échange, pas le début de la conversation.
             QTimer.singleShot(50, bulle, lambda: self.zone.verticalScrollBar().setValue(
                 bulle.y() - 8))
@@ -380,7 +472,7 @@ class ScopingView(QWidget):
         frame.setObjectName("IntentCard")
         inner = QVBoxLayout(frame)
         inner.setContentsMargins(16, 10, 16, 12)
-        inner.addWidget(_text("Vous", role="muted"))
+        inner.addWidget(_text("Vous", role="cardTitle"))
         inner.addWidget(_text(text))
         return frame
 
@@ -402,17 +494,20 @@ class ScopingView(QWidget):
         column.addWidget(_text(seul or titre(cadrage["idea"], 200), style=f"font-size: 16px; font-weight: 600;"
                                                                          f" color: {PALETTE['text_primary']};"))
         if seul:
-            column.addWidget(_text("Votre demande : " + titre(cadrage["idea"], 120), role="muted"))
+            column.addWidget(_text("Votre demande : " + titre(cadrage["idea"], 120), role="subtitle"))
         # Le même premier regard que pour une mission finie : la conclusion, le résultat attendu, puis ce que l'utilisateur doit faire.
         ouvertes, manque = len(payload["questions"]), bool(payload["missing_sources"] or not payload["acceptance"])
         fondations = not ouvertes and not manque and not lots and bool(payload.get("method"))      # même règle que le bouton
         prete = not ouvertes and not manque and lots
+        doutes = hypotheses(payload.get("assumptions") or []) if lots else {"user": []}
+        a_voir = len(doutes["user"])
         if cadrage["decision"] is None:
             synthese = Synthese()
             synthese.montrer({"ton": "status_ok" if prete else "status_wait" if fondations or ouvertes or manque else "accent", "volet": "", "points": [],
                               "titre": "Prête à confirmer" if prete else "Fondations à valider" if fondations else "Votre réponse est attendue" if ouvertes or manque else "Réponse à lire",
                               "resultat": payload["objective"],
-                              "suite": "À vous : confirmez, ou répondez. Aucune décision supplémentaire." if prete else
+                              "suite": ("À vous : confirmez, ou répondez. Aucune décision supplémentaire." if not a_voir else
+                                        f"À vous : lisez {plural(a_voir, 'point')} que vous seul pouvez vérifier, puis confirmez ou répondez.") if prete else
                               f"À vous : {'répondez à la question' if ouvertes == 1 else f'répondez aux {ouvertes} questions'} ci-dessous." if ouvertes else
                               "À vous : complétez ce qui manque, ci-dessous." if manque else
                               "À vous : validez les fondations, ou répondez. Aucun fichier du projet ne sera modifié." if fondations else "Aucune modification n'est prévue."})
@@ -426,9 +521,18 @@ class ScopingView(QWidget):
                 column.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
                 column.addWidget(_text("\n".join(f"•  {v}" for v in values)))
         self._decisions(column, cadrage, service)
-        column.addWidget(_text("Travail proposé", role="sectionTitle"))
+        if a_voir:
+            cadre, dedans = self._cadre("warning")
+            dedans.addWidget(_text("À vérifier par vous", role="sectionTitle"))
+            dedans.addWidget(_text("L'application ne peut pas le savoir seule. Répondez si c'est faux.", role="subtitle"))
+            for value in doutes["user"]:
+                dedans.addWidget(constat(phrase(value), "status_wait"))
+            column.addWidget(cadre)
+        prevu, dedans = self._cadre()
+        dedans.addWidget(_text("Travail proposé", role="sectionTitle"))
+        column.addWidget(prevu)
         titles = [re.sub(r"^\s*(?:étape\s+)?\d+\s*[.):]\s*", "", service.lot_title(v) if service else v, flags=re.I) for v in lots]
-        column.addWidget(_text("\n".join(f"{n}.  {v}" if n <= min(4, len(titles)) else f"•  {v}"
+        dedans.addWidget(_text("\n".join(f"{n}.  {v}" if n <= min(4, len(titles)) else f"•  {v}"
                                          for n, v in enumerate(travail(payload, titles), 1))))
         risks = payload.get("risks") or []
         if risks and lots:
@@ -438,12 +542,14 @@ class ScopingView(QWidget):
         # Le reste est annoncé avec son nombre, et s'ouvre d'un geste : rien d'important n'est caché sans le dire.
         for name, values, note, tone in (
                 ("Autres risques", risks[3:], "à lire avant de confirmer", "status_wait"),
-                ("Supposé ou choisi pour vous", paris(payload.get("assumptions") or []), "à corriger si c'est faux", "status_wait"),
+                ("Vérifiable pendant la mission", doutes.get("mission"), "sans intervention de votre part", ""),
+                ("Non vérifié", doutes.get(""), "à corriger si c'est faux", "status_wait"),
+                ("Choisi pour vous", doutes.get("choix"), "modifiable dans votre réponse", ""),
                 ("Hors du périmètre", payload.get("exclusions") or [], "", ""),
                 ("Vérifications prévues", payload["acceptance"], "", "")):
             if values and lots:
                 row = DisclosureRow(name, meta=f"{len(values)} {note}".strip(), meta_color=PALETTE[tone or "text_muted"])
-                row.body_layout.addWidget(_text("\n".join(f"•  {sans_balises(v)}" for v in values)))
+                row.body_layout.addWidget(_text("\n".join(f"•  {sans_balises(en_mots(v))}" for v in values)))
                 column.addWidget(row)
         if payload.get("method") and service and self._projet.coordination_id:
             self._fondations(column, cadrage, service)
@@ -475,6 +581,18 @@ class ScopingView(QWidget):
                 self._lien(row.body_layout, "Choisir les outils", self.tools_requested.emit)
         details.addWidget(self.technique)
         column.addWidget(self._details)
+
+    @staticmethod
+    def _cadre(etat: str = "") -> tuple[QFrame, QVBoxLayout]:
+        """Un encadrement léger : teinté s'il attend quelque chose, simple filet sinon."""
+        frame = QFrame()
+        frame.setObjectName("OutlineCard" if not etat else "")
+        if etat:
+            poser_etat(frame, etat)
+        inner = QVBoxLayout(frame)
+        inner.setContentsMargins(14, 12, 14, 12)
+        inner.setSpacing(8)
+        return frame, inner
 
     def _fondations(self, column: QVBoxLayout, cadrage: dict, service) -> None:
         """Une section par catégorie ; chaque élément dit s'il est nouveau et montre sa source sur place."""
@@ -531,9 +649,12 @@ class ScopingView(QWidget):
             return
         column.addWidget(_text("Décision nécessaire" if len(questions) == 1 else "Décisions nécessaires",
                                role="sectionTitle"))
+        page = column
         for n, entry in options(payload).items():
             question = questions[n - 1]
-            column.addWidget(_text(f"{n}. {question}" if len(questions) > 1 else question))
+            self._cadres[n], column = self._cadre("warning")
+            page.addWidget(self._cadres[n])
+            column.addWidget(_text(f"{n}. {question}" if len(questions) > 1 else question, role="cardTitle"))
             advice = next((o for o in entry["options"] if o[0] == RECOMMEND), None)
             if advice:
                 column.addWidget(_text(f"Recommandation du coordinateur : {advice[1]}. {advice[2]}", role="subtitle"))
@@ -596,8 +717,10 @@ class ScopingView(QWidget):
         """Ce que les choix et le texte en cours permettent. Appelé à chaque frappe : aucune lecture du projet."""
         from decisions import OTHER, options, state
 
+        self._mesurer_texte()
         if self._dernier is None or self._statut is None:
             self._poids(True)
+            self._situer()
             return
         payload, decision = self._dernier["payload"], self._dernier["decision"]
         waiting, revise = state(payload, self._choix)
@@ -616,6 +739,7 @@ class ScopingView(QWidget):
                     " Il modifie la proposition : envoyez-le pour la mettre à jour."
                     if kind == OTHER and decision != "approved" else ""))
             self._notes[n].setVisible(bool(self._notes[n].text()))
+            poser_etat(self._cadres[n], "warning" if kind is None and decision != "approved" else "success")
         missing = bool(payload["missing_sources"] or not payload["acceptance"]
                        or not (payload["lots"] or payload.get("method")))
         self._bloque = decision != "approved" and bool(waiting or revise or missing or writing)
@@ -637,6 +761,7 @@ class ScopingView(QWidget):
         pastille(self._statut, badge)
         # Un seul bouton plein à la fois : confirmer quand tout est prêt, répondre sinon.
         self._poids(self._bloque or self.confirmation.isHidden() or self._runner.busy())
+        self._situer()
         self.confirmer_btn.setEnabled(not self._bloque)
         self.valider_btn.setEnabled(not self._bloque)
         self.confirmer_btn.setToolTip(
@@ -651,13 +776,28 @@ class ScopingView(QWidget):
                                 meta="" if tests or self._seul or decision is not None else "Aucun test ne sera lancé",
                                 meta_color=PALETTE["status_wait"])
 
+    def _reponse(self) -> bool:
+        """Vrai si l'envoi répond à une proposition ouverte ; faux si c'est une première demande."""
+        return self._dernier is not None and self._dernier["decision"] in (None, "correction")
+
+    def _mesurer_texte(self) -> bool:
+        """La limite d'une première demande se lit pendant la saisie ; vrai si l'envoi est possible."""
+        from framing import MAX_IDEA
+
+        said, trop = longueur(self.idee_edit.toPlainText(), MAX_IDEA)
+        trop = trop and not self._reponse()
+        self.longueur_label.setText("" if self._reponse() else said)
+        self.longueur_label.setStyleSheet(f"color: {PALETTE['status_alert']};" if trop else "")
+        self.envoyer_btn.setEnabled(self._projet is not None and self._vm.coordination is not None and not trop)
+        return not trop
+
     def _poids(self, fort: bool) -> None:
         name = "PrimaryButton" if fort else "GhostButton"
         if self.envoyer_btn.objectName() != name:
             self.envoyer_btn.setObjectName(name)
             self.envoyer_btn.style().unpolish(self.envoyer_btn)
             self.envoyer_btn.style().polish(self.envoyer_btn)
-        self.idee_edit.setFixedHeight(56 if fort else 32)
+        self.idee_edit.setFixedHeight(32 if not fort else 56 if self._reponse() else 96)
 
     def _dire_tests(self) -> None:
         """Les tests ont été essayés pendant la réflexion : le dire avant la confirmation, jamais après."""
@@ -677,6 +817,8 @@ class ScopingView(QWidget):
             values = [_tool(v) for v in values]
         elif key == "etapes":
             values = [_etape(v) for v in values]
+        elif key == "assumptions":
+            values = [en_mots(v) for v in values]
         elif key == "method" and service is not None:
             from method import describe
 
@@ -730,8 +872,9 @@ class ScopingView(QWidget):
             self.commandes_edit.setCursorPosition(0)
         self.nouvelle_btn.setVisible(self._dernier is not None and not busy)
         self.idee_edit.setEnabled(ready and not busy)
-        self.envoyer_btn.setEnabled(ready)
-        self.envoyer_btn.setText("Annuler" if busy else "Envoyer")
+        self.saisie.setVisible(not busy)
+        self.saisie_titre.setText("Votre réponse" if self._reponse() else "Votre demande")
+        self.idee_edit.setAccessibleName(self.saisie_titre.text())
         self.idee_edit.setPlaceholderText(
             "Répondez librement, apportez une précision ou une alternative…" if open_draft else
             "Que voulez-vous faire ?")
@@ -832,7 +975,7 @@ class ScopingView(QWidget):
         return True
 
     def _pret(self, note: str = "") -> None:
-        self._signaler(activite=(note + " " if note else "") + "Modifiez la demande si besoin, puis envoyez-la.")
+        self._signaler(activite=note or "Demande préparée, pas encore envoyée.", suite="À vous : modifiez-la si besoin, puis envoyez-la.")
 
     def _mesurer(self) -> None:
         service, root = self._vm.coordination, self._projet.root_path
@@ -849,7 +992,7 @@ class ScopingView(QWidget):
             self._pret(f"Tests mesurés : {passed} commande(s) réussie(s) sur {len(results)}.")
 
         self._lancer("Tests en cours sur une copie", lambda: service.measure_tests(project, root, text),
-                     done)
+                     done, suite="Ensuite : la demande, avec ces résultats, à relire avant l'envoi. Aucune IA n'est appelée.")
 
     def _rechercher(self) -> None:
         from method import plural, short
@@ -872,10 +1015,11 @@ class ScopingView(QWidget):
                 return
             lines = "\n".join(f"• {c['nom']} : {short(c.get('usage') or 'usage non décrit', 110)}" for c in found)
             self._signaler(activite=f"{plural(len(found), 'outil trouvé')} sur GitHub, sans IA :\n{lines}{partial}\n\n"
-                           "Chacun peut être évalué gratuitement dans Outils. Pour une recommandation argumentée d'une IA, envoyez la demande ci-dessus."
+                           "Chacun peut être évalué gratuitement dans Outils. Pour une recommandation argumentée d'une IA, envoyez la demande ci-dessous."
                            )
 
-        self._lancer("Recherche publique en cours", lambda: service.search_tools(project, root), done)
+        self._lancer("Recherche publique en cours", lambda: service.search_tools(project, root), done,
+                     suite="Ensuite : les outils trouvés, à évaluer. Aucune IA n'est appelée.")
 
     def _bouton_envoyer(self) -> None:
         if self._runner.busy():
@@ -898,6 +1042,9 @@ class ScopingView(QWidget):
         if not message:
             self._signaler(erreur="Décrivez d'abord votre demande.")
             return
+        if not self._mesurer_texte():
+            self._signaler(erreur="Votre demande est trop longue : " + self.longueur_label.text() + ". Rien n'a été envoyé.")
+            return
         if not self._suivi_possible():
             return
         previous = self._dernier
@@ -905,10 +1052,16 @@ class ScopingView(QWidget):
         project_id = self._projet.project_id
         if not follow_up:
             self._vm.save_intent_draft(project_id, message)
+        self._envoye = message
         self._lancer("Le coordinateur lit le projet et réfléchit",
                      lambda: self._vm.poursuivre_cadrage(
                          project_id, message, previous["id"] if follow_up else None),
-                     self._reflexion_terminee)
+                     self._reflexion_terminee, suivre=True,
+                     suite="Ensuite : une proposition à relire ici. Rien ne sera modifié avant votre accord.")
+        if self._runner.busy():
+            self._afficher()
+        else:
+            self._envoye = ""
 
     def _reflexion_terminee(self, _framing_id: object) -> None:
         self._nouvelle = False
@@ -922,7 +1075,8 @@ class ScopingView(QWidget):
         framing, root = self._dernier, self._projet.root_path
         self._lancer("Une autre IA examine la proposition",
                      lambda: self._vm.coordination.second_opinion(framing, root),
-                     lambda _agent: self._afficher())
+                     lambda _agent: self._afficher(), suivre=True,
+                     suite="Ensuite : son avis s'ajoute sous la proposition. À vous de décider.")
 
     def _valider(self) -> None:
         try:
@@ -953,8 +1107,9 @@ class ScopingView(QWidget):
         self._afficher()
         self.mission_started.emit(run_id)
 
-    def _lancer(self, activity: str, fn, on_done) -> None:
+    def _lancer(self, activity: str, fn, on_done, *, suite: str = "", suivre: bool = False) -> None:
         self._signaler()
+        self._suite, self._suivre = suite, suivre
         self._activity, self._debut, self._echec, self._annulee = activity, 0, "", False
         suite = self._dernier is not None and self._dernier["decision"] in (None, "correction")
         texte = self._dernier["idea"] if suite else self.idee_edit.toPlainText()
@@ -962,12 +1117,14 @@ class ScopingView(QWidget):
 
         def finished(result: object) -> None:
             self._timer.stop()
+            self._envoye = ""
             self._signaler()
             on_done(result)
             self.demande_changed.emit()
 
         def failed(message: str) -> None:
             self._timer.stop()
+            self._envoye = ""
             self._signaler(erreur=message)
             self._echec = "" if self._annulee else message
             # Une demande de correction peut déjà être enregistrée : relire l'état réel.
@@ -980,8 +1137,9 @@ class ScopingView(QWidget):
             self._boutons()
 
     def _tick(self) -> None:
-        self._signaler(
-            activite=f"{self._activity}… {self._debut // 60}:{self._debut % 60:02d}")
+        fait_ = self._vm.coordination.activite_reflexion if self._suivre else ""
+        self._signaler(activite=f"{self._activity}… {self._debut // 60}:{self._debut % 60:02d}",
+                       detail=f"En ce moment : {fait_[:1].lower() + fait_[1:]}." if fait_ else "", suite=self._suite)
         self._debut += 1
         self.demande_changed.emit()
 

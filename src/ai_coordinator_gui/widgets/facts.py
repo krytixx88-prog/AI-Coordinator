@@ -62,6 +62,13 @@ def pastille(etiquette: QLabel, famille: str) -> None:
                             "border-radius: 8px; padding: 2px 8px; font-size: 12px; font-weight: 600;")
 
 
+def longueur(value: str, limite: int) -> tuple[str, bool]:
+    """(« 1 240 / 8 000 caractères », vrai si la limite est dépassée) : dite pendant la saisie, jamais découverte à l'envoi."""
+    size, nombre = len(value.strip()), lambda n: f"{n:,}".replace(",", " ")
+    trop = size - limite
+    return f"{nombre(size)} / {nombre(limite)} caractères" + (f" : retirez-en {nombre(trop)} pour envoyer" if trop > 0 else ""), trop > 0
+
+
 def constat(value: str, tone: str = "status_ok") -> QWidget:
     """Un fait en clair, précédé de son signe : la couleur n'est jamais seule à le dire."""
     box = QWidget()
@@ -94,7 +101,8 @@ class Synthese(QFrame):
         self._vu = None
 
     def montrer(self, vue: dict | None) -> None:
-        self.setVisible(bool(vue))
+        if self.parentWidget() is not None or not vue:      # sans parent, l'afficher ouvrait une fenêtre vide avant la page
+            self.setVisible(bool(vue))
         if vue == self._vu or not vue:
             return
         self._vu = vue

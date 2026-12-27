@@ -20,7 +20,7 @@ from ..models import ProjectHomeSummary
 from ..theme import PALETTE
 from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import TEINTES, poser_etat
+from ..widgets.facts import TEINTES, longueur, poser_etat
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse
 
@@ -329,8 +329,19 @@ class DashboardView(QWidget):
         return super().eventFilter(watched, event)
 
     def _typed(self) -> None:
-        self.send_btn.setEnabled(bool(self.intent_input.toPlainText().strip()))
+        self._mesurer()
         self._draft_timer.start()
+
+    def _mesurer(self) -> bool:
+        """Dit la longueur et sa limite dès la saisie ; vrai si la demande peut partir."""
+        from framing import MAX_IDEA
+
+        text = self.intent_input.toPlainText()
+        said, trop = longueur(text, MAX_IDEA)
+        self.intent_note.setText(said if trop else f"Une proposition vous sera soumise avant toute modification.  ·  {said}")
+        self.intent_note.setStyleSheet(f"color: {PALETTE['status_alert']};" if trop else "")
+        self.send_btn.setEnabled(bool(text.strip()) and not trop)
+        return self.send_btn.isEnabled()
 
     def keep_draft(self) -> None:
         """Le brouillon suit le projet : rien n'est perdu en changeant d'écran ou de projet."""
@@ -340,7 +351,7 @@ class DashboardView(QWidget):
 
     def _submit(self) -> None:
         text = self.intent_input.toPlainText().strip()
-        if text:
+        if self._mesurer():
             self.keep_draft()
             self.request_submitted.emit(text)
 
@@ -348,7 +359,7 @@ class DashboardView(QWidget):
         self.intent_input.blockSignals(True)
         self.intent_input.setPlainText(text)
         self.intent_input.blockSignals(False)
-        self.send_btn.setEnabled(bool(text.strip()))
+        self._mesurer()
 
     # -------------------------------------------------------------- affichage
 

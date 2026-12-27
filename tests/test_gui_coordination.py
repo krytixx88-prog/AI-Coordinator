@@ -158,6 +158,65 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(any(t.endswith("Aucune décision supplémentaire.") for t in textes))
         self.view._afficher()
 
+    def test_la_page_garde_les_memes_reperes_de_la_saisie_a_la_reponse(self) -> None:
+        view, etat = self.view, lambda: next((r.text() for r in self.view._reperes if "border" in r.styleSheet()), "")
+        self.assertEqual((etat(), view.saisie_titre.text()), ("1. Votre demande", "Votre demande"))
+        self.gate.clear()
+        view.idee_edit.setPlainText("Rends add plus claire")
+        view.envoyer_btn.click()
+        self.attendre(lambda: "première réponse attendue" in view.detail_label.text())
+        self.assertEqual((etat(), view.bandeau.property("etat")), ("2. Réflexion", "running"))
+        self.assertIn("Ensuite : une proposition à relire", view.suite_label.text())
+        shown = [w.text() for w in view.zone.widget().findChildren(type(view.detail_label))]
+        self.assertIn("Rends add plus claire", shown)           # ce qui a été demandé reste lisible pendant la réflexion
+        self.assertTrue(view.saisie.isHidden() and not view.annuler_btn.isHidden())
+        self.gate.set()
+        self.attendre(lambda: not view._runner.busy())
+        self.assertEqual((etat(), view.saisie_titre.text()), ("3. Votre accord", "Votre réponse"))
+        self.assertTrue(view.bandeau.isHidden() and not view.saisie.isHidden())
+        self.assertEqual(view._cadres[1].property("etat"), "warning")
+        from ai_coordinator_gui.widgets.facts import Synthese
+        seule = Synthese()
+        self.addCleanup(seule.deleteLater)
+        seule.montrer({"ton": "accent", "volet": "", "titre": "x"})
+        self.assertFalse(seule.isVisible())                       # jamais affichée vide avant d'être dans la page
+
+    def test_une_demande_trop_longue_est_dite_avant_l_envoi(self) -> None:
+        from framing import MAX_IDEA
+        view, home = self.view, self.win.dashboard_view
+        view.idee_edit.setPlainText("é" * MAX_IDEA)
+        self.assertEqual((view.longueur_label.text(), view.envoyer_btn.isEnabled()), ("8 000 / 8 000 caractères", True))
+        view.idee_edit.setPlainText("é" * (MAX_IDEA + 12))
+        self.assertIn("retirez-en 12", view.longueur_label.text())
+        self.assertFalse(view.envoyer_btn.isEnabled())
+        view._envoyer(view.idee_edit.toPlainText())
+        self.assertIn("trop longue", view.erreur_label.text())
+        self.assertEqual((self.prompts, len(view.idee_edit.toPlainText())), ([], MAX_IDEA + 12))      # rien envoyé, rien perdu
+        sent = []
+        home.request_submitted.connect(sent.append)
+        home.intent_input.setPlainText("é" * (MAX_IDEA + 1))
+        home._submit()
+        self.assertIn("retirez-en 1", home.intent_note.text())
+        self.assertEqual((sent, home.send_btn.isEnabled()), ([], False))
+
+    def test_ce_que_la_mission_verifie_seule_n_est_pas_demande(self) -> None:
+        from ai_coordinator_gui.views.scoping_view import hypotheses
+        found = hypotheses(["EXISTING : add existe", "UNVERIFIED (mission) : Python 3.12", "UNVERIFIED (user) : la carte est branchée",
+                            "UNVERIFIED : le reste", "Choix : 60 s"])
+        self.assertEqual(found, {"user": ["la carte est branchée"], "mission": ["Python 3.12"], "": ["le reste"], "choix": ["Choix : 60 s"]})
+        self.questions = []
+        self.envoyer("Rends add plus claire")
+        self.view._dernier["payload"]["assumptions"] = ["UNVERIFIED (mission) : Python 3.12", "UNVERIFIED (user) : la carte est branchée"]
+        from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        page = QWidget()
+        self.addCleanup(page.deleteLater)
+        self.view._proposition(QVBoxLayout(page), self.view._dernier, self.vm.coordination)
+        textes = [w.text() for w in page.findChildren(QLabel)]
+        self.assertTrue({"À vérifier par vous", "la carte est branchée"} <= set(textes), textes)
+        self.assertTrue(any("1 point que vous seul pouvez vérifier" in t for t in textes), textes)
+        self.assertFalse(any("UNVERIFIED" in t for t in textes), textes)
+        self.view._afficher()
+
     def test_les_tests_sont_essayes_avant_la_confirmation(self) -> None:
         service = self.vm.coordination
         essais = {"ready": True, "collected": 3, "reason": ""}

@@ -1134,7 +1134,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 |---|---|---|
 | QF3 | Rien : [qualifié le 27/12](#rotation-contrôlée-par-codex-qf3) | — |
 | QF4 | Rien : [qualifié le 27/12](#mission-convoyeur-vertical-résultat-du-27-décembre-2026) | — |
-| QF9 | Vérification directe des écrans de la rc21 ; principe déjà accepté | Utilisateur |
+| QF9 | Remarques du 27/12 sur la page Demande [corrigées](#qf9-page-demande-harmonisée-27-décembre-2026), non installées ; avis de l’utilisateur après installation | Utilisateur |
 | QF1 | Référentiel actualisé ; reste à cliquer sur « Valider les fondations » | Utilisateur |
 | QF8 | Rien : [qualifié le 27/12](#risques-restants-de-mxc-acceptés-qf8) | — |
 | QF10 | Rien : [conditions révisées, qualifié le 27/12](#qf10-révisé-selon-lusage-réel-décision-du-27-décembre-2026) | — |
@@ -1255,6 +1255,23 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 **Critère** : comprendre en quelques secondes la situation, son importance et l'action attendue. Inclut la correction de l'accueil. Reste : avis de l'utilisateur.
 
 **Réalisé** : une seule règle d'état dans le thème (fond teinté, cadre fin, bord gauche franc), employée par l'accueil, Missions, Demande et Structure ; titres de page plus grands, informations secondaires plus discrètes ; même étiquette d'état partout. **Trois incohérences corrigées** : l'accueil montrait en vert une mission dont le détail était en rouge ; une réponse attendue changeait de couleur selon l'écran ; « Prêt à confirmer » s'affichait pour des fondations à valider. **Vérifié** : rendus sur copie des données réelles (livrée avec problème, bloquée, demande en cours, fondations à valider), 111 tests d'interface réussis. Agents IA et Outils vus ensuite avec les données réelles : conformes.
+
+#### QF9, page Demande harmonisée, 27 décembre 2026
+Cinq remarques de l’utilisateur sur la rc21. **QF9 reste ouvert** jusqu’à son avis. Corrigé dans `developpement`, ni fabriqué ni installé.
+
+| Remarque | Correction |
+|---|---|
+| Harmoniser saisie, réflexion et réponse | Le même repère « Votre demande › Réflexion › Votre accord › Mission » dans les trois états ; la demande envoyée reste lisible pendant la réflexion |
+| Activité en cours et étape suivante | Un bandeau unique : tâche et durée, « En ce moment » (ce que l’outil d’IA déclare vraiment faire), puis « Ensuite » quand la suite est connue. Rien n’est inventé si l’outil ne dit rien |
+| Hiérarchie, contrastes, encadrements | Teintes existantes : bleu en cours, ambre attendu, vert réglé, rouge échec. Une décision prise passe de l’ambre au vert. Aucun nouveau composant graphique |
+| « Invalid idea » | Message français avec la longueur constatée. Compteur « n / 8 000 caractères » sur Projet et Demande, envoi fermé au-delà, texte conservé. Une réponse n’a pas cette limite |
+| Hypothèses et arbitrages | Quatre groupes : décisions nécessaires, « À vérifier par vous », « Vérifiable pendant la mission », « Choisi pour vous » |
+
+Le cadrage demande désormais à l’IA de préciser qui peut trancher chaque point non vérifié. Les propositions déjà enregistrées ne le précisent pas : elles affichent « Non vérifié », sans supposer. **Limite** : ce classement par une vraie IA n’a pas encore été observé.
+
+Même livraison : une relance partielle des tests garde leurs noms d’origine (`--rootdir=.`), ce qui évite de prendre d’anciens échecs pour de nouveaux.
+
+Vérifié avec des IA simulées et un projet jetable : trois nouveaux tests d’écran, neuf écrans relus, dont la plus petite fenêtre. 469 tests ciblés réussis (68 sur l’écran principal, 46 sur les autres écrans, 355 sur le cadrage et les modules qui en dépendent). La suite entière reste pour le jalon final.
 
 #### Mission rotation des sauvegardes, 27 décembre 2026
 `3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.

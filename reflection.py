@@ -167,12 +167,16 @@ def simple_request(idea, parent_id=None):
 class _AgentProvider:
     """Adapts an agent to the provider contract of ``framing.analyze``."""
 
-    def __init__(self, agent, cwd, cancel, measures=None):
-        self.agent, self.cwd, self.cancel, self.measures = agent, cwd, cancel, measures
+    def __init__(self, agent, cwd, cancel, measures=None, watch=None):
+        self.agent, self.cwd, self.cancel, self.measures, self.watch = agent, cwd, cancel, measures, watch
 
     def structured(self, rules, data, schema):
         sent = rules + '\n\n--- DONNÉES ---\n' + data
-        result = self.agent.run(sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
+        agent = self.agent
+        if self.watch is not None:
+            self.watch(f'Consigne envoyée à {agent.label}, première réponse attendue')
+            agent = agent.watched(self.watch)
+        result = agent.run(sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
         measured(self.measures, sent, result)
         return json.dumps(result.data, ensure_ascii=False)
 
@@ -215,11 +219,12 @@ def _call(pool, agent, work, cancel=None, *, select):
 
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
-            facts=None, method=None, precedents=None, manifest=None, measures=None):
+            facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id).
 
     ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
     dict is given, receives what was read or reused after a successful call.
+    ``watch`` is told what the agent is really doing.
     """
     revision = head(root)
     agent = pool.coordinator()
@@ -244,7 +249,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
                 store, project_id, idea, sources, [],
-                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures),
+                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch),
                 parent_id=parent_id, repair=True, tools=tools, method=method,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
             cancel, select=lambda excluded: pool.coordinator(exclude=excluded))

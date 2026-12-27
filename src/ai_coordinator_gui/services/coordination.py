@@ -407,6 +407,7 @@ class CoordinationService:
         from workspace import action_of
 
         self._reflection.clear()
+        self._dire_reflexion("Lit le projet et son historique sur ce PC")
         start = time.time()
         repris = self._adoption(project_id, root, idea, parent_id)
         if repris is not None:
@@ -458,7 +459,7 @@ class CoordinationService:
             self.store, project_id, root, idea, self.pool, parent_id=parent_id,
             cancel=self._reflection, tools=tools, facts=facts,
             method=methode, precedents=precedents,
-            manifest=manifeste_sortie, measures=mesures)
+            manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion)
         if manifeste_sortie.get("sources") and parent_id is None and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
                                    manifeste_sortie.get("inventaire"), framing_id, empreintes)
@@ -467,6 +468,7 @@ class CoordinationService:
         self.runs.set_author(framing_id, agent, time.time() - start)
         self.runs.add_framing_calls(framing_id, mesures)
         if essai:
+            self._dire_reflexion("Termine l'essai des tests du projet sur une copie")
             essai.join(60)                # presque toujours fini avant l'IA ; sinon la mission vérifiera elle-même
         return framing_id
 
@@ -514,6 +516,12 @@ class CoordinationService:
                          f"{rattaches} énoncés rattachés à des éléments déjà validés."],
             "method": methode["lignes"]}
 
+    activite_reflexion = ""      # ce que la réflexion fait réellement, lu par l'écran chaque seconde
+
+    def _dire_reflexion(self, dit: str | None) -> None:
+        if dit:                      # None : simple signe de vie, sans rien de nouveau
+            self.activite_reflexion = dit
+
     def cancel_reflection(self) -> None:
         self._reflection.set()
 
@@ -521,6 +529,7 @@ class CoordinationService:
         from reflection import second_opinion
 
         self._reflection.clear()
+        self._dire_reflexion("Relit la proposition et le projet")
         author = self.runs.author(framing["id"])
         agent, content = second_opinion(framing, root, self.pool, cancel=self._reflection,
                                         author=author["agent"] if author else None)
