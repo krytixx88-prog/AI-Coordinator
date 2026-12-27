@@ -132,7 +132,7 @@ def main():
     parser.add_argument('--worker', type=int)
     parser.add_argument('--history', type=Path)
     parser.add_argument('--tests', nargs='+')
-    parser.add_argument('--standard-git', action='store_true')
+    parser.add_argument('--native-git', action='store_true', help='Opt in to the Git for Windows native binary')
     a = parser.parse_args()
     if Path.cwd() != ROOT:
         parser.error('Run from repository root')
@@ -142,7 +142,7 @@ def main():
     env = dict(os.environ, PYTHONPATH='src;executor/src;.;tests', PYTHONDONTWRITEBYTECODE='1',
                QT_QPA_PLATFORM='offscreen', PYTHONIOENCODING='utf8')
     env.pop('PYTEST_ADDOPTS', None)
-    if not a.standard_git and os.name == 'nt':
+    if a.native_git and os.name == 'nt':
         # Use the same installation. Bypass only Git for Windows' cmd trampoline.
         git = Path(shutil.which('git') or '')
         if git.parent.name == 'cmd' and git.parent.parent == Path(os.environ['ProgramFiles']) / 'Git':

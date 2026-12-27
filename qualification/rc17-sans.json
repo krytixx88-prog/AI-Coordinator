@@ -1,0 +1,330 @@
+{
+  "planned": 838,
+  "finished": 838,
+  "failed": [
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_les_details_techniques_disent_l_etat_reel_du_depot",
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_les_tests_existants_sont_proposes_puis_confirmes",
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_nettoyage_en_quarantaine_puis_restauration",
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_projet_actif_et_brouillon_communs_aux_ecrans",
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_rouvrir_le_projet_actif_ne_fige_pas_l_ecran",
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_un_echec_n_est_jamais_affiche_comme_une_reussite",
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_une_demande_annulee_ou_d_un_autre_projet",
+    "tests/test_gui_coordination.py::CoordinationGuiTests::test_valider_les_fondations_puis_lancer_la_mission",
+    "tests/test_gui_project_discovery.py::DiscoveryTests::test_git_project_discovery_is_read_only",
+    "tests/test_gui_scoping.py::ScopingTests::test_approbation_refusee_avec_questions",
+    "tests/test_gui_scoping.py::ScopingTests::test_generation_persiste_sans_mission",
+    "test_mxc.py::test_a_folder_the_enclosure_cannot_examine_is_the_walls_fault_and_starts_nothing",
+    "tests/test_gui_services.py::TestExecutorAdapterIntegration::test_a_project_cannot_have_its_own_program_run_by_the_application"
+  ],
+  "groups_s": {
+    "-1": 72.08,
+    "0": 619.11,
+    "1": 626.56,
+    "2": 668.29,
+    "3": 650.37
+  },
+  "imbalance_s": 27.21,
+  "git": [
+    15609,
+    1488.48
+  ],
+  "metrics": {
+    "box.execute": [
+      370,
+      538.03
+    ],
+    "box.__enter__": [
+      352,
+      213.32
+    ],
+    "git.clone": [
+      633,
+      212.27
+    ],
+    "box._copy": [
+      349,
+      183.25
+    ],
+    "git.rev-parse": [
+      2499,
+      156.17
+    ],
+    "spawn": [
+      16060,
+      127.93
+    ],
+    "git.reset": [
+      1052,
+      122.31
+    ],
+    "git.diff": [
+      1484,
+      114.69
+    ],
+    "git.config": [
+      1755,
+      106.01
+    ],
+    "git.commit": [
+      547,
+      90.79
+    ],
+    "git.clean": [
+      1050,
+      74.26
+    ],
+    "git.fetch": [
+      186,
+      69.48
+    ],
+    "git.checkout": [
+      615,
+      66.24
+    ],
+    "git.ls-files": [
+      958,
+      64.74
+    ],
+    "git.ls-tree": [
+      871,
+      58.09
+    ],
+    "git.status": [
+      685,
+      56.75
+    ],
+    "python": [
+      27,
+      51.01
+    ],
+    "git.worktree": [
+      452,
+      49.81
+    ],
+    "git.add": [
+      552,
+      44.11
+    ],
+    "git.remote": [
+      531,
+      35.09
+    ],
+    "rmtree": [
+      793,
+      26.66
+    ],
+    "git.push": [
+      68,
+      26.08
+    ],
+    "git.init": [
+      226,
+      23.55
+    ],
+    "other": [
+      411,
+      20.19
+    ],
+    "mxc": [
+      9,
+      19.89
+    ],
+    "box.close": [
+      352,
+      18.14
+    ],
+    "git.for-each-ref": [
+      241,
+      17.63
+    ],
+    "git.show": [
+      243,
+      16.87
+    ],
+    "copytree": [
+      206,
+      15.17
+    ],
+    "git.branch": [
+      227,
+      14.96
+    ],
+    "box.command": [
+      373,
+      13.12
+    ],
+    "git.merge": [
+      53,
+      10.25
+    ],
+    "git.cat-file": [
+      122,
+      9.57
+    ],
+    "pytest": [
+      4,
+      6.41
+    ],
+    "git.fsck": [
+      24,
+      6.4
+    ],
+    "git.rev-list": [
+      83,
+      5.54
+    ],
+    "git.count-objects": [
+      35,
+      4.33
+    ],
+    "git.ls-remote": [
+      20,
+      3.57
+    ],
+    "git.tag": [
+      59,
+      3.26
+    ],
+    "git.checkout-index": [
+      47,
+      3.17
+    ],
+    "git.symbolic-ref": [
+      75,
+      3.11
+    ],
+    "git.read-tree": [
+      47,
+      3.1
+    ],
+    "git.stash": [
+      35,
+      3.09
+    ],
+    "git.log": [
+      37,
+      3.06
+    ],
+    "git.merge-base": [
+      34,
+      3.04
+    ],
+    "git.pack-objects": [
+      22,
+      2.8
+    ],
+    "git.grep": [
+      18,
+      1.51
+    ],
+    "git.gc": [
+      1,
+      1.19
+    ],
+    "git.update-ref": [
+      10,
+      0.77
+    ],
+    "git.switch": [
+      4,
+      0.45
+    ],
+    "copyfile": [
+      14,
+      0.28
+    ],
+    "git.update-index": [
+      3,
+      0.1
+    ],
+    "git.commit-tree": [
+      2,
+      0.09
+    ],
+    "git.hash-object": [
+      1,
+      0.08
+    ],
+    "git.rm": [
+      1,
+      0.07
+    ],
+    "git.cherry": [
+      1,
+      0.03
+    ]
+  },
+  "slowest": [
+    [
+      "test_adoption.py::test_a_broken_branch_is_refused_with_its_reason_then_repaired_only_on_request",
+      49.03
+    ],
+    [
+      "test_controle_final.py::test_the_only_judge_never_writes_the_correction_it_will_judge",
+      47.6
+    ],
+    [
+      "test_controle_final.py::test_with_a_third_agent_the_second_correction_still_changes_hands",
+      46.69
+    ],
+    [
+      "test_health.py::test_a_stop_is_obeyed_inside_a_very_large_file",
+      36.23
+    ],
+    [
+      "test_reliability.py::test_a_mission_goes_from_a_to_b_to_c_through_a_closed_application_without_losing_anything",
+      35.17
+    ],
+    [
+      "test_controle_final.py::test_when_the_judge_alone_can_correct_the_first_author_reads_that_part",
+      32.05
+    ],
+    [
+      "test_orchestrator.py::test_failing_tests_are_corrected_then_reviewed_again",
+      30.1
+    ],
+    [
+      "test_adoption.py::test_a_conflicting_or_protected_branch_is_refused_without_any_call",
+      29.73
+    ],
+    [
+      "test_method.py::test_an_empty_folder_without_git_becomes_a_tested_project",
+      27.11
+    ],
+    [
+      "test_controle_final.py::test_what_the_mission_adds_is_a_defect_to_correct",
+      26.21
+    ],
+    [
+      "test_fiabilite.py::test_a_project_that_moved_on_receives_the_result_only_once_joined_and_tested_again",
+      25.27
+    ],
+    [
+      "test_controle_final.py::test_the_same_text_written_again_is_no_work",
+      24.22
+    ]
+  ],
+  "phases_s": {
+    "setup": 130.56,
+    "call": 2505.28,
+    "teardown": 0.57
+  },
+  "wall": 763.3207039000008,
+  "codes": {
+    "-1": 0,
+    "0": 1,
+    "1": 0,
+    "2": 1,
+    "3": 1
+  },
+  "counts": {
+    "passed": 824,
+    "failed": 13,
+    "skipped": 1
+  },
+  "skipped": [
+    "executor/tests/test_executor.py::TestGitSafetyAndExecution::test_refuse_symlink_executable_and_ancestor_dir"
+  ],
+  "mode": "sans",
+  "jobs": 4
+}

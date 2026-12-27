@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 GUI_SRC = Path(__file__).resolve().parents[1] / "src"
 RACINE = Path(__file__).resolve().parents[1]
@@ -144,9 +143,14 @@ class ScopingTests(unittest.TestCase):
         self.assertEqual(len(self.cadrage_store.framings(cid)), 0)
 
     def test_fournisseur_absent_est_signale(self) -> None:
-        with patch.dict(os.environ, {"AI_COORDINATOR_MODEL": ""}):
-            with self.assertRaises(ValueError):
-                self.vm.fournisseur_cadrage()
+        key = "AI_COORDINATOR_MODEL"
+        if key in os.environ:
+            self.addCleanup(os.environ.__setitem__, key, os.environ[key])
+        else:
+            self.addCleanup(os.environ.pop, key, None)
+        os.environ[key] = ""
+        with self.assertRaises(ValueError):
+            self.vm.fournisseur_cadrage()
 
     def test_projet_inconnu_et_registre_absent(self) -> None:
         with self.assertRaises(ValueError):

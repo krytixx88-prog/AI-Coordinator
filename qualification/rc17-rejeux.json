@@ -1,0 +1,148 @@
+{
+  "perf-probe": {
+    "times": {
+      "test_orchestrator.py::test_full_chain_delivers_only_a_branch": 17.84061920000022,
+      "test_controle_final.py::test_the_only_judge_never_writes_the_correction_it_will_judge": 30.871505799997976,
+      "test_reliability.py::test_a_join_cut_halfway_puts_the_project_back[git]": 19.01689030000489,
+      "test_reliability.py::test_a_join_cut_halfway_puts_the_project_back[sans git]": 19.89854209999976
+    },
+    "counts": {
+      "passed": 4
+    },
+    "errors": [],
+    "codes": {
+      "-1": 5,
+      "0": 0
+    },
+    "skipped": [],
+    "mode": "mxc",
+    "jobs": 1,
+    "full": false,
+    "wall": 95.92130399999951
+  },
+  "perf-focus": {
+    "times": {
+      "test_health.py::test_a_stop_does_not_wait_for_the_cleanup_reading": 0.5441911999987497,
+      "test_mxc.py::test_a_stop_ends_every_process_of_the_enclosure": 5.045465000002878,
+      "test_controle_final.py::test_the_only_judge_never_writes_the_correction_it_will_judge": 10.689612600002874,
+      "test_orchestrator.py::test_full_chain_delivers_only_a_branch": 4.586087299998326,
+      "test_selection.py::test_the_line_endings_of_a_file_are_kept[\\r\\n-\\n]": 0.5437824000000546,
+      "test_selection.py::test_the_line_endings_of_a_file_are_kept[\\n-\\r\\n]": 0.4679532999944058,
+      "test_telemetrie.py::test_the_journal_is_bounded_and_keeps_no_personal_data": 0.3506454999987909,
+      "test_telemetrie.py::test_the_mission_stuck_without_a_step_is_found_and_reported_once": 0.05354450000231736,
+      "test_telemetrie.py::test_time_and_tokens_are_told_step_by_step_and_unknown_stays_unknown": 0.04008579999936046,
+      "test_reliability.py::test_a_join_cut_halfway_puts_the_project_back[git]": 4.914753999997629,
+      "test_reliability.py::test_a_join_cut_halfway_puts_the_project_back[sans git]": 3.9977484999944863,
+      "test_telemetrie.py::test_a_full_queue_never_waits": 0.012930699998833006,
+      "test_telemetrie.py::test_versions_are_compared_only_with_enough_missions": 0.19736869999906048,
+      "test_telemetrie.py::test_the_comparison_counts_calls_and_tokens_over_the_same_work": 0.03356039999925997
+    },
+    "counts": {
+      "passed": 14
+    },
+    "errors": [],
+    "codes": {
+      "-1": 0,
+      "0": 0,
+      "1": 0,
+      "2": 0
+    },
+    "skipped": [],
+    "mode": "sans",
+    "jobs": 3,
+    "full": false,
+    "wall": 19.340270599997893
+  },
+  "perf-git-standard": {
+    "times": {
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_les_details_techniques_disent_l_etat_reel_du_depot": 8.043686500001058,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_nettoyage_en_quarantaine_puis_restauration": 5.349180600002001,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_rouvrir_le_projet_actif_ne_fige_pas_l_ecran": 14.620568899998034,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_une_demande_annulee_ou_d_un_autre_projet": 4.604240400003619,
+      "tests/test_gui_project_discovery.py::DiscoveryTests::test_git_project_discovery_is_read_only": 1.610048700000334,
+      "tests/test_gui_scoping.py::ScopingTests::test_generation_persiste_sans_mission": 1.8736622000033094,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_les_tests_existants_sont_proposes_puis_confirmes": 32.094021600001724,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_projet_actif_et_brouillon_communs_aux_ecrans": 5.651612799993018,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_un_echec_n_est_jamais_affiche_comme_une_reussite": 0.8913035000041418,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_valider_les_fondations_puis_lancer_la_mission": 4.0627845999988494,
+      "tests/test_gui_scoping.py::ScopingTests::test_approbation_refusee_avec_questions": 0.36889809999775025,
+      "tests/test_gui_services.py::TestExecutorAdapterIntegration::test_a_project_cannot_have_its_own_program_run_by_the_application": 0.5941382000019075
+    },
+    "counts": {
+      "passed": 12
+    },
+    "errors": [],
+    "codes": {
+      "-1": 5,
+      "0": 0,
+      "1": 0
+    },
+    "skipped": [],
+    "mode": "sans",
+    "jobs": 2,
+    "full": false,
+    "wall": 50.1078465999999
+  },
+  "perf-reprise": {
+    "times": {
+      "test_health.py::test_a_stop_is_obeyed_inside_a_very_large_file": 21.5257641000062,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_la_protection_mxc_attend_un_accord_eclaire_et_la_prochaine_ouverture": 2.528315100003965,
+      "tests/test_gui_scoping.py::ScopingTests::test_fournisseur_absent_est_signale": 0.8600683999975445,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_les_details_techniques_disent_l_etat_reel_du_depot": 5.958248200004164,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_les_tests_existants_sont_proposes_puis_confirmes": 24.77166980000038,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_nettoyage_en_quarantaine_puis_restauration": 1.4453592999998364,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_projet_actif_et_brouillon_communs_aux_ecrans": 5.553632500006643,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_rouvrir_le_projet_actif_ne_fige_pas_l_ecran": 14.75081979999959,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_un_echec_n_est_jamais_affiche_comme_une_reussite": 0.828910200005339,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_une_demande_annulee_ou_d_un_autre_projet": 4.87776290000329,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_valider_les_fondations_puis_lancer_la_mission": 5.920050000000629,
+      "tests/test_gui_project_discovery.py::DiscoveryTests::test_git_project_discovery_is_read_only": 1.5230193000097643,
+      "tests/test_gui_scoping.py::ScopingTests::test_approbation_refusee_avec_questions": 1.8012881000031484,
+      "tests/test_gui_scoping.py::ScopingTests::test_generation_persiste_sans_mission": 1.8251576000038767,
+      "tests/test_gui_services.py::TestExecutorAdapterIntegration::test_a_project_cannot_have_its_own_program_run_by_the_application": 2.3947313000026043
+    },
+    "counts": {
+      "passed": 15
+    },
+    "errors": [],
+    "codes": {
+      "-1": 0,
+      "0": 0
+    },
+    "skipped": [],
+    "mode": "sans",
+    "jobs": 1,
+    "full": false,
+    "wall": 105.57766380000248
+  },
+  "perf-reprise-mxc": {
+    "times": {
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_la_protection_mxc_attend_un_accord_eclaire_et_la_prochaine_ouverture": 2.8584642999921925,
+      "tests/test_gui_scoping.py::ScopingTests::test_fournisseur_absent_est_signale": 0.7497712000113097,
+      "tests/test_gui_coordination.py::CoordinationGuiTests::test_les_details_techniques_disent_l_etat_reel_du_depot": 5.904041900001175,
+      "tests/test_gui_services.py::TestExecutorAdapterIntegration::test_a_project_cannot_have_its_own_program_run_by_the_application": 2.179829000000609,
+      "test_mxc.py::test_an_agent_reaches_its_folder_its_sign_in_and_its_provider_only[read]": 4.560393500003556,
+      "test_mxc.py::test_an_agent_reaches_its_folder_its_sign_in_and_its_provider_only[write]": 4.60527010000078,
+      "test_mxc.py::test_commands_never_get_a_sign_in_nor_the_relay_of_an_agent": 2.238045300000522,
+      "test_mxc.py::test_an_unknown_or_missing_container_runs_nothing": 0.09244290000060573,
+      "test_mxc.py::test_a_folder_the_enclosure_cannot_examine_is_the_walls_fault_and_starts_nothing": 0.9135300999987521
+    },
+    "counts": {
+      "passed": 8,
+      "failed": 1
+    },
+    "errors": [
+      "worker 0: exit 1",
+      "0: test_mxc.py::test_a_folder_the_enclosure_cannot_examine_is_the_walls_fault_and_starts_nothing call failed"
+    ],
+    "codes": {
+      "-1": 5,
+      "0": 1
+    },
+    "skipped": [],
+    "mode": "mxc",
+    "jobs": 1,
+    "full": false,
+    "wall": 31.8947044000015
+  }
+}

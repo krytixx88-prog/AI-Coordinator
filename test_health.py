@@ -263,7 +263,17 @@ def test_the_quick_look_opens_only_documents(root, monkeypatch):
 def test_a_stop_is_obeyed_inside_a_very_large_file(tmp_path):
     for name in 'ab':
         with open(tmp_path / name, 'wb') as f:
+            if os.name == 'nt':
+                # Same file length and real reads. NTFS can avoid allocating six GB
+                # of zeros before the timer starts. Unsupported volumes fall back.
+                import ctypes
+                import msvcrt
+                handle = ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno()))
+                returned = ctypes.c_ulong()
+                ctypes.WinDLL('kernel32').DeviceIoControl(
+                    handle, 0x900C4, None, 0, None, 0, ctypes.byref(returned), None)  # FSCTL_SET_SPARSE
             f.truncate(3_000_000_000)
+        assert (tmp_path / name).stat().st_size == 3_000_000_000
     files = [{'name': n, 'size': 3_000_000_000, 'taken': 0, 'links': 1, 'id': None, 'mtime': 0, 'area': health.OTHER} for n in 'ab']
     stop, asked, note = threading.Event(), [], {'limites': [], 'illisibles': [], 'secrets': 0, 'octets lus': 0}
     threading.Timer(.3, lambda: (asked.append(time.monotonic()), stop.set())).start()
