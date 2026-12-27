@@ -440,6 +440,8 @@ Mesurer temps total, débit, charge CPU, mémoire, disque, concurrence, durée p
 Rattacher les propositions d'amélioration aux règles d'autonomie graduée et d'interpellation intelligente. Les protections, tests obligatoires et seuils de qualification ne sont jamais modifiables par apprentissage autonome. Aucun développement ni nouvelle suite de qualification déclenchés par cette documentation.
 
 ## Ordre proposé après V1
+Priorités de l'utilisateur, critères mesurables et répartition : [ROADMAP](ROADMAP.md#trois-priorités-après-la-qualification-v1). Le lot C passe en premier en cas de concurrence.
+
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
 C. Étendre référentiel et arbitrage IA (7), avec l'[indépendance vis-à-vis des fournisseurs](#indépendance-vis-à-vis-des-fournisseurs).

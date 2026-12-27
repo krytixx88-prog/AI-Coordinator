@@ -21,7 +21,7 @@ Le pont MCP de `feature/local-agent-bridge` n'est pas nécessaire à cette chaî
 ## Qualification finale et clôture
 Les conditions pour clore le développement structurel et passer à l'amélioration continue, leur statut et l'ordre des preuves restantes sont dans la [grille de qualification](VALIDATION_V1.md#qualification-finale-du-produit). Elle guide la suite des lots existants ; aucun chantier nouveau.
 
-**Mise à jour du 27 décembre 2026, version [1.1.0rc19](VALIDATION_V1.md#rc19-observations-qf9-et-tests-préparés-27-décembre-2026) installée.** La [qualification en usage réel](VALIDATION_V1.md#qualification-en-usage-réel) guide les prochaines missions. Choisir un lot utile sur AI Coordinator lui-même ou sur FICSIT AI selon le besoin, le risque et le quota. Réserve AppData levée : refus avant tout accès, inclus dans la rc18. Prochaine mission, sur FICSIT AI : [machine isolée](VALIDATION_V1.md#mission-machine-isolée-résultat-du-27-décembre-2026), livrée le 27 décembre, contrôle par Codex à faire. Les points suivants restent à suivre.
+**Mise à jour du 27 décembre 2026, version [1.1.0rc22](PACKAGING_V1.md) installée.** La [qualification en usage réel](VALIDATION_V1.md#qualification-en-usage-réel) guide les prochaines missions. Choisir un lot utile sur AI Coordinator lui-même ou sur FICSIT AI selon le besoin, le risque et le quota. Réserve AppData levée : refus avant tout accès, inclus dans la rc18. Prochaine mission, sur FICSIT AI : [machine isolée](VALIDATION_V1.md#mission-machine-isolée-résultat-du-27-décembre-2026), livrée le 27 décembre, contrôle par Codex à faire. Les points suivants restent à suivre.
 1. Reprise au retour d'un quota et relais avec un travail commencé, en réel (QF5).
 2. Trois missions de clôture livrées ; la troisième n'a pas atteint QF3 ni QF4. Corrigé dans la rc16, installée ; [mission 4](VALIDATION_V1.md#résultats-de-la-mission-de-clôture-4) menée par l'utilisateur : résultat juste, mais QF4 et QF9 non atteints (D54 à D57). Corrigé avec deux constats de l'audit de Codex dans la [rc17](VALIDATION_V1.md#rc17-arrêt-expliqué-accord-et-consommation-26-décembre-2026), installée, mission 4 intégrée. [Mission 5](VALIDATION_V1.md#mission-de-clôture-5-préparée-le-27-décembre-2026) arrêtée volontairement à 9 h 17, sans relance ni comparaison en double. Regrouper D60, D61 et les retours QF9 ; suite sur accord : [plan consolidé](VALIDATION_V1.md#plan-consolidé-des-corrections-avant-la-clôture-v1).
 3. Chaîne à deux IA avancées avec contrôle indépendant (QF3) : [faite le 27/12](VALIDATION_V1.md#rotation-contrôlée-par-codex-qf3).
@@ -30,6 +30,34 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 6. Autre PC : [reporté après la V1](VALIDATION_V1.md#qf12-reporté-après-la-v1-décision-du-27-décembre-2026), non validé. Redémarrage du PC : fait le 26/12.
 
 Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12. Contexte, choix des IA et expériences : mécanismes existants consolidés à la demande de l'utilisateur, livrés dans la prochaine version ; le reste demande son accord. **Exigence fondamentale depuis l'origine** : [fonctionner sans abonnement Claude ni Codex](INTELLIGENCE_ADAPTATIVE_POST_V1.md#indépendance-vis-à-vis-des-fournisseurs), lot C, démontré par paliers ; sans effet sur la V1.
+
+## Trois priorités après la qualification V1
+**Décision de l'utilisateur, 27 décembre 2026 : planifié, non démarré.** Aucun effet sur la qualification en cours. Ces priorités précisent les [lots A à F existants](INTELLIGENCE_ADAPTATIVE_POST_V1.md#ordre-proposé-après-v1), sans les remplacer : pour éviter la confusion des lettres, elles s'appellent ici DOC, TESTS et IA.
+
+| Priorité | Contenu | Où c'est déjà décrit | Point de départ mesuré le 27/12 |
+|---|---|---|---|
+| **IA** (C de l'utilisateur), **majeure** | Choisir selon compétence démontrée, disponibilité, coût, quota, rapidité et complémentarité ; supprimer toute dépendance évitable à un fournisseur | Lot C : [moteur d'arbitrage](INTELLIGENCE_ADAPTATIVE_POST_V1.md#7-moteur-darbitrage-évolutif-des-ia) et [indépendance](INTELLIGENCE_ADAPTATIVE_POST_V1.md#indépendance-vis-à-vis-des-fournisseurs) | Niveau avancé réservé à Claude et Codex ; hors d'eux, seul OpenCode écrit ; compétence déclarée, jamais gagnée |
+| **TESTS** (B) | Auditer pertinence, couverture, redondance, structure, durée et détection réelle des régressions, puis optimiser | Lots A, B, D et F : [validation adaptative](INTELLIGENCE_ADAPTATIVE_POST_V1.md#validation-adaptative-et-optimisation-des-suites-de-tests-26-décembre-2026) ; mesures : [PERF_RC17](PERF_RC17.md) | 755 fonctions de test, environ 14 000 lignes ; suite entière d'environ 26 min par mode à la rc17 ; couverture inconnue |
+| **DOC** (A) | Réduire les redondances, séparer référentiels actifs et archives, garder toutes les exigences, décisions et preuves | Nouveau ; règle « une seule fois » d'[AGENTS](../AGENTS.md) | 39 documents, environ 101 000 mots, dont 38 000 dans VALIDATION_V1 et 14 000 dans PLAN_COORDINATION |
+
+### Critères de réussite
+Seuils proposés, à confirmer par l'utilisateur après la première mesure ; ils ne seront pas abaissés pour réussir.
+
+| Priorité | Réussi si | Refusé si |
+|---|---|---|
+| **IA** | Pour chaque nature de travail (cadrage, réalisation, contrôle, correction), au moins une IA hors Claude et Codex réussit un contrôle caché ; une mission utile complète livrée sans eux ; Claude, puis Codex, puis les deux coupés : aucune mission bloquée si une autre IA démontrée est libre ; chaque choix expliqué ; niveau relevé ou abaissé sur au moins dix résultats comparables ; 0 € hors abonnements | Une IA contrôle seule sans l'avoir prouvé ; baisse de qualité non dite ; protection contournée |
+| **TESTS** | Défauts volontaires semés dans chaque module sensible : la suite optimisée en détecte au moins autant que l'actuelle ; durée de la suite entière réduite d'au moins 30 %, mesurée trois fois dans les mêmes conditions, avec et sans MXC ; chaque test retiré a un équivalent nommé | Un seul défaut n'est plus détecté ; test supprimé ou seuil abaissé pour gagner du temps |
+| **DOC** | Inventaire des exigences, décisions et preuves fait avant : 100 % retrouvées après, dans un document actif ou une archive liée ; chaque sujet n'a qu'une référence active ; documents actifs réduits d'au moins 40 % en mots ; aucun lien cassé ; contexte lu par une mission de même nature en baisse | Une exigence, décision ou preuve perdue ou reformulée ; texte de l'utilisateur modifié |
+
+### Réalisation
+- **Par AI Coordinator lui-même**, en missions isolées sur son propre dépôt, avec contrôle caché écrit avant et contrôle par une IA qui n'a rien écrit lorsqu'elle est disponible. Intégration sur accord de l'utilisateur.
+- **En parallèle** : les trois audits de départ, en lecture seule et indépendants. Ensuite, une mission par groupe de fichiers : DOC sur `docs/`, TESTS sur les fichiers de test, IA sur la sélection. IA livre avec ses propres tests ; TESTS ne touche pas ceux d'un module en cours de modification.
+- **Ordre en cas de concurrence** (quota, PC occupé, mêmes fichiers) : IA d'abord. Jamais deux suites lourdes ensemble.
+- **Limite connue** : dans l'enceinte, 212 tests d'AI Coordinator échouent déjà avant toute modification. TESTS devra traiter ce point, sinon ces missions ne valent que par comparaison.
+- **Première étape de IA déjà prête, non lancée** : [mission sans Claude ni Codex](INTELLIGENCE_ADAPTATIVE_POST_V1.md#prochaine-mission-réelle-sans-claude-ni-codex-préparée-le-27-décembre-2026-non-lancée).
+
+### Évaluation continue sur les projets réels
+À chaque mission réelle, dans les relevés existants : IA employées et raison du choix, part faite sans Claude ni Codex, interventions de l'utilisateur, corrections, durée, consommation connue, défauts trouvés après livraison. Bilan toutes les dix missions ; une mesure absente est dite inconnue.
 
 ## Phases historiques
 1. Socle Python, SQLite, projets et missions.
