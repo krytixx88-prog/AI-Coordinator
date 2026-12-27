@@ -634,6 +634,8 @@ def _leve(run):
     ('hors du projet', _livree(), lambda r: ([RESERVE], []), False),
     ('sans accord', _livree(accepted=None), lambda r: ([RESERVE], []), True),
     ('accord abîmé', _livree(accepted='oui'), lambda r: ([RESERVE], []), True),
+    ('réserves abîmées', _livree(accepted={'commit': 'abc', 'reserves': {RESERVE: False}, 'at': 1.0}),
+     lambda r: ([RESERVE], []), True),
     ('réserves illisibles', _livree(), _leve, True)])
 def test_reserves_count_only_for_this_exact_version_and_nothing_blocking(monkeypatch, cas, run, reserves, dedans):
     desk = _bureau(monkeypatch, reserves, dedans)
@@ -679,6 +681,27 @@ def test_a_cited_file_waiting_in_a_delivery_is_not_called_absent():
     seul = method.incoherences(items, [], tracked={'TASKS.md'})
     assert seul == method.incoherences(items, [], tracked={'TASKS.md'}, attente=())
     assert [e['type'] for e in seul] == ['source_absente'] * 3
+
+
+def test_a_cited_file_waiting_in_a_delivery_is_reported_even_without_tracked_files():
+    items = [_item(texte='Voir outil.py')]
+    trouve = method.incoherences(items, [], tracked=set(), attente={'src/outil.py'})
+    assert [e['type'] for e in trouve] == ['source_en_attente']
+    assert method.incoherences(items, [], tracked=set()) == []
+
+
+def test_one_view_keeps_one_decision_even_if_reading_the_reserves_fails_later(monkeypatch):
+    appels = []
+
+    def une_fois(run):
+        appels.append(run['id'])
+        if len(appels) > 1:
+            raise ValueError('Opération Git impossible')
+        return [RESERVE], []
+    reference, _, etapes = _vue(_bureau(monkeypatch, une_fois), _livree())
+    assert reference['items'][0]['state'] == method.ACCEPTE
+    assert dict(etapes['M1']['lines'])['Réserves acceptées'] == RESERVE
+    assert etapes['M1']['children'][0]['state'] == 'Livrée, réserves acceptées'
 
 
 def test_pending_files_come_only_from_deliveries_not_yet_in_the_project(monkeypatch):

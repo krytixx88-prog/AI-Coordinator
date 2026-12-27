@@ -760,9 +760,12 @@ class CoordinationService:
             return found
         if not run.get("head_sha") or given.get("commit") != run["head_sha"]:
             return found
+        dites = given.get("reserves") or []
+        if not isinstance(dites, (list, tuple)):   # accord abîmé : seule une liste de textes vaut accord
+            return found
         try:
             acceptables, bloquantes = self.engine.reserves(run)
-            couvert = not bloquantes and set(acceptables) <= set(given.get("reserves") or ())
+            couvert = not bloquantes and set(acceptables) <= set(dites)
         except Exception:  # dépôt de la mission illisible ou accord abîmé : rien n'est accordé
             return found
         return ACCEPTE if couvert and self._dans_le_projet(run) else found
@@ -817,12 +820,13 @@ class CoordinationService:
         if runs is None:
             runs = self.runs.runs(project_id) if project_id else []
         by_framing = {r["framing_id"]: r for r in runs}
+        decisions: dict = {}    # une seule décision par mission, reprise par structure
 
         def outcome(framing_id: str) -> str | None:
             run = by_framing.get(framing_id)
             if run is None or run["state"] != "delivered":
                 return None if run is None else "abandonné" if run["state"] == "cancelled" else "prévu"
-            found = self._issue(run)
+            found = decisions[run["id"]] = self._issue(run)
             return found if self._dans_le_projet(run) else {"prouvé": "à intégrer"}.get(found, "à relire")
 
         items = method.reference(framings, outcome)
@@ -834,7 +838,8 @@ class CoordinationService:
             for item in items:
                 item["enonces"] = exige.get(item["id"], [])
         return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),
-                "text": method.as_text(items, runs, lot_title, idea, limit or method.REFERENCE_MAX)}
+                "text": method.as_text(items, runs, lot_title, idea, limit or method.REFERENCE_MAX),
+                "decisions": decisions}
 
     def _method_for(self, project_id: str, root: str, idea: str = "") -> dict:
         """Référentiel transmis à la réflexion, avec ce que l'historique local laisse de côté."""
@@ -1074,7 +1079,15 @@ class CoordinationService:
         framings = self.store.framings(project_id) if project_id else []
         if runs is None:
             runs = self.runs.runs(project_id) if project_id else []
-        items = (reference or self.method(project_id, runs=runs))["items"]
+        reference = reference or self.method(project_id, runs=runs)
+        items = reference["items"]
+        # L'étape, son détail et le nœud de sa mission reprennent la même décision, même si une relecture échoue.
+        decisions = dict(reference.get("decisions") or {})
+
+        def issue(run: dict) -> str:
+            if run["id"] not in decisions:
+                decisions[run["id"]] = self._issue(run)
+            return decisions[run["id"]]
         # La prochaine étape affichée suit la priorité déclarée par une source,
         # à périmètre égal (feuilles ouvertes de la feuille de route).
         # Seules les feuilles comptent : un parent et ses enfants ne sont pas
@@ -1129,7 +1142,7 @@ class CoordinationService:
                 ecarts = ()
         nodes = method.outline(items, runs, self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
-                                        found, proposed, couvert, issue=self._issue)
+                                        found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)
         while file:
             node = file.pop()
