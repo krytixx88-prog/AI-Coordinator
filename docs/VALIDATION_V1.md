@@ -1106,7 +1106,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 | QF9 | **Non atteint** : message d'arrêt brut, montré par la capture de l'utilisateur |
 | QF10 | Durées inutilisables : la suite de Codex tournait en même temps. Temps humain non communiqué |
 
-**Livraison regroupée**, branche `livraison/d60-d61`, réunie à `developpement`. Ni fabriquée, ni installée : la rc17 garde ces défauts.
+**Livraison regroupée**, branche `livraison/d60-d61`, réunie à `developpement`, puis fabriquée et [installée en rc18](PACKAGING_V1.md) le 27 décembre, sur accord.
 
 - **D60** : résultat de la mission repris sans modification.
 - **D62** : une commande demandée par une IA et qui échoue est rejouée sur la version d'origine. Les échecs antérieurs sont nommés, jamais comptés contre la mission ; un nouvel échec bloque toujours. Essai avec IA simulées, dans les deux cas et les deux enceintes.
@@ -1122,11 +1122,32 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 
 | Critère | Ce qui manque | Dépend de |
 |---|---|---|
-| QF3, QF4, QF9 | Une mission utile, menée sans aide avec la version corrigée. QF3 exige Claude et Codex disponibles, et un contrôle final par celle qui n'a rien écrit | Installation, puis mission |
+| QF3, QF4, QF9 | Une mission utile, menée sans aide avec la version corrigée. QF3 exige Claude et Codex disponibles, et un contrôle final par celle qui n'a rien écrit | [Mission préparée](#mission-machine-isolée-préparée-le-27-décembre-2026) |
 | QF1 | Actualiser le référentiel de FICSIT AI, avec une IA | Accord de l'utilisateur |
 | QF8 | Constat pendant cette même mission ; risques restants acceptés ou non | Mission, puis décision |
 | QF10 | Temps humain de cette mission ; décision sur les écarts mesurés, seuils inchangés | Mission, puis décision |
 | QF12 | Essai d'installation sur un autre PC | Utilisateur |
+
+#### Mission machine isolée, préparée le 27 décembre 2026
+**Préparée, non lancée. Départ décidé par l'utilisateur.** Besoin réel de FICSIT AI, inscrit dans les « Limites connues » de son `TASKS.md` : « Production entière » ne trouve pas une machine reliée à rien, et son poteau devenu inutile reste derrière.
+
+- **Copie isolée** : `Documents\FICSIT-AI-mission`, branche dédiée `mission/machine-isolee`, départ `3f923d3`. Son dépôt distant est le dossier local, pas GitHub. Le projet de l'utilisateur et ses demandes de fusion 6, 7 et 8 ne sont pas touchés.
+- **Matériel** : `~/.ai-coordinator/qualification/cloture-v1/mission-isolee` (`demande.txt`, `tests.txt`, `controle.py`, `suivi.py`).
+- **Tests ciblés** : 100 réussis en 9 s dans l'enceinte MXC, avec le jeu simulé du projet.
+- **Contrôle caché, écrit avant l'essai**, 22 points : code actuel 14, correction naïve 15 (elle retire un générateur ou le HUB isolé), solution témoin 22.
+- **Raisonnement** : Codex Élevé pour le contrôle, Claude Opus Moyen pour cadrer et écrire, la demande étant reconnue comme simple. L'application les impose à chaque appel ; les réglages personnels n'ont pas d'effet. Si Claude devait contrôler, ce serait en Élevé. Version exacte d'Opus : à lire dans le rapport.
+- **Estimation peu sûre**, corrections comprises : Claude 2 à 5 appels, Codex 1 à 3.
+- **Limite** : aucun essai en jeu. Le résultat restera « à tester en jeu ».
+
+| Critère | Atteint si |
+|---|---|
+| QF3 | Claude et Codex dans la même mission, version finale contrôlée par celle qui n'a rien écrit |
+| QF4 | De l'envoi à l'intégration sans aide, ni décision causée par l'application |
+| QF8 | Projet réel et copie inchangés avant l'accord, réglages personnels inchangés ; risques restants acceptés ensuite par l'utilisateur |
+| QF9 | Parcours compris sans aide, avis de l'utilisateur |
+| QF10 | Temps humain, durée et consommation relevés. **La mission seule ne peut pas qualifier QF10** : pas de référence directe comparable, et des cibles déjà mesurées non atteintes. Décision de l'utilisateur ensuite, seuils inchangés |
+
+**Départ conseillé après 13 h 51**, retour du forfait de Codex (100 % à 11 h 04). Partir avant est possible : Claude finirait seul, mais QF3 resterait ouvert.
 
 #### Programme antérieur et prérequis conservés
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.

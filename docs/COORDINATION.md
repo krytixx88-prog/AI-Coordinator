@@ -84,6 +84,10 @@ pour choisir. Le modèle et la raison du choix sont enregistrés, affichés dans
 | Contrôle | un niveau au-dessus de l'auteur, au plus avancé |
 | Correction | un niveau au-dessus du travail refusé |
 
+**Raisonnement.** L'effort est fixé par modèle dans `ressources_ia.json`, lecture et écriture à part, et imposé à chaque appel : les réglages personnels des outils n'y changent rien.
+Claude Opus : élevé pour cadrer et contrôler, moyen pour écrire, ou pour toute l'étape si la demande est simple et la relecture légère. Sonnet et Haiku : moyen. Codex : élevé avec son modèle principal,
+moyen avec le modèle courant. Le changement de modèle suit la difficulté ; l'effort, lui, ne varie pas encore selon les résultats observés.
+
 Parmi les agents autorisés, disponibles et d'un niveau suffisant, l'ordre est : pas d'échecs répétés pour ce
 type de travail, autre agent que l'auteur pour un contrôle, agent déjà au travail pour une première correction,
 niveau le plus proche du besoin, coordinateur choisi, réussite nettement meilleure pour ce type de travail (dix

@@ -444,6 +444,19 @@ Elles relient des faits déjà enregistrés, sans nouvel appel IA.
 | E Entre projets | Méthodes génériques seulement | B, C | Cadré, accord attendu |
 | F Pilotes comparatifs | Mêmes demandes en usage direct et avec AI Coordinator | B à E | Protocole de R6 à réutiliser |
 
+**Première vérification après la qualification V1** (utilisateur, 27 décembre 2026), dans les lots A à C, sans dépense ni nouveau moteur : confronter au code et aux missions réelles les huit exigences ci-dessous. Ne retenir que ce qui manque ou sert trop peu.
+
+| Exigence | Règle écrite | À confronter |
+|---|---|---|
+| Sélection des IA | [COORDINATION](COORDINATION.md#sélection-et-repli) | Choix faits en missions réelles |
+| Raisonnement | Même section, complétée le 27 décembre | Effort fixe par modèle : le varier selon le risque et les résultats |
+| Quotas | Même section, seuils de 80 et 90 % | Consommation prévue contre consommation réelle |
+| Coûts | [CAHIER_DES_CHARGES](CAHIER_DES_CHARGES.md), « Économie » | Aucun crédit utilisé, mission par mission |
+| Ressources gratuites | COORDINATION, ordre de choix ; F4 | Usage réel d'OpenCode et d'Ollama, sans doute faible |
+| Performances | QF10 ; axe 5 | Durée et temps humain, objectifs non atteints à ce jour |
+| Basculement | COORDINATION, « Principe fondamental » et « Bascule » | Relais réussis et réponses inutilisables |
+| Opérations locales d'abord | F4 ; PILOTAGE_INTELLIGENT | Appels évitables par un calcul local |
+
 ### Réalisations du 24 décembre
 Demandées par l'utilisateur dans le périmètre existant : trois mécanismes consolidés, aucun module ni stockage ajouté.
 
