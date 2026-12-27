@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +22,7 @@ PREFIXE = 'programme-'
 EXECUTABLE = 'AI Coordinator.exe'     # packaging/ai_coordinator.spec, packaging/installateur.iss
 GARDE, DEPLACER = 'gardé', 'à déplacer'
 EN_COURS, DEPLACE, ANNULE, RENDU = 'en cours', 'déplacé', 'annulé', 'rendu'
+RETOUR_EN_COURS = 'retour en cours'   # publié par « rendre » avant son premier déplacement
 VERSION = re.compile(r'([0-9]+(?:\.[0-9]+)*)(?:(a|b|rc)([0-9]+))?')
 RANG = {'a': 0, 'b': 1, 'rc': 2}
 FINALE = 3
@@ -208,9 +210,17 @@ def afficher_plan(elements, sauvegardes):
 
 
 def ecrire_inventaire(dossier, inventaire):
-    """Écrit l'inventaire en entier puis le met en place d'un coup : jamais de fichier à moitié écrit."""
-    provisoire = Path(dossier) / (INVENTAIRE + '.tmp')
-    with open(provisoire, 'w', encoding='utf-8') as f:
+    """Écrit l'inventaire en entier puis le met en place d'un coup : jamais de fichier à moitié écrit.
+
+    Le fichier provisoire est toujours neuf (création exclusive, O_CREAT|O_EXCL) : aucun fichier existant,
+    même lié physiquement à un autre, n'est jamais ouvert en écriture. En cas d'échec, il reste en place."""
+    descripteur, provisoire = tempfile.mkstemp(prefix=INVENTAIRE + '.', suffix='.tmp', dir=dossier)
+    try:
+        f = os.fdopen(descripteur, 'w', encoding='utf-8')
+    except BaseException:
+        os.close(descripteur)
+        raise
+    with f:
         json.dump(inventaire, f, ensure_ascii=False, indent=2)
         f.flush()
         os.fsync(f.fileno())
@@ -329,7 +339,8 @@ def entier(valeur):
 def element_valide(e):
     nom = e.get('nom') if isinstance(e, dict) else None
     return (isinstance(nom, str) and nom not in ('', '.', '..') and not set(nom) & set('/\\:')
-            and Path(nom).name == nom and entier(e.get('taille')) and isinstance(e.get('fichiers'), list)
+            and Path(nom).name == nom and nom.startswith(PREFIXE) and cle_version(nom[len(PREFIXE):]) is not None
+            and entier(e.get('taille')) and isinstance(e.get('fichiers'), list)
             and all(isinstance(f, dict) and isinstance(f.get('chemin'), str) and entier(f.get('taille'))
                     and isinstance(f.get('sha256'), str) for f in e['fichiers']))
 
@@ -395,16 +406,29 @@ def rendre(dossier):
     etat = inventaire['etat']
     if etat in (ANNULE, RENDU):
         raise Echec(f'Inventaire à l’état « {etat} » : il n’y a rien à rendre. Rien n’a bougé.')
-    if etat not in (EN_COURS, DEPLACE):
+    if etat not in (EN_COURS, DEPLACE, RETOUR_EN_COURS):
         raise Echec(f'Inventaire abîmé (état « {etat} » inconnu) : {dossier / INVENTAIRE}. Rien n’a bougé.')
+    # Reprise d'un retour interrompu : éléments jamais partis notés lors du premier « rendre » d'un « en cours ».
+    deja_notes = inventaire.get('jamais_partis', []) if etat == RETOUR_EN_COURS else []
+    if not isinstance(deja_notes, list) or not all(isinstance(n, str) for n in deja_notes):
+        raise Echec(f'Inventaire abîmé : {dossier / INVENTAIRE}. Rien n’a bougé.')
     origine = Path(inventaire['origine'])
     if not origine.is_absolute() or not origine.is_dir():
         raise Echec(f'Dossier d’origine introuvable : {origine}. Rien n’a bougé.')
-    ecarts, a_rendre, jamais_partis = [], [], []
+    ecarts, a_rendre, jamais_partis, deja_revenus = [], [], [], []
     for element in inventaire['elements']:
         nom = element['nom']
-        if etat == EN_COURS and not os.path.lexists(dossier / nom) and os.path.lexists(origine / nom):
+        parti_et_revenu = not os.path.lexists(dossier / nom) and os.path.lexists(origine / nom)
+        if parti_et_revenu and (etat == EN_COURS or nom in deja_notes):
             jamais_partis.append(nom)         # « appliquer » interrompu avant de le déplacer
+            continue
+        if parti_et_revenu and etat == RETOUR_EN_COURS:
+            differences = controler(origine / nom, element)
+            if differences:
+                ecarts.append(f'{nom} : déjà dans {origine} mais différent de l’inventaire')
+                ecarts += differences
+            else:
+                deja_revenus.append(nom)      # revenu avant l'interruption du retour précédent
             continue
         if os.path.lexists(origine / nom):
             ecarts.append(f'{nom} : un élément du même nom existe déjà dans {origine}')
@@ -413,6 +437,14 @@ def rendre(dossier):
         a_rendre.append(nom)
     if ecarts:
         raise Echec('Rien n’a bougé. Écart(s) :\n- ' + '\n- '.join(ecarts))
+    if etat != RETOUR_EN_COURS:               # une coupure pendant les déplacements pourra être reprise
+        inventaire['etat'] = RETOUR_EN_COURS
+        if jamais_partis:
+            inventaire['jamais_partis'] = jamais_partis
+        try:
+            ecrire_inventaire(dossier, inventaire)
+        except OSError as e:
+            raise Echec(f'Écriture de l’inventaire impossible ({texte_os(e)}). Rien n’a bougé.') from e
     echec = deplacer(a_rendre, dossier, origine)
     if echec:
         nom, erreur, restes = echec
@@ -435,6 +467,8 @@ def rendre(dossier):
         raise Echec(f'Tout est revenu dans {origine}, mais l’inventaire n’a pas pu passer à « rendu » '
                     f'({texte_os(e)}).') from e
     print(f'{len(a_rendre)} élément(s) remis dans {origine}. Inventaire « rendu » ; le dossier {dossier} reste.')
+    if deja_revenus:
+        print(f'Déjà revenus lors d’un retour interrompu, identiques à l’inventaire : {", ".join(deja_revenus)}.')
     if jamais_partis:
         print(f'Jamais déplacés, déjà à leur place : {", ".join(jamais_partis)}.')
     return 0

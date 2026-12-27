@@ -403,6 +403,107 @@ def test_executable_disparu_avant_le_deplacement(lieux):
     assert photo(s) == avant
 
 
+def test_inventaire_tmp_preexistant_lie_physiquement_reste_intact(jeu, capsys):
+    s = jeu[0]
+    avant = photo(s)
+    dossier = appliquer_jeu(capsys, jeu)
+    piege = dossier / 'inventaire.json.tmp'
+    try:
+        os.link(s / 'notes.txt', piege)
+    except (OSError, NotImplementedError) as e:
+        pytest.skip(f'lien physique refusé par le système : {e}')
+    code, _, err = lancer(capsys, jeu, 'rendre', str(dossier))
+    assert code == 0, err
+    assert (s / 'notes.txt').read_bytes() == 'à moi'.encode()
+    assert piege.read_bytes() == 'à moi'.encode()
+    assert photo(s) == avant
+    assert lire(dossier)['etat'] == 'rendu'
+
+
+class Coupure(BaseException):
+    """Arrêt brutal simulé : deplacer ne l'intercepte pas."""
+
+
+def test_retour_interrompu_puis_repris(lieux, capsys, monkeypatch):
+    s, i, q = lieux
+    for v in ('1.1.0rc9', '1.1.0rc12', '1.1.0rc19', '1.1.0'):
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', f'programme {v}'.encode())
+        installateur(i, v)
+    ecrire(s / 'programme-1.1.0rc9' / '_internal' / 'lib.dll', LIB)
+    avant = photo(s)
+    code, _, err = lancer(capsys, lieux, 'appliquer', '--installee', '1.1.0')
+    assert code == 0, err
+    [dossier] = q.iterdir()
+    assert {e['nom'] for e in lire(dossier)['elements']} == {'programme-1.1.0rc9', 'programme-1.1.0rc12'}
+
+    vrai, appels = os.rename, []
+
+    def renommer(source, cible):
+        appels.append(source)
+        if len(appels) == 2:
+            raise Coupure()
+        vrai(source, cible)
+
+    monkeypatch.setattr(os, 'rename', renommer)
+    with pytest.raises(Coupure):
+        rot.main(['rendre', str(dossier)])
+    monkeypatch.setattr(os, 'rename', vrai)
+    capsys.readouterr()
+    assert lire(dossier)['etat'] == 'retour en cours'
+    [revenu] = [n for n in ('programme-1.1.0rc9', 'programme-1.1.0rc12') if (s / n).exists()]
+
+    code, out, err = lancer(capsys, lieux, 'rendre', str(dossier))
+    assert code == 0, err
+    assert photo(s) == avant
+    assert lire(dossier)['etat'] == 'rendu'
+    assert [p.name for p in dossier.iterdir()] == ['inventaire.json']
+    assert 'Déjà revenus' in out and revenu in out
+
+
+def test_retour_interrompu_avec_element_revenu_modifie_refuse(lieux, capsys, monkeypatch):
+    s, i, q = lieux
+    for v in ('1.1.0rc9', '1.1.0rc12', '1.1.0rc19', '1.1.0'):
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', f'programme {v}'.encode())
+        installateur(i, v)
+    code, _, err = lancer(capsys, lieux, 'appliquer', '--installee', '1.1.0')
+    assert code == 0, err
+    [dossier] = q.iterdir()
+    vrai, appels = os.rename, []
+
+    def renommer(source, cible):
+        appels.append(source)
+        if len(appels) == 2:
+            raise Coupure()
+        vrai(source, cible)
+
+    monkeypatch.setattr(os, 'rename', renommer)
+    with pytest.raises(Coupure):
+        rot.main(['rendre', str(dossier)])
+    monkeypatch.setattr(os, 'rename', vrai)
+    capsys.readouterr()
+    [revenu] = [n for n in ('programme-1.1.0rc9', 'programme-1.1.0rc12') if (s / n).exists()]
+    ecrire(s / revenu / 'intrus.txt', b'x')
+    avant_s, avant_q = photo(s), photo(dossier)
+    code, _, err = lancer(capsys, lieux, 'rendre', str(dossier))
+    assert code == 1 and 'Rien n’a bougé' in err and revenu in err and 'en trop' in err
+    assert photo(s) == avant_s and photo(dossier) == avant_q
+    assert lire(dossier)['etat'] == 'retour en cours'
+
+
+@pytest.mark.parametrize('nom', ['divers', 'avant-1.1.0rc19'])
+def test_inventaire_citant_un_element_hors_programme_abime(jeu, capsys, nom):
+    s = jeu[0]
+    dossier = appliquer_jeu(capsys, jeu)
+    inventaire = lire(dossier)
+    inventaire['elements'].append({'nom': nom, 'taille': 1,
+                                   'fichiers': [{'chemin': 'x.txt', 'taille': 1, 'sha256': '0' * 64}]})
+    (dossier / 'inventaire.json').write_text(json.dumps(inventaire, ensure_ascii=False), encoding='utf-8')
+    avant_q, avant_s = photo(dossier), photo(s)
+    code, _, err = lancer(capsys, jeu, 'rendre', str(dossier))
+    assert code == 1 and 'abîmé' in err
+    assert photo(dossier) == avant_q and photo(s) == avant_s
+
+
 def test_aide_en_francais(capsys):
     assert rot.main(['--aide']) == 0
     assert capsys.readouterr().out.startswith('Usage : python packaging/rotation_sauvegardes.py')
