@@ -1550,3 +1550,13 @@ Retour du 27 décembre 2026 sur deux captures du cadrage D60 en rc17. À traiter
 **Exemple D60.** Présenter les risques en langage courant. Un accord ancien pourrait masquer une nouvelle livraison, la progression pourrait être surestimée et l’affichage pourrait ralentir sur un grand projet. Annoncer séparément les contrôles prévus sur Projet et Structure, les réserves et la non-régression. Garder `base_sha`, `_proven` et `reserves(run)` dans le détail. Un effet attendu comme la reprise du même libellé dans « À consolider » relève du résultat proposé.
 
 **Vérification QF9 à réaliser.** Rejouer localement les cas prêt, question ouverte et blocage avec des textes longs. Vérifier les actions, le défilement, le clavier et l’accès aux informations complètes. En usage réel, observer si l’utilisateur repère en cinq secondes l’objectif, la décision attendue et l’action principale, puis retrouve les risques et l’estimation sans aide. Ce repère ergonomique ne change aucun seuil de qualification. Aucun appel supplémentaire à une IA pour reformuler l’écran.
+
+#### D61 — Missions en cours et étape suivante
+
+Retour QF9 du 27 décembre 2026 sur la rc17. Conserver l’indicateur animé apprécié par l’utilisateur. Le bandeau doit permettre de voir sans défiler qui travaille, sur quoi et ce qui est prévu ensuite.
+
+- **En cours** — Dans un encadré légèrement bleuté, afficher le nom court de l’étape, l’agent ou l’outil, la dernière action observée et le temps écoulé. Animer l’indicateur uniquement lorsque l’activité est attestée. Conserver la barre de progression, le pourcentage et le déroulement détaillé en dessous.
+- **Étape suivante** — Juste sous l’activité, afficher une flèche et un libellé plus discret, par exemple « Tests et vérifications ». Nommer l’agent seulement si l’attribution est connue. Indiquer un lancement automatique uniquement s’il est prévu sans décision préalable.
+- Déduire la suite du plan et de l’état réel de la mission, localement et sans appel IA. Actualiser le bandeau après échec, correction, relais ou reprise. Si le résultat conditionne la suite, indiquer « Selon le résultat des tests ». En attente ou en pause, afficher la condition de reprise. Après arrêt ou fin, retirer l’animation et toute annonce de lancement.
+
+**À vérifier dans QF9.** Rejouer ces transitions localement avec des agents simulés. Vérifier la concordance du bandeau et du déroulement détaillé, y compris lorsqu’une étape est sautée ou qu’un agent change en cours d’étape. Confirmer la lisibilité sur la prochaine mission utile.
