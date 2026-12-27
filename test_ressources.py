@@ -10,6 +10,7 @@ import agents
 import ressources
 from agents import AgentError, AgentPool, AgentStatus, AntigravityAgent, ClaudeAgent, Model, OllamaAgent, OpenCodeAgent
 from ai_coordinator_gui.services.coordination import CoordinationService
+from test_agents import agent_workspace  # noqa: F401
 from test_orchestrator import Scripted, world  # noqa: F401
 
 
@@ -76,21 +77,21 @@ def test_antigravity_quota_and_connection_are_read_without_a_call():
     assert read({'status': 'SUCCESS'}).state == 'unknown'
 
 
-def test_antigravity_answers_are_accepted_only_when_successful(monkeypatch, tmp_path):
+def test_antigravity_answers_are_accepted_only_when_successful(monkeypatch, agent_workspace):
     from test_agents import TOOL, asked
     agent, answer = AntigravityAgent(TOOL), {'status': 'SUCCESS', 'response': 'ok', 'usage': {'output_tokens': 4}}
     agent.status = lambda: AgentStatus('ready', '')
     seen = []
     monkeypatch.setattr(agents, 'run_process', lambda argv, **k: (
         seen.append((asked(argv, k), k['stdin'])), (0, json.dumps({'event': 'result', 'result': answer}), ''))[1])
-    done = agent.run('bonjour', cwd=tmp_path)
+    done = agent.run('bonjour', cwd=agent_workspace)
     assert done.text == 'ok' and done.cost is None and '--sandbox' in seen[0][0] and 'bonjour' in seen[0][1]
     answer.update(status='ERROR', error='Individual quota reached. Resets in 108h5m57s')
     with pytest.raises(AgentError) as caught:
-        agent.run('bonjour', cwd=tmp_path)
+        agent.run('bonjour', cwd=agent_workspace)
     assert caught.value.kind == 'quota'
     with pytest.raises(AgentError):
-        agent.run('x', cwd=tmp_path, mode='write')
+        agent.run('x', cwd=agent_workspace, mode='write')
 
 
 def test_a_withdrawn_free_model_is_skipped(monkeypatch):

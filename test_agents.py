@@ -2,6 +2,8 @@
 import json
 import os
 import sys
+import tempfile
+from pathlib import Path
 import threading
 import time
 
@@ -15,6 +17,13 @@ from test_orchestrator import Scripted
 
 
 TOOL = sys.executable      # any real program: these tests never start it
+
+
+@pytest.fixture
+def agent_workspace():
+    """A private writable mission folder outside AppData, like a real agent's."""
+    with tempfile.TemporaryDirectory(dir=Path.home(), prefix='aic-agent-') as folder:
+        yield Path(folder)
 
 
 def asked(argv, options):
@@ -70,20 +79,20 @@ def opencode(monkeypatch, *events, code=0):
     return OpenCodeAgent(TOOL)
 
 
-def test_reported_cost_is_an_error(monkeypatch, tmp_path):
+def test_reported_cost_is_an_error(monkeypatch, agent_workspace):
     finish = {'type': 'step_finish', 'part': {'cost': 0.01, 'tokens': {}}}
     with pytest.raises(AgentError) as caught:
-        opencode(monkeypatch, finish).run('x', cwd=tmp_path)
+        opencode(monkeypatch, finish).run('x', cwd=agent_workspace)
     assert caught.value.kind == 'cost'
 
 
-def test_opencode_answer_and_limit(monkeypatch, tmp_path):
+def test_opencode_answer_and_limit(monkeypatch, agent_workspace):
     schema = {'type': 'object', 'required': ['n'], 'properties': {'n': {'type': 'integer'}}}
     text = {'type': 'text', 'part': {'messageID': 'm', 'text': 'Voici :\n```json\n{"n": 3}\n```'}}
-    assert opencode(monkeypatch, text).run('x', cwd=tmp_path, schema=schema).data == {'n': 3}
+    assert opencode(monkeypatch, text).run('x', cwd=agent_workspace, schema=schema).data == {'n': 3}
     error = {'type': 'error', 'error': {'message': 'Free usage limit reached'}}
     with pytest.raises(AgentError) as caught:
-        opencode(monkeypatch, error, code=1).run('x', cwd=tmp_path)
+        opencode(monkeypatch, error, code=1).run('x', cwd=agent_workspace)
     assert caught.value.kind == 'quota'
 
 
@@ -96,13 +105,13 @@ def test_claude_requires_a_subscription(monkeypatch, info, state):
     assert ClaudeAgent('x').status().state == state
 
 
-def test_claude_command_has_no_shell_and_reads_structured_output(monkeypatch, tmp_path):
+def test_claude_command_has_no_shell_and_reads_structured_output(monkeypatch, agent_workspace):
     seen = {}
     def fake(argv, **k):
         seen['argv'] = asked(argv, k)
         return 0, json.dumps({'type': 'result', 'result': '', 'structured_output': {'n': 1}}), ''
     monkeypatch.setattr(agents, 'run_process', fake)
-    result = ClaudeAgent(TOOL).run('x', cwd=tmp_path, mode='write', schema={'type': 'object'})
+    result = ClaudeAgent(TOOL).run('x', cwd=agent_workspace, mode='write', schema={'type': 'object'})
     assert result.data == {'n': 1} and result.cost is None
     assert seen['argv'][seen['argv'].index('--tools') + 1] == 'Read,Grep,Glob,Edit,Write'
 
@@ -118,20 +127,20 @@ def claude_answer(monkeypatch, **info):
     return ClaudeAgent(TOOL)
 
 
-def test_claude_proves_no_extra_billing_and_reports_model_and_quota(monkeypatch, tmp_path):
+def test_claude_proves_no_extra_billing_and_reports_model_and_quota(monkeypatch, agent_workspace):
     windows = {'five_hour': {'utilization': 0.41, 'resetsAt': time.time() + 600}}
     agent = claude_answer(monkeypatch, unifiedWindows=windows)
-    result = agent.run('x', cwd=tmp_path)
+    result = agent.run('x', cwd=agent_workspace)
     assert result.cost == 0.0 and result.model == 'grand'
     assert agent.status().quota.startswith('5 h : 41 % utilisé (renouvellement le ') and agent.status().paid_credits is False
 
 
-def test_claude_quota_survives_a_restart_and_a_disabled_agent_is_named(monkeypatch, tmp_path):
+def test_claude_quota_survives_a_restart_and_a_disabled_agent_is_named(monkeypatch, agent_workspace):
     windows = {'five_hour': {'utilization': 0.5, 'resetsAt': time.time() + 600}}
     agent = claude_answer(monkeypatch, unifiedWindows=windows)
-    AgentPool(tmp_path / 'agents.json', [agent])
-    agent.run('x', cwd=tmp_path)
-    again = AgentPool(tmp_path / 'agents.json', [ClaudeAgent(TOOL)])
+    AgentPool(agent_workspace / 'agents.json', [agent])
+    agent.run('x', cwd=agent_workspace)
+    again = AgentPool(agent_workspace / 'agents.json', [ClaudeAgent(TOOL)])
     assert again.status('claude').quota.startswith('5 h : 50 % utilisé (renouvellement le ')
     again.set_enabled('claude', False)
     with pytest.raises(AgentError, match='désactivé dans Agents'):
@@ -139,21 +148,21 @@ def test_claude_quota_survives_a_restart_and_a_disabled_agent_is_named(monkeypat
 
 
 @pytest.mark.parametrize('info,kind', [({'isUsingOverage': True}, 'cost'), ({'status': 'rejected'}, 'quota')])
-def test_claude_refuses_paid_credits_and_exhausted_plan(monkeypatch, tmp_path, info, kind):
+def test_claude_refuses_paid_credits_and_exhausted_plan(monkeypatch, agent_workspace, info, kind):
     agent = claude_answer(monkeypatch, **info)
     with pytest.raises(AgentError) as caught:
-        agent.run('x', cwd=tmp_path)
+        agent.run('x', cwd=agent_workspace)
     assert caught.value.kind == kind
     if kind == 'quota':
         assert caught.value.reset_at and agent.status().state == 'quota'
 
 
-def test_claude_stops_before_paid_credits(monkeypatch, tmp_path):
+def test_claude_stops_before_paid_credits(monkeypatch, agent_workspace):
     windows = {'five_hour': {'utilization': 0.93, 'resetsAt': time.time() + 600}}
     agent = claude_answer(monkeypatch, overageStatus='allowed', unifiedWindows=windows)
-    agent.run('x', cwd=tmp_path)
+    agent.run('x', cwd=agent_workspace)
     with pytest.raises(AgentError) as caught:
-        agent.run('x', cwd=tmp_path)
+        agent.run('x', cwd=agent_workspace)
     assert caught.value.kind == 'quota'
 
 
@@ -307,7 +316,7 @@ def test_temporary_failure_cache_honors_provider_retry_after(tmp_path):
     assert pool.status('a').ready and len(probes) == 2
 
 
-def test_a_long_answer_is_written_once_and_only_an_empty_list_may_be_left_out(monkeypatch, tmp_path):
+def test_a_long_answer_is_written_once_and_only_an_empty_list_may_be_left_out(monkeypatch, agent_workspace):
     schema = {'type': 'object', 'additionalProperties': False, 'required': ['objective', 'risks'],
               'properties': {'objective': {'type': 'string'}, 'risks': {'type': 'array', 'items': {'type': 'string'}}}}
     seen, answer = [], ['{"objective": "x"}']
@@ -315,11 +324,11 @@ def test_a_long_answer_is_written_once_and_only_an_empty_list_may_be_left_out(mo
         seen.append(asked(argv, k)), (0, json.dumps({'type': 'result', 'result': answer[0]}), ''))[1])
     agent = ClaudeAgent(TOOL)
     light = agent.lighter()
-    assert light.run('x', cwd=tmp_path, schema=schema).data == {'objective': 'x', 'risks': []}
+    assert light.run('x', cwd=agent_workspace, schema=schema).data == {'objective': 'x', 'risks': []}
     assert '--json-schema' not in seen[-1] and light.effort == agent.write_effort and not agent.once
     answer[0] = '{"risks": []}'
     with pytest.raises(AgentError, match='objective'):
-        light.run('x', cwd=tmp_path, schema=schema)
+        light.run('x', cwd=agent_workspace, schema=schema)
 
 
 def test_opencode_free_limit_gives_its_return_date_and_a_readable_message():

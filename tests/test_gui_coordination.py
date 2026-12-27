@@ -704,8 +704,11 @@ class CoordinationGuiTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
 
         service, view = self.vm.coordination, self.win.settings_view
-        with patch.dict(os.environ), patch.object(mxc, "engine", return_value=Path("x")), patch.object(mxc, "_choice", {"on": False}):
-            os.environ.pop("AI_COORDINATOR_ENCEINTE", None)
+        # Restoring the entire environment drops empty Git variables on Windows.
+        key = "AI_COORDINATOR_ENCEINTE"
+        if key in os.environ:
+            self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))
+        with patch.object(mxc, "engine", return_value=Path("x")), patch.object(mxc, "_choice", {"on": False}):
             self.win.navigate_to("settings")
             self.assertIn("Désactivée. Rien n'est envoyé à Microsoft", view.enclosure_state.text())
             for answer, chosen in ((QMessageBox.StandardButton.No, False), (QMessageBox.StandardButton.Yes, True)):

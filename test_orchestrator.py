@@ -1,5 +1,6 @@
 """Chain tests: scripted agents, real Git clones, real test commands."""
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -76,16 +77,24 @@ def bad(cwd, prompt):
     (cwd / 'calc.py').write_text('def add(a, b):\n    return a * b * 7\n', encoding='utf-8')
 
 
-@pytest.fixture
-def world(tmp_path):
-    root = tmp_path / 'projet'
-    root.mkdir()
+def _seed(root):
     sh(root, 'init', '-b', 'developpement')
     (root / 'calc.py').write_text('def add(a, b):\n    return b + a\n', encoding='utf-8')
     (root / 'test_calc.py').write_text('from calc import add\ndef test_add():\n    assert add(2, 3) == 5\n',
                                        encoding='utf-8')
     sh(root, 'add', '--', 'calc.py', 'test_calc.py')
     sh(root, 'commit', '-m', 'base')
+
+
+@pytest.fixture
+def world(tmp_path, tmp_path_factory):
+    # One immutable seed per pytest process, never shared files or a shared index.
+    seed = tmp_path_factory.getbasetemp() / 'world-seed'
+    if not seed.exists():
+        fresh = tmp_path_factory.mktemp('world-building')
+        _seed(fresh)
+        fresh.rename(seed)
+    root = shutil.copytree(seed, tmp_path / 'projet', symlinks=True)
     (root / '.env').write_text('SECRET=1', encoding='utf-8')
     store = Store(tmp_path / 'coordinator.db')
     runs = RunStore(tmp_path / 'runs.db')

@@ -221,6 +221,14 @@ class AgentWalls:
         self.home, self.relay = new_home('ia'), None
 
     def __enter__(self):
+        # Windows can expose metadata for every ancestor even under AppData.
+        # Refuse the workspace before granting access, including junction aliases.
+        workspace = self.cwd.resolve()
+        roots = [Path.home() / 'AppData']
+        roots.extend(Path(os.environ[k]) for k in ('LOCALAPPDATA', 'APPDATA') if os.environ.get(k))
+        if any(self.cwd.absolute().is_relative_to(root) or workspace.is_relative_to(root.resolve())
+               for root in roots):
+            raise Refused('Dossier de travail sous AppData : choisissez un emplacement hors de ce dossier.')
         tool = Path(self.given[0]).resolve()
         if tool.suffix.lower() != '.exe':
             raise Refused(f'forme de l’outil non prise en charge : {tool.name}')
