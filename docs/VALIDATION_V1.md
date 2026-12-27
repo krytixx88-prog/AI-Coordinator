@@ -1531,3 +1531,45 @@ Direction validée par l'utilisateur : conserver l'identité sombre actuelle et 
 - Validation : examiner les écrans réels dans les états réussi, en cours, en attente, livré avec réserves, bloqué et intégré ; vérifier lisibilité, contraste, cohérence des couleurs et libellés, navigation clavier, absence de troncature et de régression fonctionnelle. Mesurer la compréhension sans aide et le temps humain selon QF9/QF10 existants. Aucune modification des seuils ni suppression de preuves.
 
 Traiter proportionnellement avec les corrections ergonomiques déjà prévues, notamment D56 ; ne pas interrompre le lot rc17 en cours ni imposer une refonte globale avant qualification. Les valeurs exactes de couleurs, tailles et espacements restent à harmoniser à partir des styles existants et à valider visuellement.
+
+#### D61 — Comprendre la proposition avant de la lancer
+
+Retour du 27 décembre 2026 sur deux captures du cadrage D60 en rc17. À traiter dans QF9 avec les messages de mission, sans modifier le lot D60 en cours. Les captures montrent un titre tronqué, une double puce « • 1. », deux boutons bleus concurrents et des hypothèses de code mêlées aux décisions. Ces constats portent sur la présentation. Ils ne prouvent aucun défaut du calcul de D60.
+
+**Ordre de lecture souhaité**
+
+1. Donner un titre court et complet, par exemple « Afficher les étapes intégrées avec réserves ». Garder la demande d’origine consultable. Résumer le résultat attendu dans un encadré légèrement teinté. Conserver la navigation et le thème actuels.
+2. Présenter le travail en étapes courtes, numérotées une seule fois. Expliquer l’effet des changements annoncés, notamment ce que recouvrent les « 6 changements » des fondations. Replier les exclusions secondaires et les détails techniques. Garder visible toute limite qui change la portée de l’accord.
+3. Distinguer les choix de l’utilisateur, les risques et les vérifications prévues. Signaler chaque risque significatif par sa conséquence, sa gravité en toutes lettres et un pictogramme. Réserver l’ambre aux avertissements. Afficher « Aucune décision supplémentaire » uniquement si aucun arbitrage ne reste ouvert.
+4. Près de la confirmation, rendre lisible l’estimation des appels et des jetons. Distinguer valeur habituelle, fourchette et incertitude. Préciser qu’il ne s’agit pas d’un plafond. Afficher le risque de dépense s’il existe.
+5. Mettre en évidence « Prêt à confirmer » dans un badge vert avec texte si les conditions sont réunies. Donner la priorité visuelle à « Confirmer et lancer ». Garder la réponse libre, compacte au repos et extensible à la saisie. Donner moins de poids à « Envoyer » et à « Avis d’une autre IA ». Si une réponse est indispensable, la question et son action passent au premier plan.
+6. Rendre les explications complètes accessibles au clavier, sans texte coupé, dans « Détails techniques ». Y regrouper les fonctions, variables, choix internes, hypothèses et preuves.
+
+**Règle commune aux écrans.** L’application et les agents vérifient eux-mêmes ce qui peut l’être dans le périmètre autorisé, en privilégiant les contrôles locaux. Si une vérification reste impossible, expliquer la limite et son effet. Ne demander un arbitrage que pour un choix réel de portée, de risque, de coût ou d’autorisation. Ne jamais présenter une hypothèse comme vérifiée ni masquer un blocage. Conserver les accords requis.
+
+**Exemple D60.** Présenter les risques en langage courant. Un accord ancien pourrait masquer une nouvelle livraison, la progression pourrait être surestimée et l’affichage pourrait ralentir sur un grand projet. Annoncer séparément les contrôles prévus sur Projet et Structure, les réserves et la non-régression. Garder `base_sha`, `_proven` et `reserves(run)` dans le détail. Un effet attendu comme la reprise du même libellé dans « À consolider » relève du résultat proposé.
+
+**Vérification QF9 à réaliser.** Rejouer localement les cas prêt, question ouverte et blocage avec des textes longs. Vérifier les actions, le défilement, le clavier et l’accès aux informations complètes. En usage réel, observer si l’utilisateur repère en cinq secondes l’objectif, la décision attendue et l’action principale, puis retrouve les risques et l’estimation sans aide. Ce repère ergonomique ne change aucun seuil de qualification. Aucun appel supplémentaire à une IA pour reformuler l’écran.
+
+#### D61 — Missions en cours et étape suivante
+
+Retour QF9 du 27 décembre 2026 sur la rc17. Conserver l’indicateur animé apprécié par l’utilisateur. Le bandeau doit permettre de voir sans défiler qui travaille, sur quoi et ce qui est prévu ensuite.
+
+- **En cours** — Dans un encadré légèrement bleuté, afficher le nom court de l’étape, l’agent ou l’outil, la dernière action observée et le temps écoulé. Animer l’indicateur uniquement lorsque l’activité est attestée. Conserver la barre de progression, le pourcentage et le déroulement détaillé en dessous.
+- **Étape suivante** — Juste sous l’activité, afficher une flèche et un libellé plus discret, par exemple « Tests et vérifications ». Nommer l’agent seulement si l’attribution est connue. Indiquer un lancement automatique uniquement s’il est prévu sans décision préalable.
+- Déduire la suite du plan et de l’état réel de la mission, localement et sans appel IA. Actualiser le bandeau après échec, correction, relais ou reprise. Si le résultat conditionne la suite, indiquer « Selon le résultat des tests ». En attente ou en pause, afficher la condition de reprise. Après arrêt ou fin, retirer l’animation et toute annonce de lancement.
+
+**À vérifier dans QF9.** Rejouer ces transitions localement avec des agents simulés. Vérifier la concordance du bandeau et du déroulement détaillé, y compris lorsqu’une étape est sautée ou qu’un agent change en cours d’étape. Confirmer la lisibilité sur la prochaine mission utile.
+
+#### D61 — Comprendre un échec avant de lire les journaux
+
+Retour QF9 du 27 décembre 2026, mission D60 sur rc17. Pour chaque étape concernée, remplacer le seul libellé « Échec constaté » par une synthèse visible sans ouvrir « Détails ». Répondre en langage courant à quatre questions à partir de l’état réel de la mission, sans appel IA supplémentaire.
+
+1. **Le problème est-il nouveau ?** Distinguer anomalie préexistante, nouvelle ou d’origine indéterminée. Comparer les mêmes contrôles avant et après. Une remarque déjà présente ne suffit pas à classer toutes les autres.
+2. **Une correction automatique est-elle prévue ?** Préciser si elle est prévue, en cours, terminée ou non prévue. Si la décision dépend encore du diagnostic, le dire.
+3. **La mission peut-elle continuer ?** Indiquer si elle continue, attend une vérification ou reste bloquée, avec la raison et la prochaine étape connue.
+4. **Dois-je intervenir ?** Afficher « Aucune action requise » quand c’est établi. Sinon, préciser le choix attendu et ses conséquences, avec l’action correspondante.
+
+Distinguer par un libellé et une icône les réussites, avertissements non bloquants, blocages, contrôles en cours et contrôles non effectués. Ne pas déduire la gravité de l’ancienneté. Afficher séparément « Voir les anomalies » et « Journaux techniques » dans des volets repliés par défaut. Conserver les commandes, résultats et codes de sortie accessibles. Appliquer ce principe à toutes les étapes sans modifier les règles de validation.
+
+**Cas à rejouer localement sans IA.** Les captures montrent d’abord 26 tests détectés, puis 37 tests fonctionnels et 2 tests d’interface ciblés réussis. La compilation réussit. L’exécution complète de `test_method.py` et Ruff échouent. Une remarque Ruff est signalée comme préexistante. L’origine des autres échecs reste à établir. Vérifier que la synthèse distingue détection et exécution, conserve les résultats mixtes et n’annonce ni correction ni blocage sans preuve. Vérifier aussi les transitions vers une correction automatique, une poursuite avec avertissement et une décision requise.
