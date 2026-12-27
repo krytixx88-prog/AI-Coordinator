@@ -1560,3 +1560,16 @@ Retour QF9 du 27 décembre 2026 sur la rc17. Conserver l’indicateur animé app
 - Déduire la suite du plan et de l’état réel de la mission, localement et sans appel IA. Actualiser le bandeau après échec, correction, relais ou reprise. Si le résultat conditionne la suite, indiquer « Selon le résultat des tests ». En attente ou en pause, afficher la condition de reprise. Après arrêt ou fin, retirer l’animation et toute annonce de lancement.
 
 **À vérifier dans QF9.** Rejouer ces transitions localement avec des agents simulés. Vérifier la concordance du bandeau et du déroulement détaillé, y compris lorsqu’une étape est sautée ou qu’un agent change en cours d’étape. Confirmer la lisibilité sur la prochaine mission utile.
+
+#### D61 — Comprendre un échec avant de lire les journaux
+
+Retour QF9 du 27 décembre 2026, mission D60 sur rc17. Pour chaque étape concernée, remplacer le seul libellé « Échec constaté » par une synthèse visible sans ouvrir « Détails ». Répondre en langage courant à quatre questions à partir de l’état réel de la mission, sans appel IA supplémentaire.
+
+1. **Le problème est-il nouveau ?** Distinguer anomalie préexistante, nouvelle ou d’origine indéterminée. Comparer les mêmes contrôles avant et après. Une remarque déjà présente ne suffit pas à classer toutes les autres.
+2. **Une correction automatique est-elle prévue ?** Préciser si elle est prévue, en cours, terminée ou non prévue. Si la décision dépend encore du diagnostic, le dire.
+3. **La mission peut-elle continuer ?** Indiquer si elle continue, attend une vérification ou reste bloquée, avec la raison et la prochaine étape connue.
+4. **Dois-je intervenir ?** Afficher « Aucune action requise » quand c’est établi. Sinon, préciser le choix attendu et ses conséquences, avec l’action correspondante.
+
+Distinguer par un libellé et une icône les réussites, avertissements non bloquants, blocages, contrôles en cours et contrôles non effectués. Ne pas déduire la gravité de l’ancienneté. Afficher séparément « Voir les anomalies » et « Journaux techniques » dans des volets repliés par défaut. Conserver les commandes, résultats et codes de sortie accessibles. Appliquer ce principe à toutes les étapes sans modifier les règles de validation.
+
+**Cas à rejouer localement sans IA.** Les captures montrent d’abord 26 tests détectés, puis 37 tests fonctionnels et 2 tests d’interface ciblés réussis. La compilation réussit. L’exécution complète de `test_method.py` et Ruff échouent. Une remarque Ruff est signalée comme préexistante. L’origine des autres échecs reste à établir. Vérifier que la synthèse distingue détection et exécution, conserve les résultats mixtes et n’annonce ni correction ni blocage sans preuve. Vérifier aussi les transitions vers une correction automatique, une poursuite avec avertissement et une décision requise.
