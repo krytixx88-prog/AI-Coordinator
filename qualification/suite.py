@@ -28,6 +28,15 @@ def weight(key, history):
             'test_mxc.py': 4, 'test_selection.py': 8}.get(key.split('::')[0], 1)
 
 
+def usable_times(summary):
+    # Early failures and skips underestimate the next successful run.
+    # summarize already checks exit codes, including empty groups with exit 5.
+    if summary.get('errors') or any(c not in (0, 5) for c in summary.get('codes', {}).values()):
+        return {}
+    skipped = set(summary.get('skipped', []))
+    return {k: v for k, v in summary['times'].items() if k not in skipped}
+
+
 def balance(keys, n, history):
     loads = [0.] * n
     plan = {}
@@ -70,7 +79,7 @@ class Group:
         if not keys or len(self.ids) != len(keys) or len(set(keys)) != len(keys):
             raise ValueError('Empty or ambiguous collection')
         if a.worker == -1:
-            history = read(a.history)['times'] if a.history else {}
+            history = usable_times(read(a.history)) if a.history else {}
             plan = balance(keys, a.jobs, history)
             save(a.out / 'plan.json', plan)
         else:

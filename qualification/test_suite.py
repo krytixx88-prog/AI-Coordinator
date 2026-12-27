@@ -3,7 +3,14 @@ import json
 
 import pytest
 
-from suite import balance, summarize
+from suite import balance, summarize, usable_times
+
+
+def test_short_failures_and_skips_do_not_train_scheduler():
+    summary = dict(times={'a': 12, 'b': .01}, skipped=['b'], codes={'0': 0})
+    assert usable_times(summary) == {'a': 12}
+    assert not usable_times(dict(summary, errors=['incomplete']))
+    assert not usable_times(dict(summary, codes={'0': 1}))
 
 
 def test_order_independent_of_wall_clock():

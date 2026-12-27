@@ -2329,9 +2329,15 @@ class Orchestrator:
     def _sound(self, run_id, review, payload):
         """Keep only demonstrated defects; never let an unread criterion pass as met."""
         repo, issues = self._repo(run_id), []
+        difference = None
         for issue in review['issues']:
             path = issue['file'].strip().replace('\\', '/').split(':')[0]
-            known = bool(path) and ((repo / path).exists() or path in self._diff(self.runs.run(run_id)))
+            known = bool(path) and (repo / path).exists()
+            if path and not known:
+                # Only this review of this revision. Never reuse across a correction.
+                if difference is None:
+                    difference = self._diff(self.runs.run(run_id))
+                known = path in difference
             proven = known and bool(issue['evidence'].strip())
             # Worth paying for only when somebody can do it again, in an ordinary use, and it costs the user something.
             real = issue['usage'] and all(issue[k].strip() for k in ('reproduction', 'consequence'))
