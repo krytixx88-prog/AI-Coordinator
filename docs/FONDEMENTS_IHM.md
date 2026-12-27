@@ -62,6 +62,22 @@ Exigence de l'utilisateur du 27 décembre 2026. **Objectif : se servir d'AI Coor
 
 **Réussi si** : une personne débutante dit, devant chaque écran et sans aide extérieure, à quoi il sert et quoi faire ; aucune phrase en double sur un même écran ; aucune aide indispensable au seul survol ; à la plus petite fenêtre, l'action principale reste visible ; contraste vérifié.
 
+## Page Paramètres
+Exigence de l'utilisateur du 27 décembre 2026, **non bloquante, à réaliser après la qualification V1**. Trois catégories, sans refonte majeure, sans complexité ajoutée et sans perte de fonction.
+
+| Catégorie | Fonctions actuelles à y ranger, lues dans le code le 27/12 |
+|---|---|
+| **Gestion** | Projets enregistrés ; Données de l'application |
+| **Sécurité et automatisation** | Protection MXC ; Vérifications automatiques |
+| **Maintenance avancée** | Diagnostic avancé et rapports ; Détails techniques du projet actif ; version de l'application |
+
+- **Protection MXC** : « Activée » ou « Désactivée » se lit dès l'ouverture de la page, avec le changement prévu ou l'obstacle s'il y en a un. Aujourd'hui, l'état est caché dans une section repliée. Conditions et explications restent à un clic.
+- **Diagnostics et détails techniques** : repliés par défaut, comme aujourd'hui.
+- **Configuration automatique** : l'application règle elle-même ce qui ne demande ni accord, ni dépense, ni baisse de protection, et dit ce qu'elle a fait. L'activation de MXC garde l'accord explicite de l'utilisateur, car elle envoie des informations techniques à Microsoft.
+- **Aide** : règles de l'[aide pédagogique cyan](#aide-pédagogique-cyan), une par catégorie au plus.
+
+**Réussi si** : chaque fonction actuelle reste présente et testée ; l'état de MXC est compris sans clic ; aucun détail technique visible à l'ouverture.
+
 ## Discipline de conception et validation
 Avant chaque modification : identifier intention utilisateur, information utile, action naturelle, automatisation autorisée, états et erreurs, composants réutilisables, preuves attendues. Écarter toute complexité sans bénéfice démontrable. Auditer le code et les captures actuelles avant correction ; tracer CONSERVÉ / À CORRIGER / NON PROUVÉ avec source et lot. Les spécifications ne prouvent pas la conformité.
 Rattacher les écarts aux lots R5/R6 et PLAN_COORDINATION existants, notamment clôture Windows ; ne pas interrompre les travaux concurrents ni ouvrir de chantier parallèle. Les améliorations futures suivent les mêmes contrats.

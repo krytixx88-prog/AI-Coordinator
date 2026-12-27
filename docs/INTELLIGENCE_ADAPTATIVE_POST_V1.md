@@ -112,7 +112,7 @@ Vrai moteur de `developpement`, enceinte MXC, une seule IA autorisée, projet je
 | Consommation | 3 appels, 212 068 jetons lus, 17 754 écrits, 0 € |
 | Qualité | Deux fichiers modifiés, quatre tests ajoutés, dont deux échouent sans le changement. L'IA a vu seule un risque absent de la demande : deux écritures simultanées dans le même relevé |
 | Contrôle | Non indépendant, annoncé comme tel ; relu ensuite par Claude Code, hors application |
-| Résultat | Mission `6e385f88`, **intégrée à `developpement`** le 27/12 sur accord de l’utilisateur ; pas encore dans la version installée |
+| Résultat | Mission `6e385f88`, **intégrée à `developpement`** le 27/12 sur accord de l’utilisateur ; installée dans la rc23 |
 
 **Gain réel plus faible que prévu** : lectures forcées avec les vraies IA, 22,3 puis 16,3 s avant ; 18,8 puis 11,5 s après. Deux mesures de chaque côté seulement. La lecture d'OpenCode domine : sa liste de modèles est demandée deux fois de suite, 6 à 9 s chacune. La lire une fois est la suite utile, inscrite dans les [exigences du lot](#exigences-de-lutilisateur-pour-le-lot-ia-27-décembre-2026). La demande, écrite par Claude Code, n'avait pas mesuré la cause avant.
 

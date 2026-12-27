@@ -237,7 +237,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 17 h 30, version 1.1.0rc22 installée : 11 critères qualifiés sur 12, soit 91,7 %.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
+**État au 27 décembre 2026, 17 h 35, version 1.1.0rc23 installée : 11 critères qualifiés sur 12, soit 91,7 %.** Décision de l’utilisateur : QF12 est hors du périmètre V1 et ne compte plus ; il n’est pas validé pour autant.
 
 | Niveau | Critères | Suite |
 |---|---|---|
@@ -1134,7 +1134,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 |---|---|---|
 | QF3 | Rien : [qualifié le 27/12](#rotation-contrôlée-par-codex-qf3) | — |
 | QF4 | Rien : [qualifié le 27/12](#mission-convoyeur-vertical-résultat-du-27-décembre-2026) | — |
-| QF9 | Remarques du 27/12 sur la page Demande [corrigées](#qf9-page-demande-harmonisée-27-décembre-2026), installées dans la rc22. Avis du 27/12 : **ergonomie globalement satisfaisante**, améliorations visuelles restantes non bloquantes. [Trois défauts signalés](#qf9-mission-restée-suspendue-et-page-outils-27-décembre-2026), corrigés, à installer | Installation, puis utilisateur |
+| QF9 | Remarques du 27/12 sur la page Demande [corrigées](#qf9-page-demande-harmonisée-27-décembre-2026), installées dans la rc22. Avis du 27/12 : **ergonomie globalement satisfaisante**, améliorations visuelles restantes non bloquantes. [Trois défauts signalés](#qf9-mission-restée-suspendue-et-page-outils-27-décembre-2026), corrigés et installés dans la rc23 ; confirmation de l’utilisateur | Utilisateur |
 | QF1 | Rien : [qualifié le 27/12](#qf1-fondations-de-ficsit-ai-validées-27-décembre-2026) | — |
 | QF8 | Rien : [qualifié le 27/12](#risques-restants-de-mxc-acceptés-qf8) | — |
 | QF10 | Rien : [conditions révisées, qualifié le 27/12](#qf10-révisé-selon-lusage-réel-décision-du-27-décembre-2026) | — |
@@ -1288,7 +1288,7 @@ Même livraison : une relance partielle des tests garde leurs noms d’origine (
 Vérifié avec des IA simulées et un projet jetable : trois nouveaux tests d’écran, neuf écrans relus, dont la plus petite fenêtre. 469 tests ciblés réussis (68 sur l’écran principal, 46 sur les autres écrans, 355 sur le cadrage et les modules qui en dépendent). La suite entière reste pour le jalon final.
 
 #### QF9, mission restée suspendue et page Outils, 27 décembre 2026
-Avis de l’utilisateur sur la rc22 : ergonomie globalement satisfaisante, améliorations visuelles restantes non bloquantes. Trois défauts signalés, **corrigés dans le dépôt, pas encore dans la version installée**.
+Avis de l’utilisateur sur la rc22 : ergonomie globalement satisfaisante, améliorations visuelles restantes non bloquantes. Trois défauts signalés, **corrigés, installés dans la [rc23](PACKAGING_V1.md)**. Vu dans l’application installée : la mission de rotation s’est close seule une minute après l’ouverture. La page Outils reste à regarder par l’utilisateur.
 
 | Constat | Cause | Correction |
 |---|---|---|
