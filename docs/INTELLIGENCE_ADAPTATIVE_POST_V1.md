@@ -151,7 +151,7 @@ Consolidées dans le lot C existant, sans nouveau lot. Rien n'est développé av
 | Modèles locaux d'Ollama | Écriture encore impossible ; réponses souvent inutilisables en contrôle | AI Coordinator ; commencer par classement et résumé, vérifiables |
 
 #### D66 — décisions ergonomiques
-Réunies le 27 décembre 2026, avant la mission D66 ([registre](PLAN_COORDINATION.md)). Rien n'est développé.
+Réunies le 27 décembre 2026, avant la mission D66 ([registre](PLAN_COORDINATION.md)). Rien n'est développé. Préparée en deux lots, non lancés : **A**, la préférence d'IA ; **B**, la lisibilité.
 
 **Décidées par l'utilisateur**
 
@@ -162,6 +162,22 @@ Réunies le 27 décembre 2026, avant la mission D66 ([registre](PLAN_COORDINATIO
 | Intervention humaine : une phrase et un bouton ; rien d'affiché s'il n'y a rien à faire | Tableau ci-dessus |
 | Aide cyan sur chaque écran ; Paramètres en trois catégories, avec les mêmes écrans que le lot IA | [FONDEMENTS_IHM](FONDEMENTS_IHM.md#aide-pédagogique-cyan), [ROADMAP](ROADMAP.md#réalisation) |
 | Interface actuelle conservée, pas de refonte visuelle | Décision V1 toujours en vigueur |
+| Cinq couleurs d'état : gris neutre, bleu activité, vert réussite confirmée, jaune vigilance, rouge erreur ou blocage | [Palette](PILOTAGE_INTELLIGENT.md#3-états-preuves-et-progression), lot B |
+| Étape réellement en cours, indicateur, IA et modèle, durée, suite si connue ; aucune activité inventée ni justification superflue | Lot B : l'essentiel existe, à compléter seulement |
+| « En attente d'intégration » au lieu de « Livrée » quand c'est le cas | Lot B |
+| Résumés de mission sans redite, avertissements à leur place, détails techniques repliables | Lot B |
+| « 0 blocage » en vert, seulement quand c'est confirmé | Lot B |
+| Vérifier la fiabilité du référentiel Structure et de son pourcentage | Audit ci-dessous, lot B |
+
+Les six dernières lignes ont été validées avec ChatGPT et transmises par l'utilisateur le 27 décembre 2026.
+
+**Audit du pourcentage, 27 décembre 2026** (code `9ffd832`, copie des données de l'application, sans IA). Le calcul compte les étapes sans sous-étape, faites ou prouvées, sur leur total. Il est exact, mais sa présentation peut tromper et n'applique pas la règle de [périmètre incomplet](PILOTAGE_INTELLIGENT.md#3-états-preuves-et-progression) :
+
+| Constat | Exemple réel |
+|---|---|
+| Chiffre affiché même quand des sections fondatrices ne sont citées par aucun élément ; le tableau de bord ne le signale pas | AI Coordinator : 0 % sur 3 étapes, 127 sections non citées ; copie FICSIT de mission : 1 005 |
+| Déclaré et vérifié sous le même titre au tableau de bord | FICSIT AI : 18 %, soit 25 étapes déclarées sur 141, aucune vérifiée |
+| Étape « intégrée, réserves acceptées » rangée avec les étapes ouvertes | Convoyeur : 50 % |
 
 **Proposées par l'audit, à confirmer** ([programme d'excellence](EXCELLENCE_POST_V1.md#d66--une-règle-de-mission-appliquée-au-bon-moment)) : distinguer « privilégier le gratuit », « gratuit uniquement », « abonnement sans supplément » et aucune préférence ; montrer la contrainte avant le premier appel ; dire dans Agents IA et Missions l'IA retenue, l'option écartée et la raison.
 
