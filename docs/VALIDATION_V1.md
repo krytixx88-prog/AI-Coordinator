@@ -242,7 +242,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | Niveau | Critères | Suite |
 |---|---|---|
 | **Qualifié** (9) | QF2, QF4, QF5, QF6, QF7, QF8, QF10, QF11, QF13 | QF8 : avec les risques acceptés ; QF10 : sur ses conditions révisées |
-| **À finir avant la sortie** (3) | QF1, QF3, QF9 | [Critères de sortie restants](#mission-d60-résultat-et-livraison-regroupée-27-décembre-2026) |
+| **À finir avant la sortie** (3) | QF1, QF3, QF9 | [Critères de sortie restants](#mission-d60-résultat-et-livraison-regroupée-27-décembre-2026) ; QF9 : [principe d'affichage commun](#qf9-principe-daffichage-commun-27-décembre-2026) |
 | **Reporté, non validé** (1) | QF12 | [Après la V1](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026) |
 
 Le relevé suivant est gardé pour l'historique.
@@ -1240,6 +1240,17 @@ Vérifié : 64 tests de l'écran sur 64, dont quatre nouveaux ; écrans relus su
 4. ce que l'utilisateur doit faire, ou « Aucune action requise ».
 
 Jamais de commande, de branche ni de nom de fichier de tests dans cette synthèse. Dessous, repliés : « Anomalies et remarques », avec la commande qui prouve chaque point, puis « Preuves et détails techniques ». Le premier s'ouvre seul s'il contient un problème grave. Titre : celui de l'étape quand il n'y en a qu'une. Une mission en cours ou en attente garde son bandeau. Pas de nouvel appel à une IA, design inchangé. **Dans le code, pas encore installé** ; avis de l'utilisateur attendu.
+
+Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autres tests d'interface après la dernière retouche. Rendu vérifié sur une copie des données réelles : mission `432e532c` et proposition de fondations.
+
+#### Mission rotation des sauvegardes, 27 décembre 2026 (en cours)
+`3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.
+
+- **Avant de commencer**, l'application a signalé que les tests du projet ne démarraient pas. Vrai défaut : un fichier de tests exigeait l'interface. Corrigé (`c6dbaea`), 871 tests démarrent. L'avertissement est resté affiché jusqu'au lancement.
+- **Développement terminé** par Claude en 7 min 28 s, commit `c39d18e` de la copie de mission. Contrôle caché, écrit avant la mission : 3/13 au départ, **15/15** sur ce commit (deux contrôles de plus s'exécutent lorsque l'outil existe).
+- **Règle livrée** : seules les copies de programme peuvent bouger ; les deux plus récentes, la version installée et toute version sans installateur restent. Déplacement en quarantaine avec empreintes et retour ; aucune suppression.
+- **Plan calculé sur le vrai dossier, sans rien déplacer** : 5 copies, rc12 à rc16, **592 Mo**. Les données d'avant installation restent toutes. L'espace disque n'est rendu qu'à la suppression de la quarantaine, soumise à un second accord.
+- **Suspendue à 12 h 45** pendant les tests, avant le contrôle : quota Claude à 88 % sur 5 heures. Restent les tests du projet, le contrôle et la livraison. Elle n'est donc ni livrée ni intégrée.
 
 #### Risques restants de MXC, acceptés (QF8)
 **Décision de l'utilisateur, 27 décembre 2026** : « J'accepte les trois risques résiduels de QF8 avec les mesures de protection et de surveillance proposées. » L'accord porte sur le tableau ci-dessous, tel que présenté, et tient tant que ces faits tiennent. **QF8 est qualifié** : le constat en mission réelle était déjà [favorable](#mission-machine-isolée-résultat-du-27-décembre-2026).
