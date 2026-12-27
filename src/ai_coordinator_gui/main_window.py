@@ -274,7 +274,7 @@ class MainWindow(QMainWindow):
             data = service.workspace(project.coordination_id, project.root_path, None if reread else known)
             self._workspace = (project.root_path, data)
         self.dashboard_view.update_workspace(data, service.titre if service else lambda run: run["title"],
-                                             service.overview if service else None)
+                                             service.overview if service else None, service.synthese if service else None)
         self.dashboard_view.show_request(self.scoping_view.demande())
         self.structure_view.update_structure(project, data["structure"] if data else None)
         self._seen = self._signature()

@@ -191,6 +191,11 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertIn("QFrame#IntentCard", qss)
         self.assertIn("QTabBar::tab:selected", qss)
         self.assertEqual(qss.count("{"), qss.count("}"))
+        # Un état se dessine d'une seule façon, réglée ici pour tous les écrans
+        for famille in ("success", "warning", "danger", "running", "neutral"):
+            bloc = qss.split(f'QFrame[etat="{famille}"]', 1)[1].split("}", 1)[0]
+            for part in ("_bg", "_bd", "_fg"):
+                self.assertIn(PALETTE[famille + part], bloc)
         # Texture restaurée : la surface centrale ne reçoit aucune couleur pleine
         # qui recouvrirait le fond peint par GraphiteCanvas.
         canvas_block = qss.split("QWidget#Canvas", 1)[1][:200]

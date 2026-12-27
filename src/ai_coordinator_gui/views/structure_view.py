@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..theme import PALETTE
 from ..widgets.action_card import ActionCard
-from ..widgets.facts import chiffres, vider
+from ..widgets.facts import chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
 from .dashboard_view import label, link
 
@@ -190,7 +190,6 @@ class StructureView(QWidget):
 
         # Référentiel absent ou proposition en attente : dit, avec l'action utile
         self.notice = QFrame()
-        self.notice.setObjectName("OutlineCard")
         line = QHBoxLayout(self.notice)
         line.setContentsMargins(12, 8, 12, 8)
         line.setSpacing(16)
@@ -352,7 +351,7 @@ class StructureView(QWidget):
 
     def _notice(self, text: str, action: str, handler, tone: str | None = None) -> None:
         self.notice_text.setText(text)
-        self.notice_text.setStyleSheet(f"color: {PALETTE[tone]};" if tone else "")
+        poser_etat(self.notice, {"status_alert": "danger", "status_wait": "warning", "status_ok": "success"}.get(tone, "running"))
         self.notice_btn.setText(action)
         self._notice_action = handler
         self.notice.show()

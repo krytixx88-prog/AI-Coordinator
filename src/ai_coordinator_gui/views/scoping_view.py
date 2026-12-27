@@ -29,7 +29,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
-from ..widgets.facts import Synthese, constat, fiche, text as fait
+from ..widgets.facts import Synthese, constat, fiche, pastille, text as fait
 from ..widgets.icons import icon
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -409,7 +409,7 @@ class ScopingView(QWidget):
         prete = not ouvertes and not manque and lots
         if cadrage["decision"] is None:
             synthese = Synthese()
-            synthese.montrer({"ton": "accent" if prete or not (ouvertes or manque) else "status_wait", "volet": "", "points": [],
+            synthese.montrer({"ton": "status_ok" if prete else "status_wait" if fondations or ouvertes or manque else "accent", "volet": "", "points": [],
                               "titre": "Prête à confirmer" if prete else "Fondations à valider" if fondations else "Votre réponse est attendue" if ouvertes or manque else "Réponse à lire",
                               "resultat": payload["objective"],
                               "suite": "À vous : confirmez, ou répondez. Aucune décision supplémentaire." if prete else
@@ -628,12 +628,13 @@ class ScopingView(QWidget):
             text, tone = "À compléter" if payload["lots"] or payload.get("method") else "Rien à lancer", "status_wait"
         elif revise or writing or decision == "correction":
             text, tone = "Réponse à envoyer", "status_wait"
+        elif payload.get("method") and not payload["lots"]:
+            text, tone = "À valider", "status_wait"
         else:
             text, tone = "Prêt à confirmer", "status_ok"
         self._statut.setText(text)
         badge = "success" if tone == "status_ok" else "warning"
-        self._statut.setStyleSheet(f"color: {PALETTE[badge + '_fg']}; background: {PALETTE[badge + '_bg']};"
-                                   "border-radius: 8px; padding: 2px 8px;")
+        pastille(self._statut, badge)
         # Un seul bouton plein à la fois : confirmer quand tout est prêt, répondre sinon.
         self._poids(self._bloque or self.confirmation.isHidden() or self._runner.busy())
         self.confirmer_btn.setEnabled(not self._bloque)

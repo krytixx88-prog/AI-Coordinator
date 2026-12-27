@@ -287,18 +287,36 @@ QFrame#IntentCard {{
     border-radius: 8px;
 }}
 
-QFrame#NoticeStrip {{
-    background-color: {p['accent_soft']};
-    border: none;
-    border-left: 2px solid {p['accent']};
-    border-radius: 0px;
+/* Un état se lit partout de la même façon : fond teinté, cadre fin, bord gauche franc. Voir widgets.facts.poser_etat */
+QFrame#NoticeStrip, QFrame[etat="running"] {{
+    background-color: {p['running_bg']};
+    border: 1px solid {p['running_bd']};
+    border-left: 3px solid {p['running_fg']};
+    border-radius: 6px;
 }}
-
-QFrame#AlertBanner {{
+QFrame#AlertBanner, QFrame[etat="danger"] {{
     background-color: {p['danger_bg']};
-    border: none;
-    border-left: 2px solid {p['status_alert']};
-    border-radius: 0px;
+    border: 1px solid {p['danger_bd']};
+    border-left: 3px solid {p['danger_fg']};
+    border-radius: 6px;
+}}
+QFrame[etat="success"] {{
+    background-color: {p['success_bg']};
+    border: 1px solid {p['success_bd']};
+    border-left: 3px solid {p['success_fg']};
+    border-radius: 6px;
+}}
+QFrame[etat="warning"] {{
+    background-color: {p['warning_bg']};
+    border: 1px solid {p['warning_bd']};
+    border-left: 3px solid {p['warning_fg']};
+    border-radius: 6px;
+}}
+QFrame[etat="neutral"] {{
+    background-color: {p['neutral_bg']};
+    border: 1px solid {p['neutral_bd']};
+    border-left: 3px solid {p['neutral_fg']};
+    border-radius: 6px;
 }}
 
 QFrame#OpenSection {{
@@ -313,7 +331,7 @@ QLabel[role="hero"] {{
 }}
 
 QLabel[role="pageTitle"] {{
-    font-size: 18px;
+    font-size: 20px;
     font-weight: 600;
     color: {p['text_primary']};
 }}
@@ -335,7 +353,7 @@ QLabel[role="brand"] {{
     font-weight: 600;
 }}
 QLabel[role="cardTitle"] {{
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
 }}
 QLabel[role="figure"] {{
@@ -352,7 +370,7 @@ QLabel[role="subtitle"] {{
 QLabel[role="meta"] {{
     font-size: 12px;
     font-weight: 400;
-    color: {p['text_secondary']};
+    color: {p['text_muted']};
 }}
 
 QLabel[role="muted"] {{

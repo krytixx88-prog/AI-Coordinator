@@ -48,6 +48,20 @@ def chiffres(values: list[tuple[str, str, str]]) -> QWidget:
     return box
 
 
+def poser_etat(cadre: QFrame, famille: str = "") -> None:
+    """Donne à un cadre l'aspect commun de son état (success, warning, danger, running, neutral), défini une seule fois dans le thème."""
+    if cadre.property("etat") != famille:
+        cadre.setProperty("etat", famille)
+        cadre.style().unpolish(cadre)
+        cadre.style().polish(cadre)
+
+
+def pastille(etiquette: QLabel, famille: str) -> None:
+    """L'état en un mot, avec les couleurs de sa famille : le même dessin sur tous les écrans."""
+    etiquette.setStyleSheet(f"color: {PALETTE[famille + '_fg']}; background: {PALETTE[famille + '_bg']}; border: 1px solid {PALETTE[famille + '_bd']};"
+                            "border-radius: 8px; padding: 2px 8px; font-size: 12px; font-weight: 600;")
+
+
 def constat(value: str, tone: str = "status_ok") -> QWidget:
     """Un fait en clair, précédé de son signe : la couleur n'est jamais seule à le dire."""
     box = QWidget()
@@ -86,7 +100,7 @@ class Synthese(QFrame):
         self._vu = vue
         vider(self.column)
         mark, famille = TEINTES[vue["ton"]]
-        self.setStyleSheet(f"QFrame#Synthese {{ background: {PALETTE[famille + '_bg']}; border: none; border-left: 3px solid {PALETTE[vue['ton']]}; border-radius: 0px; }}")
+        poser_etat(self, famille)
         head = QHBoxLayout()
         head.setSpacing(10)
         sign = QLabel()

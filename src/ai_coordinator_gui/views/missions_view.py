@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import Synthese, chiffres, constat, text as fait, vider
+from ..widgets.facts import TEINTES, Synthese, chiffres, constat, pastille, poser_etat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..workers import TaskRunner, apart
@@ -253,7 +253,6 @@ class MissionsView(QWidget):
 
         # Ce qui se passe vraiment maintenant, ou ce qui est attendu et pourquoi
         self.now = QFrame()
-        self.now.setObjectName("OutlineCard")
         line = QHBoxLayout(self.now)
         line.setContentsMargins(12, 10, 12, 10)
         line.setSpacing(10)
@@ -541,12 +540,12 @@ class MissionsView(QWidget):
         planned = current["kind"] == "attente"
         text, tone = KINDS.get(current["kind"], (RUN_STATES[state], "success" if state == "delivered" else "neutral"))
         self.state.setText(text)
-        self.state.setStyleSheet(f"color: {PALETTE[tone + '_fg']}; background: {PALETTE[tone + '_bg']};"
-                                 "border-radius: 8px; padding: 2px 8px; font-size: 12px;")
+        pastille(self.state, tone)
         self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")
         self.steps_count.setText(count_text(steps) + (f"  ·  {duration_text(view['elapsed'])}" if state in ("delivered", "cancelled") else ""))
         self._mesure("action", "" if current["action"] == "Aucune" else current["action"])
         self.now.setVisible(current["kind"] != "fin")
+        poser_etat(self.now, tone)
         self.now_title.setText(current["title"])
         self.now_text.setText("\n".join(line for line in current["lines"] if line))
         self.now_text.setVisible(bool(self.now_text.text()))
@@ -587,7 +586,10 @@ class MissionsView(QWidget):
         self._controle(run, steps)
         self._fiabilite(delivered)
         trust = (self._trust or (None, None))[1] or {}
-        self.synthese.montrer(self._synthese(run, trust))
+        conclusion = self._synthese(run, trust)
+        self.synthese.montrer(conclusion)
+        if conclusion:
+            pastille(self.state, TEINTES[conclusion["ton"]][1])
         waiting = trust.get("attente", "") if delivered and not self._deep_runner.busy() else ""
         self.wait_text.setText(waiting)
         self.wait_text.setVisible(bool(waiting))

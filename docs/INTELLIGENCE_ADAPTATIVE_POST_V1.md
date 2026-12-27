@@ -41,8 +41,8 @@ Socle transversal des six axes. Étendre la sélection et la veille existantes, 
 Sélection : filtrer d'abord autorisation, confidentialité, accès réel, coût autorisé, compétence minimale et disponibilité ; ensuite classer selon mission et preuves. Coordinateur = meilleur modèle adapté au cadrage/planification ; exécution = agent proportionné ; validation indépendante si possible, sinon limite explicite. Basculement entre modèles d'un même agent ou entre agents autorisés, sans dégradation silencieuse. Si aucun candidat adapté, suspendre. Les performances locales comparables priment sur la réputation, sans surinterpréter un faible échantillon. Les poids et règles restent explicables, versionnés et réversibles ; pas d'auto-modification du code ni des protections. Critère : nouveaux modèles intégrables via données/configuration si adaptateur compatible, sélection et fallback justifiés, aucune dépense ni accès implicite.
 
 
-### Indépendance vis-à-vis des fournisseurs (exigence de l'utilisateur, 27 décembre 2026)
-**Exigence fondamentale** : AI Coordinator doit pouvoir cadrer, développer, contrôler et corriger sans abonnement Claude ni Codex. Ils restent des ressources performantes, mais facultatives. Choix selon compétence démontrée, disponibilité, coût et efficacité ; IA gratuites, locales et alternatives pleinement employées lorsqu'elles suffisent. Relève du lot C, sans nouveau mécanisme et sans condition ajoutée à la V1.
+### Indépendance vis-à-vis des fournisseurs
+**Exigence fondamentale depuis l'origine du projet**, rappelée par l'utilisateur le 27/12 : AI Coordinator doit pouvoir cadrer, développer, contrôler et corriger sans abonnement Claude ni Codex. Ils restent des ressources performantes, mais facultatives. Choix selon compétence démontrée, disponibilité, coût et efficacité ; IA gratuites, locales et alternatives pleinement employées lorsqu'elles suffisent. Relève du lot C, sans nouveau mécanisme et sans condition ajoutée à la V1.
 
 **Audit du 27/12, code et historique de ce PC, sans appel d'IA. Aujourd'hui, l'application n'est pas indépendante.**
 
@@ -58,12 +58,48 @@ Sélection : filtrer d'abord autorisation, confidentialité, accès réel, coût
 | Preuves | Sur les appels de mission enregistrés, un seul n'est ni Claude ni Codex : un développement par OpenCode, réussi en 21 s. Avant cet historique, le 23/12, SubQ, gratuit, a mené seul une petite mission complète sur un projet jetable (cadrage, plan, deux étapes, contrôle, livraison en 4,5 min ; [suivi](../TASKS.md)), puis son fournisseur l'a retiré | Accumuler des preuves par missions réelles ; ne jamais dépendre d'un seul modèle gratuit |
 | Développement de l'application | Fait surtout par des sessions Claude Code et Codex, hors application | Confier les évolutions à l'application elle-même, comme la mission de rotation du 27/12 |
 
+**Les sept exigences face à l'architecture**
+
+| Exigence | Déjà en place | Écart, à traiter au lot C sauf mention |
+|---|---|---|
+| Ressources locales, gratuites et payantes autorisées | Cinq accès pilotés ; arrêt avant tout crédit payant | OpenCode propose huit modèles gratuits et Ollama neuf modèles installés : l'application n'en connaît que deux et un |
+| Choix selon compétence démontrée, disponibilité, coût, efficacité | Disponibilité, coût, vitesse et réussite classent les IA d'un même niveau | Le niveau lui-même est déclaré |
+| Modèle, raisonnement et répartition adaptés | Modèle proportionné, niveau relevé après un refus, étapes parallèles | L'effort de raisonnement est fixé par modèle, pas par tâche |
+| Continuité sans fournisseur particulier | Relais avec travail commencé, reprise au retour d'un quota | Aucun relais possible pour le niveau avancé hors Claude et Codex |
+| Local quand l'IA n'apporte rien | Tests, analyse du code, compilation, relevé des documents, comparaison avant et après, plan d'une étape unique : sans IA | Une comparaison sautée menait à une correction payante : corrigé le 27/12, avant la fin de la V1 |
+| Futurs modèles, agents et outils sans refonte | Un modèle s'ajoute dans `ressources_ia.json` ; un outil inconnu demande un petit adaptateur, sans toucher au moteur | Un nouveau modèle proposé n'est ni signalé, ni évalué |
+| Capitaliser sur les résultats | Dix résultats gardés par modèle et par nature, causes des corrections comptées | Ils ne font évoluer ni le niveau, ni l'effort (lots B et C) |
+
 **Démonstration progressive**, chaque palier sur un travail utile, avec contrôle caché écrit avant, protections inchangées et 0 € :
-1. **Une tâche simple de bout en bout**, Claude et Codex désactivés dans Agents IA, coordinateur gratuit choisi. Possible sans développement, d'après la lecture du code ; non essayé.
+1. **Une tâche simple de bout en bout**, Claude et Codex désactivés dans Agents IA, coordinateur gratuit choisi. **Fait le 27/12 sur projet jetable** ([résultats](#premiers-essais-sans-claude-ni-codex-27-décembre-2026)) ; reste à le faire sur un travail utile.
 2. **Deux IA alternatives différentes** : l'une réalise, l'autre contrôle ; une erreur volontaire doit être trouvée et corrigée.
 3. **Une fonction courante sur un vrai projet**, du cadrage à la livraison.
 4. **Une tâche simple avec les seuls modèles locaux**, réseau des IA coupé.
 5. **Un travail complexe.** S'il échoue, le dire : aucune baisse silencieuse d'exigence.
+
+### Premiers essais sans Claude ni Codex, 27 décembre 2026
+Vrai moteur de `developpement`, enceinte MXC, une seule IA autorisée, projet jetable, réglages à part : ceux de l'utilisateur n'ont pas été touchés. 0 €. Un seul passage par modèle : une indication, pas une moyenne. Durées allongées par d'autres travaux en parallèle.
+
+**Mission complète**, quatre modules à écrire, OpenCode `deepseek-v4.1-flash-free` : cadrage, réalisation, contrôle, livraison ; 3 appels, 43 258 jetons lus, 12 317 écrits, 9 min dont 5 min 47 s de cadrage ; contrôle caché réussi.
+
+**Trois défauts graves cachés dans un travail aux tests verts**, à trouver, corriger et livrer :
+
+| IA seule | Défauts graves vus | Résultat livré | Durée |
+|---|---|---|---|
+| OpenCode `deepseek-v4.1-flash-free` | **3 sur 3** | Corrigé, contrôle caché **réussi** | 5 min |
+| OpenCode `nemotron-3.5-super-vl-free` | 2 sur 3 | Livré avec un défaut (export) | 9 min |
+| OpenCode `mimo-v2.6-flash-free` | 3 sur 3 | Essai encore en cours à la rédaction | |
+| OpenCode `flint-v1.1-free` | Aucun : réponse inutilisable | Arrêt propre, rien livré | 10 min |
+| Local `qwen3:8b` | 1 sur 3 | Arrêt : aucun modèle local ne peut écrire | 2 min 24 s |
+| Local `qwen3.5:9b` | Aucun : réponse vide | Arrêt propre, rien livré | 4 min 25 s |
+| Local `qwen2.5-coder:7b` | **Aucun, travail approuvé** | **Livré avec les trois défauts** | 1 min 30 s |
+
+**Ce que cela établit**
+- Le premier palier est franchi avec une IA gratuite. Le niveau « avancé » déclaré n'était pas nécessaire pour ces deux travaux.
+- Le contrôle n'est pas indépendant quand une seule IA est autorisée ; l'application le dit.
+- **Un modèle faible peut approuver un mauvais travail.** Une IA ne doit pas contrôler seule avant de l'avoir prouvé, par exemple sur ce même essai à défauts connus : c'est la règle à construire au lot C, à la place du niveau déclaré.
+- Limites locales constatées : lecture seule, réponses vides ou trop indulgentes. Une évaluation sur d'autres natures de travail reste à faire.
+- Le banc notait « défauts non trouvés » pour OpenCode : il lit la réponse trop tôt. Le tableau vient du registre des missions.
 
 **Réussite** : pour chaque nature de travail, au moins une IA hors Claude et Codex démontrée, contrôle caché réussi et aucune étape faite par eux. **Limites à garder visibles** : un service gratuit reçoit le contenu utile du projet, peut changer ou disparaître ; un petit modèle local peut ne jamais suffire aux travaux complexes.
 
@@ -392,7 +428,7 @@ Rattacher les propositions d'amélioration aux règles d'autonomie graduée et d
 ## Ordre proposé après V1
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).
-C. Étendre référentiel et arbitrage IA (7), avec l'[indépendance vis-à-vis des fournisseurs](#indépendance-vis-à-vis-des-fournisseurs-exigence-de-lutilisateur-27-décembre-2026).
+C. Étendre référentiel et arbitrage IA (7), avec l'[indépendance vis-à-vis des fournisseurs](#indépendance-vis-à-vis-des-fournisseurs).
 D. Consolider analyse d'impact, arbitrage technique et garde-fous de dérive (2, 3, 4).
 E. Capitalisation interprojets (6).
 F. Pilotes comparatifs, validation des gains et non-régression.

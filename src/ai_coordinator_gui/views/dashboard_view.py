@@ -20,6 +20,7 @@ from ..models import ProjectHomeSummary
 from ..theme import PALETTE
 from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.facts import TEINTES, poser_etat
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse
 
@@ -57,8 +58,8 @@ def hairline() -> QFrame:
     return line
 
 
-class Progress(QWidget):
-    """Bloc commun des maquettes : pictogramme, titre, pourcentage, objet et barre."""
+class Progress(QFrame):
+    """Bloc commun des maquettes : pictogramme, titre, pourcentage, objet et barre ; encadré quand il porte un état."""
 
     def __init__(self, kind: str) -> None:
         super().__init__()
@@ -84,7 +85,9 @@ class Progress(QWidget):
         column.addLayout(text)
         column.addWidget(self.bar)
 
-    def show_state(self, title: str, value: int | None, detail: str, action: str, live: bool = False) -> None:
+    def show_state(self, title: str, value: int | None, detail: str, action: str, live: bool = False, famille: str = "") -> None:
+        poser_etat(self, famille)
+        self.layout().setContentsMargins(*((12, 8, 12, 8) if famille else (0, 0, 0, 0)))
         self.mark.show_state(live, "accent" if live else "icon", self.kind)
         self.title.setText(title)
         self.value.setText("" if value is None else f"{value} %")
@@ -187,7 +190,6 @@ class DashboardView(QWidget):
 
         # La demande envoyée reste visible ici tant qu'elle n'a pas abouti
         self.request_card = QFrame()
-        self.request_card.setObjectName("MissionCard")
         inside = QHBoxLayout(self.request_card)
         inside.setContentsMargins(12, 12, 12, 12)
         inside.setSpacing(10)
@@ -198,7 +200,7 @@ class DashboardView(QWidget):
         body.addWidget(self.request_card)
 
         # Le point qui demande de l'attention, avant tout le reste
-        self.point = QWidget()
+        self.point = QFrame()
         point = QHBoxLayout(self.point)
         point.setContentsMargins(0, 0, 0, 0)
         point.setSpacing(16)
@@ -386,7 +388,7 @@ class DashboardView(QWidget):
             self.blockers_row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
         self.blockers_row.set_expanded(bool(home.blockers))
 
-    def update_workspace(self, data: dict | None, title=lambda run: run["title"], overview=None) -> None:
+    def update_workspace(self, data: dict | None, title=lambda run: run["title"], overview=None, verdict=None) -> None:
         """Avancement, mission et outils, lus dans les registres réels."""
         from method import plural
 
@@ -427,7 +429,7 @@ class DashboardView(QWidget):
         self._arrange("mission" if run is not None else "nouveau" if tree["empty"] and not runs else "calme")
         if tree["waiting"]:
             self._point("Une proposition attend votre réponse.", "Ouvrir la proposition",
-                        lambda: self.navigate_requested.emit("scoping"))
+                        lambda: self.navigate_requested.emit("scoping"), "warning")
         elif tree["empty"] and data.get("partial"):
             self._point("Lecture du projet…", "", lambda: None)
         elif tree["empty"] and tree["found"]:
@@ -451,11 +453,15 @@ class DashboardView(QWidget):
             view = overview(run["id"])
             now = view["now"]
             state = KINDS.get(now["kind"], (RUN_STATES[run["state"]],))[0]
+            fin = verdict(view["run"]) if verdict else None      # la même conclusion que dans Missions, jamais une autre couleur
+            if fin:
+                state = fin["titre"]
             self.mission_box.show_state(
                 ("Mission en cours" if now["kind"] in ("execution", "basculement") else "Mission en attente") if run["state"] in ACTIVE
                 else "Dernière mission", view["progress"] if run["state"] in ACTIVE else None,
                 f"{title(run)}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
-                                                       if now["title"] and now["title"] != state else ""), "Ouvrir la mission", now["live"])
+                                                       if now["title"] and now["title"] != state else ""), "Ouvrir la mission", now["live"],
+                TEINTES[fin["ton"]][1] if fin else KINDS.get(now["kind"], ("", "neutral"))[1])
 
         used = sum(t["utilisable"] for t in data["tools"])
         self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else
@@ -517,6 +523,7 @@ class DashboardView(QWidget):
         if request is None:
             return
         subject = request["title"] or "Votre demande"
+        poser_etat(self.request_card, "danger" if request["error"] else "running")
         if request["project_id"] != self._project_id:
             subject = f"{request['project']}  ·  {subject}"
         elif not request["error"]:  # ne pas proposer une autre étape pendant que celle-ci se prépare
@@ -530,7 +537,9 @@ class DashboardView(QWidget):
                                     "Suivre la demande", live=True)
         self.request_box.value.setText(f"{request['seconds'] // 60}:{request['seconds'] % 60:02d}")
 
-    def _point(self, text: str, action: str, handler) -> None:
+    def _point(self, text: str, action: str, handler, famille: str = "") -> None:
+        poser_etat(self.point, famille)
+        self.point.layout().setContentsMargins(*((12, 8, 12, 8) if famille else (0, 0, 0, 0)))
         self.next_label.setText(text)
         self.next_btn.setText(action)
         self.next_btn.setVisible(bool(action))

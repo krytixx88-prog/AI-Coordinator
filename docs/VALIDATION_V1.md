@@ -1245,7 +1245,7 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 
 **Écart vu dans la rc20 installée** : sur l'accueil, la carte de mission garde l'ancien titre long et répète « Suspendue ». Corrigé dans le code après l'installation, tests ciblés réussis ; sera dans la prochaine version.
 
-**Lot visuel final de QF9, demandé par l'utilisateur le 27/12, à faire** : un seul lot, réglé dans le thème et les composants communs, sans refonte ni perte de fonction.
+**Lot visuel final de QF9, demandé par l'utilisateur le 27/12, réalisé dans le code, à installer** : un seul lot, réglé dans le thème et les composants communs, sans refonte ni perte de fonction.
 - Contrastes : titre, essentiel, secondaire, technique.
 - Couleurs d'état existantes : réussite, avertissement, erreur, attente, activité.
 - Cadres fins et fonds légèrement teintés pour l'important seulement.
@@ -1253,6 +1253,8 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 - Mêmes composants et mêmes états sur tous les écrans, rendu vérifié sur les états réels.
 
 **Critère** : comprendre en quelques secondes la situation, son importance et l'action attendue. Inclut la correction de l'accueil. Installation sur accord, puis avis de l'utilisateur.
+
+**Réalisé** : une seule règle d'état dans le thème (fond teinté, cadre fin, bord gauche franc), employée par l'accueil, Missions, Demande et Structure ; titres de page plus grands, informations secondaires plus discrètes ; même étiquette d'état partout. **Trois incohérences corrigées** : l'accueil montrait en vert une mission dont le détail était en rouge ; une réponse attendue changeait de couleur selon l'écran ; « Prêt à confirmer » s'affichait pour des fondations à valider. **Vérifié** : rendus sur copie des données réelles (livrée avec problème, bloquée, demande en cours, fondations à valider), 111 tests d'interface réussis. **Non vu avec des données réelles** : Agents IA et Outils, restés en cours de lecture pendant le rendu.
 
 #### Mission rotation des sauvegardes, 27 décembre 2026 (en cours)
 `3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.

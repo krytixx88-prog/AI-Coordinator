@@ -50,6 +50,8 @@ Critères : missions persistantes, échanges sans doublons, isolation Git, arrê
 
 Exigence transversale validée : appliquer le [protocole de cadrage intelligent](PROTOCOLE_CADRAGE.md) avant l'attribution des missions, avec arbitrage humain lorsque nécessaire. Automatisé dans l'écran Cadrage.
 
+Exigence fondamentale : indépendance vis-à-vis des fournisseurs d'IA. Aucun abonnement particulier n'est indispensable ; ressources locales, gratuites et payantes autorisées choisies selon compétence démontrée, disponibilité, coût et efficacité ; traitement local quand un appel d'IA n'apporte rien. Audit, écarts et preuves : [indépendance vis-à-vis des fournisseurs](INTELLIGENCE_ADAPTATIVE_POST_V1.md#indépendance-vis-à-vis-des-fournisseurs).
+
 Chantier transversal de maintenance intelligente et auto-amélioration contrôlée : voir docs/MAINTENANCE_INTELLIGENTE.md. Nettoyage local et choix des outils réalisés ; le reste sort du périmètre de la V1.
 
 ## Consolidation opérationnelle actée le 23 décembre 2026
