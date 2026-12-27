@@ -97,6 +97,45 @@ class CoordinationGuiTests(unittest.TestCase):
             row.update_step({**step, "detail": detail}, "AI Coordinator", 1)
             self.assertEqual(row.status.text(), expected)
 
+    def test_une_etape_interrompue_n_est_pas_a_venir(self) -> None:
+        from ai_coordinator_gui.views.missions_view import StepRow
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        step = {"state": "pending", "title": "Lot", "agent": "codex", "attempts": 1, "detail": None, "kind": "development", "partial": {"difference": "x"}}
+        for more, seconds, mission, expected in (({}, 870, "cancelled", "Interrompue"), ({}, 870, "suspended", "Interrompue"),
+                                                 ({"kind": "tests", "partial": None}, 9, "suspended", "À refaire"),
+                                                 ({"kind": "review", "partial": None}, 9, "cancelled", "Non terminée"),
+                                                 ({"partial": None, "agent": ""}, 0, "cancelled", "Non commencée"),
+                                                 ({"partial": None, "agent": ""}, 0, "suspended", "À venir"), ({}, 870, "running", "À venir")):
+            row.update_step({**step, **more}, "Codex", seconds, False, mission)
+            self.assertEqual(row.status.text(), expected, (more, mission))
+            self.assertEqual("travail commencé conservé" in row.agent.text(), expected == "Interrompue")
+
+    def test_le_message_d_arret_est_court_et_son_detail_reste_accessible(self) -> None:
+        from ai_coordinator_gui.views.scoping_view import sans_balises
+        from orchestrator import NOTHING_DONE
+        abrege = self.vm.coordination.abrege
+        brut = f"Aucun travail accepté : Claude (opus) : {NOTHING_DONE} Elle explique : « **Ce qui est signalé :** la commande `pytest` échoue »"
+        self.assertEqual(abrege({"message": brut, "head_sha": "b", "base_sha": "a"}),
+                         ("L'IA a répondu sans rien modifier. Le travail déjà terminé est conservé.", brut))
+        self.assertNotIn("conservé", abrege({"message": brut, "head_sha": "a", "base_sha": "a"})[0])      # rien à conserver : rien d'affirmé
+        self.assertEqual(abrege({"message": "Connexion perdue.", "head_sha": "a", "base_sha": "a"}), ("Connexion perdue.", ""))
+        self.assertEqual(sans_balises("**Ce qui est signalé :** `x` vaut 2**3**2 et 2 ** 3"), "Ce qui est signalé : x vaut 232 et 2 ** 3")
+
+    def test_l_accord_montre_l_effet_et_garde_le_texte_exact(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        run = {"review": {"issues": [{"file": "calc.py", "description": "Détail.", "consequence": "Le total est faux."}]}}
+        self.assertEqual(self.vm.coordination.reserves_simples(run, ["calc.py : Détail.", "Critère non atteint : Rapide", "Autre"]),
+                         ["Le total est faux.", "Demande non remplie : Rapide", "Autre"])
+        boxes: list = []
+
+        def lire(box):
+            boxes.append((box.detailedText(), box.defaultButton() is box.button(QMessageBox.StandardButton.No)))
+            return QMessageBox.StandardButton.No
+        with patch.object(QMessageBox, "exec", lire):
+            self.assertFalse(self.win.missions_view._demander("a", "b", "calc.py : Détail."))
+        self.assertEqual(boxes, [("calc.py : Détail.", True)])      # Entrée ne donne toujours jamais un accord
+
     def test_l_arret_est_explique_et_l_accord_demande_une_seule_fois(self) -> None:
         self.questions = []
         self.win.navigate_to("scoping")
@@ -123,12 +162,13 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Au plus 1 correction", said)
         self.assertEqual(sum(missions.buttons[k].objectName() == "PrimaryButton" for k in ("resume", "force")), 1)
         asked: list[str] = []
-        with patch.object(missions, "_demander", side_effect=lambda _title, text: asked.append(text)):      # refusé : rien ne part
+        with patch.object(missions, "_demander", side_effect=lambda _title, text, detail="": asked.append(text + "|" + detail)):      # refusé : rien ne part
             missions.buttons["resume"].click()
             missions.buttons["force"].click()
         self.assertEqual(service.runs.run(run_id)["state"], "attention")
         self.assertIn("Au plus 1 correction", asked[0])
-        self.assertIn("Détail technique.", asked[1])
+        self.assertIn("• Le total affiché est faux.", asked[1].split("|")[0])      # l'effet sous les yeux, le texte exact dans les détails
+        self.assertEqual(asked[1].split("|")[1], "calc.py : Détail technique.")
         with patch.object(missions, "_demander", return_value=True), patch.object(service.engine, "deliver_anyway") as livrer:
             missions.buttons["force"].click()
         livrer.assert_called_once_with(run_id, ["calc.py : Détail technique."])      # exactement ce qui a été montré
@@ -137,7 +177,7 @@ class CoordinationGuiTests(unittest.TestCase):
         missions.recharger()
         self.attendre(lambda: missions._trust is not None and missions.buttons["integrate"].isEnabled())
         asked.clear()
-        with patch.object(missions, "_demander", side_effect=lambda _title, text: asked.append(text) or True), patch(
+        with patch.object(missions, "_demander", side_effect=lambda _title, text, detail="": asked.append(text + detail) or True), patch(
                 "ai_coordinator_gui.views.missions_view.QMessageBox.information"):
             missions.buttons["integrate"].click()
         self.assertEqual(sum("Détail technique." in text for text in asked), 1)

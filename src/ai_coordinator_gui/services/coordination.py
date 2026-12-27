@@ -1685,6 +1685,28 @@ class CoordinationService:
         return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.locked(points)),
                 "independant": bool((run["review"] or {}).get("independent")), "attente": self.etat_controle(run_id)}
 
+    @staticmethod
+    def abrege(run: dict) -> tuple[str, str]:
+        """(cause de l'arrêt en clair, message complet s'il dit plus). Une cause non reconnue et courte est rendue telle quelle."""
+        from orchestrator import NOTHING_DONE
+
+        message = run["message"]
+        if message.startswith("Aucun travail accepté"):
+            dit = "L'IA a répondu sans rien modifier." if NOTHING_DONE in message else "L'IA n'a pas rendu de travail utilisable."
+        elif message.startswith("Aucun agent suffisamment"):
+            dit = "Aucune IA assez compétente n'est libre pour l'instant."
+        elif len(message) > 220:
+            dit = "Un obstacle a arrêté la mission."
+        else:
+            return message, ""
+        return dit + (" Le travail déjà terminé est conservé." if run["head_sha"] != run["base_sha"] else ""), message
+
+    @staticmethod
+    def reserves_simples(run: dict, reserves: list[str]) -> list[str]:
+        """Chaque réserve par ce que l'utilisateur subirait, dans le même ordre ; à défaut, son texte d'origine."""
+        effets = {f"{i['file']} : {i['description']}": i["consequence"] for i in (run["review"] or {}).get("issues", []) if (i.get("consequence") or "").strip()}
+        return [effets.get(r) or r.replace("Critère non atteint : ", "Demande non remplie : ", 1) for r in reserves]
+
     QUIET_S = 180.0  # au-delà, l'absence de signe est dite au lieu d'une activité supposée
 
     def _situation(self, run: dict, steps: list[dict], executing: bool) -> dict:
@@ -1727,17 +1749,20 @@ class CoordinationService:
         if state == "suspended":
             if run["resume_at"]:
                 when = time.strftime("%d/%m à %H:%M", time.localtime(run["resume_at"]))
-                return {"kind": "attente", "title": f"Reprise automatique le {when}", "live": False, "action": "Aucune",
-                        "lines": [message, "L'application doit rester ouverte. Aucun crédit payant ne sera utilisé."]}
+                dit, entier = self.abrege(run)
+                return {"kind": "attente", "title": f"Reprise automatique le {when}", "live": False, "action": "Aucune", "entier": entier,
+                        "lines": [dit, "L'application doit rester ouverte. Aucun crédit payant ne sera utilisé."]}
             if run["waiting"] and run["auto_resume"]:
-                return {"kind": "attente", "title": "Attend une IA disponible et assez compétente", "live": False,
-                        "action": "Aucune", "lines": [message, "La mission repartira seule dès qu'une IA autorisée le permettra."]}
+                dit, entier = self.abrege(run)
+                return {"kind": "attente", "title": "Attend une IA disponible et assez compétente", "live": False, "entier": entier,
+                        "action": "Aucune", "lines": [dit, "La mission repartira seule dès qu'une IA autorisée le permettra."]}
             asked = message.startswith("À votre demande")
             if message.startswith("Avant toute modification, les tests échouent déjà"):   # mission d'une version antérieure
                 message = ("Des tests échouaient déjà avant la mission. Ils ne la bloquent plus : cliquez sur Reprendre, "
                            "le coordinateur les distinguera de ses propres erreurs.")
-            return {"kind": "suspension" if asked else "blocage", "live": False, "action": "Reprendre",
-                    "title": "Suspendue" if asked else "Arrêtée par un obstacle", "lines": [message]}
+            dit, entier = self.abrege({**run, "message": message})
+            return {"kind": "suspension" if asked else "blocage", "live": False, "action": "Reprendre", "entier": entier,
+                    "title": "Suspendue" if asked else "Arrêtée par un obstacle", "lines": [dit]}
         if state == "attention":
             return {"kind": "decision", "title": "Votre décision est nécessaire", "live": False,
                     "action": "Votre décision", "lines": [self.decision(run)["situation"]]}

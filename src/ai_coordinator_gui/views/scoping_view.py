@@ -97,11 +97,16 @@ def paris(assumptions: list[str]) -> list[str]:
 PHRASES = re.compile(r"(?<=[^\W\d][.!?])\s+(?=[A-ZÉÈÊÀÂÎÔÇ«`(])|(?<=[)»`][.!?])\s+(?=[A-ZÉÈÊÀÂÎÔÇ«`(])")
 
 
+def sans_balises(text: str) -> str:
+    """Le texte d'une IA sans ses marques de mise en forme, qui s'afficheraient telles quelles."""
+    return re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"\1", text).replace("`", "")
+
+
 def phrase(text: str, limit: int = 220) -> str:
     """Phrases entières, sans rien reformuler ; « … » dit que la suite est dans les détails.
 
     Une nuance suit souvent dans la deuxième phrase : seul un texte vraiment long est raccourci."""
-    text = " ".join(text.replace("`", "").split())
+    text = " ".join(sans_balises(text).split())
     if text.startswith("UNVERIFIED : "):
         text = "Non vérifié : " + text[13:]
     if len(text) <= limit:

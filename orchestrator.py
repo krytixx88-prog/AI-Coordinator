@@ -176,6 +176,7 @@ limite ajoutés par le cadrage ne rendent pas un défaut bloquant à eux seuls.
 nature : `securite` ; `perte` (données perdues ou abîmées) ; `resultat_faux` ; `demande_non_tenue` ; `regression` ; `autre`.
 usage : true si le cas survient dans l'usage décrit, avec des données ordinaires ; false pour une valeur extrême, un volume ou une
 précision que rien n'annonce. reproduction : entrée exacte, résultat obtenu, résultat attendu, de quoi le refaire.
+summary : deux phrases simples pour l'utilisateur, sans nom de fichier ni de fonction : ce qui fonctionne, puis ce qui reste limité.
 consequence : ce que l'utilisateur subirait, en une phrase simple sans terme technique. Un défaut bloquant sans ces éléments
 devient une remarque ; un danger réel reste toujours bloquant.
 historique : contrôles précédents de cette mission et corrections annoncées ; ce sont des affirmations, pas des preuves, et tu restes

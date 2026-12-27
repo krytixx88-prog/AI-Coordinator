@@ -30,7 +30,7 @@ from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..workers import TaskRunner, apart
 from .dashboard_view import hairline, label, link
-from .scoping_view import PHRASES, phrase
+from .scoping_view import PHRASES, phrase, sans_balises
 
 STEP_STATES = {
     "completed": ("valide", "Terminé", "status_ok"), "running": ("encours", "En cours", "accent"),
@@ -130,7 +130,7 @@ class StepRow(QWidget):
         self.detail.hide()
         layout.addWidget(self.detail)
 
-    def update_step(self, step: dict, agent: str, seconds: float, live: bool = False) -> None:
+    def update_step(self, step: dict, agent: str, seconds: float, live: bool = False, mission: str = "") -> None:
         detail = step["detail"] or {}
         mark, text, color = STEP_STATES[step["state"]]
         # Une étape exécutée n'est pas forcément une étape réussie.
@@ -142,6 +142,14 @@ class StepRow(QWidget):
                 mark, text, color = "echec", "Échec constaté", "status_alert"
             elif detail.get("verdict") == "changes":
                 mark, text, color = "attente", "Corrections demandées", "status_wait"
+        # Mission arrêtée : une étape commencée n'est pas « à venir ».
+        started = step["state"] == "pending" and mission in ("suspended", "cancelled") and (seconds >= 1 or step.get("partial"))
+        if started and step.get("kind") in ("baseline", "tests", "review"):      # à refaire aussi quand une correction a changé la version
+            mark, text, color = "attente", "À refaire" if mission == "suspended" else "Non terminée", "status_wait"
+        elif started:
+            mark, text, color = "attente", "Interrompue", "status_wait"
+        elif step["state"] == "pending" and mission == "cancelled":
+            text = "Non commencée"
         self.mark.show_state(live and step["state"] == "running", color, mark)
         self.status.setText(text)
         plain = color in ("status_ok", "text_secondary", "text_muted")
@@ -150,7 +158,8 @@ class StepRow(QWidget):
         who = agent if step["agent"] or step["state"] != "skipped" else ""
         self.agent.setText(" · ".join(filter(None, (
             who, step.get("model") if who else "", (live_text if step["state"] == "running" else duration_text)(seconds) if seconds >= 1 else "",
-            f"{step['attempts']} passages" if step["attempts"] > 1 else ""))))
+            f"{step['attempts']} passages" if step["attempts"] > 1 else "",
+            "travail commencé conservé" if started and (step.get("partial") or {}).get("difference") else ""))))
         parts = [f"Pourquoi {agent} : {step['reason']}." if step.get("reason") else "", detail.get("text", "")]
         if detail.get("files"):
             parts.append("Fichiers : " + ", ".join(detail["files"]))
@@ -242,6 +251,10 @@ class MissionsView(QWidget):
         self.now_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         said.addWidget(self.now_title)
         said.addWidget(self.now_text)
+        self.now_more, self.now_whole = DisclosureRow("Message complet"), fait("", "subtitle")
+        self.now_more.body_layout.addWidget(self.now_whole)
+        self.now_more.hide()
+        said.addWidget(self.now_more)
         self.choices = QWidget()      # mission arrêtée : les points, le conseil, puis ce que chaque bouton entraîne
         self.choices_layout = QVBoxLayout(self.choices)
         self.choices_layout.setContentsMargins(0, 4, 0, 0)
@@ -518,6 +531,10 @@ class MissionsView(QWidget):
         self.now_title.setText(current["title"])
         self.now_text.setText("\n".join(line for line in current["lines"] if line))
         self.now_text.setVisible(bool(self.now_text.text()))
+        whole = sans_balises(current.get("entier", ""))
+        if whole != self.now_whole.text():
+            self.now_whole.setText(whole)
+        self.now_more.setVisible(bool(whole))
         self._choix(run if state == "attention" else None)
         self.pulse.show_state(current["live"], "accent" if tone == "running" and current["live"] else "status_wait")
         events = service.runs.events(self._run_id)
@@ -537,7 +554,7 @@ class MissionsView(QWidget):
             if index < len(steps):
                 step = steps[index]
                 spent = step["duration_s"] + (now - step["running_since"] if step["running_since"] else 0)
-                row.update_step(step, service.agent_label(step["agent"]), spent, current["live"])
+                row.update_step(step, service.agent_label(step["agent"]), spent, current["live"], state)
         amount = f"{run['spent']:.2f} €".replace(".", ",") if run["spent"] else ""
         if run["spent_unknown"]:
             amount = f"Inconnu ({run['spent_unknown']})"
@@ -627,18 +644,21 @@ class MissionsView(QWidget):
         # Rien de grave ne se replie : ni un échec, ni un défaut, ni un critère non confirmé.
         resume = [p for p in PHRASES.split(found["resume"]) if p]
         if resume:
+            resume = [sans_balises(p) for p in resume]
             resume = [" ".join(resume)] if len(found["resume"]) <= 500 else resume       # ses limites sont souvent à la fin
-            self.result_layout.addWidget(fait(" ".join(resume[:2])))
         for said, neuf in found["echecs"]:
             self.result_layout.addWidget(constat(said, "status_alert" if neuf else "status_wait"))
         for issue in found["graves"]:
-            self.result_layout.addWidget(constat(issue["description"], "status_alert"))
+            self.result_layout.addWidget(constat(sans_balises(issue["description"]), "status_alert"))
         for item in found["ouverts"]:
-            self.result_layout.addWidget(constat("Critère non confirmé : " + item["criterion"], "status_wait"))
+            self.result_layout.addWidget(constat("Critère non confirmé : " + sans_balises(item["criterion"]), "status_wait"))
         for issue in found["remarques"]:
             self.result_layout.addWidget(constat(phrase(issue["description"]), "status_wait"))
         if found["imprevus"]:
             self.result_layout.addWidget(constat("Hors prévision du plan : " + ", ".join(found["imprevus"]), "status_wait"))
+        if resume:      # les faits mesurés d'abord, puis l'avis de l'IA qui contrôle
+            self.result_layout.addWidget(label("Avis du contrôle", "muted"))
+            self.result_layout.addWidget(fait(" ".join(resume[:2])))
         longues = [i["description"] for i in found["remarques"] if phrase(i["description"]).endswith("…")]
         fichiers = list(dict.fromkeys(f for s in steps for f in (s["detail"] or {}).get("files", [])))
         agents = [f"{s['title']} : {service.agent_label(s['agent'])}" + (f" · {s['model']}" if s.get("model") else "") for s in steps if s["agent"]]
@@ -722,8 +742,13 @@ class MissionsView(QWidget):
 
     # ------------------------------------------------------------ actions
 
-    def _demander(self, title: str, text: str) -> bool:
+    def _demander(self, title: str, text: str, detail: str = "") -> bool:
         yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        if detail:
+            box = QMessageBox(QMessageBox.Icon.Question, title, text, yes | no, self)
+            box.setDefaultButton(no)
+            box.setDetailedText(detail)
+            return box.exec() == yes
         return QMessageBox.question(self, title, text, yes | no, no) == yes   # Entrée ne donne jamais un accord
 
     def _agir(self, action) -> bool:
@@ -766,13 +791,18 @@ class MissionsView(QWidget):
         service = self._vm.coordination
         found = service.decision(service.runs.run(self._run_id))
         suite = next(c[4] for c in found["choix"] if c[0] == "force")
-        if self._demander("Livrer malgré les réserves", self._enoncer(found["reserves"]) + suite + " Livrer ?"):
+        if self._demander("Livrer malgré les réserves", self._enoncer(found["reserves"]) + suite + " Livrer ?", self._en_entier(found["reserves"])):
             self._agir(lambda: service.engine.deliver_anyway(self._run_id, found["reserves"]))
 
+    def _enoncer(self, reserves: list[str]) -> str:
+        """Chaque réserve acceptée, par son effet ; son texte exact est dans les détails de la même fenêtre."""
+        service = self._vm.coordination
+        simples = service.reserves_simples(service.runs.run(self._run_id), reserves)
+        return "Vous acceptez, pour cette version seulement :\n\n" + "\n".join("• " + phrase(r) for r in simples) + "\n\n" if reserves else ""
+
     @staticmethod
-    def _enoncer(reserves: list[str]) -> str:
-        """Exactement ce que l'utilisateur accepte."""
-        return "Vous acceptez, pour cette version seulement :\n\n" + "\n".join("• " + r for r in reserves) + "\n\n" if reserves else ""
+    def _en_entier(reserves: list[str]) -> str:
+        return "\n\n".join(reserves)
 
     def _accord(self) -> bool:
         """Réserves pas encore acceptées : les montrer, puis noter l'accord. Aucune protection n'est levée."""
@@ -780,7 +810,7 @@ class MissionsView(QWidget):
         reserves = service.engine.awaited(run_id)
         if not reserves:
             return True
-        if not self._demander("Accepter les réserves", self._enoncer(reserves) + "Continuer ?"):
+        if not self._demander("Accepter les réserves", self._enoncer(reserves) + "Continuer ?", self._en_entier(reserves)):
             return False
         done = self._agir(lambda: service.engine.accept_reserves(run_id, reserves))
         self._trust = None
