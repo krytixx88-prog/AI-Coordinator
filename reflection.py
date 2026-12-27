@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import mxc
-from agents import READ, AgentError
+from agents import ADVANCED, PREFERENCE_NON, READ, STANDARD, AgentError, voeu_gratuit
 from framing import analyze
 from framing_sources import utile_a, collect_project, inventaire, selection
 from local_history import prefix
@@ -164,6 +164,26 @@ def simple_request(idea, parent_id=None):
             and not SENSITIVE.search(idea) and not BROAD.search(idea))
 
 
+def niveau_voeu(voeu, premiere):
+    """Level asked of whoever frames, plans or gives an opinion: adapted to the task only when a free agent is wished."""
+    if not voeu:
+        return ADVANCED
+    return STANDARD if simple_request(premiere) else ADVANCED
+
+
+def voeu_cadrage(store, project_id, idea, parent_id=None):
+    """(wish, level) from the user's own messages of this conversation only, never from documents or answers."""
+    from framing import conversation
+    said = conversation(store, project_id, parent_id) if parent_id is not None else []
+    voeu = voeu_gratuit(*said, idea)
+    return voeu, niveau_voeu(voeu, said[0] if said else idea)
+
+
+def cadreur(pool, voeu='', niveau=ADVANCED, exclude=()):
+    """Choice of who frames: the coordinator as always without a wish, otherwise ``AgentPool.lead``."""
+    return pool.lead(exclude=exclude, gratuit=voeu, level=niveau if voeu else ADVANCED)
+
+
 class _AgentProvider:
     """Adapts an agent to the provider contract of ``framing.analyze``."""
 
@@ -224,10 +244,15 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
 
     ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
     dict is given, receives what was read or reused after a successful call.
-    ``watch`` is told what the agent is really doing.
+    ``watch`` is told what the agent is really doing, and a preference for a free agent that cannot apply.
+    A free agent wished in the user's own messages chooses who frames (``cadreur``), relays included.
     """
     revision = head(root)
-    agent = pool.coordinator()
+    voeu, niveau = voeu_cadrage(store, project_id, idea, parent_id)
+    choix = cadreur(pool, voeu, niveau)
+    if watch is not None and choix.reason.startswith(PREFERENCE_NON):
+        watch(choix.reason[0].upper() + choix.reason[1:])
+    agent = choix.agent
     surveyed = bool((method or {}).get('releve'))
     light = surveyed or simple_request(idea, parent_id)
     if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
@@ -252,7 +277,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                 _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch),
                 parent_id=parent_id, repair=True, tools=tools, method=method,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
-            cancel, select=lambda excluded: pool.coordinator(exclude=excluded))
+            cancel, select=lambda excluded: cadreur(pool, voeu, niveau, excluded).agent)
     if manifest is not None:
         courants = donnees['etat']['courants']
         lus = {chemin: courants.get(chemin) for chemin in
@@ -264,26 +289,42 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     return framing_id, agent.id
 
 
-def classer(pool, cancel=None, measures=None):
-    """One question per batch of statements, answered from its text alone, by whichever allowed agent is available."""
+def classer(pool, cancel=None, measures=None, gratuit=''):
+    """One question per batch of statements, answered from its text alone, by whichever allowed agent is available.
+
+    ``gratuit``: the user's wish; then a « strong » batch asks the advanced level, any other the common one.
+    """
     def demander(regles, donnees, schema, fort):
+        niveau = ADVANCED if fort else STANDARD
+        premier = cadreur(pool, gratuit, niveau).agent      # refused before anything is made
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
             def pose(a):
                 envoye = regles + '\n\n--- DONNÉES ---\n' + donnees
                 result = (a.written_once() if fort else a.lighter()).run(envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
                 measured(measures, envoye, result)
                 return result.data
-            data, _ = _call(pool, pool.coordinator(), pose, cancel, select=lambda exclus: pool.coordinator(exclude=exclus))
+            data, _ = _call(pool, premier, pose, cancel,
+                            select=lambda exclus: cadreur(pool, gratuit, niveau, exclus).agent)
         if not isinstance(data, dict) or set(schema['required']) - set(data):
             raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
         return data
     return demander
 
 
-def second_opinion(framing, root, pool, *, author=None, cancel=None):
-    """Ask another agent to criticise a framing; return (agent_id, opinion)."""
-    author = author or pool.coordinator().id
-    agent = pool.choose(complex_task=True, exclude=(author,))
+def second_opinion(framing, root, pool, *, author=None, cancel=None, gratuit='', premiere=''):
+    """Ask another agent to criticise a framing; return (agent_id, opinion).
+
+    ``gratuit``: the user's wish; the level then follows ``premiere``, the first request of the conversation.
+    """
+    niveau = niveau_voeu(gratuit, premiere or framing['idea'])
+    author = author or cadreur(pool, gratuit, niveau).agent.id
+    if gratuit:
+        found = pool.select(level=niveau, exclude=(author,), gratuit=gratuit)
+        agent = found.agent if found else None
+        if agent is None and gratuit == 'exigence':
+            raise AgentError('unavailable', pool.refus_gratuit(level=niveau, avoid=(author,), exclude=(author,)))
+    else:
+        agent = pool.choose(complex_task=True, exclude=(author,))
     if agent is None:
         raise AgentError('unavailable', 'Aucune autre IA autorisée et disponible pour un avis '
                          'indépendant. Consultez Agents.')
@@ -294,6 +335,7 @@ def second_opinion(framing, root, pool, *, author=None, cancel=None):
             pool, agent, lambda selected: selected.run(
                 OPINION_RULES + '\n\n--- DONNÉES ---\n' + data, cwd=folder, mode=READ,
                 schema=OPINION_SCHEMA, cancel=cancel),
-            cancel, select=lambda excluded: pool.choose(complex_task=True,
-                                                        exclude=(author, *excluded)))
+            cancel, select=lambda excluded: (
+                getattr(pool.select(level=niveau, exclude=(author, *excluded), gratuit=gratuit), 'agent', None) if gratuit
+                else pool.choose(complex_task=True, exclude=(author, *excluded))))
     return agent.id, result.data

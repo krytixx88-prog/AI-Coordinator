@@ -211,6 +211,7 @@ class ScopingView(QWidget):
         self._cadres: dict[int, QFrame] = {}
         self._statut = self._details = None
         self._bloque = self._seul = False
+        self._annonce_pour: tuple | None = None     # (souhait lu, projet) de la dernière annonce
         self._runner = TaskRunner(self)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -281,6 +282,9 @@ class ScopingView(QWidget):
         inner.setSpacing(4)
         self.saisie_titre = _text("Votre demande", role="cardTitle")
         inner.addWidget(self.saisie_titre)
+        # Ce qui sera fait d'une IA gratuite demandée : placé juste au-dessus de la ligne « Envoyer ».
+        self.annonce_label = _text("", role="muted")
+        self.annonce_label.setVisible(False)
         self.idee_edit = QPlainTextEdit()
         self.idee_edit.setObjectName("IntentInput")
         self.idee_edit.setAccessibleName("Votre réponse")
@@ -296,6 +300,7 @@ class ScopingView(QWidget):
         self.longueur_label = _text("", role="muted")
         pied.addWidget(self.longueur_label, 1)
         pied.addWidget(self.envoyer_btn)
+        inner.addWidget(self.annonce_label)
         inner.addLayout(pied)
         layout.addWidget(self.saisie)
 
@@ -718,6 +723,7 @@ class ScopingView(QWidget):
         from decisions import OTHER, options, state
 
         self._mesurer_texte()
+        self._annoncer()
         if self._dernier is None or self._statut is None:
             self._poids(True)
             self._situer()
@@ -775,6 +781,22 @@ class ScopingView(QWidget):
         self._details.set_title("Afficher plus de détails",
                                 meta="" if tests or self._seul or decision is not None else "Aucun test ne sera lancé",
                                 meta_color=PALETTE["status_wait"])
+
+    def _annoncer(self) -> None:
+        """Dit avant l'envoi ce qui sera fait d'une IA gratuite demandée. À chaque frappe, seule la lecture des mots
+        tourne ; l'état des IA n'est relu que si le souhait lu ou le projet change."""
+        from agents import voeu_gratuit
+
+        texte = self.idee_edit.toPlainText()
+        service = self._vm.coordination
+        projet = self._projet.coordination_id if self._projet is not None else None
+        cle = (voeu_gratuit(texte), projet)
+        if cle == self._annonce_pour:
+            return
+        self._annonce_pour = cle
+        dit = service.annonce(projet or "", texte) if cle[0] and service is not None else ""
+        self.annonce_label.setText(dit)
+        self.annonce_label.setVisible(bool(dit))
 
     def _reponse(self) -> bool:
         """Vrai si l'envoi répond à une proposition ouverte ; faux si c'est une première demande."""

@@ -578,6 +578,61 @@ ECONOMY, STANDARD, ADVANCED = 1, 2, 3
 LEVELS = {ECONOMY: 'économique', STANDARD: 'courant', ADVANCED: 'avancé'}
 SPEND_SPARINGLY = 0.8  # share of a plan beyond which an equal agent goes first
 
+# The user's own words about free agents. Read without any AI; quotations are only mentioned, never meant.
+PREFERENCE_NON = 'préférence pour une IA gratuite non appliquée : '
+EXIGENCE = 'Vous avez exigé une IA gratuite : '
+_CITATION = re.compile(r'«[^»]*(?:»|$)|“[^”]*(?:”|$)|"[^"]*(?:"|$)|`[^`]*(?:`|$)')     # unclosed: up to the end
+_PHRASE = re.compile(r'[.!?;\n]+')
+_PUCE = re.compile(r'^\s*(?:[-*•–—]+|\d+\))\s*')
+_POLI = re.compile(r"(?:(?:je veux que tu|merci de|merci d['’]|s['’]il te pla[iî]t|stp)\s*,?\s*)?", re.I)
+_IA = r"ia\s+(?:gratuite|locale)s?\b"
+_SEUL = r"(?:uniquement|seulement|obligatoirement)"
+_MENTION = re.compile(rf"\b{_IA}", re.I)
+_ACCOLE = re.compile(rf"\b{_SEUL}\s+(?:(?:avec|à|par|aux)\s+)?(?:(?:une|des|les)\s+)?{_IA}|\b{_IA}\s+{_SEUL}\b", re.I)
+_PREFERE = re.compile(r"privil[ée]gi(?:e|es|ez|er)\b", re.I)
+_EXIGE = re.compile(rf"(?:{_SEUL}|utilis(?:e|es|ez|er)|travaill(?:e|es|ez|er)|confi(?:e|es|ez|er)|privil[ée]gi(?:e|es|ez|er))\b", re.I)
+_NEGATION = re.compile(r"(?:\bne\b|\bn['’]).*\bpas\b", re.I)
+_DECLENCHEUR = re.compile(rf"privil[ée]gi|{_SEUL}", re.I)
+
+
+def _voeu_phrase(phrase):
+    """'exigence', 'preference', 'negation' or '' for one sentence."""
+    if not _MENTION.search(phrase):
+        return ''
+    if _NEGATION.search(phrase) and _DECLENCHEUR.search(phrase):
+        return 'negation'
+    found = ''
+    for start in (0, *(m.end() for m in re.finditer(',', phrase))):
+        rest = phrase[start:].lstrip()
+        rest = rest[_POLI.match(rest).end():]
+        if _EXIGE.match(rest) and _ACCOLE.search(rest):
+            return 'exigence'
+        if _PREFERE.match(rest) and _MENTION.search(rest):
+            found = 'preference'
+    return found
+
+
+def _voeu_message(text):
+    said = [v for raw in _PHRASE.split(_CITATION.sub(' citation ', text))
+            if (v := _voeu_phrase(_PUCE.sub('', raw, count=1)))]
+    if not said:
+        return ''
+    return 'negation' if said[-1] == 'negation' else 'exigence' if 'exigence' in said else 'preference'
+
+
+def voeu_gratuit(*messages):
+    """'', 'preference' or 'exigence': what the user's own messages ask about free agents, the last one saying it wins.
+
+    A sentence counts only when the wish opens it, or a clause after a comma; quoted text is ignored and
+    a sentence with « ne … pas » cancels. Pure function: no AI, no file.
+    """
+    wish = ''
+    for message in messages:
+        found = _voeu_message(message) if isinstance(message, str) else ''
+        if found:
+            wish = '' if found == 'negation' else found
+    return wish
+
 
 @dataclass(frozen=True)
 class Model:
@@ -607,6 +662,7 @@ class Agent:
     advanced = False      # suited to complex reasoning and changes
     can_write = True
     subscription = False  # enabled by default: already paid for by the user
+    local = False         # runs on this PC: at equal level, first among free agents when the user wants one
     note = ''
 
     def status(self):
@@ -1236,6 +1292,7 @@ class OpenCodeAgent(Agent):
 class OllamaAgent(Agent):
     id = 'ollama'
     label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
+    local = True
 
     def __init__(self, model=None):
         self.model = model or os.environ.get('AI_COORDINATOR_MODEL') or self.models[0].name
@@ -1578,24 +1635,75 @@ class AgentPool:
                 AgentStatus(state, detail, reset_at=error.reset_at,
                             retry_at=error.retry_at), until)
 
-    def eligible(self, *, write=False, level=ECONOMY, exclude=()):
-        """Allowed agents able to do this, available or not. Nobody is probed here."""
+    def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit=''):
+        """Allowed agents able to do this, available or not. Nobody is probed here.
+
+        ``gratuit``: the user's wish read by ``voeu_gratuit``; 'exigence' keeps only agents without a subscription.
+        """
         settings = self.settings()
         return [a for a in self.agents.values()
                 if settings['enabled'][a.id] and a.id not in exclude and (a.can_write or not write)
-                and (max(a.levels()) >= level or a.id == settings['coordinator'])]
+                and (max(a.levels()) >= level or a.id == settings['coordinator'])
+                and not (gratuit == 'exigence' and a.subscription)]
 
-    def next_reset(self, *, write=False, complex_task=False):
+    def next_reset(self, *, write=False, complex_task=False, gratuit=''):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY)]
+                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
-    def next_retry(self, *, write=False, complex_task=False):
+    def next_retry(self, *, write=False, complex_task=False, gratuit=''):
         """Earliest provider retry deadline among currently enabled agents."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY)]
+                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
         return min((s.retry_at for s in states if s.retry_at), default=None)
+
+    def motifs_gratuits(self, *, level=ADVANCED, write=False, avoid=(), exclude=()):
+        """Why each free agent cannot take this work, one distinct reason each. Nobody is asked.
+
+        ``avoid`` holds whoever wrote the work. Allowed, availability and competence are never mixed up.
+        """
+        enabled, said = self.settings()['enabled'], []
+        for agent in self.agents.values():
+            if agent.subscription:
+                continue
+            best = max(agent.levels())
+            if not enabled[agent.id]:
+                why = 'non activée'
+            elif agent.id in avoid:
+                why = 'a écrit le travail'
+            elif agent.id in exclude or agent.key in exclude:
+                why = 'déjà écartée pour ce travail'
+            elif write and not agent.can_write:
+                why = 'ne peut pas écrire'
+            elif best < level:
+                why = f'niveau insuffisant (niveau {LEVELS[best]}, {LEVELS[level]} requis)'
+            elif not (state := self.status(agent.id)).ready:
+                why = f'indisponible ({state.detail})'
+            elif self.failing(agent.key, write=write) >= self.STREAK:
+                why = 'échecs répétés récemment'
+            else:
+                why = 'disponible'
+            said.append(f'{agent.label} : {why}')
+        return ' ; '.join(said) or 'aucune IA gratuite n’est raccordée'
+
+    def refus_gratuit(self, **need):
+        """The message of a required free agent nobody can be: no paid agent is ever asked instead."""
+        return EXIGENCE + self.motifs_gratuits(**need) + '. Aucune IA payante n’a été appelée.'
+
+    def ligne_gratuites(self):
+        """One line for framing and planning: allowed free agents, best level, writing and availability."""
+        enabled = self.settings()['enabled']
+        free = sorted((a for a in self.agents.values() if not a.subscription and enabled[a.id]),
+                      key=lambda a: (-max(a.levels()), not a.local))
+        said = [f'{a.label}{" (locale)" if a.local else ""} : niveau {LEVELS[max(a.levels())]} au plus, '
+                f'{"écrit" if a.can_write else "n’écrit pas"}, {"disponible" if self.status(a.id).ready else "indisponible"}'
+                for a in free]
+        if not said:
+            return 'aucune.'
+        return ('; '.join(said) + '. Découpe en lots dont la difficulté reste dans ces niveaux (simple : économique, '
+                'standard : courant, complex : avancé) quand c’est possible sans baisser la fiabilité ; sinon, '
+                'signale-le dans la critique.')
 
     def usable(self, *, write=False, exclude=()):
         enabled = self.settings()['enabled']
@@ -1603,7 +1711,33 @@ class AgentPool:
                 if enabled[a.id] and a.id not in exclude and (a.can_write or not write)
                 and self.status(a.id).ready]
 
-    def coordinator(self, *, exclude=()):
+    def coordinator(self, *, exclude=(), gratuit='', level=ADVANCED):
+        """The user's choice, else the first available advanced agent; see ``lead`` for ``gratuit`` and ``level``."""
+        return self.lead(exclude=exclude, gratuit=gratuit, level=level).agent
+
+    def lead(self, *, exclude=(), gratuit='', level=ADVANCED):
+        """Who frames, plans or reads documents, with its level and why. No AI is asked.
+
+        Without a wish, the coordinator as always (``level`` unused). 'preference': a free agent allowed,
+        available and of ``level`` first, else the coordinator, saying why no free one fits. 'exigence': only
+        free agents; none fits raises AgentError starting with ``EXIGENCE``.
+        """
+        if not gratuit:
+            return Choice(self._coordinator(exclude), ADVANCED, 'coordinateur de la mission')
+        paid = tuple(a.id for a in self.agents.values() if a.subscription)
+        found = self.select(level=level, exclude=(*exclude, *paid), gratuit=gratuit)
+        if found is not None:
+            return found
+        if gratuit == 'exigence':
+            states = [self.status(a.id) for a in self.eligible(level=level, exclude=exclude, gratuit=gratuit)]
+            raise AgentError('unavailable', self.refus_gratuit(level=level, exclude=exclude),
+                             reset_at=min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None),
+                             retry_at=min((s.retry_at for s in states if s.retry_at), default=None))
+        why = PREFERENCE_NON + self.motifs_gratuits(level=level, exclude=exclude)
+        agent = self._coordinator(exclude)
+        return Choice(agent, max(agent.levels()), why + ' ; coordinateur de la mission')
+
+    def _coordinator(self, exclude=()):
         """The user's choice, else the first available advanced agent."""
         settings = self.settings()
         chosen, enabled = settings['coordinator'], settings['enabled']
@@ -1634,12 +1768,13 @@ class AgentPool:
                          '\nVous pouvez choisir un autre coordinateur dans Agents.',
                          reset_at=reset_at, retry_at=retry_at)
 
-    def choose(self, *, complex_task=True, write=False, avoid=(), exclude=()):
+    def choose(self, *, complex_task=True, write=False, avoid=(), exclude=(), gratuit=''):
         """Best allowed agent for a simple or a complex task, or None."""
-        found = self.select(level=ADVANCED if complex_task else ECONOMY, write=write, avoid=avoid, exclude=exclude)
+        found = self.select(level=ADVANCED if complex_task else ECONOMY, write=write, avoid=avoid, exclude=exclude,
+                            gratuit=gratuit)
         return found.agent if found else None
 
-    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer=''):
+    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit=''):
         """Best allowed agent and model with the facts behind the choice, or None. No AI is asked.
 
         ``level`` is the least competence accepted, never lowered; only the coordinator the user
@@ -1649,10 +1784,14 @@ class AgentPool:
         clearly more successful at this kind of work, plan not nearly spent, free, then the fastest
         once every candidate has been timed. Success needs ``ENOUGH`` results on each side and a gap
         chance alone hardly explains: below that, nothing is concluded.
+
+        ``gratuit`` is the user's wish read by ``voeu_gratuit``. 'preference': free right after repeated
+        failures and ``avoid``, and a paid choice says why no free agent fits. 'exigence': free agents only.
+        With either, a local agent goes first at equal level. '': nothing changes.
         """
         chosen = self.settings()['coordinator']
         found, away = [], []
-        for agent in self.eligible(write=write, level=level, exclude=exclude):
+        for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit):
             state = self.status(agent.id)
             options = [(agent.levels()[0], agent)]
             if agent.models:
@@ -1679,8 +1818,10 @@ class AgentPool:
                 top = max(peers, key=lambda i: timed[i][0] / timed[i][1])
                 behind_of |= {i: top for i in peers
                               if timed[top][0] / timed[top][1] - timed[i][0] / timed[i][1] >= self.GAP}
+        paid = (lambda i: (found[i][2].subscription,)) if gratuit else (lambda i: ())
+        remote = (lambda i: (not found[i][2].local,)) if gratuit else (lambda i: ())
         order = sorted(range(len(found)), key=lambda i: (
-            found[i][0], found[i][2].id in avoid, found[i][2].id != prefer, abs(found[i][1] - level),
+            found[i][0], found[i][2].id in avoid, *paid(i), found[i][2].id != prefer, abs(found[i][1] - level), *remote(i),
             found[i][2].id != chosen, i in behind_of, (found[i][3].used or 0) >= SPEND_SPARINGLY,
             found[i][2].subscription, speed[i]))
         late, got, agent, state, stepped = found[order[0]]
@@ -1696,7 +1837,10 @@ class AgentPool:
         if order[0] in behind_of.values():
             ok, count, _ = timed[order[0]]
             why.append(f'réussit plus souvent ici : {ok} sur {count}')
-        if not agent.subscription:
+        if gratuit and not agent.subscription:
+            why.append(('IA locale gratuite' if agent.local else 'IA gratuite')
+                       + (', exigée par vous' if gratuit == 'exigence' else ', selon votre préférence'))
+        elif not agent.subscription:
             why.append('gratuit')
         if len(found) == 1:
             why.append('seul agent adapté disponible')
@@ -1707,4 +1851,7 @@ class AgentPool:
             why.append(f'{", ".join(behind)} écarté après plusieurs échecs récents')
         if away:
             why.append(f'{", ".join(away)} indisponible')
+        if gratuit == 'preference' and agent.subscription:
+            return Choice(agent, got, PREFERENCE_NON + self.motifs_gratuits(
+                level=level, write=write, avoid=avoid, exclude=exclude) + ' ; ' + ', '.join(why))
         return Choice(agent, got, ', '.join(why))

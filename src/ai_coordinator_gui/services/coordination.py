@@ -431,7 +431,7 @@ class CoordinationService:
         return adoption(root, idea, parent)
 
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None) -> str:
-        from reflection import reflect
+        from reflection import reflect, voeu_cadrage
         from workspace import action_of
 
         self._reflection.clear()
@@ -456,7 +456,8 @@ class CoordinationService:
         if not reprise and self.essai_avant:
             essai = threading.Thread(target=self.preparer_tests, args=(project_id, root), name="tests-avant", daemon=True)
             essai.start()
-        facts = self.action_facts(project_id, root, idea)
+        voeu, niveau = voeu_cadrage(self.store, project_id, idea, parent_id)     # vos seuls messages
+        facts = self.action_facts(project_id, root, idea, gratuit=voeu, niveau=niveau)
         try:
             tools = self.tools(project_id, root)
         except (sqlite3.Error, OSError, ValueError) as exc:
@@ -472,7 +473,7 @@ class CoordinationService:
             methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
                         "releve_documents": releve["documents"]}
             empreintes = [*connus, *map(empreinte, releve["elements"].values())]
-            lecture = self._lire_exigences(project_id, root, methode, mesures)
+            lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu)
             if lecture and connus and not any(e["genre"] != "titre" for e in releve["elements"].values()):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.
                 framing_id = self.store.add_framing(project_id, idea, self._proposition_exigences(root, lecture, methode))
@@ -500,16 +501,21 @@ class CoordinationService:
             essai.join(60)                # presque toujours fini avant l'IA ; sinon la mission vérifiera elle-même
         return framing_id
 
-    def _lire_exigences(self, project_id: str, root: str, methode: dict, mesures: list | None = None) -> dict | None:
-        """Lecture exhaustive par lots ; chaque lot répondu est gardé, une interruption ne le refait pas."""
+    def _lire_exigences(self, project_id: str, root: str, methode: dict, mesures: list | None = None,
+                        gratuit: str = "") -> dict | None:
+        """Lecture exhaustive par lots ; chaque lot répondu est gardé, une interruption ne le refait pas.
+
+        ``gratuit`` : votre souhait d'une IA gratuite, lu dans vos seuls messages."""
         import exigences
+        from agents import STANDARD
         from reflection import classer
 
         restants = self._exigences_a_lire(project_id, root)
         if not restants:
             return None
-        agent = self.pool.coordinator().id
-        lecture = exigences.lire(restants, methode["items"], classer(self.pool, self._reflection, mesures),
+        # Avec un souhait, la plupart des lots sont lus au niveau courant : l'auteur noté est celui de ce niveau.
+        agent = self.pool.coordinator(gratuit=gratuit, level=STANDARD).id
+        lecture = exigences.lire(restants, methode["items"], classer(self.pool, self._reflection, mesures, gratuit=gratuit),
                                  self.data_dir / "reprises" / project_id / "lecture.json", dits=exigences.abandons(root))
         lignes, notes = exigences.lignes_methode(lecture), exigences.notes(lecture)
         methode["lignes"] = lignes
@@ -554,13 +560,19 @@ class CoordinationService:
         self._reflection.set()
 
     def second_opinion(self, framing: dict, root: str) -> str:
+        from framing import conversation
+        from agents import voeu_gratuit
         from reflection import second_opinion
 
         self._reflection.clear()
         self._dire_reflexion("Relit la proposition et le projet")
         author = self.runs.author(framing["id"])
+        # Vos seuls messages de cette conversation, jamais le cadrage produit.
+        parent = framing.get("parent_id")
+        dits = [*(conversation(self.store, framing["project_id"], parent) if parent is not None else []), framing["idea"]]
         agent, content = second_opinion(framing, root, self.pool, cancel=self._reflection,
-                                        author=author["agent"] if author else None)
+                                        author=author["agent"] if author else None,
+                                        gratuit=voeu_gratuit(*dits), premiere=dits[0])
         self.runs.add_opinion(framing["id"], agent, content)
         return agent
 
@@ -1072,27 +1084,57 @@ class CoordinationService:
         measure = self._read("mesures.json").get(project_id)
         return measure if measure and measure["commit"] == head(root) else None
 
-    def _taille_conseillee(self, project_id: str, root: str) -> str:
-        from agents import AgentError
+    def _taille_conseillee(self, project_id: str, root: str, gratuit: str = "", niveau: int | None = None) -> str:
+        from agents import ADVANCED, AgentError
         from orchestrator import pace
 
         try:
-            coordinateur = self.pool.coordinator().id
+            coordinateur = self.pool.coordinator(gratuit=gratuit, level=niveau or ADVANCED).id
         except AgentError:
             coordinateur = None
         rythme = pace(self.pool.status(coordinateur).used if coordinateur else None, self.runs.durations(project_id),
                       bool(self.commands(project_id, root).strip()))
         return f"Environ {rythme.lots} étapes au plus pour une mission. Raison : {rythme.why}."
 
-    def action_facts(self, project_id: str, root: str, idea: str) -> dict[str, str]:
+    def action_facts(self, project_id: str, root: str, idea: str, gratuit: str = "",
+                     niveau: int | None = None) -> dict[str, str]:
+        """Faits joints au cadrage. ``gratuit`` : votre souhait d'une IA gratuite ; il ajoute les IA gratuites autorisées."""
         from workspace import action_of, facts
 
+        gratuites = {"IA gratuites autorisées": self.pool.ligne_gratuites()} if gratuit else {}
         if action_of(idea) is None:
             distant = self.distant(root)
-            return {"taille conseillée": self._taille_conseillee(project_id, root)} | (
-                {"dépôt distant": distant[1]} if distant and distant[0] == "ecart" else {})
+            return {"taille conseillée": self._taille_conseillee(project_id, root, gratuit, niveau)} | (
+                {"dépôt distant": distant[1]} if distant and distant[0] == "ecart" else {}) | gratuites
         return facts(idea, root, technologies=self.technologies(root),
-                     measure=self.last_measure(project_id, root), search=self.last_search(project_id))
+                     measure=self.last_measure(project_id, root), search=self.last_search(project_id)) | gratuites
+
+    def annonce(self, project_id: str, demande: str) -> str:
+        """Ce qui sera fait d'une IA gratuite demandée, dit avant « Envoyer ». Aucune IA appelée, aucune erreur levée.
+
+        '' sans préférence ni exigence dans ``demande`` (seule lue, même si un message précédent reste en vigueur)."""
+        from agents import LEVELS, PREFERENCE_NON, AgentError, voeu_gratuit
+        from reflection import cadreur, niveau_voeu
+
+        voeu = voeu_gratuit(demande)
+        if not voeu:
+            return ""
+        cas = "IA gratuite exigée" if voeu == "exigence" else "Préférence pour une IA gratuite"
+        try:
+            niveau = niveau_voeu(voeu, demande)
+            try:
+                choix = cadreur(self.pool, voeu, niveau)
+            except AgentError as exc:
+                if voeu == "exigence":
+                    return (f"{cas} : la demande attendra, aucune IA gratuite ne peut la cadrer. "
+                            f"{self.pool.motifs_gratuits(level=niveau)}.")
+                return f"{cas} : aucune IA ne peut cadrer cette demande pour l'instant. {exc}"
+            prevue = f"le cadrage sera confié à {choix.agent.label}, niveau {LEVELS.get(choix.level, choix.level)}"
+            if choix.reason.startswith(PREFERENCE_NON):
+                return f"{cas} non applicable : {prevue}. Pourquoi : {self.pool.motifs_gratuits(level=niveau)}."
+        except Exception as exc:      # l'état des IA illisible ne bloque jamais la saisie, mais il est dit
+            return f"{cas} : état des IA illisible pour l'instant ({type(exc).__name__}), rien n'a été envoyé."
+        return f"{cas} : {prevue}." + (" Aucune IA payante ne sera appelée." if voeu == "exigence" else "")
 
     # Ce qui se sait sans ouvrir le dossier : missions, référentiel et avancement.
     UNREAD = {"tools": [], "tools_error": "", "found": {}, "listing": None, "partial": True,
@@ -1631,7 +1673,7 @@ class CoordinationService:
                 for agent in self.pool.eligible(**need):
                     self.pool.status(agent.id, refresh=True)
             if due and self.pool.select(**need) is None:
-                reset = self.pool.next_reset()
+                reset = self.pool.next_reset(gratuit=need.get("gratuit", ""))     # IA gratuite exigée : seules elles comptent
                 self.runs.update_run(run["id"], resume_at=reset + 60 if reset and reset > now else None)
                 if not reset or reset <= now:
                     self.runs.event(run["id"], "Aucune IA disponible pour l'instant. La mission repartira dès qu'une IA "
