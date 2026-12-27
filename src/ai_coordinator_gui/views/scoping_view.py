@@ -29,7 +29,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
-from ..widgets.facts import constat, fiche, text as fait
+from ..widgets.facts import Synthese, constat, fiche, text as fait
 from ..widgets.icons import icon
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -397,18 +397,26 @@ class ScopingView(QWidget):
         rule = QFrame()
         rule.setObjectName("HairlineH")
         column.addWidget(rule)
-        column.addWidget(_text(titre(cadrage["idea"], 200), style=f"font-size: 16px; font-weight: 600;"
-                                                             f" color: {PALETTE['text_primary']};"))
-        # L'essentiel d'abord, dans l'ordre des décisions à prendre ; chaque phrase raccourcie est entière dans les détails.
-        attendu = QFrame()
-        attendu.setObjectName("NoticeStrip")
-        inside = QVBoxLayout(attendu)
-        inside.setContentsMargins(12, 8, 12, 10)
-        inside.setSpacing(3)
-        inside.addWidget(_text("Résultat attendu", role="muted"))
-        inside.addWidget(_text(payload["objective"]))
-        column.addWidget(attendu)
         lots = payload.get("lots") or []
+        seul = re.sub(r"^\s*(?:étape\s+)?\d+\s*[.):]\s*", "", service.lot_title(lots[0]), flags=re.I) if service and len(lots) == 1 else ""
+        column.addWidget(_text(seul or titre(cadrage["idea"], 200), style=f"font-size: 16px; font-weight: 600;"
+                                                                         f" color: {PALETTE['text_primary']};"))
+        if seul:
+            column.addWidget(_text("Votre demande : " + titre(cadrage["idea"], 120), role="muted"))
+        # Le même premier regard que pour une mission finie : la conclusion, le résultat attendu, puis ce que l'utilisateur doit faire.
+        ouvertes, manque = len(payload["questions"]), bool(payload["missing_sources"] or not payload["acceptance"])
+        prete = not ouvertes and not manque and lots
+        if cadrage["decision"] is None:
+            synthese = Synthese()
+            synthese.montrer({"ton": "accent" if prete or not (ouvertes or manque) else "status_wait", "volet": "", "points": [],
+                              "titre": "Prête à confirmer" if prete else "Votre réponse est attendue" if ouvertes or manque else "Réponse à lire",
+                              "resultat": payload["objective"],
+                              "suite": "À vous : confirmez, ou répondez. Aucune décision supplémentaire." if prete else
+                              f"À vous : {'répondez à la question' if ouvertes == 1 else f'répondez aux {ouvertes} questions'} ci-dessous." if ouvertes else
+                              "À vous : complétez ce qui manque, ci-dessous." if manque else "Aucune modification n'est prévue."})
+            column.addWidget(synthese)
+        else:
+            column.addWidget(_text(payload["objective"]))
         for problem, values in (("Informations indispensables manquantes", payload["missing_sources"]),
                                 ("Critères de réussite absents", [] if payload["acceptance"] else
                                  ["Demandez-les dans votre réponse : sans eux, rien ne peut être confirmé."])):
@@ -416,8 +424,6 @@ class ScopingView(QWidget):
                 column.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
                 column.addWidget(_text("\n".join(f"•  {v}" for v in values)))
         self._decisions(column, cadrage, service)
-        if not payload["questions"] and not payload["missing_sources"] and payload["acceptance"] and lots and cadrage["decision"] is None:
-            column.addWidget(constat("Aucune décision supplémentaire : il reste à confirmer, ou à répondre."))
         column.addWidget(_text("Travail proposé", role="sectionTitle"))
         titles = [re.sub(r"^\s*(?:étape\s+)?\d+\s*[.):]\s*", "", service.lot_title(v) if service else v, flags=re.I) for v in lots]
         column.addWidget(_text("\n".join(f"{n}.  {v}" if n <= min(4, len(titles)) else f"•  {v}"

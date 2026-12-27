@@ -155,7 +155,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.view._proposition(QVBoxLayout(page), self.view._dernier, self.vm.coordination)
         textes = [w.text() for w in page.findChildren(QLabel)]
         self.assertTrue(any(t.startswith("1.  Réécrire add\n2.  Vérifier") for t in textes), textes)
-        self.assertTrue(any(t.startswith("Aucune décision supplémentaire") for t in textes))
+        self.assertTrue(any(t.endswith("Aucune décision supplémentaire.") for t in textes))
         self.view._afficher()
 
     def test_les_tests_sont_essayes_avant_la_confirmation(self) -> None:
@@ -295,7 +295,8 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(run["state"], "delivered", run["message"])
         self.assertEqual(self.win.missions_view.metrics["progress"].text(), "100 %")
         shown = {k: not c.isHidden() for k, c in self.win.missions_view.cells.items()}
-        self.assertEqual(shown, {"elapsed": True, "left": False, "cost": False, "action": False})
+        self.assertEqual(shown, {"elapsed": False, "left": False, "cost": False, "action": False})
+        self.assertIn("  ·  ", self.win.missions_view.steps_count.text())      # la durée suit le déroulement, sous la synthèse
         self.assertTrue(self.win.missions_view.numbers.isHidden())
         with self.vm.coordination.runs.transaction() as db:
             db.execute("UPDATE runs SET spent=1.5 WHERE id=?", (run_id,))
@@ -451,15 +452,51 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.navigate_to("missions")
         missions._result = None
         missions._controle(run, service.runs.steps(run_id))
+        missions.synthese.montrer(missions._synthese(run, {}))
         QApplication.sendPostedEvents()
-        said = "\n".join(l.text() for l in missions.result.findChildren(QLabel) if l.isVisibleTo(missions.result))
-        for words in ("Aucun essai réel.", "échec : t.py::a", "Critère non confirmé : Prix juste", "Il reste acceptable.", "Contrôle non indépendant"):
-            self.assertIn(words, said)
+        lu = lambda w: "\n".join(l.text() for l in w.findChildren(QLabel) if l.isVisibleTo(w))
+        said, premier = lu(missions.result), lu(missions.synthese)
+        for words in ("échec : t.py::a", "Demande non confirmée : Prix juste", "Il reste acceptable."):
+            self.assertIn(words, said)      # un échec nouveau ouvre le volet de lui-même
+        for words in ("un problème reste à régler", "Aucun essai réel.", "Tests du projet : nouveau", "Demande non confirmée : Prix juste",
+                      "contrôle non indépendant", "À vous : lisez"):
+            self.assertIn(words, premier)
+        self.assertNotIn("pytest", premier)
         self.assertIn("n'est pas indépendant", service.mise_en_garde(run))
         self.assertEqual(service.mise_en_garde({**run, "review": {"independent": True}}), "")
         self.assertTrue(missions.steps_box.isHidden() and not missions.steps_link.isHidden())
         missions.steps_link.click()
         self.assertFalse(missions.steps_box.isHidden())
+
+    def test_la_synthese_suit_le_meme_principe_dans_chaque_etat(self) -> None:
+        """QF9 : une conclusion, au plus trois points, une action ; jamais une commande, et « livrée » n'est pas « intégrée »."""
+        service, engine = self.vm.coordination, self.vm.coordination.engine
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        frame = self.agent.frame
+        self.agent.frame = lambda c, p: frame(c, p) | {"questions": []}
+        run_id = service.confirm(service.reflect(key, str(self.root), "Rends add plus claire"), key, str(self.root), "")
+        self.attendre(lambda: not service.executing(run_id))
+        base = service.runs.run(run_id)
+        controle = {"agent": "claude", "independent": True, "summary": "Fait. Bien. Long.", "issues": [], "criteria": []}
+        ancien = {"command": r"C:\\x\\python.exe -m pytest -q", "status": "failed", "output": "", "code": 1, "duration_s": 1.0, "deja_avant": ["t.py::a"]}
+        dire = lambda trust=None, **k: service.synthese({**base, "review": controle, "tests": {"results": []}, "accepted": None, **k}, trust)
+        self.assertEqual((dire()["titre"], dire()["ton"], dire()["resultat"]), ("Livrée et contrôlée", "status_ok", "Fait. Bien."))
+        self.assertIn("n'a pas changé", dire()["suite"])
+        deja = dire(tests={"results": [ancien, ancien]})
+        self.assertEqual((deja["ton"], sum("déjà avant" in p for p, _ in deja["points"])), ("status_ok", 1))      # dit une fois, pas par commande
+        self.assertEqual(dire(tests={"results": [{**ancien, "deja_avant": [], "nouveaux": ["t.py::b"]}]})["ton"], "status_alert")
+        self.assertEqual(dire(tests={"results": [{**ancien, "deja_avant": []}]})["ton"], "status_alert")      # origine inconnue : jamais rassurant
+        self.assertEqual(dire(review={**controle, "independent": False})["ton"], "status_wait")
+        self.assertIn("bloquée", dire({"bloque": True})["suite"])
+        self.assertIn("Aucun contrôle", dire(review=None)["points"][0][0])
+        self.assertEqual(dire(state="cancelled")["titre"], "Mission arrêtée")
+        self.assertEqual(dire(head_sha=base["base_sha"])["titre"], "Terminée, sans changement")
+        self.assertIsNone(dire(state="running"))
+        self.assertFalse([p for vue in (deja, dire()) for p, _ in vue["points"] if ".exe" in p or "pytest" in p])
+        with patch.object(engine, "integrated", return_value="Intégré dans main."):
+            self.assertEqual((dire()["titre"], dire()["suite"]), ("Intégrée à votre projet", "Aucune action requise."))
+            reserve = dire(accepted={"commit": base["head_sha"], "reserves": ["x"]})
+            self.assertEqual((reserve["titre"], reserve["ton"]), ("Intégrée à votre projet, avec des réserves", "status_wait"))
 
     def test_les_tests_lances_a_la_main_s_arretent_et_leur_detail_nomme_la_version(self) -> None:
         import sys

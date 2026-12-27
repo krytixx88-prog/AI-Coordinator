@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import chiffres, constat, text as fait, vider
+from ..widgets.facts import Synthese, chiffres, constat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..workers import TaskRunner, apart
@@ -88,7 +88,7 @@ def left_text(overview: dict) -> str:
     return f"{low} à {high} min" if low else f"Moins de {high} min"
 
 
-ENTIERS = ("Suite du résumé du contrôle", "Remarques en entier", "Référentiel concerné")     # la suite d'un texte visible reste à côté de lui
+ENTIERS = ("Référentiel concerné",)     # ce que la mission change au référentiel reste à côté de la synthèse
 
 
 class StepRow(QWidget):
@@ -246,9 +246,10 @@ class MissionsView(QWidget):
         body.addLayout(top)
         self.title = label("", "sectionTitle")
         body.addWidget(self.title)
+        self.synthese = Synthese()      # mission finie : la conclusion d'abord ; en cours ou en attente, le bandeau ci-dessous tient ce rôle
+        body.addWidget(self.synthese)
         # La demande telle qu'elle a été écrite, avec les réponses et décisions
         self.request = DisclosureRow("Lire la demande complète", show_top_hairline=False)
-        body.addWidget(self.request)
 
         # Ce qui se passe vraiment maintenant, ou ce qui est attendu et pourquoi
         self.now = QFrame()
@@ -300,6 +301,7 @@ class MissionsView(QWidget):
             "Fourchette tirée des missions déjà faites sur ce projet. Absente tant qu'elle serait trop incertaine.")
         self.metrics["elapsed"].setToolTip("Temps de travail de la mission, sans le cadrage ni les pauses.")
         self.metrics["cost"].setToolTip("Dépense constatée en plus de vos abonnements.")
+        self.progress = [self.metrics["progress"], self.bar]
         body.addLayout(metrics)
         self.notice = label()
         self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -315,6 +317,7 @@ class MissionsView(QWidget):
         body.addWidget(self.result)
         body.addWidget(self.trust_text)
         body.addWidget(self.trust)
+        body.addWidget(self.request)
         self._trust, self._trust_runner = None, TaskRunner(self)
         self._deep_control = None
         self._deep_runner, self.deep_text = TaskRunner(self), label("", "subtitle")
@@ -473,7 +476,7 @@ class MissionsView(QWidget):
                 "Sans changement" if run["state"] == "delivered" else RUN_STATES[run["state"]])
             planned = service.planned_control(run["id"])
             line = QHBoxLayout()
-            line.addWidget(label(f"{datetime.fromtimestamp(run['created_at']):%d/%m %H:%M} · {state} · {service.lot_title(run['title'])}"
+            line.addWidget(label(f"{datetime.fromtimestamp(run['created_at']):%d/%m %H:%M} · {state} · {service.titre(run)}"
                                  + (f" · contrôle indépendant programmé {_quand(planned)}" if planned else ""), "subtitle"), 1)
             button = link("Ouvrir")
             button.clicked.connect(lambda _checked=False, i=run["id"]: self.ouvrir(i))
@@ -494,7 +497,7 @@ class MissionsView(QWidget):
 
     def _entree(self, run: dict) -> str:
         when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")
-        return f"{when} · {RUN_STATES[run['state']]} · {self._vm.coordination.lot_title(run['title'])}"
+        return f"{when} · {RUN_STATES[run['state']]} · {self._vm.coordination.titre(run)}"
 
     def _choisir(self, index: int) -> None:
         self._run_id = self.choice.itemData(index)
@@ -525,10 +528,13 @@ class MissionsView(QWidget):
                 self.request.body_layout.addWidget(said)
             self.commands_text.setText("Tests lancés par le coordinateur : " + (service.run_commands(run["id"]) or "aucun")
                                        + f"\nMission {run['id']}, branche {run['branch']}")
-        self.title.setText(service.lot_title(run["title"]))
+        self.title.setText(service.titre(run))
         self.choice.setItemText(self.choice.currentIndex(), self._entree(run))
         self.metrics["progress"].setText(f"{view['progress']} %")
-        self.metrics["elapsed"].setText(duration_text(view["elapsed"]))
+        fini = state in ("delivered", "cancelled")      # « 100 % » dirait une exécution, pas une réussite
+        for widget in self.progress:
+            widget.setVisible(not fini)
+        self._mesure("elapsed", "" if fini else duration_text(view["elapsed"]))
         self._mesure("left", left_text(view))
         self.bar.setValue(view["progress"])
         needs_user = state in ("attention", "suspended")
@@ -538,7 +544,7 @@ class MissionsView(QWidget):
         self.state.setStyleSheet(f"color: {PALETTE[tone + '_fg']}; background: {PALETTE[tone + '_bg']};"
                                  "border-radius: 8px; padding: 2px 8px; font-size: 12px;")
         self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")
-        self.steps_count.setText(count_text(steps))
+        self.steps_count.setText(count_text(steps) + (f"  ·  {duration_text(view['elapsed'])}" if state in ("delivered", "cancelled") else ""))
         self._mesure("action", "" if current["action"] == "Aucune" else current["action"])
         self.now.setVisible(current["kind"] != "fin")
         self.now_title.setText(current["title"])
@@ -553,7 +559,7 @@ class MissionsView(QWidget):
         events = service.runs.events(self._run_id)
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
         joined, sent = service.engine.integrated(run["id"]), service.engine.sent(run["id"])
-        text = "\n".join(filter(None, (joined and joined + " C'est l'état de ce PC." or (run["message"] if current["kind"] == "fin" else ""),
+        text = "\n".join(filter(None, (joined and joined + " C'est l'état de ce PC." or (run["message"] if current["kind"] == "fin" and state == "cancelled" else ""),
                                        sent and sent + " Sur le dépôt distant, elle reste à fusionner séparément.")))
         self.notice.setText(text.strip())
         self.notice.setVisible(bool(text.strip()))
@@ -581,6 +587,7 @@ class MissionsView(QWidget):
         self._controle(run, steps)
         self._fiabilite(delivered)
         trust = (self._trust or (None, None))[1] or {}
+        self.synthese.montrer(self._synthese(run, trust))
         waiting = trust.get("attente", "") if delivered and not self._deep_runner.busy() else ""
         self.wait_text.setText(waiting)
         self.wait_text.setVisible(bool(waiting))
@@ -599,6 +606,14 @@ class MissionsView(QWidget):
         if trust.get("bloque"):
             self.buttons["integrate"].setEnabled(False)
             self.buttons["publish"].setEnabled(False)
+
+    def _synthese(self, run: dict, trust: dict) -> dict | None:
+        """Le service dit les faits ; ici, seuls les balises et la longueur sont adaptés à un coup d'œil."""
+        vue = self._vm.coordination.synthese(run, trust)
+        if vue:
+            vue["resultat"] = sans_balises(vue["resultat"])
+            vue["points"] = [(phrase(said), tone) for said, tone in vue["points"]]
+        return vue
 
     def _choix(self, run: dict | None) -> None:
         """La décision expliquée ; le bouton conseillé est le seul mis en avant."""
@@ -641,47 +656,39 @@ class MissionsView(QWidget):
         self._result, service = key, self._vm.coordination
         found = service.controle(run) | service.restitution(run)
         vider(self.result_layout)
-        head = QHBoxLayout()
-        head.addWidget(label("Résultat du contrôle", "sectionTitle"), 1)
-        alone = QLabel("Contrôle indépendant" if found["independant"] else "Contrôle non indépendant")
-        alone.setToolTip(f"Relu par {found['agent']}." + ("" if found["independant"] else " La même IA a réalisé tout ou partie du travail."))
-        tone = "success" if found["independant"] else "warning"
-        alone.setStyleSheet(f"color: {PALETTE[tone + '_fg']}; background: {PALETTE[tone + '_bg']}; border-radius: 8px; padding: 2px 8px; font-size: 12px;")
-        head.addWidget(alone)
-        self.result_layout.addLayout(head)
         self.result_layout.addWidget(chiffres([
             (f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
             (f"{found['verifications']}/{found['lancees']}", "Vérifications réussies", "status_ok" if found["verifications"] == found["lancees"] else "status_alert")
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
             (str(found["bloquants"]), "Défaut bloquant signalé" if found["bloquants"] < 2 else "Défauts bloquants signalés", "status_alert" if found["bloquants"] else "text_primary"),
             (str(len(found["remarques"])), "Remarque" if len(found["remarques"]) < 2 else "Remarques", "status_wait" if found["remarques"] else "text_primary")]))
-        # Rien de grave ne se replie : ni un échec, ni un défaut, ni un critère non confirmé.
-        resume = [p for p in PHRASES.split(found["resume"]) if p]
-        if resume:
-            resume = [sans_balises(p) for p in resume]
-            resume = [" ".join(resume)] if len(found["resume"]) <= 500 else resume       # ses limites sont souvent à la fin
-        for said, neuf in found["echecs"]:
-            self.result_layout.addWidget(constat(said, "status_alert" if neuf else "status_wait"))
-        for issue in found["graves"]:
-            self.result_layout.addWidget(constat(sans_balises(issue["description"]), "status_alert"))
-        for item in found["ouverts"]:
-            self.result_layout.addWidget(constat("Critère non confirmé : " + sans_balises(item["criterion"]), "status_wait"))
-        for issue in found["remarques"]:
-            self.result_layout.addWidget(constat(phrase(issue["description"]), "status_wait"))
+        # La synthèse dit déjà ce qui compte ; ici, chaque anomalie en entier, avec la commande qui la prouve.
+        resume = [sans_balises(p) for p in PHRASES.split(found["resume"]) if p]
+        anomalies = service.anomalies(run)
+        lignes = [(said, preuve, tone) for said, preuve, tone in anomalies]
+        lignes += [(sans_balises(i["description"]), i.get("file") or "", "status_alert") for i in found["graves"]]
+        lignes += [("Demande non confirmée : " + sans_balises(c["criterion"]), sans_balises(c.get("evidence") or ""), "status_wait") for c in found["ouverts"]]
+        lignes += [(sans_balises(i["description"]), i.get("file") or "", "text_secondary") for i in found["remarques"]]
         if found["imprevus"]:
-            self.result_layout.addWidget(constat("Hors prévision du plan : " + ", ".join(found["imprevus"]), "status_wait"))
-        if resume:      # les faits mesurés d'abord, puis l'avis de l'IA qui contrôle
-            self.result_layout.addWidget(label("Avis du contrôle", "muted"))
-            self.result_layout.addWidget(fait(" ".join(resume[:2])))
-        longues = [i["description"] for i in found["remarques"] if phrase(i["description"]).endswith("…")]
+            lignes.append(("Fichiers modifiés hors prévision du plan : " + ", ".join(found["imprevus"]), "", "status_wait"))
+        if lignes:
+            volet = DisclosureRow("Anomalies et remarques", meta=str(len(lignes)))
+            for said, preuve, tone in lignes:
+                volet.body_layout.addWidget(constat(said, tone))
+                if preuve:
+                    detail = fait(preuve, "subtitle")
+                    detail.setContentsMargins(26, 0, 0, 4)
+                    volet.body_layout.addWidget(detail)
+            volet.set_expanded(any(tone == "status_alert" for *_, tone in lignes))      # rien de grave ne reste replié
+            self.result_layout.addWidget(volet)
         fichiers = list(dict.fromkeys(f for s in steps for f in (s["detail"] or {}).get("files", [])))
         agents = [f"{s['title']} : {service.agent_label(s['agent'])}" + (f" · {s['model']}" if s.get("model") else "") for s in steps if s["agent"]]
         preuves = DisclosureRow("Preuves et détails techniques", meta=", ".join(filter(None, (
             f"{len(found['remplis'])} critères remplis" if len(found["remplis"]) > 1 else "", plural(len(fichiers), "fichier") if fichiers else ""))))
-        for title, lines in (("Suite du résumé du contrôle", resume[2:]), ("Remarques en entier", longues),
+        for title, lines in (("Avis complet du contrôle", resume), ("Vérifications lancées", [f"{service.engine.shown_command(run, r)} : {service.engine._verdict(run, r)}" for r in (run["tests"] or {}).get("results", [])]),
                              ("Référentiel concerné", found["referentiel"]), ("Critères remplis", [c["criterion"] for c in found["remplis"]]), ("Fichiers modifiés", fichiers),
                              ("Agents et modèles utilisés", agents), ("Temps et jetons par étape", service.couts(run, steps)),
-                             ("Traçabilité technique", [f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
+                             ("Traçabilité technique", [run["message"], f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
             if lines:
                 row = DisclosureRow(title, meta=str(len(lines)) if title != "Traçabilité technique" else "")
                 for value in lines:
@@ -691,8 +698,9 @@ class MissionsView(QWidget):
 
     def _fiabilite(self, delivered: bool) -> None:
         run_id, service = self._run_id, self._vm.coordination
-        for widget in (self.trust, self.trust_text):
-            widget.setVisible(delivered and self._trust is not None and bool(self._trust[1]))
+        lu = delivered and self._trust is not None and bool(self._trust[1])
+        self.trust.setVisible(lu)
+        self.trust_text.setVisible(bool(lu and self._trust[1]["bloque"]))      # sans contradiction, son résumé attend dans le volet
         self.deep_text.setVisible(delivered and bool(self.deep_text.text()))
         if not delivered or self._trust is not None or self._trust_runner.busy():
             return
@@ -706,6 +714,8 @@ class MissionsView(QWidget):
             self.trust_text.setText(found["resume"])
             self.trust_text.setStyleSheet(f"color: {PALETTE['danger_fg']};" if found["bloque"] else "")
             self.trust.clear_body()
+            if not found["bloque"]:
+                self.trust.body_layout.addWidget(label(found["resume"], "subtitle"))
             order = list(LEVELS)
             for point in sorted(found["points"], key=lambda p: order.index(p["niveau"])):
                 word, tone = LEVELS[point["niveau"]]
@@ -730,7 +740,9 @@ class MissionsView(QWidget):
 
     def _activite(self, events: list[dict]) -> None:
         self.activity.setVisible(bool(events))
-        self.activity_btn.setVisible(len(events) > 2)
+        fini = self._shown is not None and self._shown[1] in ("delivered", "cancelled")      # la synthèse a déjà dit la fin
+        self.activity_btn.setVisible(fini or len(events) > 2)
+        self.activity_card.setVisible(self._all_events or not fini)
         self.activity_btn.setText("Réduire" if self._all_events else f"Tout afficher ({len(events)})")
         rows = self.activity_card.layout()
         while rows.count():

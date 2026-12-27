@@ -61,6 +61,50 @@ def constat(value: str, tone: str = "status_ok") -> QWidget:
     return box
 
 
+TEINTES = {"status_ok": ("valide", "success"), "status_wait": ("attente", "warning"), "status_alert": ("echec", "danger"), "accent": ("note", "running"),
+           "text_secondary": ("note", "neutral")}
+
+
+class Synthese(QFrame):
+    """Le premier regard, le même partout : la conclusion, le résultat, au plus trois points, puis ce que l'utilisateur doit faire.
+    Le détail technique n'entre jamais ici : il reste dans les volets placés dessous."""
+
+    LIMITE = 3
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("Synthese")
+        self.column = QVBoxLayout(self)
+        self.column.setContentsMargins(14, 12, 14, 12)
+        self.column.setSpacing(8)
+        self._vu = None
+
+    def montrer(self, vue: dict | None) -> None:
+        self.setVisible(bool(vue))
+        if vue == self._vu or not vue:
+            return
+        self._vu = vue
+        vider(self.column)
+        mark, famille = TEINTES[vue["ton"]]
+        self.setStyleSheet(f"QFrame#Synthese {{ background: {PALETTE[famille + '_bg']}; border: none; border-left: 3px solid {PALETTE[vue['ton']]}; border-radius: 0px; }}")
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        sign = QLabel()
+        sign.setPixmap(pixmap(mark, PALETTE[vue["ton"]], 18))
+        head.addWidget(sign, 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(text(vue["titre"], "sectionTitle", vue["ton"]), 1)
+        self.column.addLayout(head)
+        if vue.get("resultat"):
+            self.column.addWidget(text(vue["resultat"]))
+        points = vue.get("points") or []
+        for said, tone in points[:self.LIMITE]:
+            self.column.addWidget(constat(said, tone))
+        if len(points) > self.LIMITE:
+            self.column.addWidget(text(f"Et {len(points) - self.LIMITE} de plus, dans « {vue['volet']} ».", "subtitle"))
+        if vue.get("suite"):
+            self.column.addWidget(text(vue["suite"], "cardTitle"))
+
+
 NOMS = {"5 h": "Quota 5 h", "semaine": "Quota hebdomadaire", "mois": "Quota mensuel"}
 
 

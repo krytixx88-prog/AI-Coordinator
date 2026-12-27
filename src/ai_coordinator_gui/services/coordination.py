@@ -1660,6 +1660,83 @@ class CoordinationService:
                 "remplis": [c for c in criteres if c["status"] == "met"], "ouverts": [c for c in criteres if c["status"] != "met"],
                 "independant": review.get("independent"), "agent": self.agent_label(review["agent"]) if review.get("agent") else ""}
 
+    @staticmethod
+    def verification(run: dict, result: dict) -> str:
+        """Le nom d'une vérification tel que l'utilisateur le comprend ; sa commande exacte reste dans les détails."""
+        command = result["command"].lower()
+        if result.get("tool") and result["tool"].lower() != "compileall":
+            return f"Analyse du code ({result['tool']})"
+        if re.search(r"\bruff|\beslint|\bflake8|\bmypy|\bpylint|\bclippy", command):
+            return "Analyse du code"
+        if re.search(r"compileall|\btsc\b|\bbuild\b", command):
+            return "Compilation"
+        if re.search(r"pytest|unittest|\btests?\b|vitest|jest", command):
+            return "Tests du projet"
+        return "Vérification complémentaire"
+
+    def titre(self, run: dict) -> str:
+        """Titre court et complet : celui de l'étape quand il n'y en a qu'une, sinon le début de l'objectif."""
+        lots = {lot["lot"]: lot["title"] for lot in run.get("plan") or [] if lot.get("title")}
+        return re.sub(r"^\d+\.\s*", "", next(iter(lots.values()))) if len(lots) == 1 else self.lot_title(run["title"])
+
+    def anomalies(self, run: dict) -> list[tuple[str, str, str]]:
+        """[(ce que c'est, commande et verdict, teinte)] : une seule source pour la synthèse et pour le volet « Anomalies »."""
+        found = []
+        for r in (run["tests"] or {}).get("results", []):
+            if r["status"] == "passed":
+                continue
+            verdict = self.engine._verdict(run, r)
+            ancien = verdict.startswith("aucun")
+            quoi = "déjà présent avant la mission, rien de plus" if ancien else (
+                "nouveau, apparu pendant la mission" if r.get("nouveaux") or "de plus" in verdict else "échec, origine non établie")
+            found.append((f"{self.verification(run, r)} : {quoi}.", f"{self.engine.shown_command(run, r)} : {verdict}", "text_secondary" if ancien else "status_alert"))
+        return found
+
+    def synthese(self, run: dict, trust: dict | None = None) -> dict | None:
+        """La conclusion d'une mission finie, dite une fois : verdict, résultat, points qui comptent, action. Faits enregistrés, aucune IA."""
+        if run["state"] == "cancelled":
+            return {"ton": "text_secondary", "titre": "Mission arrêtée", "resultat": "", "points": [], "volet": "Anomalies et remarques",
+                    "suite": "Aucune action requise. Rien n'a été ajouté à votre projet."}
+        if run["state"] != "delivered":
+            return None
+        if run["head_sha"] == run["base_sha"]:
+            return {"ton": "text_secondary", "titre": "Terminée, sans changement", "resultat": run["message"], "points": [], "volet": "Anomalies et remarques",
+                    "suite": "Aucune action requise."}
+        vu, anomalies = self.controle(run), self.anomalies(run)
+        nouvelles = [a for a in anomalies if a[2] == "status_alert"]
+        acceptees = set((run.get("accepted") or {}).get("reserves") or []) if (run.get("accepted") or {}).get("commit") == run["head_sha"] else set()
+        points = [(a[0], a[2]) for a in nouvelles]
+        points += [(i.get("consequence") or i["description"], "status_alert") for i in vu["graves"]]
+        points += [(f"Demande non confirmée : {c['criterion']}", "status_wait") for c in vu["ouverts"]]
+        if acceptees:
+            points.append((f"Réserves que vous avez acceptées : {len(acceptees)}.", "status_wait"))
+        if not run["review"]:
+            points.append(("Aucun contrôle n'a relu ce résultat.", "status_wait"))
+        elif not vu["independant"]:
+            points.append((f"Relu par {vu['agent']}, qui a aussi fait tout ou partie du travail : contrôle non indépendant.", "status_wait"))
+        else:
+            points.append((f"Relu par {vu['agent']}, qui n'a rien écrit : contrôle indépendant.", "status_ok"))
+        if len(nouvelles) < len(anomalies):
+            points.append(("Certaines vérifications échouaient déjà avant la mission. Rien de plus depuis.", "text_secondary"))
+        bloque = bool((trust or {}).get("bloque"))
+        if bloque:
+            points.insert(0, ("Le rapport contredit les faits enregistrés : ne vous y fiez pas.", "status_alert"))
+        resume = [p for p in re.split(r"(?<=[.!?])\s+", vu["resume"]) if p]
+        joined, sent = self.engine.integrated(run["id"]), self.engine.sent(run["id"])
+        rouge = any(tone == "status_alert" for _, tone in points)
+        ambre = any(tone == "status_wait" for _, tone in points)
+        if joined:
+            titre, ton = "Intégrée à votre projet" + (", avec des réserves" if rouge or acceptees or vu["ouverts"] else ""), "status_wait" if rouge or acceptees or vu["ouverts"] else "status_ok"
+            suite = "Aucune action requise." + (" Sur le dépôt distant, elle reste à fusionner séparément." if sent else "")
+        elif rouge:
+            titre, ton, suite = "Livrée, mais un problème reste à régler", "status_alert", "À vous : lisez le point signalé avant d'intégrer. Votre projet n'a pas changé."
+        else:
+            titre, ton = ("Livrée, avec un point à connaître" if ambre else "Livrée et contrôlée"), "status_wait" if ambre else "status_ok"
+            suite = "À vous : intégrez ce résultat s'il vous convient. Votre projet n'a pas changé." + (" La branche est déjà envoyée au dépôt distant." if sent else "")
+        if bloque:
+            suite = "L'intégration est bloquée. Votre projet n'a pas changé."
+        return {"ton": ton, "titre": titre, "resultat": " ".join(resume[:2]), "points": points, "suite": suite, "volet": "Anomalies et remarques"}
+
     def restitution(self, run: dict) -> dict:
         """Ce qui doit rester sous les yeux en plus du contrôle : échecs, fichiers imprévus, référentiel concerné."""
         return {"echecs": [(f"{self.engine.shown_command(run, r)} : {(dit := self.engine._verdict(run, r))}", dit.startswith("échec")) for r in (run["tests"] or {}).get("results", []) if r["status"] != "passed"],

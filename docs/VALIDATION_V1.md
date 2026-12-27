@@ -1230,6 +1230,17 @@ Vos trois observations reportées sont dans la [rc19 installée](PACKAGING_V1.md
 
 Vérifié : 64 tests de l'écran sur 64, dont quatre nouveaux ; écrans relus sur une copie des vraies données, puis cadrage et bandeau vus dans la rc19 installée pendant une mission réelle. Aide cyan et harmonisation fine : après la V1. **QF9 attend votre avis.**
 
+#### QF9, principe d'affichage commun, 27 décembre 2026
+**QF9 reste ouvert, décision de l'utilisateur** : corriger le principe d'affichage, pas chaque message. Constat sur la rc19 : commandes de tests brutes au premier plan, titre coupé, « 100 % » avant toute conclusion, mêmes faits répétés quatre fois.
+
+**Règle unique** (`Synthese`, dans `widgets/facts.py`), au même endroit sur la proposition et sur la mission finie :
+1. une conclusion et sa couleur ; « livrée » n'est jamais dite « intégrée » ;
+2. le résultat, en deux phrases au plus ;
+3. trois points au plus, les plus graves d'abord ; le reste est compté ;
+4. ce que l'utilisateur doit faire, ou « Aucune action requise ».
+
+Jamais de commande, de branche ni de nom de fichier de tests dans cette synthèse. Dessous, repliés : « Anomalies et remarques », avec la commande qui prouve chaque point, puis « Preuves et détails techniques ». Le premier s'ouvre seul s'il contient un problème grave. Titre : celui de l'étape quand il n'y en a qu'une. Une mission en cours ou en attente garde son bandeau. Pas de nouvel appel à une IA, design inchangé. **Dans le code, pas encore installé** ; avis de l'utilisateur attendu.
+
 #### Risques restants de MXC, acceptés (QF8)
 **Décision de l'utilisateur, 27 décembre 2026** : « J'accepte les trois risques résiduels de QF8 avec les mesures de protection et de surveillance proposées. » L'accord porte sur le tableau ci-dessous, tel que présenté, et tient tant que ces faits tiennent. **QF8 est qualifié** : le constat en mission réelle était déjà [favorable](#mission-machine-isolée-résultat-du-27-décembre-2026).
 
