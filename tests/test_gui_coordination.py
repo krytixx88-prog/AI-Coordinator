@@ -111,6 +111,53 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertEqual(row.status.text(), expected, (more, mission))
             self.assertEqual("travail commencé conservé" in row.agent.text(), expected == "Interrompue")
 
+    def test_un_echec_est_explique_sans_ouvrir_les_details(self) -> None:
+        service = self.vm.coordination
+        echec = {"command": "x", "code": 1, "output": "", "status": "failed"}
+        tests = lambda *r: {"kind": "tests", "state": "completed", "detail": {"results": list(r)}}
+        run = lambda etat: {"id": "m", "state": etat, "baseline": [], "tests": {}}
+        fix = {"kind": "correction", "state": "running", "detail": None}
+        dit = lambda etat, step, *autres: service.explication(run(etat), [step, *autres], step)
+        self.assertIsNone(dit("running", tests({**echec, "status": "passed"})))
+        nouveau = dit("running", tests({**echec, "nouveaux": ["a"]}), fix)
+        self.assertEqual(nouveau[:2], ("Nouvel échec", "status_alert"))
+        self.assertIn("en cours", nouveau[2])
+        ancien = dit("delivered", tests({**echec, "nouveaux": [], "deja_avant": ["a"]}))
+        self.assertEqual(ancien[:2], ("Rien de nouveau", "status_wait"))
+        self.assertIn("Aucune action requise", ancien[2])
+        doute = dit("delivered", tests(echec))
+        self.assertIn("Origine non établie", doute[2])       # ni nouveau ni ancien sans preuve
+        self.assertNotIn("Aucune action", doute[2])
+        self.assertIn("Votre décision", dit("attention", tests(echec))[2])
+        self.assertIn("n'en est pas la cause", dit("running", {**tests(echec), "kind": "baseline"})[2])
+
+    def test_l_etape_suivante_est_annoncee_selon_le_plan(self) -> None:
+        suite = self.vm.coordination._suite
+        etape = lambda kind, state="pending", title="T": {"kind": kind, "state": state, "title": title}
+        self.assertEqual(suite([etape("development", "running"), etape("tests", title="Vérifications")], [etape("development")]), "→ Ensuite : Vérifications.")
+        self.assertIn("selon le résultat des tests", suite([etape("review")], [etape("tests")]))
+        self.assertIn("selon le résultat du contrôle", suite([etape("delivery")], [etape("review")]))
+        self.assertIn("nouvelles vérifications", suite([etape("delivery")], [etape("correction")]))
+        self.assertEqual(suite([], [etape("delivery")]), "")
+
+    def test_un_seul_bouton_plein_et_les_etapes_numerotees_une_fois(self) -> None:
+        self.questions = []
+        self.envoyer("Rends add plus claire")
+        self.view._dernier["payload"]["lots"][:] = ["1. Réécrire add. Avec soin", "2. Vérifier"]
+        noms = lambda: (self.view.envoyer_btn.objectName(), self.view.confirmer_btn.isEnabled())
+        self.assertEqual(noms(), ("GhostButton", True))
+        self.view.idee_edit.setPlainText("une précision")
+        self.assertEqual(noms(), ("PrimaryButton", False))
+        self.view.idee_edit.clear()
+        from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        page = QWidget()
+        self.addCleanup(page.deleteLater)
+        self.view._proposition(QVBoxLayout(page), self.view._dernier, self.vm.coordination)
+        textes = [w.text() for w in page.findChildren(QLabel)]
+        self.assertTrue(any(t.startswith("1.  Réécrire add\n2.  Vérifier") for t in textes), textes)
+        self.assertTrue(any(t.startswith("Aucune décision supplémentaire") for t in textes))
+        self.view._afficher()
+
     def test_les_tests_sont_essayes_avant_la_confirmation(self) -> None:
         service = self.vm.coordination
         essais = {"ready": True, "collected": 3, "reason": ""}

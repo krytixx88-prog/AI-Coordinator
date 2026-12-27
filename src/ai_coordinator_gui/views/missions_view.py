@@ -122,6 +122,13 @@ class StepRow(QWidget):
         line.addWidget(self.toggle)
         line.addWidget(self.status)
         layout.addLayout(line)
+        self.said = QLabel()      # un échec dit en clair, sans ouvrir les détails
+        self.said.setTextFormat(Qt.TextFormat.PlainText)
+        self.said.setWordWrap(True)
+        self.said.setProperty("role", "subtitle")
+        self.said.setContentsMargins(32, 0, 0, 0)
+        self.said.hide()
+        layout.addWidget(self.said)
         self.detail = QLabel()
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
         self.detail.setWordWrap(True)
@@ -130,7 +137,8 @@ class StepRow(QWidget):
         self.detail.hide()
         layout.addWidget(self.detail)
 
-    def update_step(self, step: dict, agent: str, seconds: float, live: bool = False, mission: str = "") -> None:
+    def update_step(self, step: dict, agent: str, seconds: float, live: bool = False, mission: str = "",
+                    explication: tuple[str, str, str] | None = None) -> None:
         detail = step["detail"] or {}
         mark, text, color = STEP_STATES[step["state"]]
         # Une étape exécutée n'est pas forcément une étape réussie.
@@ -150,6 +158,11 @@ class StepRow(QWidget):
             mark, text, color = "attente", "Interrompue", "status_wait"
         elif step["state"] == "pending" and mission == "cancelled":
             text = "Non commencée"
+        if explication:
+            text, color = explication[:2]
+            mark = "echec" if color == "status_alert" else "attente"
+        self.said.setText(explication[2] if explication else "")
+        self.said.setVisible(bool(explication))
         self.mark.show_state(live and step["state"] == "running", color, mark)
         self.status.setText(text)
         plain = color in ("status_ok", "text_secondary", "text_muted")
@@ -554,7 +567,8 @@ class MissionsView(QWidget):
             if index < len(steps):
                 step = steps[index]
                 spent = step["duration_s"] + (now - step["running_since"] if step["running_since"] else 0)
-                row.update_step(step, service.agent_label(step["agent"]), spent, current["live"], state)
+                row.update_step(step, service.agent_label(step["agent"]), spent, current["live"], state,
+                                service.explication(run, steps, step))
         amount = f"{run['spent']:.2f} €".replace(".", ",") if run["spent"] else ""
         if run["spent_unknown"]:
             amount = f"Inconnu ({run['spent_unknown']})"

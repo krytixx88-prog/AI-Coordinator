@@ -1787,6 +1787,8 @@ class CoordinationService:
                     lines.append(f"Aucun signe d'activité depuis {silence / 60:.0f} min. Sans réponse, "
                                  + ("la commande sera arrêtée." if step["agent"] == "local" else
                                     "une autre IA autorisée prendra le relais."))
+            if not quiet and (suite := self._suite(steps, active)):
+                lines.append(suite)
             return {"kind": "basculement" if relay else "execution", "live": not quiet, "lines": lines, "action": "Aucune",
                     "title": active[0]["title"] if len(active) == 1 else f"{len(active)} étapes en parallèle"}
         if state == "suspended":
@@ -1810,6 +1812,47 @@ class CoordinationService:
             return {"kind": "decision", "title": "Votre décision est nécessaire", "live": False,
                     "action": "Votre décision", "lines": [self.decision(run)["situation"]]}
         return {"kind": "fin", "title": "", "live": False, "action": "Aucune", "lines": [message]}
+
+    @staticmethod
+    def _suite(steps: list[dict], active: list[dict]) -> str:
+        """L'étape d'après, telle que le plan la prévoit ; ce qui dépend d'un résultat est dit ainsi."""
+        kinds = {s["kind"] for s in active}
+        if kinds & {"tests", "review"}:
+            quoi = "des tests" if "tests" in kinds else "du contrôle"
+            return f"→ Ensuite, selon le résultat {quoi} : " + ("contrôle ou corrections." if "tests" in kinds else "livraison ou corrections.")
+        if "correction" in kinds:
+            return "→ Ensuite : nouvelles vérifications, puis nouveau contrôle."
+        suivante = next((s for s in steps if s["state"] == "pending" and s["kind"] != "correction"), None)
+        return f"→ Ensuite : {suivante['title']}." if suivante else ""
+
+    def explication(self, run: dict, steps: list[dict], step: dict) -> tuple[str, str, str] | None:
+        """Un échec en quatre réponses : nouveau ou non, corrigé ou non, la mission continue-t-elle, dois-je agir. Faits enregistrés seulement."""
+        detail = step["detail"] or {}
+        rates = [r for r in detail.get("results", []) if r["status"] not in ("passed", "ready")]
+        demande = detail.get("verdict") == "changes"
+        if step["state"] != "completed" or not rates and not demande:
+            return None
+        etat = run["state"]
+        suite = {"attention": "Votre décision est attendue, en haut de l'écran.", "suspended": "La mission est en pause : la suite est expliquée en haut de l'écran.",
+                 "cancelled": "La mission a été arrêtée.", "delivered": "La mission est allée au bout. Aucune action requise pour cette étape."}.get(
+                     etat, "La mission continue. Aucune action requise.")
+        if step["kind"] == "baseline":
+            return ("Déjà présent avant", "status_wait", f"Constaté avant toute modification : la mission n'en est pas la cause. {suite}")
+        corrige = next((s["state"] for s in steps if s["kind"] == "correction"), "")
+        correction = "Correction automatique en cours. " if corrige == "running" else (
+            "Si nécessaire, une correction automatique suivra. " if etat == "running" else "")
+        if demande:
+            return ("Corrections demandées", "status_wait", f"Le contrôle a relevé des points à corriger. {correction}{suite}")
+        verdicts = [(r, self.engine._verdict(run, r)) for r in rates]
+        neufs = [r for r, v in verdicts if r.get("nouveaux") or "de plus" in v and not v.startswith("aucun")]
+        flous = [r for r, v in verdicts if r not in neufs and not v.startswith("aucun")]
+        if neufs:
+            noms = sum(len(r.get("nouveaux") or [1]) for r in neufs)
+            return ("Nouvel échec" if noms == 1 else "Nouveaux échecs", "status_alert", f"Apparu pendant la mission, absent avant. {correction}{suite}")
+        if flous:
+            return ("Échec constaté", "status_alert", f"Origine non établie : la comparaison avec l'état d'avant n'est pas possible. {correction}"
+                    + ("La mission a été livrée avec ce doute : lisez « Résultat du contrôle » avant d'intégrer." if etat == "delivered" else suite))
+        return ("Rien de nouveau", "status_wait", f"Mêmes remarques qu'avant la mission, aucune de plus. {suite}")
 
     @staticmethod
     def jetons(nombre: float) -> str:
