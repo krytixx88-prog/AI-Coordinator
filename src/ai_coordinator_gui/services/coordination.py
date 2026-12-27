@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -88,29 +89,45 @@ class CoordinationService:
     # ------------------------------------------------------------- agents
 
     def agents(self, *, refresh: bool = False) -> list[dict]:
-        """État mesuré de chaque agent ; peut durer quelques secondes."""
+        """État mesuré de chaque agent, tous lus en même temps ; peut durer quelques secondes."""
         from ressources import MODES, acces, raccordes
 
         known = {sheet["id"] for sheet in raccordes()}
         self.pool.rediscover()
         settings = self.pool.settings()
-        rows = []
-        for agent in list(self.pool.agents.values()):
-            state = self.pool.status(agent.id, refresh=refresh)
-            rows.append({
-                "id": agent.id, "label": agent.label, "provider": agent.provider,
-                "access": agent.access, "note": agent.note, "advanced": agent.advanced,
-                "enabled": settings["enabled"][agent.id],
-                "coordinator": settings["coordinator"] == agent.id,
-                "state": state.state, "detail": state.detail, "quota": state.quota,
-                "models": self._models(agent), "mode": "", "facts": [], "action": None})
-            if agent.id in known:
-                sheet = acces(agent.id)
-                proof, seen = self._proof(agent, sheet)
-                rows[-1].update(mode=MODES[sheet["mode"]], proof=proof,
-                                facts=self._facts(sheet, agent if state.ready else None, refresh),
-                                action=self._next_action(agent, sheet, state, settings["enabled"][agent.id], seen))
-        return rows
+        agents = list(self.pool.agents.values())
+        if not agents:
+            return []
+
+        def lire(agent) -> dict:
+            try:
+                state = self.pool.status(agent.id, refresh=refresh)
+                row = {
+                    "id": agent.id, "label": agent.label, "provider": agent.provider,
+                    "access": agent.access, "note": agent.note, "advanced": agent.advanced,
+                    "enabled": settings["enabled"][agent.id],
+                    "coordinator": settings["coordinator"] == agent.id,
+                    "state": state.state, "detail": state.detail, "quota": state.quota,
+                    "models": self._models(agent), "mode": "", "facts": [], "action": None}
+                if agent.id in known:
+                    sheet = acces(agent.id)
+                    proof, seen = self._proof(agent, sheet)
+                    row.update(mode=MODES[sheet["mode"]], proof=proof,
+                               facts=self._facts(sheet, agent if state.ready else None, refresh),
+                               action=self._next_action(agent, sheet, state, settings["enabled"][agent.id], seen))
+                return row
+            except Exception:
+                # Une IA illisible garde sa ligne ; les autres restent affichables.
+                return {
+                    "id": agent.id, "label": agent.label, "provider": agent.provider,
+                    "access": agent.access, "note": agent.note, "advanced": agent.advanced,
+                    "enabled": settings["enabled"].get(agent.id, False),
+                    "coordinator": settings["coordinator"] == agent.id,
+                    "state": "unknown", "detail": "Illisible pour l'instant", "quota": "Inconnu",
+                    "models": [], "mode": "", "facts": [], "action": None, "proof": ""}
+
+        with ThreadPoolExecutor(max_workers=len(agents)) as executor:
+            return list(executor.map(lire, agents))
 
     def _proof(self, agent, sheet: dict) -> tuple[str, bool]:
         """Meilleure preuve disponible : missions réelles, puis vérification, puis essai de mise au point."""
@@ -201,21 +218,29 @@ class CoordinationService:
              "sources": sheet["sources"], "checked": sheet["verifie"]} for name, provider, sheet in sheets]
             for state, sheets in ressources.autres().items()}
 
+    _releve_lock = threading.Lock()   # Releve.noter relit puis remplace le fichier : une écriture à la fois
+
     def _facts(self, sheet: dict, agent, refresh: bool) -> list[str]:
         """Conditions et offres, relues gratuitement une fois par jour quand l'outil répond."""
         import ressources
         from agents import AgentError
 
         notes = ressources.Releve(self.data_dir / "ressources-relevees.json")
-        if agent and (refresh or not notes.recent(sheet["id"])):
+        due = False
+        if agent:
+            with self._releve_lock:
+                due = refresh or not notes.recent(sheet["id"])
+        if due:
             try:
                 offered = agent.offers()
             except (AgentError, OSError, ValueError):
                 offered = None   # l'état affiché dit déjà ce qui ne répond pas
             if offered:
-                notes.noter(sheet["id"], offered)
+                with self._releve_lock:
+                    notes.noter(sheet["id"], offered)
         lines = [f"Quota : {sheet['quota']}. Données : {sheet['donnees']}."]
-        lines += notes.changements(sheet["id"])
+        with self._releve_lock:
+            lines += notes.changements(sheet["id"])
         if any(old["id"] == sheet["id"] for old in ressources.perimees()):
             lines.append(f"Fiche lue le {sheet['verifie']} : à relire dans ses sources officielles.")
         return lines
