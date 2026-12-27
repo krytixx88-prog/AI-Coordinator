@@ -2,8 +2,12 @@
 import struct
 from pathlib import Path
 
-from ai_coordinator_gui.views.scoping_view import CONSTATS, SECTIONS, VISIBLE, paris, phrase
-from ai_coordinator_gui.views.structure_view import ReferenceTree
+import pytest
+
+pytest.importorskip("PySide6")      # sans l'interface, ce fichier se met de côté au lieu d'empêcher tous les autres de démarrer
+
+from ai_coordinator_gui.views.scoping_view import CONSTATS, SECTIONS, VISIBLE, paris, phrase  # noqa: E402
+from ai_coordinator_gui.views.structure_view import ReferenceTree  # noqa: E402
 
 ICO = Path(__file__).resolve().parents[1] / "src/ai_coordinator_gui/assets/logo.ico"
 
