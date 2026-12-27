@@ -211,7 +211,7 @@ class ScopingView(QWidget):
         self._cadres: dict[int, QFrame] = {}
         self._statut = self._details = None
         self._bloque = self._seul = False
-        self._annonce_pour: tuple | None = None     # (souhait lu, projet) de la dernière annonce
+        self._annonce_pour: tuple | None = None     # (souhait lu, niveau, projet) de la dernière annonce
         self._runner = TaskRunner(self)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -784,13 +784,13 @@ class ScopingView(QWidget):
 
     def _annoncer(self) -> None:
         """Dit avant l'envoi ce qui sera fait d'une IA gratuite demandée. À chaque frappe, seule la lecture des mots
-        tourne ; l'état des IA n'est relu que si le souhait lu ou le projet change."""
-        from agents import voeu_gratuit
+        tourne ; l'état des IA n'est relu que si le souhait lu, le niveau qu'il demande ou le projet change."""
+        from reflection import cle_annonce
 
         texte = self.idee_edit.toPlainText()
         service = self._vm.coordination
         projet = self._projet.coordination_id if self._projet is not None else None
-        cle = (voeu_gratuit(texte), projet)
+        cle = (*cle_annonce(texte), projet)
         if cle == self._annonce_pour:
             return
         self._annonce_pour = cle

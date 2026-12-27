@@ -533,7 +533,7 @@ def test_a_free_agent_not_allowed_is_never_taken(tmp_path):
     assert chef.calls == libre.calls == []
 
 
-def test_a_required_free_agent_never_calls_a_paid_one_and_waits_for_a_free_one(world):
+def test_a_required_free_agent_never_calls_a_paid_one_and_waits_for_a_free_one(world):  # noqa: F811
     import reflection
     from agents import ADVANCED, EXIGENCE, STANDARD, WRITE
     from coordinator import Store
@@ -581,7 +581,7 @@ def test_the_control_of_a_required_free_agent_may_be_its_author_and_a_paid_one_i
     assert chef.calls == libre.calls == []
 
 
-def test_only_the_users_own_messages_count_never_the_framing_it_produced(world):
+def test_only_the_users_own_messages_count_never_the_framing_it_produced(world):  # noqa: F811
     import reflection
     from agents import ADVANCED, AgentPool
     from coordinator import Store
@@ -600,7 +600,7 @@ def test_only_the_users_own_messages_count_never_the_framing_it_produced(world):
     assert chain._voeu(world.runs.run(chain.create(other, world.root, (TEST,)))) == ('', ADVANCED)
 
 
-def test_the_framing_facts_and_the_announcement_name_the_free_agents(world):
+def test_the_framing_facts_and_the_announcement_name_the_free_agents(world):  # noqa: F811
     from agents import STANDARD, AgentStatus
     chef, libre = Scripted('chef'), Scripted('libre', advanced=False)
     libre.subscription, libre.can_write = False, False
@@ -627,3 +627,13 @@ def test_the_framing_facts_and_the_announcement_name_the_free_agents(world):
     assert desk.annonce(world.project, SIMPLE)
     assert 'attendra' in (said := desk.annonce(world.project, simple_required)) and 'libre : indisponible (Hors ligne.)' in said
     assert chef.calls == libre.calls == []
+
+
+def test_the_announcement_follows_the_level_as_the_request_is_typed():
+    """The wish written first, the rest of the request typed after: the page key changes with the level asked."""
+    from agents import ADVANCED, STANDARD
+    from reflection import cle_annonce
+    typed = 'Privilégie une IA gratuite.'
+    assert cle_annonce(typed) == ('preference', STANDARD)
+    assert cle_annonce(typed + ' Fais un audit complet du projet.') == ('preference', ADVANCED)
+    assert cle_annonce('Corrige add.') == ('', ADVANCED)

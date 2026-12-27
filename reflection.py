@@ -171,6 +171,12 @@ def niveau_voeu(voeu, premiere):
     return STANDARD if simple_request(premiere) else ADVANCED
 
 
+def cle_annonce(texte):
+    """(wish, level) on which the announcement before « Envoyer » depends; pure, no AI and no agent state read."""
+    voeu = voeu_gratuit(texte)
+    return voeu, niveau_voeu(voeu, texte)
+
+
 def voeu_cadrage(store, project_id, idea, parent_id=None):
     """(wish, level) from the user's own messages of this conversation only, never from documents or answers."""
     from framing import conversation
