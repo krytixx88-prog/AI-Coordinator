@@ -559,7 +559,7 @@ class MissionsView(QWidget):
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
         joined, sent = service.engine.integrated(run["id"]), service.engine.sent(run["id"])
         text = "\n".join(filter(None, (joined and joined + " C'est l'état de ce PC." or (run["message"] if current["kind"] == "fin" and state == "cancelled" else ""),
-                                       sent and sent + " Sur le dépôt distant, elle reste à fusionner séparément.")))
+                                       sent)))
         self.notice.setText(text.strip())
         self.notice.setVisible(bool(text.strip()))
         while len(self._rows) < len(steps):
@@ -652,45 +652,52 @@ class MissionsView(QWidget):
     def _controle(self, run: dict, steps: list[dict]) -> None:
         """Résultat du contrôle et rapport lisible sur place ; le fichier technique reste accessible."""
         self.result.setVisible(bool(run["review"]))
-        key = (run["id"], run["updated_at"] if "updated_at" in run.keys() else run["state"], len(steps))
+        # Tout ce qui change un constat : sans cela, le volet gardait le premier contrôle pendant que la mission corrigeait.
+        key = (run["id"], run["state"], run["head_sha"], run["corrections"], len(run["controls"] or []), str(run["accepted"]), str((run["review"] or {}).get("commit")),
+               str((run["tests"] or {}).get("commit")), tuple(s["state"] for s in steps), bool(run["review"]) and self._vm.coordination.engine.integrated(run["id"]))
         if not run["review"] or key == self._result:
             return
         self._result, service = key, self._vm.coordination
-        found = service.controle(run) | service.restitution(run)
+        found, bilan = service.controle(run) | service.restitution(run), service.bilan(run, steps)
+        combien = lambda *titres: sum(len(g["lignes"]) for g in bilan["groupes"] if g["titre"] in titres)
+        ouverts, remarques = combien("À régler", "En cours de correction", "Resté ouvert"), combien("Remarques")      # les mêmes comptes que la phrase
         vider(self.result_layout)
         self.result_layout.addWidget(chiffres([
             (f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
             (f"{found['verifications']}/{found['lancees']}", "Vérifications réussies", "status_ok" if found["verifications"] == found["lancees"] else "status_alert")
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
-            (str(found["bloquants"]), "Défaut bloquant signalé" if found["bloquants"] < 2 else "Défauts bloquants signalés", "status_alert" if found["bloquants"] else "text_primary"),
-            (str(len(found["remarques"])), "Remarque" if len(found["remarques"]) < 2 else "Remarques", "status_wait" if found["remarques"] else "text_primary")]))
+            (str(ouverts), "Blocage" if ouverts < 2 else "Blocages", "status_alert" if bilan["ton"] == "status_alert" else "text_primary"),
+            (str(remarques), "Remarque" if remarques < 2 else "Remarques", "text_primary")]))
         # La synthèse dit déjà ce qui compte ; ici, chaque anomalie en entier, avec la commande qui la prouve.
         resume = [sans_balises(p) for p in PHRASES.split(found["resume"]) if p]
-        anomalies = service.anomalies(run)
-        lignes = [(said, preuve, tone) for said, preuve, tone in anomalies]
-        lignes += [(sans_balises(i["description"]), i.get("file") or "", "status_alert") for i in found["graves"]]
-        lignes += [("Demande non confirmée : " + sans_balises(c["criterion"]), sans_balises(c.get("evidence") or ""), "status_wait") for c in found["ouverts"]]
-        lignes += [(sans_balises(i["description"]), i.get("file") or "", "text_secondary") for i in found["remarques"]]
-        if found["imprevus"]:
-            lignes.append(("Fichiers modifiés hors prévision du plan : " + ", ".join(found["imprevus"]), "", "status_wait"))
-        if lignes:
-            volet = DisclosureRow("Anomalies et remarques", meta=str(len(lignes)))
-            for said, preuve, tone in lignes:
-                volet.body_layout.addWidget(constat(said, tone))
-                if preuve:
-                    detail = fait(preuve, "subtitle")
-                    detail.setContentsMargins(26, 0, 0, 4)
-                    volet.body_layout.addWidget(detail)
-            volet.set_expanded(any(tone == "status_alert" for *_, tone in lignes))      # rien de grave ne reste replié
+        if bilan["groupes"]:
+            self.result_layout.addWidget(fait("Anomalies et remarques", "sectionTitle"))
+            self.result_layout.addWidget(constat(bilan["phrase"], bilan["ton"]))
+            self.result_layout.addWidget(fait(bilan["action"], "cardTitle"))
+        for groupe in bilan["groupes"]:
+            volet = DisclosureRow(groupe["titre"], meta=str(len(groupe["lignes"])), meta_color=PALETTE[groupe["ton"]])
+            volet.body_layout.addWidget(fait(groupe["sens"], "subtitle"))
+            natures = {ligne.get("nature", "") for ligne in groupe["lignes"]}
+            details, nature = DisclosureRow("Détails techniques", show_top_hairline=False), "Points mineurs" if natures == {"Points mineurs"} else ""      # seul, ce titre ne dit rien
+            for ligne in groupe["lignes"]:
+                if ligne.get("nature", nature) != nature:
+                    nature = ligne["nature"]
+                    volet.body_layout.addWidget(fait(nature, "cardTitle"))
+                volet.body_layout.addWidget(constat(sans_balises(ligne["dit"]), groupe["ton"]))
+                if ligne["preuve"].strip(" :"):
+                    details.body_layout.addWidget(fait(sans_balises(ligne["preuve"]).strip(" :"), "subtitle"))
+            if details.body_layout.count():
+                volet.body_layout.addWidget(details)
+            volet.set_expanded(groupe["ouvert"])      # rien de grave ne reste replié
             self.result_layout.addWidget(volet)
         fichiers = list(dict.fromkeys(f for s in steps for f in (s["detail"] or {}).get("files", [])))
         agents = [f"{s['title']} : {service.agent_label(s['agent'])}" + (f" · {s['model']}" if s.get("model") else "") for s in steps if s["agent"]]
         preuves = DisclosureRow("Preuves et détails techniques", meta=", ".join(filter(None, (
             f"{len(found['remplis'])} critères remplis" if len(found["remplis"]) > 1 else "", plural(len(fichiers), "fichier") if fichiers else ""))))
-        for title, lines in (("Avis complet du contrôle", resume), ("Vérifications lancées", [f"{service.engine.shown_command(run, r)} : {service.engine._verdict(run, r)}" for r in (run["tests"] or {}).get("results", [])]),
+        for title, lines in (("Avis complet du contrôle", resume), ("Historique des contrôles", bilan["controles"]), ("Vérifications lancées", [f"{service.engine.shown_command(run, r)} : {service.engine._verdict(run, r)}" for r in (run["tests"] or {}).get("results", [])]),
                              ("Référentiel concerné", found["referentiel"]), ("Critères remplis", [c["criterion"] for c in found["remplis"]]), ("Fichiers modifiés", fichiers),
                              ("Agents et modèles utilisés", agents), ("Temps et jetons par étape", service.couts(run, steps)),
-                             ("Traçabilité technique", [run["message"], f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
+                             ("Traçabilité technique", [service.message(run), f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
             if lines:
                 row = DisclosureRow(title, meta=str(len(lines)) if title != "Traçabilité technique" else "")
                 for value in lines:
@@ -832,14 +839,14 @@ class MissionsView(QWidget):
     def _en_entier(reserves: list[str]) -> str:
         return "\n\n".join(reserves)
 
-    def _accord(self) -> bool:
-        """Réserves pas encore acceptées : les montrer, puis noter l'accord. Aucune protection n'est levée."""
+    def _accord(self, title: str, question: str) -> bool:
+        """Un seul accord, qui montre aussi les réserves pas encore acceptées, puis les note. Aucune protection n'est levée."""
         service, run_id = self._vm.coordination, self._run_id
         reserves = service.engine.awaited(run_id)
+        if not self._demander(title, self._enoncer(reserves) + question, self._en_entier(reserves)):
+            return False
         if not reserves:
             return True
-        if not self._demander("Accepter les réserves", self._enoncer(reserves) + "Continuer ?", self._en_entier(reserves)):
-            return False
         done = self._agir(lambda: service.engine.accept_reserves(run_id, reserves))
         self._trust = None
         return done
@@ -847,21 +854,18 @@ class MissionsView(QWidget):
     def _integrer(self) -> None:
         from orchestrator import STABLE, Control
 
-        if not self._accord():
-            return
         engine, run_id = self._vm.coordination.engine, self._run_id
         run = self._vm.coordination.runs.run(run_id)
         if apart(lambda: engine.evolved(run_id)):
-            if not self._demander("Réunir puis intégrer", "Votre projet a changé depuis cette mission. Réunir les deux sur une copie, relancer "
-                                  "les tests, puis intégrer seulement si tout passe ? Aucune IA n'est appelée."):
+            if not self._accord("Réunir puis intégrer", "Votre projet a changé depuis cette mission. Réunir les deux sur une copie, relancer "
+                                "les tests, puis intégrer seulement si tout passe ? Aucune IA n'est appelée."):
                 return
             control = self._deep_control = Control()
 
             def fini(_result: object) -> None:
                 self.deep_text.setText("")
                 self._trust = None
-                self.recharger()
-                QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} contient maintenant le résultat, réuni à vos changements récents.")
+                self.recharger()      # l'écran dit lui-même « Intégrée à votre projet »
 
             def echec(message: str) -> None:
                 self._trust = None
@@ -872,16 +876,12 @@ class MissionsView(QWidget):
             self._tick()
             return
         stable = " C'est sa branche stable, celle qui sert de référence." if STABLE.fullmatch(run["base_branch"]) else ""
-        if self._demander("Intégrer au projet", f"Ajouter ce résultat à la branche "
-                          f"{run['base_branch']} de votre projet ?{stable}{self._vm.coordination.mise_en_garde(run)}"):
-            if self._agir(lambda: apart(lambda: engine.integrate(run_id))):
-                QMessageBox.information(self, "Intégré", f"La branche {run['base_branch']} "
-                                        "contient maintenant le résultat.")
+        if self._accord("Intégrer au projet", f"Ajouter ce résultat à la branche "
+                        f"{run['base_branch']} de votre projet ?{stable}{self._vm.coordination.mise_en_garde(run)}"):
+            self._agir(lambda: apart(lambda: engine.integrate(run_id)))
 
     def _publier(self) -> None:
         """Lit d'abord ce qui partirait en plus de la mission, puis demande l'accord en le disant."""
-        if not self._accord():
-            return
         engine, run_id = self._vm.coordination.engine, self._run_id
         self.deep_text.setText("Comparaison avec le dépôt distant.")
         self._deep_runner.start(lambda: engine.carried(run_id), lambda also: self._envoyer(run_id, also), self.deep_text.setText)
@@ -892,7 +892,7 @@ class MissionsView(QWidget):
         run = self._vm.coordination.runs.run(run_id)
         self.deep_text.setText("")
         plus = engine.carried_text(also, run["base_branch"])
-        if not self._demander("Envoyer au dépôt distant", f"Envoyer la branche de cette mission sur le dépôt distant et, sur GitHub, ouvrir une demande "
+        if run_id != self._run_id or not self._accord("Envoyer au dépôt distant", f"Envoyer la branche de cette mission sur le dépôt distant et, sur GitHub, ouvrir une demande "
                               f"de fusion vers {run['base_branch']} ? Les personnes qui ont accès au dépôt la verront. Vos branches ne changent pas."
                               + (f"\n\nAttention : {plus}" if plus else "") + self._vm.coordination.mise_en_garde(run)):
             return

@@ -1273,6 +1273,20 @@ Même livraison : une relance partielle des tests garde leurs noms d’origine (
 
 Vérifié avec des IA simulées et un projet jetable : trois nouveaux tests d’écran, neuf écrans relus, dont la plus petite fenêtre. 469 tests ciblés réussis (68 sur l’écran principal, 46 sur les autres écrans, 355 sur le cadrage et les modules qui en dépendent). La suite entière reste pour le jalon final.
 
+#### QF9, anomalies, confirmations et titres, 27 décembre 2026
+Derniers retours de l’utilisateur, réunis dans QF9 et la rc22, sans nouveau chantier. L’existant a été relu avant toute modification.
+
+| Retour | Constat | Correction |
+|---|---|---|
+| « Anomalies et remarques » trop chargée | Le panneau gardait le premier contrôle pendant les corrections ; mêmes points répétés, détails techniques mêlés | Une phrase de synthèse, puis **une phrase qui dit si une intervention est nécessaire**. Groupes : à régler, en cours de correction, à vérifier, remarques par nature, corrigé pendant la mission. Détails repliés ; « Historique des contrôles » conservé |
+| Confirmations redondantes | Intégrer demandait deux accords à la suite, puis un message « Intégré » répétait l’écran | **Une seule fenêtre** montre les réserves et l’intégration ; le texte exact reste dans les détails. Même règle pour l’envoi au dépôt distant. Message final retiré |
+| Titres trop longs dans Structure | 171 titres sur 198 dépassaient 60 caractères dans FICSIT AI | Titre court, 64 caractères au plus ; énoncé entier et rubrique « Raison » dans le détail. Incohérences repliées. Données enregistrées inchangées |
+| Statuts après intégration | « Cliquez sur Intégrer » restait affiché après l’intégration ; un résultat fusionné hors de l’application était encore proposé | Le message suit l’état réel. Une fusion faite ailleurs est reconnue en lisant Git, puis notée une seule fois |
+
+**Protections inchangées** : la réponse par défaut reste « Non » ; un refus ne note aucun accord et n’intègre rien ; les réserves acceptées ne valent que pour la version affichée ; un problème non acceptable bloque toujours. Les autres confirmations (arrêt, installation d’outil, MXC, coût d’une reprise, quarantaine) sont utiles et restent.
+
+Vérifié avec des IA simulées et des projets jetables, puis en lecture seule sur les onze missions réelles. **QF9 reste ouvert** jusqu’à l’avis de l’utilisateur.
+
 #### Mission rotation des sauvegardes, 27 décembre 2026
 `3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.
 

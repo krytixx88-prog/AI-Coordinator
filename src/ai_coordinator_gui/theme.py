@@ -324,6 +324,9 @@ QFrame#OpenSection {{
     border: none;
 }}
 
+QMessageBox QLabel#qt_msgbox_label {{
+    min-width: 480px;
+}}
 QLabel[role="hero"] {{
     font-size: 20px;
     font-weight: 600;

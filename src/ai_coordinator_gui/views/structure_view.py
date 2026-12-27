@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..theme import PALETTE
 from ..widgets.action_card import ActionCard
+from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
 from .dashboard_view import label, link
@@ -186,6 +187,9 @@ class StructureView(QWidget):
         card.addLayout(foot)
         self.analysis = label("", "muted")
         card.addWidget(self.analysis)
+        self.ecarts = DisclosureRow("Incohérences à consolider")
+        self.ecarts.hide()
+        card.addWidget(self.ecarts)
         layout.addWidget(self.summary)
 
         # Référentiel absent ou proposition en attente : dit, avec l'action utile
@@ -293,8 +297,12 @@ class StructureView(QWidget):
         if data["analysis"]:
             lignes.append(data["analysis"])
         if ecarts:
-            lignes.append(f"{plural(len(ecarts), 'incohérence')} à consolider : "
-                          + " ; ".join(e["detail"] for e in ecarts[:3]))
+            lignes.append(f"{plural(len(ecarts), 'incohérence')} à consolider")
+        self.ecarts.setVisible(bool(ecarts))
+        self.ecarts.clear_body()
+        self.ecarts.set_title("Incohérences à consolider", meta=str(len(ecarts)))
+        for e in ecarts:
+            self.ecarts.body_layout.addWidget(label((f"{e['titre']} : " if e.get("titre") else "") + e["detail"], "subtitle"))
         self.analysis.setText(" · ".join(lignes) or "Aucune analyse réalisée.")
         if data["waiting"]:
             self._notice(f"Une proposition attend votre réponse : {plural(data['proposed'], 'élément')} à confirmer."

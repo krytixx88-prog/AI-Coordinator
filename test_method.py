@@ -495,7 +495,7 @@ def test_the_roadmap_is_one_list_and_a_parent_is_not_counted_with_its_children()
     items = method.reference(fs)
     nodes = {n['id']: n for n in method.outline(items, [], lambda r: None, fs, lambda t: t, lambda r: 0)}
     assert not nodes['route']['children'] and 'Développement' in dict(nodes['route']['lines'])['Détail']
-    assert [c['label'] for c in nodes['developpement']['children']] == ['Chantier.']
+    assert [c['label'] for c in nodes['developpement']['children']] == ['Chantier']
     assert '0 étape terminée sur 1' in nodes['developpement']['lines'][0][1]
     said = nodes['developpement']['children'][0]['contexte']
     assert 'à ne pas refaire : M2' in said and 'Reste à faire : M3' in said
@@ -582,7 +582,7 @@ def _bureau(monkeypatch, reserves=lambda run: ([RESERVE], []), dedans=True):
     """Service sans base ni mission simulée : seules les réserves et la présence dans le projet sont remplacées."""
     from types import SimpleNamespace
     desk = CoordinationService.__new__(CoordinationService)
-    desk.engine = SimpleNamespace(reserves=reserves)
+    desk.engine = SimpleNamespace(reserves=reserves, integrated=lambda run_id: '')
     desk.store = SimpleNamespace(framings=lambda project_id: ACCORD)
     desk.runs = SimpleNamespace(author=lambda framing_id: None)
     monkeypatch.setattr(desk, '_dans_le_projet', lambda run: dedans)
@@ -732,3 +732,12 @@ def test_pending_files_come_only_from_deliveries_not_yet_in_the_project(monkeypa
     assert desk._en_attente(runs) == {'docs/a.md', 'src/b.py'}
     assert asked == [('diff', '--name-only', '-z', '--diff-filter=d', 'abc', 'def'),
                      ('diff', '--name-only', '-z', '--diff-filter=d', 'abc', 'fed')]
+
+
+def test_a_title_names_the_element_and_leaves_its_reason_to_the_detail():
+    long = 'P1 : diagnostic matériel et logiciel complet en lecture seule, avec synthèse hiérarchisée (raison : première mission demandée).'
+    assert method.nommer(long) == 'P1 : diagnostic matériel et logiciel complet en lecture seule…'
+    assert method.separer(long) == ('P1 : diagnostic matériel et logiciel complet en lecture seule, avec synthèse hiérarchisée', 'première mission demandée')
+    assert method.nommer('Rotation réversible des sauvegardes. Raison : place [docs/A.md:3]') == 'Rotation réversible des sauvegardes'
+    assert method.separer('Les essais de la raison sociale') == ('Les essais de la raison sociale', '')
+    assert all(len(method.nommer('mot ' * n)) <= 65 for n in (1, 30, 90))

@@ -102,6 +102,19 @@ Vrai moteur de `developpement`, enceinte MXC, une seule IA autorisée, projet je
 - Le banc notait « défauts non trouvés » pour OpenCode : il lit la réponse trop tôt. Le tableau vient du registre des missions. Résultats réutilisables : [evaluations-ia-20261227.json](../qualification/evaluations-ia-20261227.json).
 - Agents IA interroge les IA l'une après l'autre : 2 à 15 s dans l'usage réel. Les interroger ensemble suffirait.
 
+### Prochaine mission réelle sans Claude ni Codex, préparée le 27 décembre 2026, non lancée
+Premier travail utile de la démonstration (paliers 1 et 3). **Sujet** : la page Agents IA interroge les IA l’une après l’autre, 2 à 15 s d’attente dans l’usage réel ; les interroger ensemble ramène l’attente à celle de la plus lente. Petit, visible à l’usage, et mesurable sans jugement.
+
+| Point | Choix |
+|---|---|
+| Réalisation | OpenCode gratuit, `deepseek-v4.1-flash-free` : 3 défauts graves vus sur 3 à l’essai du 27/12 |
+| Contrôle | Antigravity si son quota est revenu (28/12, 21 h 08 annoncé) et s’il répond : ce serait un contrôle indépendant. Sinon OpenCode se relit, et l’application dit que le contrôle n’est pas indépendant |
+| Preuve qui tranche | Contrôle caché écrit avant : `~/.ai-coordinator/qualification/independance/mission-agents-ensemble`. **6 points sur 9 au départ, 9 sur 9** avec une solution jetable, non reprise |
+| Lancement | Depuis la rc22, Claude et Codex décochés dans Agents IA le temps de la mission, sur la copie privée du projet |
+| Réussite | 9 sur 9, aucune étape faite par Claude ou Codex, 0 €. Un échec sera noté comme tel |
+
+**Accord nécessaire avant le lancement** : OpenCode gratuit recevrait des extraits du code d’AI Coordinator, dépôt privé. **Limites** : deux modèles d’OpenCode comptent pour une seule IA ; aucune IA locale ne sait encore écrire. Le jeu simulé de FICSIT AI, plus complexe, vient ensuite.
+
 **Réussite** : pour chaque nature de travail, au moins une IA hors Claude et Codex démontrée, contrôle caché réussi et aucune étape faite par eux. **Limites à garder visibles** : un service gratuit reçoit le contenu utile du projet, peut changer ou disparaître ; un petit modèle local peut ne jamais suffire aux travaux complexes.
 
 ## Vision à long terme : studio de réalisation intelligent (25 décembre 2026)

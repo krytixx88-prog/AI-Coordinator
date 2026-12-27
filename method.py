@@ -640,6 +640,25 @@ def short(text, limit=80):
     return text if len(text) <= limit else text[:limit].rsplit(' ', 1)[0].rstrip(',;.') + '…'
 
 
+def separer(text):
+    """(l'énoncé, sa justification) : « … Raison : x » ou « … (raison : x) », sans les sources citées."""
+    said = sources_de(text)[0].strip()
+    lu = re.search(r'\s*(?:\braison : |\(raison : )(.+)$', said, re.I | re.S)
+    if lu is None or not said[:lu.start()].strip():
+        return said, ''
+    closing = said[lu.start():].lstrip().startswith('(')
+    return said[:lu.start()].strip(), re.sub(r'\)\.?$', '', lu[1].strip()) if closing else lu[1].strip()
+
+
+def nommer(text, limit=64):
+    """Titre d'un élément dans Structure : son début, coupé à une articulation ; l'énoncé entier et sa raison sont dans le détail."""
+    said = short(separer(text)[0], 400).rstrip('.')
+    if len(said) <= limit:
+        return said
+    cuts = [m.start() for m in re.finditer(r'(?: : | ; |\. |, | \()', said[:limit + 1]) if m.start() >= 24]
+    return (said[:cuts[-1]] if cuts else said[:limit].rsplit(' ', 1)[0].rstrip(',;:.( ')) + '…'
+
+
 def outline(items, runs, proven, framings=(), title=lambda text: text, progress=lambda run: None,
             found=None, proposed=(), couvert=None, issue=None):
     """The seven phases as a tree of facts: state, detail lines, linked missions, children.
@@ -656,7 +675,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
     def suggestion(n, line):
         lu = cible(line[2])
         etat = lu['etat'] and SOURCE_STATES.get(lu['etat'], ('À réaliser',))[0]
-        return {'id': f'proposition-{n}', 'label': short(line[3]), 'state': 'À confirmer', 'tone': 'wait', 'value': None,
+        return {'id': f'proposition-{n}', 'label': nommer(line[3]), 'state': 'À confirmer', 'tone': 'wait', 'value': None,
                 'runs': [], 'children': [], 'repere': lu['repere'], 'dans': lu['dans'], 'lines': [
                     ('Contenu', line[3]), *([('Constat', f'{etat}, selon vos documents.')] if etat else []),
                     *([('Preuve d’origine', lu['preuve'])] if lu['preuve'] else []),
@@ -677,7 +696,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
 
     by_framing = {r['framing_id']: r for r in runs}
     known, repris = {f['id']: f for f in framings}, importes(items, framings)
-    labels = {i['id']: short(i['text']) for i in items}
+    labels = {i['id']: nommer(i['text']) for i in items}
 
     def accepte(run):
         return run['state'] == 'delivered' and proven(run) != 'prouvé' and issue(run) == ACCEPTE
@@ -721,8 +740,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             after = 'Un essai réel : vos documents annoncent ce travail réalisé, avec une preuve simulée ou hors conditions réelles.'
         # Priorité et dépendances : déclarées par une source, restituées telles quelles ;
         # une dépendance vers un élément inconnu n'est pas montrée comme connue.
-        texte, sources = sources_de(item['text'])
-        texte, _, raison = texte.partition(' Raison : ')
+        sources, (texte, raison) = sources_de(item['text'])[1], separer(item['text'])
         prevu = item.get('prevu')
         faits = [('Contenu', texte), *([('Modification prévue', f"{sources_de(prevu['text'])[0].partition(' Raison : ')[0]}\nÉtat : {prevu['ou']}.")] if prevu else []),
                  *([('Raison', raison)] if raison else []),
@@ -745,7 +763,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         depends = [d for d in item.get('depends', ()) if d in labels]
         if depends:
             faits.append(('Dépend de', '\n'.join(f"{d} · {labels[d]}" for d in depends)))
-        return {'id': item['id'], 'label': short(item['text']), 'state': state, 'tone': tone,
+        return {'id': item['id'], 'label': labels[item['id']], 'state': state, 'tone': tone,
                 'value': value if item['phase'] == 'route' else None,
                 'runs': [r['id'] for r in linked], 'children': list(children),
                 'contexte': contexte(item, items, runs, index),

@@ -323,10 +323,16 @@ class CoordinationGuiTests(unittest.TestCase):
         missions.recharger()
         self.attendre(lambda: missions._trust is not None and missions.buttons["integrate"].isEnabled())
         asked.clear()
-        with patch.object(missions, "_demander", side_effect=lambda _title, text, detail="": asked.append(text + detail) or True), patch(
-                "ai_coordinator_gui.views.missions_view.QMessageBox.information"):
+        with patch.object(missions, "_demander", side_effect=lambda _title, text, detail="": asked.append(text + detail) and False):      # refusé
             missions.buttons["integrate"].click()
-        self.assertEqual(sum("Détail technique." in text for text in asked), 1)
+        self.assertEqual((service._acceptees(service.runs.run(run_id)), service.engine.integrated(run_id)), ([], ""))      # ni accord noté, ni intégration
+        asked.clear()
+        with patch.object(missions, "_demander", side_effect=lambda _title, text, detail="": asked.append(text + detail) or True), patch(
+                "ai_coordinator_gui.views.missions_view.QMessageBox.information") as redite:
+            missions.buttons["integrate"].click()
+        self.assertEqual(len(asked), 1)      # une seule fenêtre : les réserves et l'intégration
+        self.assertTrue("Détail technique." in asked[0] and "Ajouter ce résultat" in asked[0], asked)
+        redite.assert_not_called()
         self.assertIn("a + b", (self.root / "calc.py").read_text(encoding="utf-8"))
 
     def test_parcours_complet(self) -> None:
@@ -392,7 +398,9 @@ class CoordinationGuiTests(unittest.TestCase):
             missions.buttons["integrate"].click()
         self.assertTrue(missions.buttons["integrate"].isHidden())  # déjà fait : plus proposé
         self.assertIn("Intégré dans", missions.notice.text())
-        self.assertIn("reste à fusionner séparément", missions.notice.text())
+        self.assertIn("reste à fusionner séparément", service.synthese(service.runs.run(run_id))["suite"])      # dit une fois, dans la synthèse
+        self.assertNotIn("reste à fusionner", missions.notice.text())
+        self.assertNotIn("Cliquez sur", service.message(service.runs.run(run_id)))      # déjà fait : l'y inviter serait faux
         # Finie, elle se replie au retour sur la page, garde son contrôle programmé et ne bloque aucune nouvelle demande.
         service.plan_control(run_id, time.time() + 3600)
         self.win.navigate_to("dashboard")
@@ -515,9 +523,13 @@ class CoordinationGuiTests(unittest.TestCase):
         QApplication.sendPostedEvents()
         lu = lambda w: "\n".join(l.text() for l in w.findChildren(QLabel) if l.isVisibleTo(w))
         said, premier = lu(missions.result), lu(missions.synthese)
-        for words in ("échec : t.py::a", "Demande non confirmée : Prix juste", "Il reste acceptable."):
-            self.assertIn(words, said)      # un échec nouveau ouvre le volet de lui-même
-        for words in ("un problème reste à régler", "Aucun essai réel.", "Tests du projet : nouveau", "Demande non confirmée : Prix juste",
+        for words in ("Anomalies et remarques", "1 point à régler. 1 remarque, 1 point à vérifier à l'usage.", "Votre intervention est nécessaire",
+                      "Tests du projet : nouveau, apparu pendant la mission."):
+            self.assertIn(words, said)      # un échec nouveau ouvre son volet de lui-même
+        self.assertNotIn("t.py::a", said)                           # la commande et sa preuve restent repliées
+        tout = [l.text() for l in missions.result.findChildren(QLabel)]
+        self.assertTrue(all(any(w in t for t in tout) for w in ("échec : t.py::a", "Prix juste", "Il reste acceptable.")), tout)      # rien n'est perdu
+        for words in ("un problème reste à régler", "Aucun essai réel.", "Tests du projet : nouveau", "À vérifier à l'usage : Prix juste",
                       "contrôle non indépendant", "À vous : lisez"):
             self.assertIn(words, premier)
         self.assertNotIn("pytest", premier)
@@ -532,6 +544,63 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(missions.steps_box.isHidden() and not missions.steps_link.isHidden())
         missions.steps_link.click()
         self.assertFalse(missions.steps_box.isHidden())
+
+    def test_un_resultat_fusionne_ailleurs_n_est_plus_propose(self) -> None:
+        service = self.vm.coordination
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        self.questions = []
+        run_id = service.confirm(service.reflect(key, str(self.root), "Rends add plus claire"), key, str(self.root), "")
+        self.attendre(lambda: not service.executing(run_id))
+        service.fiabilite(run_id)
+        self.assertEqual(service.engine.integrated(run_id), "")                 # rien d'établi : l'intégration reste proposée
+        self.sh(self.root, "merge", "-q", "--ff-only", service.runs.run(run_id)["branch"])
+        for _ in range(2):
+            service.fiabilite(run_id)
+        run = service.runs.run(run_id)
+        self.assertIn("contenait déjà", service.engine.integrated(run_id))
+        self.assertEqual(sum("contenait déjà" in e["message"] for e in service.runs.events(run_id)), 1)      # noté une fois
+        self.assertIn("Intégrée à votre projet", service.synthese(run)["titre"])
+        self.assertIn(run_id, [r["id"] for r in service.closes([run])])
+
+    def test_les_anomalies_disent_ce_qui_est_corrige_ouvert_ou_facultatif(self) -> None:
+        """QF9 : une phrase, l'intervention attendue, puis des groupes ; un constat corrigé change de groupe sans disparaître."""
+        service = self.vm.coordination
+        grave = {"severity": "blocking", "nature": "resultat_faux", "file": "a.py", "description": "Le total ignore la dernière ligne du fichier importé."}
+        mineur = {"severity": "minor", "nature": "demande_non_tenue", "file": "a.py", "description": "La durée totale manque dans le résumé.", "consequence": "Aucune : simple confort."}
+        run = {"id": "m", "state": "running", "head_sha": "v1", "accepted": None, "controls": [], "corrections": 0, "baseline": [], "tests": {"commit": "v1", "results": []},
+               "review": {"commit": "v1", "agent": "claude", "verdict": "changes", "summary": "", "issues": [grave, mineur, {**mineur, "description": "La durée totale manque toujours dans le résumé affiché."}],
+                          "criteria": [{"criterion": "Import complet", "status": "unmet", "evidence": ""}, {"criterion": "Essai réel", "status": "unverified", "evidence": ""}]}}
+        steps = [{"kind": "correction", "state": "running", "detail": None}]
+        envoi = {"defauts": [{"correction": 1, "constats": ["a.py : " + grave["description"], "Critère non atteint : Import complet", "python -m pytest échoue. Nouveaux échecs : t."]}]}
+        def lire(run, steps, joined=""):
+            with patch.object(service.engine, "integrated", return_value=joined), patch.object(service, "restitution", return_value={"imprevus": []}):
+                vue = service.bilan(run, steps)
+            return vue, {g["titre"]: len(g["lignes"]) for g in vue["groupes"]}
+        vue, groupes = lire(run, steps)
+        self.assertEqual(groupes, {"En cours de correction": 2, "À vérifier": 1, "Remarques": 1})      # le constat redit n'est compté qu'une fois
+        self.assertIn("Aucune intervention nécessaire", vue["action"])
+        corrige = {**run, "head_sha": "v2", "corrections": 1}
+        vue, groupes = lire(corrige, [{**steps[0], "state": "completed", "detail": envoi}])
+        self.assertEqual((groupes.get("À régler"), groupes["Corrigé, à confirmer par le prochain contrôle"]), (None, 3))      # pas encore relu : rien n'est dit corrigé
+        relu = {**corrige, "state": "delivered", "tests": {"commit": "v2", "results": [{"command": "python -m pytest", "status": "passed", "output": "", "code": 0}]},
+                "review": {**run["review"], "commit": "v2", "verdict": "approved", "issues": [mineur],
+                           "criteria": [{"criterion": "Import complet", "status": "met", "evidence": "x"}, {"criterion": "Essai réel", "status": "unverified", "evidence": ""}]}}
+        fini = [{**steps[0], "state": "completed", "detail": envoi}]
+        vue, groupes = lire(relu, fini)
+        self.assertEqual(groupes, {"À vérifier": 1, "Remarques": 1, "Corrigé pendant la mission": 3})
+        self.assertTrue(vue["phrase"].startswith("Aucun blocage. 3 corrections faites automatiquement"), vue["phrase"])
+        self.assertIn("nouvelle demande", vue["action"])
+        self.assertFalse(any(g["ouvert"] for g in vue["groupes"]))
+        self.assertEqual(vue["groupes"][1]["lignes"][0]["dit"], mineur["description"])                  # « Aucune : … » n'apprend rien
+        retenu = {**relu, "review": {**relu["review"], "issues": [grave], "criteria": []}}
+        vue, groupes = lire(retenu, fini)
+        self.assertEqual((groupes["À régler"], vue["ton"], vue["groupes"][0]["ouvert"]), (1, "status_alert", True))
+        self.assertNotIn(grave["description"], [l["dit"] for g in vue["groupes"][1:] for l in g["lignes"]])      # encore signalé : jamais dit corrigé
+        accepte = {**retenu, "accepted": {"commit": "v2", "reserves": ["a.py : " + grave["description"]]}}
+        vue, groupes = lire(accepte, fini)
+        self.assertEqual((groupes.get("À régler"), groupes["Réserves que vous avez acceptées"], vue["ton"]), (None, 1, "status_wait"))
+        self.assertIn("en haut de l'écran", lire({**retenu, "state": "attention"}, fini)[0]["action"])
+        self.assertIn("déjà dans votre projet", lire(retenu, fini, "Intégré.")[0]["action"])
 
     def test_la_synthese_suit_le_meme_principe_dans_chaque_etat(self) -> None:
         """QF9 : une conclusion, au plus trois points, une action ; jamais une commande, et « livrée » n'est pas « intégrée »."""

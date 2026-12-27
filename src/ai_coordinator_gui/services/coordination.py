@@ -786,6 +786,24 @@ class CoordinationService:
             self._reunis[key] = known, time.time()
         return known
 
+    def _constater(self, run: dict) -> None:
+        """Un résultat fusionné hors d'AI Coordinator est dans le projet : c'est noté une fois, et tous les écrans le disent. Le projet n'est que lu."""
+        from local_history import active
+        from reflection import git
+
+        if run["state"] != "delivered" or run["head_sha"] == run["base_sha"] or active(run["root"]) or self.engine.integrated(run["id"]):
+            return
+        try:
+            if not git(run["root"], "rev-list", "-1", run["head_sha"], "--not", "HEAD").strip():
+                self.runs.event(run["id"], f"Intégré dans {git(run['root'], 'branch', '--show-current').strip() or 'votre projet'} : le projet contenait déjà ce résultat.")
+        except (ValueError, OSError):
+            return      # rien d'établi : l'intégration reste proposée
+
+    def message(self, run: dict) -> str:
+        """Le message de la mission, tant qu'il est vrai : une fois le résultat dans le projet, l'inviter à l'intégrer serait faux."""
+        joined = self.engine.integrated(run["id"]) if run["state"] == "delivered" else ""
+        return joined or run["message"]
+
     @staticmethod
     def _proven(run: dict) -> str:
         """Une livraison ne prouve quelque chose que testée et contrôlée sans réserve."""
@@ -1190,7 +1208,7 @@ class CoordinationService:
                                              attente=attente)
             except Exception:  # vue informative : une lecture impossible ne la casse pas
                 ecarts = ()
-        nodes = method.outline(items, runs, self._proven, framings, lot_title,
+        nodes = method.outline(items, [{**r, "message": self.message(r)} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)
@@ -1207,9 +1225,9 @@ class CoordinationService:
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),
-                "vision": next((method.short(i["text"], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
+                "vision": next((method.short(method.separer(i["text"])[0], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "vision_full": next((method.sources_de(i["text"])[0].split(" Raison : ")[0] for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
-                "next": method.short(prochaine["text"], 120) if prochaine else "",
+                "next": method.nommer(prochaine["text"], 100) if prochaine else "",
                 "analysis": analysis, "empty": not items,
                 "incoherences": ecarts, "changes": changes, "waiting": waiting}
 
@@ -1550,7 +1568,7 @@ class CoordinationService:
         if review.get("independent") or run["head_sha"] == run["base_sha"]:
             return ""
         ready = self.engine.independent(run["id"])[0]
-        return ("\n\nAttention : le contrôle de cette version n'est pas indépendant. Une IA a contrôlé tout ou partie de son propre travail."
+        return ("\n\nAttention : le contrôle n'est pas indépendant, une IA a relu son propre travail."
                 + (f" {ready[0].label} peut la relire maintenant : « Approfondir le contrôle »." if ready else ""))
 
     def plan_control(self, run_id: str, at: float | None, tries: int = 0) -> None:
@@ -1701,6 +1719,136 @@ class CoordinationService:
             found.append((f"{self.verification(run, r)} : {quoi}.", f"{self.engine.shown_command(run, r)} : {verdict}", "text_secondary" if ancien else "status_alert"))
         return found
 
+    NATURES = {"securite": "Sécurité", "perte": "Données", "regression": "Régression", "resultat_faux": "Résultat inexact",
+               "demande_non_tenue": "Écart avec votre demande"}
+
+    @staticmethod
+    def _proches(un: str, autre: str) -> bool:
+        """Le même constat, redit autrement : assez de mots communs."""
+        a, b = (set(re.findall(r"\w{4,}", t.lower())) for t in (un, autre))
+        return bool(a and b) and len(a & b) >= 0.6 * min(len(a), len(b))
+
+    @staticmethod
+    def _dit(constat: dict) -> str:
+        """Ce que le défaut change pour l'utilisateur ; sa description quand il n'y change rien."""
+        effet = (constat.get("consequence") or "").strip()
+        return effet if effet and not re.match(r"aucune?\b", effet, re.I) else CoordinationService._debut(constat["description"])
+
+    @staticmethod
+    def _debut(texte: str) -> str:
+        """La première phrase ; le texte entier reste dans les détails techniques."""
+        return re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ü])", texte.strip(), maxsplit=1)[0]
+
+    def _acceptees(self, run: dict) -> list[str]:
+        given = run.get("accepted") or {}
+        return list(given.get("reserves") or []) if given.get("commit") == run["head_sha"] else []
+
+    def blocages(self, run: dict) -> tuple[list[dict], list[dict]]:
+        """(ce qui empêche de se fier au résultat, ce que l'utilisateur a accepté) : une seule règle pour la synthèse et pour le volet."""
+        vu, acceptees = self.controle(run), self._acceptees(run)
+        found = [{"dit": i.get("consequence") or i["description"], "preuve": f"{i.get('file') or ''} : {i['description']}", "cle": i["description"]} for i in vu["graves"]]
+        found += [{"dit": f"Demande non tenue : {c['criterion']}", "preuve": c.get("evidence") or "", "cle": c["criterion"]}
+                  for c in vu["ouverts"] if c["status"] == "unmet"]
+        connu = lambda x: any(x["cle"] in reserve for reserve in acceptees)
+        nouvelles = [{"dit": said, "preuve": preuve, "cle": preuve} for said, preuve, tone in self.anomalies(run) if tone == "status_alert"]
+        return nouvelles + [x for x in found if not connu(x)], [x for x in found if connu(x)]
+
+    def _corriges(self, run: dict, steps: list[dict]) -> list[dict]:
+        """Ce qui a été envoyé en correction et que rien, dans le dernier état connu, ne signale encore."""
+        vu, attente = self.controle(run), self._a_recontroler(run)
+        remplis = {c["criterion"] for c in vu["remplis"]}
+        echecs = any(tone == "status_alert" for *_, tone in self.anomalies(run))
+        encore = [] if attente else [i["description"] for i in vu["graves"] + vu["remarques"]]
+        found: list[dict] = []
+        for step in steps:
+            for tour in (step["detail"] or {}).get("defauts", []) if step["kind"] == "correction" else []:
+                for said in tour["constats"]:
+                    critere = said.startswith("Critère non atteint : ")
+                    test = re.search(r" échoue\.(?: |$)", said) and not critere
+                    if critere:
+                        nom = said.partition(" : ")[2]
+                        if not attente and not any(nom[:200] == r[:200] for r in remplis):
+                            continue
+                        dit, preuve = f"Demande maintenant tenue : {nom}" if not attente else f"Demande non tenue : {nom}", ""
+                    elif test:
+                        if not attente and (echecs or not (run["tests"] or {}).get("results")):
+                            continue
+                        dit, preuve = "Des vérifications échouaient.", said
+                    else:
+                        fichier, sep, reste = said.partition(" : ")
+                        dit, preuve = (reste, fichier) if sep and " " not in fichier.strip() else (said, "")
+                        if any(self._proches(dit, e) for e in encore):
+                            continue
+                    if not any(dit == f["cle"] or not critere and not test and self._proches(dit, f["cle"]) for f in found):
+                        found.append({"dit": dit if critere or test else self._debut(dit), "preuve": preuve if critere or test else said, "cle": dit})
+        return found
+
+    @staticmethod
+    def _a_recontroler(run: dict) -> bool:
+        """Vrai quand le résultat a changé depuis le dernier contrôle : ses constats ne décrivent plus l'état présent."""
+        commit = (run["review"] or {}).get("commit")
+        return bool(commit and commit != run["head_sha"])
+
+    def bilan(self, run: dict, steps: list[dict]) -> dict:
+        """« Anomalies et remarques » : une phrase, ce que l'utilisateur doit faire, puis les constats rangés par ce qu'ils demandent.
+        Rien n'est retiré : ce qui est corrigé reste dans son groupe. Faits enregistrés, aucune IA."""
+        from method import plural
+
+        vu, attente, etat = self.controle(run), self._a_recontroler(run), run["state"]
+        (bloque, acceptes), corriges = self.blocages(run), self._corriges(run, steps)
+        en_cours = etat == "running" and any(s["kind"] == "correction" and s["state"] == "running" for s in steps)
+        if attente:                 # le contrôle affiché est dépassé : ce qui est parti en correction n'est plus un blocage
+            bloque = [b for b in bloque if not any(self._proches(b["cle"], c["cle"]) for c in corriges)]
+        verifier = [{"dit": c["criterion"], "preuve": c.get("evidence") or ""} for c in vu["ouverts"] if c["status"] != "unmet"]
+        remarques: list[dict] = []
+        for i in vu["remarques"]:
+            if not any(self._proches(i["description"], r["cle"]) for r in remarques) and not (attente and any(self._proches(i["description"], c["cle"]) for c in corriges)):
+                remarques.append({"nature": self.NATURES.get(i.get("nature"), "Points mineurs"), "dit": self._dit(i), "cle": i["description"],
+                                  "preuve": f"{i.get('file') or ''} : {i['description']}"})
+        ordre = [*self.NATURES.values(), "Points mineurs"]
+        remarques.sort(key=lambda r: ordre.index(r["nature"]))
+        remarques += [{"nature": "Déjà présent avant la mission", "dit": said, "preuve": preuve} for said, preuve, tone in self.anomalies(run) if tone != "status_alert"]
+        imprevus = self.restitution(run)["imprevus"]
+        if imprevus:
+            remarques.append({"nature": "Fichiers modifiés hors prévision du plan", "dit": plural(len(imprevus), "fichier"), "preuve": ", ".join(imprevus)})
+        ecarts = [r for r in remarques if r["nature"] == self.NATURES["demande_non_tenue"]]
+        joined = bool(self.engine.integrated(run["id"])) if etat == "delivered" else False
+        groupes = [
+            ("En cours de correction" if en_cours else "Resté ouvert" if etat == "cancelled" else "À régler", bloque,
+             "accent" if en_cours else "text_secondary" if etat == "cancelled" else "status_wait" if joined else "status_alert",
+             "L'application s'en occupe." if en_cours else "Ces points peuvent fausser le résultat."),
+            ("Réserves que vous avez acceptées", acceptes, "status_wait", "Toujours présentes, livrées avec votre accord."),
+            ("À vérifier", verifier, "status_wait", "Ni confirmé ni démenti par les tests : à voir à l'usage. Ce ne sont pas des défauts constatés."),
+            ("Remarques", remarques, "text_secondary", "Rien ici n'empêche d'utiliser le résultat."),
+            ("Corrigé, à confirmer par le prochain contrôle" if attente else "Corrigé pendant la mission", corriges, "accent" if attente else "status_ok",
+             "Envoyé en correction ; pas encore relu." if attente else "Envoyé en correction, puis plus signalé par les vérifications suivantes.")]
+        n = len(bloque)
+        phrase = "Aucun blocage." if not n else f"{plural(n, 'point')} en cours de correction." if en_cours else (
+            f"{plural(n, 'point')} resté{'s' if n > 1 else ''} ouvert{'s' if n > 1 else ''}." if etat == "cancelled" else f"{plural(n, 'point')} à régler.")
+        comptes = [t for t, v in ((plural(len(acceptes), "réserve") + " que vous avez acceptée" + ("s" if len(acceptes) > 1 else ""), acceptes),
+                                  (plural(len(corriges), "correction") + (" à confirmer" if attente else " faite" + ("s" if len(corriges) > 1 else "") + " automatiquement"), corriges),
+                                  (plural(len(remarques), "remarque"), remarques), (plural(len(verifier), "point") + " à vérifier à l'usage", verifier)) if v]
+        if comptes:
+            phrase += " " + ", ".join(comptes) + "."
+        if etat in ("attention", "suspended"):
+            action = "Votre décision est attendue, en haut de l'écran." if etat == "attention" else "La mission est en pause : la suite est expliquée en haut de l'écran."
+        elif etat != "delivered":
+            action = "Aucune intervention nécessaire : la mission continue." if etat != "cancelled" else "Aucune intervention nécessaire : la mission est arrêtée."
+        elif joined and n:
+            action = "Ce résultat est déjà dans votre projet : lisez « À régler », puis demandez une correction si ce point vous touche."
+        elif joined:
+            action = "Aucune intervention obligatoire. Ce résultat est déjà dans votre projet."
+        elif n:
+            action = "Votre intervention est nécessaire : lisez « À régler » avant d'intégrer."
+        elif ecarts:
+            action = "Aucune intervention obligatoire. Si l'écart avec votre demande vous gêne, faites-en une nouvelle demande."
+        else:
+            action = "Aucune intervention nécessaire avant d'intégrer." if verifier else "Aucune intervention nécessaire."
+        return {"phrase": phrase, "action": action, "ton": "text_secondary" if etat == "cancelled" else "accent" if en_cours and n else "status_alert" if n and not joined else "status_wait" if n or acceptes or etat == "attention" else "status_ok",
+                "groupes": [{"titre": t, "lignes": v, "ton": ton, "sens": sens, "ouvert": t == "À régler"} for t, v, ton, sens in groupes if v],
+                "controles": [f"Contrôle {k} par {self.agent_label(c['agent']) if c['agent'] else 'une IA'} : {'approuvé' if c['verdict'] == 'approved' else 'corrections demandées'}, "
+                              f"{plural(len(c['constats']), 'constat')}." for k, c in enumerate(self.engine._controls(run), 1)]}
+
     def synthese(self, run: dict, trust: dict | None = None) -> dict | None:
         """La conclusion d'une mission finie, dite une fois : verdict, résultat, points qui comptent, action. Faits enregistrés, aucune IA."""
         if run["state"] == "cancelled":
@@ -1713,10 +1861,11 @@ class CoordinationService:
                     "suite": "Aucune action requise."}
         vu, anomalies = self.controle(run), self.anomalies(run)
         nouvelles = [a for a in anomalies if a[2] == "status_alert"]
-        acceptees = set((run.get("accepted") or {}).get("reserves") or []) if (run.get("accepted") or {}).get("commit") == run["head_sha"] else set()
-        points = [(a[0], a[2]) for a in nouvelles]
-        points += [(i.get("consequence") or i["description"], "status_alert") for i in vu["graves"]]
-        points += [(f"Demande non confirmée : {c['criterion']}", "status_wait") for c in vu["ouverts"]]
+        acceptees = self._acceptees(run)
+        points = [(b["dit"], "status_alert") for b in self.blocages(run)[0]]
+        doutes = [c for c in vu["ouverts"] if c["status"] != "unmet"]
+        if doutes:
+            points.append((f"À vérifier à l'usage : {doutes[0]['criterion']}" if len(doutes) == 1 else f"{len(doutes)} points restent à vérifier à l'usage.", "status_wait"))
         if acceptees:
             points.append((f"Réserves que vous avez acceptées : {len(acceptees)}.", "status_wait"))
         if not run["review"]:
@@ -1735,7 +1884,7 @@ class CoordinationService:
         rouge = any(tone == "status_alert" for _, tone in points)
         ambre = any(tone == "status_wait" for _, tone in points)
         if joined:
-            titre, ton = "Intégrée à votre projet" + (", avec des réserves" if rouge or acceptees or vu["ouverts"] else ""), "status_wait" if rouge or acceptees or vu["ouverts"] else "status_ok"
+            titre, ton = "Intégrée à votre projet" + (", avec des réserves" if rouge or acceptees else ", à vérifier à l'usage" if doutes else ""), "status_wait" if rouge or acceptees or doutes else "status_ok"
             suite = "Aucune action requise." + (" Sur le dépôt distant, elle reste à fusionner séparément." if sent else "")
         elif rouge:
             titre, ton, suite = "Livrée, mais un problème reste à régler", "status_alert", "À vous : lisez le point signalé avant d'intégrer. Votre projet n'a pas changé."
@@ -1807,6 +1956,7 @@ class CoordinationService:
         run = self.runs.run(run_id)
         if run["state"] != "delivered" or run["head_sha"] == run["base_sha"]:
             return None
+        self._constater(run)
         points = self.engine.reliability(run_id)
         return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.locked(points)),
                 "independant": bool((run["review"] or {}).get("independent")), "attente": self.etat_controle(run_id)}
@@ -1937,7 +2087,7 @@ class CoordinationService:
             return ("Nouvel échec" if noms == 1 else "Nouveaux échecs", "status_alert", f"Apparu pendant la mission, absent avant. {correction}{suite}")
         if flous:
             return ("Échec constaté", "status_alert", f"Origine non établie : la comparaison avec l'état d'avant n'est pas possible. {correction}"
-                    + ("La mission a été livrée avec ce doute : lisez « Résultat du contrôle » avant d'intégrer." if etat == "delivered" else suite))
+                    + ("La mission a été livrée avec ce doute : lisez « Résultat du contrôle »." if etat == "delivered" else suite))
         return ("Rien de nouveau", "status_wait", f"Mêmes remarques qu'avant la mission, aucune de plus. {suite}")
 
     @staticmethod
