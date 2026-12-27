@@ -237,7 +237,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 15 h, version 1.1.0rc21 installée : 10 critères qualifiés sur 13.**
+**État au 27 décembre 2026, 16 h 30, version 1.1.0rc22 installée : 10 critères qualifiés sur 13.**
 
 | Niveau | Critères | Suite |
 |---|---|---|
@@ -1257,7 +1257,7 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 **Réalisé** : une seule règle d'état dans le thème (fond teinté, cadre fin, bord gauche franc), employée par l'accueil, Missions, Demande et Structure ; titres de page plus grands, informations secondaires plus discrètes ; même étiquette d'état partout. **Trois incohérences corrigées** : l'accueil montrait en vert une mission dont le détail était en rouge ; une réponse attendue changeait de couleur selon l'écran ; « Prêt à confirmer » s'affichait pour des fondations à valider. **Vérifié** : rendus sur copie des données réelles (livrée avec problème, bloquée, demande en cours, fondations à valider), 111 tests d'interface réussis. Agents IA et Outils vus ensuite avec les données réelles : conformes.
 
 #### QF9, page Demande harmonisée, 27 décembre 2026
-Cinq remarques de l’utilisateur sur la rc21. **QF9 reste ouvert** jusqu’à son avis. Corrigé dans `developpement`, ni fabriqué ni installé.
+Cinq remarques de l’utilisateur sur la rc21. **QF9 reste ouvert** jusqu’à son avis. Installé dans la [rc22](PACKAGING_V1.md).
 
 | Remarque | Correction |
 |---|---|
@@ -1285,7 +1285,7 @@ Derniers retours de l’utilisateur, réunis dans QF9 et la rc22, sans nouveau c
 
 **Protections inchangées** : la réponse par défaut reste « Non » ; un refus ne note aucun accord et n’intègre rien ; les réserves acceptées ne valent que pour la version affichée ; un problème non acceptable bloque toujours. Les autres confirmations (arrêt, installation d’outil, MXC, coût d’une reprise, quarantaine) sont utiles et restent.
 
-Vérifié avec des IA simulées et des projets jetables, puis en lecture seule sur les onze missions réelles. **QF9 reste ouvert** jusqu’à l’avis de l’utilisateur.
+Vérifié avec des IA simulées et des projets jetables, puis en lecture seule sur les onze missions réelles : 70 tests de l’écran principal, 23 des autres écrans, 47 du référentiel. Installé dans la rc22. La suite entière reste pour le jalon final. **QF9 reste ouvert** jusqu’à l’avis de l’utilisateur.
 
 #### Mission rotation des sauvegardes, 27 décembre 2026
 `3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.
@@ -1315,7 +1315,7 @@ Même travail, contrôlé puis corrigé par la chaîne d'AI Coordinator, vraies 
 
 **Limite relevée** : sur une branche reprise, l'application ne sait pas quelle IA l'a écrite et peut la donner à relire à la même. Elle le dit. Demander un contrôle par une autre IA dans le texte ne suffit pas.
 
-**Défaut corrigé, absent de la rc21** : relancé sur quelques fichiers, pytest renomme les essais quand un sous-dossier a ses propres réglages. Les 212 échecs anciens passaient alors pour nouveaux, et la branche était refusée à tort. Seuls les projets ainsi organisés sont touchés, dont AI Coordinator. `test_an_old_failure_keeps_its_name_when_a_subfolder_has_its_own_settings` échoue sans la correction ; 196 essais du moteur réussis.
+**Défaut corrigé dans la rc22** : relancé sur quelques fichiers, pytest renomme les essais quand un sous-dossier a ses propres réglages. Les 212 échecs anciens passaient alors pour nouveaux, et la branche était refusée à tort. Seuls les projets ainsi organisés sont touchés, dont AI Coordinator. `test_an_old_failure_keeps_its_name_when_a_subfolder_has_its_own_settings` échoue sans la correction ; 196 essais du moteur réussis.
 
 **Outil intégré à `developpement`, aucune sauvegarde déplacée.** Plan recalculé en lecture seule, rc21 installée : sept copies, rc12 à rc18, **836 Mo**. Restent les copies rc19 et rc20, toutes les données et tous les installateurs. Déplacer demande l'accord de l'utilisateur.
 
