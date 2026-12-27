@@ -301,10 +301,27 @@ Règle des trois missions : **décision de l'utilisateur, 24 décembre 2026**. C
 | Condition | Constat | État |
 |---|---|---|
 | 1. Critères qualifiés | 12 sur 12 ; QF12 hors du périmètre V1, décision de l'utilisateur | **Remplie** |
-| 2. Trois missions réelles consécutives réussies depuis l'application installée, sans aide | **Deux depuis le dernier écart** : `432e532c` (FICSIT AI, copie) et `050995b0` (PC Optimizer, intégrée). Entre elles, la rotation `3b3f6997`, arrêtée volontairement et terminée autrement. Avant, `bfaeac7e` : résultat juste, mais commande de tests corrigée à la main. La mission `6e385f88` ne compte pas : lancée par un script | **Non remplie à la lettre** : une troisième mission, ou l'accord écrit de l'utilisateur |
+| 2. Trois missions réelles consécutives réussies depuis l'application installée, sans aide | Deux sans réserve : `432e532c` et `050995b0`. La troisième, [`f06d7114`](#troisième-mission-réelle-caché-dessous-hors-jeu-27-décembre-2026), est livrée sans aide, mais son souhait principal n'est pas atteint et le contrôle caché donne 3 sur 11 : **pas comptée comme réussie**. Historique : rotation `3b3f6997` arrêtée volontairement et terminée autrement ; `bfaeac7e`, commande de tests corrigée à la main ; `6e385f88`, lancée par un script | **Non remplie à la lettre** : selon la règle, un échec remet le compte à zéro. Accord écrit de l'utilisateur, ou nouvelles missions |
 | 3. Plusieurs IA et contrôle indépendant | [Rotation](#rotation-contrôlée-par-codex-qf3) : écrite par Claude, contrôlée par Codex, sur le moteur de l'application. PC Optimizer : Claude et Codex, mais le contrôleur avait écrit une partie | **Remplie** au titre de QF3 ; non réunie dans une des missions du point 2 |
 | 4. Aucun défaut connu ne perd de données, ne sort du dossier de mission ni n'engage de dépense | Aucun connu. Risques restants de MXC [acceptés](#risques-restants-de-mxc-acceptés-qf8) | **Remplie** |
-| 5. Version contrôlée installée ; publication décidée par l'utilisateur | rc23 installée ; [suite complète](#suite-complète-du-jalon-final-27-décembre-2026) | Décision attendue |
+| 5. Version contrôlée installée ; publication décidée par l'utilisateur | rc24 installée ; [suite complète](#suite-complète-du-jalon-final-27-décembre-2026) | Décision attendue |
+
+#### Troisième mission réelle, « Caché dessous » hors jeu (27 décembre 2026)
+Mission `f06d7114`, FICSIT AI, rc24 installée, lancée par l'utilisateur, sans aide technique. Livrée à 21 h 47 dans la branche `ai-coordinator/f06d7114` (`96f0183`), non intégrée.
+
+| Point | Constat |
+|---|---|
+| Tests du projet | 1 709 réussis, aucun échec ; 41 remarques de Ruff, déjà là avant |
+| Critères de la proposition acceptée | 11 sur 11 selon le contrôle, non indépendant : Codex avait écrit une partie |
+| Contrôle caché, écrit avant la mission | **3 points sur 11**, contre 2 avant la mission. Aucune des 7 liaisons cachées n'aboutit |
+| Ce qui est acquis | Passages de sol et attaches de plafond simulés, refus et pannes sans reste, cinq scénarios, 29 anciens conservés |
+| Ce qui manque | La pose des convoyeurs verticaux, donc le souhait principal : jouer « Caché dessous » entièrement hors jeu |
+
+**Le refus est en partie fondé.** La demande interdisait d'inventer une règle, et aucune réponse du jeu gardée dans le projet ne montre la visée ni l'arrondi du prix d'un convoyeur vertical neuf. En revanche, le README livré dit l'unité du prix non attestée, alors que `docs/MISSIONS_ROUTAGE_GPT.md` et `dessous.py` donnent un prix pour 2 m. Le contrôle caché n'a pas été modifié après coup ; il demandait des liaisons complètes, peut-être plus que ces relevés ne permettent.
+
+**Corrections de la rc24, vérifiées sur une copie des vraies données** : mission dite prouvée, 41 remarques anciennes justifiées, étape M81 laissée « En cours » et modifiée seulement après intégration. Avancement inchangé, 18 %.
+
+**Durée** : 1 h 50, dont 81 min de tests. Les nouveaux essais refaisaient un calcul long, corrigé par la mission ; 20 min viennent du défaut D67 du [registre](PLAN_COORDINATION.md). Preuve : `~/.ai-coordinator/qualification/cloture-v1/mission-jeu-simule/resultat-livraison.txt`.
 
 #### Suite complète du jalon final, 27 décembre 2026
 Copie propre du commit `0cd5b2e`, celui de la rc23 installée. Preuves : `~/.ai-coordinator/qualification/jalon-v1-20261227`.
@@ -376,7 +393,7 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 **Rien n'est publié : accord final de l'utilisateur attendu.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
 
 À l'accord, dans cet ordre, avec arrêt au premier écart :
-0. rc24 installée le 27/12 vers 18 h 56. Réussir la troisième mission réelle avec elle, puis une suite complète sur ce code.
+0. rc24 installée le 27/12 vers 18 h 56, suite complète sans échec. Obtenir la décision de l'utilisateur sur la condition 2.
 1. Passer la version de `1.1.0rc24` à `1.1.0`, sans autre changement de code, puis fabriquer l'installateur.
 2. Éprouver l'aller-retour à part, sauvegarder, installer la 1.1.0 ; retour possible à la rc24.
 3. Avancer `main` jusqu'à ce commit, sans force, et poser l'étiquette `v1.1.0`. `v1.0.0` ne change pas : elle désigne la version du 23 décembre.
