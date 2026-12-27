@@ -356,6 +356,13 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 
 **À vérifier en réel** : la troisième mission, puis une nouvelle lecture d'AI Coordinator avec les nouvelles consignes. La proposition `bbb97860` a été écrite avec les anciennes : ne pas la valider.
 
+**Nouvelle lecture avec la rc24, contrôlée sur ce PC sans IA (27/12, 19 h)** : proposition `cba97627`, 196 lignes, écrite par Claude (Opus) en 7 min. Aucune citation hors fichier ou sur une ligne vide, contre 40 dans la précédente. Route : 161 éléments, 58 acquis, 19 sans état précisé. Pour la version : 53 acquis sur 87, soit 61 %, dont cinq seulement décrits par ARCHITECTURE ou ROADMAP, sans preuve citée (55 % sans eux).
+
+- **Non repris** : six points encore ouverts (bascule entre deux comptes, reprise sans heure connue, arrêt pendant l'écriture, renouvellement réel des connexions sous MXC, retards d'écran au repos, qualité du cadrage Ollama), et C5, C13 à C18.
+- **À corriger** : R1–R6 « acquis » alors que ROADMAP dit « non attestée » et que R1 à R5 sont sans état ; D51 dit ouvert, corrigé en rc16.
+- **Défaut constaté, non corrigé** : refuser une reprise en écrivant une correction saute le relevé des documents et la lecture des 127 énoncés fondateurs (`CoordinationService.reflect`, condition `parent_id is None`). La proposition refusée les couvrait tous, celle-ci n'en enregistre aucun.
+- **Défaut constaté, non corrigé** : « Privilégie une IA gratuite » dans une demande n'agit pas sur le choix. `AgentPool.coordinator` prend le coordinateur choisi, sinon la première IA avancée prête. Les IA gratuites déclarées sont de niveau 1 sur 3 (OpenCode, Ollama) ou 2 (Antigravity, indisponible).
+
 **Limite** : un travail fait hors de l'application ne sera jamais dit « prouvé par une mission », seulement constaté dans le projet ou déclaré par un document.
 
 #### Publication de la V1 sur main, préparée le 27 décembre 2026
