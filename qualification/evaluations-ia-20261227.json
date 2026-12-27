@@ -1,0 +1,162 @@
+{
+ "nature": "vraies IA, moteur de developpement, enceinte MXC, projet jetable, une IA seule, un passage par modèle",
+ "limites": [
+  "durées allongées par des travaux en parallèle",
+  "défauts vus : lus dans le registre des missions, le banc lisait trop tôt la réponse d’OpenCode"
+ ],
+ "preuves": "~/.ai-coordinator/qualification/independance",
+ "resultats": [
+  {
+   "essai": "controle",
+   "ia": "ollama",
+   "modeles": [
+    "qwen2.5-coder:7b"
+   ],
+   "le": "2026-12-27 13:49:49",
+   "etat": "delivered",
+   "livre": true,
+   "controle_cache": false,
+   "defauts_graves_vus": 0,
+   "sur": 3,
+   "corrections": 0,
+   "appels": 1,
+   "jetons_lus": null,
+   "jetons_ecrits": null,
+   "duree_s": 89.6,
+   "cout": 0
+  },
+  {
+   "essai": "controle",
+   "ia": "ollama",
+   "modeles": [
+    "qwen3.5:9b"
+   ],
+   "le": "2026-12-27 13:48:18",
+   "etat": "suspended",
+   "livre": false,
+   "controle_cache": null,
+   "defauts_graves_vus": 0,
+   "sur": 3,
+   "corrections": 0,
+   "appels": 1,
+   "jetons_lus": null,
+   "jetons_ecrits": null,
+   "duree_s": 265.4,
+   "cout": 0
+  },
+  {
+   "essai": "controle",
+   "ia": "ollama",
+   "modeles": [
+    "qwen3:8b"
+   ],
+   "le": "2026-12-27 13:43:52",
+   "etat": "suspended",
+   "livre": false,
+   "controle_cache": null,
+   "defauts_graves_vus": 1,
+   "sur": 3,
+   "corrections": 0,
+   "appels": 1,
+   "jetons_lus": null,
+   "jetons_ecrits": null,
+   "duree_s": 143.8,
+   "cout": 0
+  },
+  {
+   "essai": "controle",
+   "ia": "opencode",
+   "modeles": [
+    "opencode/flint-v1.1-free"
+   ],
+   "le": "2026-12-27 13:51:26",
+   "etat": "suspended",
+   "livre": false,
+   "controle_cache": null,
+   "defauts_graves_vus": 0,
+   "sur": 3,
+   "corrections": 0,
+   "appels": 1,
+   "jetons_lus": null,
+   "jetons_ecrits": null,
+   "duree_s": 597.8,
+   "cout": 0
+  },
+  {
+   "essai": "controle",
+   "ia": "opencode",
+   "modeles": [
+    "opencode/mimo-v2.6-flash-free"
+   ],
+   "le": "2026-12-27 14:03:41",
+   "etat": "delivered",
+   "livre": true,
+   "controle_cache": true,
+   "defauts_graves_vus": 3,
+   "sur": 3,
+   "corrections": 1,
+   "appels": 3,
+   "jetons_lus": 45482,
+   "jetons_ecrits": 9851,
+   "duree_s": 1333.1,
+   "cout": 0
+  },
+  {
+   "essai": "controle",
+   "ia": "opencode",
+   "modeles": [
+    "opencode/nemotron-3.5-super-vl-free"
+   ],
+   "le": "2026-12-27 13:50:44",
+   "etat": "delivered",
+   "livre": true,
+   "controle_cache": false,
+   "defauts_graves_vus": 2,
+   "sur": 3,
+   "corrections": 1,
+   "appels": 3,
+   "jetons_lus": 55600,
+   "jetons_ecrits": 4702,
+   "duree_s": 555.3,
+   "cout": 0
+  },
+  {
+   "essai": "controle",
+   "ia": "opencode",
+   "modeles": [
+    "opencode/deepseek-v4.1-flash-free"
+   ],
+   "le": "2026-12-27 13:37:14",
+   "etat": "delivered",
+   "livre": true,
+   "controle_cache": true,
+   "defauts_graves_vus": 3,
+   "sur": 3,
+   "corrections": 1,
+   "appels": 3,
+   "jetons_lus": 33744,
+   "jetons_ecrits": 9695,
+   "duree_s": 297.4,
+   "cout": 0
+  },
+  {
+   "essai": "coordination",
+   "ia": "opencode",
+   "modeles": [
+    "opencode/deepseek-v4.1-flash-free"
+   ],
+   "le": "2026-12-27 13:41:14",
+   "etat": "delivered",
+   "livre": true,
+   "controle_cache": true,
+   "defauts_graves_vus": null,
+   "sur": null,
+   "corrections": 0,
+   "appels": 3,
+   "jetons_lus": 43258,
+   "jetons_ecrits": 12317,
+   "duree_s": 537.9,
+   "cout": 0
+  }
+ ]
+}

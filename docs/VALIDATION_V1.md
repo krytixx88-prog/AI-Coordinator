@@ -237,7 +237,7 @@ Grille unique, établie le 24 décembre 2026. Elle rassemble les critères déj�
 | QF12 | Maintenance | Mise à jour sans perte et retour arrière possible ; désinstallation propre ; anomalies retrouvées sans IA | [PACKAGING_V1.md](PACKAGING_V1.md) ; télémétrie locale | **Partiel.** *Réel* : mises à jour rc1 à rc14 sur ce PC, sauvegarde faite, tables comparées ; anomalies retrouvées par la télémétrie. *Essais sur copies, vrais installateurs* : restauration ; cycle complet, désinstallation comprise, 15 contrôles sur 15 ; rc13, rc14, rc15 et [rc16](#rc16-corrections-avant-la-clôture-26-décembre-2026), passage et retour, 18 sur 18 à chaque fois | Autre PC : **reporté après la V1**, [décision du 27/12](#qf12-reporté-après-la-v1-décision-du-27-décembre-2026). Non validé, ne bloque plus la sortie |
 | QF13 | Git et GitHub | État local et distant connu et daté ; missions isolées ; divergences, conflits et changements concurrents détectés ; branches stables jamais écrites sans accord ni force ; retour possible après erreur ; chaque modification attribuée à son IA ; opérations courantes sans aide | Audit du 24/12 sur le code, les tests et quatre sondes ; vrais dépôts Git, distant jetable ; lecture réelle des deux dépôts GitHub de l'utilisateur | **Qualifié** le 26/12. Détail ci-dessous. *Réel* : envoi avec demande de fusion et intégration sur FICSIT AI, par l'utilisateur, le 24/12 ; texte des tests déformé. *Simulé, rc13 et rc14* : retard, conflit, travail concurrent, envoi unique, texte sans chemin de ce PC ([parcours simulés](#rc13-installée--qf6-qf10-qf11-et-qf13-25-décembre-2026)) ; [envoi réel de la mission 3](#envoi-et-vérification-de-la-mission-3) : texte correct, sans chemin de ce PC, IA nommées, branches existantes inchangées | Conditions remplies. Fusion sur GitHub : décision de l'utilisateur |
 
-**État au 27 décembre 2026, 12 h 55, version 1.1.0rc20 installée : 9 critères qualifiés sur 13.**
+**État au 27 décembre 2026, 14 h 15, version 1.1.0rc21 installée : 9 critères qualifiés sur 13.**
 
 | Niveau | Critères | Suite |
 |---|---|---|
@@ -1245,16 +1245,16 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 
 **Écart vu dans la rc20 installée** : sur l'accueil, la carte de mission garde l'ancien titre long et répète « Suspendue ». Corrigé dans le code après l'installation, tests ciblés réussis ; sera dans la prochaine version.
 
-**Lot visuel final de QF9, demandé par l'utilisateur le 27/12, réalisé dans le code, à installer** : un seul lot, réglé dans le thème et les composants communs, sans refonte ni perte de fonction.
+**Lot visuel final de QF9, demandé par l'utilisateur le 27/12, installé dans la rc21** : un seul lot, réglé dans le thème et les composants communs, sans refonte ni perte de fonction.
 - Contrastes : titre, essentiel, secondaire, technique.
 - Couleurs d'état existantes : réussite, avertissement, erreur, attente, activité.
 - Cadres fins et fonds légèrement teintés pour l'important seulement.
 - Alignements, espacements et regroupements ; synthèse d'abord, technique repliée.
 - Mêmes composants et mêmes états sur tous les écrans, rendu vérifié sur les états réels.
 
-**Critère** : comprendre en quelques secondes la situation, son importance et l'action attendue. Inclut la correction de l'accueil. Installation sur accord, puis avis de l'utilisateur.
+**Critère** : comprendre en quelques secondes la situation, son importance et l'action attendue. Inclut la correction de l'accueil. Reste : avis de l'utilisateur.
 
-**Réalisé** : une seule règle d'état dans le thème (fond teinté, cadre fin, bord gauche franc), employée par l'accueil, Missions, Demande et Structure ; titres de page plus grands, informations secondaires plus discrètes ; même étiquette d'état partout. **Trois incohérences corrigées** : l'accueil montrait en vert une mission dont le détail était en rouge ; une réponse attendue changeait de couleur selon l'écran ; « Prêt à confirmer » s'affichait pour des fondations à valider. **Vérifié** : rendus sur copie des données réelles (livrée avec problème, bloquée, demande en cours, fondations à valider), 111 tests d'interface réussis. **Non vu avec des données réelles** : Agents IA et Outils, restés en cours de lecture pendant le rendu.
+**Réalisé** : une seule règle d'état dans le thème (fond teinté, cadre fin, bord gauche franc), employée par l'accueil, Missions, Demande et Structure ; titres de page plus grands, informations secondaires plus discrètes ; même étiquette d'état partout. **Trois incohérences corrigées** : l'accueil montrait en vert une mission dont le détail était en rouge ; une réponse attendue changeait de couleur selon l'écran ; « Prêt à confirmer » s'affichait pour des fondations à valider. **Vérifié** : rendus sur copie des données réelles (livrée avec problème, bloquée, demande en cours, fondations à valider), 111 tests d'interface réussis. Agents IA et Outils vus ensuite avec les données réelles : conformes.
 
 #### Mission rotation des sauvegardes, 27 décembre 2026 (en cours)
 `3b3f6997`, première mission d'AI Coordinator sur son propre dépôt, depuis la rc19. Besoin : le dossier des sauvegardes atteint environ 1 Go et ne diminue jamais.
@@ -1266,7 +1266,8 @@ Contrôles : 65 tests de l'écran réussis, puis les 6 concernés et les 46 autr
 - **Suspendue à 12 h 45** pour le quota, reprise à 12 h 53 dans la rc20, travail conservé. **Contrôle par Claude : approuvé**, quatre remarques mineures ; non indépendant, puisque Claude a aussi développé.
 - **Arrêt à 13 h 06, avant une correction** : la suite complète compte 206 échecs et 6 erreurs. L'application s'est arrêtée d'elle-même avant les crédits payants ; reprise automatique prévue à 13 h 51.
 - **Cause de la correction prévue, défaut démontré** : le bilan des tests était coupé à 16 000 caractères, la liste des échecs incomplète, et la comparaison avec l'état d'avant sautée. Corrigé dans le code, absent de la rc20 (`test_a_long_list_of_failures_is_read_whole`, en échec sans la correction).
-- **Origine des échecs, non établie pour l'ensemble** : le seul rejoué hors de l'enceinte passe avant comme après la mission ; les 22 tests de l'outil passent, un ignoré. Hypothèse : les tests d'AI Coordinator ne peuvent pas ouvrir leur enceinte dans celle de la mission. La mission n'est ni livrée ni intégrée.
+- **Origine des échecs établie, sans IA** : dans l'enceinte, les 212 mêmes tests échouent avant et après la mission, liste identique. Hors de l'enceinte, sur la version de la mission : **211 passent, un ignoré**. Dans les cas lus, Git ne peut pas y lancer son interpréteur de commandes. La mission n'a rien cassé. Limite durable : les tests d'AI Coordinator sur lui-même ne valent que par comparaison avec l'état d'avant, soit deux passages d'environ 19 minutes.
+- **Reprise automatique désactivée avant 13 h 51**, pour éviter la correction inutile.
 
 #### Risques restants de MXC, acceptés (QF8)
 **Décision de l'utilisateur, 27 décembre 2026** : « J'accepte les trois risques résiduels de QF8 avec les mesures de protection et de surveillance proposées. » L'accord porte sur le tableau ci-dessous, tel que présenté, et tient tant que ces faits tiennent. **QF8 est qualifié** : le constat en mission réelle était déjà [favorable](#mission-machine-isolée-résultat-du-27-décembre-2026).

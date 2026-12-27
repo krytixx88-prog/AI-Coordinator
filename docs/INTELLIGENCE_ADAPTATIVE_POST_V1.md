@@ -88,18 +88,19 @@ Vrai moteur de `developpement`, enceinte MXC, une seule IA autorisée, projet je
 |---|---|---|---|
 | OpenCode `deepseek-v4.1-flash-free` | **3 sur 3** | Corrigé, contrôle caché **réussi** | 5 min |
 | OpenCode `nemotron-3.5-super-vl-free` | 2 sur 3 | Livré avec un défaut (export) | 9 min |
-| OpenCode `mimo-v2.6-flash-free` | 3 sur 3 | Essai encore en cours à la rédaction | |
+| OpenCode `mimo-v2.6-flash-free` | 3 sur 3 | Corrigé, contrôle caché **réussi** | 22 min |
 | OpenCode `flint-v1.1-free` | Aucun : réponse inutilisable | Arrêt propre, rien livré | 10 min |
 | Local `qwen3:8b` | 1 sur 3 | Arrêt : aucun modèle local ne peut écrire | 2 min 24 s |
 | Local `qwen3.5:9b` | Aucun : réponse vide | Arrêt propre, rien livré | 4 min 25 s |
 | Local `qwen2.5-coder:7b` | **Aucun, travail approuvé** | **Livré avec les trois défauts** | 1 min 30 s |
 
 **Ce que cela établit**
-- Le premier palier est franchi avec une IA gratuite. Le niveau « avancé » déclaré n'était pas nécessaire pour ces deux travaux.
+- Le premier palier est franchi : **deux IA gratuites** sur quatre réussissent entièrement l'essai aux défauts, ce qui rend possible le deuxième palier (l'une réalise, l'autre contrôle). Le niveau « avancé » déclaré n'était pas nécessaire pour ces deux travaux.
 - Le contrôle n'est pas indépendant quand une seule IA est autorisée ; l'application le dit.
 - **Un modèle faible peut approuver un mauvais travail.** Une IA ne doit pas contrôler seule avant de l'avoir prouvé, par exemple sur ce même essai à défauts connus : c'est la règle à construire au lot C, à la place du niveau déclaré.
 - Limites locales constatées : lecture seule, réponses vides ou trop indulgentes. Une évaluation sur d'autres natures de travail reste à faire.
-- Le banc notait « défauts non trouvés » pour OpenCode : il lit la réponse trop tôt. Le tableau vient du registre des missions.
+- Le banc notait « défauts non trouvés » pour OpenCode : il lit la réponse trop tôt. Le tableau vient du registre des missions. Résultats réutilisables : [evaluations-ia-20261227.json](../qualification/evaluations-ia-20261227.json).
+- Agents IA interroge les IA l'une après l'autre : 2 à 15 s dans l'usage réel. Les interroger ensemble suffirait.
 
 **Réussite** : pour chaque nature de travail, au moins une IA hors Claude et Codex démontrée, contrôle caché réussi et aucune étape faite par eux. **Limites à garder visibles** : un service gratuit reçoit le contenu utile du projet, peut changer ou disparaître ; un petit modèle local peut ne jamais suffire aux travaux complexes.
 
