@@ -8,6 +8,7 @@ observed fact; the run can be suspended, resumed or stopped at any time.
 from __future__ import annotations
 
 import difflib
+import functools
 import hashlib
 import json
 import os
@@ -772,11 +773,54 @@ def forecast(lots, reading, *, minimum=3):
                        round(sum(n * s[-1 - len(s) // 10] for n, s in zip(most, seen)))) if known else None}
 
 
+def _quiet(*argv):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20,
+                              stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+@functools.lru_cache(maxsize=64)
+def _holds_pytest(python, _period):
+    """Looked up, never imported: nothing of the project runs."""
+    done = _quiet(python, '-I', '-c', "import importlib.util, sys; sys.exit(importlib.util.find_spec('pytest') is None)")
+    return done is not None and done.returncode == 0
+
+
+@functools.lru_cache(maxsize=1)
+def _installed_pythons(_period):
+    done = _quiet('py', '-0p') if os.name == 'nt' else None
+    return tuple(re.findall(r'[A-Za-z]:\\[^\r\n]*?python\.exe', done.stdout)) if done else ()
+
+
+def pythons(root):
+    """Interpreters that may hold what the project's tests need, the likeliest first. A copy has no environment
+    of its own (Git leaves it out): the folder it was made from, on this computer, does."""
+    homes = [Path(root)]
+    for args in (('rev-parse', '--path-format=absolute', '--git-common-dir'), ('config', '--get', 'remote.origin.url')):
+        try:
+            found = Path(git(root, *args).strip())
+        except (ValueError, OSError):
+            continue
+        found = found.parent if found.name == '.git' else found
+        if found.is_absolute() and not str(found).startswith(('\\\\', '//')) and found.is_dir():      # never over the network
+            homes.append(found)
+    own = [str(p) for home in homes for p in (home / '.venv/Scripts/python.exe', home / 'venv/Scripts/python.exe',
+                                              home / '.venv/bin/python') if p.is_file()]
+    return list(dict.fromkeys([*own, 'python']))
+
+
+def python_for(root, need_pytest):
+    usual, period = pythons(root), int(time.time() // 300)
+    if not need_pytest:
+        return usual[0]
+    return next((p for p in (*usual, *_installed_pythons(period)) if _holds_pytest(p, period)), usual[0])
+
+
 def detect_commands(root):
     """Suggest the project's usual test command; the user approves it before any run."""
     root = Path(root)
-    python = next((str(p) for p in (root / '.venv/Scripts/python.exe', root / 'venv/Scripts/python.exe',
-                                    root / '.venv/bin/python') if p.is_file()), 'python')
     try:
         files = git(root, 'ls-files').splitlines()
     except ValueError:
@@ -795,10 +839,10 @@ def detect_commands(root):
         # Standard-library tests need nothing installed: pytest may be absent.
         if (all('unittest' in s for s in sources)
                 and not any('pytest' in s for s in sources + [read(f) for f in config])):
-            folders = sorted({str(PurePosixPath(f).parent) for f in tests})
+            folders, python = sorted({str(PurePosixPath(f).parent) for f in tests}), python_for(root, False)
             return [[python, '-m', 'unittest', 'discover', '-s', folder] for folder in folders]
         # pytest cannot load two same-named files from folders that are not packages in one go.
-        seen, apart = set(), []
+        seen, apart, python = set(), [], python_for(root, True)
         # The one closest to the root stays: other tests may import it by name.
         for f in sorted(tests, key=lambda f: (f.count('/'), f)):
             path = PurePosixPath(f)
@@ -828,6 +872,36 @@ def detect_commands(root):
     if 'go.mod' in files:
         return [['go', 'test', './...']]
     return []
+
+
+def works(result):
+    """The command itself runs: tests that fail by name are the project's business."""
+    return result['status'] in ('passed', 'ready') or bool(result.get('failed'))
+
+
+def usable(root, commands, one, swap=True):
+    """(results, replacement or None): each command tried, pytest only loading its tests; if one cannot start,
+    the project itself tells which command would. ``one`` runs a single command."""
+    def probe(argv):
+        if not pytest_head(argv):
+            return one(argv)
+        result = one([*argv, '--collect-only'])
+        result['command'] = ' '.join(argv)
+        if result['status'] == 'passed':
+            found = re.search(r'(\d+)(?:/\d+)? tests? collected', result['output'])
+            result.update(status='ready', collected=int(found.group(1)) if found else 0, output=result['output'][-300:])
+        return result
+    results = [probe(argv) for argv in commands]
+    if swap and not all(map(works, results)):
+        mine = next((argv[0] for argv in commands if 'python' in Path(argv[0]).stem.lower()), 'python')
+        found = detect_commands(root)
+        # As found first: the interpreter in the registered command may be what is wrong. Then with that one.
+        for other in (found, [[mine if argv[0] == 'python' else argv[0], *argv[1:]] for argv in found]):
+            if other and other != commands:
+                again = [probe(argv) for argv in other]
+                if all(map(works, again)):
+                    return again, other
+    return results, None
 
 
 DIRECT_CHARS = 1500       # beyond, a lot is large enough to deserve instructions of its own
@@ -1251,7 +1325,7 @@ class Orchestrator:
             baseline = self._measure(run, control)
             broken = [r for r in baseline if r['status'] not in ('passed', 'ready') and not r.get('tool')
                       and not r.get('failed')]
-            if broken:
+            if broken and not (run['tools'] or {}).get('sans_preuve'):       # told before the launch, and launched all the same
                 reasons = ' '.join(f'« {(r["output"].strip().splitlines() or ["échec"])[-1][:200]} »' for r in broken)
                 if all(r.get('enceinte') for r in broken):
                     raise Suspended(f'L’enceinte n’a pas pu lancer les tests de ce projet, qui n’est pas en cause : {reasons}. '
@@ -1384,29 +1458,12 @@ class Orchestrator:
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
 
     def _probe_in(self, box, run, folder, commands, tools, control, watch):
-        def probe(argv):
-            one = lambda words: self._sure(run, folder, words, control, watch, box=box)
-            if not pytest_head(argv):
-                return one(argv)
-            result = one([*argv, '--collect-only'])
-            result['command'] = ' '.join(argv)
-            if result['status'] == 'passed':
-                found = re.search(r'(\d+)(?:/\d+)? tests? collected', result['output'])
-                result.update(status='ready', collected=int(found.group(1)) if found else 0,
-                              output=result['output'][-300:])
-            return result
-        results = [probe(argv) for argv in commands]
-        if run['commands'] != [AUTO] and any(r['status'] not in ('passed', 'ready') and not r.get('failed') for r in results):
-            # The registered command does not work: the project itself tells which one would.
-            mine = next((argv[0] for argv in commands if 'python' in Path(argv[0]).stem.lower()), 'python')
-            found = [[mine if argv[0] == 'python' else argv[0], *argv[1:]] for argv in detect_commands(run['root'])]
-            if found and found != commands:
-                again = [probe(argv) for argv in found]
-                if all(r['status'] in ('passed', 'ready') or r.get('failed') for r in again):
-                    results = again
-                    self.runs.update_run(run['id'], commands=found)
-                    self.runs.event(run['id'], 'La commande de tests enregistrée ne fonctionne pas : celle du projet, '
-                                               'vérifiée à l’instant, la remplace pour cette mission.')
+        results, found = usable(run['root'], commands, lambda words: self._sure(run, folder, words, control, watch, box=box),
+                                swap=run['commands'] != [AUTO])
+        if found:
+            self.runs.update_run(run['id'], commands=found)
+            self.runs.event(run['id'], 'La commande de tests enregistrée ne fonctionne pas : celle du projet, '
+                                       'vérifiée à l’instant, la remplace pour cette mission.')
         return results + (run_commands(folder, tools, control.event, watch, box=box) if tools else [])
 
     def _watch(self, step_id):
@@ -2209,19 +2266,39 @@ class Orchestrator:
 
     def measure(self, root, commands, stop_event, watch=None):
         """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""
-        sha, folder = head(root), self.work / ('mesure-' + uuid4().hex[:8])
-        self.work.mkdir(parents=True, exist_ok=True)
         if watch:
             watch('Copie du projet')
         try:
-            self._git(self.work, 'clone', '--quiet', '--no-checkout', source(root), str(folder))
-            self._git(folder, 'checkout', '--quiet', '--detach', sha)
-            results = run_commands(folder, [(argv, None) for argv in commands], stop_event, watch, root=root)
+            with self._copy(root) as (sha, folder):
+                results = run_commands(folder, [(argv, None) for argv in commands], stop_event, watch, root=root)
         except Stopped:
             raise RuntimeError('Tests interrompus.') from None
+        return {'commit': sha, 'at': time.time(), 'results': results}
+
+    @contextmanager
+    def _copy(self, root):
+        sha, folder = head(root), self.work / ('mesure-' + uuid4().hex[:8])
+        self.work.mkdir(parents=True, exist_ok=True)
+        try:
+            self._git(self.work, 'clone', '--quiet', '--no-checkout', source(root), str(folder))
+            self._git(folder, 'checkout', '--quiet', '--detach', sha)
+            yield sha, folder
         finally:
             remove_tree(folder)
-        return {'commit': sha, 'at': time.time(), 'results': results}
+
+    def prepare(self, root, commands, stop_event):
+        """Before the user confirms: do the tests start, and with which command? No agent, nothing of the project changes.
+        pytest only loads its tests; another command is only looked up, the mission itself runs it before any agent."""
+        def one(words):
+            if '--collect-only' in words:
+                return run_commands(folder, [(words, None)], stop_event, None, box=box)[0]
+            there = shutil.which(words[0])
+            return {'command': ' '.join(words), 'status': 'passed' if there else 'failed', 'output': '' if there else f'{words[0]} introuvable'}
+        with self._copy(root) as (sha, folder), Enclosure(folder, root) as box:
+            results, found = usable(root, commands, one)
+        bad = [r for r in results if not works(r)]
+        return {'commit': sha, 'commands': found or commands, 'ready': not bad, 'collected': sum(r.get('collected') or 0 for r in results),
+                'reason': ' '.join((r['output'].strip().splitlines() or ['échec'])[-1][:200] for r in bad)}
 
     def _test(self, run_id, control):
         run = self.runs.run(run_id)

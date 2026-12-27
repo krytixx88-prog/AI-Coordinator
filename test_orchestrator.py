@@ -363,6 +363,45 @@ def test_checks_import_the_copy_even_with_an_editable_install(world, monkeypatch
     assert run['tests']['results'][0]['output'].startswith('2 ')
 
 
+def test_a_copy_finds_the_environment_of_the_folder_it_was_made_from(world, monkeypatch):
+    copy = world.tmp / 'copie'
+    sh(world.tmp, 'clone', '-q', str(world.root), str(copy))
+    monkeypatch.setattr(orchestrator, '_installed_pythons', lambda period: ('ailleurs.exe',))
+    has = {'ailleurs.exe'}
+    monkeypatch.setattr(orchestrator, '_holds_pytest', lambda python, period: python in has)
+    assert orchestrator.detect_commands(copy)[0][0] == 'ailleurs.exe'      # the first one that has pytest, not one that cannot work
+    own = world.root / '.venv/Scripts/python.exe'
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b'')
+    has.add(str(own))
+    assert orchestrator.detect_commands(copy)[0][0] == str(own) == orchestrator.detect_commands(world.root)[0][0]
+    has.clear()
+    assert orchestrator.detect_commands(copy)[0][0] == str(own)      # none has it: said before the launch, never hidden
+
+
+def test_tests_are_tried_before_the_launch_and_a_wrong_interpreter_is_replaced(world, monkeypatch):
+    monkeypatch.setattr(orchestrator, '_holds_pytest', lambda python, period: python == sys.executable)
+    monkeypatch.setattr(orchestrator, '_installed_pythons', lambda period: (sys.executable,))
+    chain, _ = world(Scripted('dev', build=good))
+    wrong, stop = [str(world.tmp / 'python-absent.exe'), '-m', 'pytest', '-q'], threading.Event()
+    before = orchestrator.fingerprint(world.root) if hasattr(orchestrator, 'fingerprint') else None
+    said = chain.prepare(world.root, [wrong], stop)
+    assert said['ready'] and said['commands'] == [[sys.executable, '-m', 'pytest', '-q']] and said['collected'] >= 1
+    assert not list(chain.work.glob('mesure-*')) and before == (orchestrator.fingerprint(world.root) if before is not None else None)
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [])
+    said = chain.prepare(world.root, [wrong], stop)
+    assert not said['ready'] and said['commands'] == [wrong] and said['reason']
+
+
+def test_a_mission_launched_knowing_its_tests_cannot_start_does_not_stop_to_say_it_again(world, monkeypatch):
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [])
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev, Scripted('relecteur'), commands=([sys.executable, '-m', 'outil_absent'],))
+    world.runs.update_run(run_id, tools={**(world.runs.run(run_id)['tools'] or {}), 'sans_preuve': True})
+    state = chain.execute(run_id)
+    assert dev.calls and state == 'attention'      # worked, but never delivered as proven
+
+
 def test_standard_library_tests_do_not_require_pytest(world):
     assert orchestrator.detect_commands(world.root)[0][1:] == ['-m', 'pytest', '-q']
     (world.root / 'test_calc.py').write_text('import unittest', encoding='utf-8')

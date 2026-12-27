@@ -47,6 +47,8 @@ class CoordinationService:
         self._revus: dict[str, float] = {}          # dernière recherche d'une IA pour un contrôle prévu
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
+        self._prets: dict = {}           # tests essayés pendant la réflexion, par projet
+        self.essai_avant = True
         self._watch_tried = 0.0
         self._sauvees = ("", 0.0)   # (jour des dernières copies, heure du prochain essai après un échec)
         self._balaye = False        # restes d'une coupure, retirés une fois par ouverture, hors de l'écran
@@ -421,6 +423,10 @@ class CoordinationService:
                 # Ce qui est validé figure déjà dans le référentiel transmis. Toute autre
                 # demande relit les documents : leur contenu n'est nulle part ailleurs.
                 precedents, connus = connue[0]["sources"], connue[0].get("releve", [])
+        essai = None
+        if not reprise and self.essai_avant:
+            essai = threading.Thread(target=self.preparer_tests, args=(project_id, root), name="tests-avant", daemon=True)
+            essai.start()
         facts = self.action_facts(project_id, root, idea)
         try:
             tools = self.tools(project_id, root)
@@ -460,6 +466,8 @@ class CoordinationService:
             self._garder_exigences(project_id, framing_id, lecture)
         self.runs.set_author(framing_id, agent, time.time() - start)
         self.runs.add_framing_calls(framing_id, mesures)
+        if essai:
+            essai.join(60)                # presque toujours fini avant l'IA ; sinon la mission vérifiera elle-même
         return framing_id
 
     def _lire_exigences(self, project_id: str, root: str, methode: dict, mesures: list | None = None) -> dict | None:
@@ -533,10 +541,40 @@ class CoordinationService:
         except (OSError, ValueError):
             saved = {}
         argv = saved.get(project_id)
+        pret = self.tests_prets(project_id, root)
+        if pret and pret["ready"] and argv in (None, pret["demandees"]):
+            argv = pret["commands"]       # essayée à l'instant : elle démarre
         if argv is None:
             # Un projet encore sans tests : ceux que la mission créera seront cherchés après coup.
             argv = detect_commands(root) or [["auto"]]
         return " && ".join(self._join(a) for a in argv)
+
+    def preparer_tests(self, project_id: str, root: str) -> dict | None:
+        """Pendant la réflexion : les tests démarrent-ils, et avec quelle commande ? Sans IA, sur une copie."""
+        self._prets.pop(project_id, None)
+        from enclosure import NoWalls
+        from orchestrator import Stopped
+
+        demandees = self.parse_commands(self.commands(project_id, root))
+        if not demandees or demandees == [["auto"]]:
+            return None
+        try:
+            self._prets[project_id] = self.engine.prepare(root, demandees, self._reflection) | {"demandees": demandees}
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, NoWalls, Stopped):
+            return None                   # rien d'affirmé : la mission fera cette vérification elle-même
+        return self.tests_prets(project_id, root)
+
+    def tests_prets(self, project_id: str, root: str, commands: str | None = None) -> dict | None:
+        """Résultat de cet essai, seulement s'il décrit encore la version courante et la commande affichée."""
+        from reflection import head
+
+        pret = self._prets.get(project_id)
+        try:
+            if not pret or pret["commit"] != head(root) or commands is not None and self.parse_commands(commands) != pret["commands"]:
+                return None
+        except ValueError:
+            return None
+        return pret
 
     @staticmethod
     def _join(argv: list[str]) -> str:
@@ -576,6 +614,8 @@ class CoordinationService:
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         self.refresh_history(root)
         tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"])
+        if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
+            tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed)
         if (distant := self.distant(root)) and distant[0] == "ecart":

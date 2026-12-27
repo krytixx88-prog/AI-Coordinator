@@ -247,6 +247,8 @@ class ScopingView(QWidget):
         confirm.addWidget(rule)
         self.prevision = _text("", role="muted")
         confirm.addWidget(self.prevision)
+        self.tests_prets, self._tests_dits = _text(""), False
+        confirm.addWidget(self.tests_prets)
         actions = QHBoxLayout()
         self.avis_btn = QPushButton("Avis d'une autre IA")
         self.avis_btn.clicked.connect(self._avis)
@@ -615,9 +617,23 @@ class ScopingView(QWidget):
             "Enregistre le référentiel ; aucune mission, aucun fichier du projet modifié." if self._seul else
             "Crée une branche dédiée ; vos fichiers actuels ne changent pas.")
         tests = bool(self.commandes_edit.text().strip())
+        self._dire_tests()
         self._details.set_title("Afficher plus de détails",
                                 meta="" if tests or self._seul or decision is not None else "Aucun test ne sera lancé",
                                 meta_color=PALETTE["status_wait"])
+
+    def _dire_tests(self) -> None:
+        """Les tests ont été essayés pendant la réflexion : le dire avant la confirmation, jamais après."""
+        pret = self._vm.coordination.tests_prets(self._projet.coordination_id, self._projet.root_path,
+                                                 self.commandes_edit.text()) if self._tests_dits and self._projet else None
+        texte = "" if pret is None else (
+            f"Tests vérifiés avant le lancement : {plural(pret['collected'], 'test prêt')}." if pret["ready"] and pret["collected"] else
+            "Commande de tests trouvée. La mission la vérifiera avant toute modification." if pret["ready"] else
+            f"Les tests du projet ne démarrent pas sur ce PC : {pret['reason']} Vous pouvez lancer quand même, mais ils ne prouveront "
+            "pas le résultat. La commande se corrige dans « Afficher plus de détails », puis « Diagnostic avancé ».")
+        self.tests_prets.setText(texte)
+        self.tests_prets.setStyleSheet(f"color: {PALETTE['status_ok' if pret and pret['ready'] else 'status_wait']};")
+        self.tests_prets.setVisible(bool(texte))
 
     def _liste(self, key: str, values: list[str], service) -> str:
         if key == "tools":
@@ -666,6 +682,7 @@ class ScopingView(QWidget):
         said = service.prevision(payload) if ready and payload is not None and not self.confirmation.isHidden() else ""
         self.prevision.setText(said)
         self.prevision.setVisible(bool(said))
+        self._tests_dits = bool(said)
         self.valider_btn.setVisible(open_draft and not self._seul and bool(payload.get("method")))
         self.approfondir_btn.setVisible(open_draft)
         self.avis_btn.setVisible(open_draft)

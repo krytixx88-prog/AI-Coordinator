@@ -111,6 +111,37 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertEqual(row.status.text(), expected, (more, mission))
             self.assertEqual("travail commencé conservé" in row.agent.text(), expected == "Interrompue")
 
+    def test_les_tests_sont_essayes_avant_la_confirmation(self) -> None:
+        service = self.vm.coordination
+        essais = {"ready": True, "collected": 3, "reason": ""}
+        bonne = [["bon-python.exe", "-m", "pytest", "-q"]]
+
+        def prepare(root, commands, stop):
+            from reflection import head
+            return {"commit": head(root), "commands": bonne if essais["ready"] else commands, **essais}
+        service.engine.prepare = prepare
+        service._remember(self.vm.coordination_project_id(self.vm.get_active_project().project_id), [["python", "-m", "pytest", "-q"]])
+        self.questions = []
+        self.envoyer("Corrige l'addition de calc.py")
+        self.assertEqual(self.view.commandes_edit.text(), "bon-python.exe -m pytest -q")      # corrigée sans rien demander
+        self.assertIn("3 tests prêts", self.view.tests_prets.text())
+        self.assertFalse(self.view.tests_prets.isHidden())
+        self.view.commandes_edit.setText("autre commande")
+        self.assertTrue(self.view.tests_prets.isHidden())      # rien n'est affirmé d'une commande non essayée
+        essais.update(ready=False, collected=0, reason="No module named pytest")
+        self.view.commandes_edit.setModified(False)
+        projet = self.vm.get_active_project()
+        service.preparer_tests(self.vm.coordination_project_id(projet.project_id), projet.root_path)
+        self.view._afficher()
+        self.assertIn("ne démarrent pas", self.view.tests_prets.text())
+        self.assertIn("No module named pytest", self.view.tests_prets.text())
+        cree = []
+        create, service.start = service.engine.create, lambda *a, **k: None
+        service.engine.create = lambda *a: cree.append(a[3]) or create(*a)
+        service.confirm(self.view._dernier["id"], self.vm.coordination_project_id(projet.project_id), projet.root_path,
+                        self.view.commandes_edit.text())
+        self.assertTrue(cree[0]["sans_preuve"])
+
     def test_le_message_d_arret_est_court_et_son_detail_reste_accessible(self) -> None:
         from ai_coordinator_gui.views.scoping_view import sans_balises
         from orchestrator import NOTHING_DONE
