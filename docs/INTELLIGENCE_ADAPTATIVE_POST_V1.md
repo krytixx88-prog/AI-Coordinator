@@ -162,7 +162,7 @@ Réunies le 27 décembre 2026, avant la mission D66 ([registre](PLAN_COORDINATIO
 | Intervention humaine : une phrase et un bouton ; rien d'affiché s'il n'y a rien à faire | Tableau ci-dessus |
 | Aide cyan sur chaque écran ; Paramètres en trois catégories, avec les mêmes écrans que le lot IA | [FONDEMENTS_IHM](FONDEMENTS_IHM.md#aide-pédagogique-cyan), [ROADMAP](ROADMAP.md#réalisation) |
 | Interface actuelle conservée, pas de refonte visuelle | Décision V1 toujours en vigueur |
-| Cinq couleurs d'état : gris neutre, bleu activité, vert réussite confirmée, jaune vigilance, rouge erreur ou blocage | [Palette](PILOTAGE_INTELLIGENT.md#3-états-preuves-et-progression), lot B |
+| Cinq couleurs d'état : gris neutre, bleu activité, vert réussite confirmée, jaune vigilance, rouge erreur ou blocage ; la couleur suit la gravité réelle et le besoin d'intervention, pas le seul nom du statut | [Palette](PILOTAGE_INTELLIGENT.md#3-états-preuves-et-progression), lot B |
 | Étape réellement en cours, indicateur, IA et modèle, durée, suite si connue ; aucune activité inventée ni justification superflue | Lot B : l'essentiel existe, à compléter seulement |
 | « En attente d'intégration » au lieu de « Livrée » quand c'est le cas | Lot B |
 | Résumés de mission sans redite, avertissements à leur place, détails techniques repliables | Lot B |
@@ -170,6 +170,11 @@ Réunies le 27 décembre 2026, avant la mission D66 ([registre](PLAN_COORDINATIO
 | Vérifier la fiabilité du référentiel Structure et de son pourcentage | Audit ci-dessous, lot B |
 
 Les six dernières lignes ont été validées avec ChatGPT et transmises par l'utilisateur le 27 décembre 2026.
+
+**Cadrage ajusté par l'utilisateur, 27 décembre 2026.**
+- Une **préférence** (« privilégie ») admet un repli expliqué vers une autre IA autorisée. Une **exigence stricte** (« uniquement gratuit ») n'en admet aucun : la mission attend et dit pourquoi.
+- **Référentiel incomplet, présentation validée** : les étapes sur les N répertoriées et ce qui manque, sans pourcentage du projet ; déclarées, vérifiées et intégrées avec réserves comptées séparément.
+- La saisie manuelle de la commande de tests ne relève pas de D66 : elle est rattachée à la [validation intelligente P0](ROADMAP.md).
 
 **Audit du pourcentage, 27 décembre 2026** (code `9ffd832`, copie des données de l'application, sans IA). Le calcul compte les étapes sans sous-étape, faites ou prouvées, sur leur total. Il est exact, mais sa présentation peut tromper et n'applique pas la règle de [périmètre incomplet](PILOTAGE_INTELLIGENT.md#3-états-preuves-et-progression) :
 
