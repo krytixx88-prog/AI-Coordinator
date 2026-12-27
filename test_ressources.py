@@ -1,6 +1,7 @@
 """The AI referential is valid, is the only list, and its observations age."""
 import copy
 import json
+import threading
 import time
 from datetime import date, timedelta
 
@@ -138,3 +139,67 @@ def test_the_user_own_local_model_claims_nothing(monkeypatch):
     monkeypatch.setenv('AI_COORDINATOR_MODEL', 'mien:1b')
     assert OllamaAgent().models == () and OllamaAgent().model == 'mien:1b'
     assert ClaudeAgent('x').using('haiku').model == 'haiku'
+
+
+def test_agents_are_read_at_the_same_time(tmp_path, world):
+    barrier = threading.Barrier(2, timeout=2)
+
+    class Waiting(Scripted):
+        def status(self):
+            barrier.wait()
+            return self.state
+
+    desk = CoordinationService(world.store, tmp_path / 'donnees', [Waiting('claude'), Waiting('codex')])
+    rows = desk.agents()
+    assert [r['id'] for r in rows] == ['claude', 'codex']
+    assert all(r['state'] == 'ready' and r['detail'] == 'ok' for r in rows)
+
+
+def test_an_unreadable_agent_keeps_its_line(tmp_path, world):
+    class Broken(Scripted):
+        def status(self):
+            raise RuntimeError('panne')
+
+    good, bad, other = Scripted('claude'), Broken('codex'), Scripted('ollama')
+    desk = CoordinationService(world.store, tmp_path / 'donnees', [good, bad, other])
+    rows = desk.agents()
+    assert [r['id'] for r in rows] == ['claude', 'codex', 'ollama']
+    assert rows[0]['state'] == 'ready' and rows[2]['state'] == 'ready'
+    broken = rows[1]
+    assert broken['state'] == 'unknown' and broken['detail'] == "Illisible pour l'instant"
+    assert broken['quota'] == 'Inconnu' and broken['action'] is None and broken['proof'] == ''
+    assert broken['models'] == [] and broken['mode'] == '' and broken['facts'] == []
+    assert good.calls == bad.calls == other.calls == []
+
+
+def test_offers_of_all_agents_are_kept(tmp_path, world):
+    calls = []
+
+    class Offers(Scripted):
+        def __init__(self, ident, offered):
+            super().__init__(ident)
+            self.offered = offered
+
+        def offers(self):
+            calls.append(self.id)
+            return self.offered
+
+    claude, codex = Offers('claude', ['sonnet']), Offers('codex', ['gpt'])
+    desk = CoordinationService(world.store, tmp_path / 'donnees', [claude, codex])
+    rows = desk.agents(refresh=True)
+    assert [r['id'] for r in rows] == ['claude', 'codex']
+    saved = json.loads((tmp_path / 'donnees' / 'ressources-relevees.json').read_text(encoding='utf-8'))
+    assert saved['claude']['offerts'] == ['sonnet'] and saved['codex']['offerts'] == ['gpt']
+    assert sorted(calls) == ['claude', 'codex']
+    desk.agents()
+    assert sorted(calls) == ['claude', 'codex']
+
+
+def test_agents_refresh_and_empty_pool(tmp_path, world):
+    agent = Scripted('claude')
+    desk = CoordinationService(world.store, tmp_path / 'donnees', [agent])
+    assert desk.agents()[0]['state'] == 'ready'
+    agent.state = AgentStatus('signed_out', '')
+    assert desk.agents()[0]['state'] == 'ready'
+    assert desk.agents(refresh=True)[0]['state'] == 'signed_out'
+    assert CoordinationService(world.store, tmp_path / 'vide', []).agents() == []
