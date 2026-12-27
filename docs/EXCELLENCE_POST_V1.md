@@ -12,11 +12,11 @@ Programme intégré à la demande de l’utilisateur, après la publication de l
 |---|---|---|
 | Validation intelligente et optimisation des tests | Qualification en P0, durée et ressources en P1 | **Tout en P0**, décision de l’utilisateur. La référence de détection reste un préalable à toute réduction |
 | Concurrence entre chantiers | IA d’abord | TESTS d’abord, puis IA |
-| Première mission | D66 | D67, puis D66, puis D65 : **ordre confirmé par l’utilisateur** le 27/12. Le mandat D66 de la section 7 reste valable. Chaque départ demande encore son accord |
+| Première mission | D66 | D67, puis D66, puis D65 : **ordre confirmé par l’utilisateur** le 27/12. Le mandat D66 de la section 7 reste valable. D65 comprend D68. Chaque départ demande encore son accord |
 | Relance de pytest à limite inchangée | Hypothèse à confirmer | **Confirmé** le 27/12 sur `f06d7114` : deux arrêts à 1 205 s, sans test nommé. C’est D67 du [registre](PLAN_COORDINATION.md) |
 | Publication de la V1 | Non déduite de l’audit | 1.1.0 publiée sur `main` ; qualification close avec une [dérogation](VALIDATION_V1.md#clôture-de-la-qualification-avec-dérogation-27-décembre-2026) |
 
-**Réserves conservées** : dérogation sur les trois missions, QF12 non validé, D65 à D67 ouverts, un échec de test et une [fermeture](VALIDATION_V1.md#fabrication-de-la-110-27-décembre-2026) non expliqués.
+**Réserves conservées** : dérogation sur les trois missions, QF12 non validé, D65 à D68 ouverts, un échec de test et une [fermeture](VALIDATION_V1.md#fabrication-de-la-110-27-décembre-2026) non expliqués.
 
 Le reste du texte est celui de l’audit, relu à `c204960`. Le code n’a pas changé depuis, sauf le numéro de version : ses repères de lignes restent justes. Ceux de V, P, R et du registre valent pour `c204960` seulement.
 
@@ -50,6 +50,12 @@ Les sections 1 à 5 établissent les constats et priorités. La section 6 sert d
 **Action et bénéfice.** Conserver l’intention de reprise dans la filiation des demandes. Réutiliser le manifeste et [etat_sources](../framing_sources.py), lignes 120–131, qui distingue ajouts, changements et suppressions. Afficher avant validation les fondations reprises, relues, exclues avec motif et encore inconnues. Préserver la correction de l’utilisateur. Éviter la relecture payante de ce qui reste valide.
 
 **Risque et contrôle.** Un document inchangé peut conclure à partir d’une décision remplacée ailleurs. Invalider également les conclusions qui la citent. Comparer création, correction, proposition en attente, interruption puis reprise, suppression et renommage. Exiger 127/127 sur le témoin figé, aucune suppression silencieuse, aucune priorité explicite perdue et zéro acquis injustifié. Le chiffre 127 ne vaut pas pour les autres projets. Ne pas valider les anciennes propositions pour constituer la référence.
+
+**D68, rattaché à D65 par l’utilisateur le 27 décembre 2026.** Une analyse volumineuse ne doit plus dépendre d’une seule réponse, ni une réponse trop longue être perdue.
+
+- **Fractionner selon le contenu.** Estimer le volume avant l’appel. Tenir en une fois ce qui tient ; sinon découper par document ou par sujet, réunir localement et contrôler que chaque énoncé relevé se retrouve une seule fois. Une petite demande reste en un appel.
+- **Récupérer.** Garder sur ce PC toute réponse rejetée, sans secret, et la compter dans la consommation. Reprendre les parties complètes et ne redemander que ce qui manque. Une partie incomplète reste dite incomplète, jamais complétée d’office.
+- **Preuves attendues.** Réponse au-delà de la limite, coupée au milieu, illisible, puis reprise après fermeture : aucune partie valable payée deux fois, aucun énoncé perdu ou doublé en silence, consommation exacte. Le message n’invite plus à renvoyer la même demande.
 
 ### DOC — qui fait autorité lorsque deux sources divergent ?
 
