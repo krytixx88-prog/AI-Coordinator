@@ -1695,6 +1695,9 @@ class CoordinationService:
             dit = "L'IA a répondu sans rien modifier." if NOTHING_DONE in message else "L'IA n'a pas rendu de travail utilisable."
         elif message.startswith("Aucun agent suffisamment"):
             dit = "Aucune IA assez compétente n'est libre pour l'instant."
+        elif message.startswith("Les tests de ce projet ne fonctionnaient déjà pas"):
+            dit = ("Les tests du projet ne démarrent pas sur ce PC. Rien n'a été modifié. Pour les corriger : « Diagnostic avancé », "
+                   "puis « Remplacer la commande de tests ». « Reprendre » continue sans eux.")
         elif len(message) > 220:
             dit = "Un obstacle a arrêté la mission."
         else:

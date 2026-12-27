@@ -1122,7 +1122,7 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 
 | Critère | Ce qui manque | Dépend de |
 |---|---|---|
-| QF3, QF4, QF9 | Une mission utile, menée sans aide avec la version corrigée. QF3 exige Claude et Codex disponibles, et un contrôle final par celle qui n'a rien écrit | [Mission préparée](#mission-machine-isolée-préparée-le-27-décembre-2026) |
+| QF3, QF4, QF9 | Une mission utile, menée sans aide avec la version corrigée. QF3 exige Claude et Codex disponibles, et un contrôle final par celle qui n'a rien écrit | [Mission livrée](#mission-machine-isolée-résultat-du-27-décembre-2026) : QF3 reste possible par le contrôle de Codex, QF4 non atteint |
 | QF1 | Actualiser le référentiel de FICSIT AI, avec une IA | Accord de l'utilisateur |
 | QF8 | Constat pendant cette même mission ; risques restants acceptés ou non | Mission, puis décision |
 | QF10 | Temps humain de cette mission ; décision sur les écarts mesurés, seuils inchangés | Mission, puis décision |
@@ -1148,6 +1148,45 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 | QF10 | Temps humain, durée et consommation relevés. **La mission seule ne peut pas qualifier QF10** : pas de référence directe comparable, et des cibles déjà mesurées non atteintes. Décision de l'utilisateur ensuite, seuils inchangés |
 
 **Départ conseillé après 13 h 51**, retour du forfait de Codex (100 % à 11 h 04). Partir avant est possible : Claude finirait seul, mais QF3 resterait ouvert.
+
+#### Mission machine isolée, résultat du 27 décembre 2026
+**Livrée, non intégrée.** Mission `bfaeac7e`, branche `ai-coordinator/bfaeac7e` de la copie, commit `a0b5b67`, rc18 installée, MXC actif. Départ sans attendre Codex, sur demande de l'utilisateur ; écrans conduits par Claude Code, pas par l'utilisateur.
+
+| Fait | Constat |
+|---|---|
+| Résultat | Contrôle caché **24 sur 24** (22 points, puis 2 sur le générateur relié, ajoutés avant l'écriture du code ; code d'origine : 16). 115 tests réussis, rejoués sur une copie à part. Quatre fichiers, tous prévus |
+| Relais | Codex épuisé : cadrage, écriture et contrôle confiés à Claude sans attente ni question. Écriture par Sonnet, contrôle par Opus 5.5 |
+| Correction | Une : le contrôle a trouvé un essai mal écrit, réparé en 23 s, puis tout a été recontrôlé |
+| Durée | 13 min de l'envoi à la livraison, lecture et arrêt compris ; 6 min pour la mission |
+| Consommation | 6 appels, 1,18 million de jetons lus, 56 000 écrits. Aucun crédit payant utilisé |
+| Protection | Projet de l'utilisateur, copie hors branche livrée et réglages personnels de Claude et Codex identiques avant et après. Espace de mission supprimé seul à la livraison |
+| Arbitrage | Le cadrage annonçait un changement non voulu pour un générateur relié. Une précision l'a corrigé avant le lancement |
+
+**Arrêt avant l'écriture, sans appel perdu.** La commande de tests préparée n'avait pas été saisie avant le départ : oubli de Claude Code. L'application a pris le Python du PC, sans pytest, car la copie n'a pas l'environnement du projet. L'écran disait seulement « Un obstacle a arrêté la mission » et proposait « Reprendre » : cause et remède étaient cachés (D63).
+
+| Critère | Conclusion |
+|---|---|
+| QF3 | **Ouvert** : Claude seul. Le contrôle approfondi par Codex de ce même résultat reste possible à son retour ; la version finale serait alors contrôlée par une IA avancée qui n'a rien écrit |
+| QF4 | **Non atteint** : commande de tests corrigée à la main |
+| QF8 | Constat favorable. Reste la décision de l'utilisateur sur les risques restants |
+| QF9 | Un écart (D63). Avis de l'utilisateur attendu |
+| QF10 | Durée et consommation relevées ; temps humain non mesuré, l'utilisateur n'ayant pas conduit la mission |
+
+#### Dossiers de travail, inventaire du 27 décembre 2026
+**Lecture seule, rien de supprimé.** L'application centralise déjà son travail dans `~/.ai-coordinator/travail` et supprime l'espace d'une mission dès sa livraison. Le reste vient des essais.
+
+| Lot proposé | Taille | Preuve que rien n'est perdu |
+|---|---|---|
+| Programmes et données d'essai des passages rc13 à rc18, dans `qualification/bascule-*` | 1,15 Go | Copies refaites par script ; résultats et scripts gardés |
+| Essais MXC et installateurs d'essai (`mxc-20261225/essai` et `paquet`, `qf12-20261225`) | 0,65 Go | Rapports, résultats et scripts gardés |
+| `Documents/AI-Coordinator-D60` et espace `0e3a63a6` | 52 Mo | Tous leurs commits sont dans ce dépôt |
+| `Documents/Convoyeur-direct-5` | 0,1 Mo | Identique à `Convoyeur`, quatre fichiers sur quatre |
+| `Documents/Convoyeur-direct` | moins de 0,1 Mo | Preuve de comparaison : déplacée dans `qualification`, pas supprimée |
+| Neuf petits espaces d'essai de `travail`, `essai-a1`, copie `livraison` | 10 Mo | Projets factices ; branche `livraison/d60-d61` réunie à `developpement` |
+
+**Gardés** : sauvegardes et retours rc12 à rc17, `Convoyeur`, mission `e0796cdc`, copies d'outils `moteurs` (en service), espaces d'autres outils, et `Documents/FICSIT-AI-mission` jusqu'au contrôle par Codex.
+
+**Méthode proposée** : quarantaine d'abord, dans `~/.ai-coordinator/quarantaine`, suppression définitive à la clôture V1 et sur un second accord. Rien avant validation.
 
 #### Programme antérieur et prérequis conservés
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.

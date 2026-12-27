@@ -120,6 +120,15 @@ class CoordinationGuiTests(unittest.TestCase):
                          ("L'IA a répondu sans rien modifier. Le travail déjà terminé est conservé.", brut))
         self.assertNotIn("conservé", abrege({"message": brut, "head_sha": "a", "base_sha": "a"})[0])      # rien à conserver : rien d'affirmé
         self.assertEqual(abrege({"message": "Connexion perdue.", "head_sha": "a", "base_sha": "a"}), ("Connexion perdue.", ""))
+        # D63 : la cause et le remède sont dits d'emblée, pas « un obstacle » ; le remède nommé existe à l'écran
+        muet = "Les tests de ce projet ne fonctionnaient déjà pas avant la mission : « No module named pytest ». " + "x" * 200
+        dit, entier = abrege({"message": muet, "head_sha": "a", "base_sha": "a"})
+        self.assertIn("Remplacer la commande de tests", dit)
+        self.assertEqual(entier, muet)
+        from ai_coordinator_gui.views.missions_view import MissionsView
+        missions = MissionsView(self.vm)
+        self.addCleanup(missions.deleteLater)
+        self.assertIn(missions.buttons["commands"].text(), dit)
         self.assertEqual(sans_balises("**Ce qui est signalé :** `x` vaut 2**3**2 et 2 ** 3"), "Ce qui est signalé : x vaut 232 et 2 ** 3")
 
     def test_l_accord_montre_l_effet_et_garde_le_texte_exact(self) -> None:

@@ -185,6 +185,8 @@ Dans `%LOCALAPPDATA%\AI-Coordinator-GUI` : `coordinator.db` (cadrages, missions)
 (exécutions), `agents.json` (autorisations), `quota-claude.json` (dernier quota communiqué), `refus-quota.json` (retour annoncé par une IA qui ne connaît sa limite qu'au refus), `verifications.json` (commandes approuvées), `travail\`
 (clones temporaires), `rapports\`, `mesures.json` (derniers tests mesurés), `recherches.json` (outils trouvés), `quarantaine\`, `historiques\` (dossiers sans Git). Le catalogue est dans `%USERPROFILE%\.ai-coordinator\catalogue.db`. Les clones des missions arrêtées sont conservés.
 
+**Dossiers de travail** (utilisateur, 27 décembre 2026) : aucune copie de projet dans Documents. L'application travaille déjà dans une copie privée et livre dans une branche : ouvrir le vrai projet suffit. Un essai qui exige une copie la crée sous `~/.ai-coordinator`, la note avec sa raison, et la retire une fois le résultat vérifié et sauvegardé dans Git. Ni travail non sauvegardé ni preuve utile ne sont supprimés.
+
 ## Limites connues
 - Dans un projet Git, au moins un commit est nécessaire et les modifications non enregistrées ne sont pas vues. Sans Git, l'état du dossier est enregistré dans un historique privé avant chaque demande.
 - Le programme Git doit être installé sur l'ordinateur, même pour un projet qui ne l'utilise pas.
