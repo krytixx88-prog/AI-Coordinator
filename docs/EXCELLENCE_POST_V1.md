@@ -13,10 +13,10 @@ Programme intégré à la demande de l’utilisateur, après la publication de l
 | Validation intelligente et optimisation des tests | Qualification en P0, durée et ressources en P1 | **Tout en P0**, décision de l’utilisateur. La référence de détection reste un préalable à toute réduction |
 | Concurrence entre chantiers | IA d’abord | TESTS d’abord, puis IA |
 | Première mission | D66 | D67, puis D66, puis D65 : **ordre confirmé par l’utilisateur** le 27/12. Le mandat D66 de la section 7 reste valable. D65 comprend D68. Chaque départ demande encore son accord |
-| Relance de pytest à limite inchangée | Hypothèse à confirmer | **Confirmé** le 27/12 sur `f06d7114` : deux arrêts à 1 205 s, sans test nommé. C’est D67 du [registre](PLAN_COORDINATION.md) |
+| Relance de pytest à limite inchangée | Hypothèse à confirmer | **Confirmé** le 27/12 sur `f06d7114` : deux arrêts à 1 205 s, sans test nommé. C’est D67 du [registre](PLAN_COORDINATION.md), [corrigé](VALIDATION_V1.md#d67-corrigé-après-la-v1-27-décembre-2026) le même jour |
 | Publication de la V1 | Non déduite de l’audit | 1.1.0 publiée sur `main` ; qualification close avec une [dérogation](VALIDATION_V1.md#clôture-de-la-qualification-avec-dérogation-27-décembre-2026) |
 
-**Réserves conservées** : dérogation sur les trois missions, QF12 non validé, D65 à D68 ouverts, un échec de test et une [fermeture](VALIDATION_V1.md#fabrication-de-la-110-27-décembre-2026) non expliqués.
+**Réserves conservées** : dérogation sur les trois missions, QF12 non validé, D65, D66 et D68 ouverts, D67 corrigé, un échec de test et une [fermeture](VALIDATION_V1.md#fabrication-de-la-110-27-décembre-2026) non expliqués.
 
 Le reste du texte est celui de l’audit, relu à `c204960`. Le code n’a pas changé depuis, sauf le numéro de version : ses repères de lignes restent justes. Ceux de V, P, R et du registre valent pour `c204960` seulement.
 

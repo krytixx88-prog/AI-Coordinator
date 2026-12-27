@@ -150,6 +150,21 @@ Consolidées dans le lot C existant, sans nouveau lot. Rien n'est développé av
 | Autres modèles gratuits d'OpenCode | Déclaration et court essai | AI Coordinator, puis votre accord : le contenu utile du projet leur est envoyé |
 | Modèles locaux d'Ollama | Écriture encore impossible ; réponses souvent inutilisables en contrôle | AI Coordinator ; commencer par classement et résumé, vérifiables |
 
+#### D66 — décisions ergonomiques
+Réunies le 27 décembre 2026, avant la mission D66 ([registre](PLAN_COORDINATION.md)). Rien n'est développé.
+
+**Décidées par l'utilisateur**
+
+| Décision | Où elle est détaillée |
+|---|---|
+| Une préférence écrite dans la demande est appliquée si une IA de ce type suffit ; sinon la raison est dite avant l'envoi | Tableau ci-dessus |
+| Agents IA en tableau compact, actualisé seul, détails repliés ; composants existants | Tableau ci-dessus |
+| Intervention humaine : une phrase et un bouton ; rien d'affiché s'il n'y a rien à faire | Tableau ci-dessus |
+| Aide cyan sur chaque écran ; Paramètres en trois catégories, avec les mêmes écrans que le lot IA | [FONDEMENTS_IHM](FONDEMENTS_IHM.md#aide-pédagogique-cyan), [ROADMAP](ROADMAP.md#réalisation) |
+| Interface actuelle conservée, pas de refonte visuelle | Décision V1 toujours en vigueur |
+
+**Proposées par l'audit, à confirmer** ([programme d'excellence](EXCELLENCE_POST_V1.md#d66--une-règle-de-mission-appliquée-au-bon-moment)) : distinguer « privilégier le gratuit », « gratuit uniquement », « abonnement sans supplément » et aucune préférence ; montrer la contrainte avant le premier appel ; dire dans Agents IA et Missions l'IA retenue, l'option écartée et la raison.
+
 #### Même logique pour les agents et les outils spécialisés
 Demande de l’utilisateur du 27/12, consolidée dans ce lot. **Principe commun aux IA, agents et outils** : maximiser l’exploitation pertinente, réduire au minimum les interventions humaines, aucune dépense supplémentaire, aucune installation inutile. Existant audité le 27/12 dans le code ; [VEILLE_OUTILS](VEILLE_OUTILS.md) reste la règle de la veille.
 

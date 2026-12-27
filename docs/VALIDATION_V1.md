@@ -403,6 +403,20 @@ Constat de l'utilisateur sur la rc23 : rotation « À vérifier », qualificatio
 #### Fabrication de la 1.1.0, 27 décembre 2026
 Premier aller-retour : **une fermeture non terminée en 20 s**, programme arrêté par l'essai ; 138 tests tournaient en même temps. Aucune donnée perdue. Ensuite, 72 fermetures sur 72 réussies sur des copies (56 hors écran, à différents moments d'une lecture du projet ; 16 avec le programme fabriqué), puis aller-retour complet 18 sur 18. Non reproduit, **cause non établie** : à surveiller, comme l'échec isolé de la rc24. Ce n'est pas propre à la 1.1.0, dont le code est celui de la rc24. Preuves et outils : `~/.ai-coordinator/qualification/bascule-1.1.0-20261227`.
 
+#### D67 corrigé après la V1, 27 décembre 2026
+Mission `185bdb0a` menée par AI Coordinator sur son propre dépôt, intégrée par l'utilisateur (`e8f7cea`), puis un message corrigé à part. Aucune nouvelle version.
+
+**Comportement.** Une commande arrêtée par la limite de 20 minutes n'est plus relancée d'elle-même et ne fait plus corriger sans cause démontrée. La vérification reste incomplète et bloque l'intégration. La version d'origine n'est relancée, sans IA, que si la même commande réussissait en entier avant la mission ; l'écart n'est retenu que si l'origine réussit en moins de 10 minutes. « Reprendre » relance la seule vérification.
+
+**Preuves.** Contrôle caché écrit avant : 5 sur 18 avant la mission, 18 sur 18 après. Tests concernés hors enceinte : 492 réussis, aucun échec. Code modifié relu.
+
+**Réserves.**
+- Aucun vrai dépassement de 20 minutes observé avec cette version : arrêts simulés seulement. Suite complète non relancée.
+- Dernier contrôle de la mission non indépendant, Codex ayant atteint son quota ; les deux premiers et la vérification à part l'étaient.
+- pytest n'étant que chargé avant la mission, son dépassement reste « cause non établie » : aucune comparaison.
+- Mineurs, non corrigés : la marque de reprise disparaît avant la toute fin de la mission ; si l'enceinte ne démarre pas pendant une reprise, les résultats gardés deviennent « non lancé », sans rien débloquer ; une mesure d'origine non lancée est retentée la fois suivante ; l'estimation de reprise ignore les dépendances refusées (antérieur à la mission).
+- Consommation de la mission : 23 min actives, 7 appels, environ 8,2 millions de jetons lus, un appel refusé pour quota sans chiffre.
+
 #### Publication de la V1 sur main, préparée le 27 décembre 2026
 **Accord final donné par l'utilisateur le 27 décembre 2026.** Vérifié : `main` (`c286f96`) est entièrement contenu dans `developpement`, donc avance simple, sans conflit ni réécriture. Aucun fichier secret suivi ; Gitleaks a lu les 348 versions de l'historique : un seul signalement, le faux jeton de test connu.
 
