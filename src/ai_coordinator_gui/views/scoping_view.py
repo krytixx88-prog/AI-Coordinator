@@ -405,15 +405,17 @@ class ScopingView(QWidget):
             column.addWidget(_text("Votre demande : " + titre(cadrage["idea"], 120), role="muted"))
         # Le même premier regard que pour une mission finie : la conclusion, le résultat attendu, puis ce que l'utilisateur doit faire.
         ouvertes, manque = len(payload["questions"]), bool(payload["missing_sources"] or not payload["acceptance"])
+        fondations = not ouvertes and not manque and not lots and bool(payload.get("method"))      # même règle que le bouton
         prete = not ouvertes and not manque and lots
         if cadrage["decision"] is None:
             synthese = Synthese()
             synthese.montrer({"ton": "accent" if prete or not (ouvertes or manque) else "status_wait", "volet": "", "points": [],
-                              "titre": "Prête à confirmer" if prete else "Votre réponse est attendue" if ouvertes or manque else "Réponse à lire",
+                              "titre": "Prête à confirmer" if prete else "Fondations à valider" if fondations else "Votre réponse est attendue" if ouvertes or manque else "Réponse à lire",
                               "resultat": payload["objective"],
                               "suite": "À vous : confirmez, ou répondez. Aucune décision supplémentaire." if prete else
                               f"À vous : {'répondez à la question' if ouvertes == 1 else f'répondez aux {ouvertes} questions'} ci-dessous." if ouvertes else
-                              "À vous : complétez ce qui manque, ci-dessous." if manque else "Aucune modification n'est prévue."})
+                              "À vous : complétez ce qui manque, ci-dessous." if manque else
+                              "À vous : validez les fondations, ou répondez. Aucun fichier du projet ne sera modifié." if fondations else "Aucune modification n'est prévue."})
             column.addWidget(synthese)
         else:
             column.addWidget(_text(payload["objective"]))

@@ -744,6 +744,12 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win._update_workspace()
         self.assertEqual((state("vision"), state("route")), ("À confirmer", "À confirmer"))
         self.assertEqual(self.view.confirmer_btn.text(), "Valider les fondations")
+        from PySide6.QtWidgets import QLabel
+
+        from ai_coordinator_gui.widgets.facts import Synthese
+        said = " ".join(l.text() for l in self.view.findChildren(Synthese)[-1].findChildren(QLabel))
+        self.assertIn("Fondations à valider", said)      # la synthèse demande ce que le bouton propose
+        self.assertIn("À vous : validez les fondations", said)
         self.assertTrue(self.view.confirmer_btn.isEnabled())
         self.view.confirmer_btn.click()
         self.assertIs(self.win.stack.currentWidget(), structure)
