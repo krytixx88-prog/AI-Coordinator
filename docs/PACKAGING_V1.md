@@ -2,6 +2,9 @@
 
 **Statut : fabriqué et essayé sur ce poste le 23 décembre 2026, version 1.0.0. Logo A intégré ; choix définitif reporté après le 26 décembre.**
 
+## À chaque nouvelle version
+Condition de l'[accord sur QF8](VALIDATION_V1.md#risques-restants-de-mxc-acceptés-qf8) : refaire la mesure des canaux (`~/.ai-coordinator/qualification/cloture-v1/qf8/canaux.py`, sans IA) ; rejouer les attaques si MXC ou une grande version de Windows a changé.
+
 ## Critères de livraison
 | Critère | Preuve attendue |
 |---|---|
