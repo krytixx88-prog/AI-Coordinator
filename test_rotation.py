@@ -392,16 +392,8 @@ def test_dossier_sans_executable_garde_et_sans_place_recente(lieux, capsys, cont
     assert (s / 'programme-1.2.0').is_dir() and not (s / 'programme-1.0.0').exists()
 
 
-@pytest.mark.parametrize('avec_executable', [False, True])
-def test_dossier_illisible_sans_executable_sans_place_recente(lieux, monkeypatch, avec_executable):
-    s, i, _ = lieux
-    for v in ('1.0.0rc9', '1.0.0rc12'):
-        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', v.encode())
-        installateur(i, v)
-    ecrire(s / 'programme-1.0.0' / 'illisible' / 'donnees.db', b'x')
-    if avec_executable:
-        ecrire(s / 'programme-1.0.0' / 'AI Coordinator.exe', b'programme 1.0.0')
-    installateur(i, '1.0.0')
+def test_dossier_illisible_sans_executable_sans_place_recente(tmp_path, monkeypatch):
+    # Un seul essai : le cas sans exécutable échoue sans la correction ; le cas avec exécutable sert de témoin.
     vrai = rot.parcourir
 
     def parcourir(racine):                    # sous-dossier dont la lecture est refusée
@@ -410,14 +402,23 @@ def test_dossier_illisible_sans_executable_sans_place_recente(lieux, monkeypatch
         return vrai(racine)
 
     monkeypatch.setattr(rot, 'parcourir', parcourir)
-    elements = {e['nom']: e for e in rot.plan(s, i, '1.0.0rc12')}
-    assert elements['programme-1.0.0']['decision'] == rot.GARDE
-    assert 'contenu illisible' in elements['programme-1.0.0']['raison']
-    if avec_executable:                       # vraie copie : elle garde sa place parmi les récentes
-        assert elements['programme-1.0.0rc9']['decision'] == rot.DEPLACER
-    else:
-        assert elements['programme-1.0.0rc9']['decision'] == rot.GARDE
-        assert 'récentes' in elements['programme-1.0.0rc9']['raison']
+    for avec_executable in (False, True):
+        s, i = tmp_path / f'cas-{avec_executable}' / 'sauvegardes', tmp_path / f'cas-{avec_executable}' / 'dist'
+        for v in ('1.0.0rc9', '1.0.0rc12'):
+            ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', v.encode())
+            installateur(i, v)
+        ecrire(s / 'programme-1.0.0' / 'illisible' / 'donnees.db', b'x')
+        if avec_executable:
+            ecrire(s / 'programme-1.0.0' / 'AI Coordinator.exe', b'programme 1.0.0')
+        installateur(i, '1.0.0')
+        elements = {e['nom']: e for e in rot.plan(s, i, '1.0.0rc12')}
+        assert elements['programme-1.0.0']['decision'] == rot.GARDE
+        assert 'contenu illisible' in elements['programme-1.0.0']['raison']
+        if avec_executable:                   # vraie copie : elle garde sa place parmi les récentes
+            assert elements['programme-1.0.0rc9']['decision'] == rot.DEPLACER
+        else:
+            assert elements['programme-1.0.0rc9']['decision'] == rot.GARDE
+            assert 'récentes' in elements['programme-1.0.0rc9']['raison']
 
 
 def test_executable_disparu_avant_le_deplacement(lieux):
@@ -438,8 +439,8 @@ def test_inventaire_tmp_preexistant_lie_physiquement_reste_intact(jeu, capsys):
     piege = dossier / 'inventaire.json.tmp'
     try:
         os.link(s / 'notes.txt', piege)
-    except (OSError, NotImplementedError) as e:
-        pytest.skip(f'lien physique refusé par le système : {e}')
+    except (OSError, NotImplementedError):
+        piege.write_bytes('à moi'.encode())   # sans lien physique : un fichier préexistant ne doit pas non plus être écrasé
     code, _, err = lancer(capsys, jeu, 'rendre', str(dossier))
     assert code == 0, err
     assert (s / 'notes.txt').read_bytes() == 'à moi'.encode()
@@ -516,6 +517,49 @@ def test_retour_interrompu_avec_element_revenu_modifie_refuse(lieux, capsys, mon
     assert code == 1 and 'Rien n’a bougé' in err and revenu in err and 'en trop' in err
     assert photo(s) == avant_s and photo(dossier) == avant_q
     assert lire(dossier)['etat'] == 'retour en cours'
+
+
+def test_double_interruption_element_jamais_parti_modifie_refuse(lieux, capsys, monkeypatch):
+    # « appliquer » coupé avant le troisième déplacement, puis « rendre » coupé avant son deuxième.
+    s, i, q = lieux
+    for v in ('1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4'):
+        ecrire(s / f'programme-{v}' / 'AI Coordinator.exe', f'programme {v}'.encode())
+        installateur(i, v)
+    vrai = os.rename
+
+    def couper_au(rang):
+        appels = []
+
+        def renommer(source, cible):
+            appels.append(source)
+            if len(appels) == rang:
+                raise Coupure()
+            vrai(source, cible)
+        return renommer
+
+    monkeypatch.setattr(os, 'rename', couper_au(3))
+    with pytest.raises(Coupure):
+        lancer(capsys, lieux, 'appliquer', '--installee', '1.0.4')
+    [dossier] = q.iterdir()
+    monkeypatch.setattr(os, 'rename', couper_au(2))
+    with pytest.raises(Coupure):
+        lancer(capsys, lieux, 'rendre', str(dossier))
+    monkeypatch.setattr(os, 'rename', vrai)
+    capsys.readouterr()
+    assert (s / 'programme-1.0.2').is_dir() and (dossier / 'programme-1.0.1').is_dir()
+
+    ecrire(s / 'programme-1.0.2' / 'intrus.txt', b'x')   # copie restée sur place, modifiée
+    avant_s, avant_q = photo(s), photo(dossier)
+    code, _, err = lancer(capsys, lieux, 'rendre', str(dossier))
+    assert code == 1 and 'Rien n’a bougé' in err and 'programme-1.0.2' in err and 'en trop' in err
+    assert photo(s) == avant_s and photo(dossier) == avant_q
+    assert lire(dossier)['etat'] == 'retour en cours'
+
+    os.rename(s / 'programme-1.0.2' / 'intrus.txt', dossier.parent / 'intrus.txt')   # écart levé : la reprise aboutit
+    code, out, err = lancer(capsys, lieux, 'rendre', str(dossier))
+    assert code == 0, err
+    assert lire(dossier)['etat'] == 'rendu' and 'programme-1.0.2' in out
+    assert all((s / f'programme-{v}').is_dir() for v in ('1.0.0', '1.0.1', '1.0.2'))
 
 
 @pytest.mark.parametrize('nom', ['divers', 'avant-1.1.0rc19'])

@@ -429,14 +429,16 @@ def rendre(dossier):
     for element in inventaire['elements']:
         nom = element['nom']
         parti_et_revenu = not os.path.lexists(dossier / nom) and os.path.lexists(origine / nom)
-        if parti_et_revenu and (etat == EN_COURS or nom in deja_notes):
+        if parti_et_revenu and etat == EN_COURS:
             jamais_partis.append(nom)         # « appliquer » interrompu avant de le déplacer
             continue
         if parti_et_revenu and etat == RETOUR_EN_COURS:
-            differences = controler(origine / nom, element)
+            differences = controler(origine / nom, element)   # jamais parti ou déjà revenu : contenu contrôlé
             if differences:
                 ecarts.append(f'{nom} : déjà dans {origine} mais différent de l’inventaire')
                 ecarts += differences
+            elif nom in deja_notes:
+                jamais_partis.append(nom)
             else:
                 deja_revenus.append(nom)      # revenu avant l'interruption du retour précédent
             continue
