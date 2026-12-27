@@ -593,15 +593,15 @@ def incoherences(items, runs, tracked=None, local_propre=None, cree=lambda nom: 
                 if chemin.startswith(('http', 'www')):
                     continue
                 nom = chemin.removeprefix('./')
-                # Waiting in a delivery is known even when no file is tracked yet.
-                if nom in fins or not (suivis or nom in en_attente) or cree(chemin):
+                if nom in fins:
                     continue
+                # Waiting in a delivery is known even when no file is tracked yet, and even if the code names it.
                 if nom in en_attente:
                     trouves.append({'type': 'source_en_attente', 'element': item['id'],
                                     'detail': f"« {chemin} » cité, en attente : présent dans une livraison "
                                               'pas encore ajoutée au projet',
                                     'action': 'documentation'})
-                else:
+                elif suivis and not cree(chemin):
                     trouves.append({'type': 'source_absente', 'element': item['id'],
                                     'detail': f"« {chemin} » cité mais absent du dépôt",
                                     'action': 'documentation'})

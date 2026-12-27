@@ -761,7 +761,8 @@ class CoordinationService:
         if not run.get("head_sha") or given.get("commit") != run["head_sha"]:
             return found
         dites = given.get("reserves") or []
-        if not isinstance(dites, (list, tuple)):   # accord abîmé : seule une liste de textes vaut accord
+        if not isinstance(dites, (list, tuple)) or not all(isinstance(r, str) for r in dites):
+            # accord abîmé : seule une liste de textes vaut accord
             return found
         try:
             acceptables, bloquantes = self.engine.reserves(run)

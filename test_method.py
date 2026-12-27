@@ -636,6 +636,8 @@ def _leve(run):
     ('accord abîmé', _livree(accepted='oui'), lambda r: ([RESERVE], []), True),
     ('réserves abîmées', _livree(accepted={'commit': 'abc', 'reserves': {RESERVE: False}, 'at': 1.0}),
      lambda r: ([RESERVE], []), True),
+    ('réserve qui n’est pas un texte', _livree(accepted={'commit': 'abc', 'reserves': [RESERVE, None], 'at': 1.0}),
+     lambda r: ([RESERVE], []), True),
     ('réserves illisibles', _livree(), _leve, True)])
 def test_reserves_count_only_for_this_exact_version_and_nothing_blocking(monkeypatch, cas, run, reserves, dedans):
     desk = _bureau(monkeypatch, reserves, dedans)
@@ -687,7 +689,15 @@ def test_a_cited_file_waiting_in_a_delivery_is_reported_even_without_tracked_fil
     items = [_item(texte='Voir outil.py')]
     trouve = method.incoherences(items, [], tracked=set(), attente={'src/outil.py'})
     assert [e['type'] for e in trouve] == ['source_en_attente']
-    assert method.incoherences(items, [], tracked=set()) == []
+    assert method.incoherences(items, [], tracked=set()) == ()
+
+
+def test_a_file_waiting_in_a_delivery_is_reported_even_if_the_code_names_it():
+    items = [_item(texte='Voir outil.py')]
+    trouve = method.incoherences(items, [], tracked={'README.md'}, cree=lambda nom: True, attente={'src/outil.py'})
+    assert [e['type'] for e in trouve] == ['source_en_attente']
+    # Named by the code and in no delivery: still not called absent.
+    assert method.incoherences(items, [], tracked={'README.md'}, cree=lambda nom: True) == ()
 
 
 def test_one_view_keeps_one_decision_even_if_reading_the_reserves_fails_later(monkeypatch):
