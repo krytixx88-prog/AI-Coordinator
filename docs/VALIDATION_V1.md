@@ -1062,7 +1062,7 @@ Décision du 27 décembre 2026, prioritaire sur les anciens scénarios de lancem
 - Utiliser les simulations et tests locaux pour les vérifications reproductibles. Réutiliser les preuves valides sans omettre les contrôles de sécurité, de fiabilité et de non-régression requis.
 
 #### Mission D60, préparée le 27 décembre 2026
-**Lancement annoncé par l'utilisateur, résultat à venir.** Première mission de la règle ci-dessus : corriger D60 dans AI Coordinator, avec la rc17 installée. La préparer ne qualifie rien. D61 et l'affichage des étapes interrompues rejoignent la même livraison finale, hors de cette mission.
+**Menée le 27 décembre, résultat juste mais non livré par l'application** : [constats](#mission-d60-résultat-et-livraison-regroupée-27-décembre-2026). Première mission de la règle ci-dessus : corriger D60 dans AI Coordinator, avec la rc17 installée. La préparer ne qualifie rien. D61 et l'affichage des étapes interrompues rejoignent la même livraison finale, hors de cette mission.
 
 - **Copie isolée** : `Documents\AI-Coordinator-D60`, branche `mission/d60`, départ `8c40edd`. Son dépôt distant est le dossier local, pas GitHub.
 - **Chantier de Codex** (`perf/tests-rc17`, `c0ab8c8`) : aucun fichier commun avec le code visé, `method.py`, `coordination.py` et `test_method.py`. Il modifie en revanche `orchestrator.py`, interdit à cette mission, et `tests/test_gui_coordination.py`, que la mission lance sans avoir à le modifier.
@@ -1091,6 +1091,42 @@ Demande à coller (`~/.ai-coordinator/qualification/cloture-v1/mission-d60/deman
 **Départ** : décidé par l'utilisateur le 27 décembre vers 9 h 36, sans attendre le renouvellement de Codex, selon le [principe de continuité](COORDINATION.md#sélection-et-repli). L'application choisit les IA ; si Codex manque, une autre poursuit et QF3 reste ouvert. Relevé à 9 h 36, fenêtres de cinq heures : Claude 7 %, Codex 74 %, crédits payants de Claude 5,29 $.
 
 **Estimation peu sûre**, corrections comprises : Claude 3 à 6 appels, Codex 1 à 3. **Mesures** : QF3, QF4 et QF9 aux conditions déjà fixées ; pour QF10, durées, temps humain et consommation, sans gain démontrable faute de référence comparable.
+
+#### Mission D60, résultat et livraison regroupée, 27 décembre 2026
+**Résultat juste, livraison retenue à tort.** Mission `0e3a63a6`, commit `6d34eed`. Hors enceinte, sans IA : contrôle caché 18 sur 18 (11 avant), `test_method.py` 46 sur 46.
+
+| | Constaté |
+|---|---|
+| Continuité | Première réponse de Codex inutilisable, relais automatique à Claude en 1 s. Codex épuisé ensuite, Claude termine. Aucun crédit payant utilisé, 5,29 $ inchangés |
+| Appels jusqu'à l'arrêt de 10 h 04 | Claude 5, 3,91 M jetons lus, 64 000 écrits. Codex 3, 348 000 lus |
+| Arrêt | Une IA a demandé tout `test_method.py`. Quatre de ses tests échouent dans l'enceinte, déjà avant la mission. Sans mesure de départ pour cette commande, l'application les a comptés comme nouveaux (**D62**) |
+| Reprise par l'utilisateur, 10 h 04 | Même arrêt à 10 h 07, un appel de plus pour rien |
+| QF3 | **Non atteint** : contrôle final par Claude, qui avait écrit |
+| QF4 | **Non atteint** : arrêt causé par l'application |
+| QF9 | **Non atteint** : message d'arrêt brut, montré par la capture de l'utilisateur |
+| QF10 | Durées inutilisables : la suite de Codex tournait en même temps. Temps humain non communiqué |
+
+**Livraison regroupée**, branche `livraison/d60-d61`, réunie à `developpement`. Ni fabriquée, ni installée : la rc17 garde ces défauts.
+
+- **D60** : résultat de la mission repris sans modification.
+- **D62** : une commande demandée par une IA et qui échoue est rejouée sur la version d'origine. Les échecs antérieurs sont nommés, jamais comptés contre la mission ; un nouvel échec bloque toujours. Essai avec IA simulées, dans les deux cas et les deux enceintes.
+- **D61, messages d'arrêt et d'accord** : cause en une phrase, message complet repliable. Une réserve est dite par son effet, son texte exact dans les détails de la même fenêtre ; l'accord porte toujours sur le texte exact. Les faits mesurés passent avant l'avis de l'IA, à qui deux phrases simples sont demandées.
+- **Étape interrompue** : « Interrompue », avec sa durée et « travail commencé conservé » s'il existe ; « À refaire » pour des vérifications. « À venir » ne désigne plus une étape commencée.
+- **Performances des tests** : branche de Codex `perf/tests-rc17`, [détail](PERF_RC17.md#reprise-et-validation-27-décembre-2026).
+
+**Suite complète sur cette livraison.** Sans MXC : 861 essais, 860 réussis, 1 ignoré, aucun échec, 16 min 12 s. Avec MXC : 861 essais, 858 réussis, 3 ignorés, aucun échec, 13 min 31 s.
+
+**Reporté après la qualification**, demande de l'utilisateur du 27 décembre : présentation du cadrage, bandeau « Étape suivante » et synthèse en quatre questions, décrits sous [QF9](#d61--comprendre-la-proposition-avant-de-la-lancer).
+
+**Critères de sortie restants**
+
+| Critère | Ce qui manque | Dépend de |
+|---|---|---|
+| QF3, QF4, QF9 | Une mission utile, menée sans aide avec la version corrigée. QF3 exige Claude et Codex disponibles, et un contrôle final par celle qui n'a rien écrit | Installation, puis mission |
+| QF1 | Actualiser le référentiel de FICSIT AI, avec une IA | Accord de l'utilisateur |
+| QF8 | Constat pendant cette même mission ; risques restants acceptés ou non | Mission, puis décision |
+| QF10 | Temps humain de cette mission ; décision sur les écarts mesurés, seuils inchangés | Mission, puis décision |
+| QF12 | Essai d'installation sur un autre PC | Utilisateur |
 
 #### Programme antérieur et prérequis conservés
 Critères et seuils inchangés. Tout se fait dans l'application ; les preuves sont relues ensuite par `banc.py constat`, sans rien noter sauf le temps passé.

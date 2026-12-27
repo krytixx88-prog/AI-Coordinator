@@ -51,3 +51,12 @@ python qualification/bilan_suite.py ../mesure-mxc
 ~~~
 
 Comparer les mêmes identifiants, les motifs des ignorés, la couverture et les seuils de la rc17. Exiger zéro échec, aucune omission ni double exécution et les contrôles de sécurité inchangés. Pour conclure sur les performances, comparer les médianes de trois paires de passages comparables, en distinguant démarrage froid et chaud, avec et sans historique de répartition.
+
+## Reprise et validation, 27 décembre 2026
+
+- **Suite MXC de Codex** : 823 réussis, 3 ignorés, 12 échecs. Onze essais travaillaient sous AppData, refusé par la protection : neuf corrigés par Codex dans `test_agents.py`, deux autres dans `test_selection.py` et `test_ressources.py`. La protection est inchangée. `test_agents.py` : 53 sur 53 dans les deux modes.
+- **Délai sur gros fichier** : 3,6 s pour 1 s admise. La cause est l'essai. `truncate` de Python écrit chaque zéro, même dans un fichier creux ; Windows met ensuite 3,2 à 3,4 s à ouvrir le second fichier de 3 Go tout neuf, et aucun programme ne peut interrompre cette ouverture. Avec un fichier réellement creux, elle prend moins de 20 ms. Taille et lectures réelles, seuil de 1 s inchangé.
+- **Délai du relevé de nettoyage** : la mesure comptait Git, lancé avant l'arrêt. Elle part maintenant de l'arrêt, avec 1 s admise au lieu de 3. Six passages simultanés réussis.
+- **Limite** : ouvrir un très gros fichier que Windows vient d'écrire peut retarder un arrêt de quelques secondes.
+
+Suite complète, réunie à D60 à D62. Sans MXC : 861 essais, 860 réussis, 1 ignoré, aucun échec, 16 min 12 s. Avec MXC : 861 essais, 858 réussis, 3 ignorés, aucun échec, 13 min 31 s. Un seul passage par mode : aucune conclusion sur les médianes.
