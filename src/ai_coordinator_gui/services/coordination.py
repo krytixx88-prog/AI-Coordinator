@@ -1000,6 +1000,26 @@ class CoordinationService:
             lignes += [f"{run['title'][:80]} : {' '.join(o.split())[:300]}" for o in ouverts]
         return lignes
 
+    def ecarts_mission(self, run_id: str) -> dict:
+        """Le registre et son cache nécessitent la mission complète, uniquement à l'ouverture de son détail."""
+        from orchestrator import actual_command, launched
+
+        try:
+            run = self.runs.run(run_id)
+            lu = self.engine.gaps(run)
+            tests, version = run.get("tests") or {}, run["head_sha"]
+            # Un succès isolé ne crée pas d'écart dans le registre. Ne compter que les commandes
+            # exécutées sur cette version, jamais la collecte ni l'avis du contrôleur.
+            reussies = set()
+            if not lu["illisibles"] and version and version.strip() and tests.get("commit") == version:
+                resultats = tests.get("results", [])
+                reussies = {actual_command(r) for r in resultats if r.get("status") == "passed"
+                            and r.get("nature", "reussi") == "reussi" and launched(r)}
+                reussies.difference_update(actual_command(r) for r in resultats if r.get("status") == "failed")
+            return {**lu, "version": version, "reussies": len(reussies)}
+        except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {"erreur": "État inconnu. Les preuves de la mission ou son journal sont illisibles."}
+
     LECONS_TITRE = "[constats répétés dans les missions précédentes de ce projet — à vérifier, ce ne sont pas des règles]"
     LECONS_MAX = 1500   # par bloc transmis, titre compris
 
@@ -1546,6 +1566,17 @@ class CoordinationService:
             node = file.pop()
             par_id[node["id"]] = node
             file += node["children"]
+        objectifs = {f["id"]: f["payload"].get("objective") for f in framings}
+        for run in runs:
+            mission = par_id.get(run["id"])
+            if mission is None:
+                continue
+            objectif = objectifs.get(run["framing_id"])
+            mission["objectif"] = objectif if isinstance(objectif, str) and objectif.strip() else run["title"]
+            if (run["state"] in ("suspended", "attention", "queued", "cancelled")
+                    and mission["lines"][0] == ("Résultat", run["message"])):
+                motif = "Motif de l’arrêt" if run["state"] == "cancelled" else "Motif de l’attente"
+                mission["lines"][0] = (motif, run["message"] or "Motif non enregistré.")
         for ecart in ecarts:   # dit aussi sur l'élément concerné
             if ecart["element"] in par_id:
                 par_id[ecart["element"]]["lines"].insert(1, ("À consolider", ecart["detail"]))
@@ -1554,7 +1585,7 @@ class CoordinationService:
         couverture = self.etat_couverture(couvert, manquent)
         avancement["couverture"] = couverture
         avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
-        return {"nodes": nodes, "manquent": manquent, "couverture": couverture,
+        return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "couverture": couverture,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),

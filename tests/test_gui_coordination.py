@@ -1588,6 +1588,76 @@ class CoordinationGuiTests(unittest.TestCase):
                 [{"position": 0, "kind": "correction", "title": "Correction", "state": "completed",
                   "detail": json.dumps({"defauts": [{"correction": 1, "constats": [said]}]})}])
 
+    def _detail_mission(self, data: dict, ident: str) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        view = self.win.structure_view
+        view.update_structure(self.vm.get_active_project(), data)
+        view.tree.setCurrentItem(next(i for i in view._items() if view._node(i)["id"] == ident))
+        self.attendre(lambda: view._ecarts_mission._lecture is None)
+        return "\n".join(w.text() for w in view.detail.widget().findChildren(QLabel) if not w.isHidden())
+
+    def test_structure_lit_les_preuves_et_le_journal_de_la_mission_choisie_sans_ia(self) -> None:
+        import telemetrie
+        from test_telemetrie import checked, rounds
+
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        self._missions_terminees(key, 1, 2, "Ancien constat")
+        ident = "00000001-lecon"
+        a, b = "calc.py::test_add", "calc.py::test_total"
+        avant, apres = [checked(a), checked(b, True)], [checked(a, True), checked(b)]
+        run, corrections = rounds(avant, apres, avant)
+        service.runs.update_step(service.runs.steps(ident)[0]["id"], **corrections[0])
+        service.runs.update_run(ident, state="suspended", message="Quota épuisé.", finished_at=None,
+                                head_sha=run["head_sha"], tests=run["tests"], review=None)
+
+        with patch.object(service.engine, "_ask", side_effect=AssertionError("appel IA")) as ia:
+            data = service.structure(key)
+            texte = self._detail_mission(data, ident)
+            for attendu in ("Objectif", "Mission 1", "État prouvé", "version 3", "Motif de l’attente", "Quota épuisé.",
+                            "Corrections contradictoires", "1 et 2 · calc.py", "Écarts restants", a + " · revenu", b + " · corrigé"):
+                self.assertIn(attendu, texte)
+            self.assertNotIn(b, texte.split("Écarts restants")[-1])
+            self.assertNotIn("Arrêt des corrections", texte)
+            # Aucun changement d'état ni d'arbre, seul le journal vient d'être complété.
+            arret = "Arrêt des corrections : un même point revient après sa correction."
+            service.runs.event(ident, arret)
+            service.runs.event(ident, arret)
+            self.assertEqual(self._detail_mission(data, ident).count(arret), 1)
+            hits = telemetrie._gaps.cache_info().hits
+            self.assertEqual(len(service.ecarts_mission(ident)["ecarts"]), 2)
+            self.assertGreater(telemetrie._gaps.cache_info().hits, hits)
+            self.assertNotIn(arret, self._detail_mission(data, "00000002-lecon"))
+            ia.assert_not_called()
+
+    def test_structure_distingue_absence_de_preuve_registre_vide_et_lecture_impossible(self) -> None:
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        self._missions_terminees(key, 1, 1, "calc.py : résultat incomplet")
+        ident = "00000001-lecon"
+        data = service.structure(key)
+        texte = self._detail_mission(data, ident)
+        self.assertIn("Aucune vérification sur la version courante.", texte)
+        self.assertIn("résultat incomplet · inconnu", texte)
+        self.assertNotIn("Aucun écart", texte)
+        step_id = service.runs.steps(ident)[0]["id"]
+        service.runs.update_step(step_id, detail={"defauts": []})
+        texte = self._detail_mission(data, ident)
+        self.assertIn("Aucun écart restant enregistré.", texte)
+        self.assertIn("Aucune preuve d’exécution", texte)  # un avis approuvé ne prouve aucune exécution
+        with patch.object(service.runs, "events", side_effect=OSError("fichier occupé")):
+            texte = self._detail_mission(data, ident)
+            self.assertIn("illisibles", texte)
+            self.assertNotIn("Aucun écart", texte)
+        service.runs.update_step(step_id, detail={"defauts": [None]})
+        texte = self._detail_mission(data, ident)
+        self.assertIn("1 enregistrement illisible", texte)
+        self.assertNotIn("Aucun écart", texte)
+        service.runs.update_step(step_id, detail={"defauts": []})
+        service.runs.update_run(ident, tests={"commit": "a", "results": [{"command": "pytest", "status": "passed"}]})
+        texte = self._detail_mission(data, ident)
+        self.assertIn("1 commande réussie · version a", texte)
+        self.assertIn("Aucun écart restant enregistré.", texte)
+
     def test_les_constats_repetes_sont_vus_et_retirables_dans_structure(self) -> None:
         from PySide6.QtWidgets import QLabel, QPushButton
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -22,6 +22,7 @@ from ..widgets.action_card import ActionCard
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
+from ..workers import TaskWorker
 from .dashboard_view import label, link, manques_texte
 
 # Chaque état garde son libellé ; sa teinte et son icône viennent de la règle commune du thème (D66) :
@@ -153,6 +154,92 @@ class ReferenceTree(QTreeWidget):
         painter.restore()
 
 
+class EcartsMission(QWidget):
+    """Seule la mission sélectionnée lit ses preuves. Changer de sélection détruit le destinataire."""
+
+    def __init__(self, lire, run_id: str) -> None:
+        super().__init__()
+        self._lire = lambda: lire(run_id)
+        self._lecture = None
+        self._relire = False
+        self._vu = None
+        self.colonne = QVBoxLayout(self)
+        self.colonne.setContentsMargins(0, 0, 0, 0)
+        self.colonne.addWidget(label("Lecture des preuves…", "muted"))
+        self.actualiser()
+
+    def actualiser(self) -> None:
+        if self._lecture is not None:
+            self._relire = True
+            return
+        self._lecture = TaskWorker(self._lire)
+        self._lecture.finished.connect(self._montrer, Qt.ConnectionType.QueuedConnection)
+        self._lecture.failed.connect(self._erreur, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(self._lecture.run)
+
+    @Slot(str)
+    def _erreur(self, _message: str) -> None:
+        self._montrer({"erreur": "État inconnu. Lecture des preuves impossible."})
+
+    @Slot(object)
+    def _montrer(self, lu: dict) -> None:
+        from method import plural
+
+        self._lecture = None
+        if self._relire:
+            self._relire = False
+            self.actualiser()
+            return
+        if lu == self._vu:
+            return
+        self._vu = lu
+        vider(self.colonne)
+
+        def ligne(titre, texte):
+            self.colonne.addWidget(label(titre, "muted"))
+            valeur = label(texte)
+            valeur.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.colonne.addWidget(valeur)
+
+        if lu.get("erreur"):
+            ligne("État prouvé", lu["erreur"])
+            return
+        if lu["arret"]:
+            ligne("Journal de la mission", lu["arret"])
+        faits, restants = [], []
+        if lu["reussies"]:
+            faits.append(f"{plural(lu['reussies'], 'commande réussie')} · version {lu['version'][:12]}")
+        echecs = sum(1 for e in lu["ecarts"] if e["preuve"] and e["preuve"]["resultat"] == "failed")
+        if echecs:
+            faits.append(f"{plural(echecs, 'échec constaté')} · version {lu['version'][:12]}")
+        causes = {"anterieur": "antérieur", "non_execute": "non exécuté", "a_etablir": "à établir"}
+        for ecart in lu["ecarts"]:
+            preuve, cause = ecart["preuve"], ecart["cause"]
+            detail = f"{ecart['valeur']} · {ecart['etat']} · cause {causes.get(cause, cause)}"
+            if preuve:
+                resultat = {"failed": "Échec", "passed": "Réussite", "signalé": "Signalé"}[preuve["resultat"]]
+                detail += f"\n{resultat} · {preuve['source']} · version {preuve['commit'][:12]}"
+            else:
+                detail += f"\n{ecart['raison']}"
+            if ecart["etat"] == "corrigé":
+                faits.append(detail)
+            else:
+                restants.append(detail)
+        if lu["illisibles"]:
+            etat = "État incomplet" if faits else "Inconnu"
+            faits.append(f"{etat} · {plural(lu['illisibles'], 'enregistrement illisible')}.")
+        elif not faits:
+            faits.append("Inconnu. Aucune preuve d’exécution sur la version courante.")
+        ligne("État prouvé", "\n\n".join(faits))
+        for conflit in lu["contradictions"]:
+            ligne("Corrections contradictoires", " et ".join(map(str, conflit["corrections"]))
+                  + " · " + ", ".join(conflit["fichiers"]))
+        if lu["stagnation_controle"]:
+            ligne("Stagnation signalée par le contrôle", lu["stagnation_controle"])
+        vide = "Inconnu. Lecture incomplète." if lu["illisibles"] else "Aucun écart restant enregistré."
+        ligne("Écarts restants", "\n\n".join(restants) or vide)
+
+
 class StructureView(QWidget):
     mission_requested = Signal(str)
     action_requested = Signal(str, str)
@@ -163,6 +250,8 @@ class StructureView(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._lecons = None
+        self._lire_ecarts = None
+        self._ecarts_mission = None
         self._nodes: list[dict] | None = None
         self._parts = None
         self._project = None
@@ -259,6 +348,7 @@ class StructureView(QWidget):
         from method import RENSEIGNEES, plural
 
         self.title.setText(project.name if project else "Aucun projet")
+        self._lire_ecarts = data.get("ecarts_mission") if data else None
         for widget in (self.content, self.summary):
             widget.setVisible(data is not None)
         self._bottom.setVisible(data is None)
@@ -373,6 +463,8 @@ class StructureView(QWidget):
         self.reference_btn.setVisible(not data["empty"])
         changed = project.project_id != self._project
         if data["nodes"] == self._nodes and not changed:
+            if self._ecarts_mission is not None:
+                self._ecarts_mission.actualiser()  # le journal peut changer sans modifier l'arbre
             return
         opened = set() if changed else {self._node(i)["id"] for i in self._items()
                                         if i.isExpanded()}
@@ -517,6 +609,7 @@ class StructureView(QWidget):
         return []
 
     def _show(self, item: QTreeWidgetItem | None) -> None:
+        self._ecarts_mission = None
         body = QFrame()
         body.setObjectName("OutlineCard")
         column = QVBoxLayout(body)
@@ -529,6 +622,11 @@ class StructureView(QWidget):
             state = label(node["state"])
             state.setStyleSheet(f"color: {PALETTE[teinte_de(node)[1]]};")
             column.addWidget(state)
+            if "objectif" in node and self._lire_ecarts:
+                column.addWidget(label("Objectif", "muted"))
+                column.addWidget(label(node["objectif"] or "Objectif non enregistré."))
+                self._ecarts_mission = EcartsMission(self._lire_ecarts, node["id"])
+                column.addWidget(self._ecarts_mission)
             for caption, text in node["lines"]:
                 column.addSpacing(8)
                 column.addWidget(label(caption, "muted"))
