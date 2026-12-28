@@ -63,6 +63,20 @@ S2 et S3 touchent des fichiers distincts en grande partie mais partagent le mote
 
 **Assouplissements temporaires, soirée du 28/12**, à retirer au bilan : A1, lancement de chaque lot suivant sans nouvel accord ; A2, intégration et envoi sur `developpement` des résultats validés sans nouvel accord. Restent inchangés : `main`, installation, dépenses, enceinte, droits, seuils et critères de validation. Résultat validé : contrôle favorable ou défauts corrigés, suite complète hors enceinte sans échec nouveau, aucun secret, réunion propre.
 
+### Continuité indépendante de chaque IA (décision de l'utilisateur, 28 décembre au soir)
+
+Renforce l'[indépendance envers les fournisseurs](INTELLIGENCE_ADAPTATIVE_POST_V1.md#indépendance-vis-à-vis-des-fournisseurs) ; aucune dépense ni contournement d'une limite de fournisseur.
+
+| Attendu | Déjà dans le code | Manque | Lot et critère vérifiable |
+|---|---|---|---|
+| Basculer sur quota, panne, échec répété, inadéquation | relais entre IA et modèles, travail partiel transmis | coordinateur remplacé en cours de mission non éprouvé | S1 : coordinateur coupé, la mission continue avec un autre |
+| Basculer sur lenteur excessive | arrêt après un long silence | une IA active mais lente n'est jamais relayée | S2 : lenteur mesurée par type de travail, relais sans perdre le travail |
+| Ne pas attendre un quota si une alternative compétente existe | attente seulement sans candidat admissible | niveau avancé limité à deux fournisseurs | S1 et S2 : découpage ou niveau adapté sans baisser le contrôle ; une alternative se prouve par des résultats |
+| Adapter découpage et réflexion | découpage, réflexion selon la difficulté | pas selon la ressource restante | S2 : même résultat attendu, coût moindre |
+| IA locales, outils, sans IA, parallèle | Ollama en lecture, contrôles locaux, lots parallèles | tri de ce qui n'a pas besoin d'IA incomplet | S4 et S6 : appels évités comptés |
+| Isoler l'irréalisable et poursuivre | étapes indépendantes poursuivies, file de missions | une mission close hors application bloque la file | S1 : file libérée sur preuve |
+| Blocages de fin de session devenus des améliorations | anomalies et écarts relevés | pas transformés en opportunités | S2 : chaque blocage résiduel a une entrée suivie ; en attendant, bilan du superviseur |
+
 ### G2 : préparation des travaux indépendants de G1
 
 | Livrable | Existant à réutiliser | Critère vérifiable |
