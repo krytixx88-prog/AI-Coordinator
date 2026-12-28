@@ -589,7 +589,7 @@ def test_what_one_mission_leaves_reaches_the_next_framing(world):
     assert not any('Reste à faire' in line for line in second['method'])       # already in the reference: not written twice
 
 
-def test_repeated_findings_follow_what_was_left_open_and_change_nothing_else(world):
+def test_repeated_findings_follow_what_was_left_open_and_change_nothing_else(world):  # noqa: F811 (fixture importée)
     desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef')])
     project, root = world.store.add_project('Q', 'repo'), str(world.root)
     desk._restes = lambda runs, limit=6: ['Export : critère non confirmé : Accents conservés']

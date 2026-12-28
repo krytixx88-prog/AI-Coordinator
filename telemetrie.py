@@ -452,12 +452,35 @@ def _seen(finding):
     cause, out = _cause(finding), []
     if cause == 'tests' and NEW_FAILURES in finding:
         names = finding.split(NEW_FAILURES, 1)[1].split('\n', 1)[0].strip().removesuffix('.')
-        out = [('test', n.strip(' ,')) for n in names.split(', ') if n.strip(' ,')]
+        out = [('test', n) for n in _names(names)]
     elif cause in ('contrôle', 'outil'):
         file, sep, _ = finding.partition(' : ')    # same rule as CoordinationService._corriges
         if sep and file.strip() and ' ' not in file.strip():
             out = [('fichier', file.strip().replace('\\', '/'))]
     return [('cause', cause), *((genre, clean(value)) for genre, value in out)]
+
+
+def _names(listed):
+    """Whole test names of « a, b[1, 2], c »: a comma inside the parameters of a name (brackets or parentheses) does not
+    separate two names. A name left open by a cut list (« b[1, ») is not a whole name and is dropped."""
+    names, depth, start = [], 0, 0
+    for i, char in enumerate(listed):
+        depth += (char in '[(') - (char in '])')
+        if depth <= 0 and listed.startswith(', ', i):
+            names.append(listed[start:i])
+            start = i + 2
+    names.append(listed[start:])
+    names = [n.strip(' ,') for n in names]
+    return [n for n in names if n and _balanced(n)]
+
+
+def _balanced(name):
+    depth = 0
+    for char in name:
+        depth += (char in '[(') - (char in '])')
+        if depth < 0:
+            return False
+    return depth == 0
 
 
 def _plural(n, word):
@@ -481,7 +504,13 @@ def lessons(project_id, runs, steps, removed=()):
     description. Seen in one mission it is an « observation »; from two it is « actif », « ancien » when none of its missions
     is among the last ``LESSONS_RECENT``, « retiré » when removed. At most ``LESSONS_SENT`` are active: the others are left out.
     Returns {'lecons', 'missions' read, 'illisibles': correction steps whose defects could not be read}."""
-    ended, removed, damaged, seen = _ended(project_id, runs)[:LESSONS_READ], set(removed), 0, {}
+    return lessons_chosen(lesson_findings(project_id, runs, steps), removed)
+
+
+def lesson_findings(project_id, runs, steps):
+    """The whole reading of ``lessons``, before any removal: {'lignes', 'missions', 'illisibles'}. It depends only on the
+    finished missions (``lessons_key``) and their steps: a removal or a return does not need it again."""
+    ended, damaged, seen = _ended(project_id, runs)[:LESSONS_READ], 0, {}
     recent = {r['id'] for r in ended[:LESSONS_RECENT]}
     for run in ended:                     # the latest first: the first occurrence is the last one
         found = set()
@@ -504,20 +533,28 @@ def lessons(project_id, runs, steps, removed=()):
     rows = []
     for (genre, value), mine in seen.items():
         key, n = f'{genre}:{value}', len(mine['runs'])
-        state = ('observation' if n < LESSONS_FROM else 'retiré' if key in removed
-                 else 'actif' if recent & set(mine['runs']) else 'ancien')
+        state = 'observation' if n < LESSONS_FROM else 'actif' if recent & set(mine['runs']) else 'ancien'
         when = mine['derniere']
         rows.append({'cle': key, 'genre': genre, 'valeur': value, 'texte': _said(genre, value, n, mine['eprouvees']),
                      'missions': n, 'provenance': [i[:8] for i in mine['runs']], 'derniere': when,
                      'derniere_le': datetime.fromtimestamp(when).date().isoformat() if when else None,
                      'eprouvees': mine['eprouvees'], 'non_eprouvees': n - mine['eprouvees'], 'etat': state})
+    return {'lignes': rows, 'missions': len(ended), 'illisibles': damaged}
+
+
+def lessons_chosen(found, removed=()):
+    """The removals applied to what ``lesson_findings`` read, without reading anything again: « retiré » when removed, at
+    most ``LESSONS_SENT`` active. ``found`` is never modified, so it can be kept while the missions do not change."""
+    removed = set(removed)
+    rows = [dict(r, etat='retiré') if r['etat'] != 'observation' and r['cle'] in removed else dict(r)
+            for r in found['lignes']]
     rows.sort(key=lambda r: (STATES.index(r['etat']), -r['missions'], -(r['derniere'] or 0), r['cle']))
     kept, active = [], 0
     for r in rows:
         active += r['etat'] == 'actif'
         if r['etat'] != 'actif' or active <= LESSONS_SENT:
             kept.append(r)
-    return {'lecons': kept, 'missions': len(ended), 'illisibles': damaged}
+    return {'lecons': kept, 'missions': found['missions'], 'illisibles': found['illisibles']}
 
 
 def _read_removed(path):

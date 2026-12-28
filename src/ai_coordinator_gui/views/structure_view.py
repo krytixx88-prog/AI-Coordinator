@@ -397,6 +397,9 @@ class StructureView(QWidget):
         from telemetrie import LESSONS_RECENT
 
         lecons = [x for x in (lu or {}).get("lecons", []) if x["etat"] != "observation"]
+        # Transmis : ce que le bloc borné laisse vraiment passer (service.lecons), pas chaque constat actif.
+        envoyes = set((lu or {}).get("transmis", ()))
+        lecons = [dict(x, etat="omis") if x["etat"] == "actif" and x["cle"] not in envoyes else x for x in lecons]
         vus = None if lu is None else (lu.get("erreur"), lu.get("illisibles"), [
             (x["cle"], x["texte"], x["etat"], tuple(x["provenance"]), x["derniere_le"]) for x in lecons])
         if vus == self._lecons:
@@ -408,7 +411,8 @@ class StructureView(QWidget):
             return
         etats = {"actif": "Transmis au cadrage et aux missions", "retiré": "Retiré : n'est plus transmis",
                  "ancien": f"Ancien : n'est plus transmis, absent des {LESSONS_RECENT} dernières missions terminées",
-                 "inconnu": "Non transmis : les retraits n'ont pas pu être lus"}
+                 "inconnu": "Non transmis : les retraits n'ont pas pu être lus",
+                 "omis": "Non transmis : le bloc des constats répétés, de longueur limitée, est déjà plein"}
         transmis = sum(x["etat"] == "actif" for x in lecons)
         self.lecons.set_title("Enseignements des missions", meta=f"{transmis} transmis" if lecons else "")
         body = self.lecons.body_layout
@@ -432,8 +436,8 @@ class StructureView(QWidget):
             texte.addWidget(label(f"{etats.get(x['etat'], x['etat'])} · missions {', '.join(x['provenance'])} · "
                                   f"dernière le {quand}", "muted"))
             line.addLayout(texte, 1)
-            if x["etat"] in ("actif", "retiré") and not lu.get("erreur"):
-                retirer = x["etat"] == "actif"
+            if x["etat"] in ("actif", "omis", "retiré") and not lu.get("erreur"):
+                retirer = x["etat"] != "retiré"
                 bouton = link("Ne plus transmettre" if retirer else "Transmettre à nouveau")
                 bouton.clicked.connect(lambda _checked=False, cle=x["cle"], r=retirer: self.lecon_toggled.emit(cle, r))
                 line.addWidget(bouton, 0, Qt.AlignmentFlag.AlignTop)

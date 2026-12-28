@@ -35,7 +35,7 @@ class CoordinationService:
         self._reunis: dict = {}     # missions déjà présentes dans le projet : (oui ou non, heure de la lecture)
         self._sections: dict = {}   # sections fondatrices par dossier, relues si la version change
         self._registres_lus: dict = {}   # registre des énoncés par fichier, relu si le fichier change
-        self._lecons_vues: dict = {}     # projet -> (missions terminées, leurs étapes, {retraits: constats répétés})
+        self._lecons_vues: dict = {}     # projet -> (missions terminées, constats lus avant tout retrait)
         # Une enceinte ne peut pas examiner AppData : les copies de travail vont alors à côté des outils isolés.
         near = mxc.enabled() and os.environ.get("LOCALAPPDATA") and self.data_dir.resolve().is_relative_to(
             Path(os.environ["LOCALAPPDATA"]).resolve().parent)
@@ -1020,14 +1020,12 @@ class CoordinationService:
         connu = self._lecons_vues.get(project_id)
         if connu is None or connu[0] != cle:
             etapes = {run_id: self.runs.steps(run_id) for run_id, *_ in cle[:telemetrie.LESSONS_READ]}
-            connu = self._lecons_vues[project_id] = (cle, etapes, {})
-        lu = connu[2].get(retires)
-        if lu is None:          # l'écran et un cadrage peuvent lire en même temps : rien n'est relu dans le cache vidé
-            lu = telemetrie.lessons(project_id, runs, connu[1], retires)
-            connu[2].clear()        # seul le dernier choix de retraits sert
-            connu[2][retires] = lu
+            connu = self._lecons_vues[project_id] = (cle, telemetrie.lesson_findings(project_id, runs, etapes))
+        lu = telemetrie.lessons_chosen(connu[1], retires)     # un retrait n'applique que ce choix, sans rien analyser
         lecons = [dict(r, etat="inconnu") if erreur and r["etat"] == "actif" else r for r in lu["lecons"]]
-        return {**lu, "lecons": lecons, "erreur": erreur}
+        vu = {**lu, "lecons": lecons, "erreur": erreur}
+        vu["transmis"] = [c for c, _ in self._lignes_lecons(vu)]     # ce que la limite de longueur laisse vraiment passer
+        return vu
 
     def retirer_lecon(self, project_id: str, cle: str, retirer: bool = True) -> set:
         """« Ne plus transmettre » (``retirer``) ou « Transmettre à nouveau » : enregistré à part, missions.db n'est pas écrit."""
@@ -1036,17 +1034,25 @@ class CoordinationService:
         return telemetrie.set_lesson_removed(self.data_dir, project_id, cle, retirer)
 
     @classmethod
-    def _bloc_lecons(cls, lu: dict) -> str:
-        """Bloc des constats actifs, au plus LECONS_MAX caractères ; vide sans constat actif ou si les retraits sont inconnus."""
-        bloc = "\n" + cls.LECONS_TITRE
+    def _lignes_lecons(cls, lu: dict) -> list:
+        """[(clé, ligne)] des constats actifs qui tiennent avec le titre dans LECONS_MAX caractères ; aucun si les retraits
+        sont inconnus. Seule source du bloc transmis et de ce que Structure annonce comme transmis."""
+        taille, lignes = len("\n" + cls.LECONS_TITRE), []
         for lecon in lu["lecons"] if not lu.get("erreur") else ():
             if lecon["etat"] != "actif":
                 continue
             ligne = (f"\n- {lecon['texte']} Missions {', '.join(lecon['provenance'])}, "
                      f"dernière le {lecon['derniere_le'] or 'date inconnue'}.")
-            if len(bloc) + len(ligne) <= cls.LECONS_MAX:
-                bloc += ligne
-        return bloc if "\n- " in bloc else ""
+            if taille + len(ligne) <= cls.LECONS_MAX:
+                taille += len(ligne)
+                lignes.append((lecon["cle"], ligne))
+        return lignes
+
+    @classmethod
+    def _bloc_lecons(cls, lu: dict) -> str:
+        """Bloc des constats actifs, au plus LECONS_MAX caractères ; vide sans constat actif ou si les retraits sont inconnus."""
+        lignes = cls._lignes_lecons(lu)
+        return "\n" + cls.LECONS_TITRE + "".join(ligne for _, ligne in lignes) if lignes else ""
 
     def _mission_reference(self, project_id: str, payload: dict) -> str:
         """Référentiel transmis au plan et au contrôle d'une mission déjà cadrée : règles, puis ce qui touche sa demande."""

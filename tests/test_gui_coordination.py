@@ -1628,6 +1628,20 @@ class CoordinationGuiTests(unittest.TestCase):
             next(b for b in boutons() if b.text() == "Transmettre à nouveau").click()
         self.assertIn("test_add", service._bloc_lecons(service.lecons(key)))
 
+    def test_structure_n_annonce_transmis_que_ce_que_le_bloc_borne_contient(self) -> None:
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        view = self.win.structure_view
+        lecon = lambda cle: {"cle": cle, "etat": "actif", "texte": f"Le test {cle} a échoué.",
+                             "provenance": ["aaaaaaaa", "bbbbbbbb"], "derniere_le": "2026-12-01"}
+        view._montrer_lecons({"lecons": [lecon("test:a"), lecon("test:b")], "missions": 2, "illisibles": 0,
+                              "erreur": "", "transmis": ["test:a"]})
+        textes = " ".join(w.text() for w in view.lecons.body_widget.findChildren(QLabel) if not w.isHidden())
+        self.assertEqual(textes.count("Transmis au cadrage et aux missions"), 1)
+        self.assertIn("Non transmis : le bloc des constats répétés, de longueur limitée, est déjà plein", textes)
+        boutons = [b.text() for b in view.lecons.body_widget.findChildren(QPushButton) if not b.isHidden()]
+        self.assertEqual(boutons, ["Ne plus transmettre", "Ne plus transmettre"])   # retirer l'un fait place à l'autre
+
     def test_des_retraits_illisibles_ne_sont_jamais_pris_pour_aucun_retrait(self) -> None:
         service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
         self._missions_terminees(key, 1, 2, "a.py : défaut")

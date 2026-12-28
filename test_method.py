@@ -712,6 +712,27 @@ def test_the_repeated_findings_block_keeps_to_its_bound_and_is_not_recomputed_wi
     bloc = texte.removeprefix('RÉFÉRENTIEL')
     assert len(bloc) <= CoordinationService.LECONS_MAX and bloc.count('\n- ') >= 2
     assert desk._mission_reference('p', {'objective': 'x', 'lots': []}) == texte and len(desk.lues) == 2
+    lu = desk.lecons('p')
+    actifs = [x['cle'] for x in lu['lecons'] if x['etat'] == 'actif']
+    # Ce que Structure annonce comme transmis est exactement ce que le bloc borné contient.
+    assert len(actifs) == 8 and len(lu['transmis']) == bloc.count('\n- ') < len(actifs)
+    assert all(cle.split(':', 1)[1] in bloc for cle in lu['transmis'])
+    assert not any(cle.split(':', 1)[1] in bloc for cle in actifs if cle not in lu['transmis'])
+
+
+def test_removing_or_restoring_a_finding_applies_the_choice_without_analysing_the_missions_again(tmp_path, monkeypatch):
+    import telemetrie
+    desk = CoordinationService.__new__(CoordinationService)
+    missions = [_terminee(n) for n in (1, 2)]
+    _sans_lecons(desk, tmp_path, [r for r, _ in missions], {r['id']: s for r, s in missions})
+    analyses, lire = [], telemetrie.lesson_findings
+    monkeypatch.setattr(telemetrie, 'lesson_findings', lambda *a: analyses.append(a) or lire(*a))
+    assert 'test_x' in _reference(desk)
+    desk.retirer_lecon('p', 'test:tests/test_a.py::test_x')
+    assert 'test_x' not in _reference(desk)
+    desk.retirer_lecon('p', 'test:tests/test_a.py::test_x', False)
+    assert 'test_x' in _reference(desk)
+    assert len(analyses) == 1 and len(desk.lues) == 2      # une seule analyse tant que les missions terminées sont les mêmes
 
 
 def test_an_old_finding_and_missions_of_an_earlier_version_are_never_sent(tmp_path):

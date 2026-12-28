@@ -258,6 +258,27 @@ def test_a_cut_list_of_failures_keeps_only_whole_names():
     assert {k for k in by_key if k.startswith('test:')} == {'test:t_a', 'test:t_b'}
 
 
+def test_a_comma_inside_the_parameters_of_a_test_never_makes_a_name_of_its_own():
+    said = lambda p: f'pytest échoue. Nouveaux échecs : tests/test_a.py::test_x[{p}], t_b.'
+    _, by_key = learned([ended(1_000, [said('1, 2')]), ended(2_000, [said('1, 3')])])
+    assert {k: v['etat'] for k, v in by_key.items() if k.startswith('test:')} == {
+        'test:tests/test_a.py::test_x[1, 2]': 'observation', 'test:tests/test_a.py::test_x[1, 3]': 'observation',
+        'test:t_b': 'actif'}
+    cut = 'pytest échoue. Nouveaux échecs : t_a, tests/test_a.py::test_x[1,\n[… 300 caractères non repris]'
+    _, by_key = learned([ended(1_000, [cut]), ended(2_000, [cut])])
+    assert {k for k in by_key if k.startswith('test:')} == {'test:t_a'}      # un nom coupé dans ses paramètres n'est pas repris
+
+
+def test_a_choice_of_removals_reads_nothing_again_and_leaves_what_was_read_untouched():
+    missions = [ended(1_000, [FAIL]), ended(2_000, [FAIL])]
+    found = telemetrie.lesson_findings('p', [r for r, _ in missions], {r['id']: s for r, s in missions})
+    before = json.dumps(found, sort_keys=True)
+    key = 'test:tests/test_a.py::test_x'
+    removed = {x['cle']: x['etat'] for x in telemetrie.lessons_chosen(found, {key})['lecons']}
+    assert removed[key] == 'retiré' and json.dumps(found, sort_keys=True) == before
+    assert telemetrie.lessons_chosen(found) == learned(missions)[0]
+
+
 def test_missions_without_defects_or_with_damaged_ones_teach_nothing_and_say_so():
     earlier = [ended(1_000 + n) for n in range(3)]
     for run, steps in earlier:
