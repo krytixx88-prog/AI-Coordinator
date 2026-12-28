@@ -927,6 +927,21 @@ Hors périmètre : modification autonome du moteur, envoi externe, assouplisseme
 - *Restitution (G3/G4) :* la mission en file affiche « Intervention requise : À démarrer » et propose « Reprendre », alors qu’elle attend la précédente et que rien n’est demandé. Attendu : « Démarre seule après la mission 012 ». Cause : `coordination.py`, action « À démarrer » pour toute mission en file.
 - *Vérifications (G1) :* le choix automatique du Python du projet ne vérifie pas que ses modules nécessaires sont présents ; ici, `.venv` n’a pas PySide6. Un chemin explicite compense. Attendu : l’application retient un Python qui peut réellement exécuter les essais, ou dit ce qui manque.
 
+**Mission 012 (`a372bd93`, G3-RECON-01), 28/12.** Construite en 1 h 07, arrêtée après deux corrections : un même point revenait. Le contrôle signalait à raison une résolution annoncée à tort. Repris par le superviseur sur une branche isolée, sans tour IA de plus dans l’application :
+- un critère qui demande d’ajouter un test, ou qui parle de « mot de passe », n’est plus levé par une commande réussie ;
+- un contrôle dont la version d’origine est perdue ne prouve rien ;
+- une étape inachevée apparaît dans les écarts de Structure, et sa fin est vue sans attendre un autre changement ;
+- la lecture de Git ne va jamais chercher d’objet à distance.
+
+*Preuves.* Développé et simulé : suite complète hors enceinte, 1439 réussis, 2 ignorés, 0 échec. Réel, sur une copie des données : le travail de la mission 010 est reconnu dans le projet ; environ 2 s à la première lecture, 0,04 s ensuite. Non installé.
+
+*Limites suivies.* La mission 010 garde 108 écarts à l’affichage : ses preuves obtenues hors de l’application ne sont pas encore importées (G3-EXT-01). Un travail repris sous d’autres commits reste « non vérifiable » si sa version d’origine n’existe que dans la copie privée.
+
+Trois écarts d’autonomie révélés :
+- *Régression invisible dans l’enceinte (G3) :* `test_a_mission_that_improves_is_not_called_stuck` échouait à cause du travail, mais il était déjà bloqué par l’enceinte avant la mission ; l’application l’a donc dit antérieur. Attendu : un essai bloqué avant et après est « non prouvé », puis vérifié hors enceinte par l’application avant toute livraison. Tant que cela manque, le superviseur le fait.
+- *File bloquée (G1) :* une mission arrêtée dont le travail est intégré hors de l’application n’est pas close quand sa reprise automatique est active, ce qui est le cas par défaut (`settle`). La suivante attend sans fin. Attendu : clôture sur preuve de présence, puis départ de la suivante.
+- *Codex sans lecture (G1) :* deux tentatives sur la 012, une sur la 011, sont revenues sans rien produire, faute de pouvoir lire les fichiers sans terminal. Coût : environ 4 min et un report sur Claude. Attendu : établir la cause et donner un moyen de lecture sûr, sans affaiblir la protection.
+
 **Applicable dès maintenant :** faire partir une mission d’une base qui contient les lots finis ; dire au cadrage ce qui est reporté ; ne contrôler que sur un événement nouveau (résultat, échec, intégration, quota).
 
 **Convergence G1, G2, G3 :** `convergence/g1-g2` réunit G1, G2 et cette documentation. G3 doit partir de cette base ; s’il part de `developpement`, `src/ai_coordinator_gui/services/coordination.py` est le point de contact à relire. Ensuite : essais des fichiers touchés par la réunion, une seule suite complète au jalon, puis intégration sur accord.
