@@ -35,6 +35,7 @@ class CoordinationService:
         self._reunis: dict = {}     # missions déjà présentes dans le projet : (oui ou non, heure de la lecture)
         self._sections: dict = {}   # sections fondatrices par dossier, relues si la version change
         self._registres_lus: dict = {}   # registre des énoncés par fichier, relu si le fichier change
+        self._lecons_vues: dict = {}     # projet -> (missions terminées, leurs étapes, {retraits: constats répétés})
         # Une enceinte ne peut pas examiner AppData : les copies de travail vont alors à côté des outils isolés.
         near = mxc.enabled() and os.environ.get("LOCALAPPDATA") and self.data_dir.resolve().is_relative_to(
             Path(os.environ["LOCALAPPDATA"]).resolve().parent)
@@ -999,12 +1000,60 @@ class CoordinationService:
             lignes += [f"{run['title'][:80]} : {' '.join(o.split())[:300]}" for o in ouverts]
         return lignes
 
+    LECONS_TITRE = "[constats répétés dans les missions précédentes de ce projet — à vérifier, ce ne sont pas des règles]"
+    LECONS_MAX = 1500   # par bloc transmis, titre compris
+
+    def lecons(self, project_id: str, runs: list | None = None) -> dict:
+        """Constats revenus dans les corrections des missions terminées de ce projet (telemetrie.lessons) : ni IA, ni Git,
+        ni réseau. Les étapes ne sont relues que si les missions terminées du projet changent ; un retrait ne relit rien.
+
+        Retraits illisibles : ``erreur`` le dit, aucun constat n'est dit transmis (état « inconnu ») ni transmis."""
+        import telemetrie
+
+        if runs is None:
+            runs = self.runs.runs(project_id)
+        cle = telemetrie.lessons_key(project_id, runs)
+        try:
+            retires, erreur = frozenset(telemetrie.removed_lessons(self.data_dir, project_id)), ""
+        except (OSError, ValueError) as exc:
+            retires, erreur = frozenset(), f"Aucun constat répété n'est transmis : {exc}"
+        connu = self._lecons_vues.get(project_id)
+        if connu is None or connu[0] != cle:
+            etapes = {run_id: self.runs.steps(run_id) for run_id, *_ in cle[:telemetrie.LESSONS_READ]}
+            connu = self._lecons_vues[project_id] = (cle, etapes, {})
+        lu = connu[2].get(retires)
+        if lu is None:          # l'écran et un cadrage peuvent lire en même temps : rien n'est relu dans le cache vidé
+            lu = telemetrie.lessons(project_id, runs, connu[1], retires)
+            connu[2].clear()        # seul le dernier choix de retraits sert
+            connu[2][retires] = lu
+        lecons = [dict(r, etat="inconnu") if erreur and r["etat"] == "actif" else r for r in lu["lecons"]]
+        return {**lu, "lecons": lecons, "erreur": erreur}
+
+    def retirer_lecon(self, project_id: str, cle: str, retirer: bool = True) -> set:
+        """« Ne plus transmettre » (``retirer``) ou « Transmettre à nouveau » : enregistré à part, missions.db n'est pas écrit."""
+        import telemetrie
+
+        return telemetrie.set_lesson_removed(self.data_dir, project_id, cle, retirer)
+
+    @classmethod
+    def _bloc_lecons(cls, lu: dict) -> str:
+        """Bloc des constats actifs, au plus LECONS_MAX caractères ; vide sans constat actif ou si les retraits sont inconnus."""
+        bloc = "\n" + cls.LECONS_TITRE
+        for lecon in lu["lecons"] if not lu.get("erreur") else ():
+            if lecon["etat"] != "actif":
+                continue
+            ligne = (f"\n- {lecon['texte']} Missions {', '.join(lecon['provenance'])}, "
+                     f"dernière le {lecon['derniere_le'] or 'date inconnue'}.")
+            if len(bloc) + len(ligne) <= cls.LECONS_MAX:
+                bloc += ligne
+        return bloc if "\n- " in bloc else ""
+
     def _mission_reference(self, project_id: str, payload: dict) -> str:
         """Référentiel transmis au plan et au contrôle d'une mission déjà cadrée : règles, puis ce qui touche sa demande."""
         from method import MISSION_REFERENCE_MAX
 
         idea = " ".join([payload.get("objective") or "", *payload.get("lots", [])])
-        return self.method(project_id, idea, MISSION_REFERENCE_MAX)["text"]
+        return self.method(project_id, idea, MISSION_REFERENCE_MAX)["text"] + self._bloc_lecons(self.lecons(project_id))
 
     def _relire(self, project_id: str, root: str | None, framings: list, items: list) -> dict:
         """États écrits aujourd'hui dans les documents cités : Git et texte, aucune IA. Sans dossier, la dernière lecture sert."""
@@ -1084,6 +1133,10 @@ class CoordinationService:
         restes = self._restes(runs)
         if restes:
             state["text"] += "\n[laissé ouvert par les missions précédentes]\n" + "\n".join(restes[:30])
+        lecons = self.lecons(project_id, runs)
+        state["text"] += self._bloc_lecons(lecons)
+        if lecons["erreur"]:
+            state.setdefault("notes", []).append(lecons["erreur"])      # dit dans le cadrage, jamais pris pour « aucun constat »
         if idea and any(i.get("enonces") for i in state["items"]):
             actuels = {e["cle"] for e in self._enonces(root)}      # un énoncé supprimé des documents n'oblige plus
             exige = {i["id"]: [d for d in i["enonces"] if d["cle"] in actuels]
@@ -1095,7 +1148,7 @@ class CoordinationService:
             shown = ", ".join(left[:8]) + (f" et {len(left) - 8} autre(s)" if len(left) > 8 else "")
             note = ("Non lus ni modifiables ici, car ce sont des projets Git distincts ou des fichiers de plus "
                     f"de 20 Mo : {shown}. Un projet distinct s'ajoute séparément depuis Projet > Ajouter.")
-            state["notes"] = [note]
+            state.setdefault("notes", []).append(note)
             state["text"] += "\n" + note
         return state
 
@@ -1252,6 +1305,7 @@ class CoordinationService:
         partial = bool(known and known.get("partial"))
         reference = self.method(project_id, runs=runs, root=root if known is None else None)
         tree = self.structure(project_id, found, None if partial else root, listing, known is None, runs, reference)
+        tree["lecons"] = self.lecons(project_id, runs) if project_id else None
         if known is None:
             base = self._foundations(project_id, root, found, tools, tree)
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),

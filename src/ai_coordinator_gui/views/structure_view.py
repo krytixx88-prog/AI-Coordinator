@@ -158,9 +158,11 @@ class StructureView(QWidget):
     action_requested = Signal(str, str)
     navigate_requested = Signal(str)
     reference_requested = Signal()
+    lecon_toggled = Signal(str, bool)       # (clé du constat, True pour ne plus le transmettre)
 
     def __init__(self) -> None:
         super().__init__()
+        self._lecons = None
         self._nodes: list[dict] | None = None
         self._parts = None
         self._project = None
@@ -201,6 +203,9 @@ class StructureView(QWidget):
         self.ecarts = DisclosureRow("Incohérences à consolider")
         self.ecarts.hide()
         card.addWidget(self.ecarts)
+        # Ce qui revient d'une mission à l'autre dans ce projet : cité, et retirable.
+        self.lecons = DisclosureRow("Enseignements des missions")
+        card.addWidget(self.lecons)
         layout.addWidget(self.summary)
 
         # Référentiel absent ou proposition en attente : dit, avec l'action utile
@@ -326,6 +331,7 @@ class StructureView(QWidget):
         for e in ecarts:
             self.ecarts.body_layout.addWidget(label((f"{e['titre']} : " if e.get("titre") else "") + e["detail"], "subtitle"))
         self.analysis.setText(" · ".join(lignes) or "Aucune analyse réalisée.")
+        self._montrer_lecons(data.get("lecons"))
         if data["waiting"]:
             self._notice(f"Une proposition attend votre réponse : {plural(data['proposed'], 'élément')} à confirmer."
                          if data["proposed"] else "Une proposition attend votre réponse.",
@@ -383,6 +389,55 @@ class StructureView(QWidget):
         if self.tree.currentItem() is None:
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self._expand_text()
+
+    def _montrer_lecons(self, lu: dict | None) -> None:
+        """Constats répétés du projet : texte, missions sources, dernière date et état, avec le bouton qui le retire ou le
+        rétablit. Une observation (une seule mission) n'est pas un enseignement : elle n'est pas montrée."""
+        from method import plural
+        from telemetrie import LESSONS_RECENT
+
+        lecons = [x for x in (lu or {}).get("lecons", []) if x["etat"] != "observation"]
+        vus = None if lu is None else (lu.get("erreur"), lu.get("illisibles"), [
+            (x["cle"], x["texte"], x["etat"], tuple(x["provenance"]), x["derniere_le"]) for x in lecons])
+        if vus == self._lecons:
+            return          # relu toutes les trois secondes pendant une mission : rien n'est reconstruit sans changement
+        self._lecons = vus
+        self.lecons.clear_body()
+        self.lecons.setVisible(lu is not None)
+        if lu is None:
+            return
+        etats = {"actif": "Transmis au cadrage et aux missions", "retiré": "Retiré : n'est plus transmis",
+                 "ancien": f"Ancien : n'est plus transmis, absent des {LESSONS_RECENT} dernières missions terminées",
+                 "inconnu": "Non transmis : les retraits n'ont pas pu être lus"}
+        transmis = sum(x["etat"] == "actif" for x in lecons)
+        self.lecons.set_title("Enseignements des missions", meta=f"{transmis} transmis" if lecons else "")
+        body = self.lecons.body_layout
+        if lu.get("erreur"):
+            body.addWidget(label(lu["erreur"], "subtitle"))
+        if lu.get("illisibles"):
+            n = lu["illisibles"]
+            body.addWidget(label(f"{plural(n, 'étape')} de correction illisible{'s' * (n > 1)} : "
+                                 "leurs constats ne sont pas comptés.", "muted"))
+        if not lecons:
+            body.addWidget(label("Aucun constat répété pour l'instant.", "muted"))
+        for x in lecons:
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(16)
+            texte = QVBoxLayout()
+            texte.setSpacing(2)
+            texte.addWidget(label(x["texte"]))
+            quand = "/".join(reversed(x["derniere_le"].split("-"))) if x["derniere_le"] else "date inconnue"
+            texte.addWidget(label(f"{etats.get(x['etat'], x['etat'])} · missions {', '.join(x['provenance'])} · "
+                                  f"dernière le {quand}", "muted"))
+            line.addLayout(texte, 1)
+            if x["etat"] in ("actif", "retiré") and not lu.get("erreur"):
+                retirer = x["etat"] == "actif"
+                bouton = link("Ne plus transmettre" if retirer else "Transmettre à nouveau")
+                bouton.clicked.connect(lambda _checked=False, cle=x["cle"], r=retirer: self.lecon_toggled.emit(cle, r))
+                line.addWidget(bouton, 0, Qt.AlignmentFlag.AlignTop)
+            body.addWidget(row)
 
     def _notice(self, text: str, action: str, handler, tone: str | None = None) -> None:
         self.notice_text.setText(text)

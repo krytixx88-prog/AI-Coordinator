@@ -136,6 +136,7 @@ class MainWindow(QMainWindow):
             view.action_requested.connect(self._prepare_action)
             view.mission_requested.connect(self._open_mission)
         self.structure_view.reference_requested.connect(self._open_reference)
+        self.structure_view.lecon_toggled.connect(self._toggle_lecon)
         for view in (self.dashboard_view, self.scoping_view):
             view.tools_requested.connect(lambda: self.navigate_to("catalog"))
             view.cleanup_requested.connect(self._open_cleanup)
@@ -250,6 +251,19 @@ class MainWindow(QMainWindow):
         project = self._vm.get_active_project()
         path = self._vm.coordination.export_method(project.coordination_id, project.name)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _toggle_lecon(self, cle: str, retirer: bool) -> None:
+        """« Ne plus transmettre » ou « Transmettre à nouveau » ; un enregistrement refusé est dit, rien n'est supposé fait."""
+        service, project = self._vm.coordination, self._vm.get_active_project()
+        if service is None or project is None or not project.coordination_id:
+            return
+        try:
+            service.retirer_lecon(project.coordination_id, cle, retirer)
+        except (OSError, ValueError) as exc:
+            self.statusBar().showMessage(f"Choix non enregistré : {exc}")
+            return
+        self.statusBar().showMessage("Ce constat ne sera plus transmis." if retirer else "Ce constat sera de nouveau transmis.", 4000)
+        self._update_workspace(reread=False)
 
     def _open_cleanup(self) -> None:
         project = self._vm.get_active_project()
