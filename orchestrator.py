@@ -2560,7 +2560,7 @@ class Orchestrator:
             if result.get('argv') and collected_only(result) and _is_targeted(result['argv'][:-1], choice):
                 result['partial'] = True
             if not result.get('tool'):
-                result.update(_stamps(result, run['base_sha'], box, False))
+                result.update(_stamps(result, run.get('base_sha'), box, False))     # own=False: only the fingerprint
         return results + (run_commands(folder, tools, control.event, watch, box=box) if tools else [])
 
     def _watch(self, step_id):
