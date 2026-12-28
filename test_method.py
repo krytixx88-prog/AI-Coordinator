@@ -133,7 +133,8 @@ def test_an_objective_counts_only_the_proven_sub_steps_and_gathers_their_mission
         'Mission C prouvée · En attente d’intégration', 'Mission D acceptée · Intégrée, réserves acceptées',
         'Mission E non vérifiable · Présence dans le projet non vérifiable', 'Mission F livrée non prouvée · En attente d’intégration, à vérifier']
     assert [n['id'] for c in g2['children'] for n in c['children']] == ['r1', 'r2', 'r3', 'r4']     # une fois chacune, sous sa sous-étape
-    assert (g2['state'], g2['tone']) == ('À réaliser', 'none')      # rien de fini : son propre état reste
+    # Déclaré ouvert, mais une sous-étape est close : l'état vient des feuilles, jamais « À réaliser ».
+    assert (g2['state'], g2['tone']) == ('Réalisation commencée', 'none')
     # Une feuille garde ses libellés et tons.
     feuilles = {c['id']: c for c in g2['children']}
     assert (feuilles['M5']['state'], feuilles['M5']['tone']) == ('Intégré, réserves acceptées', 'wait')
@@ -152,6 +153,11 @@ def test_an_objective_is_proven_only_when_all_its_sub_steps_are():
     _, g2, _ = _objectif([('C', 'prouvé')], avant=('route | ajouter | @z ; dans @g2 ; plus tard | Z plus tard',))
     assert (g2['value'], g2['perimetre']) == (100, '1 sur 1 sous-étape prouvée')
     assert 'Prévues après la version en cours, hors total : 1' in dict(g2['lines'])['Avancement de l’objectif']
+    # Une prouvée, une ouverte : commencé ; rien de clos : il reste à réaliser.
+    _, g2, _ = _objectif([('C', 'prouvé')], avant=('route | ajouter | @b ; dans @g2 | B ouverte',))
+    assert (g2['state'], g2['tone'], g2['value']) == ('Réalisation commencée', 'none', 50)
+    _, g2, _ = _objectif([], avant=('route | ajouter | @b ; dans @g2 | B ouverte',))
+    assert (g2['state'], g2['tone'], g2['value']) == ('À réaliser', 'none', 0)
 
 
 def test_priorities_and_dependencies_come_from_the_sources():

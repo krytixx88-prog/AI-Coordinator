@@ -252,10 +252,14 @@ def accepted_costs(database, run_ids):
             calls = _rows(db, 'SELECT * FROM calls WHERE run_id=? ORDER BY id', run_id)
             euros += run['spent'] or 0.0
             unknown += [n for n in (run['spent_unknown'] or '').split(', ') if n and n not in unknown]
-            kind_of, paid = {s['id']: s['kind'] for s in steps}, {}
-            spent = _spent_steps(db, run_id)
-            for s in spent:
+            kind_of, paid, answered = {s['id']: s['kind'] for s in steps}, {}, {}
+            for s in _spent_steps(db, run_id):
                 paid.setdefault(kind_of.get(s['step_id'], '?'), []).append(s['cost'])
+            # Each answered call records its amount with its step (Orchestrator._call): known by step, never by mission.
+            for c in calls:
+                if c['outcome'] == 'ok':
+                    kind = kind_of.get(c['step_id'], '?')
+                    answered[kind] = answered.get(kind, 0) + 1
             for c in costs(steps, calls, _framing(db, run)):
                 if c['etape'] not in kinds:
                     order.append(c['etape'])
@@ -268,10 +272,12 @@ def accepted_costs(database, run_ids):
                 for name in ('jetons_lus', 'jetons_produits'):
                     row[name] = add(row[name], c[name])
                 amounts = paid.get(c['etape'], [])
-                row['euros'] = round(row['euros'] + sum(a for a in amounts if a is not None), 2)
-                # Calls without any amount by step: framing, or a mission recorded per mission only. Unknown, never zero.
-                silent = c['appels'] and (c['etape'] == 'framing' or not spent)
+                row['euros'] += sum(a for a in amounts if a is not None)      # rounded once, at the end
+                # Calls of this step without their amount: framing (never priced), or recorded by mission only.
+                silent = c['appels'] and (c['etape'] == 'framing' or answered.get(c['etape'], 0) > len(amounts))
                 row['euros_inconnu'] = row['euros_inconnu'] or None in amounts or bool(silent)
+    for row in kinds.values():
+        row['euros'] = round(row['euros'], 2)
     return {'missions': found, 'absentes': len(wanted) - found, 'etapes': [kinds[k] for k in order],
             'euros': round(euros, 2), 'euros_inconnus': unknown}
 

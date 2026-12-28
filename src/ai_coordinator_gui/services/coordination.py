@@ -2028,8 +2028,12 @@ class CoordinationService:
             else:
                 jetons = "jetons non mesurés" if c["etape"] == "framing" else "sans IA"
             lignes.append(f"{self.ETAPES.get(c['etape'], c['etape'])} : {c['duree_s']:.0f} s, {jetons}")
-        inconnu = bool(found["euros_inconnus"]) or any(c.get("euros_inconnu") for c in found["etapes"])
-        total = (f"Euros constatés au total : {somme(found['euros'])}" if not inconnu else
+        # Le total se juge sur les dépenses des missions (un agent sans coût le rend inconnu), la répartition sur les
+        # étapes : une répartition incomplète ne rend jamais inconnu un total enregistré.
+        inconnu = bool(found["euros_inconnus"])
+        repartition = "" if inconnu or not any(c.get("euros_inconnu") for c in found["etapes"] if c["appels"]) else \
+            " ; répartition par étape incomplète"
+        total = (f"Euros constatés au total : {somme(found['euros'])}{repartition}" if not inconnu else
                  "Euros constatés au total : inconnus" + (f" ; montants connus : {somme(found['euros'])}" if found["euros"] else ""))
         lignes.append(total + (f" ; non communiqués pour {', '.join(found['euros_inconnus'])}" if found["euros_inconnus"] else ""))
         return lignes + absentes

@@ -927,6 +927,9 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                 noeud['state'], noeud['tone'] = ITEM_STATES[cle]
             elif index[0][ident]['state'] in (*FAIT, ACCEPTE):     # said done, but its sub-steps are not
                 noeud['state'], noeud['tone'] = 'Sous-étapes à terminer', 'wait'
+            elif noeud['state'] == OPEN_STATES['route'][0] and c['prouvees'] + c['historiques'] + c['acceptees']:
+                # Said open, but some sub-steps are closed: begun, from its leaves. Grey, never a live « En cours ».
+                noeud['state'], noeud['tone'] = 'Réalisation commencée', 'none'
         noeud['lines'].insert(1, ('Avancement de l’objectif', dire_sous_etapes(c)))
         vus, file, rattachees = {ident}, list(enfants.get(ident, ())), []
         while file:

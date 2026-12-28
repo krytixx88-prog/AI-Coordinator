@@ -547,6 +547,16 @@ class CoordinationGuiTests(unittest.TestCase):
                 patch.object(service, "_issue", return_value="prouvé"), \
                 patch("telemetrie.accepted_costs", return_value=connu):
             self.assertEqual(service.consommation("p")[-1], "Euros constatés au total : 0,00 €")
+        # Total enregistré, répartition par étape absente (mission ancienne) : le total reste connu, la répartition est dite.
+        ancienne = {"missions": 1, "absentes": 0, "euros": 0.4, "euros_inconnus": [], "etapes": [
+            {"etape": "development", "missions": 1, "duree_s": 30.0, "appels": 1, "jetons_lus": 300, "jetons_produits": 40,
+             "euros": 0.0, "euros_inconnu": True}]}
+        with patch.object(service.runs, "runs", return_value=[{"id": "a", "state": "delivered"}]), \
+                patch.object(service, "_issue", return_value="prouvé"), \
+                patch("telemetrie.accepted_costs", return_value=ancienne):
+            lignes = service.consommation("p")
+        self.assertEqual(lignes[-2:], ["Réalisation : 30 s, 1 appel, jetons lus : 300, jetons produits : 40, euros : non communiqués",
+                                       "Euros constatés au total : 0,40 € ; répartition par étape incomplète"])
         with patch.object(service.runs, "runs", return_value=[]):
             self.assertEqual(service.consommation("p"), ["Aucune mission acceptée"])
         with patch("telemetrie.accepted_costs", side_effect=sqlite3.OperationalError("verrou")), \

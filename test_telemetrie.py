@@ -134,6 +134,34 @@ def test_euros_are_given_by_kind_of_step_and_an_older_mission_stays_unknown(tmp_
     assert found['euros'] == 0.75 and found['euros_inconnus'] == []
 
 
+def test_a_step_without_its_own_amount_stays_unknown_even_when_another_step_of_its_mission_has_one(tmp_path):
+    """Contrôle 2 : known by step, never by mission. 0,40 € recorded by mission only, 0,25 € with its step."""
+    store = RunStore(tmp_path / 'missions.db')
+    run_id = mission(store, 'f1', state='delivered')
+    baseline, development = store.steps(run_id)
+    store.add_call(run_id, baseline['id'], 'payante', 'm', 2, 9.0, 100, 10, 'ok', 100)
+    store.add_spent(run_id, 'Payante', 0.40)
+    store.add_call(run_id, development['id'], 'payante', 'm', 2, 9.0, 100, 60, 'ok', 700)
+    store.add_spent(run_id, 'Payante', 0.25, development['id'])
+    found = telemetrie.accepted_costs(store.path, [run_id])
+    kinds = {c['etape']: c for c in found['etapes']}
+    assert (kinds['baseline']['euros'], kinds['baseline']['euros_inconnu']) == (0.0, True)       # never « 0,00 € »
+    assert (kinds['development']['euros'], kinds['development']['euros_inconnu']) == (0.25, False)
+    assert (found['euros'], found['euros_inconnus']) == (0.65, [])      # the mission's total stays known
+
+
+def test_small_amounts_by_step_are_rounded_once_not_per_mission(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    ids = [mission(store, f'f{n}', state='delivered') for n in range(3)]
+    for run_id in ids:
+        development = store.steps(run_id)[1]
+        store.add_call(run_id, development['id'], 'payante', 'm', 2, 9.0, 100, 10, 'ok', 100)
+        store.add_spent(run_id, 'Payante', 0.004, development['id'])
+    found = telemetrie.accepted_costs(store.path, ids)
+    development = {c['etape']: c for c in found['etapes']}['development']
+    assert (development['euros'], development['euros_inconnu'], found['euros']) == (0.01, False, 0.01)
+
+
 def test_the_comparison_counts_calls_and_tokens_over_the_same_work(tmp_path):
     """Tokens included the framing and calls did not: the audit of 26 December 2026 found it by reading."""
     store = RunStore(tmp_path / 'missions.db')
