@@ -31,6 +31,28 @@ Les conditions pour clore le développement structurel et passer à l'améliorat
 
 Après la V1 : [enrichissement en huit dimensions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#enrichissement-en-huit-dimensions), audité et cadré le 24/12. Contexte, choix des IA et expériences : mécanismes existants consolidés à la demande de l'utilisateur, livrés dans la prochaine version ; le reste demande son accord. **Exigence fondamentale depuis l'origine** : [fonctionner sans abonnement Claude ni Codex](INTELLIGENCE_ADAPTATIVE_POST_V1.md#indépendance-vis-à-vis-des-fournisseurs), lot C, démontré par paliers ; sans effet sur la V1.
 
+## Pilotage par grands objectifs (décision de l’utilisateur, 28 décembre 2026)
+
+Les lots et référentiels existants sont regroupés en cinq objectifs, sans nouveau chantier. Les corrections ordinaires sont traitées à l’intérieur de l’objectif, sans sollicitation ; restent soumis à accord : périmètre, protections, dépense, installation, intégration et `main`. Une livraison est significative et dite avec sa preuve : **réel**, **simulé** ou **non commencé**.
+
+| Objectif | Contenu | Référentiels et lots réutilisés | État au 28/12 |
+|---|---|---|---|
+| **G1** Autonomie intelligente | asservissement, fractionnement, replanification, relais, arbitrage des IA, seuils de quota, file de missions, enchaînement | [adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md#décomposition-dynamique-des-missions--consolidation-du-28-décembre-2026), lots A à D | en cours |
+| **G2** Pilotage et performance | avancement vérifiable, estimation temporelle, grands objectifs, validation intelligente, ressources | [programme d’excellence](EXCELLENCE_POST_V1.md), [validation adaptative](INTELLIGENCE_ADAPTATIVE_POST_V1.md#validation-adaptative-et-optimisation-des-suites-de-tests-26-décembre-2026), lots A, F | préparé |
+| **G3** Intelligence cumulative | connaissance, apprentissage, anticipation, auto-amélioration | lots B, C, E | non commencé |
+| **G4** Excellence logicielle | ergonomie, esthétique, harmonisation, accessibilité, robustesse | [UX1–UX10](FONDEMENTS_IHM.md), [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md), D66, D65 | non commencé |
+| **G5** Qualification opérationnelle | scénarios complets et projets réels | lot F, [validation V1](VALIDATION_V1.md) | trois essais rc2 réels réussis |
+
+### G2 : préparation des travaux indépendants de G1
+
+| Livrable | Existant à réutiliser | Critère vérifiable |
+|---|---|---|
+| Avancement vérifiable | étapes et contrôles enregistrés par mission | chaque pourcentage dit son périmètre et ne compte que du prouvé |
+| Estimation temporelle | prévision par type d’étape (`forecast`), durées observées | fourchette et effectif affichés ; « inconnue » sans mission comparable |
+| Grands objectifs dans l’application | filiation des cadrages, missions | un objectif regroupe des missions ; son état découle de leurs preuves |
+| Validation intelligente | sélection des tests liés (1.2.0) | suite complète seulement aux jalons et changements critiques, raison dite |
+| Ressources | relevés d’appels et de jetons | coût par étape acceptée, IA gratuites comprises |
+
 ## Trois priorités après la qualification V1
 **Décision de l'utilisateur, 27 décembre 2026 : planifié, non démarré.** **Complété le même jour : TESTS, avec l'intelligence de validation, est P0**, à la demande de l'utilisateur ; IA reste majeure. Aucun effet sur la qualification. **Détail et séquence : [programme d'excellence](EXCELLENCE_POST_V1.md).** Ces priorités précisent les [lots A à F existants](INTELLIGENCE_ADAPTATIVE_POST_V1.md#ordre-proposé-après-v1), sans les remplacer : pour éviter la confusion des lettres, elles s'appellent ici DOC, TESTS et IA.
 
