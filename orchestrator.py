@@ -42,6 +42,7 @@ from reflection import contrainte_cadrage, git, head, niveau_voeu, outside
 import toolbox
 from toolbox import findings
 import fiabilite
+import groupes
 import mxc
 from enclosure import MIRRORS, Enclosure, NoWalls, differences, fingerprint, remove_tree, sweep_mirrors
 
@@ -454,6 +455,12 @@ def outcome_text(results):
         lines.extend(r.get('essais', []))
         lines.append(f'{actual_command(r)} : {_outcome(r)}'
                      + (' (seulement les tests liés aux fichiers modifiés)' if r.get('partial') else ''))
+        grouped = r.get('groupes') if isinstance(r.get('groupes'), dict) else None
+        if grouped:
+            lines.append(f'  En {grouped.get("nombre")} groupes parallèles : {grouped.get("essais")} essais collectés, '
+                         f'durée murale {grouped.get("duree_murale") or 0:.0f} s')
+        if isinstance(r.get('incomplet'), dict):
+            lines.append(f'  Vérification incomplète : {r["incomplet"].get("manquants")} essai(s) collecté(s) sans résultat')
         lines.extend(r.get('comparaisons', []))
         if r.get('droits'):
             lines.append('  Demande un accès que les commandes d’une mission n’ont pas (réseau ou fichiers extérieurs)')
@@ -463,6 +470,8 @@ def outcome_text(results):
             lines.append('  A échoué une première fois, puis réussi sans changement')
         for key, words in KNOWN_FAILURES.items():
             if r.get(key):
+                if key == 'instables' and grouped:
+                    words = 'Échouent en groupes parallèles mais réussissent relancés seuls'
                 lines.append(f'  {words} : {", ".join(r[key][:20])}')
     return '\n'.join(lines)
 
@@ -1723,6 +1732,21 @@ def _targeted(folder, commands, choice):
     planned = [[*first, SAME_ROOT, *together]] if together else []
     planned.extend(argv for argv in commands[1:] if argv[-1] in tests)
     return planned
+
+
+def _app_pytest(argv):
+    """A pytest command in the form detect_commands or _targeted give it: whole suite with its « --ignore= », or retained files."""
+    head_ = pytest_head(argv)
+    if not head_ or not (head_[1:] == ['-m', 'pytest']
+                         or len(head_) == 1 and PureWindowsPath(head_[0]).name.lower() in ('pytest', 'pytest.exe')):
+        return False
+    rest = [str(w) for w in argv[len(head_):]]
+    if rest[:1] != ['-q']:
+        return False
+    rest = rest[1:]
+    while rest and rest[0].startswith('--ignore=') and rest[0].endswith('.py'):
+        rest = rest[1:]
+    return not rest or rest[0] == SAME_ROOT and len(rest) > 1 and all(w.endswith('.py') and not w.startswith('-') for w in rest[1:])
 
 
 def _is_targeted(argv, choice):
@@ -3385,7 +3409,7 @@ class Orchestrator:
             trials = []
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
-                result = self._sure(run, folder, words, control, watch, old, box)
+                result = self._sure(run, folder, words, control, watch, old, box, groups=not partial and _automatic(run))
                 if result['status'] == 'failed' and result.get('failed'):
                     self._tell_apart(run, result, argv, old, control, watch)
                 if result['status'] == 'timeout':
@@ -3421,14 +3445,51 @@ class Orchestrator:
             self.runs.event(run['id'], f'{name} non lancé : aucun fichier concerné n’a été modifié.')
         return results + (run_commands(folder, useful, control.event, watch, box=box) if useful else [])
 
-    def _sure(self, run, folder, words, control, watch, old=None, box=None):
+    def _launch(self, run, folder, words, control, watch, limit=TEST_TIMEOUT_S, box=None, groups=False):
+        """One test command. ``groups``: the application's own pytest command, run in parallel groups when it can be
+        (groupes.run_groups); anything else, or what cannot be grouped, runs as it is, in one process, within ``limit``."""
+        if not (groups and box is not None and _app_pytest(words)):
+            return run_commands(folder, [(words, None)], control.event, watch, limit, box)[0]
+        result, why, spent = groupes.run_groups(box, words, control.event, limit, watch, history=self._group_history(run))
+        if result is not None and result['status'] == 'interrupted':
+            raise Stopped
+        if result is not None and not result.get('incomplet'):
+            grouped = result.get('groupes')
+            self.runs.event(run['id'], (f'Tests lancés en {grouped["nombre"]} groupes parallèles ({sum(map(len, grouped["fichiers"]))} '
+                                        f'fichiers, {grouped["essais"]} essais), durée murale {result["duration_s"]:.0f} s.')
+                            if grouped else 'Collecte des tests arrêtée avant les groupes parallèles.')
+            return result
+        if result is not None:      # never taken as passed: the same command, as it is, says what really happens
+            why = f'{result["incomplet"]["manquants"]} essai(s) sans résultat dans les groupes parallèles'
+        self.runs.event(run['id'], f'Tests lancés en un seul processus : {why}.')
+        alone = run_commands(folder, [(words, None)], control.event, watch, max(1.0, limit - spent), box)[0]
+        if result is not None:
+            alone = {**alone, 'essais': ['Groupes parallèles — ' + outcome_text([result]), *alone.get('essais', [])]}
+        return alone
+
+    def _group_history(self, run):
+        """{test file: seconds} at the last grouped run of this project, this mission first. Unknown: {}."""
+        try:
+            others = sorted((r for r in self.runs.runs(run['project_id']) if r.get('id') != run.get('id')),
+                            key=lambda r: -(r.get('created_at') or 0)) if run.get('project_id') else []
+        except (sqlite3.Error, AttributeError, TypeError, KeyError):
+            others = []      # durations are a help to share the files, never a condition
+        for row in [run, *others]:
+            for result in [*((row.get('tests') or {}).get('results') or []), *(row.get('baseline') or [])]:
+                grouped = result.get('groupes') if isinstance(result, dict) else None
+                durations = grouped.get('durees') if isinstance(grouped, dict) else None
+                if isinstance(durations, dict) and durations:
+                    return {f: s for f, s in durations.items() if isinstance(s, (int, float)) and not isinstance(s, bool)}
+        return {}
+
+    def _sure(self, run, folder, words, control, watch, old=None, box=None, groups=False):
         """One command; failed without naming a test, it is run once more: an incident is not a defect to pay for."""
-        first = run_commands(folder, [(words, None)], control.event, watch, box=box)[0]
+        first = self._launch(run, folder, words, control, watch, box=box, groups=groups)
         if first['status'] in ('passed', 'timeout') or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
             return first       # stopped by the limit: the same limit would only stop it again
         usual = old and old['status'] == 'passed' and old.get('duration_s')      # a real endless loop must not cost as long twice
         limit = min(TEST_TIMEOUT_S, max(120, 10 * usual)) if usual else TEST_TIMEOUT_S
-        again = run_commands(folder, [(words, None)], control.event, watch, limit, box)[0]
+        again = self._launch(run, folder, words, control, watch, limit, box, groups)
         if again['status'] != 'passed':
             if again.get('failed'):
                 return {**again, 'essais': ['Premier essai — ' + outcome_text([first])]}
