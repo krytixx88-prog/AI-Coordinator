@@ -875,12 +875,29 @@ Relevés pour les lots existants, sans nouveau mécanisme. Preuve : enregistreme
 |---|---|---|
 | Trois fichiers de tests modifiés jamais exécutés | Une commande personnelle limitée à `test_decision.py` remplaçait toute sélection | **Corrigé** : la commande reste telle quelle, les tests du changement s’y ajoutent et c’est dit. Rejoué sur G2 : les fichiers oubliés sont retrouvés |
 | Choix automatique de 37 fichiers sur 42 pour le périmètre de G3 | Un module central atteint presque tout par imports indirects | **Corrigé** : 14 fichiers directement liés, limite déjà en usage ; suite entière gardée aux jalons et changements critiques, tests écartés annoncés |
-| 20 échecs « déjà présents » dans `test_decision.py`, recomparés à chaque tour | L’enceinte : le même code passe hors enceinte (1280 réussis). Mécanisme précis non établi | Moteur : garder la comparaison à l’origine pour tous les tours d’une mission |
+| 20 échecs « déjà présents » dans `test_decision.py`, recomparés à chaque tour | L’enceinte : le même code passe hors enceinte (1280 réussis). Dans les cas déjà lus, Git ne peut pas y lancer son interpréteur ([validation V1](VALIDATION_V1.md)) | Moteur : garder la comparaison à l’origine pour tous les tours d’une mission |
 | Corrections presque aussi coûteuses que la réalisation (4,5 M jetons lus contre 5,0 M) | Deux tours, chacun relisant le contexte ; une même demande revenue | Moteur : transmettre à la correction les constats et fichiers visés seulement |
 | Approuvée avec deux critères « non vérifiés » | L’accord du contrôleur n’est pas distingué d’une preuve d’exécution | Structure l’affiche déjà « à vérifier » ; moteur : exécuter le contrôle manquant avant une correction ou l’accord |
 | G2 réalisé sans G1, même affichage réécrit deux fois | Départ de `developpement` alors qu’un lot fini attendait sur sa branche | Base réunie ; moteur : signaler au cadrage une branche locale en avance sur les mêmes fichiers |
 | Durée restante « Inconnue » en début de mission | Durées de tests trop dispersées, toutes portées confondues (rapport 7) | Moteur : comparer à portée de tests égale |
 | Étape courante confiée à Opus | Trois refus successifs de Sonnet au contrôle | Observation unique, aucune règle tirée |
+
+#### Cas pilote : mission 010, G3 (`5e6474f4`, 28 décembre 2026, relevé en cours de mission)
+
+Faits lus dans les enregistrements, sans test relancé. Trois vérifications, dont la commande de quatre fichiers finit chaque fois sur 66 échecs et 6 erreurs.
+
+- **Aucune régression relevée** aux deux passages terminés : les 72 tests échouent aussi sur la version d’origine, dans la même enceinte. Cause générale déjà établie en V1, non relue pour chacun des 72.
+- **La boucle ne pouvait pas se fermer sur ce point.** Constats bloquants : 3, puis 1. Le dernier exige que les essais historiques réussissent, ce que l’enceinte interdit. Une correction payante (0,8 M jetons lus) a été demandée alors que ce seul critère bloquait ; les autres constats étaient mineurs.
+- **Répétition :** la comparaison à l’origine, version inchangée, est refaite à chaque passage : environ 6 min 30 sur 14, soit 13 min évitables sur trois passages.
+- **Commande sans effet :** `test_telemetrie.py test_reliability.py` s’arrête dès la collecte (module `ai_coordinator` introuvable selon l’ordre des fichiers) et n’exécute aucun test, à chaque passage.
+
+| Situation à reconnaître | Traitement attendu, dans l’existant | Lot |
+|---|---|---|
+| Mêmes échecs déjà attribués à l’origine, même version de départ | Réutiliser la comparaison du passage précédent ; ne comparer que les échecs nouveaux (`_tell_apart`) | A, F |
+| Seul critère bloquant impossible à prouver dans l’enceinte, aucun nouvel échec | Ne pas payer de correction : le dire non vérifiable ici, garder la réserve, demander la preuve hors enceinte (`_review`, `_deliver_all`) | A, D |
+| Commande arrêtée à la collecte, sur l’origine aussi | Dire « aucun test exécuté », ne pas la relancer aux passages suivants | D, F |
+
+Garde-fous : jamais pour un échec nouveau, instable ou absent de la comparaison ; une réserve n’est jamais présentée comme une réussite. Qualification : rejouer cette mission et G2 avec leurs enregistrements ; mêmes verdicts sur les vraies régressions. État : non réalisé.
 
 **Applicable dès maintenant :** faire partir une mission d’une base qui contient les lots finis ; dire au cadrage ce qui est reporté ; ne contrôler que sur un événement nouveau (résultat, échec, intégration, quota).
 
