@@ -255,9 +255,18 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     def request(rules):
         structured = getattr(provider, 'structured', None)
         raw = structured(rules, data, schema) if callable(structured) else provider(rules, data)
-        if not isinstance(raw, str) or len(raw) > max_answer:
-            raise ValueError('La réponse de l’IA est inutilisable : trop longue ou illisible. Renvoyez votre demande.')
-        return json.loads(raw)
+        if not isinstance(raw, str):
+            raise ValueError('La réponse de l’IA est inutilisable : illisible (type inattendu). '
+                             'Réduisez ou découpez la demande avant de relancer.')
+        if len(raw) > max_answer:
+            raise ValueError(f'La réponse de l’IA est inutilisable : trop longue ({len(raw)} > {max_answer} caractères). '
+                             'Ne renvoyez pas la même demande telle quelle : découpez-la ou ciblez un sous-ensemble.')
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'La réponse de l’IA est inutilisable : JSON incomplet ou illisible '
+                             f'({len(raw)} caractères, {exc.msg}). '
+                             'Ne renvoyez pas la même demande telle quelle : découpez-la ou ciblez un sous-ensemble.') from exc
     def ask(rules):
         # Unusable choices never cost a second call nor the framing: the free reply remains.
         value = request(rules)
