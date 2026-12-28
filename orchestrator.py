@@ -7,6 +7,7 @@ observed fact; the run can be suspended, resumed or stopped at any time.
 """
 from __future__ import annotations
 
+import ast
 import difflib
 import functools
 import hashlib
@@ -21,7 +22,8 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections import deque
+import warnings
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -928,6 +930,279 @@ def usable(root, commands, one, swap=True):
                 if all(map(works, again)):
                     return again, other
     return results, None
+
+
+# What a change may break everywhere: the whole suite, whatever else changed with it.
+TEST_CONFIG = ('conftest.py', 'pytest.ini', 'pyproject.toml', 'setup.cfg', 'tox.ini', 'setup.py', 'noxfile.py',
+               'pipfile', 'pipfile.lock', 'poetry.lock', 'uv.lock', '.coveragerc')
+PROTECTION = re.compile(r'secur|sécur|secret|protect|guard|sandbox|enclos|allowlist|permission|auth(?!or)|redact|gitleaks|bandit', re.I)
+DOCUMENTATION = ('.md', '.rst', '.txt', '.adoc')
+DOC_NAMES = ('readme', 'license', 'licence', 'authors', 'changelog', 'notice', 'copying', 'contributing')
+UNVISITED = ('__pycache__', 'node_modules', 'venv', 'site-packages')
+READ_LIMIT = 4_000_000       # beyond, a Python file is not read: its imports stay unknown, never taken as none
+
+
+def _is_test(rel):
+    name = PurePosixPath(rel).name
+    return name.endswith('.py') and (name.startswith('test_') or name.endswith('_test.py'))
+
+
+def _names_any(text, words):
+    """Whether the text names one of the words whole, not inside a longer name."""
+    return any(re.search(rf'(?<!\w){re.escape(word)}(?!\w)', text) for word in words)
+
+
+def _relative(root, entry):
+    """A changed file as a clean project path; None when it cannot be one: empty, outside the project."""
+    text = entry.strip().replace('\\', '/')
+    if not text or '\0' in text:
+        return None
+    if PurePosixPath(text).is_absolute() or PureWindowsPath(text).drive:
+        try:
+            text = Path(text).resolve().relative_to(Path(root).resolve()).as_posix()
+        except (ValueError, OSError, RuntimeError):
+            return None
+    parts = [p for p in text.split('/') if p not in ('', '.')]
+    return '/'.join(parts) if parts and '..' not in parts else None
+
+
+def _read_project(root, changed):
+    """Local reading only, nothing written or run: the text of the project's Python files, what could not be read,
+    and the state of each changed path, checked before anything is read."""
+    base = Path(root).resolve()
+    texts, unread = {}, []
+
+    def inside(path):
+        return path == base or base in path.parents
+
+    def failed(error):
+        try:
+            unread.append(Path(error.filename).resolve().relative_to(base).as_posix())
+        except (TypeError, ValueError, OSError, RuntimeError):
+            unread.append('.')
+
+    if not base.is_dir():
+        unread.append('.')
+    for top, dirs, names in os.walk(base, onerror=failed):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in UNVISITED)
+        for name in sorted(names):
+            if not name.endswith('.py'):
+                continue
+            path = Path(top, name)
+            rel = path.relative_to(base).as_posix()
+            try:
+                if not inside(path.resolve()) or not path.is_file():    # a link may lead outside: never followed
+                    raise OSError(rel)
+                if path.stat().st_size > READ_LIMIT:
+                    raise OSError(rel)
+                texts[rel] = path.read_text(encoding='utf-8', errors='replace')
+            except (OSError, RuntimeError):
+                unread.append(rel)
+    states = {}
+    for rel in changed:
+        path = base / rel
+        try:
+            if not inside(path.resolve()):
+                states[rel] = 'hors'
+            elif path.is_file():
+                states[rel] = 'fichier'
+            else:
+                states[rel] = 'autre' if path.exists() or path.is_symlink() else 'absent'
+        except (OSError, RuntimeError):
+            states[rel] = 'autre'
+    return {'texts': texts, 'unread': sorted(set(unread)), 'states': states}
+
+
+def _imports(text):
+    """(level, module, names) of every import, even inside a function or a try; read, never run."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            tree = ast.parse(text)
+    except (SyntaxError, ValueError):       # unreadable for Python: its import lines still say what it uses
+        found = []
+        for m in re.finditer(r'^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+\(?([\w \t,]+)|^[ \t]*import[ \t]+([\w. \t,]+)', text, re.M):
+            if m.group(4):
+                found += [(0, n.split()[0], ()) for n in m.group(4).split(',') if n.split()]
+            else:
+                found.append((len(m.group(1)), m.group(2), tuple(n.split()[0] for n in m.group(3).split(',') if n.split())))
+        return found
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [(0, alias.name, ()) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            found.append((node.level, node.module or '', tuple(a.name for a in node.names if a.name != '*')))
+        elif (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+              and isinstance(node.args[0].value, str)
+              and getattr(node.func, 'attr', getattr(node.func, 'id', '')) in ('import_module', '__import__')):
+            found.append((0, node.args[0].value, ()))
+    return found
+
+
+def _resolve(files, stem):
+    """'a/b/c': the file it is, with the package files run on the way; [] when it is not in the project."""
+    for candidate in (stem + '.py', stem + '/__init__.py'):
+        if candidate in files:
+            parts = stem.split('/')
+            return [candidate] + [p for p in ('/'.join(parts[:i]) + '/__init__.py' for i in range(1, len(parts))) if p in files]
+    return []
+
+
+def _top(files, rel):
+    """The folder Python starts from for this file: the first one up that is not a package."""
+    top = list(PurePosixPath(rel).parent.parts)
+    while top and '/'.join(top + ['__init__.py']) in files:
+        top.pop()
+    return '/'.join(top)
+
+
+def _targets(files, rel, imports):
+    """Project files this one imports: relative imports within its package, the others as Python would find them,
+    from its own starting folder, then the root, then src. Another package's module of the same name is not it."""
+    own = PurePosixPath(rel).parent.parts
+    bases = list(dict.fromkeys([_top(files, rel), '', 'src']))
+    found = set()
+    for level, module, names in imports:
+        if level and level - 1 > len(own):
+            continue
+        places = ['/'.join(own[:len(own) - level + 1])] if level else bases
+        for place in places:
+            stem = '/'.join(p for p in (place, module.replace('.', '/')) if p)
+            hits = [h for name in names for h in _resolve(files, f'{stem}/{name}' if stem else name)]
+            whole = _resolve(files, stem) if stem else []
+            if hits or whole:
+                found.update(hits, whole)
+                break
+    found.discard(rel)
+    return found
+
+
+def _reach(users, starts):
+    """Distance from the changed files to everything that uses them, imports followed back; cycles end it."""
+    distance, queue = dict.fromkeys(starts, 0), deque(sorted(starts))
+    while queue:
+        node = queue.popleft()
+        for user in sorted(users.get(node, ())):
+            if user not in distance:
+                distance[user] = distance[node] + 1
+                queue.append(user)
+    return distance
+
+
+def _count(n):
+    return f'{n} fichier{"s" if n > 1 else ""} de test'
+
+
+def _decide(project, changed, renamed=(), jalon=False, unknown=False):
+    """The decision alone, from what was read: no reading, no writing, no command."""
+    texts = project['texts']
+    files = set(texts)
+    tests = sorted(f for f in files if _is_test(f))
+
+    def whole(why, more=0):
+        tail = f', et {more} autre{"s" if more > 1 else ""} risque{"s" if more > 1 else ""} critique{"s" if more > 1 else ""}' if more else ''
+        return {'portee': 'entiere', 'tests': tests, 'raison': f'Suite entière : {why}{tail}.'}
+
+    if jalon:
+        return whole('un jalon exige la suite complète')
+    if unknown:
+        return whole('la liste des fichiers modifiés est inconnue ou contient un chemin hors du projet')
+    if not changed:
+        return {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
+    users = {f: set() for f in files}
+    for f in sorted(files):
+        for target in _targets(files, f, _imports(texts[f])):
+            users[target].add(f)
+    for f in files:          # what a conftest.py imports reaches every test of its folder
+        if PurePosixPath(f).name == 'conftest.py':
+            folder = str(PurePosixPath(f).parent)
+            users[f].update(t for t in tests if folder == '.' or t.startswith(folder + '/'))
+    stems = Counter(PurePosixPath(f).stem for f in files)
+    names = Counter(PurePosixPath(f).name for f in files)
+
+    def words(rel):
+        """How a test names a file: its path, its dotted name, its own name only when no other file has it."""
+        path, found = PurePosixPath(rel), {rel}
+        for base in dict.fromkeys([_top(files, rel), '', 'src']):
+            if not base or rel.startswith(base + '/'):
+                dotted = rel[len(base) + 1 if base else 0:].removesuffix('.py').removesuffix('/__init__').replace('/', '.')
+                if '.' in dotted:
+                    found.add(dotted)
+        if path.name != '__init__.py' and names[path.name] == 1:
+            found.add(path.name)
+        if path.stem != '__init__' and stems[path.stem] == 1 and len(path.stem) > 3:
+            found.add(path.stem)
+        return found
+
+    causes, retained, direct = [(4, f'{old} a été renommé') for old in renamed], set(), set()
+    for rel in changed:
+        state, path = project['states'].get(rel, 'autre'), PurePosixPath(rel)
+        doc = path.suffix.lower() in DOCUMENTATION or path.stem.lower() in DOC_NAMES
+        if state == 'hors':
+            causes.append((1, f'{rel} sort du projet'))
+        elif path.name.lower() in TEST_CONFIG or path.name.lower().startswith(('requirements', 'constraints')):
+            causes.append((2, f'{rel} configure les tests ou les dépendances'))
+        elif not doc and not _is_test(rel) and PROTECTION.search(rel):
+            causes.append((3, f'{rel} touche aux protections ou à la sécurité'))
+        elif state == 'absent':
+            causes.append((4, f'{rel} a été supprimé ou renommé'))
+        elif state != 'fichier':
+            causes.append((5, f'{rel} n’est pas un fichier lisible du projet'))
+        else:
+            # A file that is not Python counts through the code that reads it; a documentation nothing reads, not at all.
+            starts = {rel} if rel.endswith('.py') else {f for f in sorted(files) if _names_any(texts[f], [path.name])}
+            if not starts:
+                if not doc:
+                    causes.append((7, f'aucun test ne couvre {rel}, qu’aucun code Python ne lit'))
+                continue
+            distance = _reach(users, starts)
+            found = {t for t in distance if _is_test(t)}
+            named = {t for t in tests if any(_names_any(texts[t], words(s)) for s in starts)}
+            if not found | named:
+                causes.append((7, f'aucun test ne couvre {rel}'))
+                continue
+            retained |= found | named
+            direct |= named | {t for t in found if distance[t] <= 1}
+    if project['unread']:
+        causes.append((6, f'{project["unread"][0]} n’a pas pu être lu : ses dépendances restent inconnues'))
+    if causes:
+        causes.sort()
+        return whole(causes[0][1], len(causes) - 1)
+    if not retained:
+        return {'portee': 'liees', 'tests': [], 'raison': 'Aucun test à lancer : seule une documentation que rien ne lit a changé.'}
+    far = retained - direct
+    if far:
+        return {'portee': 'elargie', 'tests': sorted(retained), 'raison':
+                f'Portée élargie : {_count(len(retained))} couvrant les fichiers modifiés, dont {len(far)} par des imports indirects.'}
+    return {'portee': 'liees', 'tests': sorted(retained), 'raison':
+            f'Tests liés : {_count(len(retained))} couvrant directement les fichiers modifiés (import, mention ou modification).'}
+
+
+def choisir_tests(root, fichiers, jalon=False):
+    """The tests a change needs: {'portee': 'liees' | 'elargie' | 'entiere', 'tests': [...], 'raison': '...'}.
+
+    The same files give the same answer. Nothing is written, run, asked, nor sent to an AI: the project is only read,
+    each path checked first. When in doubt, the whole suite: a doubt is never taken for an absence of risk."""
+    changed, renamed, unknown = set(), set(), fichiers is None or isinstance(fichiers, (str, bytes))
+    try:
+        entries = [] if unknown else list(fichiers)
+    except TypeError:
+        entries, unknown = [], True
+    for entry in entries:
+        if not isinstance(entry, str):
+            unknown = True
+            continue
+        parts = entry.split(' -> ')       # « ancien -> nouveau », as Git says a renaming
+        paths = [_relative(root, part) for part in parts]
+        if len(parts) > 2 or None in paths:
+            unknown = True
+            continue
+        changed.update(paths)
+        if len(paths) == 2:
+            renamed.add(paths[0])
+    changed = sorted(changed)
+    return _decide(_read_project(root, changed), changed, sorted(renamed), bool(jalon), unknown)
 
 
 DIRECT_CHARS = 1500       # beyond, a lot is large enough to deserve instructions of its own
@@ -2331,7 +2606,7 @@ class Orchestrator:
         found = []
         for name in tests:
             text = (folder / name).read_text(encoding='utf-8', errors='replace')
-            if name in changed or any(re.search(rf'\b{re.escape(word)}\b', text) for word in words):
+            if name in changed or _names_any(text, words):
                 found.append(name)
         return found if len(found) <= min(25, len(tests) // 4) else []
 

@@ -308,3 +308,156 @@ def test_a_mission_that_still_improves_is_advised_to_go_on(world):
     chain, run_id = mission(world, Writer(), Judge(*rounds))
     assert chain.execute(run_id) == 'attention'
     assert screen(world, chain, run_id)['conseil'] == 'resume'
+
+
+# Choice of the tests: small temporary trees, read only; no mission, no command, no waiting.
+
+def tree(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding='utf-8')
+    return root
+
+
+PROJET = {
+    'calc.py': 'def add(a, b):\n    return a + b\n',
+    'test_calc.py': 'from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n',
+    'test_other.py': "FICHIER = 'calc.py'\n",
+    'test_unrelated.py': 'def test_rien():\n    assert True\n',
+    'notes.md': '# Notes\n',
+    'guide.md': '# Guide\n',
+    'lecteur.py': "TEXTE = open('guide.md', encoding='utf-8').read\n",
+    'test_lecteur.py': 'import lecteur\n',
+    'orphan.py': 'VALEUR = 1\n',
+    'guard.py': 'PERMIS = ()\n',
+    'test_guard.py': 'import guard\n',
+    'conftest.py': '',
+    'pytest.ini': '[pytest]\n',
+    'pyproject.toml': '[project]\nname = "x"\n',
+    'requirements-dev.txt': 'pytest\n',
+    'pkg/__init__.py': '',
+    'pkg/base.py': 'X = 1\n',
+    'pkg/mid.py': 'from .base import X\n',
+    'pkg/top.py': 'from . import mid\n',
+    'tests/test_top.py': 'from pkg.top import mid\n',
+    'tests/test_base.py': 'from pkg import base\n',
+}
+
+
+def every_test(root):
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob('test_*.py'))
+
+
+def test_the_choice_has_three_fields_and_neither_writes_nor_runs_anything(tmp_path, monkeypatch):
+    root = tree(tmp_path, PROJET)
+    before = {p: p.read_bytes() if p.is_file() else None for p in root.rglob('*')}
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('aucune commande ne doit être lancée')
+    for name in ('run', 'Popen', 'check_output', 'call'):
+        monkeypatch.setattr(orchestrator.subprocess, name, forbidden)
+    monkeypatch.setattr(orchestrator.os, 'system', forbidden)
+    chosen = orchestrator.choisir_tests(root, ['calc.py'])
+    assert set(chosen) == {'portee', 'tests', 'raison'}
+    assert chosen['raison'].endswith('.') and chosen['raison'].count('.') == 1 and 'vérification complète' not in chosen['raison']
+    assert {p: p.read_bytes() if p.is_file() else None for p in root.rglob('*')} == before
+    assert orchestrator.choisir_tests(root, ['calc.py', './calc.py']) == chosen == orchestrator.choisir_tests(root, ('calc.py',))
+
+
+def test_a_module_keeps_the_tests_that_import_or_name_it_and_a_changed_test_is_kept(tmp_path):
+    root = tree(tmp_path, PROJET)
+    assert orchestrator.choisir_tests(root, ['calc.py']) | {'raison': ''} == {
+        'portee': 'liees', 'tests': ['test_calc.py', 'test_other.py'], 'raison': ''}
+    assert orchestrator.choisir_tests(root, ['test_unrelated.py'])['tests'] == ['test_unrelated.py']
+    assert orchestrator.choisir_tests(root, ['test_unrelated.py'])['portee'] == 'liees'
+
+
+def test_a_documentation_counts_only_through_the_code_that_reads_it(tmp_path):
+    root = tree(tmp_path, PROJET)
+    unused = orchestrator.choisir_tests(root, ['notes.md'])
+    assert unused['portee'] == 'liees' and unused['tests'] == [] and 'documentation' in unused['raison']
+    assert orchestrator.choisir_tests(root, ['guide.md'])['tests'] == ['test_lecteur.py']
+    assert orchestrator.choisir_tests(root, ['calc.py', 'notes.md'])['tests'] == ['test_calc.py', 'test_other.py']
+    assert orchestrator.choisir_tests(root, []) == {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
+
+
+def test_a_chain_of_imports_widens_to_every_concerned_test_and_no_other(tmp_path):
+    root = tree(tmp_path, PROJET)
+    chosen = orchestrator.choisir_tests(root, ['pkg/base.py'])
+    assert chosen['portee'] == 'elargie' and chosen['tests'] == ['tests/test_base.py', 'tests/test_top.py']
+    assert 'indirect' in chosen['raison']
+    both = orchestrator.choisir_tests(root, ['calc.py', 'pkg/base.py'])
+    assert both['portee'] == 'elargie' and both['tests'] == ['test_calc.py', 'test_other.py', 'tests/test_base.py', 'tests/test_top.py']
+
+
+def test_a_shared_package_file_and_a_conftest_reach_their_users(tmp_path):
+    root = tree(tmp_path, {'helper.py': 'X = 1\n', 'tests/conftest.py': 'import helper\n',
+                           'tests/test_x.py': 'def test_x():\n    pass\n', 'test_y.py': 'Y = 2\n',
+                           'pkg/__init__.py': '', 'pkg/a.py': 'A = 1\n', 'test_a.py': 'from pkg.a import A\n'})
+    assert orchestrator.choisir_tests(root, ['helper.py']) | {'raison': ''} == {
+        'portee': 'elargie', 'tests': ['tests/test_x.py'], 'raison': ''}
+    assert orchestrator.choisir_tests(root, ['pkg/__init__.py'])['tests'] == ['test_a.py']
+
+
+def test_cycles_end_and_keep_every_concerned_test(tmp_path):
+    root = tree(tmp_path, {'a.py': 'import b\n', 'b.py': 'import a\n', 'test_a.py': 'import a\n',
+                           'test_b.py': 'import b\n', 'test_c.py': 'C = 1\n'})
+    chosen = orchestrator.choisir_tests(root, ['a.py'])
+    assert chosen['portee'] == 'elargie' and chosen['tests'] == ['test_a.py', 'test_b.py']
+
+
+def test_short_names_and_same_named_modules_are_told_apart(tmp_path):
+    root = tree(tmp_path, {'db.py': 'D = 1\n', 'test_db.py': 'import db\n', 'test_misc.py': 'NOM = "db"\n',
+                           'one/__init__.py': '', 'one/util.py': 'U = 1\n', 'two/__init__.py': '', 'two/util.py': 'U = 2\n',
+                           'test_one.py': 'from one import util\n', 'test_two.py': 'from two import util\n',
+                           'test_broken.py': 'import db\ndef oops(:\n'})
+    assert orchestrator.choisir_tests(root, ['db.py'])['tests'] == ['test_broken.py', 'test_db.py']
+    assert orchestrator.choisir_tests(root, ['one/util.py'])['tests'] == ['test_one.py']
+    assert orchestrator.choisir_tests(root, ['two/util.py'])['tests'] == ['test_two.py']
+
+
+def test_nested_paths_and_a_src_layout_resolve_their_modules(tmp_path):
+    root = tree(tmp_path, {'src/app/__init__.py': '', 'src/app/core/__init__.py': '', 'src/app/core/engine.py': 'def run():\n    pass\n',
+                           'src/app/core/api.py': 'from .engine import run\nfrom ..core import engine\n',
+                           'tests/unit/test_engine.py': 'from app.core.engine import run\n',
+                           'tests/unit/test_api.py': 'import app.core.api\n', 'tests/unit/test_other.py': 'import os\n'})
+    chosen = orchestrator.choisir_tests(root, ['src\\app\\core\\engine.py'])
+    assert chosen['portee'] == 'elargie' and chosen['tests'] == ['tests/unit/test_api.py', 'tests/unit/test_engine.py']
+    assert orchestrator.choisir_tests(root, [str(root / 'src/app/core/api.py')])['tests'] == ['tests/unit/test_api.py']
+
+
+@pytest.mark.parametrize('fichiers, jalon, cause', [
+    (['calc.py'], True, 'jalon'),
+    (['calc.py', 'conftest.py'], False, 'conftest.py'),
+    (['calc.py', 'pytest.ini'], False, 'pytest.ini'),
+    (['pyproject.toml', 'calc.py'], False, 'pyproject.toml'),
+    (['calc.py', 'requirements-dev.txt'], False, 'requirements-dev.txt'),
+    (['calc.py', 'guard.py'], False, 'guard.py'),
+    (['calc.py', 'gone.py'], False, 'gone.py'),
+    (['calc.py -> calcul.py'], False, 'renommé'),
+    (['calc.py', 'orphan.py'], False, 'orphan.py'),
+    (['calc.py', 'pkg'], False, 'pkg'),
+    (['calc.py', '../dehors.py'], False, 'inconnue'),
+    (None, False, 'inconnue'),
+    ('calc.py', False, 'inconnue'),
+    (['calc.py', 42], False, 'inconnue'),
+])
+def test_each_critical_change_imposes_the_whole_suite_even_with_covered_files(tmp_path, fichiers, jalon, cause):
+    root = tree(tmp_path, PROJET)
+    chosen = orchestrator.choisir_tests(root, fichiers, jalon=jalon)
+    assert chosen['portee'] == 'entiere' and cause in chosen['raison'] and chosen['raison'].startswith('Suite entière')
+    assert chosen['tests'] == every_test(root) and all((root / t).is_file() for t in chosen['tests'])
+
+
+def test_an_unreadable_python_file_is_never_taken_for_an_absence_of_dependency(tmp_path, monkeypatch):
+    root = tree(tmp_path, PROJET)
+    real = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path.name == 'test_unrelated.py':
+            raise PermissionError('occupé')
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', read)
+    chosen = orchestrator.choisir_tests(root, ['calc.py'])
+    assert chosen['portee'] == 'entiere' and 'test_unrelated.py' in chosen['raison']
+    assert orchestrator.choisir_tests(tmp_path / 'absent', ['calc.py'])['portee'] == 'entiere'
