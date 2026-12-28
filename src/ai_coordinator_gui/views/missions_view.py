@@ -100,8 +100,8 @@ def live_text(seconds: float) -> str:
 
 def left_text(overview: dict) -> str:
     """Fourchette arrondie, ou rien : une estimation peu sûre n'est pas montrée."""
-    if overview["left"] is None:
-        return ""
+    if overview["left"] is None:     # dit, jamais deviné
+        return "Inconnu pour l'instant" if overview["run"]["state"] == "running" else ""
     low, high = (v / 60 for v in overview["left"])
     if high < 2:
         return "Moins de 2 min"
@@ -321,6 +321,7 @@ class MissionsView(QWidget):
             metrics.addWidget(self.cells[key], 1)
         self.metrics["left"].setToolTip(
             "Fourchette tirée des missions déjà faites sur ce projet. Absente tant qu'elle serait trop incertaine.")
+        self.metrics["progress"].setToolTip("Étapes réellement terminées sur les étapes prévues : rien n'est interpolé.")
         self.metrics["elapsed"].setToolTip("Temps de travail de la mission, sans le cadrage ni les pauses.")
         self.metrics["cost"].setToolTip("Dépense constatée en plus de vos abonnements.")
         self.progress = [self.metrics["progress"], self.bar]

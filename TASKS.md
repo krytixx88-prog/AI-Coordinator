@@ -293,3 +293,12 @@ Branche locale `lot/autonomie-adaptative`, à partir de la 1.2.0rc2 et du [progr
 Essais avec IA simulées : 340 réussis avant ces deux ajouts ; ensuite moteur, agents, sélection, fiabilité, contrôle final et interface : 264 réussis et 2 échecs dus à une erreur d’affichage d’Agents IA, corrigée ; 76 réussis sur le fichier concerné. Suite complète non lancée. Aucun essai réel.
 
 **Restent.** Replanification par une IA des tâches restantes ; file de missions et enchaînement ; sélection selon résultats vérifiés par rôle et difficulté ; effort et prévision ; cadrage en gratuit exclusivement d’une demande courante.
+
+## G1 et G2 — candidate 1.3.0rc1 (28 décembre 2026)
+
+- Étape trop grande : découpée par un planificateur (2 à 4 parties plus petites, même périmètre, contrôlé sans IA), sinon fichier par fichier ; tout ou rien. Personne du niveau et aucun retour annoncé : seule une étape standard et non sensible peut être découpée en parties économiques.
+- File : une mission confirmée pendant qu'une autre du même projet travaille attend et démarre seule après sa livraison.
+- Enchaînement : elle part du résultat précédent, intégré ou non ; son intégration exige celle de la précédente.
+- G2 : temps restant dit « Inconnu pour l'instant » faute de mesures ; l'avancement dit sa base.
+- Non fait : poids progressif des résultats dans le choix des IA. Deux règles validées (test_selection) exigent un nombre minimal de résultats ; arbitrage à rendre avant de les changer.
+- Preuves : IA simulées. Aucun essai réel. Aucune relecture indépendante.
