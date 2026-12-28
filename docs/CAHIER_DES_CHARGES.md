@@ -65,3 +65,6 @@ Le [référentiel UX1–UX10](FONDEMENTS_IHM.md) rend permanentes les exigences 
 
 ## Excellence logicielle — 24 décembre 2026
 Le [référentiel Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md) impose performance, réactivité, ressources maîtrisées, stabilité, concurrence, intégrité, sécurité, maintenabilité, compatibilité et endurance. Avec F1–F10 et UX1–UX10, il constitue le socle permanent de conception et validation.
+
+## Intelligence proactive, critique, créative et innovante — décision de l'utilisateur du 28 décembre 2026
+Pour lui-même et pour chaque projet confié, AI Coordinator recherche les améliorations, conteste les choix devenus moins bons, compare des voies différentes, expérimente en isolation et ne retient que les bénéfices démontrés. Décisions historiques, architectures, technologies et méthodes peuvent être remises en question ; elles s'appliquent jusqu'à leur remplacement. Protections, maîtrise des ressources et arbitrages fondamentaux de l'utilisateur sont préservés. Exigences I1–I10, décisions, mesures et preuves : [programme d'excellence](EXCELLENCE_POST_V1.md#9-intelligence-proactive-critique-créative-et-innovante--décision-de-lutilisateur-du-28-décembre-2026).

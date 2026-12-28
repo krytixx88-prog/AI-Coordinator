@@ -8,7 +8,7 @@ L'utilisateur exprime librement son intention sans devoir maîtriser le vocabula
 1. Reformuler l'objectif et identifier les résultats attendus.
 2. Relire les sources de vérité actuelles du projet : cahier des charges, feuille de route, décisions, code et tests pertinents. Signaler les sources indisponibles ou contradictoires.
 3. Distinguer exigences explicites, besoins implicites justifiés, hypothèses et inconnues. Analyser cohérence, dépendances, faisabilité, risques, sécurité, maintenance, UX et régressions.
-4. Comparer les solutions pertinentes, y compris les outils existants (voir VEILLE_OUTILS.md), sans introduire de dépendance inutile. Économiser temps et quotas.
+4. Comparer les solutions pertinentes, y compris les outils existants (voir VEILLE_OUTILS.md), sans introduire de dépendance inutile. Pour un choix structurant ou un blocage, inclure « ne rien changer » et une voie de nature différente ; contester une décision passée si un fait nouveau le justifie ([règles](EXCELLENCE_POST_V1.md#9-intelligence-proactive-critique-créative-et-innovante--décision-de-lutilisateur-du-28-décembre-2026)). Économiser temps et quotas.
 5. Consolider le périmètre, les exclusions, exigences fonctionnelles et techniques, critères d'acceptation mesurables, tests et découpage en lots. Préserver les acquis.
 6. Soumettre uniquement les arbitrages importants, en langage accessible. Les décisions majeures, dépenses et opérations destructives nécessitent validation humaine ; une hypothèse mineure réversible peut être signalée sans bloquer.
 7. Après autorisation, transmettre des missions ciblées aux agents, avec sources, contraintes, livrables, dépendances et validations. Respecter les réservations, branches et limites de quotas.

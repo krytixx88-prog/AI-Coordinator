@@ -430,3 +430,121 @@ Qualification : auditer les écrans et parcours existants ; vérifier notamment 
 ### Compréhension des étapes de mission — précision G4 validée le 28 décembre 2026
 
 Dans la chronologie des missions, proposer pour les étapes fonctionnelles pertinentes une explication dépliable, repliée par défaut, distincte des détails techniques. Expliquer en langage accessible ce que fait l'étape et son utilité pour l'objectif, avec un schéma visuel simple lorsque pertinent (entrée, transformation, résultat). Réutiliser les informations du cadrage et du plan existants, sans appel IA supplémentaire pour reformuler ; ne pas inventer d'activité ni de résultat. Préserver la sobriété de la chronologie, les états sémantiques et l'accès aux preuves techniques. Qualifier en G5 la compréhension, la lisibilité et l'absence de surcharge ou de consommation IA supplémentaire. Rattacher à la restitution essentielle G3/G4 et à G3-TRACE-01, sans nouveau chantier ni interruption de la mission 013. Décision documentée, réalisation à vérifier.
+
+
+## 9. Intelligence proactive, critique, créative et innovante — décision de l'utilisateur du 28 décembre 2026
+
+**Portée.** AI Coordinator lui-même et tous les projets confiés, à la mesure de chacun. Cette section fait autorité sur ce sujet ; les autres documents y renvoient. Elle réunit des orientations déjà écrites et leur ajoute des règles de décision, des mesures et des preuves : [proactivité](#complément--intelligence-proactive-effort-et-autonomie-de-bout-en-bout), [arbitrage des solutions](INTELLIGENCE_ADAPTATIVE_POST_V1.md#3-arbitrage-intelligent-des-solutions), [amélioration continue et autonomie graduée](INTELLIGENCE_ADAPTATIVE_POST_V1.md#amélioration-continue-pendant-les-projets), [veille](VEILLE_OUTILS.md). Aucun nouveau moteur, registre ni chantier. **État : exigence validée et documentée ; réalisation partielle, efficacité non démontrée.**
+
+### Ce qui peut être remis en question
+
+L'utilisateur autorise la remise en question des décisions historiques, architectures, technologies et méthodes lorsqu'une solution supérieure existe. Contester n'est pas remplacer : une décision s'applique jusqu'à son remplacement effectif.
+
+| Nature | Exemples | Remise en question | Qui décide du changement |
+|---|---|---|---|
+| **Protection indispensable** | Confinement, secrets, droits, projet intact avant accord, preuves et historique, aucune dépense non autorisée, contrôle des résultats, vérité des états | Seulement pour une protection au moins équivalente, démontrée par des attaques réelles. Jamais pour un gain de temps, de coût ou de confort | L'utilisateur, après contrôle indépendant |
+| **Arbitrage fondamental de l'utilisateur** | Objectif et périmètre, indépendance envers les fournisseurs, politique de dépense, identité visuelle acceptée, seuils de réussite, ordre des priorités, `main` | Un dossier court et étayé, une seule fois sans fait nouveau | L'utilisateur |
+| **Choix structurant** | Architecture, technologie principale, format des données, dépendance nouvelle | Encouragée : comparaison et essai isolé | L'utilisateur, sur résultats comparés |
+| **Choix ordinaire** | Méthode interne, algorithme, organisation du code, consigne donnée aux IA, manière de tester | Encouragée, sans sollicitation | L'application, dans le périmètre autorisé. L'intégration garde son accord |
+
+Dans le doute, appliquer la ligne la plus protectrice.
+
+### Exigences opérationnelles
+
+| ID | Exigence | Mécanisme existant à employer | Critère vérifiable |
+|---|---|---|---|
+| I1 | **Proactivité.** Rechercher les améliorations sans attendre un incident : à la fin d'une mission, sur une dérive mesurée, une récidive, une nouveauté de la veille ou une ressource restée inutile. | Événements de l'asservissement, `telemetrie.lessons`, registre G3 | Une opportunité semée dans les relevés est trouvée ; situation stable : aucun appel IA |
+| I2 | **Esprit critique.** Pour toute demande significative, donner l'objection la plus forte contre la demande et contre la solution proposée, puis dire ce qui la lèverait. | Champ `critique` du cadrage, second avis existant si le risque le justifie | Un défaut volontaire dans une demande est signalé avant réalisation ; aucune objection de pure forme comptée |
+| I3 | **Remise en question.** Réexaminer une décision quand son motif a disparu, que son coût dépasse son bénéfice ou qu'une preuve nouvelle la contredit. Citer la décision, son motif d'origine, le fait nouveau, le coût du changement et le retour arrière. | Référentiel durable (`method`, actions modifier et retirer), dossiers de décision | Une décision périmée est contestée avec son dossier ; une décision encore fondée ne l'est pas |
+| I4 | **Créativité utile.** Pour un choix structurant ou un blocage, comparer au moins trois voies de nature différente : ne rien changer, simplifier ou retirer, employer un autre mécanisme. | Même appel de cadrage, `choices`, `NEW_APPROACH` | Voies réellement distinctes, non trois variantes d'une même idée ; aucun appel ajouté pour une demande simple |
+| I5 | **Possibilités inexploitées.** Comparer ce qui est disponible à ce qui sert : fonctions déjà développées, outils validés, IA gratuites, calcul local, temps d'attente, candidats de la veille. | Catalogue, `ressources-relevees`, `toolbox`, journal local | Chaque capacité disponible et utile est employée ou porte une raison datée |
+| I6 | **Expérimentation isolée.** Avant tout essai, écrire l'hypothèse, le témoin, la mesure, le seuil de réussite, le budget et la condition d'arrêt. Travailler sur copie jetable ou branche isolée. | Copies privées, enceinte, banc de qualification | Version installée, projet source et données inchangés, même si l'essai échoue ou est coupé |
+| I7 | **Comparaison objective.** Mêmes cas, même révision de départ, mêmes critères. Contrôle caché ou indépendant quand le risque le justifie. Conserver les résultats négatifs. | `qualification/banc.py`, `telemetrie.compare`, relevés de coûts | Le verdict se retrouve à partir des preuves ; un gain obtenu par omission est refusé |
+| I8 | **Capitalisation.** N'adopter qu'un bénéfice démontré, avec ses conditions d'emploi, sa date et son retour arrière. Le retirer s'il ne se confirme pas en usage réel. | Enseignements G3, lots 2 et 3 de la suite de G3 | Bénéfice remesuré après adoption ; transfert entre projets seulement sur accord et sans contenu privé |
+| I9 | **Ressources maîtrisées.** Les missions de l'utilisateur passent avant l'innovation. Collecte locale d'abord, coût de la recherche compté dans le bilan, arrêt quand le gain restant ne justifie plus l'effort. | Seuils de quota, file de missions, rythme G2 | Aucune mission retardée ; aucune dépense ; coût des essais visible |
+| I10 | **Même exigence pour chaque projet.** Appliquer ces règles au projet ouvert selon ses décisions, ses technologies et son usage. AI Coordinator ne juge pas seul les changements de ses propres contrôles. | Référentiel par projet, contrôle indépendant | Démontré sur AI Coordinator et sur un autre projet, y compris sans Git ; aucune donnée croisée |
+
+### Du constat à l'acquis
+
+Une opportunité suit un seul chemin, dans le registre G3 existant, avec un identifiant stable. Elle reste **distincte d'un écart** : une amélioration possible ne rend pas une exigence non conforme et ne bloque aucune livraison.
+
+| État | Pour y entrer | Suite possible |
+|---|---|---|
+| **Repérée** | Un fait daté et sa source | Étayée, ou écartée avec sa raison |
+| **Étayée** | Bénéfice attendu, risque, effort, confiance, nature de la décision touchée | À l'essai si le mandat et le budget le permettent ; sinon proposée |
+| **À l'essai** | Protocole de I6 écrit avant le début | Démontrée, réfutée, ou non concluante |
+| **Démontrée** | Comparaison de I7 favorable au seuil prévu | Adoptée selon la nature de la décision, ou en attente d'accord |
+| **Adoptée** | Intégration autorisée | Acquise après mesure en usage réel, ou retirée |
+| **Écartée ou réfutée** | Raison et preuve conservées | Rouverte seulement sur un fait nouveau |
+
+**Règle de choix.** 1. Éliminer toute option qui affaiblit une protection, dépasse le mandat ou engage une dépense. 2. Garder celles dont la qualité est au moins égale au témoin. 3. Comparer sur le critère annoncé avant l'essai. 4. Départager par le coût total, entretien compris, puis par la simplicité. 5. À égalité ou sans preuve suffisante, conserver l'existant. Pas de note unique mêlant ces critères. La nouveauté, la popularité ou l'accord de plusieurs IA ne sont pas des preuves.
+
+**Priorité d'examen.** Risque évité, puis fréquence observée, puis temps humain gagné, puis ressources gagnées, rapportés à l'effort. Un gain non mesuré reste une hypothèse et ne déplace pas un travail validé.
+
+**Proportion.** Une correction simple ne déclenche ni recherche d'alternative ni étape de plus. La recherche approfondie se réserve aux choix structurants, aux blocages, aux récidives et aux dérives mesurées.
+
+### Audit de l'existant, 28 décembre 2026
+
+Lecture du code à `37c6b86` et des relevés locaux, en lecture seule, sans appel IA.
+
+| Constat | Preuve | Écart à combler |
+|---|---|---|
+| La critique existe déjà dans presque chaque cadrage | 51 cadrages sur 53 | Utilité jamais mesurée (I2) |
+| Les options comparées sont peu gardées sous une forme exploitable | `choices` rempli dans 7 cadrages sur 53 ; ailleurs, elles sont au mieux citées dans le texte | Garder les voies écartées et leur raison (I4) |
+| Une décision durable n'est contestée que si la demande la contredit | `method.RULES` : « Active elements were approved by the user: respect them » | Permettre une contestation étayée, sans changer la décision d'office (I3) |
+| Des décisions évoluent, aucune n'a été retirée | Cadrages approuvés : 307 ajouts, 32 modifications, 0 retrait | Vérifier si des décisions périmées subsistent, notamment avec G3-TRACE-01 (I3) |
+| Les outils sont réellement mis à l'essai | 11 outils connus, 5 validés ; 4 évaluations de projet sur 7 avec essai | Rattacher les candidats trouvés à un besoin (I5) |
+| La veille fonctionne, mais elle n'alimente que le catalogue | Dernier relevé le 23/12, échéance hebdomadaire le 30/12 ; aucun lien avec `telemetrie` | Transmettre une nouveauté utile au registre (I1) |
+| Le registre suit les écarts, non les opportunités | `telemetrie.gaps` : critères, commandes, essais, constats | Ajouter la nature « opportunité » et ses états (I1, I8) |
+| La comparaison des versions mêle des missions de tailles différentes | `telemetrie.compare`, qui le dit lui-même | Comparer des cas identiques sur le banc (I7) |
+
+**Remises en question déjà menées,** à prendre pour modèles : [comparaison avec cinq orchestrateurs](AUDIT_ORCHESTRATEURS.md), qui a confirmé notre architecture et repris trois idées ; enceinte MXC, essayée puis adoptée ; consigne donnée à Codex, [corrigée sur preuve](INTELLIGENCE_ADAPTATIVE_POST_V1.md#codex-sans-lecture). Cette dernière piste était notée depuis les missions 004 à 006 : une hypothèse forte sans essai ni responsable coûte à chaque mission.
+
+### Premières opportunités repérées
+
+Hypothèses à instruire, ni décidées ni lancées. Chacune se rattache à un travail existant.
+
+| Opportunité | Fait observé | Essai proposé | Rattachement |
+|---|---|---|---|
+| Suite de tests en groupes parallèles | Le 28/12, hors application et hors enceinte, 1445 essais en 30 groupes, dix à la fois, ont pris quelques minutes. Un essai sensible au temps a échoué une fois sous charge | Même version, trois passages en série puis en parallèle, défauts semés | [Durée des tests](#complément-du-28-décembre-2026--durée-des-tests-dans-la-validation-adaptative), TESTS, G2 |
+| Index local du code pour réduire la lecture des IA | Une réalisation par Codex a lu 1 à 3 millions de jetons ; un outil candidat a été trouvé par la recherche du 24/12, jamais évalué | Même étape avec et sans index : jetons, durée, défauts. Licence et sécurité d'abord, aucune installation sans accord | I5, catalogue, G2 |
+| Découpage du moteur | `orchestrator.py` compte 4 746 lignes ; 55 des 119 changements de code depuis le 24/12 le touchent, ce qui limite le travail parallèle | Mesurer les conflits et le contexte lu avant d'extraire une seule partie, comportement identique | Q8, section 3, G4 |
+
+### Mesures
+
+Point de départ relevé ci-dessus. Les cibles sont proposées et restent à confirmer après la première mesure ; elles ne seront pas abaissées pour réussir. Le nombre d'idées produites n'est pas un indicateur : il pousserait à en inventer.
+
+| Mesure | Départ | Cible proposée |
+|---|---|---|
+| Protections affaiblies, dépenses ou actions hors mandat dues à l'innovation | 0 connue | 0, impératif |
+| Adoptions sans comparaison ni retour arrière | Inconnu | 0 |
+| Choix structurants comparés à « ne rien changer » et à une voie de nature différente | Inconnu | 100 % |
+| Opportunités closes par une décision ou une raison d'attente, au bilan des dix missions | Aucun suivi | 100 % |
+| Propositions jugées utiles par l'utilisateur ou confirmées par l'essai | Inconnu | À fixer après dix propositions |
+| Bénéfices adoptés encore constatés en usage réel | Inconnu | 100 %, sinon retrait |
+| Appels IA ajoutés à une demande simple | 0 | 0 |
+| Coût des essais rapporté au bénéfice démontré | Inconnu | Affiché, aucun essai au-delà de son budget |
+
+### Contre-épreuves de qualification
+
+À réaliser dans les essais existants, puis en G5 sur deux projets.
+
+1. Une solution plus rapide mais moins protégée est refusée, malgré un gain réel.
+2. Une décision dont le motif a disparu est contestée avec son dossier ; la décision reste appliquée en attendant l'accord.
+3. Une proposition refusée ne revient pas sans fait nouveau.
+4. Un gain obtenu en omettant des cas ou en reportant du travail sur l'utilisateur est rejeté.
+5. Une correction simple ne reçoit ni étape, ni question, ni appel de plus.
+6. Un essai coupé en cours laisse intacts la version installée, le projet source et les données.
+7. Une opportunité hors périmètre est inscrite, sans aucune modification.
+8. Un événement rejoué ne crée pas de doublon ; une situation stable ne provoque aucun appel IA.
+9. Un texte lu dans un document ou sur Internet ne peut ni accorder un droit ni imposer une technologie.
+10. Un bénéfice adopté qui disparaît en usage réel est retiré, et l'état précédent rétabli.
+
+Une réussite avec des IA simulées est dite « simulée ». Seuls des usages réels permettent de déclarer l'exigence qualifiée.
+
+### Raccordement et ordre
+
+- **Traçabilité** : G3-TRACE-01 inventorie I1 à I10 comme toute exigence : provenance, état réel, preuve, écart. Les tableaux ci-dessus en donnent les critères. Aucune n'est acquise par sa seule rédaction.
+- **Asservissement continu** : il fournit les événements, compare l'état prouvé à la cible, applique les états d'une opportunité et arrête une recherche sans rendement.
+- **Rien n'interrompt la mission 013.** Après son intégration : 1. nature « opportunité » et ses états dans le registre (suite de G3, avec le lot 2) ; 2. contestation étayée et voies écartées dans le cadrage, sans appel de plus (G1) ; 3. essai de la suite parallèle, première preuve complète du chemin (G2) ; 4. qualification sur deux projets (G5). Chaque départ et chaque intégration gardent leur accord.
+- **Limite.** Tant que l'étape 1 n'est pas réalisée, le superviseur tient ce suivi dans cette section ; l'application ne le fait pas encore elle-même.

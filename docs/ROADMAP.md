@@ -43,6 +43,8 @@ Les lots et référentiels existants sont regroupés en cinq objectifs, sans nou
 | **G4** Excellence logicielle | ergonomie, esthétique, harmonisation, accessibilité, robustesse | [UX1–UX10](FONDEMENTS_IHM.md), [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md), D66, D65 | non commencé |
 | **G5** Qualification opérationnelle | scénarios complets et projets réels | lot F, [validation V1](VALIDATION_V1.md) | trois essais rc2 réels réussis |
 
+**Règle transversale aux cinq objectifs, 28/12 :** [intelligence proactive, critique, créative et innovante](EXCELLENCE_POST_V1.md#9-intelligence-proactive-critique-créative-et-innovante--décision-de-lutilisateur-du-28-décembre-2026). G1 conteste et compare, G2 mesure et borne, G3 suit et capitalise, G4 profite des améliorations démontrées, G5 qualifie sur deux projets. Documentée ; première réalisation après l’intégration de la mission 013, sans nouveau chantier.
+
 ### G2 : préparation des travaux indépendants de G1
 
 | Livrable | Existant à réutiliser | Critère vérifiable |
