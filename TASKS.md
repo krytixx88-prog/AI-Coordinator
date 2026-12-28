@@ -222,3 +222,24 @@ Coordination parallele preservee : commit cdc46a6 (critere de coordination multi
 Tests, Windows, Python 3.12.10, PySide6 6.12.1 : 367 reussis, 1 ignore, 9 sous-tests en 312 s. FICSIT AI non modifie. R6 : fidelite semantique non remesuree apres lot M (lots C/S non integres).
 
 Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves et limites dans [PLAN_COORDINATION](docs/PLAN_COORDINATION.md#chantier-sw1sw6--sélection-et-bascule-24-décembre). Suite : 447 réussis, 1 ignoré.
+
+## Relais du 28 décembre 2026 — continuer sans Claude ni Codex
+
+**État.** Branche locale `integration/d66-p0` (commit c37a4ed, non publiée, non intégrée) : D66 A, D66 B et choix des tests réunis, version 1.2.0rc1. Suite complète : 1267 réussis, 2 ignorés. Installateur `dist/AI-Coordinator-1.2.0rc1-Installation.exe` (empreinte SHA-256 commençant par f29a6a72d5433ee5), installé et essayé le 28/12 ([résultats et réserves](docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md)) ; non intégré. Branches sources conservées : `ai-coordinator/0b6ed7be`, `ai-coordinator/6ce432b5`, `correction/d66a-reprise`.
+
+**Reste avant intégration.** Accord de l’utilisateur ; `main` seulement après validation de publication.
+
+**Limites à connaître.** D66 A : commencé par Codex, terminé et contrôlé par Claude, qui est aussi l’auteur des contrôles cachés : relecture non indépendante. Deux phrases sont lues « exigence » au lieu du résultat attendu par le contrôle c (plus prudent). « Préserve mon abonnement » reste non compris. Missions n’affiche pas « non vérifiable » dans toutes ses entrées.
+
+**Ressources sans Claude ni Codex** (constaté, pas supposé) :
+
+| Ressource | Peut reprendre | Ne peut pas | Preuve |
+|---|---|---|---|
+| Traitements locaux, sans IA | essais, Ruff, Bandit, Gitleaks, fusion, construction | écrire ou juger du code | cette livraison |
+| OpenCode gratuit | petite retouche bornée, relecture simple ; le contenu utile part vers un tiers | chantier complexe ; limite gratuite vite atteinte | missions de qualification (réalisation contrôlée par Claude), un refus observé |
+| Ollama local | lecture et analyse simples, sans envoi | écrire | 4 relectures justes sur 5 ; deux échecs réels repris par Claude |
+| Antigravity (compte gratuit) | lecture et contrôle | écrire ; inutilisable avec la protection MXC | aucune mission récente |
+
+**Conséquence.** Sans Claude ni Codex, AI Coordinator ne peut pas mener un chantier avancé ni offrir un contrôle aussi fiable : il faut attendre leur retour, ou découper en retouches simples avec essais locaux comme juge. Le basculement et la reprise automatique existants suffisent ; laisser le coordinateur sur « Automatique ».
+
+**Pour l’IA suivante :** lire ce paragraphe et `AGENTS.md`, partir de `integration/d66-p0`, ne rien rejouer de ce qui est prouvé à ce commit.

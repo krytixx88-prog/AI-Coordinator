@@ -186,6 +186,44 @@ Les six dernières lignes ont été validées avec ChatGPT et transmises par l'u
 
 **Proposées par l'audit, à confirmer** ([programme d'excellence](EXCELLENCE_POST_V1.md#d66--une-règle-de-mission-appliquée-au-bon-moment)) : distinguer « privilégier le gratuit », « gratuit uniquement », « abonnement sans supplément » et aucune préférence ; montrer la contrainte avant le premier appel ; dire dans Agents IA et Missions l'IA retenue, l'option écartée et la raison.
 
+#### Qualification réelle de la 1.2.0rc1 (28 décembre 2026)
+
+**Validé en réel**, sur un projet d'essai jetable (mission `e0b29cc8`), par l'utilisateur et les enregistrements : réalisation par OpenCode gratuit (deepseek-v4.1-flash-free), contrôle indépendant par Claude (sonnet), sélection automatique du seul `test_calc.py`, essais réussis, aucune correction ni remarque, 0 € de dépense, aucune commande saisie. Selon l'utilisateur : intégration, persistance après redémarrage, cohérence des écrans et restriction stricte respectée **sur le seul cas essayé**.
+
+**Confirmé à l'écran :** l'annonce « IA gratuite exigée » apparaît sur l'écran Demande, pas sur la page Projet.
+
+**Réserves** (observées par l'utilisateur ; causes non établies sauf mention) :
+
+| Réserve | Rattachement |
+|---|---|
+| Restriction financière dépendante du texte, sans annonce sur la page Projet (cause confirmée) | D66 A : sélecteur à trois choix, avant tout envoi, sur les deux formulaires |
+| Actualisation automatique de Structure partielle | D66, cohérence des écrans |
+| « 0 blocage » blanc au lieu de vert | D66, lisibilité |
+| Périmètre du pourcentage d'avancement peu clair | D66, avancement |
+| Cadrage disproportionné : Claude opus, 36 000 jetons lus, pour une fonction de deux lignes, contre 9 000 à la réalisation | Intelligence adaptative, lot C : niveau de cadrage selon la difficulté et le risque |
+| Estimation de consommation très supérieure au réel | Lot A : estimer sur des tâches comparables |
+| Contrôles en partie redondants | Validation intelligente et lot A |
+
+Non couvert par cet essai : missions complexes, reprise, relais, quota épuisé, autres formulations financières.
+
+#### D66 A — sélecteur de politique des IA (décision du 28 décembre 2026)
+
+Décidé par l'utilisateur ; fait partie de D66 A, développement non lancé.
+
+| Choix | Conséquence à afficher |
+|---|---|
+| **Automatique** (par défaut) | L'application choisit l'IA compétente la plus économique ; vos abonnements peuvent être utilisés, sans frais supplémentaires. |
+| **Privilégier les IA gratuites** | Une IA gratuite d'abord ; si aucune ne convient, un abonnement peut être utilisé, et c'est dit. Qualité possiblement moindre, attente possible. |
+| **IA gratuites exclusivement** | Aucune IA payante ni d'abonnement, à aucun moment. Sans IA gratuite capable, la mission attend ; certaines tâches peuvent être impossibles. |
+
+- **Où :** dans le formulaire de demande, partout où une demande peut être envoyée (écran Demande **et** page Projet).
+- **Portée :** le choix est enregistré avec le cadrage et la mission ; il vaut pour les compléments, les contrôles, les relais, les reprises et les redémarrages. Réutiliser la contrainte enregistrée et la garde unique avant appel déjà en place ; aucun second mécanisme.
+- **Langage naturel :** un complément. Une phrase plus stricte que le sélecteur s'applique et s'affiche ; aucune phrase n'assouplit une restriction. Seul un changement du sélecteur par l'utilisateur la lève.
+- **Pas de confirmation redondante :** un choix explicite répond à la question d'ambiguïté ; les trois boutons actuels sont remplacés par le sélecteur.
+- **Validation :** les trois choix, sur les deux formulaires ; phrase plus stricte et phrase assouplissante ; reprise, relais et redémarrage sous « exclusivement » sans aucun appel payant ; essai à l'écran avec l'application installée.
+
+**Constat sur la 1.2.0rc1.** Les essais à l'écran de l'utilisateur (annonce « IA gratuite exigée », puis question à trois boutons) n'ont pas montré les indications attendues. Cause probable, lue dans le code : le champ de la page Projet n'a ni annonce ni boutons et « Envoyer » transmet aussitôt ; ils n'existent que sur l'écran Demande. A confirmer à l'écran. La protection avant appel est vérifiée par les essais automatiques avec des IA simulées, **pas** avec de vraies IA dans l'application installée.
+
 #### Même logique pour les agents et les outils spécialisés
 Demande de l’utilisateur du 27/12, consolidée dans ce lot. **Principe commun aux IA, agents et outils** : maximiser l’exploitation pertinente, réduire au minimum les interventions humaines, aucune dépense supplémentaire, aucune installation inutile. Existant audité le 27/12 dans le code ; [VEILLE_OUTILS](VEILLE_OUTILS.md) reste la règle de la veille.
 
