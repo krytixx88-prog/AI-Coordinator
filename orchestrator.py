@@ -1378,6 +1378,26 @@ def nature(result):
     return 'a_etablir'
 
 
+def check_facts(result):
+    """Keep the scope and outcome across corrections, without copying output or timings."""
+    facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'droits', 'tool') if k in result}
+    kind = 'non_execute' if collected_only(result) or result.get('enceinte') else result.get('nature') or nature(result)
+    argv = result.get('argv') or result['command'].split()
+    if kind == 'reussi' and (prefix := pytest_head(argv)):
+        # A green suite, skipped tests or a collection do not prove an individual pass.
+        targets = [w for w in argv[len(prefix):] if not w.startswith('-')]
+        total = TOTAL.findall(result.get('output', ''))
+        if targets and all('::' in w for w in targets) and total and total[-1] == f'{len(targets)} passed':
+            facts['passes'] = targets
+    elif kind == 'code':
+        # A different diagnostic on the same test is new evidence. Keep no log text.
+        errors = re.findall(r'^(?:FAILED|ERROR) (.+?) - (.+)$', result.get('output', ''), re.M)
+        if errors:
+            facts['empreintes'] = {name.replace('\\', '/'): hashlib.sha256(reason.encode()).hexdigest()
+                                   for name, reason in errors}
+    return {**facts, 'command': actual_command(result), 'nature': kind}
+
+
 def _nearby_limit(total):
     """How many test files still count as « related » in a suite of this size; None: small enough to run them all."""
     return min(25, total // 4) if total >= 10 else None
@@ -3644,6 +3664,11 @@ class Orchestrator:
                                'corrections': clip((step['detail'] or {}).get('text', ''), 8000)},
                 **({'depuis': since} if since else {})}
 
+    def gaps(self, run):
+        """Local evidence from a full RunStore.run and its recorded corrections, checks and stops."""
+        import telemetrie
+        return telemetrie.gaps(run, self.runs.steps(run['id']), self.runs.events(run['id']), stalled=self.stalled)
+
     def stalled(self, run):
         """Why another round is not reasonable, from the controls alone, or ''."""
         controls = self._controls(run)
@@ -3865,9 +3890,14 @@ class Orchestrator:
             self._advance(run_id, repo, sha, corrections=number)
             before = step['detail'] or {}
             earlier = before.get('text', '')
+            # The next verification overwrites tests. Keep only the facts of this revision with the correction it led to.
+            tests = run.get('tests') or {}
+            correction = {'correction': nth, 'constats': [clip(p, 500) for p in problems[:20]],
+                          'avant': base, 'apres': sha, 'fichiers': files,
+                          'resultats': [check_facts(r) for r in tests.get('results', [])] if tests.get('commit') == base else []}
             self.runs.update_step(step['id'], detail={
                 # The next review replaces this one: what it found would otherwise be lost.
-                'defauts': [*before.get('defauts', []), {'correction': nth, 'constats': [clip(p, 500) for p in problems[:20]]}],
+                'defauts': [*before.get('defauts', []), correction],
                 'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000)})
         for kind in ('tests', 'review'):
             self.runs.update_step(self._step(run_id, kind)['id'], state='pending')

@@ -226,12 +226,23 @@ def test_the_lack_of_convergence_is_said(world, points, expected):
     assert chain.execute(run_id) == 'attention'
     assert expected in chain.stalled(world.runs.run(run_id))
     assert any(e['message'].startswith('Arrêt des corrections') for e in world.runs.events(run_id))
+    run = world.runs.run(run_id)
+    found = chain.gaps(run)
+    assert found['stagnation_controle'] == chain.stalled(run)
+    assert found['arret'] == 'Arrêt des corrections : ' + chain.stalled(run)
+    assert [r['etat'] for r in found['ecarts'] if r['etat'] == 'stagnant'] == (['stagnant'] if len(set(points)) == 1 else [])
+    corrections = chain._step(run_id, 'correction')['detail']['defauts']
+    assert [d['avant'] for d in corrections] == [c['commit'] for c in run['controls'][:-1]]
+    assert all(d['fichiers'] == ['calc.py'] and d['resultats'] == [] for d in corrections)
 
 
 def test_a_mission_that_improves_is_not_called_stuck(world):
     chain, run_id = mission(world, Writer(), Judge(said(issue('Total faux.'), issue('Nom coupé.'), issue('Encodage.')),
                                           said(issue('Virgule absente.'), issue('Unité oubliée ici.')), said(issue('Accent perdu en route.'))))
     assert chain.execute(run_id) == 'attention' and chain.stalled(world.runs.run(run_id)) == ''
+    found = chain.gaps(world.runs.run(run_id))
+    assert not found['contradictions'] and not found['stagnation_controle'] and not found['arret']
+    assert all(r['etat'] in ('ouvert', 'inconnu') for r in found['ecarts'])
 
 
 def test_the_history_of_a_mission_led_by_an_earlier_release_is_rebuilt(world):

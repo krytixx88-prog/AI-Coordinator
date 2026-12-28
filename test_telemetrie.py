@@ -5,8 +5,8 @@ from uuid import uuid4
 
 import pytest
 
+from orchestrator import Orchestrator, RunStore, check_facts  # agents adds executor/src before importing telemetrie
 import telemetrie
-from orchestrator import RunStore
 
 
 def test_the_journal_is_bounded_and_keeps_no_personal_data(tmp_path, monkeypatch):
@@ -366,3 +366,144 @@ def test_findings_that_are_not_a_list_are_told_and_a_missing_version_proves_noth
     assert read['lecons'] == [] and read['illisibles'] == 2
     read = telemetrie.lessons('p', runs, {i: step(['a.py : défaut']) for i in 'ab'})
     assert read['lecons'] and all(r['eprouvees'] == 0 for r in read['lecons'])
+
+
+def checked(name, passed=False):
+    argv = ['python', '-m', 'pytest', '-q', name]
+    return {'command': ' '.join(argv), 'argv': argv, 'status': 'passed', 'output': '1 passed in 0.1s'} if passed else {
+        'command': ' '.join(argv), 'argv': argv, 'status': 'failed', 'failed': [name], 'nouveaux': [name]}
+
+
+def rounds(*results):
+    """Checks before each recorded correction, then the current verification."""
+    history = [{'correction': n, 'avant': str(n), 'apres': str(n + 1), 'fichiers': ['calc.py'], 'constats': [],
+                'resultats': [check_facts(r) for r in checks]} for n, checks in enumerate(results[:-1], 1)]
+    head = str(len(results))
+    return ({'id': 'mission', 'head_sha': head, 'tests': {'commit': head, 'results': results[-1]}},
+            [{'kind': 'correction', 'detail': {'defauts': history}}])
+
+
+def test_replaying_a_mission_reuses_the_reading_without_an_agent_or_a_second_gap(tmp_path, monkeypatch):
+    def forbidden(*_, **__):
+        raise AssertionError('appel IA pendant la lecture')
+
+    monkeypatch.setattr(Orchestrator, '_ask', forbidden)
+    store = RunStore(tmp_path / 'missions.db')
+    engine = Orchestrator(None, store, None, tmp_path)
+    run, steps = rounds([checked('t.py::test_a')], [checked('t.py::test_a')])
+    control = {'commit': '2', 'agent': 'a', 'constats': [
+        {'file': 'src\\a.py', 'description': 'X', 'severity': 'blocking'},
+        {'file': 'src/a.py', 'description': 'Y', 'severity': 'blocking'},
+        {'description': 'Critère non atteint : Date exacte', 'severity': 'blocking'}]}
+    review = {'commit': '2', 'verdict': 'changes', 'criteria': [{'criterion': 'Date  exacte', 'status': 'unmet'}]}
+    run_id = mission(store, 'f', head_sha='2', tests=run['tests'], controls=[control], review=review)
+    step = store.steps(run_id)[1]
+    store.update_step(step['id'], **steps[0])
+    first = engine.gaps(store.run(run_id))
+    hits = telemetrie._gaps.cache_info().hits
+    again = engine.gaps(store.run(run_id))
+    assert first == again and telemetrie._gaps.cache_info().hits > hits
+    again['ecarts'].clear()
+    assert engine.gaps(store.run(run_id)) == first
+    steps[0]['detail']['defauts'] *= 2
+    store.update_step(step['id'], **steps[0])
+    run['tests']['results'] *= 2
+    store.update_run(run_id, tests=run['tests'], controls=[control, control])
+    assert engine.gaps(store.run(run_id)) == first
+    assert len({r['id'] for r in first['ecarts']}) == 4
+    assert all(r['etat'] == 'ouvert' and r['preuve']['commit'] == '2' for r in first['ecarts'])
+    store.update_run(run_id, tests={'commit': '2', 'results': [checked('t.py::test_a', True)]})
+    assert next(r for r in engine.gaps(store.run(run_id))['ecarts'] if r['genre'] == 'test')['etat'] == 'corrigé'
+
+
+def test_corrections_reversing_two_results_must_share_a_file_and_three_proven_versions():
+    a, b = 't.py::test_a', 't.py::test_b'
+    one, two = [checked(a), checked(b, True)], [checked(a, True), checked(b)]
+    run, steps = rounds(one, two, one)
+    found = telemetrie.gaps(run, steps)
+    assert {r['id']: r['etat'] for r in found['ecarts']} == {'test:' + a: 'revenu', 'test:' + b: 'corrigé'}
+    assert found['contradictions'] == [{'corrections': [1, 2], 'fichiers': ['calc.py'],
+                                        'revenus': ['test:' + a], 'corriges': ['test:' + b]}]
+    steps[0]['detail']['defauts'][1]['fichiers'] = ['other.py']
+    assert not telemetrie.gaps(run, steps)['contradictions']
+    steps[0]['detail']['defauts'][1]['avant'] = 'autre'
+    assert not telemetrie.gaps(run, steps)['contradictions']
+    progress = telemetrie.gaps(*rounds([checked(a), checked(b)], two, [checked(a, True), checked(b, True)]))
+    assert not progress['contradictions'] and [r['etat'] for r in progress['ecarts']] == ['corrigé', 'corrigé']
+
+
+def test_stagnation_requires_two_consecutive_corrections_without_new_evidence():
+    failed = [checked('t.py::test_a')]
+    run, steps = rounds(failed, failed, failed)
+    assert telemetrie.gaps(run, steps)['ecarts'][0]['etat'] == 'stagnant'
+    run['tests']['results'] = [dict(failed[0], argv=['pytest', '-v', 't.py::test_a'])]
+    assert telemetrie.gaps(run, steps)['ecarts'][0]['etat'] == 'ouvert'
+    run['tests']['results'] = [dict(failed[0], output='FAILED t.py::test_a - autre erreur')]
+    assert telemetrie.gaps(run, steps)['ecarts'][0]['etat'] == 'ouvert'
+    assert telemetrie.gaps(*rounds(failed, failed))['ecarts'][0]['etat'] == 'ouvert'
+    assert telemetrie.gaps(*rounds(failed, [], failed))['ecarts'][0]['etat'] == 'ouvert'
+
+
+def test_a_first_failure_is_not_a_return_and_a_skipped_test_is_not_a_fix():
+    name = 't.py::test_a'
+    passing, failing = [checked(name, True)], [checked(name)]
+    assert telemetrie.gaps(*rounds(passing, passing, failing))['ecarts'][0]['etat'] == 'ouvert'
+    for output in ('1 skipped in 0.1s', ''):
+        found = telemetrie.gaps(*rounds(failing, [dict(passing[0], output=output)]))
+        assert found['ecarts'][0]['etat'] == 'inconnu'
+    assert telemetrie.gaps(*rounds(failing, passing, [], failing))['ecarts'][0]['etat'] == 'revenu'
+
+
+def test_a_new_failure_does_not_change_the_cause_of_the_others_in_the_same_command():
+    checks = [{'command': 'pytest', 'status': 'failed', 'failed': ['a', 'b', 'c'], 'nouveaux': ['a'],
+               'deja_avant': ['b'], 'droits': True, 'instables': ['c']}]
+    found = telemetrie.gaps(*rounds(checks, checks, checks))
+    assert {r['valeur']: (r['cause'], r['etat']) for r in found['ecarts']} == {
+        'a': ('code', 'stagnant'), 'b': ('environnement', 'ouvert'), 'c': ('a_etablir', 'ouvert')}
+
+
+def test_a_clipped_legacy_request_does_not_prove_a_fix_and_an_unreadable_sibling_is_reported():
+    run, steps = ended(1000, [FAIL, 'src/a.py : date fausse'], proven=True)
+    steps[-1]['detail'] = json.dumps(steps[-1]['detail'])
+    run['controls'] = [{'commit': run['head_sha'], 'constats': [None, {'file': 'src/a.py', 'description': 'date fausse'}]}]
+    event = {'message': 'Arrêt des corrections : un même point revient après sa correction.'}
+    found = telemetrie.gaps(run, steps, [event, event])
+    assert found['arret'] == event['message'] and found['illisibles'] == 1
+    assert len(found['ecarts']) == 3
+    assert [r['etat'] for r in found['ecarts'] if r['genre'] == 'test'] == ['inconnu', 'inconnu']
+
+
+def test_an_opinion_a_missing_check_or_another_version_never_proves_a_fix():
+    name = 't.py::test_a'
+    run, steps = rounds([checked(name)], [{'command': 'pytest', 'status': 'passed'}])
+    run['controls'] = [{'commit': '1', 'constats': [{'description': 'Critère non atteint : Import', 'severity': 'blocking'}]}]
+    run['review'] = {'verdict': 'approved', 'commit': '2', 'criteria': [{'criterion': 'Import', 'status': 'met', 'evidence': 'OK'}]}
+    for tests in (run['tests'], {'commit': '1', 'results': [checked(name, True)]}, {'results': [checked(name, True)]}, None):
+        found = telemetrie.gaps(dict(run, tests=tests), steps)
+        assert len(found['ecarts']) == 2
+        assert all(r['etat'] == 'inconnu' and r['raison'] and not r['preuve'] for r in found['ecarts'])
+    damaged = telemetrie.gaps({'controls': '{', 'tests': {'results': [None]}}, [{'kind': 'correction', 'detail': 'abc'}])
+    assert damaged['illisibles'] == 3
+    assert telemetrie.gaps(*rounds([]))['ecarts'] == []
+
+
+@pytest.mark.parametrize('mission_id,count', [('b594affa', 20), ('5e6474f4', 72)])
+def test_reconstructed_009_and_010_original_failures_and_missing_proof(mission_id, count):
+    """docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md, Cas pilote, 28 December 2026. Synthetic names, no mission database."""
+    names = [f'test_decision.py::test_{n}' for n in range(count)]
+    checks = [{'command': 'pytest test_decision.py', 'status': 'failed', 'droits': True, 'failed': names, 'deja_avant': names}]
+    if count == 72:
+        checks[0]['command'] += ' test_telemetrie.py test_reliability.py tests/test_gui_coordination.py'
+        checks.append({'command': 'pytest test_telemetrie.py test_reliability.py', 'status': 'failed',
+                       'output': "ModuleNotFoundError: No module named 'ai_coordinator'\n1 error during collection"})
+    run, steps = rounds(checks, checks, checks)
+    run['id'] = mission_id
+    run['review'] = {'commit': '3', 'verdict': 'approved', 'criteria': [
+        {'criterion': f'Critère {i}', 'status': 'unverified', 'hors_enceinte': count == 72} for i in range(2 if count == 20 else 1)]}
+    found = telemetrie.gaps(run, steps)
+    tests = [r for r in found['ecarts'] if r['genre'] == 'test']
+    assert len(tests) == count and all(r['cause'] == 'environnement' and r['etat'] == 'ouvert' for r in tests)
+    unknown = [r for r in found['ecarts'] if r['etat'] == 'inconnu']
+    assert len(unknown) == 2 and all(r['raison'] for r in unknown)
+    assert {r['cause'] for r in unknown} == ({'critère'} if count == 20 else {'non_execute', 'environnement'})
+    assert not found['contradictions']

@@ -17,7 +17,10 @@ import sys
 import threading
 import time
 import traceback
+from copy import deepcopy
 from datetime import datetime
+from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 
 from ai_coordinator.executor.report import redact_secrets
@@ -552,6 +555,293 @@ def lessons_chosen(found, removed=()):
         if r['etat'] != 'actif' or active <= LESSONS_SENT:
             kept.append(r)
     return {'lecons': kept, 'missions': found['missions'], 'illisibles': found['illisibles']}
+
+
+# ------------------------------------------------------------------ gaps in one mission
+
+def _words(value):
+    return ' '.join(value.split()) if isinstance(value, str) else ''
+
+
+def _gap_id(genre, value):
+    # Display text may be shortened or redacted. Never merge two different findings in the same file.
+    shown = clean(value)
+    if shown != value or genre in ('fichier', 'constat'):
+        shown = f'{shown.split(" : ", 1)[0] if genre == "fichier" else ""}#{sha256(value.encode()).hexdigest()[:20]}'
+    return f'{genre}:{shown}'
+
+
+def gaps_key(run, steps, events=()):
+    """Only inputs to the register. No raw test output, elapsed times or unrelated journal entries."""
+    from orchestrator import check_facts
+
+    damaged = 0
+
+    def read(value, default):
+        nonlocal damaged
+        try:
+            data = _decoded(value)
+            if isinstance(data, type(default)):
+                return data
+            if data is not None:
+                damaged += 1
+        except ValueError:
+            damaged += 1
+        return default
+
+    corrections, checks, stop = [], [], ''
+    for step in steps:
+        if not isinstance(step, dict):
+            damaged += 1
+        elif step.get('kind') == 'correction':
+            detail = read(step.get('detail'), {})
+            corrections.extend(read(detail.get('defauts'), []))
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get('message'), str):
+            damaged += 1
+            continue
+        message = event.get('message')
+        if message.startswith('Arrêt des corrections : '):
+            stop = clean(message)
+    tests = read(run.get('tests'), {})
+    if tests and 'results' not in tests:
+        damaged += 1
+    for result in read(tests.get('results'), []):
+        try:
+            if not _words(result.get('command')) or not _words(result.get('status')) or (
+                    'argv' in result and (not isinstance(result['argv'], list) or not all(_words(w) for w in result['argv']))):
+                raise ValueError
+            checks.append(check_facts(result))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            damaged += 1
+    review = read(run.get('review'), {})
+    data = {'id': run.get('id'), 'head': _words(run.get('head_sha')), 'controls': read(run.get('controls'), []),
+            'review': {k: review[k] for k in ('verdict', 'commit', 'issues', 'criteria') if k in review},
+            'tests': checks, 'commit': _words(tests.get('commit')),
+            'corrections': corrections, 'stop': stop, 'damaged': damaged}
+    return json.dumps(data, sort_keys=True, ensure_ascii=False)
+
+
+def gaps(run, steps, events=(), *, stalled=None):
+    """One RunStore mission. A control proves a report, never a successful execution. No external action.
+
+    The historical stop and the current advice of Orchestrator.stalled are separate: only the journal proves a stop.
+    """
+    key = gaps_key(run, steps, events)
+    found = deepcopy(_gaps(key))
+    controls, verdict = found.pop('controles'), found.pop('verdict')
+    if stalled and controls:
+        found['stagnation_controle'] = stalled({'controls': controls, 'review': {'verdict': verdict}})
+    return found
+
+
+def _check_points(result):
+    """One cause per named failure, even in a command mixing old and new failures."""
+    from orchestrator import nature
+
+    command, status, kind = result['command'], result['status'], result['nature']
+    if not _words(command) or not _words(status) or kind not in (
+            'reussi', 'non_execute', 'code', 'environnement', 'anterieur', 'a_etablir'):
+        raise ValueError
+    for field in ('failed', 'nouveaux', 'deja_avant', 'instables', 'passes'):
+        names = result.get(field, [])
+        if not isinstance(names, list) or not all(_words(n) for n in names):
+            raise ValueError
+    if status == 'passed' and any(result.get(k) for k in ('failed', 'nouveaux', 'deja_avant', 'instables')):
+        raise ValueError
+    if kind == 'non_execute':
+        yield 'commande', command, kind, 'inconnu'
+    elif status == 'passed' and kind == 'reussi':
+        yield 'commande', command, kind, 'corrigé'
+        for name in result.get('passes', []):
+            yield 'test', name.replace('\\', '/'), kind, 'corrigé'
+    elif status == 'failed' and kind != 'reussi':
+        groups = {k: set(result.get(k, [])) for k in ('nouveaux', 'deja_avant', 'instables')}
+        names = set(result.get('failed', [])).union(*groups.values())
+        if not names or result.get('tool'):
+            yield 'commande', command, kind, 'ouvert'
+            return
+        for name in sorted(names):
+            one = {k: [name] if name in group else [] for k, group in groups.items()}
+            cause = nature({**result, **one, 'failed': [name]})
+            yield 'test', name.replace('\\', '/'), cause, 'ouvert'
+    else:
+        raise ValueError
+
+
+@lru_cache(maxsize=8)
+def _gaps(key):
+    data = json.loads(key)
+    head, review, damaged = data['head'], data['review'], data['damaged']
+    history, controls, corrections, links = {}, {}, {}, {}
+
+    def record(commit, genre, value, cause, state, source, reason='', diagnostic=''):
+        ident = _gap_id(genre, value)
+        if not commit:
+            if state == 'corrigé':
+                return
+            state, reason = 'inconnu', 'Version non enregistrée.'
+        outcome = ('passed' if state == 'corrigé' else 'failed') if genre in ('commande', 'test') else 'signalé'
+        proof = {'commit': commit, 'source': clean(source), 'resultat': outcome} if commit and state != 'inconnu' else None
+        if proof and diagnostic:
+            proof['empreinte'] = diagnostic
+        item = {'id': ident, 'genre': genre, 'valeur': clean(value), 'cause': cause, 'etat': state,
+                'preuve': proof, 'raison': reason}
+        points = history.setdefault(ident, {})
+        previous = points.get(commit)
+        if previous and previous['etat'] == 'ouvert' and state != 'ouvert' and genre in ('commande', 'test'):
+            return      # a passing or incomplete retry cannot erase a failure of the same version
+        points[commit] = item
+
+    def finding(commit, text, file='', origin=''):
+        if not _words(text):
+            raise ValueError
+        if not file and ' échoue.' in text and ' : ' not in text.partition(' échoue.')[0]:
+            # Earlier corrections retain only a clipped request. Never infer a pass from the next list.
+            names = [name for genre, name in _seen(text) if genre == 'test']
+            for name in names or [text.partition(' échoue.')[0]]:
+                record(commit, 'test' if names else 'commande', name.replace('\\', '/') if names else name,
+                       'tests', 'inconnu', '', 'Résultat détaillé absent.')
+            return
+        text = _words(text)
+        if file:
+            text = f'{file} : {text}'
+        if text.startswith('Critère non atteint : '):
+            record(commit, 'critère', text.split(' : ', 1)[1].casefold(), 'critère', 'ouvert', 'contrôle')
+        else:
+            path, sep, description = text.partition(' : ')
+            value = path.replace('\\', '/') + sep + description
+            cause = origin or ('contrôle' if sep else _cause(text))
+            record(commit, 'fichier' if sep else 'constat', value, clean(cause), 'ouvert', 'contrôle')
+
+    def checks(commit, results):
+        nonlocal damaged
+        if not isinstance(results, list):
+            damaged += 1
+            return
+        for result in results:
+            try:
+                errors = result.get('empreintes', {})
+                if not isinstance(errors, dict) or not all(isinstance(s, str) for s in errors.values()):
+                    raise ValueError
+                for genre, value, cause, state in _check_points(result):
+                    record(commit, genre, value, cause, state, result['command'],
+                           'Vérification non exécutée ou incomplète.' if state == 'inconnu' else '', errors.get(value))
+            except (AttributeError, KeyError, TypeError, ValueError):
+                damaged += 1
+
+    for correction in data['corrections']:
+        try:
+            number = correction['correction']
+            if type(number) is not int or number < 1 or not isinstance(correction['constats'], list):
+                raise ValueError
+            if number in corrections and corrections[number] != correction:
+                corrections[number] = None
+                raise ValueError
+            corrections[number] = correction
+        except (KeyError, TypeError, ValueError):
+            damaged += 1
+    for number, correction in sorted(corrections.items()):
+        if not correction:
+            continue
+        before, after = _words(correction.get('avant')), _words(correction.get('apres'))
+        files = correction.get('fichiers', [])
+        if before and after and before != after and isinstance(files, list) and all(_words(f) for f in files):
+            links[after] = (before, number, set(files))
+        elif 'avant' in correction or 'apres' in correction:
+            damaged += 1
+        for text in correction['constats']:
+            try:
+                finding(before, text)
+            except ValueError:
+                damaged += 1
+        checks(before, correction.get('resultats', []))
+
+    for control in data['controls']:
+        if not isinstance(control, dict) or not isinstance(control.get('constats'), list):
+            damaged += 1
+            continue
+        commit, valid = _words(control.get('commit')), True
+        for item in control['constats']:
+            if not isinstance(item, dict) or not _words(item.get('description')):
+                damaged += 1
+                valid = False
+                continue
+            finding(commit, item['description'], _words(item.get('file')), _words(item.get('nature')))
+            valid = valid and bool(_words(item.get('severity')))
+        if commit and valid:
+            controls[commit] = dict(control, agent=control.get('agent', ''))
+    commit = _words(review.get('commit'))
+    for field in ('issues', 'criteria'):
+        items = review.get(field, [])
+        if not isinstance(items, list):
+            damaged += 1
+            continue
+        for item in items:
+            try:
+                if field == 'issues':
+                    finding(commit, item['description'], _words(item.get('file')), _words(item.get('nature')))
+                    continue
+                value = _words(item['criterion']).casefold()
+                if not value:
+                    raise ValueError
+                if item['status'] == 'unmet':
+                    finding(commit, 'Critère non atteint : ' + value)
+                elif item['status'] != 'met' or not _words(item.get('evidence')) or _gap_id('critère', value) in history:
+                    cause = 'environnement' if item.get('hors_enceinte') else 'critère'
+                    reason = 'À vérifier hors de l’enceinte.' if item.get('hors_enceinte') else 'Aucune preuve d’exécution pour ce critère.'
+                    record(commit, 'critère', value, cause, 'inconnu', '', reason)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                damaged += 1
+    checks(data['commit'], data['tests'])
+
+    rows, returned, reversed_points = [], [], []
+    # Follow real corrections back from the current revision, never the number of repeated reviews or retries.
+    chain = [head]
+    while chain[-1] in links:
+        before, number, _ = links[chain[-1]]
+        if before in chain or len(chain) > 1 and number + 1 != links[chain[-2]][1]:
+            break
+        chain.append(before)
+    latest = chain[:3][::-1]
+    for ident, points in sorted(history.items()):
+        defects = [p for p in points.values() if p['etat'] != 'corrigé']
+        if not defects:
+            continue
+        row = dict(points.get(head) or defects[-1])
+        rows.append(row)
+        if head not in points:
+            row.update(etat='inconnu', preuve=None, raison='Aucune vérification sur la version courante.')
+            continue
+        if row['etat'] == 'corrigé':
+            row['cause'] = defects[-1]['cause']
+        states = [points.get(c, {}).get('etat') for c in latest]
+        if row['etat'] == 'ouvert' and row['cause'] == 'code':
+            if states == ['ouvert', 'corrigé', 'ouvert'] and points[latest[0]]['cause'] == 'code':
+                returned.append(ident)
+            fixed = None
+            for version in chain[1:]:
+                point = points.get(version, {})
+                if point.get('etat') == 'corrigé':
+                    fixed = version
+                elif fixed and point.get('cause') == 'code' and point.get('etat') == 'ouvert':
+                    row.update(etat='revenu', versions=[version, fixed, head])
+                    break
+        if states == ['corrigé', 'ouvert', 'corrigé'] and points[latest[1]]['cause'] == 'code':
+            reversed_points.append(ident)
+        if states == ['ouvert'] * 3 and (row['cause'] == 'code' or row['genre'] in ('critère', 'fichier', 'constat')):
+            if len({(points[c]['cause'], points[c]['preuve']['source'], points[c]['preuve'].get('empreinte')) for c in latest}) == 1:
+                row.update(etat='stagnant', versions=latest)
+    contradictions = []
+    if returned and reversed_points:
+        _, previous, earlier = links[latest[1]]
+        _, last, files = links[head]
+        if files & earlier:
+            contradictions.append({'corrections': [previous, last], 'fichiers': sorted(map(clean, files & earlier)),
+                                   'revenus': returned, 'corriges': reversed_points})
+    return {'ecarts': rows, 'contradictions': contradictions, 'illisibles': damaged, 'arret': data['stop'],
+            'controles': list(controls.values()) if commit == head and head in controls else [],
+            'verdict': review.get('verdict'), 'stagnation_controle': ''}
 
 
 def _read_removed(path):
