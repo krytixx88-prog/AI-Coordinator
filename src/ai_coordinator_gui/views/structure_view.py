@@ -213,7 +213,13 @@ class EcartsMission(QWidget):
         if echecs:
             faits.append(f"{plural(echecs, 'échec constaté')} · version {lu['version'][:12]}")
         causes = {"anterieur": "antérieur", "non_execute": "non exécuté", "a_etablir": "à établir"}
+        # Les mêmes échecs sur la version d'origine : comptés avec leur cause, jamais tus, sans noyer les écarts à traiter.
+        connus = {cause: [e for e in lu["ecarts"] if e["genre"] == "test" and e["cause"] == cause and e["etat"] == "ouvert"]
+                  for cause in ("environnement", "anterieur")}
+        connus = {cause: tous for cause, tous in connus.items() if len(tous) > 3}
         for ecart in lu["ecarts"]:
+            if any(ecart is e for tous in connus.values() for e in tous):
+                continue
             preuve, cause = ecart["preuve"], ecart["cause"]
             detail = f"{ecart['valeur']} · {ecart['etat']} · cause {causes.get(cause, cause)}"
             if preuve:
@@ -225,6 +231,12 @@ class EcartsMission(QWidget):
                 faits.append(detail)
             else:
                 restants.append(detail)
+        dits = {"environnement": "bloqués par l’environnement d’essai, comme sur la version d’origine : à prouver hors de l’enceinte",
+                "anterieur": "déjà en échec sur la version d’origine"}
+        for cause, tous in connus.items():
+            fichiers = sorted({e["valeur"].split("::")[0] for e in tous})
+            restants.append(f"{len(tous)} tests {dits[cause]}.\n{', '.join(fichiers[:6])}"
+                            + (f" et {plural(len(fichiers) - 6, 'autre')}" if len(fichiers) > 6 else ""))
         if lu["illisibles"]:
             etat = "État incomplet" if faits else "Inconnu"
             faits.append(f"{etat} · {plural(lu['illisibles'], 'enregistrement illisible')}.")

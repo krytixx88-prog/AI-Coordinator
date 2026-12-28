@@ -1630,6 +1630,22 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertNotIn(arret, self._detail_mission(data, "00000002-lecon"))
             ia.assert_not_called()
 
+    def test_les_echecs_deja_connus_sont_comptes_sans_noyer_les_ecarts_a_traiter(self) -> None:
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        self._missions_terminees(key, 1, 1, "sans fichier cité")
+        ident = "00000001-lecon"
+        service.runs.update_step(service.runs.steps(ident)[0]["id"], detail={"defauts": []})
+        connus = [f"tests/test_a.py::test_{n}" for n in range(9)]
+        resultat = {"command": "python -m pytest -q", "argv": ["python", "-m", "pytest", "-q"], "status": "failed", "output": "",
+                    "failed": [*connus, "test_b.py::casse"], "nouveaux": ["test_b.py::casse"], "deja_avant": connus,
+                    "instables": [], "droits": True, "nature": "code"}
+        service.runs.update_run(ident, tests={"commit": "a", "results": [resultat]})
+        restants = self._detail_mission(service.structure(key), ident).split("Écarts restants")[-1]
+        self.assertIn("9 tests bloqués par l’environnement d’essai", restants)
+        self.assertIn("tests/test_a.py", restants)
+        self.assertNotIn("test_a.py::", restants)
+        self.assertIn("test_b.py::casse · ouvert", restants)      # un nouvel échec reste toujours nommé
+
     def test_structure_distingue_absence_de_preuve_registre_vide_et_lecture_impossible(self) -> None:
         service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
         self._missions_terminees(key, 1, 1, "calc.py : résultat incomplet")
