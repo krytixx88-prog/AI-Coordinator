@@ -916,7 +916,7 @@ def _proofs_of(run):
     if baseline or refused:
         if not refused and damaged:
             refused = 'Contrôle illisible : la version de la mesure avant modification n’est pas sûre.'
-        elif not refused and review.get('avant_reunion'):
+        elif not refused and 'avant_reunion' in review:
             refused = 'Mesure avant modification prise avant une réunion : elle ne correspond plus à base_sha.'
         found.append({'mission': mission, 'type': 'baseline', 'version': _words(run.get('base_sha')),
                       'resultats': baseline or [], 'refus': refused})
@@ -932,9 +932,9 @@ def _proofs_of(run):
         if not isinstance(criteria, list):
             criteria, damaged = [], 'Enregistrement illisible.'
         # A merge (« réunion ») copies the review under the merged commit and keeps in avant_reunion the version the
-        # control really read: its criteria prove that version, never the merge.
+        # control really read: its criteria prove that version, never the merge. Lost, it is an empty version, refused.
         found.append({'mission': mission, 'type': 'controle',
-                      'version': _words(review.get('avant_reunion')) or _words(review.get('commit')),
+                      'version': _words(review.get('avant_reunion' if 'avant_reunion' in review else 'commit')),
                       'criteres': criteria, 'refus': damaged})
     return found
 

@@ -1646,6 +1646,22 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertNotIn("test_a.py::", restants)
         self.assertIn("test_b.py::casse · ouvert", restants)      # un nouvel échec reste toujours nommé
 
+    def test_une_etape_inachevee_reste_dans_les_ecarts_de_structure(self) -> None:
+        from PySide6.QtWidgets import QLabel
+        from ai_coordinator_gui.views.structure_view import EcartsMission
+
+        etape = {"id": "étape:0", "genre": "étape", "valeur": "Export CSV", "etat": "ouvert", "cause": "inachevé", "preuve": None,
+                 "raison_registre": "", "echecs": [], "raison": "Étape de réalisation inachevée."}
+        lu = {"arret": "", "ecarts": [], "reussies": 0, "version": "a", "illisibles": 0, "contradictions": [], "stagnation_controle": "",
+              "rapprochement": {"presence": True, "maniere": "ascendance", "leves": [], "restants": [etape]},
+              "rapprochement_dit": "travail présent dans le projet ; reste : Export CSV"}
+        vue = EcartsMission(lambda _: lu, "m")
+        vue._montrer(lu)
+        restants = "\n".join(w.text() for w in vue.findChildren(QLabel)).split("Écarts restants")[-1]
+        self.assertIn("Export CSV · ouvert", restants)
+        self.assertIn("Étape de réalisation inachevée.", restants)
+        self.assertNotIn("Aucun écart", restants)
+
     def test_structure_distingue_absence_de_preuve_registre_vide_et_lecture_impossible(self) -> None:
         service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
         self._missions_terminees(key, 1, 1, "calc.py : résultat incomplet")

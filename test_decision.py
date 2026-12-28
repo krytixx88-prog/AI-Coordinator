@@ -242,7 +242,8 @@ def test_a_mission_that_improves_is_not_called_stuck(world):
     assert chain.execute(run_id) == 'attention' and chain.stalled(world.runs.run(run_id)) == ''
     found = chain.gaps(world.runs.run(run_id))
     assert not found['contradictions'] and not found['stagnation_controle'] and not found['arret']
-    assert all(r['etat'] in ('ouvert', 'inconnu') for r in found['ecarts'])
+    # A remark the current control no longer makes is « levé »: set apart, never said corrected.
+    assert all(r['etat'] in ('ouvert', 'inconnu', 'levé') for r in found['ecarts'])
 
 
 def test_the_history_of_a_mission_led_by_an_earlier_release_is_rebuilt(world):

@@ -952,6 +952,29 @@ def test_a_failure_inside_a_named_file_or_an_unmet_control_contradicts_its_whole
         assert {r['version'] for r in done['refusees'] if r['etat'] == 'contradictoire'} == {'v', 'w'}
 
 
+@pytest.mark.parametrize('text,expected', [
+    ('Ajouter dans test_auth.py un test qui vérifie le masquage du mot de passe.', False),
+    ('Un test de test_auth.py vérifie le mot de passe', False),
+    ('Écrire test_auth.py : ses tests passent', False),
+    ('test_auth.py et test_session.py passent', True),
+    ('Les essais existants de test_auth.py réussissent toujours', True),
+    ('La suite test_auth.py est verte', True)])
+def test_only_a_criterion_asking_tests_to_pass_is_proven_by_a_command(text, expected):
+    from orchestrator import asks_tests_to_pass
+    assert asks_tests_to_pass(text) is expected
+    done = telemetrie.reconcile(criterion_gap(text), [proof('tests', 'v', passing('test_auth.py')),
+                                                      proof('tests', 'v', passing('test_session.py'))], valid)
+    assert done['resolue'] is expected
+
+
+def test_a_control_whose_original_version_is_lost_proves_nothing():
+    other = {'id': 'o', 'project_id': 'p', 'review': {'commit': 'M', 'avant_reunion': '', 'criteria': [
+        {'criterion': 'Date exacte', 'status': 'met', 'evidence': 'Lu dans le code.'}]}}
+    done = telemetrie.reconcile(criterion_gap('Date exacte', 'unmet'),
+                                telemetrie.preuves({'id': 'm', 'project_id': 'p'}, [other]), valid)
+    assert not done['resolue'] and [r['etat'] for r in done['refusees']] == ['périmée']
+
+
 def test_a_criterion_naming_a_test_for_another_purpose_needs_a_control_of_that_criterion():
     text = 'Ajouter dans test_date.py un essai du 29 février'
     found = criterion_gap(text)
@@ -990,3 +1013,5 @@ def test_a_mission_suspended_between_two_lots_is_present_but_never_resolved(proj
     left, = vu['restants']
     assert left['genre'] == 'étape' and 'inachevée' in left['raison']
     assert noted(store, m2) and noted(store, m2)[-1].endswith(' : travail présent dans le projet, 1 écart restant.')
+    store.update_step(step['id'], state='completed')           # same HEAD, same mission: the lot built is seen
+    assert not engine.rapprochement(store.run(m2))['restants']

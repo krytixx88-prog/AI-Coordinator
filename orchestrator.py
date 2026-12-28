@@ -1416,9 +1416,13 @@ def tool_cause(run, result):
 
 
 def asks_tests_to_pass(text):
-    """A criterion asking tests to pass, as opposed to one that only names a test (to add, to read, to change)."""
-    low = text.lower() if isinstance(text, str) else ''
-    return bool(re.search(r'\b(essais?|tests?|suites?)\b', low)) and bool(re.search(r'réussi|passe|\bverts?\b', low))
+    """A criterion asking tests to pass, as opposed to one that only names a test (to add, to read, to change). In doubt,
+    no: the criterion then needs its own control, a command never lifts it."""
+    low = re.sub(r'mots?\s+de\s+passe', '', text.lower()) if isinstance(text, str) else ''
+    if re.search(r'\b(ajout(er?|ez|ent)?|cré(er?|ez|ent)|écri(re|t|vez|vent)|complét(er?|ez))\b', low):
+        return False
+    return (bool(re.search(r'\b(essais?|tests?|suites?)\b|\btest_[\w.-]*\.py\b|_test\.py\b', low))
+            and bool(re.search(r'\bréussi|\bpass(e|ent|er)\b|\bverte?s?\b', low)))
 
 
 def check_facts(result):
@@ -2042,7 +2046,8 @@ def _git_answer(root, *args):
     network, no write. RuntimeError or OSError when Git cannot be read at all."""
     try:
         done = subprocess.run(['git', *prefix(root), *args], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
-                              env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'},
+                              env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0',
+                                   'GIT_NO_LAZY_FETCH': '1'},
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (subprocess.SubprocessError, ValueError) as exc:
         raise RuntimeError(f'git {args[0]} : {type(exc).__name__}') from None
@@ -3789,12 +3794,13 @@ class Orchestrator:
             return deepcopy(said['vu'])
         try:
             listed = self.runs.runs(run['project_id']) if run.get('project_id') else []
+            built = [(s['title'], s['state']) for s in self.runs.steps(run['id']) if s['kind'] == 'development']
         except sqlite3.Error as exc:
             return unknown(top, clip(f'Les missions sont illisibles : {exc}', 300))
         # Another mission recording a proof, or this one changing, is a new reading even with the same HEAD.
         signature = hashlib.sha256(json.dumps(
-            [[r.get(k) for k in ('id', 'state', 'base_sha', 'head_sha', 'tests', 'review', 'baseline', 'controls')]
-             for r in listed], sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+            [built, [[r.get(k) for k in ('id', 'state', 'base_sha', 'head_sha', 'tests', 'review', 'baseline', 'controls')]
+                     for r in listed]], sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
         if said and said['cle'] == (top, signature):
             said['at'] = time.monotonic()
             if not said['note']:
@@ -3861,8 +3867,7 @@ class Orchestrator:
                       and any(r.get(k) for k in ('tests', 'review', 'baseline'))]
             # A development step left unfinished (a mission suspended between two lots) is work never built: the register,
             # empty for want of a verification, is never taken for gaps all lifted.
-            unfinished = [s['title'] for s in self.runs.steps(run['id'])
-                          if s['kind'] == 'development' and s['state'] not in FINISHED_STEPS]
+            unfinished = [title for title, state in built if state not in FINISHED_STEPS]
             vu.update(telemetrie.reconcile(self.gaps(whole), telemetrie.preuves(whole, others), valable, unfinished))
             vu['conclusion'] = _reconciled(vu)
         except (sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as exc:

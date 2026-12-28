@@ -228,6 +228,8 @@ class EcartsMission(QWidget):
                 f"{plural(len(valeurs), 'écart levé')} · {source}\n" + "\n".join(valeurs)
                 for source, valeurs in groupes.items()))
         ecarts = [restent_ici.get(e["id"], e) for e in lu["ecarts"] if e["id"] not in leves_ici]
+        # Une étape jamais réalisée n'est pas dans le registre, qui ne connaît que ce qui a été vérifié.
+        ecarts += [e for e in restent_ici.values() if e["id"] not in {x["id"] for x in lu["ecarts"]}]
         faits, leves, restants = [], [], []
         if lu["reussies"]:
             faits.append(f"{plural(lu['reussies'], 'commande réussie')} · version {lu['version'][:12]}")
@@ -253,8 +255,8 @@ class EcartsMission(QWidget):
             if preuve:
                 resultat = {"failed": "Échec", "passed": "Réussite", "signalé": "Signalé"}[preuve["resultat"]]
                 detail += f"\n{resultat} · {preuve['source']} · version {preuve['commit'][:12]}"
-            else:
-                detail += f"\n{ecart.get('raison_registre', ecart['raison']) if ecart['id'] in restent_ici else ecart['raison']}"
+            elif raison := ecart.get("raison_registre", ecart["raison"]) if ecart["id"] in restent_ici else ecart["raison"]:
+                detail += f"\n{raison}"
             if ecart["id"] in restent_ici:
                 detail += f"\nRapprochement : {ecart['raison']}"
             if ecart["etat"] == "corrigé":
