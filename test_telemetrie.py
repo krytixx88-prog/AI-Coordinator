@@ -487,6 +487,66 @@ def test_an_opinion_a_missing_check_or_another_version_never_proves_a_fix():
     assert telemetrie.gaps(*rounds([]))['ecarts'] == []
 
 
+@pytest.mark.parametrize('file', ['', 'src/a.py'])
+@pytest.mark.parametrize('case,expected', [('absent', 'levé'), ('reformulé', 'ouvert'),
+                                           ('autre fichier', 'levé'), ('sans contrôle', 'inconnu'),
+                                           ('incomplet', 'inconnu'), ('autre version', 'inconnu')])
+def test_a_previous_remark_depends_on_the_current_complete_control(file, case, expected):
+    old = {'file': file, 'description': 'La date de livraison est toujours fausse.', 'severity': 'blocking'}
+    run, steps = rounds([], [])
+    run['controls'] = [{'commit': '1', 'constats': [old]}]
+    if case != 'sans contrôle':
+        new = dict(old, description='La date de livraison est encore fausse.')
+        if case == 'autre fichier':
+            new['file'] = 'src/b.py'
+        elif case == 'incomplet':
+            del new['severity']
+        run['controls'].append({'commit': '3' if case == 'autre version' else '2',
+                                'constats': [] if case == 'absent' else [new]})
+    rows = telemetrie.gaps(run, steps)['ecarts']
+    previous = next(r for r in rows if r['valeur'].endswith(old['description']))
+    assert previous['etat'] == expected
+    assert all(r['etat'] != 'corrigé' for r in rows)
+    if expected == 'levé':
+        assert previous['raison'] and not previous['preuve']
+    elif expected == 'ouvert':
+        assert previous['preuve']['commit'] == '2'
+
+
+def test_a_current_control_cannot_lift_an_old_tool_failure():
+    run, steps = rounds([], [])
+    steps[0]['detail']['defauts'][0]['constats'] = ['Ruff signale 1 point(s) de plus qu’avant la mission.']
+    run['controls'] = [{'commit': '2', 'constats': []}]
+    row, = telemetrie.gaps(run, steps)['ecarts']
+    assert row['cause'] == 'outil' and row['etat'] == 'inconnu'
+
+
+@pytest.mark.parametrize('baseline,expected', [
+    ({'status': 'failed', 'output': 'Found 5 errors.'}, 'anterieur'),
+    ({'status': 'failed', 'output': 'Found 4 errors.'}, 'anterieur'),
+    ({'status': 'failed', 'output': 'Found 3 errors.'}, 'code'),
+    ({'status': 'passed'}, 'code'),
+    ({'status': 'failed', 'output': 'Interruption'}, 'a_etablir'),
+    ({'status': 'failed', 'output': None}, 'a_etablir'),
+    ({'status': 'error'}, 'a_etablir'),
+    (None, 'a_etablir'),
+])
+def test_a_catalogue_failure_uses_the_same_baseline_as_corrections(baseline, expected):
+    result = {'command': 'ruff check', 'tool': 'Ruff', 'status': 'failed', 'output': 'Found 4 errors.'}
+    run, steps = rounds([result])
+    run['tools'] = {'checks': [{'name': 'Ruff', 'url': 'https://github.com/astral-sh/ruff'}]}
+    run['baseline'] = [dict(baseline, command=result['command'])] if baseline else []
+    row, = telemetrie.gaps(run, steps)['ecarts']
+    assert (row['genre'], row['etat'], row['cause']) == ('commande', 'ouvert', expected)
+    assert bool(Orchestrator._failures(run)) == (expected == 'code')
+    assert 'nature' not in result
+    key = telemetrie.gaps_key(run, steps)
+    run['baseline'] = [{'command': result['command'], 'status': 'failed', 'output': 'Found 9 errors.'}]
+    if expected != 'anterieur':
+        assert telemetrie.gaps_key(run, steps) != key
+    assert telemetrie.gaps(run, steps)['ecarts'][0]['cause'] == 'anterieur'
+
+
 @pytest.mark.parametrize('mission_id,count', [('b594affa', 20), ('5e6474f4', 72)])
 def test_reconstructed_009_and_010_original_failures_and_missing_proof(mission_id, count):
     """docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md, Cas pilote, 28 December 2026. Synthetic names, no mission database."""

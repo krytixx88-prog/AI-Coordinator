@@ -7,6 +7,7 @@ project name is written. A report is made for a mission that shows an anomaly, w
 
     python telemetrie.py <data folder> [mission id]
 """
+import difflib
 import json
 import os
 import queue
@@ -573,7 +574,7 @@ def _gap_id(genre, value):
 
 def gaps_key(run, steps, events=()):
     """Only inputs to the register. No raw test output, elapsed times or unrelated journal entries."""
-    from orchestrator import check_facts
+    from orchestrator import check_facts, tool_cause
 
     damaged = 0
 
@@ -604,6 +605,7 @@ def gaps_key(run, steps, events=()):
         if message.startswith('Arrêt des corrections : '):
             stop = clean(message)
     tests = read(run.get('tests'), {})
+    tool_run = None
     if tests and 'results' not in tests:
         damaged += 1
     for result in read(tests.get('results'), []):
@@ -611,6 +613,11 @@ def gaps_key(run, steps, events=()):
             if not _words(result.get('command')) or not _words(result.get('status')) or (
                     'argv' in result and (not isinstance(result['argv'], list) or not all(_words(w) for w in result['argv']))):
                 raise ValueError
+            if (result.get('tool') and result['status'] == 'failed' and result.get('nature') in (None, '', 'a_etablir')
+                    and 'nouveaux' not in result and 'deja_avant' not in result):
+                if tool_run is None:
+                    tool_run = {'baseline': read(run.get('baseline'), []), 'tools': read(run.get('tools'), {})}
+                result = dict(result, nature=tool_cause(tool_run, result)[0])
             checks.append(check_facts(result))
         except (AttributeError, KeyError, TypeError, ValueError):
             damaged += 1
@@ -674,6 +681,7 @@ def _gaps(key):
     data = json.loads(key)
     head, review, damaged = data['head'], data['review'], data['damaged']
     history, controls, corrections, links = {}, {}, {}, {}
+    remarks, control_remarks = {}, {}
 
     def record(commit, genre, value, cause, state, source, reason='', diagnostic=''):
         ident = _gap_id(genre, value)
@@ -712,7 +720,12 @@ def _gaps(key):
             path, sep, description = text.partition(' : ')
             value = path.replace('\\', '/') + sep + description
             cause = origin or ('contrôle' if sep else _cause(text))
-            record(commit, 'fichier' if sep else 'constat', value, clean(cause), 'ouvert', 'contrôle')
+            genre = 'fichier' if sep else 'constat'
+            record(commit, genre, value, clean(cause), 'ouvert', 'contrôle')
+            if origin or cause not in ('outil', 'tests'):
+                ident = _gap_id(genre, value)
+                remarks[ident] = (genre, value)
+                return ident
 
     def checks(commit, results):
         nonlocal damaged
@@ -762,15 +775,19 @@ def _gaps(key):
             damaged += 1
             continue
         commit, valid = _words(control.get('commit')), True
+        current_remarks = []
         for item in control['constats']:
             if not isinstance(item, dict) or not _words(item.get('description')):
                 damaged += 1
                 valid = False
                 continue
-            finding(commit, item['description'], _words(item.get('file')), _words(item.get('nature')))
+            ident = finding(commit, item['description'], _words(item.get('file')), _words(item.get('nature')))
+            if ident:
+                current_remarks.append(ident)
             valid = valid and bool(_words(item.get('severity')))
         if commit and valid:
             controls[commit] = dict(control, agent=control.get('agent', ''))
+            control_remarks[commit] = current_remarks
     commit = _words(review.get('commit'))
     for field in ('issues', 'criteria'):
         items = review.get(field, [])
@@ -812,6 +829,19 @@ def _gaps(key):
         rows.append(row)
         if head not in points:
             row.update(etat='inconnu', preuve=None, raison='Aucune vérification sur la version courante.')
+            if head in controls and ident in remarks and any(points):
+                genre, value = remarks[ident]
+                path, description = value.split(' : ', 1) if genre == 'fichier' else ('', value)
+                for other in control_remarks[head]:
+                    other_genre, other_value = remarks[other]
+                    if other_genre != genre:
+                        continue
+                    other_path, other_description = other_value.split(' : ', 1) if genre == 'fichier' else ('', other_value)
+                    if path == other_path and difflib.SequenceMatcher(None, other_description, description).ratio() > .8:
+                        row.update(etat='ouvert', preuve=history[other][head]['preuve'], raison='Remarque proche reprise par le contrôle courant.')
+                        break
+                else:
+                    row.update(etat='levé', raison=f'Remarque non reprise par le contrôle de la version {head}.')
             continue
         if row['etat'] == 'corrigé':
             row['cause'] = defects[-1]['cause']

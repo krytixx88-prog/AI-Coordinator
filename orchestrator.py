@@ -1378,6 +1378,37 @@ def nature(result):
     return 'a_etablir'
 
 
+def tool_cause(run, result):
+    """Cause of a catalogue check and, when measured, the increase in findings over the original version."""
+    kind = nature(dict(result, output=result.get('output') if isinstance(result.get('output'), str) else ''))
+    if kind != 'a_etablir' or not result.get('tool') or 'nouveaux' in result or 'deja_avant' in result:
+        return kind, None
+    before = run.get('baseline') or []
+    old = next((r for r in reversed(before) if isinstance(r, dict) and r.get('command') == result['command']), {})
+    if old.get('enceinte') or collected_only(old):
+        return kind, None
+    if old.get('status') == 'passed':
+        return 'code', None
+    if old.get('status') != 'failed':
+        return kind, None
+    now, then = result.get('output'), old.get('output')
+    if not isinstance(now, str) or not isinstance(then, str) or nature(old) == 'non_execute':
+        return kind, None
+    checks = (run.get('tools') or {}).get('checks') or []
+    if not isinstance(checks, list):
+        return kind, None
+    url = next((c.get('url') for c in checks if isinstance(c, dict) and c.get('name') == result['tool']), None)
+    if not isinstance(url, str):
+        return kind, None
+    try:
+        now, then = findings(url, now), findings(url, then)
+    except ValueError:
+        return kind, None
+    if now is None or then is None:
+        return kind, None
+    return ('code' if now > then else 'anterieur'), now - then
+
+
 def check_facts(result):
     """Keep the scope and outcome across corrections, without copying output or timings."""
     facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'droits', 'tool') if k in result}
@@ -1389,7 +1420,7 @@ def check_facts(result):
         total = TOTAL.findall(result.get('output', ''))
         if targets and all('::' in w for w in targets) and total and total[-1] == f'{len(targets)} passed':
             facts['passes'] = targets
-    elif kind == 'code':
+    elif kind == 'code' and isinstance(result.get('output', ''), str):
         # A different diagnostic on the same test is new evidence. Keep no log text.
         errors = re.findall(r'^(?:FAILED|ERROR) (.+?) - (.+)$', result.get('output', ''), re.M)
         if errors:
@@ -3788,13 +3819,13 @@ class Orchestrator:
             elif 'nouveaux' in r:
                 if r['nouveaux']:
                     found.append(f'{r["command"]} échoue. Nouveaux échecs : {", ".join(r["nouveaux"][:20])}.')
+            elif r.get('tool') and r['status'] == 'failed' and 'deja_avant' not in r:
+                cause, increase = tool_cause(run, r)
+                if cause == 'code':
+                    found.append(f'{r["tool"]} signale {increase} point(s) de plus qu’avant la mission.'
+                                 if increase is not None else f'{r["command"]} échoue.')
             elif old['status'] in ('passed', 'ready'):
                 found.append(f'{r["command"]} échoue.')
-            elif r.get('tool'):
-                url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == r['tool']), None)
-                now, then = findings(url, r['output']), findings(url, old.get('output', ''))
-                if now is not None and then is not None and now > then:
-                    found.append(f'{r["tool"]} signale {now - then} point(s) de plus qu’avant la mission.')
         return found
 
     @staticmethod
@@ -3894,7 +3925,9 @@ class Orchestrator:
             tests = run.get('tests') or {}
             correction = {'correction': nth, 'constats': [clip(p, 500) for p in problems[:20]],
                           'avant': base, 'apres': sha, 'fichiers': files,
-                          'resultats': [check_facts(r) for r in tests.get('results', [])] if tests.get('commit') == base else []}
+                          'resultats': [check_facts(dict(r, nature=tool_cause(run, r)[0])
+                                                   if r.get('tool') and not r.get('nature') else r)
+                                        for r in tests.get('results', [])] if tests.get('commit') == base else []}
             self.runs.update_step(step['id'], detail={
                 # The next review replaces this one: what it found would otherwise be lost.
                 'defauts': [*before.get('defauts', []), correction],

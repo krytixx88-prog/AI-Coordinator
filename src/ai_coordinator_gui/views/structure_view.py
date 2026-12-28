@@ -206,7 +206,7 @@ class EcartsMission(QWidget):
             return
         if lu["arret"]:
             ligne("Journal de la mission", lu["arret"])
-        faits, restants = [], []
+        faits, leves, restants = [], [], []
         if lu["reussies"]:
             faits.append(f"{plural(lu['reussies'], 'commande réussie')} · version {lu['version'][:12]}")
         echecs = sum(1 for e in lu["ecarts"] if e["preuve"] and e["preuve"]["resultat"] == "failed")
@@ -229,6 +229,8 @@ class EcartsMission(QWidget):
                 detail += f"\n{ecart['raison']}"
             if ecart["etat"] == "corrigé":
                 faits.append(detail)
+            elif ecart["etat"] == "levé":
+                leves.append(detail)
             else:
                 restants.append(detail)
         dits = {"environnement": "bloqués par l’environnement d’essai, comme sur la version d’origine : à prouver hors de l’enceinte",
@@ -248,6 +250,8 @@ class EcartsMission(QWidget):
                   + " · " + ", ".join(conflit["fichiers"]))
         if lu["stagnation_controle"]:
             ligne("Stagnation signalée par le contrôle", lu["stagnation_controle"])
+        if leves:
+            ligne("Remarques levées", "\n\n".join(leves))
         vide = "Inconnu. Lecture incomplète." if lu["illisibles"] else "Aucun écart restant enregistré."
         ligne("Écarts restants", "\n\n".join(restants) or vide)
 
