@@ -778,7 +778,16 @@ class CoordinationService:
                    {"commandes": commands, "origine": "personnelle" if personnelle else "automatique"})
 
     def run_commands(self, run_id: str) -> str:
-        return " && ".join(self._join(a) for a in self.runs.run(run_id)["commands"])
+        """Le champ de remplacement en pause doit garder la commande autorisée, même après un ciblage."""
+        from orchestrator import actual_command, launched
+
+        run = self.runs.run(run_id)
+        if run.get("state") in ("suspended", "attention"):
+            return " && ".join(self._join(a) for a in run["commands"])
+        if run.get("state") == "running":    # ce libellé reste affiché jusqu'au prochain changement d'état
+            return "voir les étapes de vérification et le journal d’activité"
+        results = (run.get("tests") or {}).get("results") or []
+        return " && ".join(actual_command(r) for r in results if launched(r) and not r.get("tool"))
 
     def change_commands(self, run_id: str, text: str) -> None:
         """Remplace les tests d'une mission en pause, puis la reprend."""
@@ -1839,8 +1848,11 @@ class CoordinationService:
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""
-        review, results = run["review"] or {}, (run["tests"] or {}).get("results", [])
-        reussis = max((int(n) for r in results for n in re.findall(r"\b(\d+) passed", r["output"] or "")), default=0)   # une suite peut en contenir une autre
+        from orchestrator import launched
+
+        review = run["review"] or {}
+        results = [r for r in (run["tests"] or {}).get("results") or [] if launched(r)]
+        reussis = max((int(n) for r in results for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)   # une suite peut en contenir une autre
         issues = review.get("issues", [])
         criteres = review.get("criteria", [])
         return {"tests": reussis or None, "verifications": sum(r["status"] == "passed" for r in results), "lancees": len(results),
@@ -1852,6 +1864,10 @@ class CoordinationService:
     @staticmethod
     def verification(run: dict, result: dict) -> str:
         """Le nom d'une vérification tel que l'utilisateur le comprend ; sa commande exacte reste dans les détails."""
+        from orchestrator import collected_only
+
+        if collected_only(result):
+            return "Collecte préalable"
         command = result["command"].lower()
         if result.get("tool") and result["tool"].lower() != "compileall":
             return f"Analyse du code ({result['tool']})"
@@ -2233,8 +2249,21 @@ class CoordinationService:
 
     def explication(self, run: dict, steps: list[dict], step: dict) -> tuple[str, str, str] | None:
         """Un échec en quatre réponses : nouveau ou non, corrigé ou non, la mission continue-t-elle, dois-je agir. Faits enregistrés seulement."""
+        from orchestrator import collected_only, cut_text, launched, slower, timed_out
+
         detail = step["detail"] or {}
-        rates = [r for r in detail.get("results", []) if r["status"] not in ("passed", "ready")]
+        results = detail.get("results") or []
+        rates = [r for r in results if r["status"] not in ("passed", "ready")]
+        if step["state"] in ("completed", "skipped") and detail.get("resume") and step["kind"] in ("baseline", "tests"):
+            if rates and all(not launched(r) for r in rates):
+                collecte = any(collected_only(r) and r["status"] in ("failed", "timeout") for r in rates)
+                titre = "Collecte incomplète" if collecte else "Lancement impossible"
+                return titre, "status_alert", detail["text"]
+            if not rates and not any(launched(r) for r in results):
+                titre = "Collecte préalable" if results else "Aucun nouveau lancement"
+                return titre, "status_wait", detail["text"]
+            if step["kind"] == "baseline" and any(timed_out(r) for r in rates):
+                return "Vérification incomplète", "status_alert", detail["text"]
         demande = detail.get("verdict") == "changes"
         if step["state"] != "completed" or not rates and not demande:
             return None
@@ -2249,8 +2278,6 @@ class CoordinationService:
             "Si nécessaire, une correction automatique suivra. " if etat == "running" else "")
         if demande:
             return ("Corrections demandées", "status_wait", f"Le contrôle a relevé des points à corriger. {correction}{suite}")
-        from orchestrator import cut_text, slower, timed_out
-
         verdicts = [(r, self.engine._verdict(run, r)) for r in rates]
         neufs = [r for r, v in verdicts if r.get("nouveaux") or "de plus" in v and not v.startswith("aucun")]
         lents = [r for r in rates if slower(r)]

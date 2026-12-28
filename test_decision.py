@@ -794,16 +794,24 @@ def test_selection_compares_only_the_late_tests_present_on_each_version(tmp_path
     assert result['deja_avant'] == [old] and result['nouveaux'] == [new] and result['instables'] == [unstable]
     run['tests'] = {'results': [result]}
     assert not engine.earlier_failures(run)[0]
+    detail = orchestrator.verification_detail(run, [result])
+    for text in (detail['text'], _tests_section(engine, run, tests=detail)):
+        assert 'Sur la version d’origine' in text and ' '.join(seen[1][1]) in text
+        assert 'Relance isolée' in text and ' '.join(seen[2][1]) in text
 
 
 def test_selection_does_not_repeat_a_measure_on_an_identical_tree(tmp_path, monkeypatch):
     engine, run = selection_engine(tmp_path)
     run.update(head_sha='annulation', baseline=[{'status': 'ready', 'command': ' '.join(SUGGEREE)}])
     engine._step = lambda *args: {'id': 't'}
+    step = {}
+    engine.runs.update_step = lambda _id, **fields: step.update(fields)
     engine._git = lambda *args: ''
     seen = supplied(monkeypatch)
     engine._test('r', orchestrator.Control())
     assert not seen and run['tests'] == {'commit': 'annulation', 'results': []}
+    assert step['state'] == 'skipped' and 'tests non relancés' in step['detail']['text']
+    assert 'tests non relancés' in _tests_section(engine, run, tests=step['detail'])
 
 
 @pytest.mark.parametrize('whole', [False, True])
@@ -822,6 +830,7 @@ def test_selection_stopped_once_stays_locked_and_resumes_only_the_stopped_form(t
     run['tests']['results'].append(kept)
     results = verify(engine, run, root)
     assert seen == [(root, words)] * 2 and kept in results and all(r['status'] == 'passed' for r in results)
+    assert 'conservés sans relance pour ruff check' in orchestrator.verification_detail(run, results)['text']
 
 
 def test_selection_does_not_erase_a_stop_when_discovery_finds_nothing(tmp_path, monkeypatch):
@@ -846,3 +855,107 @@ def test_selection_preserves_the_proof_needed_for_a_slowdown(tmp_path, monkeypat
     assert orchestrator.slower(result) is slower
     run['tests'] = {'results': [result]}
     assert bool(engine._incomplete(run)) is not slower and bool(engine._failures(run)) is slower
+
+
+# Direct rendering of recorded checks. No mission, checkout or command.
+
+def _tests_section(engine, run, **details):
+    from types import SimpleNamespace
+
+    run.update(title='Calcul', branch='travail', base_branch='base', active_s=0, running_since=None,
+               corrections=0, spent=0, spent_unknown=0)
+    engine.pool = SimpleNamespace(agents={})
+    engine.runs.calls = lambda _id: []
+    engine.reliability = lambda _id: []
+    engine.runs.steps = lambda _id: [
+        dict(kind=kind, title=kind, detail=detail, agent='local', model='', reason='', duration_s=2, attempts=1)
+        for kind, detail in details.items()]
+    return engine.report('r', {'objective': 'Calcul'}, []).split('## Tests\n')[1].split('## Repères')[0]
+
+
+def test_selection_text_keeps_collection_separate_from_wider_execution(tmp_path, monkeypatch):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    service, _ = coordination(tmp_path, monkeypatch)
+    service.runs = engine.runs
+    engine._start_selection(run, PREVISION, root)
+    supplied(monkeypatch, {'status': 'passed', 'output': '2 tests collected'}, {'status': 'passed'})
+    run['baseline'] = engine._probe_in(None, run, root, *engine._planned(run, root), orchestrator.Control(), None)
+    before = orchestrator.verification_detail(run, run['baseline'], before=True)
+    engine._git = lambda *args: 'M\0pkg/base.py\0'
+    engine._advance('r', root, 'apres')
+    results = verify(engine, run, root)
+    run.update(tests={'commit': 'apres', 'results': results}, state='delivered')
+    after = orchestrator.verification_detail(run, results)
+    report = _tests_section(engine, run, baseline=before, tests=after)
+    assert before['selection']['portee'] == 'liees' and after['selection']['portee'] == 'elargie'
+    assert before['results'][0]['command'].endswith('--collect-only')
+    step = {'kind': 'baseline', 'state': 'completed', 'detail': before}
+    title, _, shown = service.explication(run, [step], step)
+    assert title == 'Collecte préalable' and 'tests non exécutés' in shown and shown in report
+    actual = service.run_commands('r')
+    assert 'tests/test_top.py' in actual and '--collect-only' not in actual
+    for text in (after['text'], report):
+        assert actual in text and after['selection']['raison'] in text
+        assert 'suite entière non lancée' in text and 'vérification complète' not in text.lower()
+    run['state'] = 'suspended'
+    assert service.run_commands('r') == ' '.join(SUGGEREE)
+
+
+def test_selection_text_keeps_the_legacy_target_and_the_resume_key(tmp_path, monkeypatch):
+    engine, run = selection_engine(tmp_path)
+    run.update(tools={}, head_sha='apres')
+    engine._related = lambda *args: ['test_a.py']
+    supplied(monkeypatch, {'status': 'timeout'})
+    results = verify(engine, run, tmp_path)
+    run['tests'] = {'results': results}
+    detail = orchestrator.verification_detail(run, results)
+    assert results[0]['command'] == ' '.join(SUGGEREE)
+    assert detail['results'][0]['command'] == 'python -m pytest -q --rootdir=. test_a.py'
+    for text in (detail['text'], _tests_section(engine, run, tests=detail)):
+        assert 'test_a.py' in text and 'vérification incomplète' in text and 'suite entière non lancée' in text
+        assert '`python -m pytest -q`' not in text
+
+
+def test_selection_text_does_not_infer_a_launch_from_the_plan(tmp_path):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    engine._start_selection(run, PREVISION, root)
+    run.update(head_sha='apres', baseline=None)
+    for data in (None, {'commit': 'apres', 'results': None}, {'commit': 'avant', 'results': [{'status': 'passed'}]}):
+        run['tests'] = data
+        report = _tests_section(engine, run)
+        assert 'lancement non établi' in report and run['tools']['selection']['raison'] in report
+        assert 'réussi' not in report and 'autorisé' not in report
+
+
+@pytest.mark.parametrize('case', ['documentation', 'catalogue', 'absente', 'refus', 'arrêt', 'incompatible'])
+def test_selection_text_explains_what_did_not_run(tmp_path, monkeypatch, case):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    service, _ = coordination(tmp_path, monkeypatch)
+    run.update(head_sha='apres', baseline=None)
+    run['tools']['selection'] = orchestrator.choisir_tests(root, ['notes.md'] if case in ('documentation', 'catalogue')
+                                                          else ['calc.py'], jalon=case in ('arrêt', 'refus'))
+    results = []
+    if case == 'catalogue':
+        results = [{'command': 'ruff check', 'tool': 'Ruff', 'status': 'passed'}]
+    elif case == 'absente':
+        run['commands'] = [orchestrator.AUTO]
+    elif case == 'refus':
+        results = [orchestrator.not_run(SUGGEREE, None, 'indisponible')]
+    elif case == 'arrêt':
+        results = [{'command': ' '.join(SUGGEREE), 'status': 'timeout'}]
+    elif case == 'incompatible':
+        run['commands'] = [['node', '--test']]
+        results = [{'command': 'node --test', 'status': 'passed'}]
+    run['tests'] = {'commit': 'apres', 'results': results}
+    detail = orchestrator.verification_detail(run, results)
+    expected = {'documentation': 'documentation', 'catalogue': 'ruff check', 'absente': 'détectée',
+                'refus': 'non lancée (isolation impossible)', 'arrêt': 'Suite entière interrompue',
+                'incompatible': 'commande générale conservée'}
+    for text in (detail['text'], _tests_section(engine, run, tests=detail)):
+        assert expected[case] in text and 'aucune commande autorisée' not in text.lower()
+        assert ('suite entière non lancée' in text) == (case not in ('arrêt', 'incompatible'))
+        assert 'vérification complète' not in text.lower()
+    assert service.controle(run)['lancees'] == int(case in ('catalogue', 'arrêt', 'incompatible'))
