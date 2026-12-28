@@ -6,7 +6,7 @@ import pytest
 import orchestrator
 from agents import ECONOMY, NO_TERMINAL, AgentError, AgentPool, AgentStatus, CodexAgent
 from orchestrator import NEW_APPROACH
-from test_orchestrator import Scripted, bad, good, step, verdict, world  # noqa: F401
+from test_orchestrator import Scripted, bad, good, sh, step, verdict, world  # noqa: F401
 
 
 def _lot(prompt):
@@ -158,6 +158,83 @@ def test_une_mission_en_file_s_enchaine_et_s_integre_dans_l_ordre(world):  # noq
         chain.integrate(second)
     chain.integrate(first)
     chain.integrate(second)
+
+
+def _file(world):  # noqa: F811 (la fixture partagée)
+    """Deux missions du même projet, la seconde en file derrière la première."""
+    def build(cwd, prompt):
+        name = 'un.py' if not (cwd / 'un.py').exists() else 'deux.py'
+        (cwd / name).write_text('V = 1\n', encoding='utf-8')
+    chain, first = world(Scripted('dev', build=build), Scripted('relecteur', build=lambda c, p: None))
+    chain, second = world(Scripted('dev', build=build), Scripted('relecteur', build=lambda c, p: None))
+    world.runs.update_run(second, tools={'apres': first})
+    return chain, first, second
+
+
+def test_mission_014_une_precedente_integree_ailleurs_libere_la_file_meme_en_reprise_automatique(world):  # noqa: F811
+    """Attendus 1 et 12, vu le 28/12 : reprise automatique active, la précédente fusionnée hors de l'application retenait la file."""
+    chain, first, second = _file(world)
+    assert chain.execute(first) == 'delivered'
+    branch = world.runs.run(first)['branch']
+    world.runs.update_run(first, state='suspended', auto_resume=1, finished_at=None, message='Forfait épuisé.')
+    assert chain.held_by(world.runs.run(second))['id'] == first
+    assert chain.execute(second) == 'queued'
+    assert chain.settle(first) is False                 # travail absent du projet : rien n'est clos
+    assert world.runs.run(first)['state'] == 'suspended'
+    sh(world.root, 'merge', '-q', '--ff-only', branch)
+    assert chain.settle(first) is True
+    prior = world.runs.run(first)
+    assert prior['state'] == 'cancelled' and 'déjà dans votre projet' in prior['message']
+    assert chain.held_by(world.runs.run(second)) is None
+    top = sh(world.root, 'rev-parse', 'HEAD')
+    assert chain.execute(second) == 'delivered'
+    assert world.runs.run(second)['base_sha'] == top    # partie du projet, qui contient la précédente
+    assert not any('part de l’état actuel' in e['message'] for e in world.runs.events(second))
+
+
+def test_mission_014_une_precedente_arretee_par_l_utilisateur_libere_la_file_et_le_journal_le_dit(world):  # noqa: F811
+    chain, first, second = _file(world)
+    top = sh(world.root, 'rev-parse', 'HEAD')
+    chain.cancel(first)
+    assert chain.held_by(world.runs.run(second)) is None
+    assert chain.execute(second) == 'delivered'
+    assert world.runs.run(second)['base_sha'] == top
+    assert any('part de l’état actuel du projet' in e['message'] for e in world.runs.events(second))
+
+
+def test_mission_014_une_presence_absente_ou_non_verifiable_ne_libere_rien(world, monkeypatch):  # noqa: F811
+    chain, first, second = _file(world)
+    assert chain.execute(first) == 'delivered'
+    world.runs.update_run(first, state='suspended', auto_resume=1, finished_at=None, message='Forfait épuisé.')
+    sh(world.root, 'merge', '-q', '--ff-only', world.runs.run(first)['branch'])
+
+    def illisible(*args, **kwargs):
+        raise ValueError('git illisible')
+
+    def muet(*args, **kwargs):
+        raise OSError('git introuvable')
+    monkeypatch.setattr(orchestrator, 'git', illisible)
+    monkeypatch.setattr(orchestrator, '_git_answer', muet)
+    assert chain.settle(first) is False                 # présence non vérifiable : jamais une supposition
+    assert world.runs.run(first)['state'] == 'suspended'
+    assert chain.held_by(world.runs.run(second))['id'] == first
+    assert chain.execute(second) == 'queued'
+    monkeypatch.undo()
+    # Une version de la mission inconnue du projet : None, rien n'est clos.
+    world.runs.update_run(first, head_sha='f' * 40)
+    assert chain.settle(first) is False and world.runs.run(first)['state'] == 'suspended'
+
+
+def test_mission_014_une_cloture_exige_toujours_toutes_les_etapes_de_developpement(world):  # noqa: F811
+    chain, first, second = _file(world)
+    assert chain.execute(first) == 'delivered'
+    world.runs.update_run(first, state='attention', auto_resume=1, finished_at=None)
+    sh(world.root, 'merge', '-q', '--ff-only', world.runs.run(first)['branch'])
+    built = next(s for s in world.runs.steps(first) if s['kind'] == 'development')
+    world.runs.update_step(built['id'], state='pending')
+    assert chain.settle(first) is False and chain.held_by(world.runs.run(second))['id'] == first
+    world.runs.update_step(built['id'], state='completed')
+    assert chain.settle(first) is True and chain.held_by(world.runs.run(second)) is None
 
 
 def _reads_by_command(id, build, read=False):

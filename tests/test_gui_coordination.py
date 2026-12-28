@@ -651,10 +651,8 @@ class CoordinationGuiTests(unittest.TestCase):
         service.resume_due()
         self.assertEqual(etat(), "suspended")                 # un lot reste à faire : une fusion partielle ne la clôt pas
         service.runs.update_step(fait["id"], state="completed")
+        # Mission 014, attendu 1 : la reprise automatique, réglage par défaut, ne retient plus un travail déjà présent.
         service.runs.update_run(run_id, auto_resume=1, resume_at=time.time() + 3600)
-        service.resume_due()
-        self.assertEqual(etat(), "suspended")                 # reprise promise : elle est tenue
-        service.runs.update_run(run_id, auto_resume=0, resume_at=None)
         avant = self.sh(self.root, "rev-parse", "HEAD")
         for _ in range(2):
             service.resume_due()
@@ -669,6 +667,38 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(missions.counts["En attente"].text(), "0")
         self.assertTrue(missions.buttons["resume"].isHidden() and missions.buttons["stop"].isHidden())
         self.assertNotIn("Le projet est inchangé", missions.notice.text())
+
+    def test_mission_014_la_file_part_seule_quand_la_precedente_est_dans_le_projet(self) -> None:
+        """Vu le 28/12 : la précédente, fusionnée hors de l'application avec la reprise automatique active, retenait la file
+        sous « Intervention requise : À démarrer » et un bouton « Reprendre »."""
+        service, missions = self.vm.coordination, self.win.missions_view
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        self.questions = []
+        first = service.confirm(service.reflect(key, str(self.root), "Rends add plus claire"), key, str(self.root), "")
+        self.attendre(lambda: not service.executing(first))
+        second = service.confirm(service.reflect(key, str(self.root), "Rends add plus lisible"), key, str(self.root), "")
+        self.attendre(lambda: not service.executing(second))
+        service.runs.update_run(first, state="suspended", finished_at=None, auto_resume=1, resume_at=time.time() + 3600,
+                                message="Forfait épuisé.")
+        service.runs.update_run(second, state="queued", finished_at=None, tools={"apres": first}, message="")
+        now = service.overview(second)["now"]
+        self.assertEqual((now["kind"], now["action"]), ("file", "Aucune"))
+        self.assertEqual(now["title"], f"Démarre seule après « {service.titre(service.runs.run(first))} »")
+        self.assertIn("Forfait épuisé.", now["lines"][0])                        # la cause du blocage de la précédente
+        self.assertTrue(now["lines"][1].startswith("Elle attend : Reprise automatique le "))
+        self.win.navigate_to("missions")
+        missions.ouvrir(second)
+        self.assertTrue(missions.buttons["resume"].isHidden())                  # elle démarre seule : rien à reprendre
+        self.assertEqual(missions.state.text(), "En attente")
+        with patch.object(service, "start") as start:
+            self.assertEqual(service.resume_due(), [])                          # travail absent : rien n'est clos ni démarré
+            self.assertEqual(service.runs.run(first)["state"], "suspended")
+            self.sh(self.root, "merge", "-q", "--ff-only", service.runs.run(first)["branch"])
+            self.assertEqual(service.resume_due(), [second])                    # sans aucun clic
+        start.assert_called_once_with(second, alone=True)
+        prior = service.runs.run(first)
+        self.assertEqual(prior["state"], "cancelled")
+        self.assertIn("déjà dans votre projet", prior["message"])
 
     def test_les_anomalies_disent_ce_qui_est_corrige_ouvert_ou_facultatif(self) -> None:
         """QF9 : une phrase, l'intervention attendue, puis des groupes ; un constat corrigé change de groupe sans disparaître."""

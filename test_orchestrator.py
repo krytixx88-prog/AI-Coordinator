@@ -223,6 +223,95 @@ def test_complex_work_is_never_silently_given_to_a_weak_agent(world):
     assert weak.calls == []
 
 
+class Cut(Scripted):
+    """Scripted agent whose provider cuts it at planning (``at='steps'``) or at the control (``at='issues'``)."""
+
+    def __init__(self, id, kind, at, **more):
+        super().__init__(id, **more)
+        self.kind, self.at, self.prompts = kind, at, []
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+        self.prompts.append(prompt)
+        if self.at in set((schema or {}).get('properties', {})):
+            self.calls.append('coupé')
+            raise AgentError(self.kind, f'{self.id} coupé')
+        return super()._run(prompt, cwd, mode, schema, timeout, cancel)
+
+
+def standby(world, *agents):
+    """The chosen coordinator first, then an economical agent and a forbidden advanced one, both never to be taken."""
+    weak, forbidden = Scripted('faible', advanced=False, build=good), Scripted('interdit', build=good)
+    chain, run_id = world(agents[0], weak, forbidden, *agents[1:])
+    chain.pool.set_coordinator(agents[0].id)
+    chain.pool.set_enabled('interdit', False)
+    return chain, run_id, weak, forbidden
+
+
+@pytest.mark.parametrize('kind', ['quota', 'unavailable'])
+def test_a_coordinator_cut_while_planning_hands_over_to_an_allowed_advanced_agent(world, kind):
+    coord, relay = Cut('coord', kind, 'steps', build=good), Cut('relais', None, None, build=good)
+    chain, run_id, weak, forbidden = standby(world, coord, relay)
+    assert chain.execute(run_id) == 'delivered', world.runs.run(run_id)['message']
+    assert coord.calls == ['coupé'] and relay.calls.count('plan') == 1      # one planning answer paid for
+    assert weak.calls == forbidden.calls == []
+    assert next(s for s in world.runs.steps(run_id) if s['kind'] == 'planning')['agent'] == 'relais'
+    assert 'Clarifier add' in relay.prompts[0] and 'TENTATIVE PRÉCÉDENTE' in relay.prompts[0]   # the framing and the refusal
+    assert any(e['message'].startswith('Relais de coord à relais') for e in world.runs.events(run_id))
+
+
+def test_a_coordinator_cut_while_planning_with_nobody_able_to_take_over_suspends_with_its_diagnosis(world):
+    coord = Cut('coord', 'quota', 'steps')
+    chain, run_id, weak, forbidden = standby(world, coord)
+    assert chain.execute(run_id) == 'suspended'
+    run = world.runs.run(run_id)
+    assert 'Aucun agent suffisamment compétent' in run['message'] and 'coord coupé' in run['message']
+    assert run['plan'] is None and weak.calls == forbidden.calls == []
+
+
+def test_walls_met_while_planning_are_blamed_on_nobody(world):
+    coord, relay = Cut('coord', 'walls', 'steps'), Scripted('relais', build=good)
+    chain, run_id = world(coord, relay)
+    chain.pool.set_coordinator('coord')
+    assert chain.execute(run_id) == 'suspended'
+    assert relay.calls == [] and 'Aucune autre IA' in world.runs.run(run_id)['message']
+    assert all(chain.pool.status(a).ready for a in ('coord', 'relais')) and not any(
+        v and not v[-1]['ok'] for v in chain.pool._results().values())
+
+
+@pytest.mark.parametrize('kind', ['quota', 'unavailable'])
+def test_a_coordinator_cut_while_controlling_hands_over_without_paying_the_plan_or_the_work_twice(world, kind):
+    coord, relay = Cut('coord', kind, 'issues'), Cut('relais', None, None, build=good)
+    coord.can_write = False      # it plans and controls; somebody else writes
+    chain, run_id, weak, forbidden = standby(world, coord, relay)
+    assert chain.execute(run_id) == 'delivered', world.runs.run(run_id)['message']
+    assert coord.calls == ['plan', 'coupé'] and relay.calls == ['write', 'review']
+    assert weak.calls == forbidden.calls == []
+    run = world.runs.run(run_id)
+    assert run['review']['agent'] == 'relais' and 'TENTATIVE PRÉCÉDENTE' in relay.prompts[-1]
+    assert 'a + b' in sh(world.root, 'show', run['branch'] + ':calc.py')
+
+
+def test_a_control_nobody_can_take_over_suspends_then_resumes_on_the_work_already_done(world):
+    cut = [True]
+    def review(cwd):
+        if cut:
+            raise AgentError('quota', 'relais coupé')
+        return verdict()
+    coord, relay = Cut('coord', 'quota', 'issues'), Cut('relais', None, None, build=good, review=review)
+    coord.can_write = False
+    chain, run_id, weak, forbidden = standby(world, coord, relay)
+    assert chain.execute(run_id) == 'suspended'
+    run = world.runs.run(run_id)
+    assert 'Aucun agent suffisamment compétent' in run['message'] and 'coord coupé' in run['message']
+    assert run['head_sha'] != run['base_sha'] and next(
+        s for s in world.runs.steps(run_id) if s['lot'] == 0)['state'] == 'completed'      # the work is kept
+    chain.pool._cache.clear()
+    coord.at, cut[:] = None, []          # the coordinator is back
+    assert chain.execute(run_id) == 'delivered', world.runs.run(run_id)['message']
+    assert coord.calls.count('plan') == 1 and relay.calls.count('write') == 1      # neither paid for twice
+    assert world.runs.run(run_id)['review']['agent'] == 'coord' and weak.calls == forbidden.calls == []
+
+
 @pytest.mark.parametrize('path', ['.env', '.github/workflows/x.yml', 'sub/.env.local'])
 def test_protected_files_are_refused(world, path):
     def write(cwd, prompt):

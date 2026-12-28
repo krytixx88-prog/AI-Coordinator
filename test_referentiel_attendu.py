@@ -547,6 +547,7 @@ SITUATIONS = [
     ('running', {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),   # no sign of activity
     ('running', {'kind': 'basculement', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
     ('queued', {'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'En attente', 'vigilance'),
+    ('queued', {'kind': 'file', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),       # held by its previous mission
     ('suspended', {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
     ('suspended', {'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'vigilance'),
     ('suspended', {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Bloquée', 'bloque'),
@@ -596,6 +597,80 @@ def test_d66_b_en_cours_only_with_an_observed_activity(state, steps, executing, 
     assert CoordinationService.etat_situation(now) == (shown, sens)
     assert etat_affiche(run, now, False) == (shown, sens)
     assert cadre_mission(run, now)[0] == ('Mission en cours' if sens == 'actif' else 'Mission en attente')
+
+
+@pytest.mark.parametrize('prior, said', [
+    ({'state': 'running'}, '« Avant » est en cours.'),
+    ({'state': 'suspended', 'message': 'Forfait épuisé.', 'resume_at': None, 'waiting': None, 'auto_resume': 0},
+     '« Avant » est arrêtée : Forfait épuisé.'),
+    ({'state': 'suspended', 'message': 'Forfait épuisé.', 'resume_at': 2e9, 'waiting': None, 'auto_resume': 1},
+     '« Avant » est arrêtée : Forfait épuisé.')])
+def test_mission_014_a_queued_mission_says_what_it_waits_for_without_asking_anything(prior, said):
+    """Lot 1, attendu 2: neither « À démarrer » nor « Reprendre » behind a previous mission; a blocked one gives its cause."""
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    before = {**_en_main('suspended'), 'id': 'p', 'title': 'Avant', 'plan': None, **prior}
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.runs = SimpleNamespace(calls=lambda run_id: [], steps=lambda run_id: [])
+    desk.engine = SimpleNamespace(held_by=lambda run: before)
+    desk.executing = lambda run_id: False
+    run = {**_en_main('queued'), 'plan': None, 'tools': {'apres': 'p'}}
+    now = desk._situation(run, [], False)
+    assert (now['kind'], now['action'], now['title']) == ('file', 'Aucune', 'Démarre seule après « Avant »')
+    assert now['lines'][0] == said
+    if prior['state'] == 'suspended':
+        assert now['lines'][1].startswith('Elle attend : ')
+    assert CoordinationService.etat_situation(now) == ('En attente', 'neutre')
+    assert etat_affiche(run, now, False) == ('En attente', 'neutre')
+    assert cadre_mission(run, now) == ('Mission en attente', 'En attente', 'neutre')
+    # Freed (delivered or closed): the ordinary rendering comes back, the engine starts it on its next pass.
+    desk.engine = SimpleNamespace(held_by=lambda run: None)
+    assert desk._situation(run, [], False)['action'] == 'À démarrer'
+    # An unreadable previous mission frees nothing and is said so.
+    def illisible(run):
+        raise ValueError('Mission inconnue')
+    desk.engine = SimpleNamespace(held_by=illisible)
+    assert 'illisible' in desk._situation(run, [], False)['lines'][0]
+
+
+class _File:
+    """RunStore réduit à ce que resume_due lit : des missions de deux projets."""
+    def __init__(self, *rows):
+        self.rows = {r['id']: r for r in rows}
+
+    def runs(self, project_id=None, states=()):
+        return [dict(r) for r in self.rows.values() if not states or r['state'] in states]
+
+    def run(self, run_id):
+        if run_id not in self.rows:
+            raise ValueError('Mission inconnue')
+        return dict(self.rows[run_id])
+
+
+def test_mission_014_resume_due_starts_a_queue_by_the_rule_of_the_engine_project_by_project():
+    """Attendus 1, 4 et 10: the interface asks Orchestrator.held_by; a blocked mission of A never holds B."""
+    from orchestrator import Orchestrator
+    row = lambda ident, project, state, apres=None: {'id': ident, 'project_id': project, 'state': state, 'auto_resume': 0,
+                                                    'tools': {'apres': apres} if apres else {}, 'title': ident}
+    runs = _File(row('a1', 'A', 'suspended'), row('a2', 'A', 'queued', 'a1'),
+                 row('b1', 'B', 'delivered'), row('b2', 'B', 'queued', 'b1'),
+                 row('c1', 'C', 'cancelled'), row('c2', 'C', 'queued', 'c1'),
+                 row('d2', 'D', 'queued', 'perdue'), row('e1', 'E', 'queued'))
+    closed = []
+    engine = Orchestrator.__new__(Orchestrator)
+    engine.runs, engine.settle = runs, lambda run_id: closed.append(run_id) or False
+    started = []
+    desk = CoordinationService.__new__(CoordinationService)
+    desk._balaye, desk._active, desk.runs, desk.engine = True, set(), runs, engine
+    desk.executing = lambda run_id: False
+    desk.start = lambda run_id, alone=False: started.append(run_id)
+    assert sorted(desk.resume_due(now=1.0)) == ['b2', 'c2']    # delivered or closed; A blocked, D unreadable, E alone
+    assert closed == ['a1']                                     # settle asked first, even without automatic resumption
+    # The previous mission closed by settle (work proven in the project): its queue leaves on the same pass.
+    runs.rows['a1']['auto_resume'] = 1
+    engine.settle = lambda run_id: runs.rows[run_id].update(state='cancelled') or True
+    started.clear()
+    assert 'a2' in desk.resume_due(now=2.0) and 'a2' in started
 
 
 def test_d66_b_an_unreadable_situation_is_never_en_cours():
@@ -901,6 +976,14 @@ LARGE = 'Privilégie une IA gratuite. Fais un audit complet du projet.'
     (('Ajoute des tests en utilisant uniquement des IA gratuites.',), 'exigence'),
     (('Ne dépense pas un centime pour les IA de cette mission.',), 'exigence'),
     (('N’utilise aucune IA payante pour éviter les frais.',), 'exigence'),
+    # Only an extra expense refused: no wish, the agents already allowed stay usable; a wish beside it still wins.
+    (('Aucune dépense supplémentaire.',), ''),
+    (('Sans dépense en plus pour cette mission.',), ''),
+    (('Aucun frais additionnel.',), ''),
+    (('Pas de dépenses de plus pour les IA de cette mission.',), ''),
+    (('Ne dépense rien de plus.',), ''),
+    (('Aucune dépense supplémentaire, uniquement des IA gratuites.',), 'exigence'),
+    (('Aucune dépense supplémentaire ni IA payante.',), 'exigence'),
     (('Uniquement une IA gratuite',
       'Privilégie une IA gratuite. Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.'),
      'exigence'),
@@ -1295,6 +1378,60 @@ def test_an_origin_that_could_not_run_is_never_kept_as_a_proof(monkeypatch, tmp_
     fake = _asking(tmp_path, run, PYTEST)
     _ran(monkeypatch, _failing('test_a.py::old'), _done('error', 0.0, enceinte=True), _failing('test_a.py::old'))
     assert 'origine_tests' not in fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+
+
+# Mission 012 (docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md, « Régression invisible dans l'enceinte ») : stopped by the enclosure
+# on the original version, a failure after the work proves nothing either way.
+WALLED = {**_failing('test_a.py::old', more='OSError: [WinError 10013] accès refusé\n'), 'droits': True}
+
+
+def test_a_failure_the_enclosure_already_stopped_on_the_original_is_unverified_never_earlier(monkeypatch, tmp_path):
+    from orchestrator import Control, nature, outcome_text
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    seen = _ran(monkeypatch, _failing('test_a.py::old'), WALLED)
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert len(seen) == 2       # nothing run again alone, nothing run outside the enclosure
+    assert result['non_verifies'] == ['test_a.py::old'] and result['deja_avant'] == [] and result['nouveaux'] == []
+    assert result['nature'] == nature(result) == 'environnement'
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    shown = outcome_text([result])
+    assert 'Échouaient déjà avant la mission' not in shown and 'Non vérifiés' in shown and 'test_a.py::old' in shown
+    assert fake._verdict(run, result).startswith('non vérifié')
+    sur, dits = fake.earlier_failures(run)
+    assert not sur and 'non vérifié' in dits[0]
+    assert fake._failures(run) == [] and any(r.startswith('À prouver hors de l’enceinte') for r in fake._reserves(run))
+    # A correction compares with the same original: the blocked measurement is reused as it is, still not an earlier failure.
+    seen = _ran(monkeypatch, _failing('test_a.py::old'))
+    again = fake._verify_in(None, _round(fake, run, [result]), tmp_path, [], [], Control(), None)[0]
+    assert len(seen) == 1 and again['non_verifies'] == ['test_a.py::old'] and again['nature'] == 'environnement'
+
+
+def test_a_real_earlier_failure_stays_earlier_and_a_new_one_stays_a_defect(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
+    same = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert same['nature'] == 'anterieur' and same['deja_avant'] == ['test_a.py::old'] and 'non_verifies' not in same
+    for origin in (_done('passed', 3.0, output='4 passed in 1.0s\n'), WALLED):
+        run = _cut_run(commands=[])
+        fake = _asking(tmp_path, run, PYTEST)
+        _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin, _failing('test_a.py::broken'))
+        found = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+        assert found['nouveaux'] == ['test_a.py::broken'] and found['nature'] == 'code'
+
+
+@pytest.mark.parametrize('origin, kind', [(_failing('test_a.py::old'), 'anterieur'), (WALLED, 'environnement')])
+def test_a_baseline_stopped_by_the_enclosure_is_earlier_only_on_a_clean_measure(monkeypatch, tmp_path, origin, kind):
+    from orchestrator import Control, nature
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    seen = _ran(monkeypatch, origin)
+    result = _failing('test_a.py::old')
+    fake._tell_apart(run, result, PYTEST, {'status': 'failed', 'failed': ['test_a.py::old'], 'droits': True}, Control(), None)
+    assert len(seen) == 1 and nature(result) == kind
+    assert ('non_verifies' in result) == (kind == 'environnement')
 
 
 def test_what_a_check_says_is_told_apart_by_nature():
