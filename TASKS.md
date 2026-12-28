@@ -225,12 +225,9 @@ Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves
 
 ## Relais du 28 décembre 2026 — continuer sans Claude ni Codex
 
-**État.** Branche locale `integration/d66-p0` (commit c37a4ed, non publiée, non intégrée) : D66 A, D66 B et choix des tests réunis, version 1.2.0rc1. Suite complète : 1267 réussis, 2 ignorés. Installateur `dist/AI-Coordinator-1.2.0rc1-Installation.exe` (empreinte SHA-256 commençant par f29a6a72d5433ee5), non installé, non essayé. Branches sources conservées : `ai-coordinator/0b6ed7be`, `ai-coordinator/6ce432b5`, `correction/d66a-reprise`.
+**État.** Branche locale `integration/d66-p0` (commit c37a4ed, non publiée, non intégrée) : D66 A, D66 B et choix des tests réunis, version 1.2.0rc1. Suite complète : 1267 réussis, 2 ignorés. Installateur `dist/AI-Coordinator-1.2.0rc1-Installation.exe` (empreinte SHA-256 commençant par f29a6a72d5433ee5), installé et essayé le 28/12 ([résultats et réserves](docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md)) ; non intégré. Branches sources conservées : `ai-coordinator/0b6ed7be`, `ai-coordinator/6ce432b5`, `correction/d66a-reprise`.
 
-**Reste avant intégration.**
-1. Accord de l’utilisateur, sauvegarde des données, installation.
-2. Coup d’œil à l’écran : couleurs et libellés sur Structure, Missions et tableau de bord ; « non vérifiable » ; trois boutons de gratuité.
-3. Intégration dans `developpement` après ce contrôle ; `main` après validation.
+**Reste avant intégration.** Accord de l’utilisateur ; `main` seulement après validation de publication.
 
 **Limites à connaître.** D66 A : commencé par Codex, terminé et contrôlé par Claude, qui est aussi l’auteur des contrôles cachés : relecture non indépendante. Deux phrases sont lues « exigence » au lieu du résultat attendu par le contrôle c (plus prudent). « Préserve mon abonnement » reste non compris. Missions n’affiche pas « non vérifiable » dans toutes ses entrées.
 

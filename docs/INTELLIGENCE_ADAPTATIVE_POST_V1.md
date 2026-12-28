@@ -186,6 +186,26 @@ Les six dernières lignes ont été validées avec ChatGPT et transmises par l'u
 
 **Proposées par l'audit, à confirmer** ([programme d'excellence](EXCELLENCE_POST_V1.md#d66--une-règle-de-mission-appliquée-au-bon-moment)) : distinguer « privilégier le gratuit », « gratuit uniquement », « abonnement sans supplément » et aucune préférence ; montrer la contrainte avant le premier appel ; dire dans Agents IA et Missions l'IA retenue, l'option écartée et la raison.
 
+#### Qualification réelle de la 1.2.0rc1 (28 décembre 2026)
+
+**Validé en réel**, sur un projet d'essai jetable (mission `e0b29cc8`), par l'utilisateur et les enregistrements : réalisation par OpenCode gratuit (deepseek-v4.1-flash-free), contrôle indépendant par Claude (sonnet), sélection automatique du seul `test_calc.py`, essais réussis, aucune correction ni remarque, 0 € de dépense, aucune commande saisie. Selon l'utilisateur : intégration, persistance après redémarrage, cohérence des écrans et restriction stricte respectée **sur le seul cas essayé**.
+
+**Confirmé à l'écran :** l'annonce « IA gratuite exigée » apparaît sur l'écran Demande, pas sur la page Projet.
+
+**Réserves** (observées par l'utilisateur ; causes non établies sauf mention) :
+
+| Réserve | Rattachement |
+|---|---|
+| Restriction financière dépendante du texte, sans annonce sur la page Projet (cause confirmée) | D66 A : sélecteur à trois choix, avant tout envoi, sur les deux formulaires |
+| Actualisation automatique de Structure partielle | D66, cohérence des écrans |
+| « 0 blocage » blanc au lieu de vert | D66, lisibilité |
+| Périmètre du pourcentage d'avancement peu clair | D66, avancement |
+| Cadrage disproportionné : Claude opus, 36 000 jetons lus, pour une fonction de deux lignes, contre 9 000 à la réalisation | Intelligence adaptative, lot C : niveau de cadrage selon la difficulté et le risque |
+| Estimation de consommation très supérieure au réel | Lot A : estimer sur des tâches comparables |
+| Contrôles en partie redondants | Validation intelligente et lot A |
+
+Non couvert par cet essai : missions complexes, reprise, relais, quota épuisé, autres formulations financières.
+
 #### D66 A — sélecteur de politique des IA (décision du 28 décembre 2026)
 
 Décidé par l'utilisateur ; fait partie de D66 A, développement non lancé.
