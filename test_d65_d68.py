@@ -45,7 +45,7 @@ def test_d65_est_reprise_preserves_lineage_and_handles_cycles(monkeypatch):
 
     svc = object.__new__(service_cls)
     svc.store = _FakeStore([
-        {'id': 'f1', 'idea': 'Reprendre l’existant : analyser les documents.', 'parent_id': None},
+        {'id': 'f1', 'idea': 'Reprendre l\'existant : analyser les documents.', 'parent_id': None},
         {'id': 'f2', 'idea': 'Ajoute la contrainte de compatibilité.', 'parent_id': 'f1'},
         {'id': 'f3', 'idea': 'Autre correction mineure.', 'parent_id': 'f2'},
         {'id': 'g1', 'idea': 'Nouvelle fonctionnalité simple.', 'parent_id': None},
@@ -53,7 +53,7 @@ def test_d65_est_reprise_preserves_lineage_and_handles_cycles(monkeypatch):
         {'id': 'c2', 'idea': 'Cycle B', 'parent_id': 'c1'},
     ])
 
-    assert svc._est_reprise('p', 'Reprendre l’existant : test', None) is True
+    assert svc._est_reprise('p', 'Reprendre l\'existant : test', None) is True
     assert svc._est_reprise('p', 'Correction sans mot-clé', 'f1') is True
     assert svc._est_reprise('p', 'Correction de 2e niveau', 'f2') is True
     assert svc._est_reprise('p', 'Correction de 3e niveau', 'f3') is True
