@@ -2036,6 +2036,20 @@ class RapprochementTextesTests(unittest.TestCase):
         now = S._situation(desk, self.mission("attention"), [], False)
         self.assertEqual((now["title"], now["lines"]), ("Votre décision est nécessaire", ["Le travail est fait. Rien n'a été ajouté à votre projet."]))
 
+    def test_rien_n_est_a_refaire_seulement_pour_une_resolution_etablie(self) -> None:
+        from types import SimpleNamespace
+
+        from ai_coordinator_gui.services.coordination import CoordinationService as S
+
+        contradictoire = {**self.PARTIELLE, "restants": [{"id": "critère:critère 0", "valeur": "critère 0", "raison": "Preuves contradictoires."}]}
+        illisible = {**self.PARTIELLE, "restants": [], "erreur": "Preuves illisibles : x"}
+        for vu, rien in ((self.RESOLUE, True), (self.PARTIELLE, False), (contradictoire, False), (illisible, False)):
+            desk = SimpleNamespace(rapprochement=lambda run, vu=vu: vu, dit_rapprochement=S.dit_rapprochement,
+                                   decision=lambda run: self.fail("lecture inutile de la décision"))
+            lignes = S._situation(desk, self.mission("attention"), [], False)["lines"]
+            self.assertEqual("Rien n'est à refaire" in " ".join(lignes), rien)
+            self.assertIn("La mission reste en attente de votre décision.", lignes[-1])
+
     def test_seules_les_missions_en_attente_sont_rapprochees_et_une_erreur_ne_dit_rien(self) -> None:
         from types import SimpleNamespace
 

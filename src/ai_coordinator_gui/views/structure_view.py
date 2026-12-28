@@ -223,9 +223,9 @@ class EcartsMission(QWidget):
                 source = " ; ".join(f"{p['type']} de la mission {p['mission'][:8]} · version {p['version'][:12]}"
                                     for p in ecart["provenance"])
                 groupes.setdefault(source, []).append(ecart["valeur"])
+            # Chaque écart levé est nommé, jamais résumé par un nombre : sa preuve doit pouvoir être retrouvée.
             ligne("Levés par les preuves du projet", "\n\n".join(
-                f"{plural(len(valeurs), 'écart levé')} · {source}\n{', '.join(valeurs[:6])}"
-                + (f" et {plural(len(valeurs) - 6, 'autre')}" if len(valeurs) > 6 else "")
+                f"{plural(len(valeurs), 'écart levé')} · {source}\n" + "\n".join(valeurs)
                 for source, valeurs in groupes.items()))
         ecarts = [restent_ici.get(e["id"], e) for e in lu["ecarts"] if e["id"] not in leves_ici]
         faits, leves, restants = [], [], []

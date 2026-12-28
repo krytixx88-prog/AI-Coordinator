@@ -3746,8 +3746,6 @@ class Orchestrator:
             return None
         cache = self.__dict__.setdefault('_rapproches', {})
         said = cache.get((run['id'], mine))
-        if said and time.monotonic() - said['at'] < RECONCILED_S:
-            return deepcopy(said['vu'])
         root = run.get('root') or ''
 
         def ask(*args):
@@ -3767,8 +3765,9 @@ class Orchestrator:
             return out.strip() if found else ''
 
         def unknown(top, reason):
+            # Never a durable key: a reading that failed is done again once RECONCILED_S has passed.
             vu = {'presence': None, 'maniere': '', 'head': top, 'raison': reason}
-            cache[(run['id'], mine)] = {'at': time.monotonic(), 'cle': None, 'vu': vu, 'note': True}
+            cache[(run['id'], mine)] = {'at': time.monotonic(), 'top': top, 'cle': None, 'vu': vu, 'note': True}
             return deepcopy(vu)
 
         if not str(root).strip():       # « git -C '' » would read the current folder, another project
@@ -3776,11 +3775,17 @@ class Orchestrator:
         try:
             found, top = ask('rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
             top = top.strip()
-            if not found or not top:
-                return unknown('', 'Version actuelle du projet illisible.')
+        except (RuntimeError, OSError) as exc:
+            return unknown('', clip(f'Git illisible : {exc}', 300))
+        if not found or not top:
+            return unknown('', 'Version actuelle du projet illisible.')
+        # Kept by (mission, HEAD): another version of the project is always read again, even within RECONCILED_S.
+        if said and said.get('top') == top and time.monotonic() - said['at'] < RECONCILED_S:
+            return deepcopy(said['vu'])
+        try:
             listed = self.runs.runs(run['project_id']) if run.get('project_id') else []
-        except (RuntimeError, OSError, sqlite3.Error) as exc:
-            return unknown('', clip(f'Git ou les missions sont illisibles : {exc}', 300))
+        except sqlite3.Error as exc:
+            return unknown(top, clip(f'Les missions sont illisibles : {exc}', 300))
         # Another mission recording a proof, or this one changing, is a new reading even with the same HEAD.
         signature = hashlib.sha256(json.dumps(
             [[r.get(k) for k in ('id', 'state', 'base_sha', 'head_sha', 'tests', 'review', 'baseline', 'controls')]
@@ -3805,9 +3810,9 @@ class Orchestrator:
             return unknown(top, clip(f'Git illisible : {exc}', 300))
         if not manner:
             vu = {'presence': False, 'maniere': '', 'head': top, 'raison': 'Le travail de la mission n’est pas dans le projet.'}
-            cache[(run['id'], mine)] = {'at': time.monotonic(), 'cle': (top, signature), 'vu': vu, 'note': True}
+            cache[(run['id'], mine)] = {'at': time.monotonic(), 'top': top, 'cle': (top, signature), 'vu': vu, 'note': True}
             return deepcopy(vu)
-        files = []
+        files, broken = [], []
 
         def mission_files():
             """What the mission changed, base_sha..head_sha, both sides of a rename included."""
@@ -3819,7 +3824,15 @@ class Orchestrator:
             return files[0]
 
         def valable(version):
-            """telemetrie.reconcile's three conditions, from Git alone."""
+            """telemetrie.reconcile's three conditions, from Git alone. A Git reading that fails is remembered: the whole
+            reconciliation is then « non vérifiable », never a conclusion noted or kept."""
+            try:
+                return validity(version)
+            except (RuntimeError, OSError) as exc:
+                broken.append(exc)
+                raise
+
+        def validity(version):
             full = known(version)
             if not full:
                 return telemetrie.STALE, 'Version absente de l’historique du projet.'
@@ -3847,8 +3860,12 @@ class Orchestrator:
             # Never an absence of gaps: the work is there, what is left is unknown.
             vu.update(resolue=False, leves=[], restants=[], refusees=[], illisibles=0, conclusion='',
                       erreur=clip(f'Preuves illisibles : {exc}', 300))
+        if broken:      # Git unreadable while a proof was checked: displayed and noted as before, read again later
+            return unknown(top, clip(f'Git illisible : {broken[0]}', 300))
         noted = self._note_rapprochement(run['id'], mine, top, vu['conclusion'])
-        cache[(run['id'], mine)] = {'at': time.monotonic(), 'cle': (top, signature), 'vu': vu, 'note': noted}
+        # A reading error is never kept under the durable key: it is read again once RECONCILED_S has passed.
+        cle = None if vu.get('erreur') else (top, signature)
+        cache[(run['id'], mine)] = {'at': time.monotonic(), 'top': top, 'cle': cle, 'vu': vu, 'note': noted}
         return deepcopy(vu)
 
     def _note_rapprochement(self, run_id, mine, top, conclusion):

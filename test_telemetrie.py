@@ -854,3 +854,56 @@ def test_unreadable_git_absent_work_or_another_state_leave_the_journal_as_it_was
     assert engine.rapprochement({**store.run(m), 'head_sha': store.run(m)['base_sha']}) is None
     assert engine.rapprochement({**store.run(m), 'head_sha': ''}) is None
     assert noted(store, m) == []
+
+
+@pytest.mark.parametrize('words', [['-ksmoke'], ['-mfast'], ['-qk', 'smoke'], ['-k=smoke'], ['-vmslow']])
+def test_a_selection_attached_to_its_option_never_proves_a_whole_file(words):
+    run, steps = rounds([])
+    run['review'] = {'commit': '1', 'verdict': 'approved',
+                     'criteria': [{'criterion': 'Les tests test_decision.py réussissent', 'status': 'unverified'}]}
+    found = telemetrie.gaps(run, steps)
+    argv = ['python', '-m', 'pytest', '-q', 'test_decision.py', *words]
+    selected = {'command': ' '.join(argv), 'argv': argv, 'status': 'passed', 'output': '1 passed, 1 deselected in 1.0s'}
+    done = telemetrie.reconcile(found, [proof('tests', 'v', selected)], valid)
+    row, = done['restants']
+    assert not done['resolue'] and not done['leves'] and row['raison'].endswith(': test_decision.py.')
+    argv = ['python', '-m', 'pytest', '-q', '-x', '-rfE', 'test_decision.py']      # an option's value is no selection
+    whole = dict(passing('test_decision.py'), command=' '.join(argv), argv=argv)
+    assert telemetrie.reconcile(found, [proof('tests', 'v', whole)], valid)['resolue']
+
+
+def test_a_new_head_is_read_at_once_and_a_reading_error_is_never_kept(project, monkeypatch):
+    import sqlite3
+
+    store, engine, m, root = project['store'], project['engine'], project['m'], project['root']
+    real_run, real_git = store.run, orchestrator._git_answer
+
+    def flaky(run_id):
+        if run_id == project['o']:
+            raise sqlite3.Error('base occupée')
+        return real_run(run_id)
+
+    monkeypatch.setattr(store, 'run', flaky)        # the source of the proof cannot be read for a moment
+    assert engine.rapprochement(real_run(m))['erreur'].startswith('Preuves illisibles')
+    monkeypatch.setattr(store, 'run', real_run)
+    assert engine.rapprochement(store.run(m))['resolue']       # same HEAD, same records: read again, never the error
+    assert len(noted(store, m)) == 1
+
+    def no_diff(where, *args):
+        if args[0] == 'diff':
+            raise RuntimeError('git diff : verrou')
+        return real_git(where, *args)
+
+    engine._rapproches.clear()
+    monkeypatch.setattr(orchestrator, '_git_answer', no_diff)   # Git fails while a proof is checked
+    unknown = engine.rapprochement(store.run(m))
+    assert unknown['presence'] is None and 'Git illisible' in unknown['raison']
+    monkeypatch.setattr(orchestrator, '_git_answer', real_git)
+    assert engine.rapprochement(store.run(m))['resolue'] and len(noted(store, m)) == 1
+
+    monkeypatch.setattr(orchestrator, 'RECONCILED_S', 1000.0)
+    assert engine.rapprochement(store.run(m))['resolue']
+    commit(root, 'calc.py', 'v2\n')         # within the delay, but another HEAD: its proof is stale at once
+    moved = engine.rapprochement(store.run(m))
+    assert not moved['resolue'] and moved['head'] == git_in(root, 'rev-parse', 'HEAD')
+    assert len(noted(store, m)) == 2

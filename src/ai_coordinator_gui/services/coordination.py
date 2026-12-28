@@ -2569,9 +2569,12 @@ class CoordinationService:
             rapproche = self.rapprochement(run)
             if dit := self.dit_rapprochement(rapproche):
                 # Le même calcul que _restes et Structure ; la mission n'est ni close ni modifiée sans l'utilisateur.
-                titre = "Résolue hors de l'application" if rapproche.get("resolue") else "Travail déjà dans votre projet"
+                resolue = bool(rapproche.get("resolue")) and not rapproche.get("erreur")
+                titre = "Résolue hors de l'application" if resolue else "Travail déjà dans votre projet"
+                # « Rien n'est à refaire » seulement pour une résolution établie : sinon les écarts restants sont à vérifier.
+                suite = ("Rien n'est à refaire. " if resolue else "") + "La mission reste en attente de votre décision."
                 return {"kind": "decision", "title": titre, "live": False, "action": "Votre décision",
-                        "lines": [dit[:1].upper() + dit[1:] + ".", "Rien n'est à refaire. La mission reste en attente de votre décision."]}
+                        "lines": [dit[:1].upper() + dit[1:] + ".", suite]}
             return {"kind": "decision", "title": "Votre décision est nécessaire", "live": False,
                     "action": "Votre décision", "lines": [self.decision(run)["situation"]]}
         return {"kind": "fin", "title": "", "live": False, "action": "Aucune", "lines": [message]}

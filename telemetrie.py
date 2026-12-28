@@ -883,6 +883,7 @@ SETTLED = ('corrigé', 'levé')       # proven, or set apart by the current cont
 # Options that take a value, and selections that run only a part of what is named, as orchestrator._uncovered reads them.
 OPTION_VALUES = ('-k', '-m', '-p', '-c', '-n', '-o', '-W', '--deselect', '--ignore')
 SELECTIONS = ('-k', '-m', '--lf', '--last-failed', '--deselect', '--collect-only', '--co', '--collectonly')
+SHORT_VALUES = 'pcnoWr'     # short pytest options whose value may be attached to them in the same word
 TEST_FILE = re.compile(r'(?<![\w./-])(?:[\w.-]+/)*(?:test_[\w.-]*|[\w.-]*_test)\.py\b')
 
 
@@ -944,10 +945,24 @@ def _whole_files(result):
     if start is None:
         return set()
     words = [str(w).replace('\\', '/') for w in argv[len(start):]]
-    if any(w.split('=')[0] in SELECTIONS for w in words):
+    if any(_selects(w) for w in words):
         return set()
     return {w.removeprefix('./').casefold() for before, w in zip(['', *words], words)
             if not w.startswith('-') and before not in OPTION_VALUES and '::' not in w and w.endswith('.py')}
+
+
+def _selects(word):
+    """A pytest word that runs only a part of what is named: « -k x », « -k=x », and the short forms with their value
+    attached or grouped with other flags (« -ksmoke », « -mfast », « -qk »)."""
+    if word.split('=')[0] in SELECTIONS:
+        return True
+    if word.startswith('-') and not word.startswith('--'):
+        for letter in word[1:]:
+            if letter in 'km':
+                return True
+            if letter in SHORT_VALUES:      # what follows is that option's value, not other flags
+                return False
+    return False
 
 
 def _validity(valable, version, seen):
