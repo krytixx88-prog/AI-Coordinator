@@ -211,6 +211,8 @@ class ScopingView(QWidget):
         self._cadres: dict[int, QFrame] = {}
         self._statut = self._details = None
         self._bloque = self._seul = False
+        self._clic_gratuit = None
+        self._gratuit_parent = ""
         self._annonce_pour: tuple | None = None     # (souhait lu, niveau, projet) de la dernière annonce
         self._runner = TaskRunner(self)
         self._timer = QTimer(self)
@@ -459,6 +461,14 @@ class ScopingView(QWidget):
             self._dernier = chain[-1] if chain else None
         elif self._dernier is None or self._dernier["decision"] == "approved":
             chain = []          # une nouvelle demande : l'ancienne conversation n'en fait pas partie
+        from reflection import contrainte_cadrage
+        from agents import voeu_gratuit
+
+        self._gratuit_parent = ""
+        if self._reponse() and chain:
+            self._gratuit_parent = contrainte_cadrage(self._dernier, {f["id"]: f for f in chain})
+            if self._dernier.get("correction_stricte") or voeu_gratuit(self._dernier.get("reason")) == "exigence":
+                self._gratuit_parent = "exigence"
         self.projet_label.setText(self._projet.name if self._projet else "Aucun projet actif")
         if not chain and not self._envoye:
             accueil = Synthese()
@@ -802,17 +812,24 @@ class ScopingView(QWidget):
     def _annoncer(self) -> None:
         """Dit avant l'envoi ce qui sera fait d'une IA gratuite demandée. À chaque frappe, seule la lecture des mots
         tourne ; l'état des IA n'est relu que si le souhait lu, le niveau qu'il demande ou le projet change."""
-        from reflection import cle_annonce
+        from reflection import niveau_voeu
+        from agents import appliquer_voeu
 
         texte = self.idee_edit.toPlainText()
         service = self._vm.coordination
         projet = self._projet.coordination_id if self._projet is not None else None
-        cle = (*cle_annonce(texte), projet)
+        contexte = (self._projet.project_id if self._projet else None,
+                    self._dernier["id"] if self._reponse() else None, texte)
+        if self._clic_gratuit and self._clic_gratuit[0] != contexte:
+            self._clic_gratuit = None
+        choix = self._clic_gratuit[1] if self._clic_gratuit else None
+        voeu = appliquer_voeu(self._gratuit_parent, texte, choix)
+        cle = (voeu, niveau_voeu(voeu, texte), contexte[:2])
         if cle == self._annonce_pour:
             return
         self._annonce_pour = cle
         self.gratuit_choix.setVisible(cle[0] == "ambigu")
-        dit = service.annonce(projet or "", texte) if cle[0] and service is not None else ""
+        dit = service.annonce(projet or "", texte, voeu=voeu) if voeu and service is not None else ""
         if cle[0] == "ambigu" and not dit:
             from agents import GRATUIT_QUESTION
 
@@ -825,7 +842,12 @@ class ScopingView(QWidget):
         if not self.idee_edit.isEnabled():
             return
         texte = self.idee_edit.toPlainText()
-        self.idee_edit.setPlainText(f"{texte.rstrip()}\n{phrase}" if texte.strip() else phrase)
+        from agents import GRATUIT_BOUTONS
+
+        reponse = f"{texte.rstrip()}\n{phrase}" if texte.strip() else phrase
+        choix = dict(zip((p for _, p in GRATUIT_BOUTONS), ("exigence", "preference", "pas_consigne")))[phrase]
+        self._clic_gratuit = ((self._projet.project_id, self._dernier["id"] if self._reponse() else None, reponse), choix)
+        self.idee_edit.setPlainText(reponse)
         self.idee_edit.moveCursor(QTextCursor.MoveOperation.End)
         self.idee_edit.setFocus()
 
@@ -1105,10 +1127,13 @@ class ScopingView(QWidget):
         project_id = self._projet.project_id
         if not follow_up:
             self._vm.save_intent_draft(project_id, message)
+        options = {}
+        if self._clic_gratuit and message == self._avec_choix(self.idee_edit.toPlainText()):
+            options["choix_gratuit"] = self._clic_gratuit[1]
         self._envoye = message
         self._lancer("Le coordinateur lit le projet et réfléchit",
                      lambda: self._vm.poursuivre_cadrage(
-                         project_id, message, previous["id"] if follow_up else None),
+                         project_id, message, previous["id"] if follow_up else None, **options),
                      self._reflexion_terminee, suivre=True,
                      suite="Ensuite : une proposition à relire ici. Rien ne sera modifié avant votre accord.")
         if self._runner.busy():

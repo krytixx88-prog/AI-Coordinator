@@ -638,7 +638,7 @@ class MissionsView(QWidget):
             self.choices_layout.addWidget(constat(phrase(point), "status_wait"))
         if len(found["points"]) > 3:
             self.choices_layout.addWidget(label(f"Et {len(found['points']) - 3} autres, plus bas dans « Résultat du contrôle ».", "muted"))
-        names = {k: text for k, text, *_ in found["choix"]}
+        names = {"wait": "Laisser en attente", **{k: text for k, text, *_ in found["choix"]}}
         self.choices_layout.addWidget(label(f"Conseillé : {names[found['conseil']]}. {found['raison']}", "cardTitle"))
         for name, text, quotas, qualite, suite in found["choix"]:
             self.choices_layout.addWidget(label(text, "cardTitle" if name == found["conseil"] else ""))

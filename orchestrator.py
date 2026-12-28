@@ -28,12 +28,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
 
-from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema, gratuit_strict, voeu_gratuit
+from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema, appel_autorise
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
 from framing import conversation
 from local_history import active, bring, dials, merge, prefix, record, source
-from reflection import git, head, niveau_voeu, outside
+from reflection import contrainte_cadrage, git, head, niveau_voeu, outside
 import toolbox
 from toolbox import findings
 import fiabilite
@@ -1777,7 +1777,7 @@ class Orchestrator:
             settings = git_settings(cwd)
             try:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
-                result = ready.watched(self._watch(step['id'])).run(sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
+                result = appel_autorise(ready.watched(self._watch(step['id'])), voeu, sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost)
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
@@ -2567,9 +2567,11 @@ class Orchestrator:
     def _voeu(self, run):
         """(wish, level of the plan) from the user's own messages of the mission's framing, never from its payload."""
         framing = self._framing(run['framing_id'])
-        said = [*conversation(self.store, framing['project_id'], framing['parent_id']), framing['idea']]
-        voeu = gratuit_strict(voeu_gratuit(*said))     # still undecided in an old mission: required
-        return voeu, niveau_voeu(voeu, said[0])
+        rows = {f['id']: f for f in self.store.framings(framing['project_id'])} if framing['parent_id'] else {}
+        voeu = contrainte_cadrage(framing, rows)
+        while framing['parent_id']:
+            framing = rows[framing['parent_id']]
+        return voeu, niveau_voeu(voeu, framing['idea'])
 
     def _wish(self, run):
         """The user's own words, before any framing added its precisions."""
@@ -3329,7 +3331,9 @@ class Orchestrator:
         details, lines = lines, first
         if forced:
             lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
-        lines += ['', '## Contrôle', '', review.get('summary', ''), '',
+        restants = sum(c['status'] != 'met' for c in review.get('criteria', []))
+        bilan = f'{restants} critère(s) sans validation.' if restants else review.get('summary', '')
+        lines += ['', '## Contrôle', '', bilan, '',
                   'Contrôle indépendant.' if review.get('independent') else
                   'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
                   'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']

@@ -46,6 +46,10 @@ class Store:
                     child_id TEXT PRIMARY KEY REFERENCES framings(id),
                     parent_id TEXT NOT NULL UNIQUE REFERENCES framings(id))""")
                 db.execute('PRAGMA user_version=4')
+            db.execute("""CREATE TABLE IF NOT EXISTS framing_finance(
+                framing_id TEXT PRIMARY KEY REFERENCES framings(id),
+                gratuit TEXT CHECK(gratuit IN ('','preference','exigence')),
+                correction_stricte INTEGER NOT NULL DEFAULT 0)""")
 
     def decide_framing(self, framing_id, decision, actor, reason, answers=None):
         """Record one explicit decision on an immutable draft.
@@ -79,7 +83,13 @@ class Store:
         """Replace a correction request that has not produced a revision yet."""
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError('Reason required')
+        from agents import voeu_gratuit
         with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            old = db.execute('SELECT reason FROM framing_decisions WHERE framing_id=?', (framing_id,)).fetchone()
+            if old and voeu_gratuit(old[0]) == 'exigence':
+                db.execute("""INSERT INTO framing_finance(framing_id,correction_stricte) VALUES(?,1)
+                    ON CONFLICT(framing_id) DO UPDATE SET correction_stricte=1""", (framing_id,))
             changed = db.execute("""UPDATE framing_decisions SET reason=? WHERE framing_id=?
                 AND decision='correction' AND framing_id NOT IN
                 (SELECT parent_id FROM framing_revisions)""", (reason, framing_id)).rowcount
@@ -119,7 +129,7 @@ class Store:
     # Produced by advanced coordinators; absent from older drafts.
     OPTIONAL_FRAMING_FIELDS = ('proposal', 'critique', 'tools', 'method', 'choices', 'etapes')
 
-    def add_framing(self, project_id, idea, payload, *, parent_id=None):
+    def add_framing(self, project_id, idea, payload, *, parent_id=None, gratuit=None):
         """Persist a draft only; never create or assign a mission."""
         if not isinstance(idea, str) or not idea.strip():
             raise ValueError('Idea required')
@@ -148,6 +158,8 @@ class Store:
                     raise ValueError('Parent already revised')
             db.execute('INSERT INTO framings(id,project_id,idea,payload) VALUES(?,?,?,?)',
                        (key, project_id, idea, json.dumps(payload, ensure_ascii=False)))
+            if gratuit is not None:
+                db.execute('INSERT INTO framing_finance(framing_id,gratuit) VALUES(?,?)', (key, gratuit))
             if parent_id is not None:
                 db.execute('INSERT INTO framing_revisions VALUES(?,?)', (key,parent_id))
         return key
@@ -156,8 +168,9 @@ class Store:
         with self.transaction() as db:
             db.row_factory = sqlite3.Row
             rows = [dict(row) for row in db.execute(
-                """SELECT f.*, r.parent_id, d.decision, d.actor, d.reason,
+                """SELECT f.*, g.gratuit, g.correction_stricte, r.parent_id, d.decision, d.actor, d.reason,
                     d.created_at AS decided_at FROM framings f
+                    LEFT JOIN framing_finance g ON g.framing_id=f.id
                     LEFT JOIN framing_revisions r ON r.child_id=f.id
                     LEFT JOIN framing_decisions d ON d.framing_id=f.id
                     WHERE f.project_id=? ORDER BY f.rowid""", (project_id,))]

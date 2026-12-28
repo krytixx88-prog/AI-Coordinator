@@ -633,6 +633,8 @@ _PRODUIT_PROCHE = re.compile(rf"\b{_OBJET}\s+(?:[\w']+\s+){{0,2}}?(?:soit|soient
 # The same, up to the end of the word: masked so the rest of the clause is still read (« Utilise uniquement des IA
 # gratuites pour corriger la page payante » requires).
 _PRODUIT_MASQUE = tuple(re.compile(rf"(?:{motif.pattern})\w*") for motif in (_PRODUIT_ACCOLE, _PRODUIT_PROCHE))
+_ARGENT = re.compile(r"\b(?:euros?|centimes?|budgets?|facture(?:e?s?)|debours\w*|abonnements?|quotas?|depenses?)\b")
+_ELEMENT = re.compile(rf"\b{_OBJET}\b")
 _PRODUIT_SUJET = re.compile(
     r"(?:(?:alors|donc|aussi|enfin)\s+)?(?:(?:le|la|les|l'|un|une|des|mon|ma|mes|ton|ta|tes|notre|nos|votre|vos|son|sa"
     rf"|ses|leur|leurs|ce|cet|cette|ces|chaque|tout|toute|tous|toutes|aucun|aucune)\b\s*(?:[\w']+\s+)?{_OBJET}\b"
@@ -644,7 +646,7 @@ _INSTRUMENT = re.compile(r"(?:\b(?:avec|par|via|grace a|a l'aide de|au moyen de)
                          rf"|{_TRAVAIL}"
                          r"|\ben\s+(?:ne\s+|n')?(?:utilisant|employant|prenant|passant par|recourant a|faisant appel a"
                          r"|te limitant a|vous limitant a)\b"
-                         r"|\bsans\s+(?:utiliser|employer|prendre|passer par|recourir a|faire appel a)\b")
+                         rf"|\bsans\s+(?:(?:aucune?\s+)?{_NOM_IA}|utiliser|employer|prendre|passer par|recourir a|faire appel a)\b")
 _SUJET_TRAVAIL = re.compile(rf"\b{_NOM_IA}\b|\bintelligences? artificielles?\b|{_TRAVAIL}"
                             r"|\b(?:ce travail|cette mission|cette tache|cette etape|ce lot|ce cadrage)\b")
 # The negation: « ne … pas », « aucun », « sans »… but never « ne … que », which restricts.
@@ -660,6 +662,7 @@ _SE_LIMITER = re.compile(r"\b(?:limite toi|limitez vous|limitons nous|te limiter
 _LIANT = frozenset("une un des les le la l du de d aux au a avec par pour en ia ias modele modeles llm llms agent agents "
                    "intelligence intelligences artificielle artificielles qui soient soit sont est toi te vous utiliser "
                    "employer prendre que qu".split())
+_NOMS_AGENTS = frozenset(a['id'] for a in ressources.raccordes())
 _SOUPLE = re.compile(r"\b(?:si (?:c'est )?possible|autant que (?:possible|tu peux|vous pouvez)|dans la mesure du possible"
                      r"|de preference|preferablement|preferentiellement|idealement|dans l'ideal|si tu peux"
                      r"|si vous pouvez|si on peut|quand c'est possible|plutot)\b")
@@ -691,7 +694,7 @@ def _accole(c, motifs, mention):
         for m in motif.finditer(c):
             entre = (c[m.end():mention.start()] if m.end() <= mention.start() else
                      c[mention.end():m.start()] if m.start() >= mention.end() else '')
-            if all(w in _LIANT for w in re.findall(r"\w+", entre)):
+            if all(w in _LIANT or w in _NOMS_AGENTS for w in re.findall(r"\w+", entre)):
                 return True
     return False
 
@@ -709,28 +712,27 @@ def _seul_repere(c):
 
 def _voeu_proposition(c):
     """'exigence', 'preference', 'leve', 'ambigu' or '' for one clause: its subject, sense and strength."""
+    for motif in _PRODUIT_MASQUE:
+        c = motif.sub(' objet ', c)
     gratuit, payant = _GRATUIT.search(c), _PAYANT.search(c)
-    if not (gratuit or payant):
-        return ''
-    # The subject: the product to build (a page, an offer, its users…) says nothing about the agents of this work;
-    # masked, what the rest of the clause says of the agents is still read.
-    if any(motif.search(c) for motif in _PRODUIT_MASQUE):
-        for motif in _PRODUIT_MASQUE:
-            c = motif.sub(' objet ', c)
-        return _voeu_proposition(' '.join(c.split()))
-    if _PRODUIT_SUJET.match(c):
-        moyen = _INSTRUMENT.search(c)
-        if moyen is None:
-            return ''
-        # The means said after the verb are read on their own: « Ajoute des tests en utilisant uniquement des IA
-        # gratuites » requires; « Ajoute un bouton avec une IA gratuite » stays undecided (which one?).
-        return _voeu_proposition(c[moyen.start():]) or 'ambigu'
+    travail = _SUJET_TRAVAIL.search(c)
     nie = _NIE.search(c)
-    restreint = gratuit is not None and _accole(c, (_RESTREINT, _SE_LIMITER), gratuit)
-    if _LEVE.search(c) and not restreint:                    # « … uniquement des IA gratuites, peu importe la tâche »
+    refus = nie or _REFUS.search(c)
+    moyen = _INSTRUMENT.search(c)
+    if not (gratuit or payant):
+        if _ARGENT.search(c) and (travail or refus and not _PRODUIT_SUJET.search(c)):
+            return 'ambigu'
+        return ''
+    if _PRODUIT_SUJET.match(c):
+        return _voeu_proposition(c[moyen.start():]) if moyen else ''
+    if not moyen and _ELEMENT.search(c) and not re.search(_TRAVAIL, c):
+        return ''
+    restreint = gratuit and _accole(c, (_RESTREINT, _SE_LIMITER), gratuit)
+    if _LEVE_BESOIN.search(c) or (nie and _SE_LIMITER.search(c) and not (gratuit and _accole(c, (_RESTREINT,), gratuit))
+                                   and nie.start() < _SE_LIMITER.search(c).start()):
+        return 'leve' if gratuit else 'preference'
+    if _LEVE.search(c) and not restreint and not (payant and refus):
         return 'leve'
-    if _LEVE_BESOIN.search(c) or (nie and _SE_LIMITER.search(c)):
-        return 'leve' if gratuit else 'preference'           # « pas besoin d'IA payante »: a free one will do
     if _CONDITION.match(c) and not _SOUPLE.match(c):
         return 'ambigu'                                      # « S'il y a une IA gratuite, … »: a wish or a test?
     avant = c[:gratuit.start()] if gratuit else ''
@@ -740,6 +742,8 @@ def _voeu_proposition(c):
     if gratuit:
         # The negation bears on the free agents themselves, unless a restriction touches them: it then bears on
         # what comes before (« N'oublie pas d'utiliser uniquement des IA gratuites »).
+        if nie and _NIE.search(c[nie.end():gratuit.start()]) and not payant:
+            return 'ambigu'
         if _NIE.search(avant) and not restreint:
             return 'leve'
         if _SOUPLE.search(c):
@@ -755,7 +759,7 @@ def _voeu_proposition(c):
         return 'ambigu'                                      # « Ce ne doit pas être payant »: the work or the product?
     if nie or _REFUS.search(c):                              # paid agents, or paying, refused
         # « pour éviter les frais » is the reason of the refusal, never a weaker one
-        return 'preference' if _SOUPLE.search(c) or _PREFERE.search(c) else 'exigence'
+        return 'preference' if _SOUPLE.search(c) or _PREFERE.search(c[:payant.start()]) else 'exigence'
     if _EVITE.search(c):
         return 'preference'                                  # « Évite les IA payantes »
     if _PERMIS.search(c) or _RESTREINT.search(c):
@@ -764,24 +768,15 @@ def _voeu_proposition(c):
 
 
 def _tranche(dits, phrase=False):
-    """One reading from readings in order. « Pas une consigne » makes what comes before it count for nothing (an
-    exigence, which already settled the message, excepted); an exigence anywhere, or a preference or a lifting after
-    the last ambiguity, settles it; then the last lifting cancels, an exigence wins over a preference. Inside a
-    sentence, a lifting after a wish (« …, mais une payante convient ») is a preference."""
-    dits = [d for d in dits if d]
-    while 'pas_consigne' in dits:
-        i = dits.index('pas_consigne')
-        dits = [d for d in dits[:i] if d == 'exigence'] + dits[i + 1:]
-    if 'ambigu' in dits:
-        dernier = len(dits) - 1 - dits[::-1].index('ambigu')
-        if 'exigence' not in dits and not {'preference', 'leve'} & set(dits[dernier + 1:]):
-            return 'ambigu'
-        dits = [d for d in dits if d != 'ambigu']
-    if not dits:
-        return ''
-    if dits[-1] == 'leve':
-        return 'preference' if phrase and {'exigence', 'preference'} & set(dits) else 'leve'
-    return 'exigence' if 'exigence' in dits else 'preference'
+    """Combine the clauses of a sentence or the sentences of a message in reading order."""
+    if 'exigence' in dits:
+        return 'exigence'
+    resultat = ''
+    for dit in filter(None, dits):
+        if dit == 'leve' and phrase and resultat == 'preference':
+            continue
+        resultat = dit
+    return resultat
 
 
 def _voeu_phrase(phrase):
@@ -789,7 +784,7 @@ def _voeu_phrase(phrase):
     plate = ' '.join(_plat(phrase).split())
     if plate in _BOUTONS:
         return _BOUTONS[plate]
-    if not (_GRATUIT.search(plate) or _PAYANT.search(plate)):
+    if not (_GRATUIT.search(plate) or _PAYANT.search(plate) or _ARGENT.search(plate)):
         return ''
     # A marker alone (« si possible ») goes with the clause about free agents beside it, never across another
     # clause: in « Si possible, corrige le bug, mais n'utilise jamais d'IA payante » it bears on the bug.
@@ -797,7 +792,7 @@ def _voeu_phrase(phrase):
     for c in _PROPOSITION.split(plate):
         c = c.strip()
         c = c[_POLI.match(c).end():].strip()
-        if _GRATUIT.search(c) or _PAYANT.search(c):
+        if _GRATUIT.search(c) or _PAYANT.search(c) or _ARGENT.search(c):
             propositions.append(' '.join((*attente, c)))
             attente, ferme = [], False
         elif c and _seul_repere(c):
@@ -815,28 +810,34 @@ def _voeu_message(text):
 
 
 def voeu_gratuit(*messages):
-    """'', 'preference', 'exigence' or 'ambigu': what the user's own messages ask about free agents.
-
-    Each clause is read for its subject (the agents, models or spending of this work, or the product to build:
-    page, button, offer, its users, « essai gratuit »…), its sense (free wanted, paid refused, constraint lifted)
-    and its strength: a restriction touching the words about free agents (uniquement, seulement, que des,
-    ne … que, limite-toi, before or after the noun) or a refusal of paid agents (aucune, pas de, jamais) is an
-    'exigence'; « privilégie », « si possible », « de préférence », « évite » a 'preference'; « pas besoin »,
-    « ne te limite pas », « peu importe », paid agents allowed lift it. A negation bears only on its own clause,
-    and on the free agents only when it comes before them. Talking of free or paid agents without a clear
-    subject or strength (« Il faut que ce soit gratuit ») is 'ambigu', never nothing.
-
-    In one message, an exigence anywhere, or a preference or a lifting after the last ambiguity, settles it; the
-    sentence of the « Pas une consigne » button makes what comes before it count for nothing (an exigence excepted).
-    Between messages the last one saying something wins, an ambiguous one included; a lifting gives ''. Quoted
-    text, bullets and polite openings are ignored, an « IA locale » is free. Pure and fast, read at each keystroke: no AI, no file.
-    """
+    """Read the wording alone. Across messages return the last expressed wish (historical API)."""
     wish = ''
     for message in messages:
         found = _voeu_message(message) if isinstance(message, str) else ''
-        if found:
+        if found and found != 'pas_consigne':
             wish = '' if found == 'leve' else found
     return wish
+
+
+def appliquer_voeu(precedent, message, choix=None):
+    """Apply a UI decision separately from the editable message. A textual relaxation requires a click."""
+    lecture = _voeu_message(message)
+    if lecture == 'exigence':
+        return lecture
+    if choix is not None:
+        return {'exigence': 'exigence', 'preference': 'preference', 'pas_consigne': ''}[choix]
+    if precedent == 'exigence':
+        return 'ambigu' if lecture else precedent
+    if lecture == 'pas_consigne':
+        return precedent
+    return '' if lecture == 'leve' else lecture or precedent
+
+
+def appel_autorise(agent, gratuit, *args, **kwargs):
+    """Last check on the actual adapter, including relays, before it can spend anything."""
+    if gratuit_strict(gratuit) == 'exigence' and getattr(agent, 'subscription', None) is not False:
+        raise AgentError('unavailable', EXIGENCE + 'en attente d’une IA gratuite autorisée.')
+    return agent.run(*args, **kwargs)
 
 
 @dataclass(frozen=True)
