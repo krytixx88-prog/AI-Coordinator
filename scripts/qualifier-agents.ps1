@@ -81,6 +81,8 @@ $env:AI_COORD_QUAL_AGENTS = ($Agents -join ',')
 $env:AI_COORD_QUAL_LIVE = $(if ($RunLive) { '1' } else { '0' })
 $env:AI_COORD_QUAL_OUT = $OutputPath
 $env:PYTHONPATH = $RepoRoot
+# Les IA ne sont essayees que dans l'enceinte : sans elle elles tourneraient avec tous les droits Windows.
+$env:AI_COORDINATOR_ENCEINTE = 'mxc'
 
 $ProbeScript = @'
 import json
@@ -95,6 +97,9 @@ sys.path.insert(0, str(root))
 
 import agents
 import mxc
+
+if not mxc.enabled():
+    raise SystemExit('Enceinte inactive : aucun agent appele.')
 
 selected = [a.strip().lower() for a in os.environ.get("AI_COORD_QUAL_AGENTS", "").split(",") if a.strip()]
 run_live = os.environ.get("AI_COORD_QUAL_LIVE") == "1"

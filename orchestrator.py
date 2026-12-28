@@ -792,13 +792,20 @@ class RunStore:
         for run in self.runs():
             if run['state'] == 'delivered' and any(s['state'] == 'running' for s in self.steps(run['id'])):
                 self.close_steps(run['id'], 'completed')   # a second reading was cut short: the first one stands
-            if run['state'] not in ('queued', 'running'):
+            closed = "L'application a été fermée pendant la mission."
+            waits = json.loads(run.get('tools') or '{}').get('apres')
+            if waits and run['state'] == 'suspended' and run['message'] == closed \
+                    and not run['active_s'] and not run['resumes']:
+                # Mise en pause à tort par une version précédente : jamais démarrée, elle reprend sa place dans la file.
+                self.update_run(run['id'], state='queued', message='En file : démarrera seule à son tour.')
+                self.event(run['id'], 'Mission remise dans la file.')
                 continue
+            if run['state'] not in ('queued', 'running') or (waits and run['state'] == 'queued'):
+                continue      # une mission en file attend son tour : rien n'a été interrompu
             try:
                 with self.lock(run['id']):
                     self.close_steps(run['id'], 'pending')
-                    self.update_run(run['id'], state='suspended', running_since=None,
-                                    message="L'application a été fermée pendant la mission.")
+                    self.update_run(run['id'], state='suspended', running_since=None, message=closed)
                     self.event(run['id'], 'Mission interrompue, prête à reprendre.')
                     recovered.append(run['id'])
             except RuntimeError:

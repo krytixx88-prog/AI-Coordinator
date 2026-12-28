@@ -345,6 +345,21 @@ def test_conflicting_parallel_lots_are_redone_in_sequence(world):
     assert sh(world.root, 'show', world.runs.run(run_id)['branch'] + ':z.txt') == 'lot 0\nlot 1'
 
 
+def test_reopening_keeps_a_waiting_mission_in_line(world):
+    chain, run_id = world(Scripted('dev', build=good), Scripted('autre'))
+    world.runs.update_run(run_id, state='queued', tools=json.dumps({'apres': 'precedente'}))
+    assert world.runs.recover() == []
+    assert world.runs.run(run_id)['state'] == 'queued'
+    # Mise en pause à tort par une version précédente : remise en file, sans rien relancer.
+    world.runs.update_run(run_id, state='suspended', message="L'application a été fermée pendant la mission.")
+    assert world.runs.recover() == []
+    assert world.runs.run(run_id)['state'] == 'queued'
+    # Une mission déjà commencée reste en pause.
+    world.runs.update_run(run_id, state='suspended', active_s=12, message="L'application a été fermée pendant la mission.")
+    world.runs.recover()
+    assert world.runs.run(run_id)['state'] == 'suspended'
+
+
 def test_suspend_stop_and_recovery(world):
     control = Control()
     def slow(cwd, prompt):
