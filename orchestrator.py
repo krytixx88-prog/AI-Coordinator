@@ -907,7 +907,7 @@ def works(result):
     return result['status'] in ('passed', 'ready') or bool(result.get('failed'))
 
 
-def usable(root, commands, one, swap=True):
+def usable(root, commands, one, swap=True, select=None):
     """(results, replacement or None): each command tried, pytest only loading its tests; if one cannot start,
     the project itself tells which command would. ``one`` runs a single command."""
     def probe(argv):
@@ -925,10 +925,11 @@ def usable(root, commands, one, swap=True):
         found = detect_commands(root)
         # As found first: the interpreter in the registered command may be what is wrong. Then with that one.
         for other in (found, [[mine if argv[0] == 'python' else argv[0], *argv[1:]] for argv in found]):
-            if other and other != commands:
-                again = [probe(argv) for argv in other]
+            planned = select(other) if select else other
+            if planned and planned != commands:
+                again = [probe(argv) for argv in planned]
                 if all(map(works, again)):
-                    return again, other
+                    return again, other     # keep the general commands for the next change
     return results, None
 
 
@@ -1203,6 +1204,87 @@ def choisir_tests(root, fichiers, jalon=False):
             renamed.add(paths[0])
     changed = sorted(changed)
     return _decide(_read_project(root, changed), changed, sorted(renamed), bool(jalon), unknown)
+
+
+SCOPES = ('liees', 'elargie', 'entiere')
+
+
+def _valid_choice(choice):
+    return (isinstance(choice, dict) and choice.get('portee') in SCOPES and isinstance(choice.get('raison'), str)
+            and isinstance(choice.get('tests'), list) and all(isinstance(t, str) and _is_test(t) for t in choice['tests']))
+
+
+def _wider(before, found):
+    """Keep the widest decision and all tests acquired, even if a correction undoes a change."""
+    if not _valid_choice(before):
+        return {**found, 'portee': 'entiere', 'raison': 'Suite entière : la sélection précédente est illisible.'}
+    scope = max(before['portee'], found['portee'], key=SCOPES.index)
+    tests = sorted(set(before['tests']) | set(found['tests']))
+    for choice in (found, before):
+        if choice['portee'] == scope and (scope == 'entiere' or choice['tests'] == tests):
+            return {**choice, 'tests': tests}
+    label = 'Portée élargie' if scope == 'elargie' else 'Tests liés'
+    return {'portee': scope, 'tests': tests, 'raison': f'{label} : {_count(len(tests))} retenus au fil des changements.'}
+
+
+def _diff_choice(folder, raw):
+    """Read git diff --name-status -z -M. Even a deletion followed by a recreation must count."""
+    if not isinstance(raw, str) or (raw and not raw.endswith('\0')) or '\ufffd' in raw:
+        return choisir_tests(folder, None)
+    fields = deque(raw.split('\0')[:-1])
+    files = []
+    while fields:
+        status = fields.popleft()
+        if status == 'D' or re.fullmatch(r'R\d{1,3}', status):
+            why = 'une suppression' if status == 'D' else 'un renommage'
+            return {**choisir_tests(folder, None), 'raison': f'Suite entière : Git signale {why}.'}
+        if status not in ('A', 'M') or not fields or not fields[0] or _relative(folder, fields[0]) != fields[0]:
+            return choisir_tests(folder, None)
+        files.append(fields.popleft())
+    return choisir_tests(folder, files)
+
+
+def _automatic(run):
+    return run['commands'] == [AUTO] or (run['tools'] or {}).get('commandes_personnelles') is False
+
+
+def _test_path(folder, name):
+    """Only real files of this checkout. pytest also interprets options, response files and node ids."""
+    if (not name or name.startswith(('-', '@', '/', '\\')) or PureWindowsPath(name).drive
+            or '::' in name or _relative(folder, name) != name):
+        return False
+    try:
+        path = Path(folder) / name
+        if through_link(folder, name) or not path.is_file():
+            return False
+        with path.open('rb'):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _targeted(folder, commands, choice):
+    """Only the pytest groups made by detect_commands. unittest discover -s sets its own import root;
+    substituting file names changes that behaviour. Other tools and options keep their approved form."""
+    if not _valid_choice(choice) or choice['portee'] == 'entiere' or not commands:
+        return commands
+    first = commands[0]
+    head_ = pytest_head(first)
+    if not head_ or not (head_[1:] == ['-m', 'pytest']
+                         or len(head_) == 1 and PureWindowsPath(head_[0]).name.lower() in ('pytest', 'pytest.exe')):
+        return commands
+    start = [*head_, '-q']
+    apart = [argv[-1] for argv in commands[1:]]
+    if (first != [*start, *('--ignore=' + f for f in apart)]
+            or any(argv != [*start, f] or not _is_test(f) for argv, f in zip(commands[1:], apart))):
+        return commands
+    tests = choice['tests']
+    if not all(_test_path(folder, t) for t in set(tests) | set(apart)):
+        return commands     # never silently lose one of the retained tests
+    together = sorted(set(tests) - set(apart))
+    planned = [[*first, SAME_ROOT, *together]] if together else []
+    planned.extend(argv for argv in commands[1:] if argv[-1] in tests)
+    return planned
 
 
 DIRECT_CHARS = 1500       # beyond, a lot is large enough to deserve instructions of its own
@@ -1630,6 +1712,7 @@ class Orchestrator:
         run = self.runs.run(run_id)
         payload = self._framing(run['framing_id'])['payload']
         repo = self._prepare(run)
+        run = self._start_selection(self.runs.run(run_id), payload, repo)
         if run['baseline'] is None and (run['commands'] or self._checks(run)):
             # Free and local: done before any agent call, so a wrong command costs no quota.
             baseline = self._measure(run, control)
@@ -1747,6 +1830,44 @@ class Orchestrator:
             raise RuntimeError(f'git {args[0]} : {detail}')
         return done.stdout.decode('utf-8', 'replace')
 
+    def _start_selection(self, run, payload, repo):
+        """Decide before the first measure, even when planning will need an agent. A resume keeps the decision."""
+        if not _automatic(run):
+            return run
+        tools = run['tools'] or {}
+        previous = choice = tools.get('selection')
+        if 'selection' not in tools:
+            try:
+                plan = framed_plan(payload) if payload.get('lots') else None
+            except (TypeError, AttributeError, ValueError):
+                plan = None
+            files = [f for step in plan or [] if step['changes_files'] for f in step['files']]
+            choice = choisir_tests(repo, files or None, jalon=payload.get('jalon', False))
+        elif not _valid_choice(choice):
+            choice = _wider(choice, choisir_tests(repo, None))
+        if run['head_sha'] != run['base_sha']:
+            choice = self._reselect(repo, run['base_sha'], run['head_sha'], choice)
+        if choice != previous:
+            fields = {'tools': {**tools, 'selection': choice}}
+            # A cached success at a narrower scope cannot answer a wider decision on resume.
+            cached = run['tests'] or {}
+            wider = not _valid_choice(previous) or (previous['portee'] != 'entiere'
+                                                   and (choice['portee'] == 'entiere' or choice['tests'] != previous['tests']))
+            if wider and cached.get('commit') == run['head_sha'] and not cached.get('reprise') and not self._cut(run):
+                fields['tests'] = None
+            self.runs.update_run(run['id'], **fields)
+            return {**run, **fields}
+        return run
+
+    def _test_diff(self, repo, before, after):
+        try:
+            return self._git(repo, 'diff', '--name-status', '-z', '-M', before, after, '--')
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return None       # unknown, never an empty change
+
+    def _reselect(self, repo, before, after, choice):
+        return _wider(choice, _diff_choice(repo, self._test_diff(repo, before, after)))
+
     def _measure(self, run, control):
         """Before any agent call: do the project's tests work? A step of its own, never hidden."""
         run_id = run['id']
@@ -1766,6 +1887,8 @@ class Orchestrator:
     def _readiness(self, run, control, watch):
         """pytest only has to load its tests: a failure met later is run again on this same version."""
         commands, tools = self._planned(run, folder := self._checkout(run['id'], run['base_sha']))
+        if not commands and not tools:
+            return []
         try:
             with Enclosure(folder, run['root']) as box:
                 return self._probe_in(box, run, folder, commands, tools, control, watch)
@@ -1775,8 +1898,10 @@ class Orchestrator:
     def _probe_in(self, box, run, folder, commands, tools, control, watch):
         # A command the user chose is theirs: never swapped behind their back. Without that mark, as before.
         mine = bool((run['tools'] or {}).get('commandes_personnelles'))
+        choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
         results, found = usable(run['root'], commands, lambda words: self._sure(run, folder, words, control, watch, box=box),
-                                swap=run['commands'] != [AUTO] and not mine)
+                                swap=run['commands'] != [AUTO] and not mine,
+                                select=lambda other: _targeted(folder, other, choice))
         if mine and not all(map(works, results)):
             self.runs.event(run['id'], 'La commande de tests que vous avez choisie ne démarre pas : elle est conservée telle '
                                        'quelle, sans remplacement. Suspendez la mission pour la modifier.')
@@ -2299,9 +2424,15 @@ class Orchestrator:
         remove_tree(folder)
         self._git(repo, 'worktree', 'prune')
 
-    def _advance(self, run_id, repo):
-        sha = self._git(repo, 'rev-parse', 'HEAD').strip()
-        self.runs.update_run(run_id, head_sha=sha)
+    def _advance(self, run_id, repo, sha=None, **fields):
+        """Record the new version and its decision together, only once a parallel step has been merged."""
+        sha = sha or self._git(repo, 'rev-parse', 'HEAD').strip()
+        run = self.runs.run(run_id)
+        if _automatic(run) and sha != run['head_sha']:
+            tools = run['tools'] or {}
+            choice = self._reselect(repo, run['head_sha'], sha, tools.get('selection'))
+            fields['tools'] = {**tools, 'selection': choice}
+        self.runs.update_run(run_id, head_sha=sha, **fields)
         return sha
 
     def _build(self, run_id, payload, spec, folder, control, integrate=True):
@@ -2338,7 +2469,7 @@ class Orchestrator:
                     'text': clip(result.text, 20000), 'files': files, 'commit': sha,
                     'unplanned': [f for f in files if f not in planned]})
                 if integrate:
-                    self.runs.update_run(run_id, head_sha=sha)
+                    self._advance(run_id, folder, sha)
                 now = self._step(run_id, lot=spec['lot'])
                 for lot in spec.get('with', ()):   # same call, same commit: said on each, counted once
                     own = {f.replace('\\', '/') for f in next(s for s in run['plan'] if s['lot'] == lot)['files']}
@@ -2450,17 +2581,22 @@ class Orchestrator:
 
     def _planned(self, run, folder):
         """(approved commands, catalogue tools) to run in this checkout."""
-        return ([found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])],
-                [(check['argv'], check['name']) for check in self._checks(run)])
+        commands = [found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])]
+        if _automatic(run):
+            commands = _targeted(folder, commands, (run['tools'] or {}).get('selection'))
+        return commands, [(check['argv'], check['name']) for check in self._checks(run)]
 
     def _verify(self, run, control, watch):
-        """Tests of the changed version: the related ones first, everything next, then who broke what."""
+        """Check the changed version at the retained scope, then compare failures with the origin."""
         folder = self._checkout(run['id'], run['head_sha'])
         commands, tools = self._planned(run, folder)
         try:
             with Enclosure(folder, run['root']) as box:
                 return self._verify_in(box, run, folder, commands, tools, control, watch)
         except NoWalls as exc:
+            if self._again(run) is not None:
+                self.runs.event(run['id'], f'Reprise impossible dans l’enceinte : {redact_secrets(str(exc))}.')
+                return run['tests']['results']
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
 
     def _asked(self, run, commands):
@@ -2537,16 +2673,25 @@ class Orchestrator:
 
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
         again = self._again(run)
+        asked = self._asked(run, commands)
+        if again is not None:
+            # A command no longer available on this copy stays incomplete, even if discovery returned nothing.
+            again &= {' '.join(argv) for argv in commands} | {' '.join(argv) for argv, _ in asked}
         # Acquired for this very version: kept as they are, never run a second time.
         results = [] if again is None else [r for r in run['tests']['results'] if r['command'] not in again]
         # The whole suite was the form stopped, the related tests had passed: only the whole suite runs again.
         whole = set() if again is None else {r['command'] for r in self._cut(run) if not r.get('partial')}
         before = {r['command']: r for r in run['baseline'] or []}
+        legacy = not _automatic(run) and 'commandes_personnelles' not in (run['tools'] or {})
+        choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
+        selected = _valid_choice(choice) and choice['portee'] != 'entiere'
         for argv in commands:
             if again is not None and ' '.join(argv) not in again:
                 continue
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
-            related = [] if ' '.join(argv) in whole else self._related(run, folder, argv)
+            related = self._related(run, folder, argv) if legacy and ' '.join(argv) not in whole else []
+            targeted = (selected and head_ and argv[-1] in choice['tests']
+                        and (SAME_ROOT in argv or argv == [*head_, '-q', argv[-1]]))
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
                 result = self._sure(run, folder, words, control, watch, old, box)
@@ -2556,9 +2701,10 @@ class Orchestrator:
                     self._origin(run, folder, words, old, result, control, watch)   # the whole suite would only stop too
                 elif partial and not result.get('nouveaux'):
                     continue   # nothing broken nearby: only the whole suite proves it
-                results.append({**result, 'command': ' '.join(argv), **({'partial': True} if partial else {})})
+                results.append({**result, 'command': ' '.join(argv), **({'argv': argv} if not legacy else {}),
+                                **({'partial': True} if partial or targeted else {})})
                 break
-        for argv, url in self._asked(run, commands):
+        for argv, url in asked:
             if again is not None and ' '.join(argv) not in again:
                 continue
             self.runs.event(run['id'], f'Vérification demandée par une IA, lancée sur une copie isolée : {" ".join(argv)[:300]}')
@@ -2618,19 +2764,23 @@ class Orchestrator:
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
         failed, head_ = set(result['failed']), pytest_head(argv)
-        known = failed & set(old.get('failed', ()))
+        known = failed & set(old.get('failed', ())) if old.get('status') == 'failed' else set()
         if head_ and failed != known:
-            files = sorted({name.split('::')[0] for name in failed})
-            folder = self._checkout(run['id'], run['base_sha'])
-            present = [f for f in files if (folder / f).is_file()]
-            if present:
-                first = run_commands(folder, [([*head_, '-q', SAME_ROOT, *present], None)], control.event, watch)[0]
-                known |= failed & set(first.get('failed', ()))
-            left = sorted(failed - known)
-            folder = self._checkout(run['id'], run['head_sha'])
+            files = sorted({name.split('::')[0] for name in failed - known})
+            try:
+                folder = self._checkout(run['id'], run['base_sha'])
+                present = [f for f in files if _test_path(folder, f)]
+                if present:
+                    first = run_commands(folder, [([*head_, '-q', SAME_ROOT, *present], None)], control.event, watch)[0]
+                    if first['status'] == 'failed':
+                        known.update(n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
+            finally:
+                folder = self._checkout(run['id'], run['head_sha'])
+            present = {f for f in files if _test_path(folder, f)}
+            left = sorted(n for n in failed - known if n.split('::')[0] in present)
             alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
             unstable = left if alone.get('status') == 'passed' else (
-                sorted(set(left) - set(alone['failed'])) if alone.get('failed') else [])
+                sorted(set(left) - set(alone['failed'])) if alone.get('status') == 'failed' and alone.get('failed') else [])
         elif not head_ and old.get('status') != 'failed':
             known, unstable = set(), []
         else:
@@ -2683,7 +2833,10 @@ class Orchestrator:
             self.runs.update_step(step['id'], state='skipped', detail={
                 'text': 'Aucune commande de vérification autorisée : résultat non testé.'})
             return
-        if run['head_sha'] == run['base_sha']:
+        unchanged = run['head_sha'] == run['base_sha']
+        if not unchanged and (_automatic(run) or 'commandes_personnelles' in (run['tools'] or {})):
+            unchanged = self._test_diff(self._repo(run_id), run['base_sha'], run['head_sha']) == ''
+        if unchanged:
             self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': [
                 r for r in run['baseline'] or [] if r['status'] != 'ready']})
             self.runs.update_step(step['id'], state='skipped', detail={
@@ -3063,7 +3216,7 @@ class Orchestrator:
             nth = len((step['detail'] or {}).get('defauts', [])) + 1      # of the mission, a resume does not start again at one
             sha = self._commit(repo, files, f'Correction {nth}\n\nRéalisée par {agent.label}, '
                                f'mission {run_id[:8]}.', normalized=True)
-            self.runs.update_run(run_id, head_sha=sha, corrections=number)
+            self._advance(run_id, repo, sha, corrections=number)
             before = step['detail'] or {}
             earlier = before.get('text', '')
             self.runs.update_step(step['id'], detail={
@@ -3319,6 +3472,10 @@ class Orchestrator:
                                      + (', '.join(files[:5]) or 'plusieurs fichiers') + '. Rien n’a été modifié. Demandez au coordinateur '
                                      'de reprendre ce travail sur la version actuelle.') from None
                 joined = {**run, 'base_sha': base, 'head_sha': self._git(repo, 'rev-parse', 'HEAD').strip()}
+                if _automatic(run):
+                    tools = run['tools'] or {}
+                    choice = self._reselect(repo, run['head_sha'], joined['head_sha'], tools.get('selection'))
+                    joined['tools'] = {**tools, 'selection': choice}
                 try:
                     results = self._verify(joined, control, lambda _text=None: None) if run['commands'] or self._checks(run) else []
                 except Stopped:
@@ -3332,7 +3489,7 @@ class Orchestrator:
                     raise ValueError('Réunis, vos changements récents et la mission n’ont pas pu être vérifiés jusqu’au bout : '
                                      'vérification incomplète. Rien n’a été modifié. ' + clip(' '.join(cut), 500))
                 self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
-                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'],
+                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'], tools=joined['tools'],
                                      review={**run['review'], 'commit': joined['head_sha'], 'avant_reunion': run['head_sha']},
                                      accepted=run['accepted'] and {**run['accepted'], 'commit': joined['head_sha']})
                 files = self._git(repo, 'diff', '--name-only', '-z', base, joined['head_sha']).split('\0')

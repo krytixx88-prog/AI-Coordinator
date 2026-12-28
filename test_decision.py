@@ -615,3 +615,234 @@ def test_a_replacement_in_pause_keeps_the_provenance_of_unchanged_commands(tmp_p
     run.update(commands=[SUGGEREE], tools={})
     orchestrator.Orchestrator.set_commands(stand_in, 'r', [SUGGEREE])
     assert run['tools'] == {}                                   # nothing invented for an older mission
+
+
+# Applying the decision: real planning and comparison methods, supplied Git and command results only.
+
+PREVISION = {'lots': ['Corriger le calcul de la somme dans calc.py et conserver les résultats déjà justes.'],
+             'etapes': ['1 | standard | calc.py | -']}
+
+
+def selection_engine(root):
+    run = {'id': 'r', 'root': str(root), 'commands': [SUGGEREE], 'tools': {'commandes_personnelles': False},
+           'base_sha': 'base', 'head_sha': 'base', 'baseline': [], 'tests': None, 'plan': [], 'review': None}
+    engine = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+    engine.runs = engine_stand_in(run, [])[0].runs
+    engine.runs.steps = lambda _id: []
+    engine._checkout = lambda _id, sha: root
+    engine._repo = lambda _id: root
+    engine._git = lambda *args: pytest.fail('lecture Git imprévue')
+    engine._related = lambda *args: pytest.fail('aucune présélection supplémentaire')
+    return engine, run
+
+
+def supplied(monkeypatch, *answers):
+    seen, pending = [], list(answers)
+
+    def commands(folder, planned, *args, **kwargs):
+        (argv, tool), = planned
+        seen.append((folder, argv))
+        return [{'command': ' '.join(argv), 'output': '', 'duration_s': 2, **({'tool': tool} if tool else {}),
+                 **pending.pop(0)}]
+    monkeypatch.setattr(orchestrator, 'run_commands', commands)
+    return seen
+
+
+def verify(engine, run, root):
+    return engine._verify_in(None, run, root, *engine._planned(run, root), orchestrator.Control(), None)
+
+
+def test_selection_precedes_collection_and_keeps_the_general_command(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    monkeypatch.setattr(orchestrator, 'Enclosure', lambda *args: nullcontext())
+    seen = supplied(monkeypatch, {'status': 'passed', 'output': '2 tests collected'}, {'status': 'passed'})
+    engine._start_selection(run, PREVISION, root)
+    run['baseline'] = engine._readiness(run, orchestrator.Control(), None)
+    assert run['baseline'][0]['status'] == 'ready' and run['commands'] == [SUGGEREE]
+    aimed = [*SUGGEREE, '--rootdir=.', 'test_calc.py', 'test_other.py']
+    result, = verify(engine, run, root)
+    assert seen == [(root, [*aimed, '--collect-only']), (root, aimed)]
+    assert result['partial'] and result['argv'] == aimed and result['command'] == ' '.join(aimed)
+
+
+@pytest.mark.parametrize('payload', [{}, {'lots': ['À planifier']}, {**PREVISION, 'etapes': [None]}, {**PREVISION, 'jalon': True}])
+def test_selection_without_a_forecast_or_at_a_milestone_is_whole(tmp_path, payload):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    engine._start_selection(run, payload, root)
+    assert run['tools']['selection']['portee'] == 'entiere'
+    assert engine._planned(run, root) == ([SUGGEREE], [])
+
+
+def test_selection_probes_a_replacement_at_the_same_scope_but_saves_all_its_groups(tmp_path, monkeypatch):
+    root = tree(tmp_path, {**PROJET, 'bis/test_calc.py': 'import calc\n'})
+    engine, run = selection_engine(root)
+    run['commands'] = [['missing', '-m', 'pytest', '-q']]
+    found = [[*SUGGEREE, '--ignore=bis/test_calc.py'], [*SUGGEREE, 'bis/test_calc.py']]
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda folder: found)
+    engine._start_selection(run, {**PREVISION, 'etapes': ['1 | standard | guide.md | -']}, root)
+    tried = []
+    engine._sure = engine_stand_in(run, tried)[0]._sure
+    results = engine._probe_in(None, run, root, *engine._planned(run, root), orchestrator.Control(), None)
+    assert len(tried) == 2 and tried[-1] == [*found[0], '--rootdir=.', 'test_lecteur.py', '--collect-only']
+    assert results[0]['status'] == 'ready' and run['commands'] == found
+
+
+def test_selection_widens_at_each_integration_and_survives_correction_and_resume(tmp_path):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    engine._start_selection(run, PREVISION, root)
+    changes = iter(['M\0pkg/base.py\0', 'M\0notes.md\0', 'A\0test_unrelated.py\0', 'D\0notes.md\0', 'M\0calc.py\0'])
+
+    def diff(folder, *args):
+        assert folder == root and args[:4] == ('diff', '--name-status', '-z', '-M')
+        return next(changes)
+    engine._git = diff
+    engine._advance('r', root, 'lot')
+    expected = ['test_calc.py', 'test_other.py', 'tests/test_base.py', 'tests/test_top.py']
+    assert run['tools']['selection']['tests'] == expected
+    engine._advance('r', root, 'correction', corrections=1)
+    assert run['tools']['selection']['portee'] == 'elargie' and run['tools']['selection']['tests'] == expected
+    run['tests'] = {'commit': 'correction', 'results': [{'status': 'passed'}]}
+    engine._start_selection(run, {}, root)
+    assert run['tests'] is None and run['tools']['selection']['tests'] == sorted([*expected, 'test_unrelated.py'])
+    engine._advance('r', root, 'réunion')
+    engine._advance('r', root, 'suite')
+    assert run['tools']['selection']['portee'] == 'entiere'
+
+
+@pytest.mark.parametrize('raw', ['D\0notes.md\0', 'R097\0notes.md\0guide.md\0', 'M\0calc.py', 'M\0', 'U\0notes.md\0', None])
+def test_selection_uses_git_status_and_never_takes_an_unknown_change_for_none(tmp_path, raw):
+    root = tree(tmp_path, PROJET)
+    assert orchestrator._diff_choice(root, raw)['portee'] == 'entiere'
+
+
+def test_selection_falls_back_to_the_approved_command_on_lost_evidence(tmp_path, monkeypatch):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    engine._start_selection(run, PREVISION, root)
+    choice = run['tools']['selection']
+    for missing in ('test_disparu.py', '../test_dehors.py', '@dossier/test_options.py'):
+        invalid = {**choice, 'tests': [*choice['tests'], missing]}
+        assert orchestrator._targeted(root, run['commands'], invalid) == [SUGGEREE]
+    assert orchestrator._wider('abîmé', choice)['portee'] == 'entiere'
+    original = Path.open
+
+    def busy(path, *args, **kwargs):
+        if path.name == 'test_other.py':
+            raise PermissionError('occupé')
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'open', busy)
+    assert engine._planned(run, root) == ([SUGGEREE], [])
+
+    def unavailable(*args):
+        raise RuntimeError('git diff indisponible')
+    engine._git = unavailable
+    engine._advance('r', root, 'inconnu')
+    assert run['tools']['selection']['portee'] == 'entiere'
+
+
+def test_selection_preserves_the_detected_groups_and_catalogue(tmp_path, monkeypatch):
+    root = tree(tmp_path, {**PROJET, 'bis/test_calc.py': 'import calc\n'})
+    engine, run = selection_engine(root)
+    main = [*SUGGEREE, '--ignore=bis/test_calc.py']
+    separate = [*SUGGEREE, 'bis/test_calc.py']
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda folder: [main, separate])
+    run['commands'] = [orchestrator.AUTO]
+    run['tools']['checks'] = [{'name': 'Ruff', 'argv': ['ruff', 'check'], 'only': '.py'}]
+    engine._start_selection(run, PREVISION, root)
+    checks = [(['ruff', 'check'], 'Ruff')]
+    assert engine._planned(run, root) == ([[*main, '--rootdir=.', 'test_calc.py', 'test_other.py'], separate], checks)
+    run['tools']['selection'] = orchestrator.choisir_tests(root, ['bis/test_calc.py'])
+    assert engine._planned(run, root) == ([separate], checks)
+    run['tools']['selection'] = orchestrator.choisir_tests(root, ['notes.md'])
+    assert engine._planned(run, root) == ([], checks)
+
+
+def test_selection_leaves_personal_and_incompatible_commands_alone(tmp_path, monkeypatch):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    engine._start_selection(run, PREVISION, root)
+    for commands in ([['python', '-m', 'unittest', 'discover', '-s', 'tests']], [['npm', 'run', 'build'], ['npm', 'test']],
+                     [['node', '--test']], [['cargo', 'test']], [['go', 'test', './...']], [[*SUGGEREE, '-k', 'rapide']]):
+        run['commands'] = commands
+        assert engine._planned(run, root) == (commands, [])
+    run['tools']['commandes_personnelles'] = True
+    run['commands'] = [SUGGEREE, [*SUGGEREE, '-k', 'rapide et sûr']]
+    seen = supplied(monkeypatch, {'status': 'passed'}, {'status': 'passed'})
+    verify(engine, run, root)
+    assert [argv for _, argv in seen] == run['commands']
+
+
+def test_selection_compares_only_the_late_tests_present_on_each_version(tmp_path, monkeypatch):
+    origin = tree(tmp_path / 'avant', PROJET)
+    root = tree(tmp_path / 'apres', {**PROJET, 'test_new.py': 'import lecteur\n'})
+    engine, run = selection_engine(root)
+    engine._start_selection(run, PREVISION, origin)
+    engine._checkout = lambda _id, sha: origin if sha == 'base' else root
+    engine._git = lambda *args: 'M\0guide.md\0'
+    engine._advance('r', root, 'apres')
+    old, new, unstable = 'test_lecteur.py::test_old', 'test_new.py::test_new', 'test_new.py::test_series'
+    seen = supplied(monkeypatch, {'status': 'failed', 'failed': [old, new, unstable]},
+                    {'status': 'failed', 'failed': [old]}, {'status': 'failed', 'failed': [new]})
+    result, = verify(engine, run, root)
+    assert seen[0][1][-4:] == ['test_calc.py', 'test_lecteur.py', 'test_new.py', 'test_other.py']
+    assert seen[1:] == [(origin, [*SUGGEREE, '--rootdir=.', 'test_lecteur.py']),
+                       (root, [*SUGGEREE, '--rootdir=.', new, unstable])]
+    assert result['deja_avant'] == [old] and result['nouveaux'] == [new] and result['instables'] == [unstable]
+    run['tests'] = {'results': [result]}
+    assert not engine.earlier_failures(run)[0]
+
+
+def test_selection_does_not_repeat_a_measure_on_an_identical_tree(tmp_path, monkeypatch):
+    engine, run = selection_engine(tmp_path)
+    run.update(head_sha='annulation', baseline=[{'status': 'ready', 'command': ' '.join(SUGGEREE)}])
+    engine._step = lambda *args: {'id': 't'}
+    engine._git = lambda *args: ''
+    seen = supplied(monkeypatch)
+    engine._test('r', orchestrator.Control())
+    assert not seen and run['tests'] == {'commit': 'annulation', 'results': []}
+
+
+@pytest.mark.parametrize('whole', [False, True])
+def test_selection_stopped_once_stays_locked_and_resumes_only_the_stopped_form(tmp_path, monkeypatch, whole):
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    engine._start_selection(run, {} if whole else PREVISION, root)
+    seen = supplied(monkeypatch, {'status': 'timeout'}, {'status': 'passed'})
+    run['tests'] = {'commit': 'base', 'results': verify(engine, run, root)}
+    stopped, = run['tests']['results']
+    words = SUGGEREE if whole else [*SUGGEREE, '--rootdir=.', 'test_calc.py', 'test_other.py']
+    assert seen == [(root, words)] and stopped['command'] == ' '.join(words)
+    assert engine._incomplete(run) and not engine._problems(run)
+    run['tests']['reprise'] = True
+    kept = {'tool': 'Ruff', 'command': 'ruff check', 'status': 'passed'}
+    run['tests']['results'].append(kept)
+    results = verify(engine, run, root)
+    assert seen == [(root, words)] * 2 and kept in results and all(r['status'] == 'passed' for r in results)
+
+
+def test_selection_does_not_erase_a_stop_when_discovery_finds_nothing(tmp_path, monkeypatch):
+    engine, run = selection_engine(tmp_path)
+    run['commands'] = [orchestrator.AUTO]
+    stopped = {'status': 'timeout', 'command': ' '.join(SUGGEREE)}
+    run['tests'] = {'commit': 'base', 'reprise': True, 'results': [stopped]}
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [])
+    assert verify(engine, run, tmp_path) == [stopped]
+
+
+@pytest.mark.parametrize('duration, slower', [(10, True), (orchestrator.TEST_TIMEOUT_S / 2, False)])
+def test_selection_preserves_the_proof_needed_for_a_slowdown(tmp_path, monkeypatch, duration, slower):
+    engine, run = selection_engine(tmp_path)
+    command = ['python', '-m', 'unittest', 'discover', '-s', '.']
+    run['commands'] = [command]
+    engine._start_selection(run, {}, tmp_path)
+    run.update(head_sha='apres', baseline=[{'command': ' '.join(command), 'status': 'passed'}])
+    seen = supplied(monkeypatch, {'status': 'timeout'}, {'status': 'passed', 'duration_s': duration})
+    result, = verify(engine, run, tmp_path)
+    assert seen == [(tmp_path, command)] * 2 and result['origine']['base'] == 'base'
+    assert orchestrator.slower(result) is slower
+    run['tests'] = {'results': [result]}
+    assert bool(engine._incomplete(run)) is not slower and bool(engine._failures(run)) is slower
