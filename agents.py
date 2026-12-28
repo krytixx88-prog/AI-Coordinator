@@ -296,6 +296,9 @@ def run_process(argv, *, stdin='', cwd=None, env=None, timeout=900.0, cancel=Non
                 err.read(200_000).decode('utf-8', 'replace'))
 
 
+COMMAND_SEEN = 'Lance une commande'
+
+
 def _doing(tool, given):
     """One tool call in plain words: the file or the search, never the content."""
     name = str(tool or '').lower()
@@ -310,7 +313,7 @@ def _doing(tool, given):
     if name == 'read':
         return f'Lit {place}' if place else 'Lit le projet'
     if name in ('bash', 'command', 'shell'):
-        return 'Lance une commande : ' + redact_secrets(str(given.get('command') or ''))[:80]
+        return COMMAND_SEEN + ' : ' + redact_secrets(str(given.get('command') or ''))[:80]
     return 'Met sa réponse en forme' if name == 'structuredoutput' else f'Utilise {tool}' if tool else None
 
 
@@ -865,8 +868,12 @@ def described(ident):
             sheet['abonnement'], models, any(m.level == ADVANCED for m in models))
 
 
+NO_TERMINAL = "Tu n'as ni terminal ni accès réseau."      # true of every agent that reads with tools of its own
+
+
 class Agent:
     id = label = provider = access = ''
+    reading = ''         # said instead of NO_TERMINAL by an agent whose only way to read is a command
     models = ()           # models of the same account, from the central referential
     withdrawn = frozenset()  # models of the referential the tool no longer proposes
     model = None
@@ -986,6 +993,8 @@ class Agent:
             raise AgentError('failed', f'{self.label} ne modifie pas de fichiers.')
         start = time.monotonic()
         prompt = redact_secrets(prompt)     # one door for every provider
+        if self.reading:
+            prompt = prompt.replace(NO_TERMINAL, self.reading)
         text, data, cost, usage = self._run(prompt, str(cwd), mode, schema, timeout, cancel)
         if schema is not None:
             data = data if data is not None else extract_object(text)
@@ -1188,6 +1197,13 @@ class CodexAgent(Agent):
     id = 'codex'
     label, provider, access, note, can_write, subscription, models, advanced = described('codex')
     CREDIT_MARGIN = 90  # with paid credits on the account, stop well before them
+    # It has no reading tool: told « no terminal », most of its refused developments of 27-28/12/2026 had read
+    # nothing, and its reviews worked from extracts. What a command may touch is held by its MXC sandbox, never by these words.
+    reading = ("Tu n'as pas accès au réseau. Ton outil de commande est autorisé pour lire et chercher dans le dossier de travail : "
+               "c'est ton seul moyen de lecture (PowerShell : `Get-Content -Encoding UTF8`, `Select-String`, `Get-ChildItem` ; "
+               "ni rg ni Python). Lis ainsi AGENTS.md et le code concerné avant de conclure, même si une tentative précédente "
+               "dit la lecture impossible. N'y lance ni test, ni compilation, ni installation, et n'y écris rien : "
+               "pour modifier un fichier, emploie ton outil de modification.")
 
     def __init__(self, executable=None, model=None, effort='high'):
         self.executable = executable or self.find()

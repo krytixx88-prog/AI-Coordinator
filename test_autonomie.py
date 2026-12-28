@@ -1,7 +1,10 @@
 """Poursuivre le plus loin possible : étapes indépendantes, contrôle en gratuit seul, correction qui ne converge pas."""
+import time
+
 import pytest
 
-from agents import ECONOMY, AgentPool, AgentStatus
+import orchestrator
+from agents import ECONOMY, NO_TERMINAL, AgentError, AgentPool, AgentStatus, CodexAgent
 from orchestrator import NEW_APPROACH
 from test_orchestrator import Scripted, bad, good, step, verdict, world  # noqa: F401
 
@@ -155,3 +158,70 @@ def test_une_mission_en_file_s_enchaine_et_s_integre_dans_l_ordre(world):  # noq
         chain.integrate(second)
     chain.integrate(first)
     chain.integrate(second)
+
+
+def _reads_by_command(id, build, read=False):
+    """An agent like Codex: its only way to read is a command, that it may or may not use."""
+    dev = Scripted(id, build=build)
+    dev.reading, dev.seen = CodexAgent.reading, []
+    plain = dev._run
+
+    def run(self, prompt, *given):
+        dev.seen.append(prompt)
+        if read:
+            self.watch('Lance une commande : Get-Content calc.py')
+        return plain(prompt, *given)
+    dev._run = run.__get__(dev)
+    before = dev.watched
+
+    def watched(watch):
+        same = before(watch)
+        same._run = run.__get__(same)
+        return same
+    dev.watched = watched
+    return dev
+
+
+def test_each_agent_is_told_how_it_can_really_read():
+    for rules in (orchestrator.PLAN_RULES, orchestrator.BUILD_RULES, orchestrator.ANALYSIS_RULES, orchestrator.REVIEW_RULES, orchestrator.FIX_RULES):
+        assert rules.count(NO_TERMINAL) == 1
+    other = Scripted('autre', build=lambda cwd, prompt: said.append(prompt))
+    said = []
+    other.run(orchestrator.BUILD_RULES, cwd='.', mode='write')
+    assert NO_TERMINAL in said[0] and 'Get-Content' not in said[0]
+
+
+def test_an_agent_that_read_nothing_is_neither_judged_nor_its_step_cut(world):
+    dev = _reads_by_command('codex', lambda cwd, prompt: 'Lecture impossible sans terminal.')
+    dev.plan = [step(0, files=('calc.py', 'autre.py'))]
+    chain, run_id = world(dev)
+    chain.execute(run_id)
+    said = ' '.join(e['message'] for e in world.runs.events(run_id))
+    assert orchestrator.NOTHING_READ in said and 'trop pour un seul appel' not in said
+    assert dev.calls.count('write') == 1 and not chain.pool.failing('codex', write=True)
+    wrote = next(p for p in dev.seen if 'Tu réalises une étape' in p)
+    assert NO_TERMINAL not in wrote and 'Get-Content' in wrote
+
+
+def test_an_agent_that_read_and_changed_nothing_is_still_judged(world):
+    dev = _reads_by_command('codex', lambda cwd, prompt: 'Je ne sais pas faire.', read=True)
+    chain, run_id = world(dev)
+    chain.execute(run_id)
+    said = ' '.join(e['message'] for e in world.runs.events(run_id))
+    assert orchestrator.NOTHING_READ not in said and chain.pool.failing('codex', write=True)
+
+
+def test_resuming_without_any_available_agent_is_not_an_attempt(world):
+    dev = Scripted('dev', build=good)
+    chain, run_id = world(dev)
+
+    def exhausted(cwd, prompt):
+        dev.state = AgentStatus('quota', 'épuisé', reset_at=time.time() + 3600)
+        raise AgentError('quota', 'épuisé', reset_at=time.time() + 3600)
+    dev.build = exhausted
+    tries = lambda: next(s['attempts'] for s in world.runs.steps(run_id) if s['kind'] == 'development')
+    chain.execute(run_id)
+    assert tries() == 1
+    chain.execute(run_id)
+    chain.execute(run_id)
+    assert tries() == 1 and dev.calls.count('write') == 1
