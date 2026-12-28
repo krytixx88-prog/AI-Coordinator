@@ -53,9 +53,12 @@ LEVELS = {"critique": ("À corriger", presentation("bloque")[0]), "a_voir": ("À
 
 def etat_mission(run: dict, integree: bool) -> str:
     """L'état d'une mission dans les sélecteurs et l'historique : un résultat qui modifie des fichiers est
-    « En attente d’intégration » tant que le projet ne le contient pas, même contrôlé avec succès."""
+    « En attente d’intégration » tant que le projet ne le contient pas, même contrôlé avec succès.
+    Deux références absentes n'établissent pas une absence de changement (même règle que method.outline)."""
     if run["state"] == "delivered":
-        return "Sans changement" if run["head_sha"] == run["base_sha"] else "Intégrée" if integree else RUN_STATES["delivered"]
+        if run["base_sha"] and run["head_sha"] == run["base_sha"]:
+            return "Sans changement"
+        return "Intégrée" if integree else RUN_STATES["delivered"]
     if run["state"] == "cancelled" and integree:
         return "Déjà dans le projet"
     return RUN_STATES[run["state"]]
@@ -485,8 +488,8 @@ class MissionsView(QWidget):
         """Les plus récentes, puis la suite sur demande : aucune n'est cachée, le reste est compté."""
         service = self._vm.coordination
         for run in closed[:PAGE]:
-            # Une mission close et livrée avec des changements est intégrée : c'est ce qui la range ici (closes).
-            state = etat_mission(run, run["state"] == "delivered" or bool(service.engine.integrated(run["id"])))
+            # L'intégration est un fait de l'historique (le même que closes) : jamais déduite du seul rangement ici.
+            state = etat_mission(run, bool(service.engine.integrated(run["id"])))
             planned = service.planned_control(run["id"])
             line = QHBoxLayout()
             line.addWidget(label(f"{datetime.fromtimestamp(run['created_at']):%d/%m %H:%M} · {state} · {service.titre(run)}"

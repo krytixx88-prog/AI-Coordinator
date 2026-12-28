@@ -1333,7 +1333,9 @@ class CoordinationService:
                 ecarts = ()
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
                                         "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"])),
-                                        "dans_projet": r["state"] == "delivered" and self._dans_le_projet(r),
+                                        # sans version livrée ni intégration enregistrée, rien n'établit sa présence
+                                        "dans_projet": r["state"] == "delivered" and bool(r["head_sha"] or self.engine.integrated(r["id"]))
+                                        and self._dans_le_projet(r),
                                         "sens": self._sens(r)} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
@@ -2037,7 +2039,7 @@ class CoordinationService:
                     "suite": "Aucune action requise. Rien n'a été ajouté à votre projet."}
         if run["state"] != "delivered":
             return None
-        if run["head_sha"] == run["base_sha"]:
+        if run["base_sha"] and run["head_sha"] == run["base_sha"]:      # deux références absentes ne disent pas « sans changement »
             return {"ton": "text_secondary", "titre": "Terminée, sans changement", "resultat": run["message"], "points": [], "volet": "Anomalies et remarques",
                     "suite": "Aucune action requise."}
         vu, anomalies = self.controle(run), self.anomalies(run)

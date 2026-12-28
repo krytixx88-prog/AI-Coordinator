@@ -559,6 +559,19 @@ def test_d66_a_result_waits_for_integration_until_the_project_holds_it(more, pro
     assert (reserve['state'], reserve['tone']) == ('Intégrée, réserves acceptées', 'wait')      # its own words, never green
 
 
+@pytest.mark.parametrize('refs, integree, shown', [
+    ({}, False, 'En attente d’intégration'), ({}, True, 'Intégrée'), ({'head_sha': BASE}, False, 'Sans changement'),
+    ({'base_sha': None, 'head_sha': None}, False, 'En attente d’intégration'),      # missing references: no change not established
+    ({'base_sha': None, 'head_sha': None}, True, 'Intégrée')])
+def test_d66_the_selector_and_structure_say_the_same_state_of_a_result(refs, integree, shown):
+    from ai_coordinator_gui.views.missions_view import etat_mission
+    run = _en_main('delivered', **refs)
+    assert etat_mission(run, integree) == shown
+    rows = framings(['route | ajouter | ici | Lecture'])
+    mission = method.outline(method.reference(rows), [{**run, 'dans_projet': integree}], lambda r: 'prouvé', rows)[4]['children'][0]['children'][0]
+    assert mission['state'].startswith(shown)
+
+
 def test_d66_the_percentage_waits_for_a_complete_coverage():
     etat, montre = CoordinationService.etat_couverture, CoordinationService.pourcentage_affiche
     assert (etat(None, 0), etat({}, 0), etat({'vision': {'non_lus': 2}}, 2)) == ('indisponible', 'complete', 'incomplete')
@@ -608,3 +621,5 @@ def test_d66_the_summary_says_zero_blockage_once_and_waits_for_integration():
     dedans = _bureau_fini('Intégré dans main.').synthese(_fini())
     assert (dedans['titre'], dedans['ton']) == ('Intégrée à votre projet', 'status_ok')
     assert _bureau_fini().synthese(_fini(head_sha=BASE))['titre'] == 'Terminée, sans changement'
+    # Two missing references do not establish « no change »: the same words as the selector and Structure.
+    assert _bureau_fini().synthese(_fini(base_sha=None, head_sha=None))['titre'].startswith('En attente d’intégration')
