@@ -909,6 +909,18 @@ Garde-fous : jamais pour un échec nouveau, instable ou absent de la comparaison
 
 Preuves : essais ciblés avec IA simulées, et règle rejouée sur les 22 missions enregistrées : un seul critère levé, celui de G3. Gain **calculé** sur les durées de G3, non mesuré en mission réelle : comparaisons des passages 2 et 3, environ 13 min 30 ; la seconde correction et tout ce qui la suit n’auraient pas eu lieu.
 
+**Issue des deux critères refusés de la mission 010.** Essais historiques : les quatre fichiers concernés réussissent hors enceinte sur la version réunie (262 sur 262). Affichage dans Structure : refus fondé, un enseignement ancien n’avait pas de commande de retrait ; corrigé localement, sans nouvel appel IA de mission, avec trois défauts de lecture de `telemetrie.py` (paramètre contenant une liste, constats mal formés, version absente). Limite gardée : deux applications ouvertes ensemble pourraient perdre un retrait simultané.
+
+#### Suite de G3 : demande prête à soumettre
+
+À lancer par l’utilisateur depuis la version réunie, en trois missions courtes enchaînées, plutôt qu’une longue. Commande de tests : choix automatique. Chaque lot réutilise `telemetrie.lessons`, `experience`, `nature` et le journal existants ; aucun nouveau moteur.
+
+1. **Écarts suivis et convergence (lot E, asservissement supervisé).** Donner à chaque écart un identifiant stable (constat, critère, test), sa cause, sa preuve et son état. Signaler stagnation, oscillation (un point corrigé qui revient) et corrections contradictoires. *Critères :* un événement rejoué ne crée aucun doublon ; situation stable, aucun appel IA ; les missions 009 et 010 rejouées retrouvent leurs causes ; Structure montre objectif, état prouvé, écart restant et raison d’un arrêt.
+2. **Choix des IA appris des résultats (lot C).** Montrer, par type de travail, ce que les résultats acceptés disent de chaque IA, et l’employer entre IA de compétence suffisante. *Critères :* aucun changement sous l’effectif minimal ; raison dite ; aucune IA exclue par ce seul relevé ; aucune dépense nouvelle. *Arbitrage préalable :* une pondération progressive contredit deux règles validées de `test_selection.py`.
+3. **Enseignements transférables (lot E).** Proposer, d’un projet à l’autre, seulement des enseignements généraux, sans nom de fichier, de projet ni contenu. *Critères :* rien n’est transféré sans accord explicite ; retrait effectif partout ; un enseignement infirmé est retiré.
+
+Hors périmètre : modification autonome du moteur, envoi externe, assouplissement d’un critère, d’un quota ou d’une protection.
+
 **Applicable dès maintenant :** faire partir une mission d’une base qui contient les lots finis ; dire au cadrage ce qui est reporté ; ne contrôler que sur un événement nouveau (résultat, échec, intégration, quota).
 
 **Convergence G1, G2, G3 :** `convergence/g1-g2` réunit G1, G2 et cette documentation. G3 doit partir de cette base ; s’il part de `developpement`, `src/ai_coordinator_gui/services/coordination.py` est le point de contact à relire. Ensuite : essais des fichiers touchés par la réunion, une seule suite complète au jalon, puis intégration sur accord.
