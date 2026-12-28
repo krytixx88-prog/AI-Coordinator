@@ -955,7 +955,7 @@ Trois écarts d’autonomie révélés :
 
 *Aggravation.* L’application prenait ce refus pour une étape trop grande (découpage inutile, trois fois sur la 013) et pour une incompétence de Codex (écarté, puis relais vers Claude).
 
-*Correction*, dans le mécanisme existant, sur la branche `lot/g1-codex-lecture`, **pas encore intégrée** :
+*Correction*, dans le mécanisme existant, intégrée dans `developpement` le 28/12 (`4c3ca06`), **pas encore installée** :
 - chaque IA reçoit ses vrais moyens de lecture ; pour Codex, les commandes de lecture sont permises, et une ancienne mention « lecture impossible » transmise par la reprise ne l’arrête plus ;
 - une réponse rendue sans modification ni lecture est dite « Aucun fichier lu avant de répondre » : ni découpage, ni mauvaise note, ni attente trompeuse ;
 - une reprise sans IA disponible ne compte plus comme une tentative.
