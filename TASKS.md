@@ -243,3 +243,23 @@ Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves
 **Conséquence.** Sans Claude ni Codex, AI Coordinator ne peut pas mener un chantier avancé ni offrir un contrôle aussi fiable : il faut attendre leur retour, ou découper en retouches simples avec essais locaux comme juge. Le basculement et la reprise automatique existants suffisent ; laisser le coordinateur sur « Automatique ».
 
 **Pour l’IA suivante :** lire ce paragraphe et `AGENTS.md`, partir de `developpement`, ne rien rejouer de ce qui est prouvé à ce commit.
+
+## Lot sélecteur et cadrage proportionné, 28 décembre 2026 (candidate 1.2.0rc2, non intégrée)
+
+Branche locale `lot/selecteur-cadrage`. `developpement` et `main` ne contiennent pas ce code.
+
+**Réalisé.**
+- Sélecteur « Politique des IA » (Automatique, Privilégier les IA gratuites, IA gratuites exclusivement) sur la page Projet et l'écran Demande ; il remplace les trois boutons. Une phrase peut durcir le choix, jamais l'assouplir ; la contrainte enregistrée et la garde avant appel sont inchangées.
+- Niveau de cadrage selon la demande : économique (très petite, fichier nommé), courant (courte et précise), avancé (sensible, large, longue ou préparée). Le niveau des étapes de mission est inchangé.
+- IA gratuite économique admise au niveau courant, en lecture seule, après 10 réponses récentes dont 8 utilisables sur 10. « Utilisable » ne prouve pas la qualité.
+
+**Essais, IA simulées.** Fichiers liés au changement : 621 réussis, 1 ignoré, 2 échecs sur des attentes devenues fausses (niveau avancé pour « Corrige add. », texte renvoyant aux anciens boutons), ajustées ; puis 330 et 32 réussis sur les fichiers concernés. Suite complète non relancée : prochain jalon. Formulaires vus en image depuis le code, pas dans l'application installée. Aucune relecture indépendante.
+
+**À valider en réel avant intégration.**
+1. Page Projet et écran Demande : sélecteur visible, conséquence affichée pour chacun des trois choix.
+2. « Gratuit exclusivement » sur un projet d'essai : aucune IA payante dans les appels de la mission.
+3. Petite demande en « Automatique » : niveau de cadrage annoncé et appel plus léger qu'avec la 1.2.0rc1.
+
+**Limites.** L'évaluation d'un outil, le classement de documents hors d'une demande et l'essai de connexion d'Agents IA n'ont pas de sélecteur. Reprise, relais et quota épuisé non essayés en réel.
+
+**Reprise sans Claude ni Codex.** Essais : `tests/test_gui_coordination.py`, `test_cadrage_adaptatif.py`, `test_referentiel_attendu.py`. À la portée démontrée d'une IA gratuite : un libellé ou une conséquence dans `views/politique_ia.py`, avec son essai. Hors de cette portée : tout ce qui touche la garde avant appel (`agents.py`, `reflection.py`).
