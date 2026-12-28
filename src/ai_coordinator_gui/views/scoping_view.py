@@ -301,6 +301,23 @@ class ScopingView(QWidget):
         pied.addWidget(self.longueur_label, 1)
         pied.addWidget(self.envoyer_btn)
         inner.addWidget(self.annonce_label)
+        # Gratuité ambiguë : chaque bouton ajoute à la demande une phrase visible, rien d'autre n'est gardé.
+        from agents import GRATUIT_BOUTONS
+
+        self.gratuit_choix = QWidget()
+        ligne = QHBoxLayout(self.gratuit_choix)
+        ligne.setContentsMargins(0, 0, 0, 0)
+        self.gratuit_boutons: dict[str, QPushButton] = {}
+        for libelle, phrase in GRATUIT_BOUTONS:
+            bouton = QPushButton(libelle)
+            bouton.setCursor(Qt.CursorShape.PointingHandCursor)
+            bouton.setToolTip(f"Ajoute à votre demande : « {phrase} »")
+            bouton.clicked.connect(lambda _=False, p=phrase: self._trancher_gratuit(p))
+            ligne.addWidget(bouton)
+            self.gratuit_boutons[libelle] = bouton
+        ligne.addStretch(1)
+        self.gratuit_choix.setVisible(False)
+        inner.addWidget(self.gratuit_choix)
         inner.addLayout(pied)
         layout.addWidget(self.saisie)
 
@@ -794,9 +811,23 @@ class ScopingView(QWidget):
         if cle == self._annonce_pour:
             return
         self._annonce_pour = cle
+        self.gratuit_choix.setVisible(cle[0] == "ambigu")
         dit = service.annonce(projet or "", texte) if cle[0] and service is not None else ""
+        if cle[0] == "ambigu" and not dit:
+            from agents import GRATUIT_QUESTION
+
+            dit = GRATUIT_QUESTION
         self.annonce_label.setText(dit)
         self.annonce_label.setVisible(bool(dit))
+
+    def _trancher_gratuit(self, phrase: str) -> None:
+        """Ajoute la phrase du bouton sur une nouvelle ligne de la demande ; la relecture masque alors les boutons."""
+        if not self.idee_edit.isEnabled():
+            return
+        texte = self.idee_edit.toPlainText()
+        self.idee_edit.setPlainText(f"{texte.rstrip()}\n{phrase}" if texte.strip() else phrase)
+        self.idee_edit.moveCursor(QTextCursor.MoveOperation.End)
+        self.idee_edit.setFocus()
 
     def _reponse(self) -> bool:
         """Vrai si l'envoi répond à une proposition ouverte ; faux si c'est une première demande."""

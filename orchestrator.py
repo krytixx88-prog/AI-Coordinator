@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
 
-from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema, voeu_gratuit
+from agents import ADVANCED, ECONOMY, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema, gratuit_strict, voeu_gratuit
 from audit_checkpoint import CheckpointLock
 from coordinator import Store
 from framing import conversation
@@ -2568,7 +2568,7 @@ class Orchestrator:
         """(wish, level of the plan) from the user's own messages of the mission's framing, never from its payload."""
         framing = self._framing(run['framing_id'])
         said = [*conversation(self.store, framing['project_id'], framing['parent_id']), framing['idea']]
-        voeu = voeu_gratuit(*said)
+        voeu = gratuit_strict(voeu_gratuit(*said))     # still undecided in an old mission: required
         return voeu, niveau_voeu(voeu, said[0])
 
     def _wish(self, run):

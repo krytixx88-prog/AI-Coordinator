@@ -595,6 +595,11 @@ GRATUIT_BOUTONS = (('Gratuit obligatoire', 'Consigne pour ce travail : uniquemen
                    ('Pas une consigne', 'Gratuité : pas une consigne pour les IA de ce travail.'))
 
 
+def gratuit_strict(voeu):
+    """The wish as the agents must apply it: an undecided one ('ambigu') is never less strict than 'exigence'."""
+    return 'exigence' if voeu == 'ambigu' else voeu
+
+
 def _plat(texte):
     """Lower case, without accents, straight apostrophes and hyphens as spaces: « N’utilise » reads as « n'utilise »."""
     texte = texte.lower().replace('’', "'").replace('‘', "'").replace('-', ' ')
@@ -1807,8 +1812,10 @@ class AgentPool:
     def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit=''):
         """Allowed agents able to do this, available or not. Nobody is probed here.
 
-        ``gratuit``: the user's wish read by ``voeu_gratuit``; 'exigence' keeps only agents without a subscription.
+        ``gratuit``: the user's wish read by ``voeu_gratuit``; 'exigence' (or 'ambigu') keeps only agents without a
+        subscription.
         """
+        gratuit = gratuit_strict(gratuit)
         settings = self.settings()
         return [a for a in self.agents.values()
                 if settings['enabled'][a.id] and a.id not in exclude and (a.can_write or not write)
@@ -1889,12 +1896,24 @@ class AgentPool:
 
         Without a wish, the coordinator as always (``level`` unused). 'preference': a free agent allowed,
         available and of ``level`` first, else the coordinator, saying why no free one fits. 'exigence': only
-        free agents; none fits raises AgentError starting with ``EXIGENCE``.
+        free agents; none fits raises AgentError starting with ``EXIGENCE``. 'ambigu' is read as 'exigence'.
+        A preferred free agent failing again and again gives way to an available coordinator that is not.
         """
+        gratuit = gratuit_strict(gratuit)
         if not gratuit:
             return Choice(self._coordinator(exclude), ADVANCED, 'coordinateur de la mission')
         paid = tuple(a.id for a in self.agents.values() if a.subscription)
         found = self.select(level=level, exclude=(*exclude, *paid), gratuit=gratuit)
+        if found is not None and gratuit == 'preference' and self.failing(found.agent.key) >= self.STREAK:
+            try:
+                agent = self._coordinator(exclude)
+            except AgentError:
+                agent = None
+            if agent is not None and self.failing(agent.key) < self.STREAK:
+                motifs = self.motifs_gratuits(level=level, exclude=exclude)
+                if 'échecs répétés récemment' not in motifs:      # the failing one is a single model of the agent
+                    motifs += f' ; {found.agent.label} : échecs répétés récemment avec ce modèle'
+                return Choice(agent, max(agent.levels()), PREFERENCE_NON + motifs + ' ; coordinateur de la mission')
         if found is not None:
             return found
         if gratuit == 'exigence':
@@ -1956,8 +1975,9 @@ class AgentPool:
 
         ``gratuit`` is the user's wish read by ``voeu_gratuit``. 'preference': free right after repeated
         failures and ``avoid``, and a paid choice says why no free agent fits. 'exigence': free agents only.
-        With either, a local agent goes first at equal level. '': nothing changes.
+        With either, a local agent goes first at equal level. 'ambigu' is read as 'exigence'. '': nothing changes.
         """
+        gratuit = gratuit_strict(gratuit)
         chosen = self.settings()['coordinator']
         found, away = [], []
         for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit):

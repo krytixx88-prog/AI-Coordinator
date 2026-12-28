@@ -695,3 +695,147 @@ def test_the_announcement_follows_the_level_as_the_request_is_typed():
     assert cle_annonce(typed) == ('preference', STANDARD)
     assert cle_annonce(typed + ' Fais un audit complet du projet.') == ('preference', ADVANCED)
     assert cle_annonce('Corrige add.') == ('', ADVANCED)
+
+
+AMBIGU = 'Il faut que ce soit gratuit. Corrige add.'
+
+
+def test_an_undecided_wish_is_never_less_strict_than_a_required_one(tmp_path):
+    from agents import ADVANCED, EXIGENCE, STANDARD, gratuit_strict
+    pool, chef, libre = _duo(tmp_path)
+    assert [gratuit_strict(v) for v in ('ambigu', 'exigence', 'preference', '')] == ['exigence', 'exigence', 'preference', '']
+    for level in (STANDARD, ADVANCED):
+        assert pool.eligible(level=level, gratuit='ambigu') == pool.eligible(level=level, gratuit='exigence')
+    assert [a.id for a in pool.eligible(level=STANDARD, gratuit='ambigu')] == ['libre']
+    assert pool.select(level=STANDARD, gratuit='ambigu').agent.id == 'libre'
+    assert pool.select(level=ADVANCED, gratuit='ambigu') is None
+    assert pool.lead(gratuit='ambigu', level=STANDARD).agent.id == 'libre'
+    for refused in (lambda: pool.lead(gratuit='ambigu', level=ADVANCED), lambda: pool.coordinator(gratuit='ambigu')):
+        with pytest.raises(AgentError, match=f'^{EXIGENCE}'):
+            refused()
+    assert chef.calls == libre.calls == []
+
+
+def test_an_undecided_request_calls_no_ai_and_runs_no_test(world, monkeypatch):  # noqa: F811
+    import reflection
+    from agents import GRATUIT_BOUTONS, voeu_gratuit
+    from coordinator import Store
+    assert voeu_gratuit(AMBIGU) == 'ambigu'
+    pool, chef, libre = _duo(world.tmp)
+    with pytest.raises(AgentError) as refused:
+        reflection.reflect(world.store, world.project, world.root, AMBIGU, pool)
+    said = str(refused.value)
+    assert said == reflection.GRATUIT_AMBIGU and refused.value.kind == 'unavailable'
+    assert 'au-dessus d’« Envoyer »' in said and said.endswith('Aucune IA n’a été appelée.')
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [chef, libre])
+    desk.pool.set_coordinator('chef')
+    desk.pool.set_enabled('libre', True)
+    desk.essai_avant, seen = True, []
+    monkeypatch.setattr(desk, 'preparer_tests', lambda *a, **k: seen.append('essai des tests'))
+    monkeypatch.setattr(desk, '_adoption', lambda *a, **k: seen.append('adoption'))
+    monkeypatch.setattr(desk, '_lire_exigences', lambda *a, **k: seen.append('lecture'))
+    with pytest.raises(AgentError, match='Aucune IA n’a été appelée'):
+        desk.reflect(world.project, str(world.root), AMBIGU)
+    assert seen == [] and list(world.store.framings(world.project)) == []
+    # A reply is the message being sent: the screen passes the parent's request and keeps the reply on the parent.
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=['Lot A'])
+    first = world.store.add_framing(world.project, 'Corrige add.', payload)
+    world.store.decide_framing(first, 'correction', 'Moi', AMBIGU)
+    with pytest.raises(AgentError, match='Aucune IA n’a été appelée'):
+        desk.reflect(world.project, str(world.root), 'Corrige add.', first)
+    assert seen == []
+    for (_, added), wish in zip(GRATUIT_BOUTONS, ('exigence', 'preference', '')):
+        world.store.amend_correction(first, f'{AMBIGU}\n{added}')
+        assert reflection.voeu_cadrage(world.store, world.project, 'Corrige add.', first)[0] == wish
+    assert chef.calls == libre.calls == []
+    # Already sent before this release, an undecided request counts as required; only the new message may block.
+    old = world.store.add_framing(world.project, AMBIGU, payload)
+    world.store.decide_framing(old, 'correction', 'Moi', 'Corrige aussi les noms.')
+    assert reflection.voeu_cadrage(world.store, world.project, AMBIGU, old)[0] == 'exigence'
+    assert reflection.voeu_cadrage(world.store, world.project, 'Suite', old)[0] == 'exigence'
+    assert reflection.cle_annonce(AMBIGU)[0] == 'ambigu'      # the screen still sees the question to ask
+
+
+def test_a_mission_from_an_undecided_request_requires_a_free_agent(world):  # noqa: F811
+    from agents import EXIGENCE, STANDARD, WRITE
+    from coordinator import Store
+    from orchestrator import Control, Orchestrator, Suspended
+    from test_orchestrator import TEST
+    pool, chef, libre = _duo(world.tmp)
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=['Lot A'])
+    framing = world.store.add_framing(world.project, AMBIGU, payload)
+    world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    chain = Orchestrator(world.store, world.runs, pool, world.tmp / 'travail')
+    run_id = chain.create(framing, world.root, (TEST,))
+    assert chain._voeu(world.runs.run(run_id)) == ('exigence', STANDARD)
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'planning')
+    with pytest.raises(Suspended) as stop:
+        chain._ask(run_id, step, 'Consigne', world.root, Control(), mode=WRITE, level=STANDARD)
+    assert str(stop.value).startswith(EXIGENCE) and stop.value.waiting['gratuit'] == 'exigence'
+    assert chef.calls == libre.calls == []
+
+
+def test_a_preferred_free_agent_failing_again_and_again_gives_way_to_the_coordinator(tmp_path):
+    import reflection
+    from agents import PREFERENCE_NON, STANDARD, AgentStatus
+    pool, chef, libre = _duo(tmp_path)
+    for _ in range(pool.STREAK):
+        pool.record('libre', write=False, error=AgentError('failed', 'Réponse vide'))
+    choice = reflection.cadreur(pool, 'preference', STANDARD)
+    assert choice.agent.id == 'chef' and choice.reason.startswith(PREFERENCE_NON)
+    assert 'libre : échecs répétés récemment' in choice.reason and choice.reason.endswith('coordinateur de la mission')
+    assert reflection.cadreur(pool, 'exigence', STANDARD).agent.id == 'libre'     # a requirement is unchanged
+    for _ in range(pool.STREAK):
+        pool.record('chef', write=False, error=AgentError('failed', 'Réponse vide'))
+    assert reflection.cadreur(pool, 'preference', STANDARD).agent.id == 'libre'   # the coordinator fails as well
+    pool.record('chef', write=False)
+    chef.state = AgentStatus('unavailable', 'Hors ligne.')
+    pool._cache.clear()
+    assert reflection.cadreur(pool, 'preference', STANDARD).agent.id == 'libre'   # no coordinator available
+    assert chef.calls == libre.calls == []
+
+
+def test_a_required_free_agent_that_fails_says_why_and_calls_no_paid_one(world):  # noqa: F811
+    import time
+    import reflection
+    from agents import EXIGENCE
+    pool, chef, libre = _duo(world.tmp)
+    back = time.time() + 3600
+
+    def spent(cwd, prompt):
+        raise AgentError('quota', 'Quota gratuit épuisé', reset_at=back)
+
+    libre.frame = spent
+    for wish in ('exigence', 'ambigu'):
+        pool._cache.clear()
+        with pytest.raises(AgentError) as refused:
+            reflection.classer(pool, gratuit=wish)('Règles', '{}', {'required': []}, False)
+        said = str(refused.value)
+        assert said.startswith(EXIGENCE) and 'Aucune IA payante n’a été appelée.' in said
+        assert 'Essais : libre : Quota gratuit épuisé' in said
+        assert refused.value.kind == 'unavailable' and refused.value.reset_at == back
+    assert chef.calls == [] and libre.calls == ['frame', 'frame']
+
+    def unreadable(*_):
+        libre.calls.append('opinion')
+        raise AgentError('failed', 'Réponse illisible')
+
+    libre._run = unreadable
+    pool._cache.clear()
+    framing = {'idea': 'Uniquement une IA gratuite. Corrige add.', 'payload': {}}
+    with pytest.raises(AgentError) as refused:
+        reflection.second_opinion(framing, world.root, pool, author='chef', gratuit='exigence')
+    said = str(refused.value)
+    assert said.startswith(EXIGENCE) and 'Aucune IA payante n’a été appelée.' in said
+    assert 'Essais : libre : Réponse illisible' in said
+    assert chef.calls == [] and libre.calls == ['frame', 'frame', 'opinion']
+
+    def refused_too(cwd, prompt):
+        raise AgentError('failed', 'Réponse vide')
+
+    chef.frame = refused_too       # without a wish the coordinator is asked, and the message stays as it was
+    with pytest.raises(AgentError, match='^Aucun autre agent compétent et autorisé disponible'):
+        reflection.classer(pool)('Règles', '{}', {'required': []}, False)
+    assert chef.calls == ['frame']

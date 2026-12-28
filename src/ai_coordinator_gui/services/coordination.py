@@ -435,6 +435,8 @@ class CoordinationService:
         from workspace import action_of
 
         self._reflection.clear()
+        # Vos seuls messages ; une demande encore ambiguë sur la gratuité est refusée ici, avant tout essai ou appel.
+        voeu, niveau = voeu_cadrage(self.store, project_id, idea, parent_id)
         self._dire_reflexion("Lit le projet et son historique sur ce PC")
         start = time.time()
         repris = self._adoption(project_id, root, idea, parent_id)
@@ -456,7 +458,6 @@ class CoordinationService:
         if not reprise and self.essai_avant:
             essai = threading.Thread(target=self.preparer_tests, args=(project_id, root), name="tests-avant", daemon=True)
             essai.start()
-        voeu, niveau = voeu_cadrage(self.store, project_id, idea, parent_id)     # vos seuls messages
         facts = self.action_facts(project_id, root, idea, gratuit=voeu, niveau=niveau)
         try:
             tools = self.tools(project_id, root)
@@ -561,7 +562,7 @@ class CoordinationService:
 
     def second_opinion(self, framing: dict, root: str) -> str:
         from framing import conversation
-        from agents import voeu_gratuit
+        from agents import gratuit_strict, voeu_gratuit
         from reflection import second_opinion
 
         self._reflection.clear()
@@ -572,7 +573,7 @@ class CoordinationService:
         dits = [*(conversation(self.store, framing["project_id"], parent) if parent is not None else []), framing["idea"]]
         agent, content = second_opinion(framing, root, self.pool, cancel=self._reflection,
                                         author=author["agent"] if author else None,
-                                        gratuit=voeu_gratuit(*dits), premiere=dits[0])
+                                        gratuit=gratuit_strict(voeu_gratuit(*dits)), premiere=dits[0])
         self.runs.add_opinion(framing["id"], agent, content)
         return agent
 
@@ -1112,13 +1113,16 @@ class CoordinationService:
     def annonce(self, project_id: str, demande: str) -> str:
         """Ce qui sera fait d'une IA gratuite demandée, dit avant « Envoyer ». Aucune IA appelée, aucune erreur levée.
 
-        '' sans préférence ni exigence dans ``demande`` (seule lue, même si un message précédent reste en vigueur)."""
-        from agents import LEVELS, PREFERENCE_NON, AgentError, voeu_gratuit
+        '' sans préférence ni exigence dans ``demande`` (seule lue, même si un message précédent reste en vigueur).
+        Une demande ambiguë rend la question posée avant tout envoi, sans lire l'état des IA."""
+        from agents import GRATUIT_QUESTION, LEVELS, PREFERENCE_NON, AgentError, voeu_gratuit
         from reflection import cadreur, niveau_voeu
 
         voeu = voeu_gratuit(demande)
         if not voeu:
             return ""
+        if voeu == "ambigu":
+            return GRATUIT_QUESTION
         cas = "IA gratuite exigée" if voeu == "exigence" else "Préférence pour une IA gratuite"
         try:
             niveau = niveau_voeu(voeu, demande)
