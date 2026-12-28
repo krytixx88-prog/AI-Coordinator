@@ -96,7 +96,7 @@ def test_une_etape_trop_grande_est_reprise_fichier_par_fichier(world):  # noqa: 
     chain.execute(run_id)
     done = [s for s in world.runs.steps(run_id) if s['kind'] == 'development' and s['state'] == 'completed']
     assert done and set(done[0]['detail']['files']) == {'x.py', 'y.py'}
-    assert any('fichier par fichier' in e['message'] for e in world.runs.events(run_id))
+    assert any('reprise en 2 parties' in e['message'] for e in world.runs.events(run_id))
 
 
 def test_une_partie_impossible_laisse_la_copie_comme_avant(world):  # noqa: F811
@@ -108,3 +108,51 @@ def test_une_partie_impossible_laisse_la_copie_comme_avant(world):  # noqa: F811
     assert chain.execute(run_id) != 'delivered'
     repo = chain._repo(run_id)
     assert not (repo / 'x.py').exists() and not chain._git(repo, 'status', '--porcelain').strip()
+
+
+class Planificateur(Scripted):
+    """Rend un découpage quand on le lui demande."""
+    parts = ()
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+        if 'REDÉCOUPE' in prompt:
+            self.calls.append('replan')
+            return '', {'steps': list(self.parts)}, 0.0, {}
+        return super()._run(prompt, cwd, mode, schema, timeout, cancel)
+
+
+@pytest.mark.parametrize('files,accepte', [(('x.py', 'y.py'), True), (('x.py', 'hors.py'), False)])
+def test_le_decoupage_d_un_planificateur_reste_dans_le_perimetre(world, files, accepte):  # noqa: F811
+    def build(cwd, prompt):
+        for name in ('x.py', 'y.py'):
+            if 'seule à traiter maintenant' in prompt and prompt.rsplit('Fichiers : ', 1)[1].startswith(name):
+                (cwd / name).write_text('V = 1\n', encoding='utf-8')
+    dev = Planificateur('dev', build=build)
+    dev.parts = [step(0, [files[0]]), step(1, [files[1]])]
+    chain, run_id = world(dev, Scripted('relecteur', build=lambda c, p: None), lots=('A', 'B'))
+    dev.plan = [step(0, ['x.py', 'y.py']), step(1, ['x.py', 'y.py'], depends=(0,))]
+    chain.execute(run_id)
+    messages = ' '.join(e['message'] for e in world.runs.events(run_id))
+    assert 'replan' in dev.calls
+    assert ('Découpage proposé refusé' in messages) is not accepte
+    first = next(s for s in world.runs.steps(run_id) if s['lot'] == 0)
+    assert first['state'] == 'completed'      # à défaut de découpage valable, fichier par fichier
+
+
+def test_une_mission_en_file_s_enchaine_et_s_integre_dans_l_ordre(world):  # noqa: F811
+    def build(cwd, prompt):
+        name = 'un.py' if not (cwd / 'un.py').exists() else 'deux.py'
+        (cwd / name).write_text('V = 1\n', encoding='utf-8')
+    chain, first = world(Scripted('dev', build=build), Scripted('relecteur', build=lambda c, p: None))
+    before = world.runs.run(first)['base_sha']
+    chain, second = world(Scripted('dev', build=build), Scripted('relecteur', build=lambda c, p: None))
+    world.runs.update_run(second, tools={'apres': first})
+    with pytest.raises(ValueError, match='attend la fin'):
+        chain.execute(second)
+    assert chain.execute(first) == 'delivered'
+    assert chain.execute(second) == 'delivered'
+    assert world.runs.run(second)['base_sha'] == world.runs.run(first)['head_sha'] != before
+    with pytest.raises(ValueError, match='ajoutez d’abord'):
+        chain.integrate(second)
+    chain.integrate(first)
+    chain.integrate(second)

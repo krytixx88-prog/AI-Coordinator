@@ -81,6 +81,10 @@ def pace(used, durations, tested, cores=None):
                         why=found.why + ' ; sans test automatique, regroupements plus petits')
     return found
 MAX_DIFF_CHARS = 60000
+MAX_PIECES = 4              # a step is cut once, into a few parts
+REPLAN_RULES = ('REDÉCOUPE cette seule étape, que personne n’a pu réaliser d’un coup, en 2 à 4 parties plus petites, dans '
+                'l’ordre d’exécution. Même périmètre, mêmes fichiers, rien de plus ni de moins. Chaque partie a une consigne '
+                'complète, ses fichiers et sa difficulté réelle.\n\n')
 NEW_APPROACH = ('\n\nLes corrections précédentes n’ont pas convergé. Ne retouche pas le même endroit de la même façon : '
                 'cherche la cause commune de ces points, écris d’abord un essai qui la reproduit, puis corrige-la. '
                 'N’ajoute pas de cas particulier.')
@@ -1913,6 +1917,8 @@ class Orchestrator:
             run = self.runs.run(run_id)
             if run['state'] not in ACTIVE:
                 raise ValueError('Cette mission est terminée.')
+            if run['state'] == 'queued' and (run['tools'] or {}).get('apres'):
+                run = self._chain(run)
             # A verification alone interrupted before its results: still the verification alone, still without any AI.
             only = self._again(run) is not None
             if run['state'] == 'attention':
@@ -2818,25 +2824,40 @@ class Orchestrator:
         return sha if spec['changes_files'] else self._git(folder, 'rev-parse', 'HEAD').strip()
 
     def _split(self, run_id, step, prompt, spec, folder, control, level, base, files, refused):
-        """A step nobody could do in one piece is asked file by file, once, at the same level and under the same
-        checks. All pieces or nothing: otherwise the copy is as before and ``refused`` is said."""
+        """A step nobody could do in one piece is cut once: by a planner when one is available, else file by file.
+        Same scope, never a lower control. All parts or nothing: otherwise the copy is as before and ``refused`` is said."""
         planned = [f.replace('\\', '/') for f in spec['files']]
-        if not refused.spoilt or len(planned) < 2:
+        # Nobody of the level at all, with no return announced: only an ordinary, harmless step may go down a level.
+        absent = (not refused.spoilt and bool(refused.waiting) and not refused.resume_at and level == STANDARD
+                  and not SENSITIVE.search(spec['title'] + ' ' + spec['instructions']))
+        if not (refused.spoilt or absent):
             raise refused
         self._reset(folder, base)
-        self.runs.event(run_id, f'{step["title"]} : trop pour un seul appel, reprise fichier par fichier ({len(planned)}).')
+        parts = self._replan(run_id, step, spec, folder, control, planned)
+        if absent:
+            tested = bool(self.runs.run(run_id)['commands'])
+            if not parts or any(needed(p, tested=tested) >= level for p in parts):
+                raise refused
+            levels_ = [needed(p, tested=tested) for p in parts]
+        else:
+            if not parts and len(planned) < 2:
+                raise refused
+            parts = parts or [{'files': [f], 'instructions': f'Ici, ne traite maintenant que `{f}`. Les autres fichiers de '
+                                                             'l’étape sont traités à part.'} for f in planned]
+            levels_ = [level] * len(parts)
+        self.runs.event(run_id, f'{step["title"]} : trop pour un seul appel, reprise en {len(parts)} parties.')
         files.clear()
         texts = []
         try:
-            for name in planned:
+            for number, (part, wanted) in enumerate(zip(parts, levels_), 1):
                 start, changed = self._git(folder, 'rev-parse', 'HEAD').strip(), []
                 agent, result = self._ask(
-                    run_id, step, prompt + f'\n\nUne partie seulement : ne traite maintenant que `{name}`. Les autres '
-                    'fichiers de l’étape sont traités à part.', folder, control, mode=WRITE, level=level,
-                    partial=lambda: self._partial(folder),
+                    run_id, step, prompt + f'\n\nPartie {number} sur {len(parts)}, seule à traiter maintenant : '
+                    f'{part["instructions"]}\nFichiers : {", ".join(part["files"])}', folder, control, mode=WRITE,
+                    level=wanted, partial=lambda: self._partial(folder),
                     check=lambda _: changed.extend(self._changes(folder)),
                     reset=lambda: self._reset(folder, start))
-                self._commit(folder, changed, f'partie : {name}', normalized=True)
+                self._commit(folder, changed, f'partie {number}', normalized=True)
                 files.extend(f for f in changed if f not in files)
                 texts.append(result.text)
         except (Suspended, Stopped):
@@ -2845,6 +2866,35 @@ class Orchestrator:
             raise
         self._git(folder, 'reset', '--quiet', '--soft', base)      # one commit for the step, as if done at once
         return agent, replace(result, text='\n'.join(texts))
+
+    def _replan(self, run_id, step, spec, folder, control, planned):
+        """The step cut by a planner, checked without any AI, or None: a wrong cut is never executed."""
+        try:
+            _, result = self._ask(run_id, step, REPLAN_RULES + json.dumps(
+                {k: spec[k] for k in ('title', 'instructions', 'files')}, ensure_ascii=False),
+                folder, control, schema=PLAN_SCHEMA, level=STANDARD)
+            parts = result.data['steps']
+            seen = [f.replace('\\', '/') for p in parts for f in p['files']]
+            if (2 <= len(parts) <= MAX_PIECES and all(p['files'] and p['instructions'].strip() for p in parts)
+                    and set(seen) == set(planned) and (len(planned) < 2 or all(len(set(p['files'])) < len(planned) for p in parts))):
+                return parts
+            self.runs.event(run_id, 'Découpage proposé refusé : il sortait du périmètre de l’étape.')
+        except (Suspended, KeyError, TypeError):
+            pass      # nobody can plan it: the mechanical cut remains
+        return None
+
+    def _chain(self, run):
+        """A queued mission takes its base when it starts: the previous result, added to the project or not yet."""
+        prior = self.runs.run(run['tools']['apres'])
+        if prior['state'] not in ('delivered', 'cancelled'):
+            raise ValueError(f'Cette mission attend la fin de « {prior["title"]} ».')
+        joined = prior['state'] == 'cancelled' or self.integrated(prior['id'])
+        sha = head(run['root']) if joined else prior['head_sha']
+        self.runs.update_run(run['id'], base_sha=sha, head_sha=sha)
+        if not joined:
+            self.runs.event(run['id'], f'Enchaînée sur le résultat de « {prior["title"]} », pas encore ajouté au projet : '
+                            'ajoutez-le avant celui-ci.')
+        return self.runs.run(run['id'])
 
     def _changes(self, folder):
         """Files really changed by the agent; refuse none and protected ones."""
@@ -4063,6 +4113,11 @@ class Orchestrator:
         if run['state'] != 'delivered':
             raise ValueError('La mission n’est pas livrée.')
         self._let_through(run_id, 'Intégration bloquée, rien n’a été modifié.')
+        if prior := (run['tools'] or {}).get('apres'):
+            before_it = self.runs.run(prior)
+            if before_it['head_sha'] == run['base_sha'] != before_it['base_sha'] and not self.integrated(prior):
+                raise ValueError(f'Ce résultat s’appuie sur « {before_it["title"]} » : ajoutez d’abord celui-là au projet. '
+                                 'Rien n’a été modifié.')
         if active(root):
             # No Git for this user: their latest changes are recorded, then joined to the result.
             record(root)
