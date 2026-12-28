@@ -1415,6 +1415,12 @@ def tool_cause(run, result):
     return ('code' if now > then else 'anterieur'), now - then
 
 
+def asks_tests_to_pass(text):
+    """A criterion asking tests to pass, as opposed to one that only names a test (to add, to read, to change)."""
+    low = text.lower() if isinstance(text, str) else ''
+    return bool(re.search(r'\b(essais?|tests?|suites?)\b', low)) and bool(re.search(r'réussi|passe|\bverts?\b', low))
+
+
 def check_facts(result):
     """Keep the scope and outcome across corrections, without copying output or timings."""
     facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'droits', 'tool') if k in result}
@@ -3667,8 +3673,7 @@ class Orchestrator:
         low = criterion['criterion'].lower()
         known = {n.split('::')[-1].split('[')[0].lower() for r in results if (r.get('nature') or nature(r)) == 'environnement'
                  for n in r.get('deja_avant') or [] if '::' in n}
-        return (bool(re.search(r'\b(essais?|tests?|suites?)\b', low)) and bool(re.search(r'réussi|passe|\bverts?\b', low))
-                and bool(re.search(r'existant|historique|toujours|continu|déjà|antérieur', low))
+        return (asks_tests_to_pass(low) and bool(re.search(r'existant|historique|toujours|continu|déjà|antérieur', low))
                 and any(name in criterion['evidence'].lower() for name in known))
 
     def _dit_du_controle(self, voeu, agent, builders, level):
@@ -3854,7 +3859,11 @@ class Orchestrator:
             # The list leaves out the output of the tests, which alone proves an individual pass: each source is read whole.
             others = [self.runs.run(r['id']) for r in listed if r.get('id') != run['id']
                       and any(r.get(k) for k in ('tests', 'review', 'baseline'))]
-            vu.update(telemetrie.reconcile(self.gaps(whole), telemetrie.preuves(whole, others), valable))
+            # A development step left unfinished (a mission suspended between two lots) is work never built: the register,
+            # empty for want of a verification, is never taken for gaps all lifted.
+            unfinished = [s['title'] for s in self.runs.steps(run['id'])
+                          if s['kind'] == 'development' and s['state'] not in FINISHED_STEPS]
+            vu.update(telemetrie.reconcile(self.gaps(whole), telemetrie.preuves(whole, others), valable, unfinished))
             vu['conclusion'] = _reconciled(vu)
         except (sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as exc:
             # Never an absence of gaps: the work is there, what is left is unknown.
@@ -4385,7 +4394,9 @@ class Orchestrator:
                                      'vérification incomplète. Rien n’a été modifié. ' + clip(' '.join(cut), 500))
                 self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
                 self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'], tools=joined['tools'],
-                                     review={**run['review'], 'commit': joined['head_sha'], 'avant_reunion': run['head_sha']},
+                                     # A second merge keeps the version the control really read, never the first merge.
+                                     review={**run['review'], 'commit': joined['head_sha'],
+                                             'avant_reunion': run['review'].get('avant_reunion') or run['head_sha']},
                                      accepted=run['accepted'] and {**run['accepted'], 'commit': joined['head_sha']})
                 detail = verification_detail(joined, results)
                 if step := self._step(run_id, 'tests'):

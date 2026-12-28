@@ -607,7 +607,8 @@ class MissionsView(QWidget):
         if whole != self.now_whole.text():
             self.now_whole.setText(whole)
         self.now_more.setVisible(bool(whole))
-        self._choix(run if state == "attention" else None)
+        # La situation porte la conclusion du rapprochement : quand elle change, la décision affichée est relue.
+        self._choix(run if state == "attention" else None, tuple(current["lines"]))
         self.pulse.show_state(current["live"], couleur)
         events = service.runs.events(self._run_id)
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
@@ -671,9 +672,9 @@ class MissionsView(QWidget):
             vue["points"] = [(phrase(said), tone) for said, tone in vue["points"]]
         return vue
 
-    def _choix(self, run: dict | None) -> None:
+    def _choix(self, run: dict | None, situation: tuple = ()) -> None:
         """La décision expliquée ; le bouton conseillé est le seul mis en avant."""
-        key = run and (run["id"], run["head_sha"], run["corrections"])
+        key = run and (run["id"], run["head_sha"], run["corrections"], situation)
         self.choices.setVisible(bool(run))
         if key == self._decision:
             return

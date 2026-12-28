@@ -931,7 +931,10 @@ def _proofs_of(run):
     if criteria or damaged:
         if not isinstance(criteria, list):
             criteria, damaged = [], 'Enregistrement illisible.'
-        found.append({'mission': mission, 'type': 'controle', 'version': _words(review.get('commit')),
+        # A merge (« réunion ») copies the review under the merged commit and keeps in avant_reunion the version the
+        # control really read: its criteria prove that version, never the merge.
+        found.append({'mission': mission, 'type': 'controle',
+                      'version': _words(review.get('avant_reunion')) or _words(review.get('commit')),
                       'criteres': criteria, 'refus': damaged})
     return found
 
@@ -965,6 +968,12 @@ def _selects(word):
     return False
 
 
+def _same_file(target, name):
+    """A file a command ran is the one a criterion names: the same path when the criterion gives a folder, the same name
+    in any folder only when it gives none."""
+    return target == name or ('/' not in name and target.endswith('/' + name))
+
+
 def _validity(valable, version, seen):
     if version not in seen:
         try:
@@ -981,16 +990,19 @@ def _validity(valable, version, seen):
     return seen[version]
 
 
-def reconcile(found, proofs, valable):
+def reconcile(found, proofs, valable, inacheves=()):
     """Compare the gaps still open in one mission with the proofs of the other missions of its project. Pure: no Git, base,
     AI or command; ``found`` (the result of ``gaps``) and ``proofs`` (``preuves``) are never modified.
+
+    ``inacheves``: titles of the mission's development steps not finished. The register only knows what was verified: a
+    part never built is no gap it can hold, so each one stays, and the mission is never resolved while one is left.
 
     ``valable(version)`` is given by the caller: 'valable', 'périmée' or 'non vérifiable', or (that, reason). An empty
     version is never asked and never valid. A test is lifted by an individual pass (check_facts' ``passes``), a command by
     its executed success, a criterion naming test files by an executed success targeting each of them whole, any other
     criterion by the same criterion met with written evidence by a control. A success and a failure for the same gap are
     both refused. Returns {'resolue', 'leves' (with 'provenance'), 'restants' (with 'raison'), 'refusees', 'illisibles'}."""
-    from orchestrator import check_facts
+    from orchestrator import asks_tests_to_pass, check_facts
 
     refused, seen, passed, failed, files = [], {}, {}, {}, []
 
@@ -1048,10 +1060,12 @@ def reconcile(found, proofs, valable):
                     (passed if outcome == 'corrigé' else failed).setdefault(_gap_id(genre, value), []).append(where)
             if broke and not any(genre == 'commande' for genre, *_ in points):
                 failed.setdefault(_gap_id('commande', facts['command']), []).append(where)
-            if broke:       # the files its named failures are in; all of them when it names none it targets
+            if broke:
+                # A failure counts against the file its test is in, whatever the command ran: a single test or a selection
+                # fails a file it can never prove. Only when it names no failure does it count against the files it targets.
                 names = {n.replace('\\', '/').split('::')[0].removeprefix('./').casefold()
                          for k in ('failed', 'nouveaux', 'deja_avant', 'instables') for n in facts.get(k, [])}
-                targets = {t for t in targets if t in names} or targets
+                targets = names or targets
             if ran or broke:
                 files.extend((target, ran, where) for target in sorted(targets))
 
@@ -1063,15 +1077,19 @@ def reconcile(found, proofs, valable):
         if row.get('etat') in SETTLED:
             continue
         ident, genre, ok, ko, reason = row['id'], row['genre'], [], [], ''
-        named = sorted(set(TEST_FILE.findall(row['valeur'].replace('\\', '/').casefold()))) if genre == 'critère' else []
+        # Only a criterion asking tests to pass is proven by commands; one that names a test for another purpose (to add
+        # it, to change it) needs the same criterion met by a control, like any other criterion.
+        named = sorted(set(TEST_FILE.findall(row['valeur'].replace('\\', '/').casefold()))) if (
+            genre == 'critère' and asks_tests_to_pass(row['valeur'])) else []
         if named:
             missing = []
             for name in named:
-                mine = [(good, w) for target, good, w in files if target == name or target.endswith('/' + name)]
+                mine = [(good, w) for target, good, w in files if _same_file(target, name)]
                 ok += [w for good, w in mine if good]
                 ko += [w for good, w in mine if not good]
                 if not any(good for good, _ in mine):
                     missing.append(name)
+            ko += failed.get(ident, [])     # a valid control noting this very criterion unmet is a failure too
             reason = 'Fichiers de test sans commande réussie sur une version valable : ' + ', '.join(missing) + '.' if missing else ''
         elif genre in ('test', 'commande', 'critère'):
             ok, ko = passed.get(ident, []), failed.get(ident, [])
@@ -1092,6 +1110,10 @@ def reconcile(found, proofs, valable):
             left.append(dict(deepcopy(row), raison=reason, raison_registre=row.get('raison', ''), echecs=deepcopy(ko)))
         else:
             lifted.append(dict(deepcopy(row), provenance=deepcopy(ok)))
+    for n, title in enumerate(inacheves):
+        left.append({'id': f'étape:{n}', 'genre': 'étape', 'valeur': clean(str(title)) or 'Étape de réalisation',
+                     'etat': 'ouvert', 'cause': 'inachevé', 'preuve': None, 'raison_registre': '', 'echecs': [],
+                     'raison': 'Étape de réalisation inachevée : le travail présent dans le projet n’est que partiel.'})
     damaged = found.get('illisibles') or 0
     return {'resolue': not left and not damaged, 'leves': lifted, 'restants': left, 'refusees': refused,
             'illisibles': damaged}

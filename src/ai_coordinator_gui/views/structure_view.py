@@ -236,9 +236,15 @@ class EcartsMission(QWidget):
             faits.append(f"{plural(echecs, 'échec constaté')} · version {lu['version'][:12]}")
         causes = {"anterieur": "antérieur", "non_execute": "non exécuté", "a_etablir": "à établir"}
         # Les mêmes échecs sur la version d'origine : comptés avec leur cause, jamais tus, sans noyer les écarts à traiter.
-        connus = {cause: [e for e in ecarts if e["genre"] == "test" and e["cause"] == cause and e["etat"] == "ouvert"]
-                  for cause in ("environnement", "anterieur")}
-        connus = {cause: tous for cause, tous in connus.items() if len(tous) > 3}
+        # Regroupés par cause et par raison du rapprochement : un test dont la raison diffère (preuves contradictoires…)
+        # n'est jamais noyé dans le groupe des autres.
+        dits = {"environnement": "bloqués par l’environnement d’essai, comme sur la version d’origine : à prouver hors de l’enceinte",
+                "anterieur": "déjà en échec sur la version d’origine"}
+        connus: dict = {}
+        for e in ecarts:
+            if e["genre"] == "test" and e["cause"] in dits and e["etat"] == "ouvert":
+                connus.setdefault((e["cause"], e["raison"] if e["id"] in restent_ici else ""), []).append(e)
+        connus = {cle: tous for cle, tous in connus.items() if len(tous) > 3}
         for ecart in ecarts:
             if any(ecart is e for tous in connus.values() for e in tous):
                 continue
@@ -257,12 +263,11 @@ class EcartsMission(QWidget):
                 leves.append(detail)
             else:
                 restants.append(detail)
-        dits = {"environnement": "bloqués par l’environnement d’essai, comme sur la version d’origine : à prouver hors de l’enceinte",
-                "anterieur": "déjà en échec sur la version d’origine"}
-        for cause, tous in connus.items():
+        for (cause, raison), tous in connus.items():
             fichiers = sorted({e["valeur"].split("::")[0] for e in tous})
             restants.append(f"{len(tous)} tests {dits[cause]}.\n{', '.join(fichiers[:6])}"
-                            + (f" et {plural(len(fichiers) - 6, 'autre')}" if len(fichiers) > 6 else ""))
+                            + (f" et {plural(len(fichiers) - 6, 'autre')}" if len(fichiers) > 6 else "")
+                            + (f"\nRapprochement : {raison}" if raison else ""))
         if lu["illisibles"]:
             etat = "État incomplet" if faits else "Inconnu"
             faits.append(f"{etat} · {plural(lu['illisibles'], 'enregistrement illisible')}.")

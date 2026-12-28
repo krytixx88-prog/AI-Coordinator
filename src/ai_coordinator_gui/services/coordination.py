@@ -2675,11 +2675,23 @@ class CoordinationService:
 
     def decision(self, run: dict) -> dict:
         """Une mission arrêtée, dite simplement : la situation, l'action conseillée, et ce que chaque choix entraîne. Aucune IA."""
+        import telemetrie
+
         review, tests = run["review"] or {}, (run["tests"] or {}).get("results", [])
         acceptables, bloquees = self.engine.reserves(run)
-        ouverts = [c for c in review.get("criteria", []) if c["status"] == "unmet"]
+        # Le même rapprochement que la situation, _restes et Structure : un critère levé par les preuves du projet n'est
+        # plus un point à reprendre ; le contrôle d'origine, lui, reste tel quel.
+        rapproche = CoordinationService.rapprochement(self, run)
+        etabli = bool(CoordinationService.dit_rapprochement(rapproche)) and not rapproche.get("erreur")
+        resolue = etabli and bool(rapproche.get("resolue"))
+        leves = {e["id"] for e in rapproche.get("leves", [])} if etabli else set()
+
+        def leve(c: dict) -> bool:
+            return resolue or telemetrie._gap_id("critère", " ".join(str(c.get("criterion", "")).split()).casefold()) in leves
+
+        ouverts = [c for c in review.get("criteria", []) if c["status"] == "unmet" and not leve(c)]
         enlise = self.engine.stalled(run)
-        points = [i.get("consequence") or i["description"] for i in review.get("issues", []) if i["severity"] == "blocking"]
+        points = [] if resolue else [i.get("consequence") or i["description"] for i in review.get("issues", []) if i["severity"] == "blocking"]
         points += [f"Demande non remplie : {c['criterion']}" for c in ouverts]
         from orchestrator import cut_text, slower
 
@@ -2711,11 +2723,14 @@ class CoordinationService:
         if enlise:
             situation += f" Les corrections n'avancent plus : {enlise}"
 
-        restants = sum(c["status"] != "met" for c in review.get("criteria", []))
+        restants = sum(c["status"] != "met" and not leve(c) for c in review.get("criteria", []))
         if restants:
             situation += f" {restants} critère(s) sans validation."
         obstacle = bool(points or bloquees or restants or any(r.get("nouveaux") for r in tests))
-        if obstacle and enlise:
+        if resolue:
+            conseil, raison = "wait", ("Rien n'est à refaire : le travail est déjà dans votre projet et ses écarts sont levés "
+                                       "par les preuves locales. Une reprise n'est pas nécessaire.")
+        elif obstacle and enlise:
             conseil, raison = "wait", "Laissez la mission en attente. Les corrections n’avancent plus."
         elif seule:
             conseil, raison = "resume", ("Reprendre relance seulement la vérification, une fois, sans aucun appel à une IA. "

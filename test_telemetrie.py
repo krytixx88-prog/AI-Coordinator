@@ -760,6 +760,12 @@ def commit(root, name, text):
     return git_in(root, 'rev-parse', 'HEAD')
 
 
+def built(store, run_id):
+    for step in store.steps(run_id):
+        if step['kind'] == 'development':
+            store.update_step(step['id'], state='completed')
+
+
 def noted(store, run_id):
     return [e['message'] for e in store.events(run_id) if e['message'].startswith(orchestrator.RECONCILED)]
 
@@ -787,6 +793,8 @@ def project(tmp_path, monkeypatch):
                  tests={'commit': equivalent, 'results': [passing('t.py::test_b')]})
     o = mission(store, 'f3', state='delivered', root=str(root), base_sha=mine, head_sha=later,
                 tests={'commit': later, 'results': [passing('t.py::test_a')]})
+    for waiting in (m, m2):     # verified missions waiting for a decision: their development is finished
+        built(store, waiting)
     monkeypatch.setattr(Orchestrator, '_ask', forbidden)
     calls, real = [], subprocess.run
 
@@ -907,3 +915,78 @@ def test_a_new_head_is_read_at_once_and_a_reading_error_is_never_kept(project, m
     moved = engine.rapprochement(store.run(m))
     assert not moved['resolue'] and moved['head'] == git_in(root, 'rev-parse', 'HEAD')
     assert len(noted(store, m)) == 2
+
+
+# ------------------------------------------------------------------ one reading of a proof, whatever the gap it lifts
+
+def criterion_gap(text, status='unverified'):
+    run, steps = rounds([])
+    run['review'] = {'commit': '1', 'verdict': 'changes', 'criteria': [{'criterion': text, 'status': status}]}
+    return telemetrie.gaps(run, steps)
+
+
+def test_a_control_copied_by_a_merge_proves_only_the_version_it_read():
+    other = {'id': 'o', 'project_id': 'p', 'review': {'commit': 'M', 'avant_reunion': 'A', 'criteria': [
+        {'criterion': 'Date exacte', 'status': 'met', 'evidence': 'Lu dans le code.'}]}}
+    control, = telemetrie.preuves({'id': 'm', 'project_id': 'p'}, [other])
+    assert control['type'] == 'controle' and control['version'] == 'A'
+    answers = {'A': ('périmée', 'La version ne contient pas le travail de la mission.'), 'M': 'valable'}
+    done = telemetrie.reconcile(criterion_gap('Date exacte', 'unmet'), [control], answers.get)
+    assert not done['resolue'] and not done['leves']
+    refused, = done['refusees']
+    assert (refused['version'], refused['etat']) == ('A', 'périmée') and 'ne contient pas le travail' in refused['raison']
+
+
+def test_a_failure_inside_a_named_file_or_an_unmet_control_contradicts_its_whole_success():
+    text = 'Les tests test_date.py réussissent'
+    found = criterion_gap(text)
+    argv = ['python', '-m', 'pytest', '-q', 'test_date.py::test_fevrier']
+    single = {'command': ' '.join(argv), 'argv': argv, 'status': 'failed', 'failed': ['test_date.py::test_fevrier']}
+    argv = ['python', '-m', 'pytest', '-q', '-k', 'fevrier', 'test_date.py']
+    selected = dict(single, command=' '.join(argv), argv=argv)
+    unmet = {'criterion': text, 'status': 'unmet'}
+    for failing in (proof('tests', 'w', single), proof('tests', 'w', selected), proof('controle', 'w', unmet, mission='tierce')):
+        done = telemetrie.reconcile(found, [proof('tests', 'v', passing('test_date.py')), failing], valid)
+        row, = done['restants']
+        assert not done['resolue'] and not done['leves'] and row['raison'] == telemetrie.CONTRADICTORY
+        assert {r['version'] for r in done['refusees'] if r['etat'] == 'contradictoire'} == {'v', 'w'}
+
+
+def test_a_criterion_naming_a_test_for_another_purpose_needs_a_control_of_that_criterion():
+    text = 'Ajouter dans test_date.py un essai du 29 février'
+    found = criterion_gap(text)
+    done = telemetrie.reconcile(found, [proof('tests', 'v', passing('test_date.py'))], valid)
+    row, = done['restants']
+    assert not done['resolue'] and row['raison'].startswith('Aucun contrôle d’une version valable')
+    met = {'criterion': text, 'status': 'met', 'evidence': 'Essai test_29_fevrier lu dans test_date.py.'}
+    done = telemetrie.reconcile(found, [proof('controle', 'v', met)], valid)
+    assert done['resolue'] and done['leves'][0]['provenance'] == [{'mission': 'autre', 'type': 'contrôle', 'version': 'v'}]
+
+
+def test_a_folder_named_by_the_criterion_is_never_matched_by_another_folder():
+    found = criterion_gap('Les tests tests/test_dates.py réussissent')
+    done = telemetrie.reconcile(found, [proof('tests', 'v', passing('ancien/tests/test_dates.py'))], valid)
+    row, = done['restants']
+    assert not done['resolue'] and not done['leves'] and row['raison'].endswith(': tests/test_dates.py.')
+    assert telemetrie.reconcile(found, [proof('tests', 'v', passing('./tests/test_dates.py'))], valid)['resolue']
+    bare = criterion_gap('Les tests test_dates.py réussissent')        # no folder given: the name in any folder
+    assert telemetrie.reconcile(bare, [proof('tests', 'v', passing('tests/test_dates.py'))], valid)['resolue']
+
+
+def test_an_empty_register_with_an_unfinished_lot_is_never_resolved():
+    done = telemetrie.reconcile({'ecarts': [], 'illisibles': 0}, [], valid, ['Lot 2'])
+    left, = done['restants']
+    assert not done['resolue'] and (left['genre'], left['valeur']) == ('étape', 'Lot 2') and 'inachevée' in left['raison']
+    assert telemetrie.reconcile({'ecarts': [], 'illisibles': 0}, [], valid)['resolue']
+
+
+def test_a_mission_suspended_between_two_lots_is_present_but_never_resolved(project):
+    store, engine, m2 = project['store'], project['engine'], project['m2']
+    step = next(s for s in store.steps(m2) if s['kind'] == 'development')
+    store.update_step(step['id'], state='pending')
+    store.update_run(m2, tests=None, review=None)
+    vu = engine.rapprochement(store.run(m2))
+    assert vu['presence'] is True and not vu['resolue']
+    left, = vu['restants']
+    assert left['genre'] == 'étape' and 'inachevée' in left['raison']
+    assert noted(store, m2) and noted(store, m2)[-1].endswith(' : travail présent dans le projet, 1 écart restant.')

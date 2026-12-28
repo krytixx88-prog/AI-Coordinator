@@ -2050,6 +2050,36 @@ class RapprochementTextesTests(unittest.TestCase):
             self.assertEqual("Rien n'est à refaire" in " ".join(lignes), rien)
             self.assertIn("La mission reste en attente de votre décision.", lignes[-1])
 
+    def test_la_decision_suit_le_rapprochement_sans_toucher_au_controle(self) -> None:
+        from types import SimpleNamespace
+
+        import telemetrie
+        from ai_coordinator_gui.services.coordination import CoordinationService as S
+
+        leve = {"id": telemetrie._gap_id("critère", "date exacte"), "valeur": "date exacte",
+                "provenance": [{"mission": "o", "type": "contrôle", "version": "v"}]}
+        resolue = {**self.RESOLUE, "leves": [leve]}
+        partielle = {**self.PARTIELLE, "leves": [leve]}
+        run = {**self.mission("attention"), "tests": None, "corrections": 0,
+               "review": {"verdict": "changes", "issues": [], "criteria": [{"criterion": "Date  exacte", "status": "unmet"}]}}
+        gardee = repr(run["review"])
+
+        def decision(vu):
+            engine = SimpleNamespace(reserves=lambda r: ([], []), stalled=lambda r: "", _cut=lambda r: [], _incomplete=lambda r: [],
+                                     check_only=lambda r: False, rapprochement=lambda r: vu)
+            return S.decision(SimpleNamespace(engine=engine, agent_label=str, cout_reprise=lambda run_id: "Aucun appel."), run)
+
+        avant = decision(None)
+        self.assertEqual((avant["points"], avant["conseil"]), (["Demande non remplie : Date  exacte"], "resume"))
+        for vu in ({**resolue, "presence": None}, {**resolue, "erreur": "Preuves illisibles : x"}):      # rien d'établi : comme avant
+            self.assertEqual(decision(vu)["points"], avant["points"])
+        fini = decision(resolue)
+        self.assertEqual(fini["points"], [])
+        self.assertEqual(fini["conseil"], "wait")
+        self.assertIn("Rien n'est à refaire", fini["raison"])
+        self.assertNotIn("Demande non remplie : Date  exacte", decision(partielle)["points"])
+        self.assertEqual(repr(run["review"]), gardee)       # le contrôle d'origine reste tel quel
+
     def test_seules_les_missions_en_attente_sont_rapprochees_et_une_erreur_ne_dit_rien(self) -> None:
         from types import SimpleNamespace
 
