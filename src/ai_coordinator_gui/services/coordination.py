@@ -582,14 +582,24 @@ class CoordinationService:
         entry = saved.get(project_id) if isinstance(saved, dict) else None
         if isinstance(entry, dict):
             argv = entry.get("commandes")
-            return (argv if isinstance(argv, list) else None), entry.get("origine") != "automatique"
+            if not (isinstance(argv, list) and all(isinstance(a, list) and a and all(isinstance(s, str) for s in a)
+                                                  and a[0].strip() for a in argv)):
+                # Une commande identifiée comme personnelle mais illisible laisse le champ à corriger.
+                return None, entry.get("origine") == "personnelle"
+            return argv, entry.get("origine") != "automatique"
         return (entry, True) if isinstance(entry, list) else (None, False)
+
+    def commande_illisible(self, project_id: str) -> bool:
+        """Une liste vide peut être un choix explicite. Seule une entrée personnelle invalide est signalée."""
+        return self._saved_commands(project_id) == (None, True)
 
     def suggestion(self, project_id: str, root: str) -> tuple[str, bool]:
         """(texte du champ prérempli, commande personnelle ?). Une commande personnelle n'est jamais remplacée ici."""
         from orchestrator import detect_commands
 
         argv, personnelle = self._saved_commands(project_id)
+        if argv is None and personnelle:
+            return "", True
         pret = self.tests_prets(project_id, root)
         if pret and pret["ready"] and not personnelle and argv in (None, pret["demandees"]):
             argv = pret["commands"]       # essayée à l'instant : elle démarre
@@ -666,6 +676,8 @@ class CoordinationService:
                 suggestion: tuple[str, bool] | None = None) -> str:
         """Confirme le cadrage, prépare la mission et la démarre. ``suggestion`` : (texte, personnelle) préremplis à l'écran."""
         parsed = self.parse_commands(commands)
+        if not parsed and self.commande_illisible(project_id):
+            raise ValueError("Commande de tests personnelle illisible. Indiquez une commande ou saisissez « auto ».")
         existing = self.runs.run_for_framing(framing_id)
         if existing:
             return existing["id"]

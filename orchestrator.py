@@ -985,7 +985,7 @@ PYTEST_CONFIG = ('pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini', 'py
 DEFAULT_TEST_FILES = ('test_*.py', '*_test.py')
 TEST_CONFIG = (*PYTEST_CONFIG, 'conftest.py', 'setup.py', 'noxfile.py',
                'pipfile', 'pipfile.lock', 'poetry.lock', 'uv.lock', '.coveragerc')
-PROTECTION = re.compile(r'secur|sécur|secret|protect|guard|sandbox|enclos|allowlist|permission|auth(?!or)|authori[sz]|redact|gitleaks|bandit', re.I)
+PROTECTION = re.compile(r'secur|sécur|secret|protect|guard|sandbox|enclos|allowlist|permission|access[_-]?control|auth(?!or)|authori[sz]|redact|gitleaks|bandit', re.I)
 DOCUMENTATION = ('.md', '.rst', '.txt', '.adoc')
 DOC_NAMES = ('readme', 'license', 'licence', 'authors', 'changelog', 'notice', 'copying', 'contributing')
 UNVISITED = ('__pycache__', 'node_modules', 'venv', 'site-packages')
@@ -999,7 +999,7 @@ def _is_test(rel, patterns=None):
     return rel.endswith('.py') and any(path.match(pattern) for pattern in patterns)
 
 
-def _pytest_patterns(name, text):
+def _pytest_config(name, text):
     """None means pytest should keep looking for a configuration file."""
     import configparser
     import shlex
@@ -1023,19 +1023,27 @@ def _pytest_patterns(name, text):
         if section not in config and name not in ('pytest.ini', '.pytest.ini'):
             return None
         options = config[section] if section in config else {}
-    if 'python_files' not in options:
-        return DEFAULT_TEST_FILES
-    patterns = options['python_files']
-    if isinstance(patterns, str):
-        patterns = shlex.split(patterns)
-    if not isinstance(patterns, list) or not all(isinstance(p, str) and PurePosixPath(p).parts for p in patterns):
+
+    def values(key, default):
+        if key not in options:
+            return default
+        items = options[key]
+        if isinstance(items, str):
+            items = shlex.split(items)
+        if not isinstance(items, list) or not all(isinstance(p, str) and p for p in items):
+            raise ValueError(name)
+        return tuple(items)
+
+    patterns = values('python_files', DEFAULT_TEST_FILES)
+    if not all(PurePosixPath(p).parts for p in patterns):
         raise ValueError(name)
-    return tuple(patterns)
+    return patterns, values('pythonpath', ())
 
 
 def _names_any(text, words):
     """A dotted name or path must start here, not at the tail of another module or path."""
-    text = text.replace('\\\\', '/').replace('\\', '/')
+    # In f"{root}/docs/guide.md", only docs/guide.md starts after the expression.
+    text = text.replace('\\\\', '/').replace('\\', '/').replace('}/', '} ')
     return any(re.search(rf'(?<![\w./-])(?:\./)?{re.escape(word)}(?!\w)', text) for word in words)
 
 
@@ -1064,6 +1072,39 @@ def _relative(root, entry):
     return '/'.join(parts) if parts and '..' not in parts else None
 
 
+def _dependency_file(path):
+    doc = path.suffix.lower() in DOCUMENTATION or path.stem.lower() in DOC_NAMES
+    return (path.name.lower().startswith(('requirements', 'constraints'))
+            or (not doc or path.suffix.lower() == '.txt')
+            and any(part.lower() in ('requirements', 'constraints') for part in path.parts[:-1]))
+
+
+def _included_dependencies(paths, read, unread):
+    """Follow local pip inclusions relative to each manifest, without revisiting cycles."""
+    import posixpath
+
+    pending = [rel for rel in paths if _dependency_file(PurePosixPath(rel))]
+    seen = set()
+    while pending:
+        rel = pending.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        try:
+            manifest = read(paths[rel], 'utf-8-sig')
+        except (OSError, RuntimeError):
+            unread.append(rel)
+            continue
+        for line in manifest.splitlines():
+            match = re.match(r'^\s*(?:-[rc]\s*|--(?:requirement|constraint)(?:\s+|=))(.+)', line)
+            if match:
+                name = re.split(r'\s+#', match[1], maxsplit=1)[0].strip().strip('"\'').replace('\\', '/')
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), name))
+                if target in paths:
+                    pending.append(target)
+    return seen
+
+
 def _read_project(root, changed):
     """Read the root pytest naming rules, Python sources and changed paths without running project code."""
     base = Path(root).resolve()
@@ -1085,25 +1126,32 @@ def _read_project(root, changed):
 
     if not base.is_dir():
         unread.append('.')
-    patterns = None
+    patterns, pythonpath = None, []
     for name in PYTEST_CONFIG:
         path = base / name
         try:
             if not path.exists() and not path.is_symlink():
                 continue
-            patterns = _pytest_patterns(name, read(path, 'utf-8-sig', 'strict'))
-            if patterns is not None:
+            config = _pytest_config(name, read(path, 'utf-8-sig', 'strict'))
+            if config is not None:
+                patterns, paths = config
+                for entry in paths:
+                    folder = Path(os.path.normpath(base / entry.replace('\\', '/')))
+                    if inside(folder):
+                        pythonpath.append('/'.join(folder.relative_to(base).parts))
                 break
         except (OSError, RuntimeError, ValueError, ImportError, AttributeError, TypeError):
             unread.append(name)
             break
+    paths = {}
     for top, dirs, names in os.walk(base, onerror=failed):
         dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in UNVISITED)
         for name in sorted(names):
-            if not name.endswith('.py'):
-                continue
             path = Path(top, name)
             rel = path.relative_to(base).as_posix()
+            paths[rel] = path
+            if not name.endswith('.py'):
+                continue
             try:
                 texts[rel] = read(path)
             except (OSError, RuntimeError):
@@ -1120,10 +1168,12 @@ def _read_project(root, changed):
                 states[rel] = 'autre' if path.exists() or path.is_symlink() else 'absent'
         except (OSError, RuntimeError):
             states[rel] = 'autre'
-    return {'texts': texts, 'unread': sorted(set(unread)), 'states': states, 'patterns': patterns}
+    dependencies = _included_dependencies(paths, read, unread) if changed else set()
+    return {'texts': texts, 'unread': sorted(set(unread)), 'states': states, 'patterns': patterns,
+            'pythonpath': pythonpath, 'dependencies': dependencies}
 
 
-def _imports(text):
+def _imports(text, bindings=None):
     """(level, module, names) of every import, even inside a function or a try; read, never run."""
     try:
         with warnings.catch_warnings():
@@ -1137,6 +1187,15 @@ def _imports(text):
             else:
                 found.append((len(m.group(1)), m.group(2), tuple(n.split()[0] for n in m.group(3).split(',') if n.split())))
         return found
+    loaders = {'import_module'}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if not node.level and node.module == 'importlib':
+                loaders.update(a.asname or a.name for a in node.names if a.name == 'import_module')
+            if bindings is not None:
+                bindings.update(a.name for a in node.names)
+        if bindings is not None and isinstance(node, (ast.Import, ast.ImportFrom)):
+            bindings.update(a.asname for a in node.names if a.asname)
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -1146,11 +1205,11 @@ def _imports(text):
         elif (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
               and isinstance(node.args[0].value, str)):
             function = getattr(node.func, 'attr', getattr(node.func, 'id', ''))
-            if function not in ('import_module', '__import__'):
+            if function not in ('import_module', '__import__') and not (isinstance(node.func, ast.Name) and function in loaders):
                 continue
             module = node.args[0].value
             level = 0
-            if module.startswith('.') and function == 'import_module':
+            if module.startswith('.') and function in loaders:
                 package = node.args[1] if len(node.args) > 1 else next(
                     (kw.value for kw in node.keywords if kw.arg == 'package'), None)
                 if isinstance(package, ast.Constant) and isinstance(package.value, str):
@@ -1164,6 +1223,23 @@ def _imports(text):
                     module = module[level:]
             found.append((level, module, ()))
     return found
+
+
+def _without_imported_names(text, bindings):
+    """Leave filenames, comments and quoted module names intact. Imports already have resolved edges."""
+    import io
+    import tokenize
+
+    lines = io.StringIO(text).readlines()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.NAME and token.string in bindings:
+                row, col = token.start
+                line = lines[row - 1]
+                lines[row - 1] = line[:col] + ' ' * len(token.string) + line[token.end[1]:]
+    except (tokenize.TokenError, IndentationError):
+        return text
+    return ''.join(lines)
 
 
 def _resolve(files, stem):
@@ -1183,11 +1259,11 @@ def _top(files, rel):
     return '/'.join(top)
 
 
-def _targets(files, rel, imports):
+def _targets(files, rel, imports, pythonpath=()):
     """Project files this one imports: relative imports within its package, the others as Python would find them,
-    from its own starting folder, then the root, then src. Another package's module of the same name is not it."""
+    including pytest's configured import roots in their declared order."""
     own = PurePosixPath(rel).parent.parts
-    bases = list(dict.fromkeys([_top(files, rel), '', 'src']))
+    bases = list(dict.fromkeys([*pythonpath, _top(files, rel), '', 'src']))
     found = set()
     for level, module, names in imports:
         if level and level - 1 > len(own):
@@ -1222,7 +1298,7 @@ def _count(n):
 
 def _decide(project, changed, renamed=(), jalon=False, unknown=False):
     """The decision alone, from what was read: no reading, no writing, no command."""
-    texts = project['texts']
+    texts = project['texts'].copy()
     files = set(texts)
     patterns = project.get('patterns')
     tests = sorted(f for f in files if _is_test(f, patterns))
@@ -1238,9 +1314,14 @@ def _decide(project, changed, renamed=(), jalon=False, unknown=False):
     if not changed:
         return {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
     users = {f: set() for f in files}
+    changed_stems = {PurePosixPath(rel).stem for rel in changed}
     for f in sorted(files):
-        for target in _targets(files, f, _imports(texts[f])):
+        bindings = set() if _is_test(f, patterns) else None
+        imports = _imports(texts[f], bindings)
+        for target in _targets(files, f, imports, project.get('pythonpath', ())):
             users[target].add(f)
+        if bindings and not bindings.isdisjoint(changed_stems):
+            texts[f] = _without_imported_names(texts[f], bindings & changed_stems)
     for f in files:          # what a conftest.py imports reaches every test of its folder
         if PurePosixPath(f).name == 'conftest.py':
             folder = str(PurePosixPath(f).parent)
@@ -1268,9 +1349,7 @@ def _decide(project, changed, renamed=(), jalon=False, unknown=False):
         doc = path.suffix.lower() in DOCUMENTATION or path.stem.lower() in DOC_NAMES
         if state == 'hors':
             causes.append((1, f'{rel} sort du projet'))
-        elif (path.name.lower() in TEST_CONFIG or path.name.lower().startswith(('requirements', 'constraints'))
-              or (not doc or path.suffix.lower() == '.txt')
-              and any(part.lower() in ('requirements', 'constraints') for part in path.parts[:-1])):
+        elif path.name.lower() in TEST_CONFIG or _dependency_file(path) or rel in project.get('dependencies', ()):
             causes.append((2, f'{rel} configure les tests ou les dépendances'))
         elif not doc and rel not in tests and PROTECTION.search(rel):
             causes.append((3, f'{rel} touche aux protections ou à la sécurité'))
@@ -1378,6 +1457,10 @@ def _diff_choice(folder, raw):
 
 
 def _automatic(run):
+    # Une mission ancienne ne donne pas l'autorisation de remplacer une commande déjà choisie.
+    commands = run.get('commands')
+    if commands and commands != [['auto']] and 'commandes_personnelles' not in (run.get('tools') or {}):
+        return False
     return run['commands'] == [AUTO] or (run['tools'] or {}).get('commandes_personnelles') is False
 
 

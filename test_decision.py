@@ -411,6 +411,44 @@ def test_chain_of_imports_keeps_the_package_of_dynamic_relative_imports(tmp_path
     assert choice['portee'] == 'elargie' and choice['tests'] == ['test_api.py', 'test_base.py']
 
 
+@pytest.mark.parametrize('call', ["load('pkg.base')", "load('.base', __package__)"])
+def test_chain_of_imports_follows_an_explicit_importlib_alias(tmp_path, call):
+    root = tree(tmp_path, {
+        'pkg/__init__.py': '', 'pkg/base.py': 'X = 1\n',
+        'pkg/api.py': f'from importlib import import_module as load\nbase = {call}\n',
+        'test_api.py': 'import pkg.api\n', 'test_base.py': 'import pkg.base\n',
+        'test_other.py': 'def test_other(): pass\n',
+    })
+    choice = orchestrator.choisir_tests(root, ['pkg/base.py'])
+    assert choice['portee'] == 'elargie' and choice['tests'] == ['test_api.py', 'test_base.py']
+
+
+@pytest.mark.parametrize('config, settings', [
+    ('pytest.ini', '[pytest]\npythonpath = lib\n'),
+    ('pyproject.toml', '[tool.pytest.ini_options]\npythonpath = ["lib", "src"]\npython_files = ["test_*.py"]\n'),
+])
+def test_chain_of_imports_uses_the_pytest_pythonpath(tmp_path, config, settings):
+    root = tree(tmp_path, {
+        config: settings, 'lib/db.py': 'X = 1\n', 'api.py': 'import db\nX = db.X\n',
+        'test_direct.py': 'from lib import db\ndef test_direct(): assert db.X\n',
+        'test_api.py': 'import api\ndef test_api(): assert api.X == 1\n',
+        'other/db.py': 'X = 2\n', 'test_other.py': 'from other import db\n',
+    })
+    choice = orchestrator.choisir_tests(root, ['lib/db.py'])
+    assert choice['portee'] == 'elargie' and choice['tests'] == ['test_api.py', 'test_direct.py']
+
+
+def test_short_names_follow_the_declared_pythonpath_order(tmp_path):
+    root = tree(tmp_path, {
+        'pytest.ini': '[pytest]\npythonpath = second first\n',
+        'first/db.py': 'X = 1\n', 'second/db.py': 'X = 2\n',
+        'test_first.py': 'from first import db\n', 'test_second.py': 'from second import db\n',
+        'test_short.py': 'import db\n',
+    })
+    assert orchestrator.choisir_tests(root, ['first/db.py'])['tests'] == ['test_first.py']
+    assert orchestrator.choisir_tests(root, ['second/db.py'])['tests'] == ['test_second.py', 'test_short.py']
+
+
 def test_a_chain_of_imports_widens_to_every_concerned_test_and_no_other(tmp_path):
     root = tree(tmp_path, PROJET)
     chosen = orchestrator.choisir_tests(root, ['pkg/base.py'])
@@ -457,6 +495,31 @@ def test_short_names_never_match_the_tail_of_another_dotted_name(tmp_path):
     assert orchestrator.choisir_tests(root, ['a/util.py'])['tests'] == ['test_a.py']
 
 
+def test_documentation_counts_after_a_formatted_root_without_matching_a_suffix(tmp_path):
+    root = tree(tmp_path, {
+        'docs/guide.md': 'Guide', 'translations/docs/guide.md': 'Traduction',
+        'test_guide.py': 'from pathlib import Path\ndef test_guide(): assert Path(f"{Path.cwd()}/docs/guide.md").read_text()\n',
+        'test_other.py': 'from pathlib import Path\np = Path(f"{Path.cwd()}/translations/docs/guide.md")\n',
+    })
+    choice = orchestrator.choisir_tests(root, ['docs/guide.md'])
+    assert choice['portee'] == 'liees' and choice['tests'] == ['test_guide.py']
+    assert orchestrator.choisir_tests(root, ['translations/docs/guide.md'])['tests'] == ['test_other.py']
+
+
+@pytest.mark.parametrize('source', [
+    'from http import client\nconn = client.HTTPConnection\n',
+    'from http import client as remote\nconn = remote.HTTPConnection\n',
+    'import http.client as client\nconn = client.HTTPConnection\n',
+])
+def test_short_names_imported_from_another_package_are_not_local_coverage(tmp_path, source):
+    root = tree(tmp_path, {'client.py': 'X = 1\n', 'test_http.py': source, 'test_other.py': 'def test_other(): pass\n'})
+    choice = orchestrator.choisir_tests(root, ['client.py'])
+    assert choice['portee'] == 'entiere' and 'client.py' in choice['raison']
+    tree(root, {'test_local.py': source + 'FILE = "client.py"\n'})
+    choice = orchestrator.choisir_tests(root, ['client.py'])
+    assert choice['portee'] == 'liees' and choice['tests'] == ['test_local.py']
+
+
 def test_nested_paths_and_a_src_layout_resolve_their_modules(tmp_path):
     root = tree(tmp_path, {'src/app/__init__.py': '', 'src/app/core/__init__.py': '', 'src/app/core/engine.py': 'def run():\n    pass\n',
                            'src/app/core/api.py': 'from .engine import run\nfrom ..core import engine\n',
@@ -490,17 +553,36 @@ def test_each_critical_change_imposes_the_whole_suite_even_with_covered_files(tm
     assert chosen['tests'] == every_test(root) and all((root / t).is_file() for t in chosen['tests'])
 
 
-@pytest.mark.parametrize('changed', ['requirements/base.txt', 'requirements/dev/test.in', 'authorization.py'])
+@pytest.mark.parametrize('changed', ['requirements/base.txt', 'requirements/dev/test.in', 'authorization.py', 'access_control.py'])
 def test_critical_changes_include_split_requirements_and_authorization(tmp_path, changed):
     root = tree(tmp_path, {
         'requirements.txt': '-r requirements/base.txt\n', 'requirements/base.txt': 'pytest\n',
         'requirements/dev/test.in': 'pytest\n', 'authorization.py': 'def can_delete(user): return user.is_admin\n',
+        'access_control.py': 'def can_delete(user): return user.is_admin\n', 'test_access.py': 'import access_control\n',
         'test_authorization.py': 'import authorization\n', 'test_other.py': 'def test_other(): pass\n',
     })
     for files in ([changed], ['test_other.py', changed]):
         choice = orchestrator.choisir_tests(root, files)
         assert choice['portee'] == 'entiere' and choice['tests'] == every_test(root)
         assert changed in choice['raison']
+        if changed.endswith('.py'):
+            assert 'protections' in choice['raison']
+
+
+def test_critical_changes_follow_local_requirement_and_constraint_includes(tmp_path):
+    root = tree(tmp_path, {
+        'requirements.txt': '-r deps/base.txt\n# -r deps/notes.txt\n',
+        'deps/base.txt': 'pytest==8.3.5\n--constraint=../pins/common.txt  # versions\n',
+        'pins/common.txt': '--requirement ../requirements.txt\n',
+        'deps/notes.txt': 'Notes\n', 'test_app.py': 'def test_app(): pass\n', 'test_other.py': '',
+    })
+    for changed in ('deps/base.txt', 'pins/common.txt'):
+        for files in ([changed], ['test_app.py', changed]):
+            choice = orchestrator.choisir_tests(root, files)
+            assert choice['portee'] == 'entiere' and choice['tests'] == every_test(root)
+            assert changed in choice['raison']
+    unused = orchestrator.choisir_tests(root, ['deps/notes.txt'])
+    assert unused['portee'] == 'liees' and unused['tests'] == []
 
 
 def test_an_unreadable_python_file_is_never_taken_for_an_absence_of_dependency(tmp_path, monkeypatch):
@@ -636,6 +718,25 @@ def test_saved_and_replaced_commands_keep_who_chose_them(tmp_path, monkeypatch):
     assert service.suggestion('p', str(tmp_path)) == ('python -m pytest -q', False)    # unusable entry: never run as such
 
 
+@pytest.mark.parametrize('damaged', ['abîmé', [['pytest', None]], ['pytest']])
+def test_damaged_personal_commands_are_reported_before_any_replacement(tmp_path, monkeypatch, damaged):
+    service, made = coordination(tmp_path, monkeypatch)
+    record = {'p': {'commandes': damaged, 'origine': 'personnelle'}}
+    (service.data_dir / 'verifications.json').write_text(json.dumps(record), encoding='utf-8')
+    root = str(tmp_path)
+    assert service.commande_illisible('p')
+    assert service.suggestion('p', root) == ('', True)
+    assert service.preparer_tests('p', root) is None
+    with pytest.raises(ValueError, match='personnelle illisible'):
+        service.confirm('f', 'p', root, '', ('', True))
+    assert not made and saved(service) == record
+    service.confirm('f', 'p', root, 'auto', ('', True))
+    assert saved(service)['p'] == {'commandes': [['auto']], 'origine': 'automatique'}
+    assert not service.commande_illisible('p')
+    service._remember('p', [], True)
+    assert not service.commande_illisible('p')
+
+
 def engine_stand_in(run, tried):
     from contextlib import nullcontext
     from types import SimpleNamespace
@@ -664,8 +765,16 @@ def test_a_personal_command_that_cannot_start_is_kept_and_said_never_swapped(tmp
     results = orchestrator.Orchestrator._probe_in(stand_in, None, run, tmp_path, mine, [], None, None)
     assert [r['status'] for r in results] == ['failed'] and tried == mine and not found
     assert run['commands'] == mine and any('sans remplacement' in e for e in events)
-    # Without any mark of provenance, a mission keeps its former behaviour: the project's command replaces it.
+    # Une ancienne mission conserve elle aussi la commande enregistrée, même si pytest est disponible.
+    old = dict(run, tools={})
+    attempts = []
+    legacy, messages = engine_stand_in(old, attempts)
+    results = orchestrator.Orchestrator._probe_in(legacy, None, old, tmp_path, mine, [], None, None)
+    assert [r['status'] for r in results] == ['failed'] and attempts == mine and not found
+    assert old['commands'] == mine and any('sans remplacement' in e for e in messages)
+    # Le remplacement reste possible si la provenance automatique est établie.
     run['tools'], events[:] = {}, []
+    run['tools'] = {**(run.get('tools') or {}), 'commandes_personnelles': False}
     orchestrator.Orchestrator._probe_in(stand_in, None, run, tmp_path, mine, [], None, None)
     assert run['commands'] == [SUGGEREE] and any('ne fonctionne pas' in e for e in events)
 

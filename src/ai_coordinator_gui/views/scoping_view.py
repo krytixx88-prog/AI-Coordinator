@@ -870,6 +870,10 @@ class ScopingView(QWidget):
         if not self.confirmation.isHidden() and not self.commandes_edit.isModified():
             texte, personnelle = service.suggestion(self._projet.coordination_id, self._projet.root_path)
             self._suggestion = (self._projet.coordination_id, texte, personnelle)
+            self.commandes_edit.setPlaceholderText(
+                "Commande personnelle illisible. Indiquez une commande ou « auto »."
+                if personnelle and not texte and service.commande_illisible(self._projet.coordination_id)
+                else "Aucun : le résultat sera livré sans avoir été testé")
             self.commandes_edit.setText(texte)
             self.commandes_edit.setCursorPosition(0)
         self.nouvelle_btn.setVisible(self._dernier is not None and not busy)
