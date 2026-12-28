@@ -689,7 +689,7 @@ Relevés pour alimenter les lots existants ; aucun développement engagé. Port�
 
 | Lot | Hypothèse | Confiance | Infirmée si |
 |---|---|---|---|
-| C | La phrase « ni terminal » cause les trois échecs de Codex : il l'applique parfois à la lecture. | Élevée, sans essai comparatif. | Un essai à consigne précisée échoue de la même façon. |
+| C | La phrase « ni terminal » cause les trois échecs de Codex : il l'applique parfois à la lecture. | **Cause établie le 28/12** ([diagnostic](#codex-sans-lecture)). | Un essai à consigne précisée échoue de la même façon. |
 | B | Les défauts tardifs viennent d'un cadrage qui ne liste pas les cas « information absente, illisible ou ancienne » (deux cas : 005, 006). | Faible. | Non confirmée sur d'autres missions. |
 | C, D | Les 83 échecs « déjà présents » de 006 viennent de Git, qui ne démarre pas dans l'enceinte. | Moyenne. | Les mêmes essais échouent hors enceinte. |
 
@@ -940,7 +940,34 @@ Hors périmètre : modification autonome du moteur, envoi externe, assouplisseme
 Trois écarts d’autonomie révélés :
 - *Régression invisible dans l’enceinte (G3) :* `test_a_mission_that_improves_is_not_called_stuck` échouait à cause du travail, mais il était déjà bloqué par l’enceinte avant la mission ; l’application l’a donc dit antérieur. Attendu : un essai bloqué avant et après est « non prouvé », puis vérifié hors enceinte par l’application avant toute livraison. Tant que cela manque, le superviseur le fait.
 - *File bloquée (G1) :* une mission arrêtée dont le travail est intégré hors de l’application n’est pas close quand sa reprise automatique est active, ce qui est le cas par défaut (`settle`). La suivante attend sans fin. Constaté en réel à 18 h 55 : même close à la main (« Arrêter »), elle ne libère pas la file, car `resume_due` n’accepte que l’état « livrée » alors que le moteur accepte aussi une mission close ; la 013 a été lancée par « Reprendre » à 18 h 59. Attendu : clôture sur preuve de présence, puis départ de la suivante. Une mission arrêtée sans que son travail soit dans le projet ne doit pas libérer la file d’elle-même.
-- *Codex sans lecture (G1) :* deux tentatives sur la 012, une sur la 011, sont revenues sans rien produire, faute de pouvoir lire les fichiers sans terminal. Coût : environ 4 min et un report sur Claude. Attendu : établir la cause et donner un moyen de lecture sûr, sans affaiblir la protection.
+- *Codex sans lecture (G1) :* deux tentatives sur la 012, une sur la 011, sont revenues sans rien produire, faute de pouvoir lire les fichiers sans terminal. Coût : environ 4 min et un report sur Claude. **Cause établie et corrigée**, voir ci-dessous.
+
+<a id="codex-sans-lecture"></a>
+**Codex sans lecture : cause racine et correction (P0, G1/G3), 28/12.** Cette piste était notée depuis l’analyse des missions 004 à 006 sans avoir été corrigée ; elle a donc coûté encore.
+
+*Constats réels* (journaux de l’application, lecture seule) :
+- Sur 40 développements ou corrections confiés à Codex, 18 ont été refusés sans modification, soit 20 min 37. Dans 16 de ces 18 réponses, Codex dit ne pas pouvoir lire sans terminal. Les relais et les réductions en parties s’y ajoutent.
+- Même modèle, mêmes fichiers, même enceinte : les tentatives réussies ont lu par des commandes PowerShell ; les autres n’en ont lancé aucune. `framing_sources.py` et `exigences.py` n’ont rien de particulier.
+- Dans l’enceinte de Codex, sans appel à une IA : ces deux fichiers et `AGENTS.md` se lisent, la recherche aussi. Le fichier de connexion de Codex et le réseau y sont refusés. `rg`, Git et Python n’y fonctionnent pas.
+- Les « 14 passages » de l’inventaire ne sont pas 14 échecs : la plupart sont des reprises arrêtées aussitôt, aucune IA n’étant disponible.
+
+*Cause.* La consigne commune disait à toutes les IA « Tu n’as ni terminal ni accès réseau ». Codex n’a pas d’outil de lecture : il ne lit que par des commandes. Quand il suivait la consigne à la lettre, il ne lisait rien. Droits, chemins et enceinte ne sont pas en cause.
+
+*Aggravation.* L’application prenait ce refus pour une étape trop grande (découpage inutile, trois fois sur la 013) et pour une incompétence de Codex (écarté, puis relais vers Claude).
+
+*Correction*, dans le mécanisme existant, sur la branche `lot/g1-codex-lecture`, **pas encore intégrée** :
+- chaque IA reçoit ses vrais moyens de lecture ; pour Codex, les commandes de lecture sont permises, et une ancienne mention « lecture impossible » transmise par la reprise ne l’arrête plus ;
+- une réponse rendue sans modification ni lecture est dite « Aucun fichier lu avant de répondre » : ni découpage, ni mauvaise note, ni attente trompeuse ;
+- une reprise sans IA disponible ne compte plus comme une tentative.
+
+L’enceinte, ses droits et ses interdictions sont inchangés : la protection ne dépend pas du texte.
+
+*Preuves.* Développé et simulé : quatre essais ajoutés, suite complète : 1442 réussis, 2 ignorés, 1 échec sans lien avec la correction (ci-dessous). Réel : un seul appel à Codex, dans une copie jetable, avec un refus précédent transmis exprès ; il a lu `exigences.py`, puis fait la modification demandée en 31 s. **Non prouvé :** la disparition durable du défaut, qui était intermittent. À mesurer : refus sans lecture sur les 20 prochaines écritures de Codex, contre 16 sur 40 avant. Non installé : la 1.3.0rc3 garde l’ancienne consigne.
+
+*Défaut antérieur révélé (G3, sans urgence).* `test_a_sleeping_computer_is_not_taken_for_a_silent_tool` a échoué une fois pendant la suite, puis réussi 5 fois sur 5 sur chaque version. Cause reproduite sur les deux : si la mise en veille tombe entre la mesure de la veille et le contrôle du délai, l’outil est arrêté à tort pour délai dépassé (`run_process`). Fenêtre infime en usage réel. Attendu : mesurer de nouveau la veille avant de conclure à un dépassement.
+
+*Mission 013.* Préservée et laissée en marche : l’inventaire documentaire est acquis, seules les étapes restantes seront faites. La correction s’appliquera à elle dès l’installation, sans recommencer.
+
 
 **Applicable dès maintenant :** faire partir une mission d’une base qui contient les lots finis ; dire au cadrage ce qui est reporté ; ne contrôler que sur un événement nouveau (résultat, échec, intégration, quota).
 
