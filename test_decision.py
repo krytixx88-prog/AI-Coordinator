@@ -940,6 +940,28 @@ def test_selection_without_a_forecast_or_at_a_milestone_is_whole(tmp_path, paylo
     assert engine._planned(run, root) == ([SUGGEREE], [])
 
 
+@pytest.mark.parametrize('method, whole', [
+    (['route | terminer | M2 | Les essais de la somme le prouvent'], True),
+    (['livraison | ajouter | - | Les additions sont justes'], True),
+    ([' Route | TERMINER | M2 | casse et espaces '], True),
+    ([], False),
+    (['route | ajouter | - | Une étape de plus', 'exigences | modifier | M1 | En centimes'], False),
+    (['route | terminer'], False),          # unreadable line: decides nothing
+    ([None, 42], False),
+])
+def test_a_framing_that_finishes_or_delivers_is_a_milestone(tmp_path, method, whole):
+    """Exigence 5 : the milestone is read from the framing's method lines; an ordinary framing keeps its selection."""
+    root = tree(tmp_path, PROJET)
+    assert orchestrator.milestone({**PREVISION, 'method': method}) is whole
+    engine, run = selection_engine(root)
+    engine._start_selection(run, {**PREVISION, 'method': method}, root)
+    chosen = run['tools']['selection']
+    if whole:
+        assert chosen['portee'] == 'entiere' and chosen['raison'] == 'Suite entière : un jalon exige la suite complète.'
+    else:
+        assert chosen == orchestrator.choisir_tests(root, ['calc.py']) and chosen['portee'] != 'entiere'
+
+
 def test_selection_probes_a_replacement_at_the_same_scope_but_saves_all_its_groups(tmp_path, monkeypatch):
     root = tree(tmp_path, {**PROJET, 'bis/test_calc.py': 'import calc\n'})
     engine, run = selection_engine(root)

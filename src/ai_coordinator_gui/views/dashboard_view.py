@@ -510,10 +510,13 @@ class DashboardView(QWidget):
             fin = verdict(view["run"]) if verdict else None      # la même conclusion que dans Missions, jamais une autre couleur
             if fin:
                 state = fin["titre"]
+            valeur = view["progress"] if run["state"] in ACTIVE else None
+            # Le pourcentage dit ce qu'il mesure, comme dans Missions : jamais une réussite.
+            perimetre = f"\n{valeur} % : {view.get('progress_scope') or 'étapes terminées sur prévues'}" if valeur is not None else ""
             self.mission_box.show_state(
-                cadre, view["progress"] if run["state"] in ACTIVE else None,
+                cadre, valeur,
                 f"{title(run)}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
-                                                       if now["title"] and now["title"] != state else ""), "Ouvrir la mission", now["live"],
+                                                       if now["title"] and now["title"] != state else "") + perimetre, "Ouvrir la mission", now["live"],
                 TEINTES[fin["ton"]][1] if fin else presentation(sens)[2])
 
         used = sum(t["utilisable"] for t in data["tools"])

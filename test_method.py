@@ -91,6 +91,75 @@ def test_real_hierarchy_from_method_lines():
     assert any(caption == 'Sous-chantiers' for caption, _ in parent['lines'])
 
 
+def _objectif(issues, parent_cible='@g2', avant=()):
+    """G2 et ses sous-étapes : une déjà réalisée, une ouverte, puis une mission par issue, rattachée par « ici ; dans M1 »."""
+    cadrages = [_cadrage([f'route | ajouter | {parent_cible} | G2 : pilotage', *avant], 'f0')]
+    runs = []
+    for n, (nom, suite) in enumerate(issues, 1):
+        cadrages.append(_cadrage([f'route | ajouter | ici ; dans M1 | {nom}'], f'f{n}', f'2026-01-0{n + 1}T00:00:00+00:00'))
+        runs.append({'id': f'r{n}', 'framing_id': f'f{n}', 'state': 'delivered', 'title': f'Mission {nom}', 'message': 'Livré',
+                     'created_at': float(n), 'tests': None, 'review': None,
+                     method.PRESENCE_NON_VERIFIABLE: suite == method.NON_VERIFIABLE})
+    cadrages = [{**c, 'idea': 'Pilotage'} for c in cadrages]     # a stored framing always carries its request (Store.framings)
+    issue = {f'f{n}': suite for n, (_, suite) in enumerate(issues, 1)}
+    items = method.reference(cadrages, issue.get)
+    par_run = {r['id']: issue[r['framing_id']] for r in runs}
+    preuve = lambda run: 'prouvé' if par_run[run['id']] == 'prouvé' else 'à vérifier'     # noqa: E731
+    nodes = method.outline(items, runs, preuve, cadrages, issue=lambda run: par_run[run['id']])
+    dev = next(n for n in nodes if n['id'] == 'developpement')
+    return items, next(c for c in dev['children'] if c['id'] == 'M1'), runs
+
+
+def test_an_objective_counts_only_the_proven_sub_steps_and_gathers_their_missions():
+    avant = ('route | ajouter | @a ; dans @g2 ; acquis | A déjà faite', 'route | ajouter | @b ; dans @g2 | B ouverte')
+    issues = [('C prouvée', 'prouvé'), ('D acceptée', method.ACCEPTE), ('E non vérifiable', method.NON_VERIFIABLE),
+              ('F livrée non prouvée', 'à vérifier')]
+    items, g2, runs = _objectif(issues, avant=avant)
+    assert [i['parent'] for i in items] == [None] + ['M1'] * 6      # « ici ; dans M1 » range sous G2
+    assert [i['state'] for i in items[3:]] == ['terminé', method.ACCEPTE, method.NON_VERIFIABLE, 'à vérifier']
+    compte = method.sous_etapes('M1', items)
+    assert {k: compte[k] for k in ('total', 'prouvees', 'historiques', 'acceptees', 'a_verifier', 'inconnues', 'pct')} == {
+        'total': 6, 'prouvees': 1, 'historiques': 1, 'acceptees': 1, 'a_verifier': 2, 'inconnues': 0, 'pct': 17}
+    # Seule la preuve d'une mission compte : ni l'acquis, ni l'accord, ni une présence non vérifiable, ni une livraison à vérifier.
+    assert (g2['value'], g2['perimetre']) == (17, '1 sur 6 sous-étapes prouvées')
+    lignes = dict(g2['lines'])
+    assert lignes['Avancement de l’objectif'].startswith('1 sur 6 sous-étapes prouvées par une mission, soit 17 %.')
+    assert 'Intégrées avec réserves acceptées, non comptées : 1' in lignes['Avancement de l’objectif']
+    assert 'comptées à part : 1' in lignes['Avancement de l’objectif']
+    # Ses sous-étapes restent dessous ; leurs missions lui sont rattachées, sans être dupliquées dans l'arbre.
+    assert [c['id'] for c in g2['children']] == ['M2', 'M3', 'M4', 'M5', 'M6', 'M7']
+    assert g2['runs'] == [r['id'] for r in runs]
+    assert lignes['Missions des sous-étapes'].split('\n') == [
+        'Mission C prouvée · En attente d’intégration', 'Mission D acceptée · Intégrée, réserves acceptées',
+        'Mission E non vérifiable · Présence dans le projet non vérifiable', 'Mission F livrée non prouvée · En attente d’intégration, à vérifier']
+    assert [n['id'] for c in g2['children'] for n in c['children']] == ['r1', 'r2', 'r3', 'r4']     # une fois chacune, sous sa sous-étape
+    # Déclaré ouvert, mais une sous-étape est close : l'état vient des feuilles, jamais « À réaliser ».
+    assert (g2['state'], g2['tone']) == ('Réalisation commencée', 'none')
+    # Une feuille garde ses libellés et tons.
+    feuilles = {c['id']: c for c in g2['children']}
+    assert (feuilles['M5']['state'], feuilles['M5']['tone']) == ('Intégré, réserves acceptées', 'wait')
+    assert (feuilles['M6']['state'], feuilles['M7']['state']) == ('Présence non vérifiable', 'À vérifier')
+
+
+def test_an_objective_is_proven_only_when_all_its_sub_steps_are():
+    _, g2, _ = _objectif([('C', 'prouvé'), ('D', 'prouvé')])
+    assert (g2['state'], g2['tone'], g2['value'], g2['perimetre']) == ('Prouvé par une mission', 'ok', 100, '2 sur 2 sous-étapes prouvées')
+    _, g2, _ = _objectif([('C', 'prouvé'), ('D', method.ACCEPTE)])
+    assert (g2['state'], g2['tone'], g2['value']) == ('Intégré, réserves acceptées', 'wait', 50)
+    # Annoncé réalisé par vos documents, alors qu'une sous-étape reste à vérifier : jamais montré fini.
+    _, g2, _ = _objectif([('C', 'prouvé'), ('D', 'à vérifier')], parent_cible='@g2 ; acquis')
+    assert (g2['state'], g2['tone'], g2['value']) == ('Sous-étapes à terminer', 'wait', 50)
+    # Une sous-étape prévue après la version en cours sort du total, dite à part.
+    _, g2, _ = _objectif([('C', 'prouvé')], avant=('route | ajouter | @z ; dans @g2 ; plus tard | Z plus tard',))
+    assert (g2['value'], g2['perimetre']) == (100, '1 sur 1 sous-étape prouvée')
+    assert 'Prévues après la version en cours, hors total : 1' in dict(g2['lines'])['Avancement de l’objectif']
+    # Une prouvée, une ouverte : commencé ; rien de clos : il reste à réaliser.
+    _, g2, _ = _objectif([('C', 'prouvé')], avant=('route | ajouter | @b ; dans @g2 | B ouverte',))
+    assert (g2['state'], g2['tone'], g2['value']) == ('Réalisation commencée', 'none', 50)
+    _, g2, _ = _objectif([], avant=('route | ajouter | @b ; dans @g2 | B ouverte',))
+    assert (g2['state'], g2['tone'], g2['value']) == ('À réaliser', 'none', 0)
+
+
 def test_priorities_and_dependencies_come_from_the_sources():
     items = method.reference([_cadrage([
         'route | ajouter | - | Chantier A Priorité 2 [docs/ROADMAP.md]',

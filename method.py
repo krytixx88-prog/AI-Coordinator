@@ -635,6 +635,50 @@ def sans_essai_reel(item):
     return item['state'] == PAST and bool(SANS_ESSAI_REEL.search(item.get('proof') or ''))
 
 
+def sous_etapes(ident, items, index=None, tard=None):
+    """What an objective (a roadmap element with children) rests on: its last sub-steps only, with the project's rules.
+    Only a mission's proof counts as done; work done before the import, accepted reserves, steps to check and
+    unknown states are said apart, never counted; a sub-step placed after the current version is out of the total."""
+    fils = (index or liens(items))[1]
+    tard = plus_tard(items) if tard is None else tard
+    feuilles, vus, pile = [], {ident}, [i for i in fils.get(ident, ()) if i['phase'] == 'route']
+    while pile:
+        item = pile.pop()
+        if item['id'] in vus:       # a loop is counted once, never forever
+            continue
+        vus.add(item['id'])
+        sous = [i for i in fils.get(item['id'], ()) if i['phase'] == 'route']
+        if sous:
+            pile += sous
+        else:
+            feuilles.append(item)
+    comptees = [i for i in feuilles if i['id'] not in tard]
+    compte = lambda *etats: sum(i['state'] in etats for i in comptees)     # noqa: E731
+    total, prouvees = len(comptees), compte('terminé')
+    return {'total': total, 'prouvees': prouvees, 'historiques': compte(PAST),
+            'sans_essai_reel': sum(map(sans_essai_reel, comptees)), 'acceptees': compte(ACCEPTE),
+            'a_verifier': compte('à tester', 'à vérifier', 'à intégrer', NON_VERIFIABLE), 'inconnues': compte(INCONNU),
+            'plus_tard': len(feuilles) - total, 'pct': round(100 * prouvees / total) if total else None}
+
+
+def perimetre(c):
+    """« 2 sur 5 sous-étapes prouvées » : what an objective's percentage is measured on."""
+    return f"{c['prouvees']} sur {plural(c['total'], 'sous-étape prouvée')}" if c['total'] else 'Aucune sous-étape dans la version en cours'
+
+
+def dire_sous_etapes(c):
+    """The objective's count, each part said even when it does not count."""
+    lignes = [perimetre(c) + (f" par une mission, soit {c['pct']} %." if c['total'] else '.')]
+    lignes += [f'{texte} : {n}' for texte, n in (
+        ('Déjà réalisées avant l’import, d’après vos documents, comptées à part', c['historiques']),
+        ('dont avec une preuve simulée ou hors conditions réelles', c['sans_essai_reel']),
+        ('Intégrées avec réserves acceptées, non comptées', c['acceptees']),
+        ('À tester, à vérifier, en attente d’intégration ou de présence non vérifiable, non comptées', c['a_verifier']),
+        ('État non précisé, non comptées', c['inconnues']),
+        ('Prévues après la version en cours, hors total', c['plus_tard'])) if n]
+    return '\n'.join(lignes)
+
+
 CHEMIN_CITE = re.compile(r'[\w./-]+\.(?:md|rst|txt|py|json|toml|ya?ml)', re.IGNORECASE)
 
 
@@ -871,6 +915,35 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                 'lines': [*faits, ('Origine et décisions', '\n'.join(past)),
                           ('Prochaine validation', after)]}
 
+    def objectif(ident, noeuds, enfants):
+        """An element with children: its state and value come from the proofs of its last sub-steps,
+        and it gathers the missions of its sub-steps. Its own words and detail stay."""
+        noeud, c = noeuds[ident], sous_etapes(ident, items, index, tard)
+        if c['total']:
+            noeud['value'], noeud['perimetre'] = c['pct'], perimetre(c)
+            if c['prouvees'] + c['historiques'] + c['acceptees'] == c['total']:     # nothing open: the weakest proof is said
+                cle = ('à vérifier' if c['sans_essai_reel'] else ACCEPTE if c['acceptees']
+                       else PAST if c['historiques'] else 'terminé')
+                noeud['state'], noeud['tone'] = ITEM_STATES[cle]
+            elif index[0][ident]['state'] in (*FAIT, ACCEPTE):     # said done, but its sub-steps are not
+                noeud['state'], noeud['tone'] = 'Sous-étapes à terminer', 'wait'
+            elif noeud['state'] == OPEN_STATES['route'][0] and c['prouvees'] + c['historiques'] + c['acceptees']:
+                # Said open, but some sub-steps are closed: begun, from its leaves. Grey, never a live « En cours ».
+                noeud['state'], noeud['tone'] = 'Réalisation commencée', 'none'
+        noeud['lines'].insert(1, ('Avancement de l’objectif', dire_sous_etapes(c)))
+        vus, file, rattachees = {ident}, list(enfants.get(ident, ())), []
+        while file:
+            enfant = file.pop(0)
+            if enfant in vus:
+                continue
+            vus.add(enfant)
+            file += enfants.get(enfant, [])
+            rattachees += [m for m in noeuds[enfant]['children'] if m['id'] in noeuds[enfant]['runs']]
+        rattachees = list({m['id']: m for m in rattachees if m['id'] not in noeud['runs']}.values())
+        if rattachees:
+            noeud['runs'] = [*noeud['runs'], *(m['id'] for m in rattachees)]
+            noeud['lines'].insert(2, ('Missions des sous-étapes', '\n'.join(f"{m['label']} · {m['state']}" for m in rattachees)))
+
     nodes, claimed = [], set()
     for (key, label), (_, state, proof) in zip(PHASES, phases(items, runs, proven, repris)):
         mine = [i for i in items if i['phase'] == key and i['state'] != 'retiré']
@@ -912,6 +985,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                 noeuds[ident]['lines'].append(
                     ('Sous-chantiers', f"{len(sous)} : " + ', '.join(
                         f"{nombre} {etat}" for etat, nombre in sorted(etats.items()))))
+                objectif(ident, noeuds, enfants)
             children += [mission(r) for r in runs if r['id'] not in claimed and r['state'] != 'cancelled']
         elif key == 'qualite':
             last = max((r for r in runs if r['state'] == 'delivered'), key=lambda r: r['created_at'], default=None)

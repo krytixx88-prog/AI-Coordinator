@@ -538,6 +538,9 @@ class RunStore:
             db.execute("""CREATE TABLE IF NOT EXISTS framing_calls(
                 id INTEGER PRIMARY KEY, framing_id TEXT NOT NULL, at REAL NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
                 duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL, tokens_in INTEGER, tokens_out INTEGER)""")
+            # Euros of each call, by step: cost NULL when the agent did not give it. runs.spent stays the mission's total.
+            db.execute("""CREATE TABLE IF NOT EXISTS spent_steps(
+                id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, step_id INTEGER NOT NULL, agent TEXT NOT NULL, cost REAL)""")
             if 'actions' not in {r['name'] for r in db.execute('PRAGMA table_info(steps)')}:
                 db.execute('ALTER TABLE steps ADD COLUMN actions TEXT')
             known = {r['name'] for r in db.execute('PRAGMA table_info(runs)')}
@@ -678,8 +681,11 @@ class RunStore:
                            (step['title'], 'development' if step['changes_files'] else 'analysis',
                             run_id, step['lot']))
 
-    def add_spent(self, run_id, agent, cost):
+    def add_spent(self, run_id, agent, cost, step_id=None):
+        """``cost`` None: not given by the agent, said by name, never zero. ``step_id``: the step it was spent on."""
         with self.transaction() as db:
+            if step_id is not None:
+                db.execute('INSERT INTO spent_steps(run_id,step_id,agent,cost) VALUES(?,?,?,?)', (run_id, step_id, agent, cost))
             if cost is not None:
                 db.execute('UPDATE runs SET spent=spent+? WHERE id=?', (cost, run_id))
                 return
@@ -832,6 +838,28 @@ def estimate(steps, durations, *, minimum=5, now=None):
         low += max(0.0, quarter[0] - spent) / (parallel if step['state'] == 'running' else 1)
         high += max(quarter[2] - spent, 0.1 * quarter[2])
     return low, high
+
+
+def estimate_basis(steps, durations, *, minimum=5):
+    """What ``estimate`` rests on, with its own rules: {'mesures': comparable past durations of the kinds left,
+    'raison': None, 'peu' or 'irreguliers', 'vues': measures of the kind that fails, 'minimum'}. Nothing is estimated here."""
+    counted, kinds = 0, set()
+    for step in steps:
+        if step['state'] in FINISHED_STEPS:
+            continue
+        kind = MEASURED.get(step['kind'], step['kind'])
+        seen = durations.get(kind, [])
+        if kind == 'correction' and len(seen) < minimum:
+            continue  # optional step, left out by estimate too
+        if kind not in kinds:
+            kinds.add(kind)
+            counted += len(seen)
+        if len(seen) < minimum:
+            return {'mesures': counted, 'raison': 'peu', 'vues': len(seen), 'minimum': minimum}
+        quarter = statistics.quantiles(seen, n=4)
+        if quarter[2] > 4 * quarter[0]:
+            return {'mesures': counted, 'raison': 'irreguliers', 'vues': len(seen), 'minimum': minimum}
+    return {'mesures': counted, 'raison': None, 'vues': None, 'minimum': minimum}
 
 
 def forecast(lots, reading, *, minimum=3):
@@ -1418,6 +1446,20 @@ def choisir_tests(root, fichiers, jalon=False):
             renamed.add(paths[0])
     changed = sorted(changed)
     return _decide(_read_project(root, changed), changed, sorted(renamed), bool(jalon), unknown)
+
+
+def milestone(payload):
+    """A framing is a milestone when it says so, finishes an element (« terminer ») or changes the delivery criteria.
+
+    Method lines read "phase | action | target | text" (method.RULES); a line that cannot be read decides nothing."""
+    if payload.get('jalon'):
+        return True
+    lines = payload.get('method') or []
+    for line in [lines] if isinstance(lines, str) else lines if isinstance(lines, (list, tuple)) else []:
+        parts = [p.strip().lower() for p in line.split('|', 3)] if isinstance(line, str) else []
+        if len(parts) == 4 and (parts[1] == 'terminer' or parts[0] == 'livraison'):
+            return True
+    return False
 
 
 SCOPES = ('liees', 'elargie', 'entiere')
@@ -2149,7 +2191,7 @@ class Orchestrator:
             except (TypeError, AttributeError, ValueError):
                 plan = None
             files = [f for step in plan or [] if step['changes_files'] for f in step['files']]
-            choice = choisir_tests(repo, files or None, jalon=payload.get('jalon', False))
+            choice = choisir_tests(repo, files or None, jalon=milestone(payload))
         elif not _valid_choice(choice):
             choice = _wider(choice, choisir_tests(repo, None))
         if run['head_sha'] != run['base_sha']:
@@ -2498,7 +2540,7 @@ class Orchestrator:
             try:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
                 result = appel_autorise(ready.watched(self._watch(step['id'])), voeu, sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
-                self.runs.add_spent(run_id, agent.label, result.cost)
+                self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
                                     f'en {result.duration_s:.0f} s.')
@@ -2527,7 +2569,7 @@ class Orchestrator:
                     self.runs.event(run_id, str(exc))
                     raise Suspended(f'{exc} Aucune autre IA n’a été sollicitée. Votre projet est inchangé.') from None
                 if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
-                    self.runs.add_spent(run_id, agent.label, None)
+                    self.runs.add_spent(run_id, agent.label, None, step['id'])
                 # A lighter model that is not offered says nothing about the account.
                 alone = exc.kind == 'unavailable' and agent.models and choice.level < ADVANCED
                 if not alone:

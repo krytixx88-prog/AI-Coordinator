@@ -127,7 +127,8 @@ class ReferenceTree(QTreeWidget):
         font = QFont(self.font())
         font.setPixelSize(14 if depth == 0 else 13)
         painter.setFont(font)
-        shown = node["state"] + (f" · {self.resume(node)}" if depth and node["children"] else "")
+        # Un objectif dit sur quoi porte sa barre : ses sous-étapes prouvées sur ses sous-étapes (method.perimetre).
+        shown = node["state"] + (f" · {node.get('perimetre') or self.resume(node)}" if depth and node["children"] else "")
         state_width = painter.fontMetrics().horizontalAdvance(shown)
         right = rect.right() - 12
         painter.setPen(QColor(PALETTE[color]))

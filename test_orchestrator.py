@@ -615,6 +615,24 @@ def test_plan_order_and_estimate():
     assert progress(steps) == 50
 
 
+def test_the_estimate_says_what_it_rests_on_and_why_it_is_unknown():
+    """Exigence 3 : the same rules as estimate, which stays as it is; only the count and the reason are added."""
+    steps = [{'kind': 'tests', 'state': 'running', 'running_since': 100.0},
+             {'kind': 'review', 'state': 'completed', 'running_since': None}]
+    basis = orchestrator.estimate_basis
+    assert basis(steps, {'tests': [10, 20, 30, 40, 30]}) == {'mesures': 5, 'raison': None, 'vues': None, 'minimum': 5}
+    assert basis(steps, {'tests': [10, 20, 30, 40]}) == {'mesures': 4, 'raison': 'peu', 'vues': 4, 'minimum': 5}
+    assert basis(steps, {'tests': [1, 2, 60, 300, 900]})['raison'] == 'irreguliers'
+    assert basis(steps, {})['raison'] == 'peu' and basis(steps, {})['vues'] == 0
+    # The finished review and an optional correction without measures are left out, as estimate does.
+    more = [*steps, {'kind': 'correction', 'state': 'pending', 'running_since': None},
+            {'kind': 'baseline', 'state': 'pending', 'running_since': None}]
+    assert basis(more, {'tests': [10, 20, 30, 40, 30]}) == {'mesures': 5, 'raison': None, 'vues': None, 'minimum': 5}
+    assert estimate(more, {'tests': [10, 20, 30, 40, 30]}, now=105) is not None
+    for seen in ([10, 20, 30, 40], [1, 2, 60, 300, 900], [10, 20, 30, 40, 30]):
+        assert (estimate(steps, {'tests': seen}, now=105) is None) == (basis(steps, {'tests': seen})['raison'] is not None)
+
+
 def test_reflection_reads_committed_code_and_keeps_the_conversation(world):
     seen = {}
     def frame(cwd, prompt):

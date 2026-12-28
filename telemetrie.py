@@ -220,6 +220,68 @@ def _framing(db, run):
         return []      # base written by an earlier version
 
 
+def _spent_steps(db, run_id):
+    try:
+        return _rows(db, 'SELECT * FROM spent_steps WHERE run_id=? ORDER BY id', run_id)
+    except sqlite3.Error:
+        return []      # base written by an earlier version: euros by mission only
+
+
+def accepted_costs(database, run_ids):
+    """What the accepted missions consumed, by kind of step: {'missions', 'etapes': [{etape, missions, duree_s, appels,
+    jetons_lus, jetons_produits, euros, euros_inconnu}], 'euros', 'euros_inconnus'}.
+
+    Which missions are accepted is the caller's decision (proof and agreements live in the application). Free agents
+    count like the others: their calls and tokens are recorded, their spending is 0. Tokens an agent did not give stay
+    None, never zero. A step's ``euros`` adds the amounts known for it; ``euros_inconnu`` says some are missing: an
+    agent that did not give its cost, framing calls (never priced) or a mission recorded before euros were kept by
+    step. The top ``euros`` is the known total of the missions, ``euros_inconnus`` the agents whose cost is unknown.
+    A missing mission is left out and counted."""
+    wanted, kinds, order = list(dict.fromkeys(run_ids)), {}, []
+    add = lambda a, b: None if a is None or b is None else a + b
+    euros, unknown, found = 0.0, [], 0
+    if not wanted:
+        return {'missions': 0, 'absentes': 0, 'etapes': [], 'euros': 0.0, 'euros_inconnus': []}
+    with _closing(_open(database)) as db:
+        for run_id in wanted:
+            runs = _rows(db, 'SELECT * FROM runs WHERE id=?', run_id)
+            if not runs:
+                continue
+            run, found = runs[0], found + 1
+            steps = _rows(db, 'SELECT * FROM steps WHERE run_id=? ORDER BY id', run_id)
+            calls = _rows(db, 'SELECT * FROM calls WHERE run_id=? ORDER BY id', run_id)
+            euros += run['spent'] or 0.0
+            unknown += [n for n in (run['spent_unknown'] or '').split(', ') if n and n not in unknown]
+            kind_of, paid, answered = {s['id']: s['kind'] for s in steps}, {}, {}
+            for s in _spent_steps(db, run_id):
+                paid.setdefault(kind_of.get(s['step_id'], '?'), []).append(s['cost'])
+            # Each answered call records its amount with its step (Orchestrator._call): known by step, never by mission.
+            for c in calls:
+                if c['outcome'] == 'ok':
+                    kind = kind_of.get(c['step_id'], '?')
+                    answered[kind] = answered.get(kind, 0) + 1
+            for c in costs(steps, calls, _framing(db, run)):
+                if c['etape'] not in kinds:
+                    order.append(c['etape'])
+                    kinds[c['etape']] = {'etape': c['etape'], 'missions': 0, 'duree_s': 0.0, 'appels': 0, 'jetons_lus': 0,
+                                         'jetons_produits': 0, 'euros': 0.0, 'euros_inconnu': False}
+                row = kinds[c['etape']]
+                row['missions'] += 1
+                row['duree_s'] = round(row['duree_s'] + c['duree_s'], 1)
+                row['appels'] += c['appels']
+                for name in ('jetons_lus', 'jetons_produits'):
+                    row[name] = add(row[name], c[name])
+                amounts = paid.get(c['etape'], [])
+                row['euros'] += sum(a for a in amounts if a is not None)      # rounded once, at the end
+                # Calls of this step without their amount: framing (never priced), or recorded by mission only.
+                silent = c['appels'] and (c['etape'] == 'framing' or answered.get(c['etape'], 0) > len(amounts))
+                row['euros_inconnu'] = row['euros_inconnu'] or None in amounts or bool(silent)
+    for row in kinds.values():
+        row['euros'] = round(row['euros'], 2)
+    return {'missions': found, 'absentes': len(wanted) - found, 'etapes': [kinds[k] for k in order],
+            'euros': round(euros, 2), 'euros_inconnus': unknown}
+
+
 def report(folder, run_id, now=None):
     """Everything a developer needs about one mission, without its request, code or answers."""
     folder, now = Path(folder), now or time.time()
