@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import mxc
-from agents import ADVANCED, PREFERENCE_NON, READ, STANDARD, AgentError, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
+from agents import ADVANCED, ECONOMY, LEVELS, PREFERENCE_NON, READ, STANDARD, AgentError, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
 from framing import analyze
 from framing_sources import utile_a, collect_project, inventaire, selection
 from local_history import prefix
@@ -164,6 +164,25 @@ def simple_request(idea, parent_id=None):
             and not SENSITIVE.search(idea) and not BROAD.search(idea))
 
 
+# A very small request names what it changes: an economical model is then asked first.
+SMALL_IDEA = 300
+TARGET = re.compile(r'\b[\w-]+\.[A-Za-z]{1,5}\b')
+
+
+def niveau_cadrage(idea, premiere=None):
+    """Level asked of whoever frames: economical for a very small precise change, standard for a short precise
+    request, advanced for anything sensitive, broad, long or prepared. A reply never lowers its first request."""
+    def niveau(texte):
+        if not simple_request(texte):
+            return ADVANCED
+        texte = texte.strip()
+        return ECONOMY if len(texte) <= SMALL_IDEA and texte.count('\n') <= 1 and TARGET.search(texte) else STANDARD
+    if premiere is None or premiere == idea:
+        return niveau(idea)
+    # The reply itself is rarely a full request: it only raises the level of the first one when it brings risk.
+    return ADVANCED if niveau(idea) == ADVANCED else niveau(premiere)
+
+
 def niveau_voeu(voeu, premiere):
     """Level asked of whoever frames, plans or gives an opinion: adapted to the task only when a free agent is wished."""
     if not voeu:
@@ -178,8 +197,7 @@ def cle_annonce(texte):
 
 
 GRATUIT_AMBIGU = ('Votre demande parle de gratuité sans dire si c’est une consigne pour les IA de ce travail. '
-                  'Choisissez l’un des trois boutons au-dessus d’« Envoyer » : « Gratuit obligatoire », '
-                  '« Gratuit de préférence » ou « Pas une consigne ». Aucune IA n’a été appelée.')
+                  'Choisissez une « Politique des IA » sous votre demande, puis renvoyez. Aucune IA n’a été appelée.')
 
 
 def contrainte_cadrage(cadrage, lignes):
@@ -215,7 +233,7 @@ def voeu_cadrage(store, project_id, idea, parent_id=None, choix=None):
         raise AgentError('unavailable', GRATUIT_AMBIGU)
     while parent and parent.get('parent_id'):
         parent = lignes[parent['parent_id']]
-    return voeu, niveau_voeu(voeu, parent['idea'] if parent else idea)
+    return voeu, niveau_cadrage(courant, parent['idea'] if parent else None)
 
 
 def _refus(pool, voeu, exclude=(), **need):
@@ -226,8 +244,8 @@ def _refus(pool, voeu, exclude=(), **need):
 
 
 def cadreur(pool, voeu='', niveau=ADVANCED, exclude=()):
-    """Choice of who frames: the coordinator as always without a wish, otherwise ``AgentPool.lead``."""
-    return pool.lead(exclude=exclude, gratuit=voeu, level=niveau if voeu else ADVANCED)
+    """Choice of who frames or answers at this level: see ``AgentPool.lead``."""
+    return pool.lead(exclude=exclude, gratuit=voeu, level=niveau)
 
 
 class _AgentProvider:
@@ -301,6 +319,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     voeu, niveau = voeu_cadrage(store, project_id, idea, parent_id, choix_gratuit)     # undecided: refused before anything else
     revision = head(root)
     choix = cadreur(pool, voeu, niveau)
+    if watch is not None and niveau < ADVANCED:
+        watch(f'Cadrage de niveau {LEVELS[niveau]} confié à {choix.agent.label}')
     if watch is not None and choix.reason.startswith(PREFERENCE_NON):
         watch(choix.reason[0].upper() + choix.reason[1:])
     agent = choix.agent
@@ -350,7 +370,8 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
 
     def demander(regles, donnees, schema, fort):
         niveau = ADVANCED if fort else STANDARD
-        premier = cadreur(pool, gratuit, niveau).agent      # refused before anything is made
+        demande = niveau if gratuit else ADVANCED
+        premier = cadreur(pool, gratuit, demande).agent      # refused before anything is made
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
             def pose(a):
                 envoye = regles + '\n\n--- DONNÉES ---\n' + donnees
@@ -358,7 +379,7 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
                 measured(measures, envoye, result)
                 return result.data
             data, _ = _call(pool, premier, pose, cancel,
-                            select=lambda exclus: cadreur(pool, gratuit, niveau, exclus).agent,
+                            select=lambda exclus: cadreur(pool, gratuit, demande, exclus).agent,
                             refus=_refus(pool, gratuit, level=niveau))
         if not isinstance(data, dict) or set(schema['required']) - set(data):
             raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')

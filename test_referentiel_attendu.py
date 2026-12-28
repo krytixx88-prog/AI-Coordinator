@@ -1025,7 +1025,7 @@ def test_the_control_of_a_required_free_agent_may_be_its_author_and_a_paid_one_i
 
 def test_only_the_users_own_messages_count_never_the_framing_it_produced(world):  # noqa: F811
     import reflection
-    from agents import ADVANCED, AgentPool
+    from agents import ADVANCED, STANDARD, AgentPool
     from coordinator import Store
     from orchestrator import Orchestrator
     from test_orchestrator import TEST
@@ -1033,7 +1033,7 @@ def test_only_the_users_own_messages_count_never_the_framing_it_produced(world):
     payload.update(objective='Uniquement une IA gratuite', requirements=['Uniquement une IA gratuite'],
                    acceptance=['ok'], lots=['Lot A'])
     first = world.store.add_framing(world.project, 'Corrige add.', payload)
-    assert reflection.voeu_cadrage(world.store, world.project, 'Corrige add.') == ('', ADVANCED)
+    assert reflection.voeu_cadrage(world.store, world.project, 'Corrige add.') == ('', STANDARD)
     world.store.decide_framing(first, 'correction', 'Moi', 'Uniquement une IA gratuite')
     assert reflection.voeu_cadrage(world.store, world.project, 'Suite', first)[0] == 'exigence'
     other = world.store.add_framing(world.project, 'Corrige add.', payload)
@@ -1110,7 +1110,7 @@ def test_an_undecided_request_calls_no_ai_and_runs_no_test(world, monkeypatch): 
         reflection.reflect(world.store, world.project, world.root, AMBIGU, pool)
     said = str(refused.value)
     assert said == reflection.GRATUIT_AMBIGU and refused.value.kind == 'unavailable'
-    assert 'au-dessus d’« Envoyer »' in said and said.endswith('Aucune IA n’a été appelée.')
+    assert '« Politique des IA »' in said and said.endswith('Aucune IA n’a été appelée.')
     desk = CoordinationService(world.store, world.tmp / 'donnees', [chef, libre])
     desk.pool.set_coordinator('chef')
     desk.pool.set_enabled('libre', True)

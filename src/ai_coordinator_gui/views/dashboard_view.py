@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .politique_ia import PolitiqueIA
 from ..models import ProjectHomeSummary
 from ..theme import PALETTE, presentation, sens_situation
 from ..widgets.action_card import ActionCard, CardGrid
@@ -267,6 +268,9 @@ class DashboardView(QWidget):
         self.intent_input.setTabChangesFocus(True)
         self.intent_input.installEventFilter(self)
         inside.addWidget(self.intent_input)
+        self.politique = PolitiqueIA()
+        self.politique.setContentsMargins(4, 0, 0, 4)
+        inside.addWidget(self.politique)
         send = QHBoxLayout()
         self.intent_note = label("Une proposition vous sera soumise avant toute modification.", "muted")
         self.intent_note.setContentsMargins(4, 0, 0, 0)
@@ -286,6 +290,8 @@ class DashboardView(QWidget):
         self._draft_timer.setInterval(600)
         self._draft_timer.timeout.connect(self.keep_draft)
         self.intent_input.textChanged.connect(self._typed)
+        self.intent_input.textChanged.connect(self._lire_politique)
+        self.politique.choisie.connect(self._lire_politique)
 
         # Huit demandes préparées, jamais envoyées d'office
         from workspace import ACTIONS
@@ -388,6 +394,9 @@ class DashboardView(QWidget):
             self.keep_draft()
             self.request_submitted.emit(text)
 
+    def _lire_politique(self) -> None:
+        self.politique.lire(self.intent_input.toPlainText())
+
     def set_draft(self, text: str) -> None:
         self.intent_input.blockSignals(True)
         self.intent_input.setPlainText(text)
@@ -418,7 +427,9 @@ class DashboardView(QWidget):
             if self._draft_timer.isActive():
                 self.keep_draft()
             self._project_id = project.project_id
+            self.politique.oublier()
             self.set_draft(home.saved_intent_draft)
+            self._lire_politique()
         self.intent_card.setVisible(home.scoping_available)
         self.blockers_row.setVisible(bool(home.blockers))
         self.blockers_row.set_title(f"Blocages ({len(home.blockers)})", meta="À examiner",

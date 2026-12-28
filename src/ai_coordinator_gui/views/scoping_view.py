@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .politique_ia import PolitiqueIA
 from ..theme import PALETTE
 from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
@@ -211,7 +212,6 @@ class ScopingView(QWidget):
         self._cadres: dict[int, QFrame] = {}
         self._statut = self._details = None
         self._bloque = self._seul = False
-        self._clic_gratuit = None
         self._gratuit_parent = ""
         self._annonce_pour: tuple | None = None     # (souhait lu, niveau, projet) de la dernière annonce
         self._runner = TaskRunner(self)
@@ -302,24 +302,10 @@ class ScopingView(QWidget):
         self.longueur_label = _text("", role="muted")
         pied.addWidget(self.longueur_label, 1)
         pied.addWidget(self.envoyer_btn)
+        self.politique = PolitiqueIA()
+        self.politique.choisie.connect(self._annoncer)
+        inner.addWidget(self.politique)
         inner.addWidget(self.annonce_label)
-        # Gratuité ambiguë : chaque bouton ajoute à la demande une phrase visible, rien d'autre n'est gardé.
-        from agents import GRATUIT_BOUTONS
-
-        self.gratuit_choix = QWidget()
-        ligne = QHBoxLayout(self.gratuit_choix)
-        ligne.setContentsMargins(0, 0, 0, 0)
-        self.gratuit_boutons: dict[str, QPushButton] = {}
-        for libelle, phrase in GRATUIT_BOUTONS:
-            bouton = QPushButton(libelle)
-            bouton.setCursor(Qt.CursorShape.PointingHandCursor)
-            bouton.setToolTip(f"Ajoute à votre demande : « {phrase} »")
-            bouton.clicked.connect(lambda _=False, p=phrase: self._trancher_gratuit(p))
-            ligne.addWidget(bouton)
-            self.gratuit_boutons[libelle] = bouton
-        ligne.addStretch(1)
-        self.gratuit_choix.setVisible(False)
-        inner.addWidget(self.gratuit_choix)
         inner.addLayout(pied)
         layout.addWidget(self.saisie)
 
@@ -433,6 +419,7 @@ class ScopingView(QWidget):
             self._nouvelle = False
             self._echec = ""
             self._signaler()
+            self.politique.oublier()      # un choix ne vaut que pour le projet où il a été fait
             self.idee_edit.clear()
         self._afficher()
         if projet is not None and self._dernier is None and not self.idee_edit.toPlainText():
@@ -820,37 +807,15 @@ class ScopingView(QWidget):
         service = self._vm.coordination
         projet = self._projet.coordination_id if self._projet is not None else None
         contexte = (self._projet.project_id if self._projet else None,
-                    self._dernier["id"] if self._reponse() else None, texte)
-        if self._clic_gratuit and self._clic_gratuit[0] != contexte:
-            self._clic_gratuit = None
-        choix = self._clic_gratuit[1] if self._clic_gratuit else None
-        voeu = appliquer_voeu(self._gratuit_parent, texte, choix)
-        cle = (voeu, niveau_voeu(voeu, texte), contexte[:2])
+                    self._dernier["id"] if self._reponse() else None)
+        voeu = self.politique.lire(texte, self._gratuit_parent)
+        cle = (voeu, niveau_voeu(voeu, texte), contexte)
         if cle == self._annonce_pour:
             return
         self._annonce_pour = cle
-        self.gratuit_choix.setVisible(cle[0] == "ambigu")
-        dit = service.annonce(projet or "", texte, voeu=voeu) if voeu and service is not None else ""
-        if cle[0] == "ambigu" and not dit:
-            from agents import GRATUIT_QUESTION
-
-            dit = GRATUIT_QUESTION
+        dit = service.annonce(projet or "", texte, voeu=voeu) if voeu and voeu != "ambigu" and service is not None else ""
         self.annonce_label.setText(dit)
         self.annonce_label.setVisible(bool(dit))
-
-    def _trancher_gratuit(self, phrase: str) -> None:
-        """Ajoute la phrase du bouton sur une nouvelle ligne de la demande ; la relecture masque alors les boutons."""
-        if not self.idee_edit.isEnabled():
-            return
-        texte = self.idee_edit.toPlainText()
-        from agents import GRATUIT_BOUTONS
-
-        reponse = f"{texte.rstrip()}\n{phrase}" if texte.strip() else phrase
-        choix = dict(zip((p for _, p in GRATUIT_BOUTONS), ("exigence", "preference", "pas_consigne")))[phrase]
-        self._clic_gratuit = ((self._projet.project_id, self._dernier["id"] if self._reponse() else None, reponse), choix)
-        self.idee_edit.setPlainText(reponse)
-        self.idee_edit.moveCursor(QTextCursor.MoveOperation.End)
-        self.idee_edit.setFocus()
 
     def _reponse(self) -> bool:
         """Vrai si l'envoi répond à une proposition ouverte ; faux si c'est une première demande."""
@@ -968,6 +933,7 @@ class ScopingView(QWidget):
         self._echec = ""
         self._signaler()
         self.demande_changed.emit()
+        self.politique.oublier()
         self.idee_edit.clear()
         self._afficher()
         self.idee_edit.setFocus()
@@ -984,7 +950,7 @@ class ScopingView(QWidget):
         self.idee_edit.clear()
         self._afficher()
 
-    def soumettre(self, text: str) -> bool:
+    def soumettre(self, text: str, politique: str | None = None) -> bool:
         """Envoi depuis l'écran Projet : toujours une nouvelle demande. Faux si elle n'est pas partie."""
         if self._projet is None or self._vm.coordination is None:
             return False
@@ -992,6 +958,8 @@ class ScopingView(QWidget):
             self._signaler(activite="Une réflexion est en cours : attendez sa fin ou annulez-la.")
             return False
         self._nouvelle_demande()
+        if politique is not None:
+            self.politique.choisir(politique)
         self.idee_edit.setPlainText(text)
         self._envoyer(text)
         return self._runner.busy()
@@ -1134,8 +1102,8 @@ class ScopingView(QWidget):
         if not follow_up:
             self._vm.save_intent_draft(project_id, message)
         options = {}
-        if self._clic_gratuit and message == self._avec_choix(self.idee_edit.toPlainText()):
-            options["choix_gratuit"] = self._clic_gratuit[1]
+        if self.politique.choix() is not None:
+            options["choix_gratuit"] = self.politique.choix()
         self._envoye = message
         self._lancer("Le coordinateur lit le projet et réfléchit",
                      lambda: self._vm.poursuivre_cadrage(
@@ -1149,6 +1117,7 @@ class ScopingView(QWidget):
 
     def _reflexion_terminee(self, _framing_id: object) -> None:
         self._nouvelle = False
+        self.politique.oublier()
         self.idee_edit.clear()
         self._vm.save_intent_draft(self._projet.project_id, "")
         self.commandes_edit.setModified(False)
