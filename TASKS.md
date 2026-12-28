@@ -304,6 +304,14 @@ Essais avec IA simulées : 340 réussis avant ces deux ajouts ; ensuite moteur, 
 - Preuves (IA simulées) : suite complète, 1286 réussis, 8 échecs, 2 ignorés. Les 8 venaient de ces ajouts : lecture de la file depuis le service, et appel de découpage pour une étape d’un seul fichier. Code corrigé, essais concernés inchangés ; revérification ciblée après correction : 367 réussis (décision, fiabilité, autonomie, moteur, interface). Suite complète non relancée sur le code corrigé.
 - Installateur `dist/AI-Coordinator-1.3.0rc1-Installation.exe`, SHA-256 `ff67edb3b01373160e99715dd7101872e719ec2c5a5d7b04b32ffa4638443583`. Installée le 28 décembre ; la mission 009 a tourné dessus et y a déclenché le changement d’approche. File, enchaînement, découpage et seuil : aucun essai réel. Aucune relecture indépendante.
 
+## G3, lot 1 : écarts suivis et convergence (mission `a72ec4d1`, 28 décembre 2026)
+
+Branche `lot/g3-ecarts`, issue de 07beb54. Premier passage réel sur la 1.3.0rc3 : 36 min, aucune correction, contrôle indépendant favorable.
+
+- Preuves : dans l’enceinte, 793 réussis, 14 ignorés, 189 bloqués comme sur l’origine ; ces 189 réussissent tous hors enceinte. Registre rejoué en lecture seule sur les 23 missions enregistrées : causes de 010 retrouvées (72 échecs d’environnement, point revenu), relecture identique sans doublon.
+- Ajout local : échecs déjà connus regroupés en une ligne dans Structure, au lieu d’une ligne par test.
+- Limites : la réutilisation des comparaisons n’a pas servi, faute de second passage. Un avis de contrôle reste « inconnu » après correction. Un outil déjà en échec avant la mission est dit « à établir ». Non installé.
+
 ## Version réunie G1, G2, G3 — 1.3.0rc3 (28 décembre 2026)
 
 Branche `convergence/g1-g2-g3` : `developpement` 6ccfdb1, corrections d’asservissement, premier socle G3 (mission `5e6474f4`, version 149e458 relue sans modifier la mission). Réunion sans conflit. `main` inchangé.

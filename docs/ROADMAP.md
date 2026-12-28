@@ -39,7 +39,7 @@ Les lots et référentiels existants sont regroupés en cinq objectifs, sans nou
 |---|---|---|---|
 | **G1** Autonomie intelligente | asservissement, fractionnement, replanification, relais, arbitrage des IA, seuils de quota, file de missions, enchaînement | [adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md#décomposition-dynamique-des-missions--consolidation-du-28-décembre-2026), lots A à D | en cours |
 | **G2** Pilotage et performance | avancement vérifiable, estimation temporelle, grands objectifs, validation intelligente, ressources | [programme d’excellence](EXCELLENCE_POST_V1.md), [validation adaptative](INTELLIGENCE_ADAPTATIVE_POST_V1.md#validation-adaptative-et-optimisation-des-suites-de-tests-26-décembre-2026), lots A, F | préparé |
-| **G3** Intelligence cumulative | connaissance, apprentissage, anticipation, auto-amélioration | lots B, C, E | premier socle réalisé (simulé) ; [suite](INTELLIGENCE_ADAPTATIVE_POST_V1.md#suite-de-g3--demande-prête-à-soumettre) non commencée |
+| **G3** Intelligence cumulative | connaissance, apprentissage, anticipation, auto-amélioration | lots B, C, E | premier socle et lot 1 de la [suite](INTELLIGENCE_ADAPTATIVE_POST_V1.md#suite-de-g3--demande-prête-à-soumettre) réalisés ; lots 2 et 3 non commencés |
 | **G4** Excellence logicielle | ergonomie, esthétique, harmonisation, accessibilité, robustesse | [UX1–UX10](FONDEMENTS_IHM.md), [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md), D66, D65 | non commencé |
 | **G5** Qualification opérationnelle | scénarios complets et projets réels | lot F, [validation V1](VALIDATION_V1.md) | trois essais rc2 réels réussis |
 
