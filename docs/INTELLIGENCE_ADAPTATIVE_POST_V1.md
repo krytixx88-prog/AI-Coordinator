@@ -627,6 +627,32 @@ Orientation validée par l'utilisateur : consolider les lots A à F, sans moteur
 
 Cibles exploratoires proposées, non garanties et à recalibrer après mesure initiale : corrections par mission −30 %, réapparition d'anomalies −50 %, jetons −30 %, durée −25 %, interventions humaines −50 %. Mesurer les taux sur dénominateurs explicites et ne pas optimiser un indicateur au détriment des autres ou de la couverture. Aucun gain déclaré sans preuve ; aucune baisse des critères de qualité. Prioriser les améliorations selon valeur, risque, effort et preuves. Le cadrage est établi ; audit exhaustif, mesures initiales et réalisation restent ouverts.
 
+#### Cas pilotes : missions 004, 005 et 006 (27-28 décembre 2026)
+
+Relevés pour alimenter les lots existants ; aucun développement engagé. Portée : ce projet, à la version 1.1.0 installée.
+
+**Faits confirmés**
+
+| Lot | Fait | Preuve |
+|---|---|---|
+| A | Les trois missions ont utilisé leurs deux corrections et fini en attente de décision (37, 27 et 91 minutes d'activité). | Historique des missions. |
+| A | 004 : la lecture par règles lexicales n'a pas convergé (39 contrôles sur 45, deux régressions). La demande de correction, qui exigeait toute tournure sans liste ni IA, a aggravé la boucle. | Contrôle indépendant ; texte de la demande. |
+| A, D | `stalled()` n'est appelé qu'après la boucle de corrections et compare des textes (ressemblance de plus de 80 %). | Lecture de `orchestrator.py`. |
+| C | Codex a rendu trois étapes d'écriture sans rien modifier (005 : une ; 006 : deux), en répondant qu'il ne pouvait pas lire sans terminal. Le relais a abouti. | Événements de mission. |
+| C | La consigne commune dit « Tu n'as ni terminal ni accès réseau », alors que Codex ne lit les fichiers que par des commandes : ses étapes réussies en ont lancé sous la même enceinte. | `COMMON` dans `orchestrator.py` ; actions des étapes. |
+| C | 006 : Claude puis Codex à quota épuisé ; reprise automatique à la remise à disposition, sans perte. Une observation. | Événements de mission. |
+| F | Des contrôles indépendants ont signalé de faux écarts : nom interne, projet sans essai, appel que l'application ne fait pas. | Diagnostic des contrôles de D66 B et de P0. |
+
+**Hypothèses, à vérifier avant d'agir**
+
+| Lot | Hypothèse | Confiance | Infirmée si |
+|---|---|---|---|
+| C | La phrase « ni terminal » cause les trois échecs de Codex : il l'applique parfois à la lecture. | Élevée, sans essai comparatif. | Un essai à consigne précisée échoue de la même façon. |
+| B | Les défauts tardifs viennent d'un cadrage qui ne liste pas les cas « information absente, illisible ou ancienne » (deux cas : 005, 006). | Faible. | Non confirmée sur d'autres missions. |
+| C, D | Les 83 échecs « déjà présents » de 006 viennent de Git, qui ne démarre pas dans l'enceinte. | Moyenne. | Les mêmes essais échouent hors enceinte. |
+
+**Pistes rattachées :** A, évaluer la convergence avant chaque correction, sur les essais et fichiers touchés ; B, proposer au cadrage les cas « absent, illisible, ancien » ; C, dire à Codex que la lecture par commande est permise, et surveiller le volume transmis lors d'un relais (jusqu'à 230 000 caractères) ; D, distinguer panne d'environnement et échec d'essai ; F, contrôler un comportement visible sur un cas réaliste. Aucun gain mesuré.
+
 ### Essais isolés du 24 décembre, sans IA
 **Annoncer l'impact d'un changement.** Pour chaque fichier modifié dans l'historique, retrouver les autres fichiers du même commit.
 
