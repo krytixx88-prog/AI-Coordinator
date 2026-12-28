@@ -171,7 +171,7 @@ def names(paths, limit=60):
     return paths if len(paths) <= limit else [*paths[:limit], f'(et {len(paths) - limit} autres, non lus ici)']
 
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None):
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -319,4 +319,4 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     ):
         raise ValueError('Invalid missing sources response')
     payload['missing_sources'] = list(dict.fromkeys(missing + payload['missing_sources']))
-    return store.add_framing(project_id, idea, payload, parent_id=parent_id)
+    return store.add_framing(project_id, idea, payload, parent_id=parent_id, gratuit=gratuit)

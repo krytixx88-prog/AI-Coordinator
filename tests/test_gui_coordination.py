@@ -816,12 +816,40 @@ class CoordinationGuiTests(unittest.TestCase):
             attempts += 1
             raise self.AgentError("quota", "Quota épuisé")
 
+        from agents import ADVANCED, Choice
+
         self.agent.frame = quota
-        with patch.object(self.vm.coordination.pool, "coordinator", return_value=self.agent):
+        # Ce que le cadrage appelle vraiment (reflection.cadreur → pool.lead) : le relais retombe sur le même agent.
+        choix = Choice(self.agent, ADVANCED, "coordinateur de la mission")
+        with patch.object(self.vm.coordination.pool, "lead", return_value=choix):
             self.envoyer("Ma demande précieuse")
         self.assertEqual(attempts, 1)
         self.assertIn("Quota épuisé", self.view.erreur_label.text())
         self.assertEqual(self.view.idee_edit.toPlainText(), "Ma demande précieuse")
+
+    def test_une_gratuite_ambigue_demande_un_choix_avant_tout_envoi(self) -> None:
+        from agents import GRATUIT_BOUTONS, GRATUIT_QUESTION
+
+        view, demande = self.view, "Il faut que ce soit gratuit. Corrige add."
+        donnees = self.tmp / "donnees"
+        self.envoyer(demande)
+        self.assertEqual(self.prompts, [])                       # aucune IA appelée
+        self.assertEqual(view.idee_edit.toPlainText(), demande)  # rien perdu
+        self.assertIn("Aucune IA n’a été appelée", view.erreur_label.text())
+        self.assertEqual(view.annonce_label.text(), GRATUIT_QUESTION)
+        self.assertFalse(view.annonce_label.isHidden())
+        self.assertFalse(view.gratuit_choix.isHidden())
+        self.assertEqual(list(view.gratuit_boutons), [libelle for libelle, _ in GRATUIT_BOUTONS])
+        fichiers = sorted(p.relative_to(donnees) for p in donnees.rglob("*"))
+        for libelle, phrase in GRATUIT_BOUTONS:
+            view.idee_edit.setPlainText(demande)
+            self.assertFalse(view.gratuit_choix.isHidden())
+            view.gratuit_boutons[libelle].click()
+            self.assertEqual(view.idee_edit.toPlainText(), f"{demande}\n{phrase}")
+            self.assertTrue(view.gratuit_choix.isHidden())
+            self.assertNotEqual(view.annonce_label.text(), GRATUIT_QUESTION)
+        self.assertEqual(sorted(p.relative_to(donnees) for p in donnees.rglob("*")), fichiers)   # aucun réglage gardé
+        self.assertEqual(self.prompts, [])
 
     def test_fermeture_pendant_une_reflexion(self) -> None:
         self.gate.clear()

@@ -301,7 +301,7 @@ class CoordinatorViewModel:
                        provider, parent_id=parent_id, repair=repair)
 
     def poursuivre_cadrage(self, project_id: str, message: str,
-                           parent_id: str | None = None) -> str:
+                           parent_id: str | None = None, *, choix_gratuit=None) -> str:
         """Première demande, ou réponse à la proposition ``parent_id``.
 
         La réponse est enregistrée avant l'appel à l'IA : un échec ne la perd pas, et un
@@ -322,7 +322,8 @@ class CoordinatorViewModel:
                 store.decide_framing(parent_id, "correction", "Utilisateur", message)
             elif parent["reason"] != message:
                 store.amend_correction(parent_id, message)
-        return self.coordination.reflect(coordination_id, rec.root_path, idea, parent_id)
+        options = {"choix_gratuit": (message, choix_gratuit)} if choix_gratuit is not None else {}
+        return self.coordination.reflect(coordination_id, rec.root_path, idea, parent_id, **options)
 
     def cadrages(self, project_id: str) -> list:
         """Brouillons de cadrage du projet, du plus ancien au plus récent."""

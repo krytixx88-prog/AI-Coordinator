@@ -290,7 +290,7 @@ def test_the_stop_is_explained_simply_and_advises_one_action(world):
     assert chain.execute(run_id) == 'attention'
     seen = screen(world, chain, run_id)
     assert seen['points'] == ['Le résultat affiché est faux.'] and "Rien n'a été ajouté à votre projet." in seen['situation']
-    assert seen['conseil'] == 'force' and [c[0] for c in seen['choix']] == ['resume', 'force', 'stop']
+    assert seen['conseil'] == 'wait' and [c[0] for c in seen['choix']] == ['resume', 'force', 'stop']
     assert seen['choix'][0][2].startswith('Au plus 1 correction') and seen['choix'][1][2] == 'Aucun appel à une IA.'
     assert seen['reserves'] == chain.reserves(world.runs.run(run_id))[0]
 

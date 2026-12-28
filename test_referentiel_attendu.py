@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import method
+from agents import AgentError
 from ai_coordinator_gui.services.coordination import CoordinationService
 from test_orchestrator import Scripted, good, sh, world  # noqa: F401
 
@@ -826,3 +827,407 @@ def test_d66b_pending_files_and_the_reference_never_say_an_unknown_presence_esta
         assert lignes and all(ligne.startswith(debut) for ligne in lignes)
     monkeypatch.setattr(desk, '_dans_le_projet', lambda r: True)
     assert not any(ligne.startswith(('Présence', 'Appliqué')) for ligne in desk._referentiel_concerne(run))
+
+
+# ---- A free agent wished by the user, from framing to control (no AI is ever called here)
+SIMPLE = 'Privilégie une IA gratuite. Corrige la faute de frappe dans le titre.'
+LARGE = 'Privilégie une IA gratuite. Fais un audit complet du projet.'
+
+
+@pytest.mark.parametrize('messages, wish', [
+    (('Privilégie une IA gratuite',), 'preference'), (('Pour ce travail, privilégie une IA locale',), 'preference'),
+    (('Uniquement une IA gratuite',), 'exigence'), (('Utilise seulement des IA gratuites',), 'exigence'),
+    (('Obligatoirement une IA locale',), 'exigence'), (('Privilégie uniquement une IA gratuite',), 'exigence'),
+    (('Corrige add dans calc.py',), ''), (('La page doit indiquer quelle IA gratuite est disponible',), ''),
+    (('Ajoute un bouton essai gratuit',), ''), (('Ne privilégie pas les IA gratuites',), ''),
+    (('La page doit afficher seulement une IA gratuite',), ''),
+    (('Quand j’écris « Privilégie une IA gratuite » dans une demande, cela n’agit pas',), ''),
+    (('Uniquement une IA gratuite', 'Ne privilégie pas les IA gratuites'), ''),
+    (('Privilégie une IA gratuite', 'Corrige add'), 'preference'),
+    (('- Merci de privilégier les IA locales\nCorrige add',), 'preference'),
+    # Required: a restriction before or after the noun, a refusal of paid agents, an obligation on the AI itself;
+    # a negation on something else never cancels it.
+    (('IA gratuite uniquement',), 'exigence'), (('Aucune IA payante',), 'exigence'),
+    (('Je veux seulement du gratuit',), 'exigence'),
+    (('Uniquement une IA gratuite et ne modifie pas les tests',), 'exigence'),
+    (('Corrige add et n’utilise que des IA gratuites',), 'exigence'),
+    (('UNIQUEMENT DES IA GRATUITES, NE TOUCHE PAS AUX TESTS',), 'exigence'),
+    (('Pas d’IA payante pour ce travail',), 'exigence'), (('N’utilise jamais d’IA payante',), 'exigence'),
+    (('Limite-toi aux IA gratuites',), 'exigence'), (('ne prends que des modeles locaux',), 'exigence'),
+    (('Utilise une IA gratuite, c’est obligatoire',), 'exigence'), (('Je ne veux rien payer',), 'exigence'),
+    (('L’IA doit être gratuite',), 'exigence'),
+    # Wished
+    (('Une IA gratuite si possible',), 'preference'), (('De préférence une IA locale',), 'preference'),
+    (('Si possible, une IA gratuite',), 'preference'), (('Evite les IA payantes',), 'preference'),
+    (('PRIVILÉGIE LES IA GRATUITES',), 'preference'), (('Je préfère ne pas payer',), 'preference'),
+    (('Je voudrais une IA gratuite',), 'preference'),
+    (('Idéalement, une IA gratuite, mais une IA payante convient si besoin',), 'preference'),
+    # Nothing: the product to build, the constraint lifted, or no word about free agents
+    (('Ajoute une offre payante pour les utilisateurs',), ''), (('Affiche la liste des IA gratuites disponibles',), ''),
+    (('Le site doit rester gratuit pour les visiteurs',), ''), (('Les utilisateurs ne doivent rien payer',), ''),
+    (('La version gratuite affiche une publicité',), ''), (('Corrige le libellé « IA gratuite »',), ''),
+    (('Pas besoin de te limiter aux IA gratuites',), ''), (('Tu n’es pas obligé d’utiliser une IA gratuite',), ''),
+    (('Une IA gratuite n’est pas obligatoire',), ''), (('Ne te limite pas aux IA gratuites',), ''),
+    (('Gratuit ou payant, peu importe',), ''), (('Les IA payantes sont autorisées',), ''),
+    (('N’utilise pas que des IA gratuites',), ''), (('Ne modifie pas les tests',), ''),
+    # Ambiguous: free or paid spoken of, without a clear subject or strength
+    (('Il faut que ce soit gratuit',), 'ambigu'), (('il faut que ce soit gratuit.',), 'ambigu'),
+    (('Utilise une IA gratuite',), 'ambigu'), (('Je veux une IA gratuite',), 'ambigu'), (('Gratuit',), 'ambigu'),
+    (('Une IA payante',), 'ambigu'), (('Si une IA gratuite est disponible, prends-la',), 'ambigu'),
+    (('Ajoute un bouton avec une IA gratuite',), 'ambigu'),
+    (('Privilégie une IA gratuite. Il faut que ce soit gratuit.',), 'ambigu'),
+    # In one message: the buttons' sentences, an exigence anywhere, a wish or a lifting after the ambiguity
+    (('Il faut que ce soit gratuit.\nConsigne pour ce travail : uniquement des IA gratuites.',), 'exigence'),
+    (('Il faut que ce soit gratuit.\nConsigne pour ce travail : une IA gratuite de préférence.',), 'preference'),
+    (('Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.',), ''),
+    (('il faut que ce soit gratuit\nGRATUITE : PAS UNE CONSIGNE POUR LES IA DE CE TRAVAIL',), ''),
+    (('Gratuité : pas une consigne pour les IA de ce travail.\nIl faut que ce soit gratuit.',), 'ambigu'),
+    (('Uniquement une IA gratuite. Il faut que ce soit gratuit.',), 'exigence'),
+    (('Il faut que ce soit gratuit. Une IA gratuite si possible.',), 'preference'),
+    (('Il faut que ce soit gratuit. Pas besoin de te limiter aux IA gratuites.',), ''),
+    # Several messages: the last one saying something wins; the product or « Pas une consigne » says nothing
+    (('Uniquement une IA gratuite', 'Pas besoin de te limiter aux IA gratuites'), ''),
+    (('Uniquement une IA gratuite', 'Ajoute une offre payante'), 'exigence'),
+    (('Privilégie une IA gratuite', 'Aucune IA payante'), 'exigence'),
+    (('Aucune IA payante', 'Corrige add'), 'exigence'),
+    (('Uniquement une IA gratuite', 'Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.'),
+     'exigence'),
+    (('Uniquement une IA gratuite', 'Il faut que ce soit gratuit'), 'ambigu'),
+    (('Il faut que ce soit gratuit', 'Privilégie une IA gratuite'), 'preference'),
+    # Reported at the check: a negation on the forgetting, the means after « ajoute », « ne dépense pas »,
+    # « pour éviter » as a reason, and « Pas une consigne » after a wish in the same message.
+    (('N’oublie pas d’utiliser uniquement des IA gratuites.',), 'exigence'),
+    (('Ajoute des tests en utilisant uniquement des IA gratuites.',), 'exigence'),
+    (('Ne dépense pas un centime pour les IA de cette mission.',), 'exigence'),
+    (('N’utilise aucune IA payante pour éviter les frais.',), 'exigence'),
+    (('Uniquement une IA gratuite',
+      'Privilégie une IA gratuite. Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.'),
+     'exigence'),
+    (('Privilégie une IA gratuite. Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.',),
+     ''),
+    # Reported at the second check: the product beside a wish about the agents, a refusal of paid agents beside
+    # free ones that may fail, the means in « en n'utilisant que » or « sans utiliser », « si possible » bearing on
+    # another clause, « n'importe quelle tâche ».
+    (('Utilise uniquement des IA gratuites pour corriger la page payante.',), 'exigence'),
+    (('N’utilise aucune IA payante même si les IA gratuites échouent.',), 'exigence'),
+    (('Uniquement une IA gratuite', 'N’utilise aucune IA payante même si les IA gratuites échouent.'), 'exigence'),
+    (('Ajoute des tests en n’utilisant que des IA gratuites.',), 'exigence'),
+    (('Ajoute des tests sans utiliser d’IA payante.',), 'exigence'),
+    (('Si possible, corrige le bug, mais n’utilise jamais d’IA payante.',), 'exigence'),
+    (('Utilise uniquement des IA gratuites pour n’importe quelle tâche.',), 'exigence'),
+    (('Aucune IA payante pour n’importe quelle tâche.',), 'exigence')])
+def test_only_the_users_wish_itself_is_read(messages, wish):
+    from agents import voeu_gratuit
+    assert voeu_gratuit(*messages) == wish
+
+
+def test_each_button_settles_the_question_with_the_sentence_it_adds():
+    from agents import GRATUIT_BOUTONS, voeu_gratuit
+    assert [label for label, _ in GRATUIT_BOUTONS] == ['Gratuit obligatoire', 'Gratuit de préférence', 'Pas une consigne']
+    asked = 'Il faut que ce soit gratuit'
+    assert [voeu_gratuit(f'{asked}\n{added}') for _, added in GRATUIT_BOUTONS] == ['exigence', 'preference', '']
+    assert voeu_gratuit('Privilégie une IA gratuite', f'{asked}\n{GRATUIT_BOUTONS[2][1]}') == 'preference'
+    assert voeu_gratuit(None, '', asked) == 'ambigu'
+
+
+def _duo(path, enabled=True):
+    """A paid advanced coordinator and a free agent of the common level that does not write."""
+    from agents import STANDARD, AgentPool
+    chef, libre = Scripted('chef'), Scripted('libre', advanced=False)
+    libre.subscription, libre.can_write = False, False
+    libre.levels = lambda: [STANDARD]
+    pool = AgentPool(path / 'agents.json', [chef, libre])
+    pool.set_coordinator('chef')
+    pool.set_enabled('libre', enabled)
+    return pool, chef, libre
+
+
+def test_a_preference_takes_a_free_agent_of_the_level_the_task_needs(tmp_path):
+    import reflection
+    from agents import ADVANCED, PREFERENCE_NON, STANDARD
+    pool, chef, libre = _duo(tmp_path)
+    assert reflection.niveau_voeu('preference', SIMPLE) == STANDARD and reflection.niveau_voeu('preference', LARGE) == ADVANCED
+    assert reflection.niveau_voeu('', SIMPLE) == ADVANCED       # without a wish no level is adapted
+    choice = reflection.cadreur(pool, 'preference', reflection.niveau_voeu('preference', SIMPLE))
+    assert choice.agent.id == 'libre' and choice.level == STANDARD and 'préférence' in choice.reason
+    assert pool.select(level=STANDARD, gratuit='preference').agent.id == 'libre'
+    assert reflection.cadreur(pool).agent.id == 'chef'
+    choice = reflection.cadreur(pool, 'preference', ADVANCED)
+    assert choice.agent.id == 'chef' and choice.reason.startswith(PREFERENCE_NON)
+    assert 'libre : niveau insuffisant (niveau courant, avancé requis)' in choice.reason
+    found = pool.select(level=ADVANCED, gratuit='preference')
+    assert found.agent.id == 'chef' and found.reason.startswith(PREFERENCE_NON) and 'niveau insuffisant' in found.reason
+    written = pool.select(level=STANDARD, write=True, gratuit='preference')
+    assert written.agent.id == 'chef' and 'libre : ne peut pas écrire' in written.reason
+    assert chef.calls == libre.calls == []
+
+
+def test_a_free_agent_not_allowed_is_never_taken(tmp_path):
+    import reflection
+    from agents import EXIGENCE, STANDARD
+    pool, chef, libre = _duo(tmp_path, enabled=False)
+    assert pool.select(level=STANDARD, gratuit='exigence') is None
+    choice = reflection.cadreur(pool, 'preference', STANDARD)
+    assert choice.agent.id == 'chef' and 'libre : non activée' in choice.reason
+    with pytest.raises(AgentError) as refused:
+        reflection.cadreur(pool, 'exigence', STANDARD)
+    assert str(refused.value).startswith(EXIGENCE) and 'libre : non activée' in str(refused.value)
+    assert chef.calls == libre.calls == []
+
+
+def test_a_required_free_agent_never_calls_a_paid_one_and_waits_for_a_free_one(world):  # noqa: F811
+    import reflection
+    from agents import ADVANCED, EXIGENCE, STANDARD, WRITE
+    from coordinator import Store
+    from orchestrator import Control, Orchestrator, Suspended
+    from test_orchestrator import TEST
+    pool, chef, libre = _duo(world.tmp)
+    with pytest.raises(AgentError) as refused:
+        reflection.cadreur(pool, 'exigence', ADVANCED)
+    assert str(refused.value).startswith(EXIGENCE) and 'niveau insuffisant' in str(refused.value)
+    with pytest.raises(AgentError, match='^Vous avez exigé une IA gratuite : '):
+        reflection.classer(pool, gratuit='exigence')('Règles', '{}', {'required': []}, True)
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=['Lot A'])
+    framing = world.store.add_framing(world.project, 'Uniquement une IA gratuite. Corrige add.', payload)
+    world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    chain = Orchestrator(world.store, world.runs, pool, world.tmp / 'travail')
+    run_id = chain.create(framing, world.root, (TEST,))
+    assert chain._voeu(world.runs.run(run_id)) == ('exigence', STANDARD)
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'planning')
+    for asked in ({'mode': WRITE, 'level': STANDARD}, {'coordinator': True, 'level': ADVANCED}):
+        with pytest.raises(Suspended) as stop:
+            chain._ask(run_id, step, 'Consigne', world.root, Control(), **asked)
+        assert str(stop.value).startswith(EXIGENCE) and stop.value.waiting['gratuit'] == 'exigence'
+        assert pool.select(**stop.value.waiting) is None and pool.eligible(**stop.value.waiting) == []
+    assert chain.independent(run_id)[0] == [] and chain.next_independent(run_id) is None
+    assert chef.calls == libre.calls == []
+
+
+def test_the_control_of_a_required_free_agent_may_be_its_author_and_a_paid_one_is_said(tmp_path):
+    from agents import ADVANCED, AgentPool
+    from orchestrator import Orchestrator
+    chef, libre = Scripted('chef'), Scripted('libre')
+    libre.subscription = False
+    pool = AgentPool(tmp_path / 'agents.json', [chef, libre])
+    pool.set_enabled('libre', True)
+    assert pool.select(level=ADVANCED, avoid=('libre',), gratuit='exigence').agent.id == 'libre'
+    paid = pool.select(level=ADVANCED, avoid=('libre',), gratuit='preference')
+    assert paid.agent.id == 'chef' and 'libre : a écrit le travail' in paid.reason
+    engine = SimpleNamespace(pool=pool)
+    said = lambda wish, agent: Orchestrator._dit_du_controle(engine, wish, agent, {'libre'}, ADVANCED)
+    assert said('exigence', libre) == ('Contrôle non indépendant : IA gratuite exigée, aucune autre IA gratuite '
+                                       'assez compétente disponible.')
+    assert said('preference', chef) == 'Contrôle confié à chef : aucune IA gratuite n’ayant rien écrit n’a le niveau requis.'
+    assert said('', chef) == said('', libre) == said('preference', libre) == ''
+    assert chef.calls == libre.calls == []
+
+
+def test_only_the_users_own_messages_count_never_the_framing_it_produced(world):  # noqa: F811
+    import reflection
+    from agents import ADVANCED, AgentPool
+    from coordinator import Store
+    from orchestrator import Orchestrator
+    from test_orchestrator import TEST
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload.update(objective='Uniquement une IA gratuite', requirements=['Uniquement une IA gratuite'],
+                   acceptance=['ok'], lots=['Lot A'])
+    first = world.store.add_framing(world.project, 'Corrige add.', payload)
+    assert reflection.voeu_cadrage(world.store, world.project, 'Corrige add.') == ('', ADVANCED)
+    world.store.decide_framing(first, 'correction', 'Moi', 'Uniquement une IA gratuite')
+    assert reflection.voeu_cadrage(world.store, world.project, 'Suite', first)[0] == 'exigence'
+    other = world.store.add_framing(world.project, 'Corrige add.', payload)
+    world.store.decide_framing(other, 'approved', 'Moi', 'ok')
+    chain = Orchestrator(world.store, world.runs, AgentPool(world.tmp / 'a.json', [Scripted('dev')]), world.tmp / 'travail')
+    assert chain._voeu(world.runs.run(chain.create(other, world.root, (TEST,)))) == ('', ADVANCED)
+
+
+def test_the_framing_facts_and_the_announcement_name_the_free_agents(world):  # noqa: F811
+    from agents import STANDARD, AgentStatus
+    chef, libre = Scripted('chef'), Scripted('libre', advanced=False)
+    libre.subscription, libre.can_write = False, False
+    libre.levels = lambda: [STANDARD]
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [chef, libre])
+    desk.pool.set_coordinator('chef')
+    desk.pool.set_enabled('libre', True)
+    root = str(world.root)
+    plain = desk.action_facts(world.project, root, 'Corrige add.')
+    wished = desk.action_facts(world.project, root, 'Corrige add.', gratuit='preference', niveau=STANDARD)
+    assert set(wished) - set(plain) == {'IA gratuites autorisées'} and 'IA gratuites autorisées' not in plain
+    assert 'libre : niveau courant au plus, n’écrit pas, disponible' in wished['IA gratuites autorisées']
+    assert desk.annonce(world.project, 'Corrige add.') == ''
+    said = desk.annonce(world.project, SIMPLE)
+    assert said.startswith('Préférence pour une IA gratuite : ') and 'libre' in said and 'courant' in said
+    said = desk.annonce(world.project, LARGE)
+    assert 'non applicable' in said and 'chef' in said and 'niveau insuffisant' in said
+    required = 'Uniquement une IA gratuite. Fais un audit complet du projet.'
+    assert 'attendra' in desk.annonce(world.project, required)
+    for agent in (chef, libre):
+        agent.state = AgentStatus('unavailable', 'Hors ligne.')
+    desk.pool._cache.clear()
+    simple_required = 'Uniquement une IA gratuite. Corrige la faute de frappe dans le titre.'
+    assert desk.annonce(world.project, SIMPLE)
+    assert 'attendra' in (said := desk.annonce(world.project, simple_required)) and 'libre : indisponible (Hors ligne.)' in said
+    assert chef.calls == libre.calls == []
+
+
+def test_the_announcement_follows_the_level_as_the_request_is_typed():
+    """The wish written first, the rest of the request typed after: the page key changes with the level asked."""
+    from agents import ADVANCED, STANDARD
+    from reflection import cle_annonce
+    typed = 'Privilégie une IA gratuite.'
+    assert cle_annonce(typed) == ('preference', STANDARD)
+    assert cle_annonce(typed + ' Fais un audit complet du projet.') == ('preference', ADVANCED)
+    assert cle_annonce('Corrige add.') == ('', ADVANCED)
+
+
+AMBIGU = 'Il faut que ce soit gratuit. Corrige add.'
+
+
+def test_an_undecided_wish_is_never_less_strict_than_a_required_one(tmp_path):
+    from agents import ADVANCED, EXIGENCE, STANDARD, gratuit_strict
+    pool, chef, libre = _duo(tmp_path)
+    assert [gratuit_strict(v) for v in ('ambigu', 'exigence', 'preference', '')] == ['exigence', 'exigence', 'preference', '']
+    for level in (STANDARD, ADVANCED):
+        assert pool.eligible(level=level, gratuit='ambigu') == pool.eligible(level=level, gratuit='exigence')
+    assert [a.id for a in pool.eligible(level=STANDARD, gratuit='ambigu')] == ['libre']
+    assert pool.select(level=STANDARD, gratuit='ambigu').agent.id == 'libre'
+    assert pool.select(level=ADVANCED, gratuit='ambigu') is None
+    assert pool.lead(gratuit='ambigu', level=STANDARD).agent.id == 'libre'
+    for refused in (lambda: pool.lead(gratuit='ambigu', level=ADVANCED), lambda: pool.coordinator(gratuit='ambigu')):
+        with pytest.raises(AgentError, match=f'^{EXIGENCE}'):
+            refused()
+    assert chef.calls == libre.calls == []
+
+
+def test_an_undecided_request_calls_no_ai_and_runs_no_test(world, monkeypatch):  # noqa: F811
+    import reflection
+    from agents import GRATUIT_BOUTONS, voeu_gratuit
+    from coordinator import Store
+    assert voeu_gratuit(AMBIGU) == 'ambigu'
+    pool, chef, libre = _duo(world.tmp)
+    with pytest.raises(AgentError) as refused:
+        reflection.reflect(world.store, world.project, world.root, AMBIGU, pool)
+    said = str(refused.value)
+    assert said == reflection.GRATUIT_AMBIGU and refused.value.kind == 'unavailable'
+    assert 'au-dessus d’« Envoyer »' in said and said.endswith('Aucune IA n’a été appelée.')
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [chef, libre])
+    desk.pool.set_coordinator('chef')
+    desk.pool.set_enabled('libre', True)
+    desk.essai_avant, seen = True, []
+    monkeypatch.setattr(desk, 'preparer_tests', lambda *a, **k: seen.append('essai des tests'))
+    monkeypatch.setattr(desk, '_adoption', lambda *a, **k: seen.append('adoption'))
+    monkeypatch.setattr(desk, '_lire_exigences', lambda *a, **k: seen.append('lecture'))
+    with pytest.raises(AgentError, match='Aucune IA n’a été appelée'):
+        desk.reflect(world.project, str(world.root), AMBIGU)
+    assert seen == [] and list(world.store.framings(world.project)) == []
+    # A reply is the message being sent: the screen passes the parent's request and keeps the reply on the parent.
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=['Lot A'])
+    first = world.store.add_framing(world.project, 'Corrige add.', payload)
+    world.store.decide_framing(first, 'correction', 'Moi', AMBIGU)
+    with pytest.raises(AgentError, match='Aucune IA n’a été appelée'):
+        desk.reflect(world.project, str(world.root), 'Corrige add.', first)
+    assert seen == []
+    for (_, added), wish in zip(GRATUIT_BOUTONS, ('exigence', 'preference', '')):
+        world.store.amend_correction(first, f'{AMBIGU}\n{added}')
+        clic = (f'{AMBIGU}\n{added}', {'exigence': 'exigence', 'preference': 'preference', '': 'pas_consigne'}[wish])   # a button, never the text, lifts
+        assert reflection.voeu_cadrage(world.store, world.project, 'Corrige add.', first, clic)[0] == wish
+    assert chef.calls == libre.calls == []
+    # Already sent before this release, an undecided request counts as required; only the new message may block.
+    old = world.store.add_framing(world.project, AMBIGU, payload)
+    world.store.decide_framing(old, 'correction', 'Moi', 'Corrige aussi les noms.')
+    assert reflection.voeu_cadrage(world.store, world.project, AMBIGU, old)[0] == 'exigence'
+    assert reflection.voeu_cadrage(world.store, world.project, 'Suite', old)[0] == 'exigence'
+    assert reflection.cle_annonce(AMBIGU)[0] == 'ambigu'      # the screen still sees the question to ask
+
+
+def test_a_mission_from_an_undecided_request_requires_a_free_agent(world):  # noqa: F811
+    from agents import EXIGENCE, STANDARD, WRITE
+    from coordinator import Store
+    from orchestrator import Control, Orchestrator, Suspended
+    from test_orchestrator import TEST
+    pool, chef, libre = _duo(world.tmp)
+    payload = {f: [] for f in Store.FRAMING_FIELDS}
+    payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=['Lot A'])
+    framing = world.store.add_framing(world.project, AMBIGU, payload)
+    world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    chain = Orchestrator(world.store, world.runs, pool, world.tmp / 'travail')
+    run_id = chain.create(framing, world.root, (TEST,))
+    assert chain._voeu(world.runs.run(run_id)) == ('exigence', STANDARD)
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'planning')
+    with pytest.raises(Suspended) as stop:
+        chain._ask(run_id, step, 'Consigne', world.root, Control(), mode=WRITE, level=STANDARD)
+    assert str(stop.value).startswith(EXIGENCE) and stop.value.waiting['gratuit'] == 'exigence'
+    assert chef.calls == libre.calls == []
+
+
+def test_a_preferred_free_agent_failing_again_and_again_gives_way_to_the_coordinator(tmp_path):
+    import reflection
+    from agents import PREFERENCE_NON, STANDARD, AgentStatus
+    pool, chef, libre = _duo(tmp_path)
+    for _ in range(pool.STREAK):
+        pool.record('libre', write=False, error=AgentError('failed', 'Réponse vide'))
+    choice = reflection.cadreur(pool, 'preference', STANDARD)
+    assert choice.agent.id == 'chef' and choice.reason.startswith(PREFERENCE_NON)
+    assert 'libre : échecs répétés récemment' in choice.reason and choice.reason.endswith('coordinateur de la mission')
+    assert reflection.cadreur(pool, 'exigence', STANDARD).agent.id == 'libre'     # a requirement is unchanged
+    for _ in range(pool.STREAK):
+        pool.record('chef', write=False, error=AgentError('failed', 'Réponse vide'))
+    assert reflection.cadreur(pool, 'preference', STANDARD).agent.id == 'libre'   # the coordinator fails as well
+    pool.record('chef', write=False)
+    chef.state = AgentStatus('unavailable', 'Hors ligne.')
+    pool._cache.clear()
+    assert reflection.cadreur(pool, 'preference', STANDARD).agent.id == 'libre'   # no coordinator available
+    assert chef.calls == libre.calls == []
+
+
+def test_a_required_free_agent_that_fails_says_why_and_calls_no_paid_one(world):  # noqa: F811
+    import time
+    import reflection
+    from agents import EXIGENCE
+    pool, chef, libre = _duo(world.tmp)
+    back = time.time() + 3600
+
+    def spent(cwd, prompt):
+        raise AgentError('quota', 'Quota gratuit épuisé', reset_at=back)
+
+    libre.frame = spent
+    for wish in ('exigence', 'ambigu'):
+        pool._cache.clear()
+        with pytest.raises(AgentError) as refused:
+            reflection.classer(pool, gratuit=wish)('Règles', '{}', {'required': []}, False)
+        said = str(refused.value)
+        assert said.startswith(EXIGENCE) and 'Aucune IA payante n’a été appelée.' in said
+        assert 'Essais : libre : Quota gratuit épuisé' in said
+        assert refused.value.kind == 'unavailable' and refused.value.reset_at == back
+    assert chef.calls == [] and libre.calls == ['frame', 'frame']
+
+    def unreadable(*_):
+        libre.calls.append('opinion')
+        raise AgentError('failed', 'Réponse illisible')
+
+    libre._run = unreadable
+    pool._cache.clear()
+    framing = {'idea': 'Uniquement une IA gratuite. Corrige add.', 'payload': {}}
+    with pytest.raises(AgentError) as refused:
+        reflection.second_opinion(framing, world.root, pool, author='chef', gratuit='exigence')
+    said = str(refused.value)
+    assert said.startswith(EXIGENCE) and 'Aucune IA payante n’a été appelée.' in said
+    assert 'Essais : libre : Réponse illisible' in said
+    assert chef.calls == [] and libre.calls == ['frame', 'frame', 'opinion']
+
+    def refused_too(cwd, prompt):
+        raise AgentError('failed', 'Réponse vide')
+
+    chef.frame = refused_too       # without a wish the coordinator is asked, and the message stays as it was
+    with pytest.raises(AgentError, match='^Aucun autre agent compétent et autorisé disponible'):
+        reflection.classer(pool)('Règles', '{}', {'required': []}, False)
+    assert chef.calls == ['frame']
+
+
+@pytest.mark.parametrize('phrase', ['N’entame pas mon abonnement : modèles libres seulement.', 'Ne touche pas à mon abonnement.',
+                                    'N’entame pas mes quotas.', 'Je ne veux rien prélever sur notre budget.'])
+def test_the_users_own_money_is_never_silently_ignored(phrase):
+    from agents import voeu_gratuit
+    assert voeu_gratuit(phrase) in ('ambigu', 'exigence')

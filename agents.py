@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from email.utils import parsedate_to_datetime
@@ -578,6 +579,268 @@ ECONOMY, STANDARD, ADVANCED = 1, 2, 3
 LEVELS = {ECONOMY: 'économique', STANDARD: 'courant', ADVANCED: 'avancé'}
 SPEND_SPARINGLY = 0.8  # share of a plan beyond which an equal agent goes first
 
+# The user's own words about free agents. Read without any AI; quotations are only mentioned, never meant.
+PREFERENCE_NON = 'préférence pour une IA gratuite non appliquée : '
+EXIGENCE = 'Vous avez exigé une IA gratuite : '
+_CITATION = re.compile(r'«[^»]*(?:»|$)|“[^”]*(?:”|$)|"[^"]*(?:"|$)|`[^`]*(?:`|$)')     # unclosed: up to the end
+_PHRASE = re.compile(r'[.!?;\n]+')
+_PUCE = re.compile(r'^\s*(?:[-*•–—]+|\d+\))\s*')
+_POLI = re.compile(r"(?:(?:je veux que tu|merci de|merci d['’]|s['’]il te pla[iî]t|stp)\s*,?\s*)?", re.I)
+# The question asked before « Envoyer » when the wish is ambiguous, and the sentence each of its buttons adds to the
+# request: read back exactly as written below, so the question never comes again once answered.
+GRATUIT_QUESTION = ('Votre demande parle de gratuité : est-ce une consigne pour les IA de ce travail ? '
+                    'Aucune IA ne sera appelée avant votre choix.')
+GRATUIT_BOUTONS = (('Gratuit obligatoire', 'Consigne pour ce travail : uniquement des IA gratuites.'),
+                   ('Gratuit de préférence', 'Consigne pour ce travail : une IA gratuite de préférence.'),
+                   ('Pas une consigne', 'Gratuité : pas une consigne pour les IA de ce travail.'))
+
+
+def gratuit_strict(voeu):
+    """The wish as the agents must apply it: an undecided one ('ambigu') is never less strict than 'exigence'."""
+    return 'exigence' if voeu == 'ambigu' else voeu
+
+
+def _plat(texte):
+    """Lower case, without accents, straight apostrophes and hyphens as spaces: « N’utilise » reads as « n'utilise »."""
+    texte = texte.lower().replace('’', "'").replace('‘', "'").replace('-', ' ')
+    return ''.join(c for c in unicodedata.normalize('NFD', texte) if not unicodedata.combining(c))
+
+
+_BOUTONS = dict(zip((' '.join(_plat(p).rstrip('.').split()) for _, p in GRATUIT_BOUTONS),
+                    ('exigence', 'preference', 'pas_consigne')))
+# Everything below reads text already passed through _plat.
+_PROPOSITION = re.compile(r",|:|\(|\)|\b(?:et|mais|puis|ensuite|sinon|cependant|toutefois|pourtant|par contre)\b")
+_NOM_IA = r"(?:ia|ias|modeles?|llms?|agents?)"
+_GRATUIT = re.compile(rf"\bgratuit(?:e|s|es|ement)?\b|\bgratos\b|\b{_NOM_IA}\s+(?:locale?s?|locaux)\b"
+                      r"|\bsans\s+(?:aucun\s+)?(?:frais|cout)\b|\b(?:ne\s+|n')?coute(?:nt)?\s+rien\b|\brien\s+couter\b")
+_PAYANT = re.compile(r"\bpayant(?:e|s|es)?\b|\bpa(?:yer|yez|yees?|yes?|ient|ies?)\b|\bdepens(?:er|ez)\b"
+                     r"|\bne\s+(?:te\s+|vous\s+|nous\s+)?depens\w*"      # « Ne dépense pas un centime »
+                     r"|\b(?:aucune?s?|pas de|zero|sans)\s+depenses?\b")
+# What the product to build is or shows, never a wish about the agents of this work.
+_OBJET = (r"(?:pages?|boutons?|sites?|applications?|applis?|apps?|ecrans?|menus?|champs?|fenetres?|interfaces?|produits?"
+          r"|logiciels?|offres?|formulaires?|tableaux?|listes?|onglets?|rapports?|messages?|textes?|titres?|sections?"
+          r"|fonctions?|fonctionnalites?|jeux?|utilisat(?:eur|rice)s?|clientes?|clients?|visiteurs?|abonnes?|membres?"
+          r"|versions?|liens?|panneaux?|libelles?|etiquettes?|vues?|affichages?|annonces?|badges?|icones?|mentions?"
+          r"|tarifs?|prix|essais?|plans?|formules?|comptes?|livraisons?|abonnements?|periodes?|editions?|forfaits?"
+          r"|options?|contenus?|articles?|cours|services?|ressources?|montants?)")
+_PRODUIT_ACCOLE = re.compile(
+    rf"\b{_OBJET}\s+(?:(?:des|du|de la|de l'|de|d')\s*)?(?:[\w']+\s+)?(?:gratuit|payant)"
+    r"|\b(?:gratuit|payant)\w*\s+pour\s+(?:les|des|nos|vos|mes|tes|ses|leurs|tous|toutes|chaque|l'|le|la)\s*(?:\w+\s+)?"
+    r"(?:utilisat\w*|clients?|clientes?|visiteurs?|membres?|abonnes?|eleves?|etudiants?|joueurs?|lecteurs?|gens"
+    r"|personnes?|public|internautes?|usagers?)\b|\b(?:montant|somme|reste|total|prix)\s+a\s+payer\b")
+_PRODUIT_PROCHE = re.compile(rf"\b{_OBJET}\s+(?:[\w']+\s+){{0,2}}?(?:soit|soient|est|sont|reste|restent|devient"
+                             r"|deviennent|sera|seront|serait|etre|rester|devenir|demeure)\s+(?:[\w']+\s+)?(?:gratuit|payant)")
+# The same, up to the end of the word: masked so the rest of the clause is still read (« Utilise uniquement des IA
+# gratuites pour corriger la page payante » requires).
+_PRODUIT_MASQUE = tuple(re.compile(rf"(?:{motif.pattern})\w*") for motif in (_PRODUIT_ACCOLE, _PRODUIT_PROCHE))
+_ARGENT = re.compile(r"\b(?:euros?|centimes?|budgets?|facture(?:e?s?)|debours\w*|abonnements?|quotas?|depenses?)\b")
+_ELEMENT = re.compile(rf"\b{_OBJET}\b")
+# The user's own money (« mon abonnement ») is never a part of the product, whatever the word also names.
+_ARGENT_A_MOI = re.compile(rf"\b(?:mon|ma|mes|notre|nos)\s+{_ARGENT.pattern}")
+_PRODUIT_SUJET = re.compile(
+    r"(?:(?:alors|donc|aussi|enfin)\s+)?(?:(?:le|la|les|l'|un|une|des|mon|ma|mes|ton|ta|tes|notre|nos|votre|vos|son|sa"
+    rf"|ses|leur|leurs|ce|cet|cette|ces|chaque|tout|toute|tous|toutes|aucun|aucune)\b\s*(?:[\w']+\s+)?{_OBJET}\b"
+    r"|(?:ajoute|ajouter|affiche|afficher|indique|indiquer|montre|montrer|liste|lister|signale|signaler|mentionne"
+    r"|mentionner|vends|vendre|offre|offrir|integre|integrer|annonce|annoncer)\b)")
+_TRAVAIL = r"\bpour\s+(?:ce travail|cette mission|cette tache|cette etape|ce lot|ce cadrage|cette demande)\b"
+_INSTRUMENT = re.compile(r"(?:\b(?:avec|par|via|grace a|a l'aide de|au moyen de)\s+|\b(?:a l'aide|au moyen) d')"
+                         rf"(?:(?:uniquement|seulement|que)\s+)?(?:(?:une|des|les|un|la|le|du)\s+|l'|d')?{_NOM_IA}\b"
+                         rf"|{_TRAVAIL}"
+                         r"|\ben\s+(?:ne\s+|n')?(?:utilisant|employant|prenant|passant par|recourant a|faisant appel a"
+                         r"|te limitant a|vous limitant a)\b"
+                         rf"|\bsans\s+(?:(?:aucune?\s+)?{_NOM_IA}|utiliser|employer|prendre|passer par|recourir a|faire appel a)\b")
+_SUJET_TRAVAIL = re.compile(rf"\b{_NOM_IA}\b|\bintelligences? artificielles?\b|{_TRAVAIL}"
+                            r"|\b(?:ce travail|cette mission|cette tache|cette etape|ce lot|ce cadrage)\b")
+# The negation: « ne … pas », « aucun », « sans »… but never « ne … que », which restricts.
+_NIE = re.compile(r"\bn(?:e\s+|')(?:(?!qu)[\w]+['\s]+){0,4}?(?:pas|plus|jamais|rien|aucune?|point|nullement|guere)\b"
+                  r"|\b(?:pas|jamais|aucune?s?|aucuns|sans|nullement|zero)\b|\brien\b(?!\s+qu)")
+_RESTREINT = re.compile(r"\b(?:uniquement|seulement|exclusivement|obligatoirement|strictement|rien qu(?:e\b|'))"
+                        r"|^\s*qu(?:e\s+|')(?:des|du|de|d'|les|une?)\b"
+                        r"|\bgratuit\w*\s+(?:obligatoire|exige|impose|exclusivement)\w*"
+                        r"|\bn(?:e\s+|')(?:(?!(?:pas|plus|jamais|rien|aucune?|point|guere)\b)[\w]+['\s]+){0,4}?qu(?:e\b|')")
+_SE_LIMITER = re.compile(r"\b(?:limite toi|limitez vous|limitons nous|te limiter|vous limiter|te limites?|vous limitez"
+                         r"|cantonne toi|cantonnez vous|te cantonner|tiens toi|tenez vous|t'en tenir|t'en tiens"
+                         r"|contente toi|contentez vous|te contenter)\b")
+_LIANT = frozenset("une un des les le la l du de d aux au a avec par pour en ia ias modele modeles llm llms agent agents "
+                   "intelligence intelligences artificielle artificielles qui soient soit sont est toi te vous utiliser "
+                   "employer prendre que qu".split())
+_NOMS_AGENTS = frozenset(a['id'] for a in ressources.raccordes())
+_SOUPLE = re.compile(r"\b(?:si (?:c'est )?possible|autant que (?:possible|tu peux|vous pouvez)|dans la mesure du possible"
+                     r"|de preference|preferablement|preferentiellement|idealement|dans l'ideal|si tu peux"
+                     r"|si vous pouvez|si on peut|quand c'est possible|plutot)\b")
+_PREFERE = re.compile(r"\b(?:privilegi\w*|prefer\w*|favoris\w*|j'aimerais|je voudrais|je souhaiterais|mieux vaut"
+                      r"|ce serait (?:bien|mieux|top|ideal)|il vaut mieux|vaudrait mieux)\b")
+_OBLIGE = re.compile(r"\b(?:obligatoire\w*|oblige\w*|imperati\w*|absolument|exige\w*|impose\w*|indispensable\w*|requis\w*"
+                     r"|necessaire\w*|il (?:me |nous |te )?faut|faut|doi[st] (?:etre|rester)|doivent (?:etre|rester)"
+                     r"|devra(?:it)? (?:etre|rester)|devront (?:etre|rester)|je tiens a|j'exige)\b")
+# The constraint lifted, whatever the order of the words.
+_LEVE = re.compile(r"\b(?:peu importe|qu'importe|indifferent\w*)\b"     # « n'importe quelle tâche » lifts nothing
+                   rf"|\bn'importe (?:quel|quelle|quels|quelles)\s+(?:{_NOM_IA}|intelligences?)\b"
+                   r"|\bn'importe (?:lequel|laquelle|lesquels|lesquelles)\b"
+                   r"|\bgratuit\w*\s+ou\s+(?:non|pas|payant\w*)\b|\bpayant\w*\s+ou\s+(?:non|pas|gratuit\w*)\b")
+_LEVE_BESOIN = re.compile(r"\bpas\s+(?:(?:du tout|vraiment)\s+)?(?:besoin|la peine|oblige\w*|obligatoire\w*|necessaire\w*"
+                          r"|forcement|indispensable|impose\w*|exige\w*|requis\w*|tenue?s?|essentiel\w*)\b"
+                          r"|\bpas\s+(?:uniquement|seulement|exclusivement)\b|\bpas\s+qu(?:e\s+(?:des|du|de|les)\b|'une?\b)")
+_REFUS = re.compile(r"\b(?:interdi\w*|refus\w*|exclu|exclue|exclus|exclues|exclure|proscri\w*|banni\w*|bannir|jamais)\b")
+_EVITE = re.compile(r"\bevit\w*")
+_PERMIS = re.compile(r"\b(?:tu peux|vous pouvez|on peut|tu as le droit|libre d\w*|autoris\w*|accept\w*|permis\w*|ok"
+                     r"|d'accord|bienvenue?s?|admis\w*|convien\w*|possible|utilise\w*|prends?|prendre|choisis|choisir"
+                     r"|confie\w*|passe|si besoin|au besoin|si necessaire|s'il le faut|quitte a|aussi|egalement|meme)\b")
+_CONDITION = re.compile(r"(?:si|s'ils?|quand|lorsque?|au cas ou|dans le cas ou)\b")
+_REPERES = (_RESTREINT, _SE_LIMITER, _SOUPLE, _PREFERE, _OBLIGE, re.compile(_TRAVAIL))
+
+
+def _accole(c, motifs, mention):
+    """True when a match of ``motifs`` touches ``mention``: only articles, prepositions or the AI's name between."""
+    for motif in motifs:
+        for m in motif.finditer(c):
+            entre = (c[m.end():mention.start()] if m.end() <= mention.start() else
+                     c[mention.end():m.start()] if m.start() >= mention.end() else '')
+            if all(w in _LIANT or w in _NOMS_AGENTS for w in re.findall(r"\w+", entre)):
+                return True
+    return False
+
+
+def _seul_repere(c):
+    """True for a clause made only of a marker, « si possible », « c'est obligatoire », « pour ce travail »:
+    it belongs to the clause about free agents beside it."""
+    if _NIE.search(c):
+        return False
+    reste = c
+    for motif in _REPERES:
+        reste = motif.sub(' ', reste)
+    return reste != c and len(reste.split()) <= 1
+
+
+def _voeu_proposition(c):
+    """'exigence', 'preference', 'leve', 'ambigu' or '' for one clause: its subject, sense and strength."""
+    for motif in _PRODUIT_MASQUE:
+        c = motif.sub(' objet ', c)
+    gratuit, payant = _GRATUIT.search(c), _PAYANT.search(c)
+    travail = _SUJET_TRAVAIL.search(c)
+    nie = _NIE.search(c)
+    refus = nie or _REFUS.search(c)
+    moyen = _INSTRUMENT.search(c)
+    if not (gratuit or payant):
+        if _ARGENT.search(c) and (travail or refus and (_ARGENT_A_MOI.search(c) or not _PRODUIT_SUJET.search(c))):
+            return 'ambigu'
+        return ''
+    if _PRODUIT_SUJET.match(c):
+        return _voeu_proposition(c[moyen.start():]) if moyen else ''
+    if not moyen and _ELEMENT.search(c) and not re.search(_TRAVAIL, c):
+        return ''
+    restreint = gratuit and _accole(c, (_RESTREINT, _SE_LIMITER), gratuit)
+    if _LEVE_BESOIN.search(c) or (nie and _SE_LIMITER.search(c) and not (gratuit and _accole(c, (_RESTREINT,), gratuit))
+                                   and nie.start() < _SE_LIMITER.search(c).start()):
+        return 'leve' if gratuit else 'preference'
+    if _LEVE.search(c) and not restreint and not (payant and refus):
+        return 'leve'
+    if _CONDITION.match(c) and not _SOUPLE.match(c):
+        return 'ambigu'                                      # « S'il y a une IA gratuite, … »: a wish or a test?
+    avant = c[:gratuit.start()] if gratuit else ''
+    if gratuit and payant and payant.start() < gratuit.start() and (_NIE.search(avant) or _REFUS.search(avant)):
+        gratuit = None      # the negation bears on the paid agents named first: « N'utilise aucune IA payante même si
+                            # les IA gratuites échouent » refuses them
+    if gratuit:
+        # The negation bears on the free agents themselves, unless a restriction touches them: it then bears on
+        # what comes before (« N'oublie pas d'utiliser uniquement des IA gratuites »).
+        if nie and _NIE.search(c[nie.end():gratuit.start()]) and not payant:
+            return 'ambigu'
+        if _NIE.search(avant) and not restreint:
+            return 'leve'
+        if _SOUPLE.search(c):
+            return 'preference'
+        if restreint:
+            return 'exigence'
+        if _PREFERE.search(c):
+            return 'preference'
+        if _OBLIGE.search(c) and _SUJET_TRAVAIL.search(c):
+            return 'exigence'
+        return 'ambigu'
+    if not (_SUJET_TRAVAIL.search(c) or not payant.group().startswith('payant')):
+        return 'ambigu'                                      # « Ce ne doit pas être payant »: the work or the product?
+    if nie or _REFUS.search(c):                              # paid agents, or paying, refused
+        # « pour éviter les frais » is the reason of the refusal, never a weaker one
+        return 'preference' if _SOUPLE.search(c) or _PREFERE.search(c[:payant.start()]) else 'exigence'
+    if _EVITE.search(c):
+        return 'preference'                                  # « Évite les IA payantes »
+    if _PERMIS.search(c) or _RESTREINT.search(c):
+        return 'leve'                                        # paid agents allowed, or even asked for
+    return 'ambigu'
+
+
+def _tranche(dits, phrase=False):
+    """Combine the clauses of a sentence or the sentences of a message in reading order."""
+    if 'exigence' in dits:
+        return 'exigence'
+    resultat = ''
+    for dit in filter(None, dits):
+        if dit == 'leve' and phrase and resultat == 'preference':
+            continue
+        resultat = dit
+    return resultat
+
+
+def _voeu_phrase(phrase):
+    """'exigence', 'preference', 'leve', 'ambigu', 'pas_consigne' or '' for one sentence."""
+    plate = ' '.join(_plat(phrase).split())
+    if plate in _BOUTONS:
+        return _BOUTONS[plate]
+    if not (_GRATUIT.search(plate) or _PAYANT.search(plate) or _ARGENT.search(plate)):
+        return ''
+    # A marker alone (« si possible ») goes with the clause about free agents beside it, never across another
+    # clause: in « Si possible, corrige le bug, mais n'utilise jamais d'IA payante » it bears on the bug.
+    propositions, attente, ferme = [], [], False
+    for c in _PROPOSITION.split(plate):
+        c = c.strip()
+        c = c[_POLI.match(c).end():].strip()
+        if _GRATUIT.search(c) or _PAYANT.search(c) or _ARGENT.search(c):
+            propositions.append(' '.join((*attente, c)))
+            attente, ferme = [], False
+        elif c and _seul_repere(c):
+            attente.append(c)
+        elif c:
+            attente, ferme = [], True
+    if attente and propositions and not ferme:
+        propositions[-1] = ' '.join((propositions[-1], *attente))
+    return _tranche([_voeu_proposition(c) for c in propositions], phrase=True)
+
+
+def _voeu_message(text):
+    return _tranche([_voeu_phrase(_PUCE.sub('', raw, count=1))
+                     for raw in _PHRASE.split(_CITATION.sub(' citation ', text))])
+
+
+def voeu_gratuit(*messages):
+    """Read the wording alone. Across messages return the last expressed wish (historical API)."""
+    wish = ''
+    for message in messages:
+        found = _voeu_message(message) if isinstance(message, str) else ''
+        if found and found != 'pas_consigne':
+            wish = '' if found == 'leve' else found
+    return wish
+
+
+def appliquer_voeu(precedent, message, choix=None):
+    """Apply a UI decision separately from the editable message. A textual relaxation requires a click."""
+    lecture = _voeu_message(message)
+    if lecture == 'exigence':
+        return lecture
+    if choix is not None:
+        return {'exigence': 'exigence', 'preference': 'preference', 'pas_consigne': ''}[choix]
+    if precedent == 'exigence':
+        return 'ambigu' if lecture else precedent
+    if lecture == 'pas_consigne':
+        return precedent
+    return '' if lecture == 'leve' else lecture or precedent
+
+
+def appel_autorise(agent, gratuit, *args, **kwargs):
+    """Last check on the actual adapter, including relays, before it can spend anything."""
+    if gratuit_strict(gratuit) == 'exigence' and getattr(agent, 'subscription', None) is not False:
+        raise AgentError('unavailable', EXIGENCE + 'en attente d’une IA gratuite autorisée.')
+    return agent.run(*args, **kwargs)
+
 
 @dataclass(frozen=True)
 class Model:
@@ -607,6 +870,7 @@ class Agent:
     advanced = False      # suited to complex reasoning and changes
     can_write = True
     subscription = False  # enabled by default: already paid for by the user
+    local = False         # runs on this PC: at equal level, first among free agents when the user wants one
     note = ''
 
     def status(self):
@@ -1236,6 +1500,7 @@ class OpenCodeAgent(Agent):
 class OllamaAgent(Agent):
     id = 'ollama'
     label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
+    local = True
 
     def __init__(self, model=None):
         self.model = model or os.environ.get('AI_COORDINATOR_MODEL') or self.models[0].name
@@ -1578,24 +1843,77 @@ class AgentPool:
                 AgentStatus(state, detail, reset_at=error.reset_at,
                             retry_at=error.retry_at), until)
 
-    def eligible(self, *, write=False, level=ECONOMY, exclude=()):
-        """Allowed agents able to do this, available or not. Nobody is probed here."""
+    def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit=''):
+        """Allowed agents able to do this, available or not. Nobody is probed here.
+
+        ``gratuit``: the user's wish read by ``voeu_gratuit``; 'exigence' (or 'ambigu') keeps only agents without a
+        subscription.
+        """
+        gratuit = gratuit_strict(gratuit)
         settings = self.settings()
         return [a for a in self.agents.values()
                 if settings['enabled'][a.id] and a.id not in exclude and (a.can_write or not write)
-                and (max(a.levels()) >= level or a.id == settings['coordinator'])]
+                and (max(a.levels()) >= level or a.id == settings['coordinator'])
+                and not (gratuit == 'exigence' and a.subscription)]
 
-    def next_reset(self, *, write=False, complex_task=False):
+    def next_reset(self, *, write=False, complex_task=False, gratuit=''):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY)]
+                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
-    def next_retry(self, *, write=False, complex_task=False):
+    def next_retry(self, *, write=False, complex_task=False, gratuit=''):
         """Earliest provider retry deadline among currently enabled agents."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY)]
+                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
         return min((s.retry_at for s in states if s.retry_at), default=None)
+
+    def motifs_gratuits(self, *, level=ADVANCED, write=False, avoid=(), exclude=()):
+        """Why each free agent cannot take this work, one distinct reason each. Nobody is asked.
+
+        ``avoid`` holds whoever wrote the work. Allowed, availability and competence are never mixed up.
+        """
+        enabled, said = self.settings()['enabled'], []
+        for agent in self.agents.values():
+            if agent.subscription:
+                continue
+            best = max(agent.levels())
+            if not enabled[agent.id]:
+                why = 'non activée'
+            elif agent.id in avoid:
+                why = 'a écrit le travail'
+            elif agent.id in exclude or agent.key in exclude:
+                why = 'déjà écartée pour ce travail'
+            elif write and not agent.can_write:
+                why = 'ne peut pas écrire'
+            elif best < level:
+                why = f'niveau insuffisant (niveau {LEVELS[best]}, {LEVELS[level]} requis)'
+            elif not (state := self.status(agent.id)).ready:
+                why = f'indisponible ({state.detail})'
+            elif self.failing(agent.key, write=write) >= self.STREAK:
+                why = 'échecs répétés récemment'
+            else:
+                why = 'disponible'
+            said.append(f'{agent.label} : {why}')
+        return ' ; '.join(said) or 'aucune IA gratuite n’est raccordée'
+
+    def refus_gratuit(self, **need):
+        """The message of a required free agent nobody can be: no paid agent is ever asked instead."""
+        return EXIGENCE + self.motifs_gratuits(**need) + '. Aucune IA payante n’a été appelée.'
+
+    def ligne_gratuites(self):
+        """One line for framing and planning: allowed free agents, best level, writing and availability."""
+        enabled = self.settings()['enabled']
+        free = sorted((a for a in self.agents.values() if not a.subscription and enabled[a.id]),
+                      key=lambda a: (-max(a.levels()), not a.local))
+        said = [f'{a.label}{" (locale)" if a.local else ""} : niveau {LEVELS[max(a.levels())]} au plus, '
+                f'{"écrit" if a.can_write else "n’écrit pas"}, {"disponible" if self.status(a.id).ready else "indisponible"}'
+                for a in free]
+        if not said:
+            return 'aucune.'
+        return ('; '.join(said) + '. Découpe en lots dont la difficulté reste dans ces niveaux (simple : économique, '
+                'standard : courant, complex : avancé) quand c’est possible sans baisser la fiabilité ; sinon, '
+                'signale-le dans la critique.')
 
     def usable(self, *, write=False, exclude=()):
         enabled = self.settings()['enabled']
@@ -1603,7 +1921,45 @@ class AgentPool:
                 if enabled[a.id] and a.id not in exclude and (a.can_write or not write)
                 and self.status(a.id).ready]
 
-    def coordinator(self, *, exclude=()):
+    def coordinator(self, *, exclude=(), gratuit='', level=ADVANCED):
+        """The user's choice, else the first available advanced agent; see ``lead`` for ``gratuit`` and ``level``."""
+        return self.lead(exclude=exclude, gratuit=gratuit, level=level).agent
+
+    def lead(self, *, exclude=(), gratuit='', level=ADVANCED):
+        """Who frames, plans or reads documents, with its level and why. No AI is asked.
+
+        Without a wish, the coordinator as always (``level`` unused). 'preference': a free agent allowed,
+        available and of ``level`` first, else the coordinator, saying why no free one fits. 'exigence': only
+        free agents; none fits raises AgentError starting with ``EXIGENCE``. 'ambigu' is read as 'exigence'.
+        A preferred free agent failing again and again gives way to an available coordinator that is not.
+        """
+        gratuit = gratuit_strict(gratuit)
+        if not gratuit:
+            return Choice(self._coordinator(exclude), ADVANCED, 'coordinateur de la mission')
+        paid = tuple(a.id for a in self.agents.values() if a.subscription)
+        found = self.select(level=level, exclude=(*exclude, *paid), gratuit=gratuit)
+        if found is not None and gratuit == 'preference' and self.failing(found.agent.key) >= self.STREAK:
+            try:
+                agent = self._coordinator(exclude)
+            except AgentError:
+                agent = None
+            if agent is not None and self.failing(agent.key) < self.STREAK:
+                motifs = self.motifs_gratuits(level=level, exclude=exclude)
+                if 'échecs répétés récemment' not in motifs:      # the failing one is a single model of the agent
+                    motifs += f' ; {found.agent.label} : échecs répétés récemment avec ce modèle'
+                return Choice(agent, max(agent.levels()), PREFERENCE_NON + motifs + ' ; coordinateur de la mission')
+        if found is not None:
+            return found
+        if gratuit == 'exigence':
+            states = [self.status(a.id) for a in self.eligible(level=level, exclude=exclude, gratuit=gratuit)]
+            raise AgentError('unavailable', self.refus_gratuit(level=level, exclude=exclude),
+                             reset_at=min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None),
+                             retry_at=min((s.retry_at for s in states if s.retry_at), default=None))
+        why = PREFERENCE_NON + self.motifs_gratuits(level=level, exclude=exclude)
+        agent = self._coordinator(exclude)
+        return Choice(agent, max(agent.levels()), why + ' ; coordinateur de la mission')
+
+    def _coordinator(self, exclude=()):
         """The user's choice, else the first available advanced agent."""
         settings = self.settings()
         chosen, enabled = settings['coordinator'], settings['enabled']
@@ -1634,12 +1990,13 @@ class AgentPool:
                          '\nVous pouvez choisir un autre coordinateur dans Agents.',
                          reset_at=reset_at, retry_at=retry_at)
 
-    def choose(self, *, complex_task=True, write=False, avoid=(), exclude=()):
+    def choose(self, *, complex_task=True, write=False, avoid=(), exclude=(), gratuit=''):
         """Best allowed agent for a simple or a complex task, or None."""
-        found = self.select(level=ADVANCED if complex_task else ECONOMY, write=write, avoid=avoid, exclude=exclude)
+        found = self.select(level=ADVANCED if complex_task else ECONOMY, write=write, avoid=avoid, exclude=exclude,
+                            gratuit=gratuit)
         return found.agent if found else None
 
-    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer=''):
+    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit=''):
         """Best allowed agent and model with the facts behind the choice, or None. No AI is asked.
 
         ``level`` is the least competence accepted, never lowered; only the coordinator the user
@@ -1649,10 +2006,15 @@ class AgentPool:
         clearly more successful at this kind of work, plan not nearly spent, free, then the fastest
         once every candidate has been timed. Success needs ``ENOUGH`` results on each side and a gap
         chance alone hardly explains: below that, nothing is concluded.
+
+        ``gratuit`` is the user's wish read by ``voeu_gratuit``. 'preference': free right after repeated
+        failures and ``avoid``, and a paid choice says why no free agent fits. 'exigence': free agents only.
+        With either, a local agent goes first at equal level. 'ambigu' is read as 'exigence'. '': nothing changes.
         """
+        gratuit = gratuit_strict(gratuit)
         chosen = self.settings()['coordinator']
         found, away = [], []
-        for agent in self.eligible(write=write, level=level, exclude=exclude):
+        for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit):
             state = self.status(agent.id)
             options = [(agent.levels()[0], agent)]
             if agent.models:
@@ -1679,8 +2041,10 @@ class AgentPool:
                 top = max(peers, key=lambda i: timed[i][0] / timed[i][1])
                 behind_of |= {i: top for i in peers
                               if timed[top][0] / timed[top][1] - timed[i][0] / timed[i][1] >= self.GAP}
+        paid = (lambda i: (found[i][2].subscription,)) if gratuit else (lambda i: ())
+        remote = (lambda i: (not found[i][2].local,)) if gratuit else (lambda i: ())
         order = sorted(range(len(found)), key=lambda i: (
-            found[i][0], found[i][2].id in avoid, found[i][2].id != prefer, abs(found[i][1] - level),
+            found[i][0], found[i][2].id in avoid, *paid(i), found[i][2].id != prefer, abs(found[i][1] - level), *remote(i),
             found[i][2].id != chosen, i in behind_of, (found[i][3].used or 0) >= SPEND_SPARINGLY,
             found[i][2].subscription, speed[i]))
         late, got, agent, state, stepped = found[order[0]]
@@ -1696,7 +2060,10 @@ class AgentPool:
         if order[0] in behind_of.values():
             ok, count, _ = timed[order[0]]
             why.append(f'réussit plus souvent ici : {ok} sur {count}')
-        if not agent.subscription:
+        if gratuit and not agent.subscription:
+            why.append(('IA locale gratuite' if agent.local else 'IA gratuite')
+                       + (', exigée par vous' if gratuit == 'exigence' else ', selon votre préférence'))
+        elif not agent.subscription:
             why.append('gratuit')
         if len(found) == 1:
             why.append('seul agent adapté disponible')
@@ -1707,4 +2074,7 @@ class AgentPool:
             why.append(f'{", ".join(behind)} écarté après plusieurs échecs récents')
         if away:
             why.append(f'{", ".join(away)} indisponible')
+        if gratuit == 'preference' and agent.subscription:
+            return Choice(agent, got, PREFERENCE_NON + self.motifs_gratuits(
+                level=level, write=write, avoid=avoid, exclude=exclude) + ' ; ' + ', '.join(why))
         return Choice(agent, got, ', '.join(why))

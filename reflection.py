@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import mxc
-from agents import READ, AgentError
+from agents import ADVANCED, PREFERENCE_NON, READ, STANDARD, AgentError, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
 from framing import analyze
 from framing_sources import utile_a, collect_project, inventaire, selection
 from local_history import prefix
@@ -164,10 +164,77 @@ def simple_request(idea, parent_id=None):
             and not SENSITIVE.search(idea) and not BROAD.search(idea))
 
 
+def niveau_voeu(voeu, premiere):
+    """Level asked of whoever frames, plans or gives an opinion: adapted to the task only when a free agent is wished."""
+    if not voeu:
+        return ADVANCED
+    return STANDARD if simple_request(premiere) else ADVANCED
+
+
+def cle_annonce(texte):
+    """(wish, level) on which the announcement before « Envoyer » depends; pure, no AI and no agent state read."""
+    voeu = voeu_gratuit(texte)
+    return voeu, niveau_voeu(voeu, texte)
+
+
+GRATUIT_AMBIGU = ('Votre demande parle de gratuité sans dire si c’est une consigne pour les IA de ce travail. '
+                  'Choisissez l’un des trois boutons au-dessus d’« Envoyer » : « Gratuit obligatoire », '
+                  '« Gratuit de préférence » ou « Pas une consigne ». Aucune IA n’a été appelée.')
+
+
+def contrainte_cadrage(cadrage, lignes):
+    """Saved decision, or conservative reconstruction up to the nearest saved ancestor."""
+    messages = []
+    while cadrage.get('gratuit') is None:
+        messages.append(cadrage['idea'])
+        parent = cadrage.get('parent_id')
+        if parent is None:
+            break
+        cadrage = lignes[parent]
+        if cadrage.get('correction_stricte'):
+            return 'exigence'
+        if cadrage.get('reason'):
+            messages.append(cadrage['reason'])
+    voeux = [gratuit_strict(voeu_gratuit(message)) for message in messages]
+    voeux.append(cadrage.get('gratuit') or '')
+    return 'exigence' if 'exigence' in voeux else 'preference' if 'preference' in voeux else ''
+
+
+def voeu_cadrage(store, project_id, idea, parent_id=None, choix=None):
+    """Apply the current user message to its own framing lineage, before selecting any agent."""
+    lignes = {f['id']: f for f in store.framings(project_id)} if parent_id else {}
+    parent = lignes[parent_id] if parent_id else None
+    courant = parent['reason'] if parent and idea == parent['idea'] and parent['reason'] else idea
+    precedent = contrainte_cadrage(parent, lignes) if parent else ''
+    if parent and parent.get('correction_stricte'):
+        precedent = 'exigence'
+    if parent and parent.get('reason') and courant != parent['reason']:
+        precedent = gratuit_strict(appliquer_voeu(precedent, parent['reason']))
+    voeu = appliquer_voeu(precedent, courant, choix[1] if choix and choix[0] == courant else None)
+    if voeu == 'ambigu':
+        raise AgentError('unavailable', GRATUIT_AMBIGU)
+    while parent and parent.get('parent_id'):
+        parent = lignes[parent['parent_id']]
+    return voeu, niveau_voeu(voeu, parent['idea'] if parent else idea)
+
+
+def _refus(pool, voeu, exclude=(), **need):
+    """For ``_call``: the refusal of a required free agent once none is left, else None (message unchanged)."""
+    if gratuit_strict(voeu) != 'exigence':
+        return None
+    return lambda excluded: pool.refus_gratuit(exclude=(*exclude, *excluded), **need)
+
+
+def cadreur(pool, voeu='', niveau=ADVANCED, exclude=()):
+    """Choice of who frames: the coordinator as always without a wish, otherwise ``AgentPool.lead``."""
+    return pool.lead(exclude=exclude, gratuit=voeu, level=niveau if voeu else ADVANCED)
+
+
 class _AgentProvider:
     """Adapts an agent to the provider contract of ``framing.analyze``."""
 
-    def __init__(self, agent, cwd, cancel, measures=None, watch=None):
+    def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit=''):
+        self.gratuit = gratuit
         self.agent, self.cwd, self.cancel, self.measures, self.watch = agent, cwd, cancel, measures, watch
 
     def structured(self, rules, data, schema):
@@ -176,7 +243,7 @@ class _AgentProvider:
         if self.watch is not None:
             self.watch(f'Consigne envoyée à {agent.label}, première réponse attendue')
             agent = agent.watched(self.watch)
-        result = agent.run(sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
+        result = appel_autorise(agent, self.gratuit, sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
         measured(self.measures, sent, result)
         return json.dumps(result.data, ensure_ascii=False)
 
@@ -184,7 +251,8 @@ class _AgentProvider:
 OUTAGE_WAIT_S, OUTAGE_WAIT_MAX_S = 15.0, 60.0  # one more try, only when no other agent can take over
 
 
-def _call(pool, agent, work, cancel=None, *, select):
+def _call(pool, agent, work, cancel=None, *, select, refus=None):
+    """``refus(excluded)``: when a free agent is required, the refusal said once no free relay is left."""
     failures, waited = {}, False
     last_error = None
     while agent is not None:
@@ -214,20 +282,28 @@ def _call(pool, agent, work, cancel=None, *, select):
                          for i, message in failures.items())
     if last_error is None:
         raise AgentError('unavailable', 'Aucun agent compétent et autorisé disponible.')
+    if refus is not None:
+        raise AgentError('unavailable', refus(tuple(failures)) + ' Essais : ' + details,
+                         reset_at=last_error.reset_at, retry_at=last_error.retry_at)
     raise AgentError('unavailable', 'Aucun autre agent compétent et autorisé disponible. '
                      + details, reset_at=last_error.reset_at, retry_at=last_error.retry_at)
 
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
-            facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None):
+            facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id).
 
     ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
     dict is given, receives what was read or reused after a successful call.
-    ``watch`` is told what the agent is really doing.
+    ``watch`` is told what the agent is really doing, and a preference for a free agent that cannot apply.
+    A free agent wished in the user's own messages chooses who frames (``cadreur``), relays included.
     """
+    voeu, niveau = voeu_cadrage(store, project_id, idea, parent_id, choix_gratuit)     # undecided: refused before anything else
     revision = head(root)
-    agent = pool.coordinator()
+    choix = cadreur(pool, voeu, niveau)
+    if watch is not None and choix.reason.startswith(PREFERENCE_NON):
+        watch(choix.reason[0].upper() + choix.reason[1:])
+    agent = choix.agent
     surveyed = bool((method or {}).get('releve'))
     light = surveyed or simple_request(idea, parent_id)
     if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
@@ -249,10 +325,11 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
                 store, project_id, idea, sources, [],
-                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch),
-                parent_id=parent_id, repair=True, tools=tools, method=method,
+                _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu),
+                parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
-            cancel, select=lambda excluded: pool.coordinator(exclude=excluded))
+            cancel, select=lambda excluded: cadreur(pool, voeu, niveau, excluded).agent,
+            refus=_refus(pool, voeu, level=niveau))
     if manifest is not None:
         courants = donnees['etat']['courants']
         lus = {chemin: courants.get(chemin) for chemin in
@@ -264,26 +341,49 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     return framing_id, agent.id
 
 
-def classer(pool, cancel=None, measures=None):
-    """One question per batch of statements, answered from its text alone, by whichever allowed agent is available."""
+def classer(pool, cancel=None, measures=None, gratuit=''):
+    """One question per batch of statements, answered from its text alone, by whichever allowed agent is available.
+
+    ``gratuit``: the user's wish; then a « strong » batch asks the advanced level, any other the common one.
+    """
+    gratuit = gratuit_strict(gratuit)
+
     def demander(regles, donnees, schema, fort):
+        niveau = ADVANCED if fort else STANDARD
+        premier = cadreur(pool, gratuit, niveau).agent      # refused before anything is made
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
             def pose(a):
                 envoye = regles + '\n\n--- DONNÉES ---\n' + donnees
-                result = (a.written_once() if fort else a.lighter()).run(envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
+                result = appel_autorise(a.written_once() if fort else a.lighter(), gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
                 measured(measures, envoye, result)
                 return result.data
-            data, _ = _call(pool, pool.coordinator(), pose, cancel, select=lambda exclus: pool.coordinator(exclude=exclus))
+            data, _ = _call(pool, premier, pose, cancel,
+                            select=lambda exclus: cadreur(pool, gratuit, niveau, exclus).agent,
+                            refus=_refus(pool, gratuit, level=niveau))
         if not isinstance(data, dict) or set(schema['required']) - set(data):
             raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
         return data
     return demander
 
 
-def second_opinion(framing, root, pool, *, author=None, cancel=None):
-    """Ask another agent to criticise a framing; return (agent_id, opinion)."""
-    author = author or pool.coordinator().id
-    agent = pool.choose(complex_task=True, exclude=(author,))
+def second_opinion(framing, root, pool, *, author=None, cancel=None, gratuit='', premiere=''):
+    """Ask another agent to criticise a framing; return (agent_id, opinion).
+
+    ``gratuit``: the user's wish; the level then follows ``premiere``, the first request of the conversation.
+    """
+    policy = framing.get('gratuit')
+    if policy is None:
+        policy = gratuit_strict(voeu_gratuit(framing['idea']))
+    gratuit = 'exigence' if 'exigence' in (policy, gratuit_strict(gratuit)) else gratuit or policy
+    niveau = niveau_voeu(gratuit, premiere or framing['idea'])
+    author = author or cadreur(pool, gratuit, niveau).agent.id
+    if gratuit:
+        found = pool.select(level=niveau, exclude=(author,), gratuit=gratuit)
+        agent = found.agent if found else None
+        if agent is None and gratuit == 'exigence':
+            raise AgentError('unavailable', pool.refus_gratuit(level=niveau, avoid=(author,), exclude=(author,)))
+    else:
+        agent = pool.choose(complex_task=True, exclude=(author,))
     if agent is None:
         raise AgentError('unavailable', 'Aucune autre IA autorisée et disponible pour un avis '
                          'indépendant. Consultez Agents.')
@@ -291,9 +391,11 @@ def second_opinion(framing, root, pool, *, author=None, cancel=None):
                       ensure_ascii=False)
     with snapshot(root, head(root)) as (folder, _):
         result, agent = _call(
-            pool, agent, lambda selected: selected.run(
+            pool, agent, lambda selected: appel_autorise(selected, gratuit,
                 OPINION_RULES + '\n\n--- DONNÉES ---\n' + data, cwd=folder, mode=READ,
                 schema=OPINION_SCHEMA, cancel=cancel),
-            cancel, select=lambda excluded: pool.choose(complex_task=True,
-                                                        exclude=(author, *excluded)))
+            cancel, select=lambda excluded: (
+                getattr(pool.select(level=niveau, exclude=(author, *excluded), gratuit=gratuit), 'agent', None) if gratuit
+                else pool.choose(complex_task=True, exclude=(author, *excluded))),
+            refus=_refus(pool, gratuit, level=niveau, avoid=(author,), exclude=(author,)))
     return agent.id, result.data
