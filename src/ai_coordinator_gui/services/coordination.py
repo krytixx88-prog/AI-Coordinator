@@ -796,21 +796,31 @@ class CoordinationService:
 
         return record(root) if active(root) else []
 
-    def _dans_le_projet(self, run: dict) -> bool:
-        """Le projet contient-il ce résultat, intégré ici ou fusionné ailleurs puis récupéré ? Une réponse impossible ne retire rien."""
-        if run["head_sha"] == run["base_sha"]:
+    def _dans_le_projet(self, run: dict) -> bool | None:
+        """Le projet contient-il ce résultat, intégré ici ou fusionné ailleurs puis récupéré ?
+
+        True : présent ; False : absent, selon Git ; None : non vérifiable (Git illisible, référence vide).
+        Une présence acquise (intégration enregistrée, ou confirmée par Git) le reste ; None n'en est jamais une,
+        et Git n'est relu qu'après 20 s, que la dernière réponse soit « absent » ou « non vérifiable »."""
+        base, head = run.get("base_sha"), run.get("head_sha")
+        if base and head and base == head:
             return True
-        key = (run["id"], run["head_sha"])
-        known, at = self._reunis.get(key, (False, 0.0))
-        if not known and self.engine.integrated(run["id"]):
-            self._reunis[key] = known, at = True, time.time()
-        if not known and time.time() - at > 20:
+        key = (run["id"], head)
+        known, at = self._reunis.get(key, (None, 0.0))
+        if known is True:
+            return True
+        if self.engine.integrated(run["id"]):
+            self._reunis[key] = True, time.time()
+            return True
+        if not base or not head:
+            return None     # rien à demander à Git : la présence n'est pas établie
+        if time.time() - at > 20:
             from reflection import git
 
             try:
-                known = not git(run["root"], "rev-list", "-1", run["head_sha"], "--not", "HEAD").strip()
+                known = not git(run["root"], "rev-list", "-1", head, "--not", "HEAD").strip()
             except (ValueError, OSError):
-                known = True
+                known = None    # lecture impossible : ni présent ni absent
             self._reunis[key] = known, time.time()
         return known
 
@@ -880,7 +890,8 @@ class CoordinationService:
             couvert = not bloquantes and set(acceptables) <= set(dites)
         except Exception:  # dépôt de la mission illisible ou accord abîmé : rien n'est accordé
             return found
-        return ACCEPTE if couvert and self._dans_le_projet(run) else found
+        # une présence non vérifiable (None) n'accorde rien
+        return ACCEPTE if couvert and self._dans_le_projet(run) is True else found
 
     def _en_attente(self, runs: list) -> set:
         """Fichiers ajoutés ou modifiés par les livraisons pas encore dans le projet ; une lecture impossible est ignorée."""
@@ -888,7 +899,8 @@ class CoordinationService:
 
         chemins: set = set()
         for run in runs:
-            if run["state"] != "delivered" or not run.get("base_sha") or not run.get("head_sha") or self._dans_le_projet(run):
+            # présent seulement si c'est établi : une présence non vérifiable laisse ses fichiers en attente, jamais dans le projet
+            if run["state"] != "delivered" or not run.get("base_sha") or not run.get("head_sha") or self._dans_le_projet(run) is True:
                 continue
             key = (run.get("root"), run["base_sha"], run["head_sha"])   # deux versions figées : la liste ne change plus
             if key not in self._attente:
@@ -969,7 +981,10 @@ class CoordinationService:
                 return None if run is None else "prévu" if run["state"] != "cancelled" else (
                     self._proven(run) if self.engine.integrated(run["id"]) else "abandonné")
             found = decisions[run["id"]] = self._issue(run)
-            return found if self._dans_le_projet(run) else {"prouvé": "à intégrer"}.get(found, "à relire")
+            present = self._dans_le_projet(run)
+            if present is None:
+                return method.NON_VERIFIABLE      # ni prouvé ni absent : jamais compté comme fait
+            return found if present else {"prouvé": "à intégrer"}.get(found, "à relire")
 
         items = method.reference(framings, outcome)
         method.actualiser(items, self._relire(project_id, root, framings, items))
@@ -1210,6 +1225,66 @@ class CoordinationService:
         except Exception:  # vue informative : une lecture impossible ne la casse pas
             return None
 
+    @staticmethod
+    def etat_couverture(couvert: dict | None, manquent: int) -> str:
+        """« complete », « incomplete » ou « indisponible » : une mesure absente ou illisible n'est jamais une couverture complète."""
+        if not isinstance(couvert, dict):
+            return "indisponible"
+        return "incomplete" if manquent else "complete"
+
+    @staticmethod
+    def pourcentage_affiche(projet_pct: int | None, couverture: str) -> int | None:
+        """Le pourcentage du projet, inchangé, seulement quand ses étapes couvrent toutes les sections fondatrices ;
+        sinon l'écran montre les étapes répertoriées et les manques, sans pourcentage ni barre."""
+        return projet_pct if couverture == "complete" else None
+
+    @staticmethod
+    def zero_blocage(run: dict, blocages: int) -> bool:
+        """« 0 blocage » se dit en vert seulement si les vérifications réelles sont toutes allées à leur terme sur cette version,
+        si un contrôle a relu cette version même et si plus rien ne bloque. Une donnée absente, abîmée ou dépassée ne vaut pas réussite ;
+        un arrêt par la limite de temps reste une vérification incomplète."""
+        tests, review, head = run.get("tests"), run.get("review"), run.get("head_sha")
+        if blocages or not head or not isinstance(tests, dict) or not isinstance(review, dict):
+            return False
+        results = tests.get("results")
+        if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
+            return False
+        reels = [r for r in results if not r.get("tool")]
+        complet = bool(reels) and all(r.get("status") in ("passed", "failed") and not r.get("partial") for r in results)
+        a_jour = tests.get("commit") in (None, head) and review.get("commit") == head
+        return complet and a_jour and review.get("verdict") in ("approved", "changes")
+
+    @staticmethod
+    def etat_situation(now: dict) -> tuple[str, str]:
+        """(libellé, sens) d'une mission active, d'après sa situation réelle (_situation) : la seule source des
+        trois écrans. Le sens est celui de theme.sens_situation ; « En cours » seulement avec une activité observée."""
+        from ..theme import sens_situation
+
+        sens, kind = sens_situation(now), now.get("kind")
+        if sens == "actif":
+            libelle = "Relais en cours" if kind == "basculement" else "En cours"
+        elif kind == "decision":
+            libelle = "Votre décision est attendue"
+        elif kind == "suspension":
+            libelle = "Suspendue"
+        elif sens == "bloque":
+            libelle = "Bloquée"
+        else:   # reprise automatique, mission à démarrer ou aucun signe d'activité
+            libelle = "En attente"
+        return libelle, sens
+
+    def _etat(self, run: dict) -> tuple[str, str] | tuple[None, None]:
+        """(libellé, sens) d'une mission active selon etat_situation, sur sa situation réelle : Structure dit
+        et colore comme Projet et Missions. Une mission close ou une situation illisible n'en a pas (gris)."""
+        import method
+
+        if run["state"] not in method.ACTIVE:
+            return None, None
+        try:
+            return self.etat_situation(self.overview(run["id"])["now"])
+        except Exception:  # vue informative : sans situation lisible, aucune activité n'est affirmée
+            return None, None
+
     def structure(self, project_id: str | None, found: dict | None = None,
                   root: str | None = None, listing: tuple | None = None, reread: bool = True,
                   runs: list | None = None, reference: dict | None = None) -> dict:
@@ -1243,17 +1318,19 @@ class CoordinationService:
         feuilles = [i for i in toutes if i["id"] not in tard]
         past = sum(i["state"] == method.PAST for i in feuilles)
         prouvees = sum(i["state"] == "terminé" for i in feuilles)
+        # Intégrées avec des réserves valables pour leur version : plus ouvertes, jamais prouvées ni comptées dans un pourcentage.
+        acceptees = sum(i["state"] == method.ACCEPTE for i in feuilles)
         total_feuilles = len(feuilles)
         avancement = {
             "projet_pct": round(100 * (past + prouvees) / total_feuilles) if total_feuilles else None,
             "missions_pct": round(100 * prouvees / total_feuilles) if total_feuilles else None,
-            "prouvees": prouvees, "historiques": past, "sans_essai_reel": sum(map(method.sans_essai_reel, feuilles)),
+            "prouvees": prouvees, "historiques": past, "acceptees": acceptees, "sans_essai_reel": sum(map(method.sans_essai_reel, feuilles)),
             "hors_etapes": sum(i["state"] == "terminé" and i["phase"] != "route" for i in items),
-            "ouvertes": total_feuilles - past - prouvees, "total": total_feuilles,
+            "ouvertes": total_feuilles - past - prouvees - acceptees, "total": total_feuilles,
             "inconnues": sum(i["state"] == method.INCONNU for i in feuilles), "plus_tard": len(toutes) - len(feuilles),
         }
         steps = [i for i in feuilles if i["state"] != method.PAST]
-        en_attente = [i for i in feuilles if i["state"] in ("à tester", "à vérifier", "à intégrer")]
+        en_attente = [i for i in feuilles if i["state"] in ("à tester", "à vérifier", "à intégrer", method.NON_VERIFIABLE)]
         avancement["a_tester"] = len(en_attente)
         prochaine = method.next_step(items)
         last, analysis = (framings[-1] if framings else None), ""
@@ -1286,8 +1363,13 @@ class CoordinationService:
                                              attente=attente)
             except Exception:  # vue informative : une lecture impossible ne la casse pas
                 ecarts = ()
+        # Présence d'une livraison : True, False ou None (non vérifiable, dit par une marque explicite).
+        present = {r["id"]: self._dans_le_projet(r) for r in runs if r["state"] == "delivered"}
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
-                                        "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"]))} for r in runs], self._proven, framings, lot_title,
+                                        "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"])),
+                                        "dans_projet": present.get(r["id"]) is True,
+                                        method.PRESENCE_NON_VERIFIABLE: r["id"] in present and present[r["id"]] is None,
+                                        **dict(zip(("etat", "sens"), self._etat(r)))} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)
@@ -1300,7 +1382,10 @@ class CoordinationService:
                 par_id[ecart["element"]]["lines"].insert(1, ("À consolider", ecart["detail"]))
                 ecart["titre"] = par_id[ecart["element"]]["label"]
         manquent = sum(c["non_lus"] for c in (couvert or {}).values())
-        return {"nodes": nodes, "manquent": manquent,
+        couverture = self.etat_couverture(couvert, manquent)
+        avancement["couverture"] = couverture
+        avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
+        return {"nodes": nodes, "manquent": manquent, "couverture": couverture,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),
@@ -1945,7 +2030,7 @@ class CoordinationService:
             ("Réserves que vous avez acceptées", acceptes, "status_wait", "Toujours présentes, livrées avec votre accord."),
             ("À vérifier", verifier, "status_wait", "Ni confirmé ni démenti par les tests : à voir à l'usage. Ce ne sont pas des défauts constatés."),
             ("Remarques", remarques, "text_secondary", "Rien ici n'empêche d'utiliser le résultat."),
-            ("Corrigé, à confirmer par le prochain contrôle" if attente else "Corrigé pendant la mission", corriges, "accent" if attente else "status_ok",
+            ("Corrigé, à confirmer par le prochain contrôle" if attente else "Corrigé pendant la mission", corriges, "text_secondary" if attente else "status_ok",
              "Envoyé en correction ; pas encore relu." if attente else "Envoyé en correction, puis plus signalé par les vérifications suivantes.")]
         n = len(bloque)
         phrase = "Aucun blocage." if not n else f"{plural(n, 'point')} en cours de correction." if en_cours else (
@@ -1969,7 +2054,9 @@ class CoordinationService:
             action = "Aucune intervention obligatoire. Si l'écart avec votre demande vous gêne, faites-en une nouvelle demande."
         else:
             action = "Aucune intervention nécessaire avant d'intégrer." if verifier else "Aucune intervention nécessaire."
-        return {"phrase": phrase, "action": action, "ton": "text_secondary" if etat == "cancelled" else "accent" if en_cours and n else "status_alert" if n and not joined else "status_wait" if n or acceptes or etat == "attention" else "status_ok",
+        zero = self.zero_blocage(run, n) and not attente      # le vert exige les trois faits, jamais le seul décompte
+        return {"phrase": phrase, "action": action, "zero_vert": zero,
+                "ton": "text_secondary" if etat == "cancelled" else "accent" if en_cours and n else "status_alert" if n and not joined else "status_wait" if n or acceptes or etat == "attention" else "status_ok" if zero else "text_secondary",
                 "groupes": [{"titre": t, "lignes": v, "ton": ton, "sens": sens, "ouvert": t == "À régler"} for t, v, ton, sens in groupes if v],
                 "controles": [f"Contrôle {k} par {self.agent_label(c['agent']) if c['agent'] else 'une IA'} : {'approuvé' if c['verdict'] == 'approved' else 'corrections demandées'}, "
                               f"{plural(len(c['constats']), 'constat')}." for k, c in enumerate(self.engine._controls(run), 1)]}
@@ -1985,13 +2072,16 @@ class CoordinationService:
                     "suite": "Aucune action requise. Rien n'a été ajouté à votre projet."}
         if run["state"] != "delivered":
             return None
-        if run["head_sha"] == run["base_sha"]:
+        if run["base_sha"] and run["head_sha"] == run["base_sha"]:      # deux références absentes ne disent pas « sans changement »
             return {"ton": "text_secondary", "titre": "Terminée, sans changement", "resultat": run["message"], "points": [], "volet": "Anomalies et remarques",
                     "suite": "Aucune action requise."}
         vu, anomalies = self.controle(run), self.anomalies(run)
         nouvelles = [a for a in anomalies if a[2] == "status_alert"]
         acceptees = self._acceptees(run)
-        points = [(b["dit"], "status_alert") for b in self.blocages(run)[0]]
+        bloquants = self.blocages(run)[0]
+        points = [(b["dit"], "status_alert") for b in bloquants]
+        if self.zero_blocage(run, len(bloquants)) and not (trust or {}).get("bloque"):
+            points.append(("0 blocage.", "status_ok"))
         doutes = [c for c in vu["ouverts"] if c["status"] != "unmet"]
         if doutes:
             points.append((f"À vérifier à l'usage : {doutes[0]['criterion']}" if len(doutes) == 1 else f"{len(doutes)} points restent à vérifier à l'usage.", "status_wait"))
@@ -2016,9 +2106,10 @@ class CoordinationService:
             titre, ton = "Intégrée à votre projet" + (", avec des réserves" if rouge or acceptees else ", à vérifier à l'usage" if doutes else ""), "status_wait" if rouge or acceptees or doutes else "status_ok"
             suite = "Aucune action requise." + (" Sur le dépôt distant, elle reste à fusionner séparément." if sent else "")
         elif rouge:
-            titre, ton, suite = "Livrée, mais un problème reste à régler", "status_alert", "À vous : lisez le point signalé avant d'intégrer. Votre projet n'a pas changé."
+            titre, ton, suite = "En attente d’intégration : un problème reste à régler", "status_alert", "À vous : lisez le point signalé avant d'intégrer. Votre projet n'a pas changé."
         else:
-            titre, ton = ("Livrée, avec un point à connaître" if ambre else "Livrée et contrôlée"), "status_wait" if ambre else "status_ok"
+            # Pas encore dans le projet : une intégration attend votre décision, jaune même quand les contrôles ont réussi (D66).
+            titre, ton = ("En attente d’intégration, avec un point à connaître" if ambre else "En attente d’intégration, contrôlée"), "status_wait"
             suite = "À vous : intégrez ce résultat s'il vous convient. Votre projet n'a pas changé." + (" La branche est déjà envoyée au dépôt distant." if sent else "")
         if bloque:
             suite = "L'intégration est bloquée. Votre projet n'a pas changé."
@@ -2037,7 +2128,9 @@ class CoordinationService:
             return []
         import method
 
-        when = "" if self._dans_le_projet(run) else "Appliqué une fois le travail dans le projet : "
+        present = self._dans_le_projet(run)
+        when = ("" if present else "Appliqué une fois le travail dans le projet : " if present is False
+                else "Présence dans le projet non vérifiable : ")
         return [when + line for line in method.describe(lines, self.method(run["project_id"])["items"])]
 
     def fondations_proposees(self, project_id: str, framing: dict) -> dict:

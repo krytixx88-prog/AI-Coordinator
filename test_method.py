@@ -631,19 +631,23 @@ def test_an_integrated_step_with_accepted_reserves_is_shown_without_counting_as_
     reference, tree, etapes = _vue(desk, _livree())
     assert [i['state'] for i in reference['items']] == [method.ACCEPTE, 'ouvert']
     etape, lignes = etapes['M1'], dict(etapes['M1']['lines'])
-    assert (etape['state'], etape['tone']) == ('Intégré, réserves acceptées', 'set') and etape['value'] != 100
+    # D66: its own words, yellow (vigilance), never green: an agreement is not a proof.
+    assert (etape['state'], etape['tone']) == ('Intégré, réserves acceptées', 'wait') and etape['value'] != 100
     assert lignes['Réserves acceptées'] == RESERVE and lignes['Prochaine validation'] == method.ACCEPTE_SUITE
     mission = etape['children'][0]
-    assert (mission['state'], mission['tone']) == ('Livrée, réserves acceptées', 'set')
+    assert (mission['state'], mission['tone']) == ('Intégrée, réserves acceptées', 'wait')
     assert dict(mission['lines'])['Prochaine validation'].startswith('Aucune action requise')
     # No longer the next step: the step that depends on it becomes doable.
     assert method.next_step(reference['items'])['id'] == 'M2' and tree['next'].startswith('Écriture')
-    # The same figures as without the agreement: never a proof.
+    # The same proofs and percentages as without the agreement: never a proof.
     sans, tree_sans, etapes_sans = _vue(desk, _livree(accepted=None))
     assert etapes_sans['M1']['state'] == 'À vérifier' and method.next_step(sans['items'])['id'] == 'M1'
     assert reference['phases'] == sans['phases']
-    garde = ('projet_pct', 'missions_pct', 'prouvees', 'historiques', 'ouvertes', 'total')
+    garde = ('projet_pct', 'missions_pct', 'prouvees', 'historiques', 'total', 'pct_affiche', 'couverture')
     assert {k: tree['avancement'][k] for k in garde} == {k: tree_sans['avancement'][k] for k in garde}
+    # D66: counted apart, it leaves the open steps; without a valid agreement it stays open.
+    assert (tree['avancement']['acceptees'], tree_sans['avancement']['acceptees']) == (1, 0)
+    assert tree['avancement']['ouvertes'] == tree_sans['avancement']['ouvertes'] - 1
     assert (tree['done'], tree['total']) == (tree_sans['done'], tree_sans['total'])
     assert (tree['avancement']['a_tester'], tree_sans['avancement']['a_tester']) == (0, 1)
 
@@ -669,9 +673,10 @@ def _leve(run):
 def test_reserves_count_only_for_this_exact_version_and_nothing_blocking(monkeypatch, cas, run, reserves, dedans):
     desk = _bureau(monkeypatch, reserves, dedans)
     assert desk._issue(run) == 'à vérifier', cas
-    reference, _, etapes = _vue(desk, run)
+    reference, tree, etapes = _vue(desk, {**run, 'base_sha': '000'})      # a result that changes files
     assert reference['items'][0]['state'] == 'à vérifier' and etapes['M1']['state'] == 'À vérifier'
-    assert etapes['M1']['children'][0]['state'] == 'Livrée, à vérifier'
+    assert etapes['M1']['children'][0]['state'] == ('Intégrée, à vérifier' if dedans else 'En attente d’intégration, à vérifier')
+    assert tree['avancement']['acceptees'] == 0, cas      # an invalid agreement never takes a step out of the open ones
     assert method.next_step(reference['items'])['id'] == 'M1'
 
 
@@ -738,7 +743,7 @@ def test_one_view_keeps_one_decision_even_if_reading_the_reserves_fails_later(mo
     reference, _, etapes = _vue(_bureau(monkeypatch, une_fois), _livree())
     assert reference['items'][0]['state'] == method.ACCEPTE
     assert dict(etapes['M1']['lines'])['Réserves acceptées'] == RESERVE
-    assert etapes['M1']['children'][0]['state'] == 'Livrée, réserves acceptées'
+    assert etapes['M1']['children'][0]['state'] == 'Intégrée, réserves acceptées'
 
 
 def test_pending_files_come_only_from_deliveries_not_yet_in_the_project(monkeypatch):

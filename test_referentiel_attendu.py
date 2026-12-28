@@ -52,7 +52,7 @@ def test_proven_work_is_finished_only_once_in_the_project(world):
     state = lambda: read()['nodes'][4]['children'][0]['state']
     assert state() == 'En attente' or state() == 'En cours'
     assert chain.execute(run_id) == 'delivered'
-    assert state() == 'Livré, à intégrer' and read()['avancement']['prouvees'] == 0
+    assert state() == 'En attente d’intégration' and read()['avancement']['prouvees'] == 0
     chain.integrate(run_id)
     assert state() == 'Prouvé par une mission' and read()['avancement']['prouvees'] == 1
 
@@ -464,3 +464,365 @@ def test_the_summary_never_calls_an_incomplete_verification_a_defect():
     defect = {**cut, 'constat': 'Défaut non résolu.'}
     assert 'défaut critique' not in fiabilite.summary([cut]) and 'bloquée' in fiabilite.summary([cut])
     assert '1 défaut critique.' in fiabilite.summary([cut, defect])      # a real one beside it stays said
+
+
+# D66: one presentation rule decided on facts. Data in memory only: no mission, no wait, no Git.
+@pytest.mark.parametrize('now, sens', [
+    ({'kind': 'attente', 'action': 'Aucune', 'live': False}, 'neutre'),          # automatic resume: grey
+    ({'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'neutre'),          # relaunched by the application itself
+    ({'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'bloque'),       # stopped by an obstacle: red
+    ({'kind': 'decision', 'action': 'Votre décision', 'live': False}, 'vigilance'),
+    ({'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'vigilance'),
+    ({'kind': 'execution', 'action': 'Aucune', 'live': True}, 'actif'),
+    ({'kind': 'basculement', 'action': 'Aucune', 'live': True}, 'actif'),
+    ({'kind': 'execution', 'action': 'Aucune', 'live': False}, 'neutre'),       # no sign of activity: never blue
+    ({'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'vigilance'),
+    ({'kind': 'fin', 'action': 'Aucune', 'live': False}, 'neutre')])
+def test_d66_a_situation_takes_its_colour_from_its_facts(now, sens):
+    from ai_coordinator_gui.theme import SENS, presentation, sens_situation
+    assert sens_situation(now) == sens
+    teinte, icone, famille = presentation(sens)
+    assert (teinte, icone, famille) == SENS[sens]
+    assert presentation('inconnu') == SENS['neutre']      # an unknown meaning is never a success
+
+
+def test_d66_one_icon_per_meaning_and_no_orange_state():
+    from ai_coordinator_gui.theme import SENS, TONS
+    assert len({icone for _, icone, _ in SENS.values()}) == len(SENS)
+    assert {famille for *_, famille in SENS.values()} == {'neutral', 'running', 'success', 'warning', 'danger'}
+    assert 'status_fix' not in {teinte for teinte, *_ in SENS.values()} and set(TONS.values()) <= set(SENS)
+    assert {'set', 'fix'}.isdisjoint(TONS) and {t for _, t in method.ITEM_STATES.values()} <= set(TONS)
+
+
+def test_d66_origins_are_grey_and_a_validation_is_green():
+    mine = framings(['vision | ajouter | - | Un but'])
+    valide = method.outline(method.reference(mine), [], lambda r: None, mine)[0]['children'][0]
+    assert (valide['state'], valide['tone']) == ('Validé par vous', 'ok')
+    lu = takeover('vision | ajouter | - | Un but [S.md:1]', 'route | ajouter | acquis | Fait [S.md:2]')
+    nodes = method.outline(method.reference(lu), [], lambda r: None, lu)
+    repris, fait = nodes[0]['children'][0], nodes[4]['children'][0]
+    assert (repris['state'], repris['tone']) == ('Repris de vos documents', 'none')
+    assert (fait['state'], fait['tone']) == ('Déjà réalisé', 'none')
+    assert 'info' not in {n['tone'] for n in nodes}      # no phase is blue without real activity
+
+
+def _en_main(state, **more):
+    return {'id': 'r', 'framing_id': 'c0', 'state': state, 'title': 'Lot', 'message': '', 'created_at': 1.0,
+            'tests': None, 'review': None, 'base_sha': BASE, 'head_sha': HEAD, **more}
+
+
+@pytest.mark.parametrize('run, now, shown, tone', [
+    (_en_main('running'), {'kind': 'execution', 'action': 'Aucune', 'live': True}, 'En cours', 'info'),
+    (_en_main('running'), {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),   # no sign of activity
+    (_en_main('running'), {'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),     # relaunched by itself
+    (_en_main('queued'), {'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'En attente', 'wait'),
+    (_en_main('suspended', resume_at=5.0), {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),
+    (_en_main('suspended', waiting=True, auto_resume=True), {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),
+    (_en_main('suspended'), {'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'wait'),
+    (_en_main('suspended'), {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Bloquée', 'blocked'),   # stopped by an obstacle
+    (_en_main('attention'), {'kind': 'decision', 'action': 'Votre décision', 'live': False}, 'Votre décision est attendue', 'wait')])
+def test_d66_structure_colours_a_mission_with_the_rule_of_the_other_screens(run, now, shown, tone):
+    from ai_coordinator_gui.theme import TONS, sens_situation
+    rows = framings(['route | ajouter | ici | Lecture'])
+    etape = method.outline(method.reference(rows), [{**run, 'sens': sens_situation(now)}], lambda r: 'à vérifier', rows)[4]['children'][0]
+    assert (etape['state'], etape['tone']) == (shown, tone)
+    assert (etape['children'][0]['state'], etape['children'][0]['tone']) == (shown, tone)
+    assert TONS[etape['tone']] == sens_situation(now)      # the same meaning as Projet and Missions for the same facts
+
+
+def test_d66_without_its_situation_a_running_mission_is_never_blue():
+    rows = framings(['route | ajouter | ici | Lecture'])
+    etape = method.outline(method.reference(rows), [_en_main('running')], lambda r: 'à vérifier', rows)[4]['children'][0]
+    assert (etape['state'], etape['tone']) == ('Situation non vérifiable', 'none')
+
+
+# Requirement 5: (recorded state, situation, words, meaning), the same on Structure, Missions and Projet.
+SITUATIONS = [
+    ('running', {'kind': 'execution', 'action': 'Aucune', 'live': True}, 'En cours', 'actif'),
+    ('running', {'kind': 'basculement', 'action': 'Aucune', 'live': True}, 'Relais en cours', 'actif'),
+    ('queued', {'kind': 'execution', 'action': 'Aucune', 'live': True}, 'En cours', 'actif'),        # queued, really active
+    ('running', {'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),     # relaunched by itself
+    ('running', {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),   # no sign of activity
+    ('running', {'kind': 'basculement', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
+    ('queued', {'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'En attente', 'vigilance'),
+    ('suspended', {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
+    ('suspended', {'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'vigilance'),
+    ('suspended', {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Bloquée', 'bloque'),
+    ('attention', {'kind': 'decision', 'action': 'Votre décision', 'live': False}, 'Votre décision est attendue', 'vigilance')]
+
+
+@pytest.mark.parametrize('state, now, shown, sens', SITUATIONS)
+def test_d66_b_one_word_and_one_meaning_on_the_three_screens(state, now, shown, sens):
+    from ai_coordinator_gui.theme import TONS, sens_situation
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    assert CoordinationService.etat_situation(now) == (shown, sens) and sens_situation(now) == sens
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.overview = lambda run_id: {'now': now}
+    run = _en_main(state)
+    etat, lu = desk._etat(run)      # what structure() hands to the outline
+    rows = framings(['route | ajouter | ici | Lecture'])
+    etape = method.outline(method.reference(rows), [{**run, 'etat': etat, 'sens': lu}], lambda r: 'à vérifier', rows)[4]['children'][0]
+    assert (etape['state'], TONS[etape['tone']]) == (shown, sens)                                   # Structure
+    assert (etape['children'][0]['state'], TONS[etape['children'][0]['tone']]) == (shown, sens)
+    assert etat_affiche(run, now, False) == (shown, sens)                                          # Missions: pastille and current entry
+    assert cadre_mission(run, now) == ('Mission en cours' if sens == 'actif' else 'Mission en attente', shown, sens)   # Projet
+    if now['kind'] != 'basculement':      # with only the meaning, Structure finds the same words
+        seul = method.outline(method.reference(rows), [{**run, 'sens': sens}], lambda r: 'à vérifier', rows)[4]['children'][0]
+        assert (seul['state'], TONS[seul['tone']]) == (shown, sens)
+
+
+def _pas_a_pas(**step):
+    return {'id': 's', 'state': 'running', 'agent': 'local', 'model': '', 'activity': 'Lecture', 'title': 'Développement',
+            'running_since': 1.0, 'seen_at': None, 'partial': None, 'kind': 'dev', **step}
+
+
+@pytest.mark.parametrize('state, steps, executing, shown, sens', [
+    ('running', [], False, 'En attente', 'neutre'),                                          # stopped without warning, relaunched
+    ('running', [_pas_a_pas(seen_at=0.0)], True, 'En attente', 'neutre'),                   # no sign of activity for a long time
+    ('running', [_pas_a_pas(seen_at=9e12)], True, 'En cours', 'actif'),
+    ('queued', [], True, 'En cours', 'actif'),                                                # queued with activity observed
+    ('queued', [_pas_a_pas(seen_at=9e12)], True, 'En cours', 'actif'),
+    ('queued', [], False, 'En attente', 'vigilance')])
+def test_d66_b_en_cours_only_with_an_observed_activity(state, steps, executing, shown, sens):
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.runs = SimpleNamespace(calls=lambda run_id: [])
+    run = {**_en_main(state), 'plan': None}
+    now = desk._situation(run, steps, executing)
+    assert CoordinationService.etat_situation(now) == (shown, sens)
+    assert etat_affiche(run, now, False) == (shown, sens)
+    assert cadre_mission(run, now)[0] == ('Mission en cours' if sens == 'actif' else 'Mission en attente')
+
+
+def test_d66_b_an_unreadable_situation_is_never_en_cours():
+    def illisible(run_id):
+        raise OSError('base occupée')
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.overview = illisible
+    assert desk._etat(_en_main('running')) == (None, None)
+    assert desk._etat(_en_main('delivered')) == (None, None)       # a closed mission has no situation
+    assert method.etat_actif({**_en_main('running'), 'etat': None, 'sens': None}) == ('Situation non vérifiable', 'none')
+    assert method.etat_actif({**_en_main('running'), 'etat': 'En cours', 'sens': 'inconnu'}) == ('Situation non vérifiable', 'none')
+
+
+def test_d66_b_a_finished_mission_keeps_its_conclusion():
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    fin = {'kind': 'fin', 'title': '', 'live': False, 'action': 'Aucune', 'lines': ['']}
+    assert etat_affiche(_en_main('delivered'), fin, True) == ('Intégrée', 'neutre')
+    assert etat_affiche(_en_main('delivered'), fin, False) == ('En attente d’intégration', 'neutre')
+    assert etat_affiche(_en_main('cancelled'), fin, False) == ('Arrêtée', 'neutre')
+    assert cadre_mission(_en_main('delivered'), fin) == ('Dernière mission', 'En attente d’intégration', 'neutre')
+
+
+def test_d66_a_step_state_takes_the_icon_and_colour_of_its_meaning():
+    from ai_coordinator_gui.theme import SENS, etat_etape
+    for sens, (teinte, icone, _) in SENS.items():
+        assert etat_etape(sens, 'Texte') == (icone, 'Texte', teinte)      # always with its words
+    assert etat_etape('inconnu', 'Texte') == (SENS['neutre'][1], 'Texte', SENS['neutre'][0])
+
+
+@pytest.mark.parametrize('more, proof, shown, tone', [
+    ({'dans_projet': False}, 'prouvé', 'En attente d’intégration', 'wait'),      # its checks passed, still not in the project
+    ({}, 'prouvé', 'En attente d’intégration', 'wait'),                          # presence unknown: never said in
+    ({'dans_projet': False}, 'à vérifier', 'En attente d’intégration, à vérifier', 'wait'),
+    ({'dans_projet': True}, 'prouvé', 'Intégrée et prouvée', 'ok'),
+    ({'dans_projet': True}, 'à vérifier', 'Intégrée, à vérifier', 'wait'),
+    ({'head_sha': BASE}, 'prouvé', 'Sans changement', 'none')])
+def test_d66_a_result_waits_for_integration_until_the_project_holds_it(more, proof, shown, tone):
+    rows = framings(['route | ajouter | ici | Lecture'])
+    mission = method.outline(method.reference(rows), [_en_main('delivered', **more)], lambda r: proof, rows)[4]['children'][0]['children'][0]
+    assert (mission['state'], mission['tone']) == (shown, tone)
+    reserve = method.outline(method.reference(rows), [_en_main('delivered', dans_projet=True)], lambda r: 'à vérifier', rows,
+                             issue=lambda r: method.ACCEPTE)[4]['children'][0]['children'][0]
+    assert (reserve['state'], reserve['tone']) == ('Intégrée, réserves acceptées', 'wait')      # its own words, never green
+
+
+@pytest.mark.parametrize('refs, integree, shown', [
+    ({}, False, 'En attente d’intégration'), ({}, True, 'Intégrée'), ({'head_sha': BASE}, False, 'Sans changement'),
+    ({'base_sha': None, 'head_sha': None}, False, 'En attente d’intégration'),      # missing references: no change not established
+    ({'base_sha': None, 'head_sha': None}, True, 'Intégrée')])
+def test_d66_the_selector_and_structure_say_the_same_state_of_a_result(refs, integree, shown):
+    from ai_coordinator_gui.views.missions_view import etat_mission
+    run = _en_main('delivered', **refs)
+    assert etat_mission(run, integree) == shown
+    rows = framings(['route | ajouter | ici | Lecture'])
+    mission = method.outline(method.reference(rows), [{**run, 'dans_projet': integree}], lambda r: 'prouvé', rows)[4]['children'][0]['children'][0]
+    assert mission['state'].startswith(shown)
+
+
+def test_d66_the_percentage_waits_for_a_complete_coverage():
+    etat, montre = CoordinationService.etat_couverture, CoordinationService.pourcentage_affiche
+    assert (etat(None, 0), etat({}, 0), etat({'vision': {'non_lus': 2}}, 2)) == ('indisponible', 'complete', 'incomplete')
+    assert (montre(60, 'complete'), montre(60, 'incomplete'), montre(60, 'indisponible'), montre(None, 'complete')) == (60, None, None, None)
+
+
+def _fini(**more):
+    return {'id': 'm', 'state': 'delivered', 'base_sha': BASE, 'head_sha': HEAD, 'message': 'Livré', 'accepted': None,
+            'tests': {'commit': HEAD, 'results': [_done('passed', 3.0)]}, 'review': {**_approved(), 'summary': 'Fait.'}, **more}
+
+
+@pytest.mark.parametrize('run, blocages, vert', [
+    (_fini(), 0, True),
+    (_fini(tests={'commit': HEAD, 'results': [_done('passed', 3.0), _done('failed', 3.0, deja_avant=['t'])]}), 0, True),
+    (_fini(), 1, False),                                                                     # a blocking point
+    (_fini(tests=None), 0, False), (_fini(tests={'commit': HEAD, 'results': []}), 0, False),  # no real verification
+    (_fini(tests={'commit': HEAD, 'results': [{'command': 'ruff', 'status': 'passed', 'tool': 'Ruff'}]}), 0, False),
+    (_fini(tests={'commit': HEAD, 'results': [_done('timeout')]}), 0, False),                # stopped by the limit: incomplete
+    (_fini(tests={'commit': HEAD, 'results': [_done('passed', 3.0), _done('error', 3.0)]}), 0, False),
+    (_fini(tests={'commit': HEAD, 'results': [_done('passed', 3.0, partial=True)]}), 0, False),
+    (_fini(tests={'commit': BASE, 'results': [_done('passed', 3.0)]}), 0, False),           # verifications of another version
+    (_fini(review=None), 0, False), (_fini(review=_approved(commit=BASE)), 0, False),        # no control, or an outdated one
+    (_fini(review={k: v for k, v in _approved().items() if k != 'commit'}), 0, False),      # control of an unknown version
+    (_fini(review=_approved(verdict=None)), 0, False),
+    (_fini(tests={'commit': HEAD, 'results': 'abîmé'}), 0, False), (_fini(head_sha=''), 0, False)])
+def test_d66_zero_blockage_is_green_only_on_complete_facts(run, blocages, vert):
+    assert CoordinationService.zero_blocage(run, blocages) is vert
+
+
+def _bureau_fini(integre=''):
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.engine = SimpleNamespace(integrated=lambda _id: integre, sent=lambda _id: '')
+    desk.agent_label = str
+    return desk
+
+
+def test_d66_the_summary_says_zero_blockage_once_and_waits_for_integration():
+    vue = _bureau_fini().synthese(_fini())
+    assert (vue['titre'], vue['ton']) == ('En attente d’intégration, contrôlée', 'status_wait')
+    assert [p for p in vue['points'] if p[0] == '0 blocage.'] == [('0 blocage.', 'status_ok')]
+    for run in (_fini(review=None), _fini(review=_approved(commit=BASE)), _fini(tests={'commit': HEAD, 'results': []})):
+        assert '0 blocage.' not in [p for p, _ in _bureau_fini().synthese(run)['points']]
+    grave = {'severity': 'blocking', 'file': 'a.py', 'description': 'Perte de données.'}
+    bloque = _bureau_fini().synthese(_fini(review=_approved(verdict='changes', issues=[grave])))
+    assert bloque['ton'] == 'status_alert' and bloque['titre'].startswith('En attente d’intégration') and '0 blocage.' not in [p for p, _ in bloque['points']]
+    assert '0 blocage.' not in [p for p, _ in _bureau_fini().synthese(_fini(), {'bloque': True})['points']]
+    dedans = _bureau_fini('Intégré dans main.').synthese(_fini())
+    assert (dedans['titre'], dedans['ton']) == ('Intégrée à votre projet', 'status_ok')
+    assert _bureau_fini().synthese(_fini(head_sha=BASE))['titre'] == 'Terminée, sans changement'
+    # Two missing references do not establish « no change »: the same words as the selector and Structure.
+    assert _bureau_fini().synthese(_fini(base_sha=None, head_sha=None))['titre'].startswith('En attente d’intégration')
+
+
+# D66 B, lot 1: present, absent, or not verifiable. A Git failure is never a presence.
+def _presence(monkeypatch, *reponses, integre=''):
+    """Service without a database: Git answers in turn (an exception is raised), the clock is moved by hand."""
+    import reflection
+    from ai_coordinator_gui.services import coordination
+    desk = CoordinationService.__new__(CoordinationService)
+    desk._reunis = {}
+    desk.engine = SimpleNamespace(integrated=lambda _id: integre)
+    horloge, appels, file = [1000.0], [], list(reponses)
+
+    def git(root, *args):
+        appels.append(args)
+        reponse = file.pop(0)
+        if isinstance(reponse, Exception):
+            raise reponse
+        return reponse
+    monkeypatch.setattr(reflection, 'git', git)
+    monkeypatch.setattr(coordination, 'time', SimpleNamespace(time=lambda: horloge[0]))
+    return desk, horloge, appels
+
+
+def test_d66b_an_unreadable_git_is_not_verifiable_then_read_again_after_20_s(monkeypatch):
+    desk, horloge, appels = _presence(monkeypatch, ValueError('Opération Git impossible'), OSError('occupé'), HEAD + '\n', '')
+    run = _en_main('delivered', root='.')
+    assert desk._dans_le_projet(run) is None
+    assert desk._dans_le_projet(run) is None and len(appels) == 1          # the 20 s window holds for an unknown answer too
+    assert desk._reunis[('r', HEAD)][0] is not True                           # never memorised as a presence
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is None and len(appels) == 2
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is False and len(appels) == 3         # Git answers again: absent
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is True and len(appels) == 4          # then present, without restarting the service
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is True and len(appels) == 4          # a confirmed presence stays acquired
+
+
+def test_d66b_a_presence_already_acquired_survives_a_git_failure(monkeypatch):
+    desk, horloge, appels = _presence(monkeypatch, ValueError('Opération Git impossible'), integre='Intégré dans main.')
+    assert desk._dans_le_projet(_en_main('delivered', root='.')) is True and appels == []
+    desk, horloge, appels = _presence(monkeypatch, '', ValueError('Opération Git impossible'))
+    run = _en_main('delivered', root='.')
+    assert desk._dans_le_projet(run) is True
+    horloge[0] += 60
+    assert desk._dans_le_projet(run) is True and len(appels) == 1
+
+
+@pytest.mark.parametrize('base, head', [(None, None), ('', ''), (BASE, None), (None, HEAD), ('', HEAD), (BASE, '')])
+def test_d66b_empty_references_establish_nothing_and_git_is_not_asked(monkeypatch, base, head):
+    desk, _, appels = _presence(monkeypatch, '')
+    run = _en_main('delivered', root='.', base_sha=base, head_sha=head)
+    assert desk._dans_le_projet(run) is None and appels == []
+    desk, _, appels = _presence(monkeypatch, '', integre='Intégré dans main.')
+    assert desk._dans_le_projet(run) is True and appels == []
+    same = _en_main('delivered', root='.', head_sha=BASE)
+    assert desk._dans_le_projet(same) is True and appels == []
+    rows = framings(['route | ajouter | ici | Lecture'])
+    for marque in ({'dans_projet': False, method.PRESENCE_NON_VERIFIABLE: True}, {}):
+        mission = method.outline(method.reference(rows), [{**run, **marque}], lambda r: 'prouvé', rows)[4]['children'][0]['children'][0]
+        assert mission['state'] != 'Sans changement' and not mission['state'].startswith('Intégrée')
+    sans = method.outline(method.reference(rows), [{**same}], lambda r: 'prouvé', rows)[4]['children'][0]['children'][0]
+    assert sans['state'] == 'Sans changement'
+
+
+def test_d66b_a_result_not_verifiable_is_grey_in_structure_and_distinct_from_an_absent_key():
+    rows = framings(['route | ajouter | ici | Lecture'])
+    for proof in ('prouvé', 'à vérifier'):
+        run = _en_main('delivered', dans_projet=False, **{method.PRESENCE_NON_VERIFIABLE: True})
+        mission = method.outline(method.reference(rows), [run], lambda r: proof, rows)[4]['children'][0]['children'][0]
+        assert (mission['state'], mission['tone']) == ('Présence dans le projet non vérifiable', 'none')
+    etape = method.outline(method.reference(rows, lambda f: method.NON_VERIFIABLE), [], lambda r: 'prouvé', rows)[4]['children'][0]
+    assert (etape['state'], etape['tone']) == ('Présence non vérifiable', 'none') and etape['value'] is None
+    # A modified step keeps its words: the project is not known to hold the new ones.
+    found = framings([f'route | ajouter | - | {OLD}'], [f'route | modifier | M1 | {NEW}'])
+    item = method.reference(found, lambda i: method.NON_VERIFIABLE if i == 'c1' else None)[0]
+    assert item['text'] == OLD and 'non vérifiable' in item['prevu']['ou']
+
+
+def _livree_hors(**change):
+    from test_method import RESERVE, _livree
+    return _livree(**{'head_sha': 'def', 'accepted': {'commit': 'def', 'reserves': [RESERVE], 'at': 1.0}, **change})
+
+
+PROUVEE = {'review': {'verdict': 'approved', 'criteria': [{'criterion': 'export CSV', 'status': 'met'}]}, 'accepted': None}
+
+
+def test_d66b_a_presence_not_verifiable_is_never_proven_accepted_nor_green(monkeypatch):
+    from test_method import _bureau, _vue
+    assert _bureau(monkeypatch, dedans=True)._issue(_livree_hors()) == method.ACCEPTE       # the control: in, agreed
+    desk = _bureau(monkeypatch, dedans=None)
+    assert desk._issue(_livree_hors()) != method.ACCEPTE
+    for run in (_livree_hors(), _livree_hors(**PROUVEE)):
+        reference, tree, etapes = _vue(desk, run)
+        assert reference['items'][0]['state'] == method.NON_VERIFIABLE
+        etape = etapes['M1']
+        assert (etape['state'], etape['tone']) == ('Présence non vérifiable', 'none') and etape['value'] != 100
+        mission = etape['children'][0]
+        assert (mission['state'], mission['tone']) == ('Présence dans le projet non vérifiable', 'none')
+        assert 'Intégrée' not in mission['state'] and 'prouvée' not in mission['state']
+        avancement = tree['avancement']
+        assert (avancement['prouvees'], avancement['acceptees'], avancement['a_tester']) == (0, 0, 1)
+    _, _, prouvee = _vue(_bureau(monkeypatch, dedans=True), _livree_hors(**PROUVEE))
+    assert (prouvee['M1']['state'], prouvee['M1']['tone']) == ('Prouvé par une mission', 'ok')       # the control
+
+
+def test_d66b_pending_files_and_the_reference_never_say_an_unknown_presence_established(monkeypatch):
+    import reflection
+    from test_method import _bureau
+    desk = _bureau(monkeypatch, dedans=None)
+    desk._attente = {}
+    monkeypatch.setattr(reflection, 'git', lambda root, *args: 'docs/a.md\0')
+    assert desk._en_attente([_livree_hors()]) == {'docs/a.md'}      # still waiting, never counted as in the project
+    run = _livree_hors(project_id='p')
+    desk.runs = SimpleNamespace(author=lambda framing_id: None, runs=lambda project_id: [run])
+    for dedans, debut in ((None, 'Présence dans le projet non vérifiable : '), (False, 'Appliqué une fois le travail dans le projet : ')):
+        monkeypatch.setattr(desk, '_dans_le_projet', lambda r, d=dedans: d)
+        lignes = desk._referentiel_concerne(run)
+        assert lignes and all(ligne.startswith(debut) for ligne in lignes)
+    monkeypatch.setattr(desk, '_dans_le_projet', lambda r: True)
+    assert not any(ligne.startswith(('Présence', 'Appliqué')) for ligne in desk._referentiel_concerne(run))

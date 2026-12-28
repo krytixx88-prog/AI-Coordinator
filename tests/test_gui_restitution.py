@@ -29,11 +29,14 @@ def test_une_supposition_reste_visible_et_un_constat_va_dans_les_details():
 
 
 def test_un_chantier_replie_dit_ce_qu_il_contient():
+    """D66 : vérifié, déclaré et accepté avec réserves restent trois comptes, même nuls, jamais additionnés."""
     leaf = lambda ident, state: {"id": ident, "state": state, "children": [], "runs": []}
-    node = {"id": "M1", "runs": ["r"], "children": [leaf("r", "Livrée"), leaf("M2", "Déjà réalisé"),
+    node = {"id": "M1", "runs": ["r"], "children": [leaf("r", "En attente d’intégration"), leaf("M2", "Déjà réalisé"),
                                                        {**leaf("M3", "En cours"), "children": [leaf("M4", "Prouvé par une mission"), leaf("M5", "À tester")]}]}
-    assert ReferenceTree.resume(node) == "2 sur 3 réalisées"
-    assert ReferenceTree.resume({"id": "M1", "runs": ["r"], "children": [leaf("r", "Livrée")]}) == "mission liée"
+    assert ReferenceTree.resume(node) == "3 étapes : 1 vérifiée, 1 déclarée, 0 avec réserves"
+    node["children"][2]["children"].append(leaf("M6", "Intégré, réserves acceptées"))
+    assert ReferenceTree.resume(node) == "4 étapes : 1 vérifiée, 1 déclarée, 1 avec réserves"
+    assert ReferenceTree.resume({"id": "M1", "runs": ["r"], "children": [leaf("r", "En attente d’intégration")]}) == "mission liée"
 
 
 def test_l_icone_ne_porte_le_nom_a_aucune_taille():

@@ -50,14 +50,18 @@ INCONNU = 'non précisé'     # nobody said where this stands: neither to do nor
 PLUS_TARD = 'plus tard'     # the documents place it after the version being finished
 REPERE = re.compile(r'@[\w.-]+')
 FAIT = (PAST, 'terminé')
-OUVERTS = ('ouvert', 'en cours', 'à tester', 'à vérifier', 'à intégrer')
+# Delivered, but Git could not say whether the project holds it: neither in nor out, never a proof.
+NON_VERIFIABLE = 'présence non vérifiable'
+PRESENCE_NON_VERIFIABLE = 'presence_non_verifiable'     # explicit mark on a run: distinct from an absent 'dans_projet'
+OUVERTS = ('ouvert', 'en cours', 'à tester', 'à vérifier', 'à intégrer', NON_VERIFIABLE)
 # In the project, reserves accepted by the user for this exact version: no longer to do, never a proof.
 ACCEPTE = 'réserves acceptées'
 ACCEPTE_SUITE = ('Aucune action requise : les réserves ont été acceptées pour cette version. '
                  'Seule une nouvelle mission testée et contrôlée sans réserve la rendra prouvée.')
 # The project does not hold this work yet: words that describe it as done would be false there.
-ATTENDU = {'prévu': 'pas encore livrée', 'à intégrer': 'livrée, pas encore dans le projet',
-           'à relire': 'livrée avec des réserves, pas encore dans le projet'}
+ATTENDU = {'prévu': 'pas encore livrée', 'à intégrer': 'en attente d’intégration, pas encore dans le projet',
+           'à relire': 'en attente d’intégration, avec des réserves, pas encore dans le projet',
+           NON_VERIFIABLE: 'présence dans le projet non vérifiable'}
 
 
 def cible(target):
@@ -285,7 +289,7 @@ def notes_releve(lines, releve, incomplets=()):
 
 def _state(result, before='ouvert'):
     return {'prouvé': 'terminé', 'à vérifier': 'à vérifier', 'à relire': 'à vérifier', 'à intégrer': 'à intégrer',
-            ACCEPTE: ACCEPTE}.get(result, before)
+            ACCEPTE: ACCEPTE, NON_VERIFIABLE: NON_VERIFIABLE}.get(result, before)
 
 
 def _preciser(item, lu):
@@ -355,7 +359,7 @@ def reference(framings, outcome=lambda framing_id: None):
                 a_relier.append((item, lu))
             elif action == 'modifier':
                 # New words for the same work: its progress, rank and prerequisites stay, unless they are what changed.
-                item.update(text=text, state='ouvert' if item['state'] in (*FAIT, 'à vérifier', 'à intégrer', ACCEPTE) else item['state'],
+                item.update(text=text, state='ouvert' if item['state'] in (*FAIT, 'à vérifier', 'à intégrer', NON_VERIFIABLE, ACCEPTE) else item['state'],
                             priority=priorite_de(text) if priorite_de(text) is not None else item['priority'],
                             depends=dependances_de(text) or item['depends'])
             elif action == 'retirer':
@@ -571,15 +575,46 @@ def phases(items, runs, proven, repris=frozenset()):
 
 
 # An approved decision, a finished step and a proof are three different things.
+# Tones are meanings, drawn by the interface (theme.TONS): grey for an origin that asks nothing,
+# green for a confirmed success, yellow for what waits for a decision, never blue without real activity.
 ITEM_STATES = {'terminé': ('Prouvé par une mission', 'ok'), 'à vérifier': ('À vérifier', 'wait'),
-               'à intégrer': ('Livré, à intégrer', 'wait'), 'retiré': ('Retiré', 'none'), PAST: ('Déjà réalisé', 'set'),
-               ACCEPTE: ('Intégré, réserves acceptées', 'set'),
-               'en cours': ('En cours', 'info'), 'à tester': ('À tester', 'wait'),
+               'à intégrer': ('En attente d’intégration', 'wait'), 'retiré': ('Retiré', 'none'), PAST: ('Déjà réalisé', 'none'),
+               NON_VERIFIABLE: ('Présence non vérifiable', 'none'),
+               ACCEPTE: ('Intégré, réserves acceptées', 'wait'),
+               'en cours': ('En cours', 'none'), 'à tester': ('À tester', 'wait'),
                'bloqué': ('Bloqué', 'blocked'), 'suspendu': ('Suspendu', 'hold'),
                INCONNU: ('État non précisé', 'none')}
 SOURCE_STATES = ITEM_STATES
 OPEN_STATES = {'route': ('À réaliser', 'none'), 'livraison': ('À prouver', 'none')}
-PHASE_TONES = {'renseignée': 'set', 'terminée': 'ok', 'vérifiée': 'ok', 'atteinte': 'ok', 'en cours': 'info', 'à établir': 'none'}
+PHASE_TONES = {'renseignée': 'none', 'terminée': 'ok', 'vérifiée': 'ok', 'atteinte': 'ok', 'en cours': 'none', 'à établir': 'none'}
+# Phases whose content is settled: counted by their state, never by their colour.
+RENSEIGNEES = ('Renseignée', 'Terminée', 'Vérifiée', 'Atteinte')
+
+
+# The meaning decided once by the interface (theme.sens_situation), written as an outline tone.
+TON_DU_SENS = {'actif': 'info', 'vigilance': 'wait', 'bloque': 'blocked', 'reussi': 'ok', 'neutre': 'none'}
+
+
+def etat_actif(run):
+    """(state, tone) of the mission in hand, words and tone decided on its facts, never on its recorded state:
+    run['etat'] and run['sens'] from CoordinationService.etat_situation, the same rule as the two other screens.
+    With only the meaning, the same words are found from it; without it, nothing is claimed: grey, never « En cours »."""
+    sens = run.get('sens')
+    if sens not in TON_DU_SENS:
+        return 'Situation non vérifiable', 'none'
+    if run.get('etat'):
+        return run['etat'], TON_DU_SENS[sens]
+    if sens == 'actif':
+        state = 'En cours'
+    elif sens == 'bloque':
+        state = 'Bloquée'
+    elif sens == 'vigilance' and run['state'] == 'suspended':
+        state = 'Suspendue'
+    elif sens == 'vigilance' and run['state'] == 'attention':
+        state = 'Votre décision est attendue'
+    else:
+        state = 'En attente'
+    return state, TON_DU_SENS[sens]
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 VERBS = {'ajouter': 'Ajouté', 'modifier': 'Modifié', 'retirer': 'Retiré', 'terminer': 'Annoncé terminé'}
 NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
@@ -744,14 +779,24 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
         etabli, dits = run.get('echecs') or (True, [])
         return [('Échecs plus anciens que la mission' if etabli else 'Preuve incomplète', '\n'.join(dits))] if dits else []
 
+    def livree(run):
+        """A delivered result: in the project or waiting for it, with its proof. Unknown presence is never « in »."""
+        prouve = proven(run) == 'prouvé'
+        if accepte(run):        # an agreement counts only for work already in the project
+            return 'Intégrée, réserves acceptées', 'wait'
+        if run.get('base_sha') and run.get('base_sha') == run.get('head_sha'):
+            return 'Sans changement', 'none'
+        if run.get('dans_projet'):
+            return ('Intégrée et prouvée', 'ok') if prouve else ('Intégrée, à vérifier', 'wait')
+        if run.get(PRESENCE_NON_VERIFIABLE):        # Git could not answer: neither in nor waiting
+            return 'Présence dans le projet non vérifiable', 'none'
+        return 'En attente d’intégration' + ('' if prouve else ', à vérifier'), 'wait'
+
     def mission(run):
         reserve = accepte(run)
         dedans = run['state'] == 'cancelled' and run.get('integre')
-        state = (('Dans le projet, prouvée', 'ok') if proven(run) == 'prouvé' else ('Dans le projet, à vérifier', 'wait')) if dedans else {
-                 'delivered': ('Livrée et prouvée', 'ok') if proven(run) == 'prouvé' else
-                 ('Livrée, réserves acceptées', 'set') if reserve else ('Livrée, à vérifier', 'wait'),
-                 'running': ('En cours', 'info'), 'cancelled': ('Arrêtée', 'none')}.get(
-                     run['state'], ('En attente', 'wait'))
+        state = (('Dans le projet, prouvée', 'ok') if proven(run) == 'prouvé' else ('Dans le projet, à vérifier', 'wait')) if dedans else (
+            livree(run) if run['state'] == 'delivered' else ('Arrêtée', 'none') if run['state'] == 'cancelled' else etat_actif(run))
         needs = known.get(run['framing_id'], {}).get('payload', {}).get('dependencies') or []
         return {'id': run['id'], 'label': title(run['title']), 'state': state[0], 'tone': state[1], 'children': [],
                 'runs': [run['id']], 'lines': [('Résultat', run['message']), *constat(run),
@@ -761,7 +806,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
     def leaf(item, children=()):
         linked = [by_framing[t['framing']] for t in item['history'] if t['claims'] and t['framing'] in by_framing]
         state, tone = ITEM_STATES.get(item['state']) or OPEN_STATES.get(
-            item['phase'], ('Repris de vos documents', 'info') if item['id'] in repris else ('Validé par vous', 'set'))
+            item['phase'], ('Repris de vos documents', 'none') if item['id'] in repris else ('Validé par vous', 'ok'))
         if sans_essai_reel(item):
             state, tone = ITEM_STATES['à vérifier']
         relu = item.get('relu')
@@ -769,8 +814,8 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             state, tone = 'À actualiser', 'wait'
         value = {'terminé': 100, 'ouvert': 0}.get(item['state'])
         current = next((r for r in linked if r['state'] in ACTIVE), None)
-        if item['state'] in OUVERTS and item['state'] not in ('à vérifier', 'à intégrer') and current is not None:
-            state, tone, value = 'En cours', 'info', progress(current)
+        if item['state'] in OUVERTS and item['state'] not in ('à vérifier', 'à intégrer', NON_VERIFIABLE) and current is not None:
+            (state, tone), value = etat_actif(current), progress(current)
         past = [f"{t['at'][:10]} · {'Repris de vos documents' if t['action'] == 'ajouter' and known.get(t['framing'], {}).get('idea', '').strip().startswith(REPRISE) else VERBS[t['action']]} : {sources_de(t['text'])[0]}"
                 + (' (mission arrêtée, sans effet)' if t.get('sans_suite') else '') + (f" (demande : {' '.join(known[t['framing']]['idea'].split())[:80]})" if t['framing'] in known else '')
                 for t in item['history']]
@@ -783,6 +828,7 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
                  'bloqué': 'La levée du blocage décrit dans vos documents.',
                  'suspendu': 'Votre décision de reprendre.',
                  'à intégrer': 'Votre accord pour l’ajouter au projet : le travail est prouvé dans sa branche seulement.',
+                 NON_VERIFIABLE: 'Une lecture du projet par Git : sa présence n’a pas pu être vérifiée, rien n’est compté comme fait.',
                  'à vérifier': 'Des tests réussis et un contrôle sans réserve.',
                  ACCEPTE: ACCEPTE_SUITE}.get(item['state'], 'Aucune.')
         if sans_essai_reel(item):
@@ -886,14 +932,14 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             origin = 'route' if key == 'developpement' else key
             waiting = [suggestion(n, p) for n, p in enumerate(proposals) if p[0] == origin and p[1] == 'ajouter']
             if key == 'qualite' and mine:
-                state, tone = 'règles validées', 'info'
+                state, tone = 'règles validées', 'none'
             elif waiting:
                 state, tone = 'à confirmer', 'wait'
                 lines[0] = ('Constat', f"{plural(len(waiting), 'élément proposé')} par l'analyse, pas encore validé"
                                        + 's' * (len(waiting) > 1) + '.')
                 children += [] if key == 'route' else ranger(waiting)
             elif found.get(key):
-                state, tone = 'détecté', 'info'
+                state, tone = 'détecté', 'none'
                 lines[0] = ('Constat', 'Présent dans le projet, pas encore repris ici.')
             elif items:
                 state = 'absent'
