@@ -52,7 +52,7 @@ Décision de l'utilisateur : enchaîner sans attendre entre les lots, innovation
 | Lot | Contenu | Dépend de | Rattachement |
 |---|---|---|---|
 | S0 (intégré le 28/12) | Contrôler et intégrer la mission 013 (traçabilité) | mission 013 | G3-TRACE-01 |
-| S1 | Enchaînement sans blocage : file libérée après intégration ou clôture prouvée, un accord pour les missions « suite », essai bloqué par l'enceinte jamais compté comme antérieur | S0 | G1-CHAIN-01, écarts G1 et G3 connus |
+| S1 (intégré le 28/12) | Enchaînement sans blocage : file libérée après intégration ou clôture prouvée, un accord pour les missions « suite », essai bloqué par l'enceinte jamais compté comme antérieur | S0 | G1-CHAIN-01, écarts G1 et G3 connus |
 | S2 | Choix des IA appris des résultats (« départager seulement ») et opportunités suivies dans le registre | S0 | suite de G3, I1, I8 |
 | S3 | Cadrage : décision contestable sur preuve, voies écartées gardées | S0 | G1, I2–I4 |
 | S4 | Suite de tests en groupes parallèles, comparée à la série | S1 | TESTS (P0), I5–I7 |
@@ -76,11 +76,22 @@ Une mission par ligne, dans le projet AI Coordinator, chacune livrable et vérif
 | S2d | opportunités et blocages résiduels suivis dans le registre (I1, I8) | S1 |
 | S3a | décision contestable sur preuve au cadrage (I2, I3) | S1 |
 | S3b | voies écartées conservées avec leur raison (I4) | S3a |
-| S4 | tests en groupes parallèles comparés à la série, adoptés seulement si démontrés (I5–I7) | S1 |
+| S4 (prioritaire, avant S2 et S3) | validations plus rapides à fiabilité égale, détail ci-dessous (I5–I7) | S1 |
 | S5 | D65 : fondations conservées après correction | S1 |
 | S6 | qualification sur un second projet, sans Git (I9, I10) | S1b à S4, installation |
 
 **Qualifier les autres IA** (Antigravity, OpenCode, Ollama) : sur des travaux utiles, d'abord lecture, vérification et documentation, puis écritures bornées à contrôle indépendant. Un niveau ne s'élève que sur résultats ; aujourd'hui rien ne prouve qu'elles font le travail avancé. Claude et Codex restent pour ce qui l'exige. Aucun appel ajouté uniquement pour mesurer.
+
+#### S4 avant S2 et S3 (décision de l'utilisateur, 28 décembre, 22 h)
+
+Leviers : sélection des tests selon les fichiers touchés, groupes parallèles, réutilisation d'une preuve dont la version, les entrées et l'environnement n'ont pas changé, suppression des passages redondants. La suite complète reste exigée aux jalons et changements critiques ; aucun essai désactivé ni seuil modifié.
+
+Objectif : **5 minutes**, puis **2 minutes** seulement sans perte de fiabilité (non démontré). Comparaison sur les mêmes essais et la même version, trois passages, défauts semés tous détectés. Points de départ du 28 décembre, non comparables entre eux : 1 480 s dans l'application (vérification de S1, enceinte, série) ; 468 s hors enceinte, 996 fonctions d'essai, 30 groupes, 8 à la fois.
+
+#### Preuves du 28 décembre au soir
+
+- **Relais réel Codex → Claude** : Codex à son quota à 21 h 18 ; l'application a relayé à Claude avec demande, décisions et étapes terminées (19 k caractères), et la mission S1 a continué jusqu'au contrôle. Relais du développement, pas du coordinateur.
+- **S1** : contrôle favorable avec trois remarques mineures ; suite hors enceinte réussie, 1 014 fonctions d'essai, intégrée par le relais local (`16d6f6f`). Restent : accord unique (S1b) ; les nouveaux essais bloqués par l'enceinte sont encore rangés « nouveaux » ; une relance d'origine inutile possible (environ 12 minutes). Contrôle non indépendant (même IA), Codex étant indisponible.
 
 ### Continuité indépendante de chaque IA (décision de l'utilisateur, 28 décembre au soir)
 
