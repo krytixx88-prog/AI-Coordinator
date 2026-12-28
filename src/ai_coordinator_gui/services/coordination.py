@@ -41,6 +41,7 @@ class CoordinationService:
             Path(os.environ["LOCALAPPDATA"]).resolve().parent)
         self.engine = Orchestrator(store, self.runs, self.pool, mxc.BASE / "travail" if near else self.data_dir / "travail",
                                    home=self.data_dir, former=(mxc.BASE / "travail",))     # MXC a pu être activé puis retiré
+        self.engine.requirement_gaps = self.ecarts_exigences
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
         self._active: dict[str, tuple] = {}
         self._starting = threading.Lock()   # une reprise automatique et un clic ne lancent qu'une fois
@@ -431,7 +432,9 @@ class CoordinationService:
                 try:
                     if lire is None:
                         lire = exigences.preuves_missions(project_id, revision, runs, cadrages)
-                    trace = lire(run, self.rapprochement(run))
+                    # Les résultats viennent d'être relus, même si HEAD n'a pas changé depuis le dernier rapprochement.
+                    vu = self.engine.rapprochement(run, listed=runs) if run["state"] in ("attention", "suspended") else None
+                    trace = lire(run, vu)
                     code = []
                     for step in self.runs.steps(ident):
                         if step["kind"] not in ("development", "correction"):
@@ -446,7 +449,7 @@ class CoordinationService:
                             code.append({"revision": detail.get("commit"), "fichiers": [telemetrie.clean(f) for f in fichiers]})
                     trace["implementation"] = code
                     lus[ident] = trace
-                except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+                except (OSError, sqlite3.Error, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
                     lus[ident] = {"mission": ident, "conformite": "inconnue", "raison": "Preuves de la mission illisibles."}
             trace = lus[ident]
             if trace["conformite"] == "conforme" and (trace["restants"] or (
@@ -460,7 +463,7 @@ class CoordinationService:
         """Chaque énoncé des documents fondateurs face au référentiel : lecture locale, aucune IA."""
         import exigences
 
-        if not root or not items:
+        if not root or not items and (runs is None or not project_id):
             return None
         try:
             _, courant = exigences.attachees(self._registres(project_id), items)
@@ -474,7 +477,8 @@ class CoordinationService:
                                            dates={f["id"]: f["decided_at"] for f in cadrages if f["decision"] == "approved"})
             if runs is not None and getattr(elements, "missing", None):
                 if not couvert:
-                    return None
+                    couvert["exigences"] = {"total": 0, "gardes": 0, "exclus": 0, "non_lus": 0,
+                                             "a_lire": [], "raisons": [], "traces": {}}
                 for phase in couvert.values():
                     phase["sources_indisponibles"] = elements.missing
             attente = next((f for f in reversed(cadrages) if f["decision"] is None
@@ -484,7 +488,7 @@ class CoordinationService:
                 if e["cle"] in propose and e["cle"] not in courant:
                     couvert[e["phase"]]["proposes"] = couvert[e["phase"]].get("proposes", 0) + 1
             return couvert
-        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, subprocess.SubprocessError):
             return None
 
     def _adoption(self, project_id: str, root: str, idea: str, parent_id: str | None) -> dict | None:
@@ -1042,7 +1046,7 @@ class CoordinationService:
         # une présence non vérifiable (None) n'accorde rien
         return ACCEPTE if couvert and self._dans_le_projet(run) is True else found
 
-    def _en_attente(self, runs: list) -> set:
+    def _en_attente(self, runs: list, *, strict=False) -> set:
         """Fichiers ajoutés ou modifiés par les livraisons pas encore dans le projet ; une lecture impossible est ignorée."""
         from reflection import git
 
@@ -1056,6 +1060,8 @@ class CoordinationService:
                 try:
                     sortie = git(run["root"], "diff", "--name-only", "-z", "--diff-filter=d", run["base_sha"], run["head_sha"])
                 except (ValueError, OSError, KeyError, TypeError):
+                    if strict:
+                        raise
                     continue
                 self._attente[key] = frozenset(filter(None, sortie.split("\0")))
             chemins |= self._attente[key]
@@ -1108,6 +1114,31 @@ class CoordinationService:
                 ouverts.append(f"mission non terminée ({run['state']}), à reprendre avant de la refaire")
             lignes += [f"{run['title'][:80]} : {' '.join(o.split())[:300]}" for o in ouverts]
         return lignes
+
+    def _suivi_g3(self, project_id, root, items, runs, cadrages, listing, relire):
+        """Même lecture pour Structure, le registre et le cadrage. Une lecture partielle ne vaut pas résolution."""
+        import method
+        import telemetrie
+
+        couvert = self._couverture(project_id, items, root, relire, runs=runs, cadrages=cadrages)
+        ecarts = None
+        if listing:
+            try:
+                ecarts = method.incoherences(items, runs, *listing, attente=self._en_attente(runs, strict=True),
+                                             cree=lambda nom: self._nomme_par_le_code(root, nom, relire))
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error):
+                ecarts = None
+        registre = telemetrie.requirement_gaps(project_id, couvert, items, runs, ecarts)
+        return couvert, ecarts or (), registre
+
+    def ecarts_exigences(self, project_id: str, root: str, *, items=None, runs=None) -> dict:
+        """Rejouer les décisions, résultats et versions du projet, même sans ouverture de Structure."""
+        if runs is None:
+            runs = self.runs.runs(project_id)
+        if items is None:
+            items = self.method(project_id, runs=runs, root=root)["items"]
+        return self._suivi_g3(project_id, root, items, runs, self.store.framings(project_id),
+                              self._listing(root) if root else None, True)[2]
 
     def ecarts_mission(self, run_id: str) -> dict:
         """Le registre et son cache nécessitent la mission complète, uniquement à l'ouverture de son détail."""
@@ -1276,6 +1307,16 @@ class CoordinationService:
         state["text"] += self._bloc_lecons(lecons)
         if lecons["erreur"]:
             state.setdefault("notes", []).append(lecons["erreur"])      # dit dans le cadrage, jamais pris pour « aucun constat »
+        if state["items"]:
+            registre = self.ecarts_exigences(project_id, root, items=state["items"], runs=runs)
+            if registre["illisibles"]:
+                state.setdefault("notes", []).append("Suivi des exigences incomplet, certaines sources sont illisibles.")
+            ouverts = [e for e in registre["ecarts"] if e["etat"] == "ouvert"]
+            ouverts.sort(key=lambda e: (e["priorite"] is None, e["priorite"] or 0))
+            if ouverts:
+                state["text"] += "\n[écarts du projet à vérifier dans le périmètre demandé]\n" + "\n".join(
+                    f"- {e['prise_en_charge']} · {e['cause']} · {', '.join(e['elements']) or e.get('source', 'projet')}"
+                    for e in ouverts[:6])
         if idea and any(i.get("enonces") for i in state["items"]):
             actuels = {e["cle"] for e in self._enonces(root)}      # un énoncé supprimé des documents n'oblige plus
             exige = {i["id"]: [d for d in i["enonces"] if d["cle"] in actuels]
@@ -1503,16 +1544,16 @@ class CoordinationService:
 
     def _nomme_par_le_code(self, root: str, nom: str, relire: bool) -> bool:
         """Un fichier que le programme écrit en marche est nommé entre guillemets dans son code, jamais suivi par Git."""
-        from reflection import git
+        from orchestrator import _git_answer
 
         if "/" in nom:
             return False
         if relire or (root, nom) not in self._nommes:
-            try:
-                self._nommes[root, nom] = bool(git(root, "grep", "-l", "-F", "-e", f'"{nom}"', "-e", f"'{nom}'", "--",
-                                                   ":!*.md", ":!*.rst", ":!*.txt"))
-            except ValueError:   # aucun résultat
-                self._nommes[root, nom] = False
+            code, _ = _git_answer(root, "grep", "-l", "-F", "-e", f'"{nom}"', "-e", f"'{nom}'", "--",
+                                  ":!*.md", ":!*.rst", ":!*.txt")
+            if code not in (0, 1):
+                raise ValueError("Recherche du fichier cité impossible.")
+            self._nommes[root, nom] = code == 0
         return self._nommes[root, nom]
 
     @staticmethod
@@ -1648,23 +1689,13 @@ class CoordinationService:
                 analysis += f", documents relus le {lue:%d/%m/%Y}"
         waiting = last is not None and last["decision"] is None
         proposed = last["payload"].get("method") or [] if waiting else []
-        ecarts, changes = (), 0
+        changes = 0
         if root and items:
             if reread or (project_id, root) not in self._changes:
                 self._changes[project_id, root] = self._documents_changes(project_id, root)
             changes = self._changes[project_id, root]
         listing = listing or (self._listing(root) if root else None)
-        couvert = self._couverture(project_id, items, root, reread, runs=runs, cadrages=framings)
-        if listing:
-            try:
-                attente = self._en_attente(runs)
-            except Exception:  # vue informative : sans cette lecture, le fichier reste dit absent
-                attente = set()
-            try:
-                ecarts = method.incoherences(items, runs, *listing, cree=lambda nom: self._nomme_par_le_code(root, nom, reread),
-                                             attente=attente)
-            except Exception:  # vue informative : une lecture impossible ne la casse pas
-                ecarts = ()
+        couvert, ecarts, registre = self._suivi_g3(project_id, root, items, runs, framings, listing, reread)
         # Présence d'une livraison : True, False ou None (non vérifiable, dit par une marque explicite).
         present = {r["id"]: self._dans_le_projet(r) for r in runs if r["state"] == "delivered"}
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
@@ -1703,7 +1734,7 @@ class CoordinationService:
             suivi = {cle: t for c in couvert.values() for cle, t in c.get("traces", {}).items()}
             indisponibles = next(iter(couvert.values()), {}).get("sources_indisponibles", [])
         return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "couverture": couverture,
-                "suivi_exigences": suivi, "sources_indisponibles": indisponibles,
+                "suivi_exigences": suivi, "sources_indisponibles": indisponibles, "ecarts_exigences": registre,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),

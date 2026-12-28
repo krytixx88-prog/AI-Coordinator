@@ -246,6 +246,52 @@ def test_a_mission_that_improves_is_not_called_stuck(world):
     assert all(r['etat'] in ('ouvert', 'inconnu', 'levé') for r in found['ecarts'])
 
 
+def test_authorised_corrections_follow_only_their_requirement_across_restart(world, monkeypatch):
+    from agents import keep
+    from ai_coordinator_gui.services.coordination import CoordinationService
+
+    text = 'add fonctionne'
+    (world.root / 'EXIGENCES.md').write_text(f'- {text}\n- Exporter les dates\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'EXIGENCES.md')
+    sh(world.root, 'commit', '-m', 'Exigences')
+    control = said()
+    control['criteria'][0]['status'] = 'unmet'
+    dev, judge = Writer(), Judge(control, control, control)
+    payload = {field: [] for field in world.store.FRAMING_FIELDS}
+    payload.update(objective='Clarifier add', acceptance=[text], lots=['Calcul'], method=['route | ajouter | ici | Calcul'])
+    framing = world.store.add_framing(world.project, 'Calcul', payload)
+    world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [dev, judge])
+    chain = desk.engine
+    run_id = chain.create(framing, world.root)
+    statements = desk._enonces(str(world.root))
+    keep(desk._registre_path(world.project, framing),
+         {e['cle']: e | {'etat': 'reprise', 'cible': 'M1'} for e in statements})
+    assert chain.execute(run_id) == 'attention'
+    run = desk.runs.run(run_id)
+    assert len(dev.asked) == len(judge.asked) == MAX_CORRECTIONS + 1
+    rows = {r['valeur']: r for r in chain.gaps(run)['ecarts'] if r['genre'] == 'exigence'}
+    gap = rows[text]
+    assert gap['etat'] == 'stagnant' and [a['correction'] for a in gap['corrections']] == [1, 2]
+    assert rows['Exporter les dates']['etat'] == 'inconnu' and 'corrections' not in rows['Exporter les dates']
+    assert all(sent(prompt.removesuffix(orchestrator.NEW_APPROACH))['exigences'] == [gap['id']] for prompt in dev.asked[1:])
+    before = desk.runs.calls(run_id), desk.runs.events(run_id)
+    restarted = CoordinationService(world.store, desk.data_dir, [dev, judge])
+
+    def locked(*_):
+        raise PermissionError('registre occupé')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(restarted, '_registres', locked)
+        partial = restarted.ecarts_mission(run_id)
+        saved, = [r for r in partial['ecarts'] if r['id'] == gap['id']]
+        assert partial['illisibles'] and saved['etat'] == 'inconnu' and saved['corrections'] == gap['corrections']
+    for _ in range(2):
+        assert gap in restarted.ecarts_mission(run_id)['ecarts']
+    assert before == (restarted.runs.calls(run_id), restarted.runs.events(run_id))
+    assert len(restarted.runs.runs(world.project)) == 1
+
+
 def test_the_history_of_a_mission_led_by_an_earlier_release_is_rebuilt(world):
     chain, run_id = mission(world, Writer(), Judge(*[said(issue(p)) for p in ('Total faux.', 'Nom coupé en deux.', 'Encodage refusé ici.')]))
     chain.execute(run_id)

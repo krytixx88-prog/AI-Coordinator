@@ -629,16 +629,153 @@ def gaps_key(run, steps, events=()):
     return json.dumps(data, sort_keys=True, ensure_ascii=False)
 
 
-def gaps(run, steps, events=(), *, stalled=None):
+def requirement_gaps(project_id, covered, items, runs, inconsistencies):
+    """Project part of the register, replayed from the approved attachments and the current proof reader.
+
+    One owner per statement, even with several objectives. An omission belongs to the project's takeover,
+    never to whichever mission happened to run last. Only a proved trace can mark a requirement corrected.
+    """
+    import method
+
+    rows = {}
+    damaged = int(covered is None) + int(inconsistencies is None)
+    by_id = {i['id']: i for i in items}
+    missions = {r['framing_id']: r['id'] for r in runs if r.get('project_id') == project_id}
+
+    def record(genre, key, value, cause, action, criteria, links=(), state='ouvert', reason='', proof=None):
+        ident = genre + ':' + sha256(json.dumps([project_id, key], ensure_ascii=False).encode()).hexdigest()[:24]
+        elements = list(dict.fromkeys(link['element'] for link in links))
+        owners = [link for link in links if link.get('cadrage') in missions and link.get('engagement')]
+        owner = min(owners, key=lambda link: link.get('conformite') == 'conforme', default=None)
+        priorities, seen = [], set()
+        for element in elements:
+            item = by_id.get(element)
+            while item and item['id'] not in seen and item.get('priority') is None and not item.get('priority_text'):
+                seen.add(item['id'])
+                item = by_id.get(item.get('parent'))
+            if item and item.get('priority') is not None:
+                priorities.append(item['priority'])
+        priority = min(priorities, default=None)
+        dependencies = [d for link in links for d in link.get('dependances', ())]
+        if genre == 'exigence':
+            if priority is None:
+                priority = method.priorite_de(value)
+            dependencies.extend(method.dependances_de(value))
+        rows[ident] = {'id': ident, 'genre': genre, 'valeur': clean(value), 'cause': cause, 'etat': state,
+                       'raison': clean(reason), 'preuve': proof, 'prise_en_charge': action,
+                       'mission': missions[owner['cadrage']] if owner else None, 'elements': elements,
+                       'objectifs': list(dict.fromkeys(link['objectif'] for link in links if link.get('objectif'))),
+                       'priorite': priority, 'dependances': list(dict.fromkeys(dependencies)),
+                       'criteres': list(dict.fromkeys(clean(c) for c in criteria))}
+        return rows[ident]
+
+    traces, missing = {}, set()
+    for phase in (covered or {}).values():
+        traces.update(phase['traces'])
+        missing.update(phase.get('sources_indisponibles', ()))
+    # A missing document cannot erase an approved statement, even on the first reading after a restart.
+    for item in items:
+        for d in item.get('enonces', ()):
+            if d['cle'] not in traces:
+                traces[d['cle']] = d | {'document': 'indisponible', 'restants': [d['texte']]}
+    disputed = {issue['element'] for issue in inconsistencies or ()}
+    for key, trace in traces.items():
+        document, links = trace['document'], trace.get('liens', [])
+        if document == 'exclue' and not trace.get('contradiction'):
+            continue
+        reason = next((link['raison'] for link in links if link.get('raison')), '')
+        criteria = trace['restants'] or [trace['texte']]
+        state, proof = 'ouvert', None
+        if document == 'indisponible':
+            cause, action, state = 'source indisponible', 'documentation', 'inconnu'
+            criteria = ['Retrouver la source ou justifier son évolution par une décision validée.']
+        elif trace.get('contradiction'):
+            cause, action = 'décision à vérifier', 'reprise'
+            criteria = ['Rapprocher les versions et confirmer la décision applicable.']
+        elif trace.get('decision', {}).get('attente'):
+            cause, action, state = 'exigence différée', 'reprise', 'inconnu'
+            reason = trace['decision']['attente']
+        elif not links or any(link['element'] not in by_id or link.get('etat') == 'retiré' for link in links):
+            cause, action = 'rattachement manquant', 'reprise'
+            criteria = ['Valider le rattachement ou une exclusion motivée.']
+        elif any(link['element'] in disputed for link in links):
+            cause, action, state = 'référentiel incohérent', 'vérification', 'inconnu'
+        elif trace['conformite'] == 'conforme' and not trace['restants'] and inconsistencies is not None and all(
+                link.get('conformite') == 'conforme' and link.get('preuves') and (link.get('verifications') or link.get('ecarts_leves'))
+                for link in links):
+            cause, action, state = 'exigence vérifiée', 'vérification', 'corrigé'
+            criteria = [c for link in links for c in link['criteres']]
+            proof = {'commit': links[0].get('rapprochement') or links[0]['revision'],
+                     'source': 'rapprochement' if links[0].get('rapprochement') else 'vérification et contrôle',
+                     'resultat': 'passed', 'provenance': [p for link in links for c in link['preuves'] for p in c['provenance']]}
+        elif trace['conformite'] == 'non conforme':
+            cause, action = 'critère non satisfait', 'correction'
+        else:
+            cause, action, state = 'preuve insuffisante', 'vérification', 'inconnu'
+        row = record('exigence', key, trace['texte'], cause, action, criteria, links, state, reason, proof)
+        row['cle'] = key
+        row['source'] = clean(trace['source'])
+        row['criteres_mission'] = list(dict.fromkeys(
+            c for link in links if link.get('mission') == row['mission'] and link.get('engagement')
+            for c in link.get('criteres', ()) if not link.get('partage') or key in c or c.casefold() == trace['texte'].casefold()
+        )) if action in ('correction', 'vérification') else []
+    for source in sorted(missing):
+        # A diagnostic may start with the changing revision of an unreadable document.
+        key = re.sub(r'^[0-9a-f]{40,64}:', '', source)
+        record('source', key, source, 'source indisponible', 'documentation',
+               ['Rétablir la lecture de la source et vérifier ses exigences.'], state='inconnu')
+    for issue in inconsistencies or ():
+        element = issue['element']
+        links = [method.rattachement(by_id[element], by_id)] if element in by_id else []
+        key = [element, issue['type'], issue['detail']]
+        if issue['type'] in ('source_absente', 'source_en_attente'):
+            key = [element, 'source', issue['detail'].partition(' »')[0]]
+        record('référentiel', key, issue['detail'], issue['type'], issue['action'],
+               ['Vérifier la cohérence du référentiel avec le dépôt et les livraisons.'], links)
+    return {'ecarts': list(rows.values()), 'illisibles': damaged}
+
+
+def gaps(run, steps, events=(), *, stalled=None, requirements=None):
     """One RunStore mission. A control proves a report, never a successful execution. No external action.
 
     The historical stop and the current advice of Orchestrator.stalled are separate: only the journal proves a stop.
     """
     key = gaps_key(run, steps, events)
     found = deepcopy(_gaps(key))
+    attempts = found.pop('tentatives')
     controls, verdict = found.pop('controles'), found.pop('verdict')
     if stalled and controls:
         found['stagnation_controle'] = stalled({'controls': controls, 'review': {'verdict': verdict}})
+    if requirements is not None:
+        found['illisibles'] += requirements['illisibles']
+        points = {p['id']: p for p in found['ecarts'] if p['genre'] == 'critère'}
+        for row in requirements['ecarts']:
+            if not row['mission'] or row['mission'] != run.get('id'):
+                continue
+            row = deepcopy(row)
+            if row['id'] in attempts:
+                row['corrections'] = attempts[row['id']]
+            # Only the existing chain of real corrections can establish stagnation, never repeated readings.
+            for criterion in row.get('criteres_mission', ()):
+                point = points.get(_gap_id('critère', _words(criterion).casefold()))
+                if point and point['etat'] == 'stagnant' and row['etat'] != 'corrigé' and (
+                        [a['avant'] for a in row.get('corrections', [])[-2:]] == point['versions'][:-1]):
+                    row.update(etat='stagnant', versions=point['versions'], cause='critère non satisfait',
+                               prise_en_charge='correction')
+                    break
+            if found['illisibles'] and row['etat'] == 'corrigé':
+                row.update(etat='inconnu', preuve=None, cause='preuve insuffisante', raison='Lecture incomplète.')
+            found['ecarts'].append(row)
+        if requirements['illisibles']:
+            # While a register is locked, keep at least the links already saved with this mission.
+            known = {row['id'] for row in requirements['ecarts']}
+            for ident, fixes in attempts.items():
+                if ident not in known:
+                    found['ecarts'].append({'id': ident, 'genre': 'exigence', 'valeur': ident, 'mission': run['id'],
+                                            'etat': 'inconnu', 'cause': 'registre indisponible', 'preuve': None,
+                                            'raison': 'Rattachement à relire.', 'prise_en_charge': 'reprise',
+                                            'priorite': None, 'dependances': [], 'corrections': fixes,
+                                            'criteres': ['Relire le registre et les preuves.'], 'criteres_mission': []})
     return found
 
 
@@ -821,6 +958,15 @@ def _gaps(key):
             break
         chain.append(before)
     latest = chain[:3][::-1]
+    attempts = {}
+    for after in reversed(chain[:-1]):
+        before, number, _ = links[after]
+        ids = corrections[number].get('exigences', [])
+        if not isinstance(ids, list) or not all(isinstance(i, str) and re.fullmatch(r'exigence:[a-f0-9]{24}', i) for i in ids):
+            damaged += 1
+            continue
+        for ident in dict.fromkeys(ids):
+            attempts.setdefault(ident, []).append({'correction': number, 'avant': before, 'apres': after})
     for ident, points in sorted(history.items()):
         defects = [p for p in points.values() if p['etat'] != 'corrigé']
         if not defects:
@@ -869,7 +1015,7 @@ def _gaps(key):
         if files & earlier:
             contradictions.append({'corrections': [previous, last], 'fichiers': sorted(map(clean, files & earlier)),
                                    'revenus': returned, 'corriges': reversed_points})
-    return {'ecarts': rows, 'contradictions': contradictions, 'illisibles': damaged, 'arret': data['stop'],
+    return {'ecarts': rows, 'contradictions': contradictions, 'illisibles': damaged, 'arret': data['stop'], 'tentatives': attempts,
             'controles': list(controls.values()) if commit == head and head in controls else [],
             'verdict': review.get('verdict'), 'stagnation_controle': ''}
 
