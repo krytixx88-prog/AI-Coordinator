@@ -381,6 +381,36 @@ def test_a_documentation_counts_only_through_the_code_that_reads_it(tmp_path):
     assert orchestrator.choisir_tests(root, []) == {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
 
 
+def test_documentation_counts_only_for_the_path_actually_named(tmp_path):
+    root = tree(tmp_path, {
+        'requirements/README.md': '# Dépendances\n',
+        'docs/fr/guide.md': 'Bonjour', 'docs/en/guide.md': 'Hello',
+        'test_fr.py': "from pathlib import Path\ndef test_fr(): assert Path('docs/fr/guide.md').read_text()\n",
+        'docs/tools/reader.py': "from pathlib import Path\nguide = Path(__file__).parent / '../fr/guide.md'\n",
+        'test_reader.py': 'import docs.tools.reader\n',
+    })
+    assert orchestrator.choisir_tests(root, ['requirements/README.md'])['tests'] == []
+    unused = orchestrator.choisir_tests(root, ['docs/en/guide.md'])
+    assert unused['portee'] == 'liees' and unused['tests'] == []
+    assert orchestrator.choisir_tests(root, ['docs/fr/guide.md'])['tests'] == ['test_fr.py', 'test_reader.py']
+
+
+@pytest.mark.parametrize('package, call', [
+    ('pkg', "import_module('.base', __package__)"),
+    ('pkg/sub', "import_module('..base', package=__package__)"),
+    ('other', "import_module('.base', 'pkg')"),
+])
+def test_chain_of_imports_keeps_the_package_of_dynamic_relative_imports(tmp_path, package, call):
+    root = tree(tmp_path, {
+        'pkg/__init__.py': '', 'pkg/base.py': 'X = 2\n', 'other/base.py': 'X = 0\n',
+        f'{package}/__init__.py': '', f'{package}/api.py': f'from importlib import import_module\nbase = {call}\n',
+        'test_base.py': 'import pkg.base\n', 'test_api.py': f"import {package.replace('/', '.')}.api\n",
+        'test_other.py': 'import other.base\n',
+    })
+    choice = orchestrator.choisir_tests(root, ['pkg/base.py'])
+    assert choice['portee'] == 'elargie' and choice['tests'] == ['test_api.py', 'test_base.py']
+
+
 def test_a_chain_of_imports_widens_to_every_concerned_test_and_no_other(tmp_path):
     root = tree(tmp_path, PROJET)
     chosen = orchestrator.choisir_tests(root, ['pkg/base.py'])
@@ -416,6 +446,17 @@ def test_short_names_and_same_named_modules_are_told_apart(tmp_path):
     assert orchestrator.choisir_tests(root, ['two/util.py'])['tests'] == ['test_two.py']
 
 
+def test_short_names_never_match_the_tail_of_another_dotted_name(tmp_path):
+    root = tree(tmp_path, {
+        'client.py': '', 'test_http.py': 'import http.client\nconn = http.client.HTTPConnection\n',
+        'a/__init__.py': '', 'a/util.py': '', 'b/a/util.py': '',
+        'test_a.py': "MODULE = 'a.util'\n", 'test_b.py': 'import b.a.util\n',
+    })
+    choice = orchestrator.choisir_tests(root, ['client.py'])
+    assert choice['portee'] == 'entiere' and 'client.py' in choice['raison']
+    assert orchestrator.choisir_tests(root, ['a/util.py'])['tests'] == ['test_a.py']
+
+
 def test_nested_paths_and_a_src_layout_resolve_their_modules(tmp_path):
     root = tree(tmp_path, {'src/app/__init__.py': '', 'src/app/core/__init__.py': '', 'src/app/core/engine.py': 'def run():\n    pass\n',
                            'src/app/core/api.py': 'from .engine import run\nfrom ..core import engine\n',
@@ -447,6 +488,19 @@ def test_each_critical_change_imposes_the_whole_suite_even_with_covered_files(tm
     chosen = orchestrator.choisir_tests(root, fichiers, jalon=jalon)
     assert chosen['portee'] == 'entiere' and cause in chosen['raison'] and chosen['raison'].startswith('Suite entière')
     assert chosen['tests'] == every_test(root) and all((root / t).is_file() for t in chosen['tests'])
+
+
+@pytest.mark.parametrize('changed', ['requirements/base.txt', 'requirements/dev/test.in', 'authorization.py'])
+def test_critical_changes_include_split_requirements_and_authorization(tmp_path, changed):
+    root = tree(tmp_path, {
+        'requirements.txt': '-r requirements/base.txt\n', 'requirements/base.txt': 'pytest\n',
+        'requirements/dev/test.in': 'pytest\n', 'authorization.py': 'def can_delete(user): return user.is_admin\n',
+        'test_authorization.py': 'import authorization\n', 'test_other.py': 'def test_other(): pass\n',
+    })
+    for files in ([changed], ['test_other.py', changed]):
+        choice = orchestrator.choisir_tests(root, files)
+        assert choice['portee'] == 'entiere' and choice['tests'] == every_test(root)
+        assert changed in choice['raison']
 
 
 def test_an_unreadable_python_file_is_never_taken_for_an_absence_of_dependency(tmp_path, monkeypatch):
@@ -519,6 +573,21 @@ def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_user
     # « auto » remains the discovery, whatever was shown.
     service.confirm('f', 'p', root, 'auto', ('python -m pytest -q', True))
     assert made[-1][1]['commandes_personnelles'] is False and saved(service)['p']['origine'] == 'automatique'
+
+
+@pytest.mark.parametrize('modified', [False, True])
+def test_retyping_the_same_suggestion_preserves_the_manual_choice(tmp_path, monkeypatch, modified):
+    from types import SimpleNamespace
+    from ai_coordinator_gui.views.scoping_view import ScopingView
+
+    service, made = coordination(tmp_path, monkeypatch)
+    text = 'python -m pytest -q'
+    field = SimpleNamespace(text=lambda: text, isModified=lambda: modified)
+    view = SimpleNamespace(_projet=SimpleNamespace(coordination_id='p'), commandes_edit=field,
+                           _suggestion=('p', text, False))
+    service.confirm('f', 'p', str(tmp_path), field.text(), ScopingView._prerempli(view))
+    assert made[-1][0] == [SUGGEREE] and made[-1][1]['commandes_personnelles'] is modified
+    assert service.suggestion('p', str(tmp_path)) == (text, modified)
 
 
 def test_an_old_record_without_provenance_is_personal_and_an_unavailable_one_is_said_not_replaced(tmp_path, monkeypatch):
@@ -650,6 +719,37 @@ def supplied(monkeypatch, *answers):
 
 def verify(engine, run, root):
     return engine._verify_in(None, run, root, *engine._planned(run, root), orchestrator.Control(), None)
+
+
+@pytest.mark.parametrize('config, content', [
+    ('pytest.ini', '[pytest]\npython_files = test_*.py check_*.py\n'),
+    ('pyproject.toml', '[tool.pytest.ini_options]\npython_files = ["test_*.py", "check_*.py"]\n'),
+    ('setup.cfg', '[tool:pytest]\npython_files =\n    test_*.py\n    check_*.py\n'),
+])
+def test_module_keeps_configured_pytest_files_through_command_selection(tmp_path, monkeypatch, config, content):
+    root = tree(tmp_path, {
+        config: content, 'calc.py': 'X = 2\n',
+        'test_calc.py': 'import calc\ndef test_positive(): assert calc.X > 0\n',
+        'check_total.py': 'import calc\ndef test_total(): assert calc.X == 1\n',
+        'check_other.py': 'def test_other(): pass\n', 'excluded_test.py': 'import calc\n',
+    })
+    chosen = orchestrator.choisir_tests(root, ['calc.py'])
+    assert chosen['portee'] == 'liees' and chosen['tests'] == ['check_total.py', 'test_calc.py']
+    assert orchestrator.choisir_tests(root, ['check_other.py'])['tests'] == ['check_other.py']
+    engine, run = selection_engine(root)
+    seen = supplied(monkeypatch, {'status': 'passed'})
+    engine._start_selection(run, PREVISION, root)
+    verify(engine, run, root)
+    assert seen == [(root, [*SUGGEREE, '--rootdir=.', 'check_total.py', 'test_calc.py'])]
+
+
+def test_configured_test_names_remain_safe_when_a_choice_is_restored(tmp_path):
+    root = tree(tmp_path, {'pytest.ini': '[pytest]\npython_files = check_*.py\n',
+                           'check_sum.py': 'def test_sum(): pass\n'})
+    chosen = orchestrator.choisir_tests(root, ['check_sum.py'])
+    assert orchestrator._valid_choice(chosen) and chosen['tests'] == ['check_sum.py']
+    for path in ('../check_sum.py', '/check_sum.py', 'C:/check_sum.py', '--option.py', 'check_sum.txt'):
+        assert not orchestrator._valid_choice({**chosen, 'tests': [path]})
 
 
 def test_selection_precedes_collection_and_keeps_the_general_command(tmp_path, monkeypatch):

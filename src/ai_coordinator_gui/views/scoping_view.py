@@ -1081,7 +1081,9 @@ class ScopingView(QWidget):
                      suite="Ensuite : son avis s'ajoute sous la proposition. À vous de décider.")
 
     def _prerempli(self) -> tuple[str, bool] | None:
-        """Ce qui a été prérempli pour ce projet : le service en déduit si la commande confirmée est personnelle."""
+        """Une saisie manuelle reste personnelle même si elle reproduit la suggestion."""
+        if self.commandes_edit.isModified():
+            return self.commandes_edit.text(), True
         if self._suggestion is None or self._projet is None or self._suggestion[0] != self._projet.coordination_id:
             return None
         return self._suggestion[1], self._suggestion[2]
