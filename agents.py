@@ -620,6 +620,12 @@ _GRATUIT = re.compile(rf"\bgratuit(?:e|s|es|ement)?\b|\bgratos\b|\b{_NOM_IA}\s+(
 _PAYANT = re.compile(r"\bpayant(?:e|s|es)?\b|\bpa(?:yer|yez|yees?|yes?|ient|ies?)\b|\bdepens(?:er|ez)\b"
                      r"|\bne\s+(?:te\s+|vous\s+|nous\s+)?depens\w*"      # « Ne dépense pas un centime »
                      r"|\b(?:aucune?s?|pas de|zero|sans)\s+depenses?\b")
+# Only an extra expense refused (« aucune dépense supplémentaire », « sans frais en plus »): the agents already allowed
+# stay usable, and no pay-per-use credit is ever engaged anyway (read_limits, AgentError 'cost'). Masked before the
+# clause is read, so a free or paid agent named beside it still decides (« …, uniquement des IA gratuites » requires).
+_SUPPLEMENT = re.compile(r"\b(?:depenses?|frais|couts?)\s+(?:supplementaires?|additionnel(?:le)?s?|en plus\b"
+                         r"|de plus\b(?!\s+(?:de\b|d'|que?\b|qu'|\d)))"
+                         r"|\bdepens\w*\s+rien\s+(?:de|en)\s+plus\b")
 # What the product to build is or shows, never a wish about the agents of this work.
 _OBJET = (r"(?:pages?|boutons?|sites?|applications?|applis?|apps?|ecrans?|menus?|champs?|fenetres?|interfaces?|produits?"
           r"|logiciels?|offres?|formulaires?|tableaux?|listes?|onglets?|rapports?|messages?|textes?|titres?|sections?"
@@ -720,6 +726,7 @@ def _voeu_proposition(c):
     """'exigence', 'preference', 'leve', 'ambigu' or '' for one clause: its subject, sense and strength."""
     for motif in _PRODUIT_MASQUE:
         c = motif.sub(' objet ', c)
+    c = _SUPPLEMENT.sub(' ', c)
     gratuit, payant = _GRATUIT.search(c), _PAYANT.search(c)
     travail = _SUJET_TRAVAIL.search(c)
     nie = _NIE.search(c)
