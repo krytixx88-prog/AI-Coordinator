@@ -1539,6 +1539,83 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIs(self.win.stack.currentWidget(), self.win.missions_view)
         self.assertGreater(self.win.missions_view._events, 0)
 
+    def test_structure_separe_couverture_et_preuves_sur_le_meme_element(self) -> None:
+        from PySide6.QtWidgets import QLabel
+        from agents import keep
+        from ai_coordinator_gui.widgets.disclosure_row import DisclosureRow
+        from test_telemetrie import commit, passing
+
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        view = self.win.structure_view
+        texte = "add fonctionne"
+        head = commit(self.root, "EXIGENCES.md", f"- {texte}\n")
+
+        def afficher(ident):
+            data = service.structure(key, root=str(self.root))
+            view.update_structure(self.vm.get_active_project(), data)
+            view.tree.setCurrentItem(next(i for i in view._items() if view._node(i)["id"] == ident))
+            suivi, = view.detail.widget().findChildren(DisclosureRow)
+            suivi.set_expanded(True)
+            return "\n".join(w.text() for w in suivi.body_widget.findChildren(QLabel))
+
+        avant = list(self.agent.calls)
+        self.assertIn("rattachement manquant", afficher("exigences"))
+        self.assertIn("Couverture documentaire incomplète", view.analysis.text())
+        payload = {field: [] for field in service.store.FRAMING_FIELDS}
+        payload.update(objective="Calcul", acceptance=[texte], lots=["Somme"], method=["route | ajouter | ici | Somme"])
+        framing = service.store.add_framing(key, "Calcul", payload)
+        e, = service._enonces(str(self.root))
+        keep(service._registre_path(key, framing), {e["cle"]: e | {"etat": "reprise", "cible": "M1"}})
+        service.store.decide_framing(framing, "approved", "Moi", "ok")
+        self.assertIn("preuve insuffisante", afficher("M1"))
+        self.assertIn("Couverture documentaire complète", view.analysis.text())
+        self.assertIn("Conformité fonctionnelle · 1 inconnue", view.analysis.text())
+
+        mission = service.engine.create(framing, self.root)
+        service.runs.update_run(mission, state="suspended", message="Quota épuisé.")
+        self.assertIn("Motif de l’attente · Quota épuisé.", afficher("M1"))
+        for step in service.runs.steps(mission):
+            if step["kind"] in ("development", "correction"):
+                service.runs.update_step(step["id"], state="completed" if step["kind"] == "development" else "skipped")
+        review = {"commit": head, "verdict": "approved", "issues": [],
+                  "criteria": [{"criterion": texte, "status": "met", "evidence": "test_calc.py"}]}
+        service.runs.update_run(mission, state="delivered", review=review,
+                                tests={"commit": head, "results": [passing("test_calc.py")]})
+        detail = afficher("M1")
+        for attendu in ("Cible · add fonctionne", "EXIGENCES.md:1", "écart corrigé", head[:12], mission[:8], "test_calc.py"):
+            self.assertIn(attendu, detail)
+        self.assertNotIn("Écart restant", detail)
+        self.assertIn("Conformité fonctionnelle · 1 conforme", view.analysis.text())
+        # L'arbre métier ne change pas. Le détail sélectionné doit perdre son ancien succès.
+        service.runs.update_run(mission, review=review | {"commit": "ancienne"})
+        detail = afficher("M1")
+        self.assertIn("périmée", detail)
+        self.assertIn("À satisfaire · add fonctionne", detail)
+        self.assertNotIn("écart corrigé", detail)
+        with patch.object(service, "_registres", side_effect=PermissionError("occupé")):
+            data = service.structure(key, root=str(self.root))
+            view.update_structure(self.vm.get_active_project(), data)
+            self.assertIn("Suivi incomplet", view.analysis.text())
+            self.assertIn("Couverture documentaire inconnue", view.analysis.text())
+            self.assertTrue(view.bar.isHidden())
+            self.assertIsNone(data["suivi_exigences"])
+        self.assertIn("périmée", afficher("M1"))
+        self.assertEqual(self.agent.calls, avant)
+
+    def test_structure_signale_la_source_illisible_meme_sans_enonce(self) -> None:
+        from PySide6.QtWidgets import QLabel
+        from test_telemetrie import commit
+
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        commit(self.root, "EXIGENCES.md", "")
+        data = service.structure(key, root=str(self.root))
+        view = self.win.structure_view
+        view.update_structure(self.vm.get_active_project(), data)
+        self.assertEqual(data["couverture"], "incomplete")
+        self.assertIn("Lecture des sources incomplète", view.analysis.text())
+        self.assertNotIn("0 section", view.analysis.text())
+        self.assertIn("EXIGENCES.md", "\n".join(w.text() for w in view.ecarts.body_widget.findChildren(QLabel)))
+
     def test_structure_propose_des_cartes_contextuelles_sans_ia(self) -> None:
         from ai_coordinator_gui.widgets.action_card import ActionCard
 

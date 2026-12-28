@@ -136,12 +136,133 @@ def sans_appui(texte, appui):
     return [p for p in morceaux if len({m[:6] for m in _mots(p)} & dits) * 2 < len(_mots(p))] if len(morceaux) > 1 else []
 
 
-def inventaire(root):
-    """Every statement of the founding documents of the current version."""
-    from framing_sources import blobs, documents_fondateurs
-    retenus = documents_fondateurs(root)
-    contenus = blobs(root, [oid for _, oid, _ in retenus])
-    return [e for chemin, oid, phase in retenus for e in enonces(chemin, contenus[oid].decode('utf-8', 'replace'), phase)]
+PASSAGE = re.compile(r"\b(?:vision (?:initiale|consolidée)|fondements?|fondations?|cahier des charges|référentiel consolidé|post[ _-]*v1\b|"
+                     r"(?:d[ée]cisions?|arbitrages?|exigences?) (?:de l['’])?(?:utilisateur|valid[ée]|approuv[ée]|accept[ée])|"
+                     r"approved decisions?|initial vision)", re.I)
+IDENTIFIANT = re.compile(r'^\s*[*`\[]*([A-Z]+(?:-?[0-9]+)(?:-[A-Z0-9]+)*)\b')
+
+
+class Inventaire(list):
+    """Iteration stays limited to current statements for classification and mission prompts."""
+
+    def __init__(self, revision):
+        super().__init__()
+        self.revision = revision
+        self.manifeste = {}
+        self.historique = []
+        self.missing = []
+        self.contradictions = []
+        self.decisions = []
+
+
+def _rapprocher(inventaire):
+    """Preserve both keys. Shared wording or a written id is a lead, never authority to retire a rule."""
+    identifiants, mots = defaultdict(list), defaultdict(list)
+    for e in inventaire:
+        mots[e['section'], e['texte']].append(e)
+        if ident := IDENTIFIANT.match(e['texte']):
+            identifiants[ident[1]].append(e)
+    for groupe in identifiants.values():
+        if len({e['texte'] for e in groupe}) > 1:
+            inventaire.contradictions.append([e['cle'] for e in groupe])
+    for a, b in rapprochements(inventaire):
+        paire = [a['cle'], b['cle']]
+        if paire not in inventaire.contradictions:
+            inventaire.contradictions.append(paire)
+    for ancien in inventaire.historique:
+        candidats = mots[ancien['section'], ancien['texte']]
+        if not candidats and (ident := IDENTIFIANT.match(ancien['texte'])):
+            candidats = identifiants[ident[1]]
+        if len(candidats) == 1:
+            actuel = candidats[0]
+            ancien['rapprochement'] = actuel['cle']
+            ancien['evolution'] = 'déplacé' if ancien['texte'] == actuel['texte'] else 'modifié'
+        else:
+            ancien['evolution'] = 'à vérifier'
+
+
+def _decisions(cadrages):
+    """Replay the approved reference, including its reasons for removal and choices outside method lines."""
+    import method
+    approuves = {}
+    for f in cadrages:
+        if f['decision'] == 'approved' and approuves.setdefault(f['id'], f) != f:
+            raise ValueError(f'Cadrages approuvés contradictoires : {f["id"]}')
+    for item in method.reference(approuves.values()):
+        for trace in item['history']:
+            f = approuves[trace['framing']]
+            yield trace | {'element': item['id'], 'raison': f.get('reason', '')}
+    for f in approuves.values():
+        raison = f.get('reason') or ''
+        choix = raison.splitlines()[1:] if f['payload'].get('questions') else []
+        choix = choix or f['payload'].get('decisions', [])
+        if not isinstance(choix, list) or not all(isinstance(t, str) and t.strip() for t in choix):
+            raise ValueError(f'Décisions illisibles : {f["id"]}')
+        for texte in dict.fromkeys(choix):
+            yield {'action': 'arbitrage', 'framing': f['id'], 'at': f['decided_at'], 'text': texte, 'raison': raison}
+
+
+def inventaire(root, *, attendus=(), cadrages=()):
+    """Pinned local corpus. A missing source or a disappearance is never an approved withdrawal."""
+    import framing_sources as sources
+    revision, documents = sources.inventaire(root, archives=True)
+    resultat = Inventaire(revision)
+    attendus = set(attendus)
+    partiel = sources._git(root, 'rev-parse', '--is-shallow-repository').stdout.strip()
+    if partiel not in (b'true', b'false'):
+        raise ValueError('Profondeur de l’historique Git inconnue')
+    if partiel == b'true':
+        resultat.missing.append('Historique Git partiel')
+    vus, anciens, courants = {}, set(), set()
+    for commit, chemin, oid, phase, actuel, data in sources.corpus(root, revision, documents):
+        ref = f'{commit}:{chemin}'
+        try:
+            texte = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            resultat.missing.append(f'{ref} : texte UTF-8 illisible')
+            continue
+        if not texte.strip() or '\x00' in texte:
+            if phase or chemin in attendus:
+                resultat.missing.append(f'{ref} : document vide ou binaire')
+            continue
+        if chemin in attendus and not phase:
+            phase = 'exigences'
+        if not phase and not PASSAGE.search(texte):
+            continue
+        if actuel:
+            resultat.missing.extend(sources.liens_absents(chemin, texte, documents))
+        elements = enonces(chemin, texte, phase or 'exigences')
+        if not phase:   # Keep the whole paragraph, including sentences after the decision, not the entire work log.
+            lignes = {e['ligne'] for e in elements if PASSAGE.search(e['section']) or PASSAGE.search(e['texte'])}
+            elements = [e for e in elements if e['ligne'] in lignes]
+        if not elements:
+            if phase:
+                resultat.missing.append(f'{ref} : aucun énoncé lisible')
+            continue
+        resultat.manifeste[ref] = sources.manifeste_document(oid, sources._decouper(data))
+        if actuel:
+            courants.add(chemin)
+        elif chemin not in documents:
+            anciens.add(chemin)
+        for e in elements:
+            place = e['cle'], e['section']
+            if place in vus:
+                precedent = vus[place]
+                if precedent['ligne'] != e['ligne']:
+                    precedent.setdefault('positions', {}).setdefault(e['ligne'], ref)
+                continue
+            vus[place] = e
+            e.update(revision=commit, oid=oid, empreinte=sources.empreinte(e))
+            (resultat if actuel else resultat.historique).append(e)
+    _rapprocher(resultat)
+    sans_suite = {e['source'] for e in resultat.historique if e['evolution'] == 'à vérifier'}
+    for chemin in sorted((attendus - courants) | (anciens & sans_suite)):
+        resultat.missing.append(f'{chemin} : source courante indisponible')
+    if not resultat:
+        resultat.missing.append('Aucun document fondateur courant lisible')
+    resultat.missing = list(dict.fromkeys(resultat.missing))
+    resultat.decisions = list(_decisions(cadrages))
+    return resultat
 
 
 def lots(elements, limite=LOT_MAX):
@@ -350,7 +471,9 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
     connus = {i['id']: i['text'] for i in items if i['state'] != 'retiré'}
     numeros = {e['cle']: f'R{n}' for n, e in enumerate(elements, 1)}
     path = Path(avancement) if avancement else None
-    memoire = load_kept(path) or {} if path else {}
+    memoire = load_kept(path) if path else {}
+    if memoire is None:
+        raise ValueError('Lecture interrompue : avancement illisible')
 
     def poser(regles, lot, fort, **plus):
         nonlocal appels
@@ -387,7 +510,7 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
         for e in groupe:
             registre[e['cle']] = {'etat': 'reprise', 'cible': ref}
     for e in elements:
-        registre[e['cle']] |= {k: e[k] for k in ('cle', 'source', 'ligne', 'section', 'phase', 'texte')}
+        registre[e['cle']] |= {k: e[k] for k in ('cle', 'source', 'ligne', 'section', 'phase', 'texte', 'revision', 'oid', 'empreinte') if k in e}
     clairs = en_clair([c['constat'] for c in contradictions], elements, {**connus, **{k: n['texte'] for k, n in nouveaux.items()}})
     contradictions = [c | {'constat': clair} for c, clair in zip(contradictions, clairs) if clair]
     return {'registre': {e['cle']: registre[e['cle']] for e in elements}, 'nouveaux': nouveaux, 'contradictions': contradictions,
@@ -397,6 +520,22 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
 def cibles(d):
     """Every element that carries this statement."""
     return [d['cible'], *d.get('aussi', [])] if d['etat'] == 'reprise' else []
+
+
+def registre_lisible(registre):
+    """A broken entry cannot be replaced silently by an older decision."""
+    if not isinstance(registre, dict):
+        return False
+    for c, d in registre.items():
+        if not isinstance(d, dict) or d.get('cle') != c or not all(isinstance(d.get(k), str) for k in ('texte', 'source', 'section')):
+            return False
+        if d.get('etat') == 'exclue':
+            if d.get('motif') not in MOTIFS or not isinstance(d.get('raison'), str):
+                return False
+        elif (d.get('etat') != 'reprise' or not d.get('cible') or not isinstance(d.get('aussi', []), list)
+              or not all(isinstance(a, str) and a.strip() for a in cibles(d))):
+            return False
+    return True
 
 
 def dit(d):
@@ -421,7 +560,7 @@ def notes(resultat):
     for d in r:
         if d['etat'] == 'exclue':
             exclus[d['motif']] += 1
-    lignes = [f'Lecture complète : {len(r)} énoncés, {sum(d["etat"] == "reprise" for d in r)} conservés mot pour mot, {sum(exclus.values())} exclus avec leur '
+    lignes = [f'Sur les {len(r)} énoncés transmis, {sum(d["etat"] == "reprise" for d in r)} conservés mot pour mot, {sum(exclus.values())} exclus avec leur '
               f'raison, 0 oublié. {resultat["relus"]} décisions douteuses relues une seconde fois.']
     if exclus:
         lignes.append('Exclus : ' + ', '.join(f'{n} {MOT[m]}' for m, n in sorted(exclus.items(), key=lambda x: -x[1])) + '.')
@@ -466,13 +605,162 @@ def rapprochements(elements, limite=25):
     return [(a, b) for _, a, b in sorted(paires, key=lambda p: -p[0])[:limite]]
 
 
-def couverture(elements, courant, items):
-    """{phase: counts, unread sections, reasons of exclusion}: each statement of the current documents against the register."""
+def _critere(texte):
+    import telemetrie
+    return telemetrie._gap_id('critère', ' '.join(texte.split()).casefold())
+
+
+def preuves_missions(project_id, revision, runs, cadrages):
+    """Reconcile the approved criteria once for this snapshot. Keep references, never the test logs."""
+    import telemetrie
+    from orchestrator import actual_command, launched
+
+    attendus, points = {}, {}
+    concernes = {r.get('framing_id') for r in runs if r.get('project_id') == project_id}
+    for f in cadrages:
+        if f['decision'] != 'approved' or f['id'] not in concernes:
+            continue
+        textes = f['payload'].get('acceptance')
+        if not isinstance(textes, list) or not all(isinstance(t, str) and t.strip() for t in textes):
+            continue
+        attendus[f['id']] = {}
+        for texte in textes:
+            ident = _critere(texte)
+            attendus[f['id']][ident] = telemetrie.clean(texte)
+            points[ident] = {'id': ident, 'genre': 'critère', 'valeur': texte}
+
+    missions = [r for r in runs if project_id and r.get('project_id') == project_id]
+    preuves = telemetrie.preuves({'project_id': project_id}, missions)
+    commandes, controles, invalides, conflits = defaultdict(list), defaultdict(set), set(), set()
+    actuelles = []
+    for p in preuves:
+        mission = p['mission']
+        if not revision or p['version'] != revision or p.get('refus'):
+            continue
+        actuelles.append(p)
+        if p['type'] == 'controle':
+            for c in p['criteres']:
+                if not isinstance(c, dict) or not telemetrie._words(c.get('criterion')):
+                    invalides.add(mission)
+                elif c.get('status') == 'met' and telemetrie._words(c.get('evidence')):
+                    controles[mission].add(_critere(c['criterion']))
+                else:
+                    if c.get('status') == 'contradictory':
+                        conflits.add(_critere(c['criterion']))
+                    invalides.add(mission)
+        elif p['type'] == 'tests':
+            for t in p['resultats']:
+                if (not isinstance(t, dict) or not telemetrie._words(t.get('command')) or t.get('partial')
+                        or t.get('argv') and (not isinstance(t['argv'], list) or not all(isinstance(a, str) for a in t['argv']))
+                        or t.get('status') != 'passed' or t.get('code') not in (0, None) or not launched(t)):
+                    invalides.add(mission)
+                elif not t.get('tool'):
+                    commande = actual_command(t)
+                    ident = telemetrie._gap_id('commande', commande)
+                    points[ident] = {'id': ident, 'genre': 'commande', 'valeur': telemetrie.clean(commande)}
+                    commandes[mission].append(ident)
+    bilan = telemetrie.reconcile({'ecarts': list(points.values())}, actuelles,
+                                 lambda v: telemetrie.VALID if v == revision else telemetrie.STALE)
+    leves = {p['id']: p['provenance'] for p in bilan['leves']}
+    restants = {p['id']: p for p in bilan['restants']}
+    invalides.update(p['mission'] for p in bilan['refusees'] if p['etat'] == 'illisible')
+
+    def mission(run, rapproche=None):
+        """A mission must actually cover these criteria, even when its register has no open gap."""
+        mid, head = run['id'], run.get('head_sha')
+        criteres = attendus.get(run['framing_id'], {})
+        tests = run['tests'] if isinstance(run.get('tests'), dict) else {}
+        controle = run['review'] if isinstance(run.get('review'), dict) else {}
+        origine = controle.get('avant_reunion', controle.get('commit'))
+        trace = {'mission': mid, 'etat_mission': run['state'], 'revision': head, 'revision_tests': tests.get('commit'),
+                 'revision_controle': origine, 'criteres': list(criteres.values()), 'preuves': [], 'restants': [],
+                 'conformite': 'inconnue'}
+        externe = run['state'] in ('suspended', 'attention')
+        if externe:
+            vu = rapproche or {}
+            present = head and revision and vu.get('head') == revision and vu.get('presence') is True and not vu.get('erreur')
+            valide = present and vu.get('resolue') is True and vu.get('restants') == [] and vu.get('illisibles') == 0
+            acquis = {p['id']: p['provenance'] for p in vu.get('leves', []) if p.get('provenance') and all(
+                v.get('mission') and v['mission'] != mid and v.get('version') and v.get('type') in telemetrie.PROOFS.values()
+                for v in p['provenance'])} if present else {}
+            trace['rapprochement'] = vu.get('head')
+            trace['restants'] += [telemetrie.clean(p['valeur']) for p in vu.get('restants', [])]
+        else:
+            valide = (run['state'] in ('delivered', 'cancelled') and head and head == revision == tests.get('commit') == origine
+                      and controle.get('commit') == head and controle.get('verdict') == 'approved' and mid not in invalides
+                      and not any(i.get('severity') == 'blocking' for i in controle.get('issues', [])))
+            acquis = {k: [p for p in leves.get(k, ()) if p['mission'] == mid] for k in controles[mid]}
+        for ident, texte in criteres.items():
+            manque = restants.get(ident, {})
+            if ident in conflits or manque.get('echecs') or not acquis.get(ident):
+                trace['restants'].append(texte)
+                if ident in conflits or manque.get('raison') == telemetrie.CONTRADICTORY:
+                    trace['raison'] = telemetrie.CONTRADICTORY
+                elif manque.get('echecs'):
+                    trace['conformite'] = 'non conforme'
+                    trace['raison'] = manque['raison']
+            else:
+                trace['preuves'].append({'critere': texte, 'provenance': acquis[ident]})
+        executes = [k for k in commandes[mid] if k in leves and any(p['mission'] == mid for p in leves[k])]
+        trace['verifications'] = [points[k]['valeur'] for k in dict.fromkeys(executes)]
+        execution = executes and len(executes) == len(commandes[mid])
+        if externe:
+            execution = any(p['type'] in (telemetrie.PROOFS['tests'], telemetrie.PROOFS['baseline'])
+                            for v in acquis.values() for p in v)
+            trace['ecarts_leves'] = acquis
+        elif head and (head != revision or head != origine or head != tests.get('commit')):
+            trace.setdefault('raison', 'Révision de la preuve absente ou périmée.')
+        trace['restants'] = list(dict.fromkeys(trace['restants']))
+        if valide and execution and criteres and not trace['restants']:
+            trace['conformite'] = 'conforme'
+        else:
+            trace.setdefault('raison', 'Preuve absente, incomplète ou périmée.' if not externe else 'Rapprochement insuffisant.')
+            if not trace['restants']:
+                trace['restants'] = list(criteres.values()) or ['Établir les critères de résolution.']
+        return trace
+    return mission
+
+
+def couverture(elements, courant, items, *, preuve=None, dates=None):
+    """Counts stay documentary. With a proof reader, keep one functional trace per statement, even with several targets."""
     connus, sortie = {i['id'] for i in items}, {}
+    conflits = {cle for groupe in getattr(elements, 'contradictions', ()) for cle in groupe}
+    lus = {}
     for e in elements:
         c = sortie.setdefault(e['phase'], {'total': 0, 'gardes': 0, 'exclus': 0, 'non_lus': 0, 'a_lire': [], 'raisons': []})
         c['total'] += 1
         d = courant.get(e['cle'])
+        if preuve is not None:
+            liens = []
+            for lien in (d.get('liens', ()) if d and d['etat'] == 'reprise' else ()):
+                ident = lien['element']
+                if ident not in lus:
+                    lus[ident] = preuve(lien) if ident in connus and lien.get('engagement') else {}
+                detail = {'conformite': 'inconnue', 'restants': []} | lien | lus[ident]
+                if detail['conformite'] != 'inconnue':
+                    # A later attachment cannot be proved retroactively. A criterion for one of several
+                    # statements must not validate its neighbours just because they share an element.
+                    date = (dates or {}).get(d['cadrage'])
+                    if dates is not None and (not date or not lien.get('date') or date > lien['date']):
+                        detail.update(conformite='inconnue', raison='Rattachement non établi à la date de la mission.')
+                    elif lien.get('partage') and not any(e['cle'] in t or e['texte'].casefold() == t.casefold()
+                                                         for t in detail.get('criteres', ())):
+                        detail.update(conformite='inconnue', raison='Aucun critère propre à cet énoncé.')
+                if detail['conformite'] != 'conforme' and not detail['restants']:
+                    detail['restants'] = [e['texte']]
+                liens.append(detail)
+            etats = [lien['conformite'] for lien in liens]
+            etat = 'non conforme' if 'non conforme' in etats else 'inconnue'
+            if (liens and all(s == 'conforme' for s in etats) and not d.get('attente') and e['cle'] not in conflits
+                    and not a_lire(e, courant, connus)
+                    and d.get('section') == e['section'] and d.get('texte') == e['texte']):
+                etat = 'conforme'
+            restants = list(dict.fromkeys(t for lien in liens for t in lien['restants']))
+            c.setdefault('traces', {})[e['cle']] = e | {
+                'liens': liens, 'conformite': etat, 'contradiction': e['cle'] in conflits,
+                'document': (d or {}).get('etat', 'non lu'), 'cadrage': (d or {}).get('cadrage'),
+                'decision': {k: d[k] for k in ('attente', 'sauf', 'motif', 'raison', 'par') if k in (d or {})},
+                'restants': [] if etat == 'conforme' or d and d['etat'] == 'exclue' else restants or [e['texte']]}
         if a_lire(e, courant, connus):
             c['non_lus'] += 1
             ligne, ou = f"{e['source']} · {e['section'].split(' > ')[-1][:70]}", c['a_lire']
@@ -494,17 +782,26 @@ def a_lire(e, courant, connus):
 
 def attachees(registres, items):
     """{element id: [statements]} from the registers of approved framings, oldest first: {framing id: register}."""
-    reperes = {(i['history'][0]['framing'], i.get('repere')): i['id'] for i in items}
+    import method
+    par_id = {i['id']: i for i in items}
+    reperes = {(i['history'][0]['framing'], i['repere']): i['id'] for i in items if i.get('repere')}
     courant = {}
     for cadrage, registre in registres:
         for c, d in registre.items():
-            courant[c] = d | {'element': reperes.get((cadrage, d.get('cible')), d.get('cible')),
+            courant[c] = d | {'cadrage': cadrage, 'element': reperes.get((cadrage, d.get('cible')), d.get('cible')),
                               'autres': [reperes.get((cadrage, a), a) for a in d.get('aussi', [])]}
-    sortie = defaultdict(list)
+    sortie, liens = defaultdict(list), {}
     for d in courant.values():
         if d['etat'] == 'reprise':
-            for element in (d['element'], *d['autres']):
+            d['liens'] = []
+            for element in dict.fromkeys((d['element'], *d['autres'])):
+                if element not in liens:
+                    liens[element] = (method.rattachement(par_id[element], par_id) if element in par_id
+                                      else {'element': element, 'etat': 'inconnu'})
+                d['liens'].append(liens[element])
                 sortie[element].append(d)
+    for element, ds in sortie.items():
+        liens[element]['partage'] = len(ds) > 1
     return sortie, courant
 
 

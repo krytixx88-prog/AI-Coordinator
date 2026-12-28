@@ -154,6 +154,51 @@ class ReferenceTree(QTreeWidget):
         painter.restore()
 
 
+def bilan_exigences(fiches: list) -> str:
+    """Un énoncé compte une fois, même si plusieurs chantiers le portent."""
+    etats = [f["conformite"] for f in fiches]
+    return " · ".join(f"{n} {etat}{'s' if n > 1 else ''}" for etat in ("non conforme", "inconnue", "conforme")
+                      if (n := etats.count(etat))) or "inconnue"
+
+
+def provenance(preuve: dict) -> str:
+    return "\n".join(dict.fromkeys(f"{p['type']} · mission {p['mission'][:8]} · version {p['version'][:12]}"
+                                    for p in preuve["provenance"]))
+
+
+def detail_exigence(fiche: dict) -> str:
+    e, trace = fiche["ecart"], fiche["trace"]
+    source = e["source"] + (f":{trace['ligne']}" if trace.get("ligne") else "")
+    lignes = [f"Cible · {trace.get('texte', e['valeur'])}", f"{source} · {e['cle']}",
+              f"Conformité fonctionnelle {fiche['conformite']} · écart {e['etat']}"]
+    if e["preuve"]:
+        preuve = e["preuve"]
+        lignes.append(f"Preuve · {preuve['source']} · version {preuve['commit'][:12]}")
+        lignes.append(provenance(preuve))
+    else:
+        lignes.append(f"Écart restant · {e['cause']} · prise en charge par {e['prise_en_charge']}")
+        if e["raison"]:
+            lignes.append(str(e["raison"]))
+    lignes.extend(f"{'Critère vérifié' if e['preuve'] else 'À satisfaire'} · {c}" for c in e["criteres"])
+    for lien in trace.get("liens", ()):
+        if lien.get("raison"):
+            lignes.append(lien["raison"])
+        if mission := lien.get("mission"):
+            lignes.append(f"{lien['element']} · mission {mission[:8]}")
+        if lien.get("attente"):
+            lignes.append(f"Motif de l’attente · {lien['attente']}")
+        if not e["preuve"]:
+            for piece in lien.get("preuves", ()):
+                lignes.append(f"Preuve partielle · {piece['critere']}\n{provenance(piece)}")
+        for code in lien.get("implementation", ()):
+            version = code.get("revision")
+            version = version[:12] if isinstance(version, str) and version else "version inconnue"
+            lignes.append(f"{version} · {', '.join(code['fichiers'])}")
+        for commande in lien.get("verifications", ()):
+            lignes.append(f"Vérification · {commande}")
+    return "\n".join(dict.fromkeys(lignes))
+
+
 class EcartsMission(QWidget):
     """Seule la mission sélectionnée lit ses preuves. Changer de sélection détruit le destinataire."""
 
@@ -259,6 +304,12 @@ class EcartsMission(QWidget):
                 detail += f"\n{raison}"
             if ecart["id"] in restent_ici:
                 detail += f"\nRapprochement : {ecart['raison']}"
+            if ecart["genre"] == "exigence":
+                if preuve:
+                    detail += "\n" + provenance(preuve)
+                else:
+                    detail += f"\nPrise en charge · {ecart['prise_en_charge']}"
+                    detail += "".join(f"\nÀ satisfaire · {c}" for c in ecart["criteres"])
             if ecart["etat"] == "corrigé":
                 faits.append(detail)
             elif ecart["etat"] == "levé":
@@ -456,15 +507,30 @@ class StructureView(QWidget):
             vider(self.parts)
             self.steps.setText("Aucune feuille de route validée")
         ecarts = data.get("incoherences") or ()
+        sources = data.get("sources_indisponibles") or []
         manques = manques_texte(data) if projet is not None else ""
+        if data.get("couverture") == "incomplete" and not data.get("manquent"):
+            manques = ""  # absence de source ou d'un ancien énoncé, pas « 0 section non citée »
         lignes = ([manques] if manques else []) + ([f"Prochaine étape : {data['next']}"] if data.get("next") else [])
+        if "exigences" in data:
+            etat = {"complete": "complète sur les documents lus", "incomplete": "incomplète",
+                    "indisponible": "inconnue"}[data["couverture"]]
+            lignes.append(f"Couverture documentaire {etat}")
+            lignes.append("Conformité fonctionnelle · " + bilan_exigences(data["exigences"]))
+            if data["ecarts_exigences"]["illisibles"]:
+                lignes.append("Suivi incomplet · registre ou sources indisponibles")
         if data["analysis"]:
             lignes.append(data["analysis"])
         if ecarts:
             lignes.append(f"{plural(len(ecarts), 'incohérence')} à consolider")
-        self.ecarts.setVisible(bool(ecarts))
+        if sources:
+            lignes.append("Lecture des sources incomplète")
+        self.ecarts.setVisible(bool(ecarts or sources))
         self.ecarts.clear_body()
-        self.ecarts.set_title("Incohérences à consolider", meta=str(len(ecarts)))
+        self.ecarts.set_title("Sources et incohérences" if sources else "Incohérences à consolider",
+                              meta="" if sources else str(len(ecarts)))
+        if sources:
+            self.ecarts.body_layout.addWidget(label("\n".join(sources), "subtitle"))
         for e in ecarts:
             self.ecarts.body_layout.addWidget(label((f"{e['titre']} : " if e.get("titre") else "") + e["detail"], "subtitle"))
         self.analysis.setText(" · ".join(lignes) or "Aucune analyse réalisée.")
@@ -669,6 +735,13 @@ class StructureView(QWidget):
             state = label(node["state"])
             state.setStyleSheet(f"color: {PALETTE[teinte_de(node)[1]]};")
             column.addWidget(state)
+            if fiches := node.get("exigences"):
+                column.addWidget(label("Conformité fonctionnelle · " + bilan_exigences(fiches)))
+                suivi = DisclosureRow("Exigences et preuves")
+                texte = label("\n\n".join(detail_exigence(f) for f in sorted(fiches, key=lambda f: f["conformite"] == "conforme")))
+                texte.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                suivi.body_layout.addWidget(texte)
+                column.addWidget(suivi)
             if "objectif" in node and self._lire_ecarts:
                 column.addWidget(label("Objectif", "muted"))
                 column.addWidget(label(node["objectif"] or "Objectif non enregistré."))

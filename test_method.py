@@ -381,6 +381,72 @@ def test_requirements_change_only_with_a_trace_and_steps_need_a_proof():
     assert 'avant' in method.describe(['exigences | modifier | M1 | Autre'], items)[0]
 
 
+def test_a_reworded_or_retired_requirement_does_not_inherit_the_previous_proof():
+    rows = [approved(1, 'route | ajouter | ici | Date exacte')]
+    for action in ('modifier', 'retirer'):
+        items = method.reference([*rows, approved(2, f'route | {action} | M1 | Autre')], lambda _: 'prouvé')
+        lien = method.rattachement(items[0], method.liens(items)[0])
+        assert not lien['engagement'] and lien['cadrage'] == 'f2'
+        assert items[0]['history'][0]['claims']
+
+
+def test_service_links_the_actual_files_once_and_keeps_the_documentary_measure_on_read_error(monkeypatch):
+    import exigences
+
+    desk = _bureau(monkeypatch)
+    rows = [approved(1, 'route | ajouter | @a ; ici | Date exacte')]
+    rows[0]['payload']['acceptance'] = ['Date exacte']
+    run = _livree(project_id='p', tests={'commit': 'abc', 'results': [{'command': 'pytest test_date.py', 'status': 'passed'}]},
+                  review={'commit': 'abc', 'verdict': 'approved', 'criteria': [
+                      {'criterion': 'Date exacte', 'status': 'met', 'evidence': 'test_date.py:8'}]})
+    items = method.reference(rows, lambda _: 'prouvé')
+    elements = exigences.Inventaire('abc')
+    elements.extend(exigences.enonces('A.md', '- Date exacte\n- Heure exacte', 'exigences'))
+    registre = {e['cle']: e | {'etat': 'reprise', 'cible': '@a'} for e in elements}
+    monkeypatch.setattr(desk, '_registres', lambda _: [('f1', registre)])
+    monkeypatch.setattr(desk, '_enonces', lambda *_: elements)
+    lectures = []
+
+    def steps(ident):
+        lectures.append(ident)
+        if len(lectures) > 1:
+            raise PermissionError('occupé')
+        return [{'kind': 'development', 'state': 'completed', 'detail': {'commit': 'abc', 'files': ['date.py']}}]
+
+    desk.runs.steps = steps
+
+    def mesure():
+        phase = desk._couverture('p', items, '.', True, runs=[run], cadrages=rows)['exigences']
+        assert phase['gardes'] == 2 and not phase['non_lus']
+        return list(phase['traces'].values())
+
+    date, heure = mesure()
+    assert lectures == ['r1'] and date['conformite'] == 'conforme' and heure['conformite'] == 'inconnue'
+    assert date['liens'][0]['implementation'] == [{'revision': 'abc', 'fichiers': ['date.py']}]
+    assert mesure()[0]['conformite'] == 'inconnue'
+
+
+def test_a_damaged_register_never_reuses_the_proof_of_its_parent(tmp_path):
+    from types import SimpleNamespace
+
+    import exigences
+    from agents import keep
+
+    desk = CoordinationService.__new__(CoordinationService)
+    rows = [approved(1) | {'parent_id': None}, approved(2) | {'parent_id': 'f1'}]
+    desk.store = SimpleNamespace(framings=lambda _: rows)
+    desk.data_dir, desk._registres_lus = tmp_path, {}
+    e, = exigences.enonces('A.md', 'Date exacte', 'exigences')
+    registre = {e['cle']: e | {'etat': 'reprise', 'cible': 'M1'}}
+    keep(desk._registre_path('p', 'f1'), registre)
+    path = desk._registre_path('p', 'f2')
+    path.write_text('{"interrompu":', encoding='utf-8')
+    with pytest.raises(ValueError, match='illisible'):
+        desk._registres('p')
+    keep(path, registre)
+    assert dict(desk._registres('p'))['f2'] == registre
+
+
 def test_phases_are_measured_not_declared():
     items = method.reference([approved(1, *(f'{p} | ajouter | - | x' for p in method.WRITABLE))])
     states = {label: state for label, state, _ in method.phases(items, [], lambda r: 'prouvé')}

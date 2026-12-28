@@ -419,6 +419,95 @@ def test_replaying_a_mission_reuses_the_reading_without_an_agent_or_a_second_gap
     assert next(r for r in engine.gaps(store.run(run_id))['ecarts'] if r['genre'] == 'test')['etat'] == 'corrigé'
 
 
+def test_one_project_gap_follows_an_omission_its_attachments_and_an_interrupted_reading():
+    import exigences
+    import method
+
+    text = 'Date exacte'
+    e, = exigences.enonces('EXIGENCES.md', text, 'exigences')
+    items = method.reference([{'id': 'f', 'decision': 'approved', 'decided_at': '1', 'payload': {'method': [
+        'route | ajouter | ici | Préparer', 'route | ajouter | ici | Date priorité 2 dépend de M1']}}])
+    runs = [{'id': 'r', 'project_id': 'p', 'framing_id': 'f'}, {'id': 'autre', 'project_id': 'p', 'framing_id': 'g'}]
+    covered = exigences.couverture([e], {}, items, preuve=lambda _: {})
+    first = telemetrie.requirement_gaps('p', covered, items, runs, ())
+    row, = first['ecarts']
+    assert row['cause'] == 'rattachement manquant' and row['prise_en_charge'] == 'reprise' and row['criteres']
+    assert row['mission'] is None and row['etat'] == 'ouvert'
+    assert telemetrie.requirement_gaps('p', covered, items, runs[::-1], ()) == first
+    assert telemetrie.requirement_gaps('q', covered, items, [], ())['ecarts'][0]['id'] != row['id']
+
+    d = e | {'etat': 'reprise', 'cible': 'M2', 'aussi': ['M1', 'M2']}
+    attached, current = exigences.attachees([('f', {e['cle']: d})], items)
+    for item in items:
+        item['enonces'] = attached[item['id']]
+    covered = exigences.couverture([e], current, items, preuve=lambda _: {})
+    project = telemetrie.requirement_gaps('p', covered, items, runs, ())
+    linked, = project['ecarts']
+    assert linked['id'] == row['id'] and linked['etat'] == 'inconnu' and linked['preuve'] is None
+    assert linked['priorite'] == 2 and linked['dependances'] == ['M1'] and linked['elements'] == ['M2', 'M1']
+    assert telemetrie.gaps(runs[0], [], requirements=project)['ecarts'] == [linked]
+    assert not telemetrie.gaps(runs[1], [], requirements=project)['ecarts']
+    partial = telemetrie.requirement_gaps('p', None, items, runs, None)
+    left, = partial['ecarts']
+    assert partial['illisibles'] and left['id'] == row['id'] and left['cause'] == 'source indisponible'
+    assert telemetrie.requirement_gaps('p', covered, items, runs, ()) == project
+
+
+def test_correction_and_its_proof_are_saved_together_or_not_at_all(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    ident = mission(store, 'f', head_sha='avant')
+    step = store.steps(ident)[1]
+    with pytest.raises(ValueError, match='correction introuvable'):
+        store.update_run(ident, head_sha='apres', corrections=1, correction=(step['id'], {'defauts': []}))
+    assert store.run(ident)['head_sha'] == 'avant' and store.run(ident)['corrections'] == 0
+    assert store.step(step['id'])['detail'] is None
+
+
+def test_direct_requirement_needs_current_execution_and_a_matching_control():
+    import exigences
+    import method
+
+    text = 'Date exacte'
+    framing = {'id': 'f', 'decision': 'approved', 'decided_at': '1',
+               'payload': {'method': ['route | ajouter | ici | Date'], 'acceptance': [text]}}
+    items = method.reference([framing], lambda _: 'prouvé')
+    e, = exigences.enonces('EXIGENCES.md', text, 'exigences')
+    _, current = exigences.attachees([('f', {e['cle']: e | {'etat': 'reprise', 'cible': 'M1'}})], items)
+    run = {'id': 'r', 'project_id': 'p', 'framing_id': 'f', 'head_sha': 'v', 'state': 'delivered',
+           'review': {'commit': 'v', 'verdict': 'approved', 'criteria': [
+               {'criterion': text, 'status': 'met', 'evidence': 'test_date.py'}]}}
+
+    def read(revision='v', issues=()):
+        proof = exigences.preuves_missions('p', revision, [run], [framing])
+        covered = exigences.couverture([e], current, items, preuve=lambda _: proof(run), dates={'f': '1'})
+        row, = telemetrie.requirement_gaps('p', covered, items, [run], issues)['ecarts']
+        return row
+    before = read()
+    assert before['etat'] == 'inconnu' and before['preuve'] is None
+    run['tests'] = {'commit': 'v', 'results': [passing('test_date.py')]}
+    after = read()
+    assert after['id'] == before['id'] and after['etat'] == 'corrigé' and after['preuve']['commit'] == 'v'
+    assert read('autre')['etat'] == read(issues=None)['etat'] == 'inconnu'
+    assert read() == after
+
+
+def test_documentary_discrepancies_keep_their_owner_and_are_not_duplicated():
+    import method
+
+    items = method.reference([{'id': 'f', 'decision': 'approved', 'decided_at': '1', 'payload': {'method': [
+        'route | ajouter | ici | Voir docs/date.md']}}])
+    runs = [{'id': 'r', 'project_id': 'p', 'framing_id': 'f'}]
+
+    def read(pending):
+        issues = method.incoherences(items, runs, ['README.md'], attente=pending)
+        row, = telemetrie.requirement_gaps('p', {}, items, runs, issues * 2)['ecarts']
+        return row
+    absent, waiting = read([]), read(['docs/date.md'])
+    assert absent['id'] == waiting['id'] and absent['mission'] == waiting['mission'] == 'r'
+    assert absent['cause'] == 'source_absente' and waiting['cause'] == 'source_en_attente'
+    assert waiting['prise_en_charge'] == 'documentation' and waiting['criteres']
+
+
 def test_corrections_reversing_two_results_must_share_a_file_and_three_proven_versions():
     a, b = 't.py::test_a', 't.py::test_b'
     one, two = [checked(a), checked(b, True)], [checked(a, True), checked(b)]
@@ -843,6 +932,60 @@ def test_an_equivalent_commit_is_a_presence_and_a_head_changing_the_conclusion_a
     commit(root, 'notes.txt', 'z\n')        # another HEAD, the same conclusion: nothing new
     engine.rapprochement(store.run(m))
     assert noted(store, m) == said
+
+
+def test_changed_test_output_invalidates_the_external_proof_even_when_the_list_is_unchanged(project, monkeypatch):
+    store, engine, m, o = project['store'], project['engine'], project['m'], project['o']
+    monkeypatch.setattr(orchestrator, 'RECONCILED_S', 1000)
+    assert engine.rapprochement(store.run(m))['resolue']
+    listed = store.runs('p')
+    tests = store.run(o)['tests']
+    tests['results'][0]['output'] = '1 skipped'
+    store.update_run(o, tests=tests)
+    assert store.runs('p') == listed
+    assert not engine.rapprochement(store.run(m))['resolue']
+
+
+def test_requirement_reuses_external_proofs_and_reopens_on_new_results_at_the_same_head(project, monkeypatch):
+    from types import SimpleNamespace
+
+    import exigences
+    from ai_coordinator_gui.services.coordination import CoordinationService
+
+    store, engine, m, o = project['store'], project['engine'], project['m'], project['o']
+    text = 'Les tests test_date.py réussissent'
+    framing = {'id': 'f1', 'idea': text, 'decision': 'approved', 'decided_at': '1', 'created_at': '1',
+               'payload': {'method': ['route | ajouter | ici | Date'], 'acceptance': [text]}}
+    mine = store.run(m)['head_sha']
+    store.update_run(m, tests=None, review={'commit': mine, 'verdict': 'changes',
+                                            'criteria': [{'criterion': text, 'status': 'unmet'}]})
+    success = {'commit': project['later'], 'results': [passing('test_date.py')]}
+    store.update_run(o, tests=success)
+    elements = exigences.Inventaire(git_in(project['root'], 'rev-parse', 'HEAD'))
+    e, = exigences.enonces('EXIGENCES.md', text, 'exigences')
+    elements.append(e)
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.engine, desk.runs = engine, store
+    desk.store = SimpleNamespace(framings=lambda _: [framing])
+    desk._registres = lambda _: [('f1', {e['cle']: e | {'etat': 'reprise', 'cible': 'M1'}})]
+    desk._enonces = lambda *_: elements
+    desk._listing = lambda _: ({'calc.py'}, True)
+    desk._relire = lambda *_: {}
+    desk._en_attente = lambda *_, **kw: set()
+    engine.requirement_gaps = desk.ecarts_exigences
+    monkeypatch.setattr(orchestrator, 'RECONCILED_S', 1000)
+
+    def read():
+        row, = [e for e in engine.gaps(store.run(m))['ecarts'] if e['genre'] == 'exigence']
+        return row
+    first = read()
+    assert first['etat'] == 'corrigé' and first['preuve']['provenance'][0]['mission'] == o
+    assert read() == first and len(noted(store, m)) == 1
+    store.update_run(o, tests={'commit': project['later'], 'results': [checked('test_date.py::test_a')]})
+    opened = read()
+    assert opened['id'] == first['id'] and opened['etat'] != 'corrigé' and not opened['preuve']
+    store.update_run(o, tests=success)
+    assert read() == first and len(noted(store, m)) == 3
 
 
 def test_unreadable_git_absent_work_or_another_state_leave_the_journal_as_it_was(project, tmp_path):

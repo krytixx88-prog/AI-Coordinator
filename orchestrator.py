@@ -519,6 +519,7 @@ class RunStore:
 
     def __init__(self, path):
         self.path = str(path)
+        self.proof_changes = {}     # changes to results, including the output omitted by runs()
         with self.transaction() as db:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
@@ -605,12 +606,19 @@ class RunStore:
                     row[key] = json.loads(row[key])
         return rows
 
-    def _update(self, table, key, values):
+    def _update(self, table, key, values, correction=None):
         values = {k: json.dumps(v, ensure_ascii=False) if k in self.JSON and v is not None else v
                   for k, v in values.items()}
         with self.transaction() as db:
             db.execute(f"UPDATE {table} SET {','.join(k + '=?' for k in values)} WHERE id=?",
                        (*values.values(), key))
+            if correction is not None:
+                # Never advance past a correction without its before/after evidence, even after a power cut.
+                step_id, detail = correction
+                saved = db.execute("UPDATE steps SET detail=? WHERE id=? AND run_id=? AND kind='correction'",
+                                   (json.dumps(detail, ensure_ascii=False), step_id, key))
+                if saved.rowcount != 1:
+                    raise ValueError('Étape de correction introuvable.')
 
     def run(self, run_id):
         rows = self._rows('SELECT * FROM runs WHERE id=?', (run_id,))
@@ -664,8 +672,10 @@ class RunStore:
                        (run_id, step_id, time.time(), agent, model, level, duration_s, sent_chars, tokens_out, outcome,
                         tokens_in))
 
-    def update_run(self, run_id, **values):
-        self._update('runs', run_id, values)
+    def update_run(self, run_id, *, correction=None, **values):
+        self._update('runs', run_id, values, correction)
+        if {'tests', 'baseline', 'review', 'controls'} & values.keys():
+            self.proof_changes[run_id] = time.monotonic()
 
     def update_step(self, step_id, **values):
         self._update('steps', step_id, values)
@@ -2073,6 +2083,7 @@ class Orchestrator:
         self.home = Path(home) if home else self.work.parent
         self.former = (self.home / 'travail', *map(Path, former))
         self._rapproches = {}       # (mission, its version) -> last reconciliation, its HEAD and when it was read
+        self.requirement_gaps = None     # project evidence supplied by the service that reads the approved registers
 
     # ------------------------------------------------------------ creation
 
@@ -3746,12 +3757,19 @@ class Orchestrator:
                                'corrections': clip((step['detail'] or {}).get('text', ''), 8000)},
                 **({'depuis': since} if since else {})}
 
-    def gaps(self, run):
-        """Local evidence from a full RunStore.run and its recorded corrections, checks and stops."""
+    def gaps(self, run, *, project=True):
+        """Mission evidence and its share of the project register. Reconciliation reads only the underlying evidence."""
         import telemetrie
-        return telemetrie.gaps(run, self.runs.steps(run['id']), self.runs.events(run['id']), stalled=self.stalled)
+        requirements = None
+        if project and self.requirement_gaps and run.get('project_id'):
+            try:
+                requirements = self.requirement_gaps(run['project_id'], run['root'])
+            except (OSError, sqlite3.Error, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+                requirements = {'ecarts': [], 'illisibles': 1}
+        return telemetrie.gaps(run, self.runs.steps(run['id']), self.runs.events(run['id']),
+                               stalled=self.stalled, requirements=requirements)
 
-    def rapprochement(self, run):
+    def rapprochement(self, run, *, listed=None):
         """Is the work of a waiting mission (« attention », « suspended ») already in its project, and what do the proofs the
         other missions of this project recorded lift of its open gaps? None when it is not reconciled: another state, no
         version of its own, or a version equal to its origin.
@@ -3803,17 +3821,24 @@ class Orchestrator:
         if not found or not top:
             return unknown('', 'Version actuelle du projet illisible.')
         # Kept by (mission, HEAD): another version of the project is always read again, even within RECONCILED_S.
-        if said and said.get('top') == top and time.monotonic() - said['at'] < RECONCILED_S:
+        changes = self.runs.proof_changes.copy()
+        if (listed is None and said and said.get('top') == top and time.monotonic() - said['at'] < RECONCILED_S
+                and max(changes.values(), default=0) <= said['at']):
             return deepcopy(said['vu'])
         try:
-            listed = self.runs.runs(run['project_id']) if run.get('project_id') else []
-            built = [(s['title'], s['state']) for s in self.runs.steps(run['id']) if s['kind'] == 'development']
+            if listed is None:
+                listed = self.runs.runs(run['project_id']) if run.get('project_id') else []
+            else:
+                listed = [r for r in listed if run.get('project_id') and r.get('project_id') == run['project_id']]
+            steps = self.runs.steps(run['id'])
+            built = [(s['title'], s['state']) for s in steps if s['kind'] == 'development']
+            fixes = [s.get('detail') for s in steps if s['kind'] == 'correction']
         except sqlite3.Error as exc:
             return unknown(top, clip(f'Les missions sont illisibles : {exc}', 300))
         # Another mission recording a proof, or this one changing, is a new reading even with the same HEAD.
-        signature = hashlib.sha256(json.dumps(
-            [built, [[r.get(k) for k in ('id', 'state', 'base_sha', 'head_sha', 'tests', 'review', 'baseline', 'controls')]
-                     for r in listed]], sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+        fields = ('id', 'state', 'base_sha', 'head_sha', 'tests', 'review', 'baseline', 'controls')
+        proofs = [(changes.get(r['id']), [r.get(k) for k in fields]) for r in listed]
+        signature = hashlib.sha256(json.dumps([built, fixes, proofs], sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
         if said and said['cle'] == (top, signature):
             said['at'] = time.monotonic()
             if not said['note']:
@@ -3881,7 +3906,7 @@ class Orchestrator:
             # A development step left unfinished (a mission suspended between two lots) is work never built: the register,
             # empty for want of a verification, is never taken for gaps all lifted.
             unfinished = [title for title, state in built if state not in FINISHED_STEPS]
-            vu.update(telemetrie.reconcile(self.gaps(whole), telemetrie.preuves(whole, others), valable, unfinished))
+            vu.update(telemetrie.reconcile(self.gaps(whole, project=False), telemetrie.preuves(whole, others), valable, unfinished))
             vu['conclusion'] = _reconciled(vu)
         except (sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as exc:
             # Never an absence of gaps: the work is there, what is left is unknown.
@@ -4104,9 +4129,16 @@ class Orchestrator:
         step = self._step(run_id, 'correction')
         repo, base = self._repo(run_id), run['head_sha']
         number = run['corrections'] + 1
+        # A trace follows an already authorised correction. It can neither add a defect nor pay for another round.
+        unmet = {c['criterion'] for c in (run['review'] or {}).get('criteria', []) if c['status'] == 'unmet'}
+        unmet.intersection_update(payload['acceptance'])
+        linked = []
+        if unmet and self.requirement_gaps:
+            linked = [e['id'] for e in self.gaps(run)['ecarts'] if e['genre'] == 'exigence'
+                      and e['etat'] != 'corrigé' and unmet.intersection(e['criteres_mission'])]
         prompt = FIX_RULES + self._brief(
             payload, demande=self._wish(run), defauts=problems, controle=run['review'], **self._past(run), difference=self._diff(run),
-            tests=brief_results((run['tests'] or {}).get('results')))
+            tests=brief_results((run['tests'] or {}).get('results')), **({'exigences': linked} if linked else {}))
         if stuck := self.stalled(run):
             self.runs.event(run_id, f'Changement d’approche demandé : {stuck}')
             prompt += NEW_APPROACH
@@ -4129,20 +4161,21 @@ class Orchestrator:
             nth = len((step['detail'] or {}).get('defauts', [])) + 1      # of the mission, a resume does not start again at one
             sha = self._commit(repo, files, f'Correction {nth}\n\nRéalisée par {agent.label}, '
                                f'mission {run_id[:8]}.', normalized=True)
-            self._advance(run_id, repo, sha, corrections=number)
             before = step['detail'] or {}
             earlier = before.get('text', '')
             # The next verification overwrites tests. Keep only the facts of this revision with the correction it led to.
             tests = run.get('tests') or {}
             correction = {'correction': nth, 'constats': [clip(p, 500) for p in problems[:20]],
                           'avant': base, 'apres': sha, 'fichiers': files,
+                          **({'exigences': linked} if linked else {}),
                           'resultats': [check_facts(dict(r, nature=tool_cause(run, r)[0])
                                                    if r.get('tool') and not r.get('nature') else r)
                                         for r in tests.get('results', [])] if tests.get('commit') == base else []}
-            self.runs.update_step(step['id'], detail={
+            detail = {
                 # The next review replaces this one: what it found would otherwise be lost.
                 'defauts': [*before.get('defauts', []), correction],
-                'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000)})
+                'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000)}
+            self._advance(run_id, repo, sha, corrections=number, correction=(step['id'], detail))
         for kind in ('tests', 'review'):
             self.runs.update_step(self._step(run_id, kind)['id'], state='pending')
 

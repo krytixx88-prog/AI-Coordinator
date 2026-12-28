@@ -148,3 +148,46 @@ def test_reading_copy_leaves_the_project_index_alone(checkout):
     with snapshot(checkout, 'HEAD') as (folder, files):
         assert files and {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()} == files
     assert (checkout / '.git' / 'index').read_bytes() == before
+
+
+def test_founding_versions_are_pinned_even_across_a_rename_and_deletion(checkout):
+    import framing_sources as f
+
+    _commit(checkout, {'docs/Vision initiale.md': 'Priorité au local.', 'archives/CAHIER.md': 'Avant.',
+                       'docs/FONDEMENTS_IHM.adoc': 'Clavier.', 'vendor/VISION.md': 'Externe.'})
+    avant, _ = inventaire(checkout)
+    f._git(checkout, 'rm', 'docs/Vision initiale.md')
+    _commit(checkout, {'docs/VISION.md': 'Priorité au local.', 'docs/Évolutions_post-V1.md': 'Après.',
+                       'docs/DÉCISIONS.rst': 'Accord.'})
+    revision, documents = inventaire(checkout, archives=True)
+    assert {c for c, _, _ in f.documents_fondateurs(checkout)} == {
+        'docs/VISION.md', 'docs/FONDEMENTS_IHM.adoc', 'docs/Évolutions_post-V1.md', 'docs/DÉCISIONS.rst'}
+    _commit(checkout, {'docs/VISION.md': 'Trop tard.'})
+    versions = list(f.corpus(checkout, revision, documents))
+    assert all(c != 'vendor/VISION.md' and data != b'Trop tard.' for _, c, _, _, _, data in versions)
+    anciens = [(r, c) for r, c, _, _, actif, _ in versions if not actif]
+    assert set(anciens) == {(avant, 'docs/Vision initiale.md'), (revision, 'archives/CAHIER.md')}
+    assert len({(c, oid) for _, c, oid, *_ in versions}) == len(versions)
+
+
+def test_interrupted_blob_is_not_cached_as_complete(checkout, monkeypatch):
+    import framing_sources as f
+
+    _, documents = inventaire(checkout)
+    oid = documents['AGENTS.md'][0]
+    f.BLOBS.pop(oid, None)
+    real = f.subprocess.run
+
+    def interrupted(cmd, **kwargs):
+        answer = real(cmd, **kwargs)
+        if 'cat-file' in cmd:
+            assert kwargs['env']['GIT_NO_LAZY_FETCH'] == '1'
+            answer.stdout = answer.stdout[:-2]
+        return answer
+
+    with monkeypatch.context() as patch:
+        patch.setattr(f.subprocess, 'run', interrupted)
+        with pytest.raises(ValueError, match='tronqué'):
+            f.blobs(checkout, [oid])
+    assert oid not in f.BLOBS
+    assert f.blobs(checkout, [oid])[oid] == b'Original rules'
