@@ -482,10 +482,68 @@ LARGE = 'Privilégie une IA gratuite. Fais un audit complet du projet.'
     (('Quand j’écris « Privilégie une IA gratuite » dans une demande, cela n’agit pas',), ''),
     (('Uniquement une IA gratuite', 'Ne privilégie pas les IA gratuites'), ''),
     (('Privilégie une IA gratuite', 'Corrige add'), 'preference'),
-    (('- Merci de privilégier les IA locales\nCorrige add',), 'preference')])
+    (('- Merci de privilégier les IA locales\nCorrige add',), 'preference'),
+    # Required: a restriction before or after the noun, a refusal of paid agents, an obligation on the AI itself;
+    # a negation on something else never cancels it.
+    (('IA gratuite uniquement',), 'exigence'), (('Aucune IA payante',), 'exigence'),
+    (('Je veux seulement du gratuit',), 'exigence'),
+    (('Uniquement une IA gratuite et ne modifie pas les tests',), 'exigence'),
+    (('Corrige add et n’utilise que des IA gratuites',), 'exigence'),
+    (('UNIQUEMENT DES IA GRATUITES, NE TOUCHE PAS AUX TESTS',), 'exigence'),
+    (('Pas d’IA payante pour ce travail',), 'exigence'), (('N’utilise jamais d’IA payante',), 'exigence'),
+    (('Limite-toi aux IA gratuites',), 'exigence'), (('ne prends que des modeles locaux',), 'exigence'),
+    (('Utilise une IA gratuite, c’est obligatoire',), 'exigence'), (('Je ne veux rien payer',), 'exigence'),
+    (('L’IA doit être gratuite',), 'exigence'),
+    # Wished
+    (('Une IA gratuite si possible',), 'preference'), (('De préférence une IA locale',), 'preference'),
+    (('Si possible, une IA gratuite',), 'preference'), (('Evite les IA payantes',), 'preference'),
+    (('PRIVILÉGIE LES IA GRATUITES',), 'preference'), (('Je préfère ne pas payer',), 'preference'),
+    (('Je voudrais une IA gratuite',), 'preference'),
+    (('Idéalement, une IA gratuite, mais une IA payante convient si besoin',), 'preference'),
+    # Nothing: the product to build, the constraint lifted, or no word about free agents
+    (('Ajoute une offre payante pour les utilisateurs',), ''), (('Affiche la liste des IA gratuites disponibles',), ''),
+    (('Le site doit rester gratuit pour les visiteurs',), ''), (('Les utilisateurs ne doivent rien payer',), ''),
+    (('La version gratuite affiche une publicité',), ''), (('Corrige le libellé « IA gratuite »',), ''),
+    (('Pas besoin de te limiter aux IA gratuites',), ''), (('Tu n’es pas obligé d’utiliser une IA gratuite',), ''),
+    (('Une IA gratuite n’est pas obligatoire',), ''), (('Ne te limite pas aux IA gratuites',), ''),
+    (('Gratuit ou payant, peu importe',), ''), (('Les IA payantes sont autorisées',), ''),
+    (('N’utilise pas que des IA gratuites',), ''), (('Ne modifie pas les tests',), ''),
+    # Ambiguous: free or paid spoken of, without a clear subject or strength
+    (('Il faut que ce soit gratuit',), 'ambigu'), (('il faut que ce soit gratuit.',), 'ambigu'),
+    (('Utilise une IA gratuite',), 'ambigu'), (('Je veux une IA gratuite',), 'ambigu'), (('Gratuit',), 'ambigu'),
+    (('Une IA payante',), 'ambigu'), (('Si une IA gratuite est disponible, prends-la',), 'ambigu'),
+    (('Ajoute un bouton avec une IA gratuite',), 'ambigu'),
+    (('Privilégie une IA gratuite. Il faut que ce soit gratuit.',), 'ambigu'),
+    # In one message: the buttons' sentences, an exigence anywhere, a wish or a lifting after the ambiguity
+    (('Il faut que ce soit gratuit.\nConsigne pour ce travail : uniquement des IA gratuites.',), 'exigence'),
+    (('Il faut que ce soit gratuit.\nConsigne pour ce travail : une IA gratuite de préférence.',), 'preference'),
+    (('Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.',), ''),
+    (('il faut que ce soit gratuit\nGRATUITE : PAS UNE CONSIGNE POUR LES IA DE CE TRAVAIL',), ''),
+    (('Gratuité : pas une consigne pour les IA de ce travail.\nIl faut que ce soit gratuit.',), 'ambigu'),
+    (('Uniquement une IA gratuite. Il faut que ce soit gratuit.',), 'exigence'),
+    (('Il faut que ce soit gratuit. Une IA gratuite si possible.',), 'preference'),
+    (('Il faut que ce soit gratuit. Pas besoin de te limiter aux IA gratuites.',), ''),
+    # Several messages: the last one saying something wins; the product or « Pas une consigne » says nothing
+    (('Uniquement une IA gratuite', 'Pas besoin de te limiter aux IA gratuites'), ''),
+    (('Uniquement une IA gratuite', 'Ajoute une offre payante'), 'exigence'),
+    (('Privilégie une IA gratuite', 'Aucune IA payante'), 'exigence'),
+    (('Aucune IA payante', 'Corrige add'), 'exigence'),
+    (('Uniquement une IA gratuite', 'Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.'),
+     'exigence'),
+    (('Uniquement une IA gratuite', 'Il faut que ce soit gratuit'), 'ambigu'),
+    (('Il faut que ce soit gratuit', 'Privilégie une IA gratuite'), 'preference')])
 def test_only_the_users_wish_itself_is_read(messages, wish):
     from agents import voeu_gratuit
     assert voeu_gratuit(*messages) == wish
+
+
+def test_each_button_settles_the_question_with_the_sentence_it_adds():
+    from agents import GRATUIT_BOUTONS, voeu_gratuit
+    assert [label for label, _ in GRATUIT_BOUTONS] == ['Gratuit obligatoire', 'Gratuit de préférence', 'Pas une consigne']
+    asked = 'Il faut que ce soit gratuit'
+    assert [voeu_gratuit(f'{asked}\n{added}') for _, added in GRATUIT_BOUTONS] == ['exigence', 'preference', '']
+    assert voeu_gratuit('Privilégie une IA gratuite', f'{asked}\n{GRATUIT_BOUTONS[2][1]}') == 'preference'
+    assert voeu_gratuit(None, '', asked) == 'ambigu'
 
 
 def _duo(path, enabled=True):
