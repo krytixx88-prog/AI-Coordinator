@@ -19,6 +19,7 @@ import sqlite3
 import stat
 import statistics
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -202,7 +203,9 @@ pourrait le prouver et que les tests fournis ne la montrent pas ; `contradictory
 et donne-le dans evidence ; ce n'est pas un défaut du travail. referentiel : décisions durables
 du projet ; une contradiction introduite par ce travail est un défaut. tests_apres : deja_avant
 échouaient déjà sur la version d'origine, instables réussissent seuls ; ce ne sont pas des défauts de
-ce travail, sauf preuve contraire dans le code."""
+ce travail, sauf preuve contraire dans le code. nature : `code` (échec nouveau), `environnement` ou `anterieur` (mêmes échecs
+sur l'origine), `non_execute` (rien n'a été prouvé), `a_etablir`. Un critère qui demande la réussite de tests dont les seuls
+échecs sont deja_avant est `unverified`, pas `unmet` : aucune correction ne peut le prouver ici."""
 
 FIX_RULES = COMMON + """Le travail d'une mission validée a été contrôlé et des défauts ont été
 trouvés. Corrige leur cause racine dans les fichiers du dossier de travail. N'affaiblis et
@@ -446,6 +449,8 @@ def outcome_text(results):
         lines.extend(r.get('comparaisons', []))
         if r.get('droits'):
             lines.append('  Demande un accès que les commandes d’une mission n’ont pas (réseau ou fichiers extérieurs)')
+        if r.get('nature') == 'non_execute' and r['status'] == 'failed':
+            lines.append('  Aucun test exécuté : arrêt dès le chargement, rien n’est prouvé')
         if 'incident' in r:
             lines.append('  A échoué une première fois, puis réussi sans changement')
         for key, words in KNOWN_FAILURES.items():
@@ -1325,6 +1330,52 @@ def _reach(users, starts):
                 distance[user] = distance[node] + 1
                 queue.append(user)
     return distance
+
+
+def _setting(head_):
+    """What a measure depends on besides the version and the command: the interpreter, its packages, this application."""
+    def stamp(path):
+        try:
+            return os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+    tool = Path(shutil.which(str(head_[0])) or str(head_[0]))
+    return [str(tool), stamp(tool), stamp(tool.parent.parent / 'Lib' / 'site-packages'), stamp(sys.executable),
+            stamp(shutil.which('git') or ''), str(sys.getwindowsversion()[:3]) if hasattr(sys, 'getwindowsversion') else '']
+
+
+def _files_only(argv):
+    """The test files of a plain pytest command (« -q », « -v » at most), or None for any other command."""
+    head_ = pytest_head(argv)
+    words = [str(w).replace('\\', '/') for w in argv[len(head_):]] if head_ else []
+    files = [w.removeprefix('./') for w in words if not w.startswith('-')]
+    return files if files and all(f.endswith('.py') for f in files) and {w for w in words if w.startswith('-')} <= {'-q', '-v'} else None
+
+
+def _without_repeats(commands, asked):
+    """(asked commands to run, those another one of the same round runs whole). Only plain lists of files are compared."""
+    kept, repeated = [], []
+    for index, (argv, url) in enumerate(asked):
+        files = _files_only(argv)
+        others = [*commands, *(a for a, _ in kept), *(a for a, _ in asked[index + 1:])]
+        (repeated if files and any(pytest_head(a) == pytest_head(argv) and set(files) <= set(_files_only(a) or ())
+                                   for a in others) else kept).append((argv, url))
+    return kept, [argv for argv, _ in repeated]
+
+
+def nature(result):
+    """What a check really says: 'reussi', 'code' (new failures), 'environnement' (the same failures on the original version,
+    for want of an access), 'anterieur' (the same failures there), 'non_execute' (nothing proven), 'a_etablir'."""
+    if result['status'] == 'passed':
+        return 'reussi'
+    if result.get('nouveaux'):
+        return 'code'
+    if result.get('enceinte') or result['status'] != 'failed' or re.search(r'errors? during collection', result.get('output', '')):
+        return 'non_execute'
+    known = result.get('deja_avant')
+    if known and not result.get('instables') and not set(result.get('failed') or ()) - set(known):
+        return 'environnement' if result.get('droits') else 'anterieur'
+    return 'a_etablir'
 
 
 def _nearby_limit(total):
@@ -3169,10 +3220,17 @@ class Orchestrator:
         return None
 
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
+        kept = (run['tests'] or {}).get('results', [])      # acquired results stay word for word what they were
+        return [r if r.get('tool') or r in kept else {**r, 'nature': nature(r)}
+                for r in self._verify_all(box, run, folder, commands, tools, control, watch)]
+
+    def _verify_all(self, box, run, folder, commands, tools, control, watch):
         again = self._again(run)
         asked = self._asked(run, commands)
         beyond = self._complement(run, folder, [*commands, *(argv for argv, _ in asked)])
-        asked = [*asked, *((argv, None) for argv in beyond)]
+        asked, repeated = _without_repeats(commands, [*asked, *((argv, None) for argv in beyond)])
+        for argv in repeated:
+            self.runs.event(run['id'], f'Non lancée à part, une autre commande contient ces tests : {" ".join(argv)[:300]}')
         if again is not None:
             # A command no longer available on this copy stays incomplete, even if discovery returned nothing.
             again &= {' '.join(argv) for argv in commands} | {' '.join(argv) for argv, _ in asked}
@@ -3290,8 +3348,17 @@ class Orchestrator:
                 folder = self._checkout(run['id'], run['base_sha'])
                 present = [f for f in files if _test_path(folder, f)]
                 if present:
-                    first = run_commands(folder, [([*head_, '-q', SAME_ROOT, *present], None)], control.event, watch)[0]
-                    result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
+                    words = [*head_, '-q', SAME_ROOT, *present]
+                    key = {'base': run['base_sha'], 'words': ' '.join(map(str, words)), 'cadre': _setting(head_)}
+                    # The original version does not change between two corrections: compared once, as long as all of this is the same.
+                    first = next((r['origine_tests'] for r in (run['tests'] or {}).get('results', [])
+                                  if {k: (r.get('origine_tests') or {}).get(k) for k in key} == key), None)
+                    again = first is not None
+                    first = first or run_commands(folder, [(words, None)], control.event, watch)[0]
+                    said = first.get('texte') or outcome_text([first])
+                    result['comparaisons'] = [f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said]
+                    if not first.get('enceinte') and (first['status'] == 'passed' or first['status'] == 'failed' and first.get('failed')):
+                        result['origine_tests'] = {**key, 'status': first['status'], 'failed': first.get('failed'), 'texte': said}
                     if first['status'] == 'failed':
                         known.update(n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
             finally:
@@ -3494,10 +3561,36 @@ class Orchestrator:
                 if not any(low in s or (s and s in low) for s in seen):
                     criteria.append({'criterion': wanted, 'status': 'unverified',
                                      'evidence': 'Non examiné par le contrôle.'})
+        if any(c['status'] in ('unmet', 'unverified') for c in criteria):
+            run = self.runs.run(run_id)
+            unprovable = [c for c in criteria if c['status'] in ('unmet', 'unverified') and self._unprovable(run, c)]
+            # Marked: it stays a reserve that holds the delivery (_reserves), only the paid correction is spared.
+            criteria = [{**c, 'status': 'unverified', 'hors_enceinte': True} if c in unprovable else c for c in criteria]
+            for c in unprovable:
+                self.runs.event(run_id, 'Réserve gardée, sans correction : ce critère demande la réussite de tests qui échouent aussi '
+                                        f'sur la version d’origine, ici non vérifiable : {clip(c["criterion"], 300)}')
         blocked = any(i['severity'] == 'blocking' for i in issues) or any(
             c['status'] == 'unmet' for c in criteria)
         return {**review, 'issues': issues, 'criteria': criteria,
                 'verdict': 'changes' if blocked else 'approved'}
+
+    @staticmethod
+    def _unprovable(run, criterion):
+        """True when a refused criterion asks existing tests to pass, the refusal names one the enclosure itself stops, and every
+        failure was seen on the original version: no correction can lift it here. A test that failed before for any other reason
+        may be what the mission must repair; one new, unstable or unexplained failure: in both cases the refusal stands."""
+        results = [r for r in (run['tests'] or {}).get('results', []) if not r.get('tool') and pytest_head(r.get('argv') or r['command'].split())]
+        kinds = {r.get('nature') or nature(r) for r in results}
+        if (run['tests'] or {}).get('commit') != run['head_sha'] or not kinds & {'environnement', 'anterieur'} or kinds & {'code', 'a_etablir'}:
+            return False
+        if any(r.get('nouveaux') or r.get('instables') or r['status'] == 'timeout' for r in results):
+            return False
+        low = criterion['criterion'].lower()
+        known = {n.split('::')[-1].split('[')[0].lower() for r in results if (r.get('nature') or nature(r)) == 'environnement'
+                 for n in r.get('deja_avant') or [] if '::' in n}
+        return (bool(re.search(r'\b(essais?|tests?|suites?)\b', low)) and bool(re.search(r'réussi|passe|\bverts?\b', low))
+                and bool(re.search(r'existant|historique|toujours|continu|déjà|antérieur', low))
+                and any(name in criterion['evidence'].lower() for name in known))
 
     def _dit_du_controle(self, voeu, agent, builders, level):
         """What the final control must say about a free agent wished by the user, or ''."""
@@ -3721,6 +3814,8 @@ class Orchestrator:
     def _reserves(run):
         return [f'Un critère du cadrage se contredit, à vous de trancher : {c["criterion"]} ({c["evidence"]}).'
                 for c in (run['review'] or {}).get('criteria', []) if c['status'] == 'contradictory'] + [
+                f'À prouver hors de l’enceinte, aucun nouvel échec constaté : {c["criterion"]}'
+                for c in (run['review'] or {}).get('criteria', []) if c.get('hors_enceinte')] + [
                 f'{r["command"]} n’a pas pu aller au bout : '
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])

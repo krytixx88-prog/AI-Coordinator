@@ -1,5 +1,6 @@
 """rc16: the reference never describes as done what the project does not hold yet (D50)."""
 from contextlib import contextmanager
+import json
 import os
 import subprocess
 from types import SimpleNamespace
@@ -1231,3 +1232,134 @@ def test_a_required_free_agent_that_fails_says_why_and_calls_no_paid_one(world):
 def test_the_users_own_money_is_never_silently_ignored(phrase):
     from agents import voeu_gratuit
     assert voeu_gratuit(phrase) in ('ambigu', 'exigence')
+
+
+# ---- adaptive control of the checks: missions 009 and 010
+
+PYTEST = ['python', '-m', 'pytest', '-q', 'test_a.py']
+
+
+def _failing(*names, more=''):
+    return _done('failed', 3.0, output=more + '\n'.join(f'FAILED {n}' for n in names) + f'\n{len(names)} failed, 3 passed in 1.0s\n',
+                 failed=sorted(names))
+
+
+def _asking(tmp_path, run, *commands):
+    fake = _engine(tmp_path, run)
+    (tmp_path / 'test_a.py').write_text('', encoding='utf-8')
+    fake._asked = lambda _run, _commands: [(c, None) for c in commands]
+    fake._complement = lambda *_args: []
+    return fake
+
+
+def _round(fake, run, results):
+    return {**run, 'tests': {'commit': run['head_sha'], 'results': json.loads(json.dumps(results))}, 'head_sha': 'e' * 40}
+
+
+def test_the_original_version_is_compared_once_and_new_failures_are_still_found(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    seen = _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
+    first = fake._verify_in(None, run, tmp_path, [], [], Control(), None)
+    assert len(seen) == 2 and first[0]['nature'] == 'anterieur'
+    seen = _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), _failing('test_a.py::broken'))
+    second = fake._verify_in(None, _round(fake, run, first), tmp_path, [], [], Control(), None)[0]
+    assert len(seen) == 2 and seen[1][-1] == 'test_a.py::broken'      # the origin was not run again, the new failure was, alone
+    assert second['nouveaux'] == ['test_a.py::broken'] and second['deja_avant'] == ['test_a.py::old'] and second['nature'] == 'code'
+    assert 'mesure déjà faite' in second['comparaisons'][0]
+
+
+@pytest.mark.parametrize('change', ['base', 'environment', 'command'])
+def test_a_comparison_is_made_again_when_what_it_depends_on_changed(monkeypatch, tmp_path, change):
+    import orchestrator
+    run, command = _cut_run(commands=[]), PYTEST
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
+    later = _round(fake, run, fake._verify_in(None, run, tmp_path, [], [], orchestrator.Control(), None))
+    if change == 'base':
+        later['base_sha'] = 'f' * 40
+    elif change == 'environment':
+        monkeypatch.setattr(orchestrator, '_setting', lambda _head: ['autre'])
+    else:
+        command = ['autre-python', *PYTEST[1:]]
+        fake._asked = lambda _run, _commands: [(command, None)]
+    seen = _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
+    fake._verify_in(None, later, tmp_path, [], [], orchestrator.Control(), None)
+    assert len(seen) == 2
+
+
+def test_an_origin_that_could_not_run_is_never_kept_as_a_proof(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old'), _done('error', 0.0, enceinte=True), _failing('test_a.py::old'))
+    assert 'origine_tests' not in fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+
+
+def test_what_a_check_says_is_told_apart_by_nature():
+    from orchestrator import nature, outcome_text
+    known = {'status': 'failed', 'output': '', 'failed': ['t.py::a'], 'deja_avant': ['t.py::a'], 'instables': [], 'nouveaux': []}
+    assert nature({'status': 'passed'}) == 'reussi'
+    assert nature(known) == 'anterieur' and nature({**known, 'droits': True}) == 'environnement'
+    assert nature({**known, 'nouveaux': ['t.py::b'], 'droits': True}) == 'code'
+    assert nature({**known, 'instables': ['t.py::a']}) == 'a_etablir' == nature({'status': 'failed', 'output': 'boom'})
+    stopped = {**known, 'output': '!!! Interrupted: 1 error during collection !!!', 'command': 'pytest t.py', 'duration_s': 1.0}
+    assert nature(stopped) == nature({'status': 'timeout'}) == nature({'status': 'error', 'enceinte': True}) == 'non_execute'
+    assert nature({**stopped, 'nouveaux': ['t.py']}) == 'code'       # the mission broke the loading itself: a defect
+    assert 'Aucun test exécuté' in outcome_text([{**stopped, 'nature': 'non_execute'}])
+
+
+def test_only_a_plain_command_wholly_contained_in_another_is_left_out():
+    from orchestrator import _without_repeats
+    small, big = ['py', '-m', 'pytest', '-q', 'a.py', 'b.py'], ['py', '-m', 'pytest', '-q', 'c.py', './b.py', 'a.py']
+    assert _without_repeats([], [(small, None), (big, None)]) == ([(big, None)], [small])
+    assert _without_repeats([big], [(small, None)]) == ([], [small])
+    assert _without_repeats([], [(small, None), (list(small) + ['-v'], None)])[1] == [small]      # one of the two always stays
+    for other in (['py2', *small[1:]], [*small, '-k', 'x'], [*small, 'a.py::one'], [*small, '-x'], [*small, 'd.py'], ['ruff', 'check', 'a.py']):
+        assert _without_repeats([big], [(other, None)])[1] == []
+
+
+REFUSED = {'criterion': 'Les essais historiques réussissent toujours.', 'status': 'unmet', 'evidence': 'test_old échoue, comme avant.'}
+
+
+def _judged(tmp_path, monkeypatch, criterion=REFUSED, commit=HEAD, **more):
+    result = {'command': 'python -m pytest -q test_a.py', 'argv': PYTEST, 'status': 'failed', 'output': '3 passed', 'droits': True,
+              'failed': ['test_a.py::test_old[x]'], 'deja_avant': ['test_a.py::test_old[x]'], 'instables': [], 'nouveaux': [], **more}
+    fake = _engine(tmp_path, _cut_run(tests={'commit': commit, 'results': [result]}))
+    fake._repo = lambda _id: tmp_path
+    fake._diff = lambda _run: ''
+    fake.runs.event = lambda *_args: None
+    said = fake._sound('m', {'issues': [], 'criteria': [criterion], 'summary': '', 'verdict': 'changes'}, {'acceptance': []})
+    fake.runs.row['review'] = {**said, 'commit': HEAD}
+    return fake, said
+
+
+def test_a_criterion_the_enclosure_cannot_prove_stays_a_reserve_without_a_paid_correction(tmp_path, monkeypatch):
+    for status in ('unmet', 'unverified'):
+        fake, said = _judged(tmp_path, monkeypatch, {**REFUSED, 'status': status})
+        assert said['verdict'] == 'approved' and said['criteria'][0]['status'] == 'unverified'
+        assert fake._problems(fake.runs.row) == []
+        assert any('À prouver hors de l’enceinte' in r for r in fake._reserves(fake.runs.row))      # never delivered in silence
+
+
+@pytest.mark.parametrize('more', [
+    {'nouveaux': ['test_a.py::test_new'], 'failed': ['test_a.py::test_new', 'test_a.py::test_old[x]']},
+    {'instables': ['test_a.py::test_old[x]']},
+    {'failed': ['test_a.py::test_old[x]', 'test_a.py::unexplained']},
+    {'droits': False},                                         # failed before for another reason: maybe what the mission must repair
+    {'status': 'timeout'},
+    {'commit': BASE},                                          # measured on another version
+    {'criterion': {**REFUSED, 'criterion': 'Le total affiché est exact.'}},
+    {'criterion': {**REFUSED, 'evidence': 'La fonction total renvoie zéro.'}},
+])
+def test_any_real_doubt_still_asks_for_a_correction(tmp_path, monkeypatch, more):
+    fake, said = _judged(tmp_path, monkeypatch, **more)
+    assert said['verdict'] == 'changes' and fake._problems(fake.runs.row)
+
+
+def test_another_refused_criterion_is_still_corrected(tmp_path, monkeypatch):
+    fake, _ = _judged(tmp_path, monkeypatch)
+    other = {'criterion': 'Le total affiché est exact.', 'status': 'unmet', 'evidence': 'zéro'}
+    said = fake._sound('m', {'issues': [], 'criteria': [REFUSED, other], 'summary': '', 'verdict': 'changes'}, {'acceptance': []})
+    assert said['verdict'] == 'changes' and [c['status'] for c in said['criteria']] == ['unverified', 'unmet']

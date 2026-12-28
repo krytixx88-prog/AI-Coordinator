@@ -897,7 +897,17 @@ Faits lus dans les enregistrements, sans test relancé. Trois vérifications, do
 | Seul critère bloquant impossible à prouver dans l’enceinte, aucun nouvel échec | Ne pas payer de correction : le dire non vérifiable ici, garder la réserve, demander la preuve hors enceinte (`_review`, `_deliver_all`) | A, D |
 | Commande arrêtée à la collecte, sur l’origine aussi | Dire « aucun test exécuté », ne pas la relancer aux passages suivants | D, F |
 
-Garde-fous : jamais pour un échec nouveau, instable ou absent de la comparaison ; une réserve n’est jamais présentée comme une réussite. Qualification : rejouer cette mission et G2 avec leurs enregistrements ; mêmes verdicts sur les vraies régressions. État : non réalisé.
+Garde-fous : jamais pour un échec nouveau, instable ou absent de la comparaison ; une réserve n’est jamais présentée comme une réussite. Qualification : rejouer cette mission et G2 avec leurs enregistrements ; mêmes verdicts sur les vraies régressions.
+
+**Réalisé sur la branche `lot/asservissement-verifications`, non installé.** Tout est dans `orchestrator.py`, sans mécanisme parallèle.
+
+- `nature` classe chaque vérification : réussie, défaut du code, environnement, antérieur, non exécuté, à établir. Elle est donnée au contrôleur.
+- La comparaison à l’origine est réutilisée si version, commande, interpréteur, paquets, Git, Windows et application sont identiques (`_setting`). Un nouvel échec est toujours relancé seul ; une origine non exécutée n’est jamais gardée comme preuve.
+- Une commande de simples fichiers entièrement contenue dans une autre n’est pas lancée à part ; le journal le dit.
+- Un critère de réussite de tests existants, refusé à cause d’un test nommé que l’enceinte bloque, n’entraîne plus de correction. Il reste une réserve qui **empêche la livraison automatique**. Un échec nouveau, instable, inexpliqué ou antérieur pour une autre raison garde le refus.
+- Limite : une commande arrêtée au chargement est relancée après une correction, qui a pu la réparer (environ 2 s) ; seule sa comparaison est réutilisée.
+
+Preuves : essais ciblés avec IA simulées, et règle rejouée sur les 22 missions enregistrées : un seul critère levé, celui de G3. Gain **calculé** sur les durées de G3, non mesuré en mission réelle : comparaisons des passages 2 et 3, environ 13 min 30 ; la seconde correction et tout ce qui la suit n’auraient pas eu lieu.
 
 **Applicable dès maintenant :** faire partir une mission d’une base qui contient les lots finis ; dire au cadrage ce qui est reporté ; ne contrôler que sur un événement nouveau (résultat, échec, intégration, quota).
 
