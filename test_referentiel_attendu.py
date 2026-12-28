@@ -531,7 +531,18 @@ LARGE = 'Privilégie une IA gratuite. Fais un audit complet du projet.'
     (('Uniquement une IA gratuite', 'Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.'),
      'exigence'),
     (('Uniquement une IA gratuite', 'Il faut que ce soit gratuit'), 'ambigu'),
-    (('Il faut que ce soit gratuit', 'Privilégie une IA gratuite'), 'preference')])
+    (('Il faut que ce soit gratuit', 'Privilégie une IA gratuite'), 'preference'),
+    # Reported at the check: a negation on the forgetting, the means after « ajoute », « ne dépense pas »,
+    # « pour éviter » as a reason, and « Pas une consigne » after a wish in the same message.
+    (('N’oublie pas d’utiliser uniquement des IA gratuites.',), 'exigence'),
+    (('Ajoute des tests en utilisant uniquement des IA gratuites.',), 'exigence'),
+    (('Ne dépense pas un centime pour les IA de cette mission.',), 'exigence'),
+    (('N’utilise aucune IA payante pour éviter les frais.',), 'exigence'),
+    (('Uniquement une IA gratuite',
+      'Privilégie une IA gratuite. Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.'),
+     'exigence'),
+    (('Privilégie une IA gratuite. Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.',),
+     '')])
 def test_only_the_users_wish_itself_is_read(messages, wish):
     from agents import voeu_gratuit
     assert voeu_gratuit(*messages) == wish

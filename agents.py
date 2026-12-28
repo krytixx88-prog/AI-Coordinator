@@ -614,6 +614,7 @@ _NOM_IA = r"(?:ia|ias|modeles?|llms?|agents?)"
 _GRATUIT = re.compile(rf"\bgratuit(?:e|s|es|ement)?\b|\bgratos\b|\b{_NOM_IA}\s+(?:locale?s?|locaux)\b"
                       r"|\bsans\s+(?:aucun\s+)?(?:frais|cout)\b|\b(?:ne\s+|n')?coute(?:nt)?\s+rien\b|\brien\s+couter\b")
 _PAYANT = re.compile(r"\bpayant(?:e|s|es)?\b|\bpa(?:yer|yez|yees?|yes?|ient|ies?)\b|\bdepens(?:er|ez)\b"
+                     r"|\bne\s+(?:te\s+|vous\s+|nous\s+)?depens\w*"      # « Ne dépense pas un centime »
                      r"|\b(?:aucune?s?|pas de|zero|sans)\s+depenses?\b")
 # What the product to build is or shows, never a wish about the agents of this work.
 _OBJET = (r"(?:pages?|boutons?|sites?|applications?|applis?|apps?|ecrans?|menus?|champs?|fenetres?|interfaces?|produits?"
@@ -637,7 +638,9 @@ _PRODUIT_SUJET = re.compile(
 _TRAVAIL = r"\bpour\s+(?:ce travail|cette mission|cette tache|cette etape|ce lot|ce cadrage|cette demande)\b"
 _INSTRUMENT = re.compile(r"(?:\b(?:avec|par|via|grace a|a l'aide de|au moyen de)\s+|\b(?:a l'aide|au moyen) d')"
                          rf"(?:(?:uniquement|seulement|que)\s+)?(?:(?:une|des|les|un|la|le|du)\s+|l'|d')?{_NOM_IA}\b"
-                         rf"|{_TRAVAIL}")
+                         rf"|{_TRAVAIL}"
+                         r"|\ben\s+(?:utilisant|employant|prenant|passant par|recourant a|faisant appel a"
+                         r"|te limitant a|vous limitant a)\b")
 _SUJET_TRAVAIL = re.compile(rf"\b{_NOM_IA}\b|\bintelligences? artificielles?\b|{_TRAVAIL}"
                             r"|\b(?:ce travail|cette mission|cette tache|cette etape|ce lot|ce cadrage)\b")
 # The negation: « ne … pas », « aucun », « sans »… but never « ne … que », which restricts.
@@ -708,7 +711,12 @@ def _voeu_proposition(c):
     if _PRODUIT_ACCOLE.search(c) or _PRODUIT_PROCHE.search(c):
         return ''
     if _PRODUIT_SUJET.match(c):
-        return 'ambigu' if _INSTRUMENT.search(c) else ''      # « Ajoute un bouton avec une IA gratuite »: which?
+        moyen = _INSTRUMENT.search(c)
+        if moyen is None:
+            return ''
+        # The means said after the verb are read on their own: « Ajoute des tests en utilisant uniquement des IA
+        # gratuites » requires; « Ajoute un bouton avec une IA gratuite » stays undecided (which one?).
+        return _voeu_proposition(c[moyen.start():]) or 'ambigu'
     nie = _NIE.search(c)
     if _LEVE.search(c):
         return 'leve'
@@ -717,11 +725,14 @@ def _voeu_proposition(c):
     if _CONDITION.match(c) and not _SOUPLE.match(c):
         return 'ambigu'                                      # « S'il y a une IA gratuite, … »: a wish or a test?
     if gratuit:
-        if _NIE.search(c[:gratuit.start()]):
-            return 'leve'                                    # the negation bears on the free agents themselves
+        restreint = _accole(c, (_RESTREINT, _SE_LIMITER), gratuit)
+        # The negation bears on the free agents themselves, unless a restriction touches them: it then bears on
+        # what comes before (« N'oublie pas d'utiliser uniquement des IA gratuites »).
+        if _NIE.search(c[:gratuit.start()]) and not restreint:
+            return 'leve'
         if _SOUPLE.search(c):
             return 'preference'
-        if _accole(c, (_RESTREINT, _SE_LIMITER), gratuit):
+        if restreint:
             return 'exigence'
         if _PREFERE.search(c):
             return 'preference'
@@ -730,21 +741,25 @@ def _voeu_proposition(c):
         return 'ambigu'
     if not (_SUJET_TRAVAIL.search(c) or not payant.group().startswith('payant')):
         return 'ambigu'                                      # « Ce ne doit pas être payant »: the work or the product?
-    if nie or _REFUS.search(c) or _EVITE.search(c):         # paid agents, or paying, refused
-        return 'preference' if _SOUPLE.search(c) or _PREFERE.search(c) or _EVITE.search(c) else 'exigence'
+    if nie or _REFUS.search(c):                              # paid agents, or paying, refused
+        # « pour éviter les frais » is the reason of the refusal, never a weaker one
+        return 'preference' if _SOUPLE.search(c) or _PREFERE.search(c) else 'exigence'
+    if _EVITE.search(c):
+        return 'preference'                                  # « Évite les IA payantes »
     if _PERMIS.search(c) or _RESTREINT.search(c):
         return 'leve'                                        # paid agents allowed, or even asked for
     return 'ambigu'
 
 
 def _tranche(dits, phrase=False):
-    """One reading from readings in order. « Pas une consigne » drops the ambiguities before it; an exigence anywhere,
-    or a preference or a lifting after the last ambiguity, settles it; then the last lifting cancels, an exigence
-    wins over a preference. Inside a sentence, a lifting after a wish (« …, mais une payante convient ») is a preference."""
+    """One reading from readings in order. « Pas une consigne » makes what comes before it count for nothing (an
+    exigence, which already settled the message, excepted); an exigence anywhere, or a preference or a lifting after
+    the last ambiguity, settles it; then the last lifting cancels, an exigence wins over a preference. Inside a
+    sentence, a lifting after a wish (« …, mais une payante convient ») is a preference."""
     dits = [d for d in dits if d]
     while 'pas_consigne' in dits:
         i = dits.index('pas_consigne')
-        dits = [d for d in dits[:i] if d != 'ambigu'] + dits[i + 1:]
+        dits = [d for d in dits[:i] if d == 'exigence'] + dits[i + 1:]
     if 'ambigu' in dits:
         dernier = len(dits) - 1 - dits[::-1].index('ambigu')
         if 'exigence' not in dits and not {'preference', 'leve'} & set(dits[dernier + 1:]):
@@ -796,9 +811,9 @@ def voeu_gratuit(*messages):
     subject or strength (« Il faut que ce soit gratuit ») is 'ambigu', never nothing.
 
     In one message, an exigence anywhere, or a preference or a lifting after the last ambiguity, settles it; the
-    sentence of the « Pas une consigne » button drops the ambiguities before it. Between messages the last one
-    saying something wins, an ambiguous one included; a lifting gives ''. Quoted text, bullets and polite
-    openings are ignored, an « IA locale » is free. Pure and fast, read at each keystroke: no AI, no file.
+    sentence of the « Pas une consigne » button makes what comes before it count for nothing (an exigence excepted).
+    Between messages the last one saying something wins, an ambiguous one included; a lifting gives ''. Quoted
+    text, bullets and polite openings are ignored, an « IA locale » is free. Pure and fast, read at each keystroke: no AI, no file.
     """
     wish = ''
     for message in messages:
