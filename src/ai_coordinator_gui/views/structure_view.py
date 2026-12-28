@@ -206,6 +206,28 @@ class EcartsMission(QWidget):
             return
         if lu["arret"]:
             ligne("Journal de la mission", lu["arret"])
+        # Travail déjà dans le projet (CoordinationService.dit_rapprochement) : les écarts levés par les preuves des autres
+        # missions sont montrés à part avec leur provenance ; seuls les autres restent, avec la raison du rapprochement.
+        rapproche = lu.get("rapprochement") or {}
+        dit = lu.get("rapprochement_dit") or ""
+        rapproches = bool(dit) and not rapproche.get("erreur")
+        leves_ici = {e["id"]: e for e in rapproche.get("leves", [])} if rapproches else {}
+        restent_ici = {e["id"]: e for e in rapproche.get("restants", [])} if rapproches else {}
+        if dit:
+            maniere = {"ascendance": "sa version est dans l’historique du projet",
+                       "équivalents": "chacun de ses commits a un équivalent dans le projet"}.get(rapproche.get("maniere"), "")
+            ligne("Rapprochement avec le projet", dit[:1].upper() + dit[1:] + "." + (f"\nTravail présent : {maniere}." if maniere else ""))
+        if leves_ici:
+            groupes: dict = {}
+            for ecart in leves_ici.values():
+                source = " ; ".join(f"{p['type']} de la mission {p['mission'][:8]} · version {p['version'][:12]}"
+                                    for p in ecart["provenance"])
+                groupes.setdefault(source, []).append(ecart["valeur"])
+            ligne("Levés par les preuves du projet", "\n\n".join(
+                f"{plural(len(valeurs), 'écart levé')} · {source}\n{', '.join(valeurs[:6])}"
+                + (f" et {plural(len(valeurs) - 6, 'autre')}" if len(valeurs) > 6 else "")
+                for source, valeurs in groupes.items()))
+        ecarts = [restent_ici.get(e["id"], e) for e in lu["ecarts"] if e["id"] not in leves_ici]
         faits, leves, restants = [], [], []
         if lu["reussies"]:
             faits.append(f"{plural(lu['reussies'], 'commande réussie')} · version {lu['version'][:12]}")
@@ -214,10 +236,10 @@ class EcartsMission(QWidget):
             faits.append(f"{plural(echecs, 'échec constaté')} · version {lu['version'][:12]}")
         causes = {"anterieur": "antérieur", "non_execute": "non exécuté", "a_etablir": "à établir"}
         # Les mêmes échecs sur la version d'origine : comptés avec leur cause, jamais tus, sans noyer les écarts à traiter.
-        connus = {cause: [e for e in lu["ecarts"] if e["genre"] == "test" and e["cause"] == cause and e["etat"] == "ouvert"]
+        connus = {cause: [e for e in ecarts if e["genre"] == "test" and e["cause"] == cause and e["etat"] == "ouvert"]
                   for cause in ("environnement", "anterieur")}
         connus = {cause: tous for cause, tous in connus.items() if len(tous) > 3}
-        for ecart in lu["ecarts"]:
+        for ecart in ecarts:
             if any(ecart is e for tous in connus.values() for e in tous):
                 continue
             preuve, cause = ecart["preuve"], ecart["cause"]
@@ -226,7 +248,9 @@ class EcartsMission(QWidget):
                 resultat = {"failed": "Échec", "passed": "Réussite", "signalé": "Signalé"}[preuve["resultat"]]
                 detail += f"\n{resultat} · {preuve['source']} · version {preuve['commit'][:12]}"
             else:
-                detail += f"\n{ecart['raison']}"
+                detail += f"\n{ecart.get('raison_registre', ecart['raison']) if ecart['id'] in restent_ici else ecart['raison']}"
+            if ecart["id"] in restent_ici:
+                detail += f"\nRapprochement : {ecart['raison']}"
             if ecart["etat"] == "corrigé":
                 faits.append(detail)
             elif ecart["etat"] == "levé":

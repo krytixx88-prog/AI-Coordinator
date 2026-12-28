@@ -1988,5 +1988,71 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(self.prompts, [])
 
 
+class RapprochementTextesTests(unittest.TestCase):
+    """Sans Qt : _restes et la situation disent la conclusion du même rapprochement (Orchestrator.rapprochement)."""
+
+    RESOLUE = {"presence": True, "maniere": "ascendance", "head": "0123456789abcdef", "raison": "", "resolue": True,
+               "leves": [{"id": "test:t.py::a", "valeur": "t.py::a", "provenance": [{"mission": "o", "type": "vérification", "version": "v"}]}],
+               "restants": [], "refusees": [], "illisibles": 0, "conclusion": "résolue hors de l’application"}
+    PARTIELLE = {**RESOLUE, "resolue": False, "leves": [],
+                 "restants": [{"id": "critère:critère 0", "valeur": "critère 0",
+                               "raison": "Aucun contrôle d’une version valable ne note ce critère tenu avec une preuve écrite."}]}
+
+    @staticmethod
+    def mission(state, vu=None):
+        run = {"id": "m", "title": "Registre", "state": state, "message": "Vérifications non concluantes.", "head_sha": "h", "base_sha": "b",
+               "review": {"verdict": "changes", "issues": [], "criteria": [{"criterion": "critère 0", "status": "unverified"}]}}
+        return {**run, "rapprochement": vu} if vu is not None else run
+
+    def test_une_mission_dont_le_travail_est_dans_le_projet_n_est_plus_a_refaire(self) -> None:
+        from ai_coordinator_gui.services.coordination import CoordinationService as S
+
+        dit, = S._restes([self.mission("attention", self.RESOLUE)])
+        self.assertEqual(dit, "Registre : mission non terminée (attention), résolue hors de l'application (version 0123456789ab)")
+        dit, = S._restes([self.mission("suspended", self.PARTIELLE)])
+        self.assertIn("travail présent dans le projet ; reste : critère 0 (Aucun contrôle", dit)
+        self.assertNotIn("à reprendre", dit)
+        for vu in (None, {**self.RESOLUE, "presence": None}, {**self.RESOLUE, "presence": False}):      # rien d'établi : comme avant
+            self.assertEqual(S._restes([self.mission("attention", vu)]), [
+                "Registre : critère non confirmé : critère 0", "Registre : mission non terminée (attention), à reprendre avant de la refaire"])
+        inconnu = S.dit_rapprochement({**self.PARTIELLE, "erreur": "Preuves illisibles : x", "restants": []})
+        self.assertTrue(inconnu.startswith("travail présent dans le projet ; reste : état inconnu"))      # jamais « résolue »
+
+    def test_la_situation_d_une_mission_en_attente_dit_la_meme_conclusion(self) -> None:
+        from types import SimpleNamespace
+
+        from ai_coordinator_gui.services.coordination import CoordinationService as S
+
+        for vu, titre, debut in ((self.RESOLUE, "Résolue hors de l'application", "Résolue hors de l'application (version 0123456789ab)."),
+                                 (self.PARTIELLE, "Travail déjà dans votre projet", "Travail présent dans le projet ; reste : critère 0")):
+            desk = SimpleNamespace(rapprochement=lambda run, vu=vu: vu, dit_rapprochement=S.dit_rapprochement,
+                                   decision=lambda run: self.fail("lecture inutile de la décision"))
+            now = S._situation(desk, self.mission("attention"), [], False)
+            self.assertEqual((now["kind"], now["title"], now["action"]), ("decision", titre, "Votre décision"))
+            self.assertTrue(now["lines"][0].startswith(debut))
+            self.assertEqual(now["lines"][0][:-1], S.dit_rapprochement(vu)[:1].upper() + S.dit_rapprochement(vu)[1:])
+        desk = SimpleNamespace(rapprochement=lambda run: {**self.RESOLUE, "presence": None}, dit_rapprochement=S.dit_rapprochement,
+                               decision=lambda run: {"situation": "Le travail est fait. Rien n'a été ajouté à votre projet."})
+        now = S._situation(desk, self.mission("attention"), [], False)
+        self.assertEqual((now["title"], now["lines"]), ("Votre décision est nécessaire", ["Le travail est fait. Rien n'a été ajouté à votre projet."]))
+
+    def test_seules_les_missions_en_attente_sont_rapprochees_et_une_erreur_ne_dit_rien(self) -> None:
+        from types import SimpleNamespace
+
+        from ai_coordinator_gui.services.coordination import CoordinationService as S
+
+        appels = []
+        desk = SimpleNamespace(engine=SimpleNamespace(rapprochement=lambda run: appels.append(run["state"]) or self.RESOLUE))
+        self.assertIsNone(S.rapprochement(desk, self.mission("delivered")))
+        self.assertIsNone(S.rapprochement(desk, self.mission("running")))
+        self.assertEqual(S.rapprochement(desk, self.mission("suspended")), self.RESOLUE)
+        self.assertEqual(appels, ["suspended"])
+
+        def casse(run):
+            raise RuntimeError("git : illisible")
+
+        self.assertIsNone(S.rapprochement(SimpleNamespace(engine=SimpleNamespace(rapprochement=casse)), self.mission("attention")))
+
+
 if __name__ == "__main__":
     unittest.main()

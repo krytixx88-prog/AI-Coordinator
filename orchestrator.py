@@ -27,6 +27,7 @@ import warnings
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
@@ -98,6 +99,11 @@ TEST_TIMEOUT_S = 1200.0
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 INTEGRATED = ('Résultat ajouté', 'Intégré dans')   # events saying the project has the result
 FINISHED_STEPS = ('completed', 'skipped')
+# A waiting mission whose work the project already holds: noted once per conclusion, never a change of its state.
+WAITING = ('attention', 'suspended')
+RECONCILED = 'Rapprochement avec le projet à la version '
+RECONCILED_S = 20.0     # Git is read again after this long, as CoordinationService._dans_le_projet does
+REVISION = re.compile(r'[0-9a-f]{7,64}')
 
 STRINGS = {'type': 'array', 'items': {'type': 'string'}}
 
@@ -2025,6 +2031,27 @@ def through_link(folder, name):
     return any(is_link(path := path / part) for part in PurePosixPath(name).parts)
 
 
+def _git_answer(root, *args):
+    """(exit code, output) of one Git reading in the project, for a question whose « no » is an exit code: no prompt, no
+    network, no write. RuntimeError or OSError when Git cannot be read at all."""
+    try:
+        done = subprocess.run(['git', *prefix(root), *args], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                              env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'},
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (subprocess.SubprocessError, ValueError) as exc:
+        raise RuntimeError(f'git {args[0]} : {type(exc).__name__}') from None
+    return done.returncode, done.stdout.decode('utf-8', 'replace')
+
+
+def _reconciled(done):
+    """The conclusion a journal event notes: what changes it is a new event, never the version of HEAD alone."""
+    if done['resolue']:
+        return 'résolue hors de l’application'
+    left, damaged = len(done['restants']), done['illisibles']
+    said = f'travail présent dans le projet, {left} écart{"s" * (left != 1)} restant{"s" * (left != 1)}'
+    return said + (f', {damaged} enregistrement{"s" * (damaged != 1)} illisible{"s" * (damaged != 1)}' if damaged else '')
+
+
 class Orchestrator:
     def __init__(self, store: Store, runs: RunStore, pool, work_dir, home=None, former=()):
         """``home``: the application's data, where reports stay. ``former``: other places where a mission may have left its copy."""
@@ -2032,6 +2059,7 @@ class Orchestrator:
         self.work = Path(work_dir)
         self.home = Path(home) if home else self.work.parent
         self.former = (self.home / 'travail', *map(Path, former))
+        self._rapproches = {}       # (mission, its version) -> last reconciliation, its HEAD and when it was read
 
     # ------------------------------------------------------------ creation
 
@@ -3699,6 +3727,145 @@ class Orchestrator:
         """Local evidence from a full RunStore.run and its recorded corrections, checks and stops."""
         import telemetrie
         return telemetrie.gaps(run, self.runs.steps(run['id']), self.runs.events(run['id']), stalled=self.stalled)
+
+    def rapprochement(self, run):
+        """Is the work of a waiting mission (« attention », « suspended ») already in its project, and what do the proofs the
+        other missions of this project recorded lift of its open gaps? None when it is not reconciled: another state, no
+        version of its own, or a version equal to its origin.
+
+        {'presence': True, False or None (Git cannot tell), 'maniere': 'ascendance' or 'équivalents', 'head': HEAD,
+        'raison'} and, for a presence only, telemetrie.reconcile's result with its 'conclusion' (or 'erreur' when the
+        records cannot be read). Reads the RunStore and Git alone: no AI, no network, no test command. Nothing is changed
+        but one journal event, written again only when the conclusion changes. Kept by (mission, HEAD)."""
+        import telemetrie
+
+        if run.get('state') not in WAITING:
+            return None
+        base, mine = (run.get('base_sha') or '').strip(), (run.get('head_sha') or '').strip()
+        if not mine or mine == base:
+            return None
+        cache = self.__dict__.setdefault('_rapproches', {})
+        said = cache.get((run['id'], mine))
+        if said and time.monotonic() - said['at'] < RECONCILED_S:
+            return deepcopy(said['vu'])
+        root = run.get('root') or ''
+
+        def ask(*args):
+            code, out = _git_answer(root, *args)
+            if code not in (0, 1):
+                raise RuntimeError(f'git {args[0]} : code {code}')
+            return code == 0, out
+
+        def ancestor(older, newer):
+            return ask('merge-base', '--is-ancestor', older, newer)[0]
+
+        def known(version):
+            """Full identifier of a commit of the project, '' when the project has none of that name."""
+            if not REVISION.fullmatch(version):
+                return ''
+            found, out = ask('rev-parse', '--verify', '--quiet', version + '^{commit}')
+            return out.strip() if found else ''
+
+        def unknown(top, reason):
+            vu = {'presence': None, 'maniere': '', 'head': top, 'raison': reason}
+            cache[(run['id'], mine)] = {'at': time.monotonic(), 'cle': None, 'vu': vu, 'note': True}
+            return deepcopy(vu)
+
+        if not str(root).strip():       # « git -C '' » would read the current folder, another project
+            return unknown('', 'Dossier du projet non enregistré.')
+        try:
+            found, top = ask('rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
+            top = top.strip()
+            if not found or not top:
+                return unknown('', 'Version actuelle du projet illisible.')
+            listed = self.runs.runs(run['project_id']) if run.get('project_id') else []
+        except (RuntimeError, OSError, sqlite3.Error) as exc:
+            return unknown('', clip(f'Git ou les missions sont illisibles : {exc}', 300))
+        # Another mission recording a proof, or this one changing, is a new reading even with the same HEAD.
+        signature = hashlib.sha256(json.dumps(
+            [[r.get(k) for k in ('id', 'state', 'base_sha', 'head_sha', 'tests', 'review', 'baseline', 'controls')]
+             for r in listed], sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+        if said and said['cle'] == (top, signature):
+            said['at'] = time.monotonic()
+            if not said['note']:
+                said['note'] = self._note_rapprochement(run['id'], mine, top, said['vu'].get('conclusion'))
+            return deepcopy(said['vu'])
+        try:
+            mine_full = known(mine)
+            if not mine_full:
+                return unknown(top, 'Version de la mission absente du projet : présence non vérifiable.')
+            manner = 'ascendance' if ancestor(mine_full, top) else ''
+            if not manner:
+                base_full = known(base)
+                if not base_full:
+                    return unknown(top, 'Version d’origine de la mission absente du projet : présence non vérifiable.')
+                marks = [line[:1] for line in ask('cherry', top, mine_full, base_full)[1].splitlines() if line.strip()]
+                manner = 'équivalents' if marks and all(m == '-' for m in marks) else ''
+        except (RuntimeError, OSError) as exc:
+            return unknown(top, clip(f'Git illisible : {exc}', 300))
+        if not manner:
+            vu = {'presence': False, 'maniere': '', 'head': top, 'raison': 'Le travail de la mission n’est pas dans le projet.'}
+            cache[(run['id'], mine)] = {'at': time.monotonic(), 'cle': (top, signature), 'vu': vu, 'note': True}
+            return deepcopy(vu)
+        files = []
+
+        def mission_files():
+            """What the mission changed, base_sha..head_sha, both sides of a rename included."""
+            if not files:
+                base_full = known(base)
+                if not base_full:
+                    raise RuntimeError('version d’origine de la mission absente du projet')
+                files.append({n for n in ask('diff', '--name-only', '-z', '--no-renames', base_full, mine_full)[1].split('\0') if n})
+            return files[0]
+
+        def valable(version):
+            """telemetrie.reconcile's three conditions, from Git alone."""
+            full = known(version)
+            if not full:
+                return telemetrie.STALE, 'Version absente de l’historique du projet.'
+            if not ancestor(mine_full, full):
+                return telemetrie.STALE, 'La version ne contient pas le travail de la mission.'
+            if not ancestor(full, top):
+                return telemetrie.STALE, 'Version hors de l’historique de HEAD.'
+            changed = sorted(mission_files() & {n for n in ask('diff', '--name-only', '-z', '--no-renames', full, top)[1].split('\0') if n})
+            if changed:
+                return telemetrie.STALE, ('Fichiers de la mission modifiés depuis cette version : '
+                                          + ', '.join(changed[:5]) + (' …' if len(changed) > 5 else '') + '.')
+            return telemetrie.VALID, ''
+
+        vu = {'presence': True, 'maniere': manner, 'head': top, 'raison': ''}
+        try:
+            whole = self.runs.run(run['id'])
+            if whole['state'] not in WAITING or (whole['head_sha'] or '').strip() != mine:
+                return None     # resumed or changed meanwhile: the next reading answers
+            # The list leaves out the output of the tests, which alone proves an individual pass: each source is read whole.
+            others = [self.runs.run(r['id']) for r in listed if r.get('id') != run['id']
+                      and any(r.get(k) for k in ('tests', 'review', 'baseline'))]
+            vu.update(telemetrie.reconcile(self.gaps(whole), telemetrie.preuves(whole, others), valable))
+            vu['conclusion'] = _reconciled(vu)
+        except (sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as exc:
+            # Never an absence of gaps: the work is there, what is left is unknown.
+            vu.update(resolue=False, leves=[], restants=[], refusees=[], illisibles=0, conclusion='',
+                      erreur=clip(f'Preuves illisibles : {exc}', 300))
+        noted = self._note_rapprochement(run['id'], mine, top, vu['conclusion'])
+        cache[(run['id'], mine)] = {'at': time.monotonic(), 'cle': (top, signature), 'vu': vu, 'note': noted}
+        return deepcopy(vu)
+
+    def _note_rapprochement(self, run_id, mine, top, conclusion):
+        """One journal event per conclusion; True once it is written or already there. Busy or unreadable: tried again later."""
+        if not conclusion:
+            return True
+        try:
+            with self.runs.lock(run_id):
+                run = self.runs.run(run_id)
+                if run['state'] not in WAITING or (run['head_sha'] or '').strip() != mine:
+                    return True
+                last = next((e['message'] for e in reversed(self.runs.events(run_id)) if e['message'].startswith(RECONCILED)), '')
+                if last.partition(' : ')[2] != conclusion + '.':
+                    self.runs.event(run_id, f'{RECONCILED}{top[:12]} : {conclusion}.')
+            return True
+        except (RuntimeError, OSError, ValueError, sqlite3.Error):
+            return False
 
     def stalled(self, run):
         """Why another round is not reasonable, from the controls alone, or ''."""

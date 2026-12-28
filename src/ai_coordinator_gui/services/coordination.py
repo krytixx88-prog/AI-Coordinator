@@ -987,11 +987,46 @@ class CoordinationService:
             chemins |= self._attente[key]
         return chemins
 
+    def rapprochement(self, run: dict) -> dict | None:
+        """Le rapprochement d'une mission en attente (Orchestrator.rapprochement) : le seul calcul que _restes, Structure et
+        la situation disent. None quand il ne s'applique pas ou ne peut pas être lu : l'affichage reste celui d'avant."""
+        if run.get("state") not in ("attention", "suspended"):
+            return None
+        try:
+            return self.engine.rapprochement(run)
+        except (sqlite3.Error, OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    @staticmethod
+    def dit_rapprochement(vu: dict | None) -> str:
+        """La conclusion d'un rapprochement, en une phrase ; '' tant que le travail n'est pas établi dans le projet."""
+        if not vu or vu.get("presence") is not True:
+            return ""
+        if vu.get("erreur"):
+            return f"travail présent dans le projet ; reste : état inconnu, {vu['erreur']}"
+        if vu.get("resolue"):
+            return f"résolue hors de l'application (version {vu['head'][:12]})"
+        restants = vu.get("restants") or []
+        dits = [f"{r['valeur']} ({r['raison'].rstrip('.')})" for r in restants[:3]]
+        if len(restants) > 3:
+            dits.append(f"et {len(restants) - 3} autre(s)")
+        if vu.get("illisibles"):
+            dits.append(f"{vu['illisibles']} enregistrement(s) illisible(s)")
+        return "travail présent dans le projet ; reste : " + ", ".join(dits)
+
     @staticmethod
     def _restes(runs: list, limit: int = 6) -> list[str]:
-        """Ce que les missions précédentes laissent : critères non remplis, étapes non faites, réserves du contrôle."""
+        """Ce que les missions précédentes laissent : critères non remplis, étapes non faites, réserves du contrôle.
+
+        Une mission en attente dont le travail est dans le projet (``run["rapprochement"]``) n'est plus à refaire : seule
+        sa conclusion est transmise, avec les seuls écarts que les preuves locales ne lèvent pas."""
         lignes = []
         for run in runs[:limit]:
+            dit = CoordinationService.dit_rapprochement(run.get("rapprochement"))
+            if dit and run["state"] not in ("delivered", "cancelled"):
+                texte = f"mission non terminée ({run['state']}), {dit}"
+                lignes.append(f"{run['title'][:80]} : {' '.join(texte.split())[:300]}")
+                continue
             review = run["review"] or {}
             ouverts = [f"critère non confirmé : {c.get('criterion', '')}" for c in review.get("criteria", []) if c.get("status") != "met"]
             ouverts += [f"réserve : {r if isinstance(r, str) else r.get('description') or r.get('title') or ''}" for r in review.get("issues", [])]
@@ -1016,7 +1051,9 @@ class CoordinationService:
                 reussies = {actual_command(r) for r in resultats if r.get("status") == "passed"
                             and r.get("nature", "reussi") == "reussi" and launched(r)}
                 reussies.difference_update(actual_command(r) for r in resultats if r.get("status") == "failed")
-            return {**lu, "version": version, "reussies": len(reussies)}
+            rapproche = self.rapprochement(run)
+            return {**lu, "version": version, "reussies": len(reussies),
+                    "rapprochement": rapproche, "rapprochement_dit": self.dit_rapprochement(rapproche)}
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError):
             return {"erreur": "État inconnu. Les preuves de la mission ou son journal sont illisibles."}
 
@@ -1156,7 +1193,9 @@ class CoordinationService:
 
         runs = self.runs.runs(project_id)
         state = self.method(project_id, idea, runs=runs, root=root)
-        restes = self._restes(runs)
+        # Seules les missions que _restes lit sont rapprochées : Git n'est lu que pour elles.
+        restes = self._restes([{**r, "rapprochement": self.rapprochement(r)} if r["state"] in ("attention", "suspended") else r
+                               for r in runs[:6]])
         if restes:
             state["text"] += "\n[laissé ouvert par les missions précédentes]\n" + "\n".join(restes[:30])
         lecons = self.lecons(project_id, runs)
@@ -2527,6 +2566,12 @@ class CoordinationService:
             return {"kind": "suspension" if asked else "blocage", "live": False, "action": "Reprendre", "entier": entier,
                     "title": "Suspendue" if asked else "Arrêtée par un obstacle", "lines": [dit]}
         if state == "attention":
+            rapproche = self.rapprochement(run)
+            if dit := self.dit_rapprochement(rapproche):
+                # Le même calcul que _restes et Structure ; la mission n'est ni close ni modifiée sans l'utilisateur.
+                titre = "Résolue hors de l'application" if rapproche.get("resolue") else "Travail déjà dans votre projet"
+                return {"kind": "decision", "title": titre, "live": False, "action": "Votre décision",
+                        "lines": [dit[:1].upper() + dit[1:] + ".", "Rien n'est à refaire. La mission reste en attente de votre décision."]}
             return {"kind": "decision", "title": "Votre décision est nécessaire", "live": False,
                     "action": "Votre décision", "lines": [self.decision(run)["situation"]]}
         return {"kind": "fin", "title": "", "live": False, "action": "Aucune", "lines": [message]}

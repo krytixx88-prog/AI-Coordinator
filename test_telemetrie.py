@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from orchestrator import Orchestrator, RunStore, check_facts  # agents adds executor/src before importing telemetrie
+import orchestrator
 import telemetrie
 
 
@@ -743,3 +744,113 @@ def test_proofs_come_from_the_other_missions_of_the_project_and_a_baseline_befor
     assert [r['etat'] for r in done['refusees']] == ['périmée']
     damaged = telemetrie.preuves(mine, [dict(other, review='{')])
     assert [(p['type'], bool(p['refus'])) for p in damaged] == [('baseline', True), ('tests', False), ('controle', True)]
+
+
+# ------------------------------------------------------------------ the same, from a real RunStore and a real Git project
+
+def git_in(root, *args):
+    return subprocess.run(['git', '-C', str(root), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false',
+                           *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit(root, name, text):
+    (root / name).write_text(text, encoding='utf-8')
+    git_in(root, 'add', '--', name)
+    git_in(root, 'commit', '-qm', name)
+    return git_in(root, 'rev-parse', 'HEAD')
+
+
+def noted(store, run_id):
+    return [e['message'] for e in store.events(run_id) if e['message'].startswith(orchestrator.RECONCILED)]
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    """A project holding a mission merged as is (m), another one taken by an equivalent commit (m2), and the verification
+    of a third mission (o) at a later version E1."""
+    root = tmp_path / 'projet'
+    root.mkdir()
+    git_in(root, 'init', '-q', '-b', 'main')
+    base = commit(root, 'calc.py', 'v0\n')
+    git_in(root, 'checkout', '-qb', 'm')
+    mine = commit(root, 'calc.py', 'v1\n')
+    git_in(root, 'checkout', '-qb', 'side', base)
+    equivalent = commit(root, 'side.py', 'x\n')
+    git_in(root, 'checkout', '-q', 'main')
+    git_in(root, 'merge', '-q', '--ff-only', 'm')
+    later = commit(root, 'other.py', 'y\n')
+    git_in(root, 'cherry-pick', equivalent)
+    store = RunStore(tmp_path / 'missions.db')
+    m = mission(store, 'f1', state='attention', root=str(root), base_sha=base, head_sha=mine,
+                tests={'commit': mine, 'results': [checked('t.py::test_a')]})
+    m2 = mission(store, 'f2', state='suspended', root=str(root), base_sha=base, head_sha=equivalent,
+                 tests={'commit': equivalent, 'results': [passing('t.py::test_b')]})
+    o = mission(store, 'f3', state='delivered', root=str(root), base_sha=mine, head_sha=later,
+                tests={'commit': later, 'results': [passing('t.py::test_a')]})
+    monkeypatch.setattr(Orchestrator, '_ask', forbidden)
+    calls, real = [], subprocess.run
+
+    def spy(argv, *args, **kwargs):
+        calls.append(list(argv))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', spy)       # subprocess.run starts Popen itself: only its callers are watched
+    monkeypatch.setattr(orchestrator, 'RECONCILED_S', 0.0)     # each call reads Git again
+    return {'root': root, 'store': store, 'engine': Orchestrator(None, store, None, tmp_path / 'travail'),
+            'm': m, 'm2': m2, 'o': o, 'later': later, 'calls': calls}
+
+
+def test_a_waiting_mission_found_in_the_project_is_reconciled_once_without_ai_command_or_change(project):
+    store, engine, m, o = project['store'], project['engine'], project['m'], project['o']
+    before = [store.run(i) for i in (m, project['m2'], o)]
+    first = engine.rapprochement(store.run(m))
+    assert first['presence'] is True and first['maniere'] == 'ascendance' and first['resolue']
+    lifted, = first['leves']
+    assert lifted['id'] == 'test:t.py::test_a'
+    assert lifted['provenance'] == [{'mission': o, 'type': 'vérification', 'version': project['later']}]
+    head = git_in(project['root'], 'rev-parse', 'HEAD')
+    assert noted(store, m) == [f'{orchestrator.RECONCILED}{head[:12]} : résolue hors de l’application.']
+    for _ in range(2):      # replayed, the cache emptied too: no second event, the same answer
+        engine._rapproches.clear()
+        assert engine.rapprochement(store.run(m)) == first
+    assert len(noted(store, m)) == 1
+    assert [store.run(i) for i in (m, project['m2'], o)] == before       # state, tests, review and baseline untouched
+    assert all(c[0] == 'git' for c in project['calls'])                   # Git only: no test command
+    assert not {'commit', 'push', 'fetch', 'checkout', 'reset', 'branch', 'update-ref', 'tag', 'gc'} & {
+        w for c in project['calls'] for w in c}
+
+
+def test_an_equivalent_commit_is_a_presence_and_a_head_changing_the_conclusion_adds_exactly_one_event(project):
+    store, engine, m, root = project['store'], project['engine'], project['m'], project['root']
+    other = engine.rapprochement(store.run(project['m2']))
+    assert other['presence'] is True and other['maniere'] == 'équivalents' and other['resolue'] and not other['restants']
+    engine.rapprochement(store.run(m))
+    commit(root, 'calc.py', 'v2\n')         # the mission's file changed since the proof: it is stale now
+    moved = engine.rapprochement(store.run(m))
+    assert moved['presence'] is True and not moved['resolue']
+    assert [r['id'] for r in moved['restants']] == ['test:t.py::test_a']
+    assert any(r['mission'] == project['o'] and r['etat'] == 'périmée' and 'calc.py' in r['raison'] for r in moved['refusees'])
+    said = noted(store, m)
+    assert len(said) == 2 and said[-1].endswith(' : travail présent dans le projet, 1 écart restant.')
+    commit(root, 'notes.txt', 'z\n')        # another HEAD, the same conclusion: nothing new
+    engine.rapprochement(store.run(m))
+    assert noted(store, m) == said
+
+
+def test_unreadable_git_absent_work_or_another_state_leave_the_journal_as_it_was(project, tmp_path):
+    store, engine, m = project['store'], project['engine'], project['m']
+    git_in(project['root'], 'checkout', '-qb', 'ailleurs', 'side')
+    absent = commit(project['root'], 'side.py', 'pas dans main\n')
+    git_in(project['root'], 'checkout', '-q', 'main')
+    store.update_run(m, head_sha=absent)
+    assert engine.rapprochement(store.run(m))['presence'] is False
+    (tmp_path / 'vide').mkdir()
+    store.update_run(m, root=str(tmp_path / 'vide'))
+    unknown = engine.rapprochement(store.run(m))
+    assert unknown['presence'] is None and unknown['raison']
+    store.update_run(m, root='')
+    assert engine.rapprochement(store.run(m))['presence'] is None
+    assert engine.rapprochement(store.run(project['o'])) is None                       # delivered: unchanged
+    assert engine.rapprochement({**store.run(m), 'head_sha': store.run(m)['base_sha']}) is None
+    assert engine.rapprochement({**store.run(m), 'head_sha': ''}) is None
+    assert noted(store, m) == []
