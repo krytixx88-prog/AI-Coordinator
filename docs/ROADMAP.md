@@ -146,6 +146,38 @@ Renforce l'[indépendance envers les fournisseurs](INTELLIGENCE_ADAPTATIVE_POST_
 | Validation intelligente | sélection des tests liés (1.2.0) | suite complète seulement aux jalons et changements critiques, raison dite |
 | Ressources | relevés d’appels et de jetons | coût par étape acceptée, IA gratuites comprises |
 
+## Qualification opérationnelle : priorité absolue (décision de l'utilisateur, 29 décembre 2026)
+
+Démontrer en réel, de façon reproductible et mesurée, l'autonomie d'AI Coordinator. Jusqu'à sa réussite, les enrichissements non indispensables sont **suspendus** ; seuls les travaux engagés et les défauts qui empêchent la démonstration avancent. Aucun chantier nouveau : elle se rattache à S2, S3, D66 et à la continuité entre IA.
+
+### Critères (tous exigés, sur la même démonstration)
+
+| # | Critère | Preuve attendue |
+|---|---|---|
+| Q-A | Un seul objectif global saisi par l'utilisateur | la demande, telle quelle |
+| Q-B | Découpage en missions et dépendances par l'application | missions créées, ordre |
+| Q-C | Enchaînement automatique, y compris après redémarrage | départs sans geste, horodatés |
+| Q-D | Arbitrage et remplacement des IA (quota, panne, lenteur, échec) | choix, motif, relais réel |
+| Q-E | Poursuite sans Claude ni Codex quand une alternative compétente existe ; sinon elle le dit | au moins une mission réelle livrée sans eux |
+| Q-F | Incidents gérés : reprise, correction, partie bloquée isolée | incident, traitement, résultat |
+| Q-G | Validation fiable : tests et contrôle indépendant, aucun résultat non vérifié annoncé réussi | rapports, défauts semés ou rencontrés |
+| Q-H | Zéro intervention évitable ; seules les autorisations réelles (dépense, accès, protection, intégration, publication, main) | liste de chaque geste et de sa raison |
+| Q-I | Aucune dépense non autorisée | consommations relevées, inconnues signalées |
+
+Une démonstration réussit si les neuf critères sont prouvés ; la reproductibilité exige une **deuxième réussite** sur un autre objectif. Chaque démonstration consigne dans [VALIDATION_V1](VALIDATION_V1.md) : résultats, durées, consommations, interventions humaines, incidents et corrections. Un développement fait à la main par un superviseur ne compte pas comme preuve.
+
+### État au 29 décembre, 1 h
+
+Non démontrée. Constats : la file ne démarrait pas après une mission close (version antérieure), puis le redémarrage mettait en pause les missions en attente (corrigé, non installé) ; le relancement et l'installation ont demandé des gestes du superviseur ; sans Claude ni Codex, la sélection ne trouve personne pour un travail courant ou avancé ; aucune mission livrée sans eux.
+
+### Anomalies préexistantes, suivies jusqu'à leur résolution
+
+| Anomalie | Cause établie | Résolution prouvée attendue |
+|---|---|---|
+| Gitleaks en échec | faux jeton écrit d'un seul tenant dans le test de masquage | contrôle réussi sur fichiers et historique ; une seule exception, pour ce commit |
+| Ruff en échec (160 remarques) | 138 outils de test réimportés, 22 imports ou variables inutiles | zéro remarque, suite complète réussie |
+| Rapport de mission peu lisible (D66) | détails techniques mêlés au résumé | résumé compréhensible, anomalies explicites, détails dépliables |
+
 ## Trois priorités après la qualification V1
 **Décision de l'utilisateur, 27 décembre 2026 : planifié, non démarré.** **Complété le même jour : TESTS, avec l'intelligence de validation, est P0**, à la demande de l'utilisateur ; IA reste majeure. Aucun effet sur la qualification. **Détail et séquence : [programme d'excellence](EXCELLENCE_POST_V1.md).** Ces priorités précisent les [lots A à F existants](INTELLIGENCE_ADAPTATIVE_POST_V1.md#ordre-proposé-après-v1), sans les remplacer : pour éviter la confusion des lettres, elles s'appellent ici DOC, TESTS et IA.
 
