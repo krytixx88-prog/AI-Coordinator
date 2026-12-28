@@ -1,7 +1,10 @@
 import json
 import pytest
+from agents import AgentError, AgentPool
 from coordinator import Store
 from framing import analyze
+from reflection import reflect
+from test_orchestrator import Scripted, world  # noqa: F401 (fixture)
 
 @pytest.fixture
 def project(tmp_path):
@@ -116,3 +119,51 @@ def test_every_requirement_goes_to_a_lot_or_to_the_next_missions():
     assert all(x.startswith('route | ajouter | - | ') for x in lignes) and len(notes) == 1 and 'Impression' in notes[0]
     assert suivre(payload, []) == ([], ['L’IA n’a pas dit quelle étape répond à chaque exigence : à vérifier avant de valider.'])
     assert suivre(payload | {'lots': []}, []) == ([], [])
+
+
+def framers(kind):
+    """The chosen coordinator cut by its provider, an economical agent, a forbidden advanced one and a relay."""
+    seen = {}
+    def frame(name):
+        def answer(cwd, prompt):
+            seen[name] = (prompt, (cwd / 'calc.py').is_file())
+            if name == 'coord':
+                raise AgentError(kind, 'coord coupé')
+            payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'choices')}
+            return payload | {'objective': 'But', 'acceptance': ['ok'], 'lots': ['A']}
+        return answer
+    return seen, [Scripted(n, advanced=n != 'faible', frame=frame(n)) for n in ('coord', 'faible', 'interdit', 'relais')]
+
+
+def chosen(world, agents):
+    pool = AgentPool(world.tmp / 'agents.json', agents)
+    pool.set_coordinator('coord')
+    pool.set_enabled('interdit', False)
+    return pool
+
+
+@pytest.mark.parametrize('kind', ['quota', 'unavailable'])
+def test_a_framing_coordinator_cut_hands_over_with_the_same_snapshot_and_context(world, kind):
+    seen, agents = framers(kind)
+    framing_id, agent = reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents))
+    assert agent == 'relais' and set(seen) == {'coord', 'relais'}          # never the economical nor the forbidden one
+    assert seen['relais'] == seen['coord'] and seen['relais'][1]            # the whole request, on the same snapshot
+    assert [a.calls for a in agents] == [['frame'], [], [], ['frame']]
+    assert [f['id'] for f in world.store.framings(world.project)] == [framing_id]
+
+
+def test_a_framing_coordinator_cut_with_nobody_able_to_take_over_is_said_and_nothing_is_kept(world):
+    seen, agents = framers('quota')
+    with pytest.raises(AgentError, match='Aucun autre agent compétent') as cut:
+        reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents[:3]))
+    assert 'coord coupé' in str(cut.value) and set(seen) == {'coord'}
+    assert world.store.framings(world.project) == []
+
+
+def test_walls_met_while_framing_are_blamed_on_nobody(world):
+    seen, agents = framers('walls')
+    pool = chosen(world, agents)
+    with pytest.raises(AgentError) as cut:
+        reflect(world.store, world.project, world.root, 'Ma demande', pool)
+    assert cut.value.kind == 'walls' and set(seen) == {'coord'} and pool.status('coord').ready
+    assert world.store.framings(world.project) == []
