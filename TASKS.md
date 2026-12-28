@@ -248,6 +248,8 @@ Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves
 
 Branche locale `lot/selecteur-cadrage`. `developpement` et `main` ne contiennent pas ce code.
 
+**Installateur.** `dist/AI-Coordinator-1.2.0rc2-Installation.exe` (SHA-256 commençant par 29bb84026c6fcece), non installé. Le programme fabriqué démarre sur des données d’essai séparées. Passage et retour sans perte : `~/.ai-coordinator/fabrication/bascule-1.2.0rc2.py`.
+
 **Réalisé.**
 - Sélecteur « Politique des IA » (Automatique, Privilégier les IA gratuites, IA gratuites exclusivement) sur la page Projet et l'écran Demande ; il remplace les trois boutons. Une phrase peut durcir le choix, jamais l'assouplir ; la contrainte enregistrée et la garde avant appel sont inchangées.
 - Niveau de cadrage selon la demande : économique (très petite, fichier nommé), courant (courte et précise), avancé (sensible, large, longue ou préparée). Le niveau des étapes de mission est inchangé.
