@@ -56,6 +56,7 @@ Seuils proposés, à confirmer par l'utilisateur après la première mesure ; il
 - **Exécution, après la V1** : [exploitation intelligente de Git](INTELLIGENCE_ADAPTATIVE_POST_V1.md#exploitation-intelligente-de-git-27-décembre-2026), rattachée aux lots A, B, D et F. Elle sert les trois priorités ci-dessus : IA pour choisir qui écrit et qui relit, TESTS pour ne pas rejouer inutilement.
 - **Ordre en cas de concurrence** (quota, PC occupé, mêmes fichiers) : TESTS (P0) d'abord, puis IA. Missions : D67 (faite), puis D66, puis D65, ordre confirmé par l'utilisateur le 27/12 ; D65 comprend D68 (analyses volumineuses fractionnées, réponses incomplètes récupérées) ; chaque départ demande son accord. Jamais deux suites lourdes ensemble.
 - **Limite connue** : dans l'enceinte, 212 tests d'AI Coordinator échouent déjà avant toute modification. TESTS devra traiter ce point, sinon ces missions ne valent que par comparaison.
+- **Continuité, 28/12** : [décomposition dynamique des missions et capacités d'autonomie](INTELLIGENCE_ADAPTATIVE_POST_V1.md#décomposition-dynamique-des-missions--consolidation-du-28-décembre-2026), rattachées aux lots existants ; non démarré.
 - **Première preuve de IA, acquise le 27/12** : [mission utile livrée sans Claude ni Codex](INTELLIGENCE_ADAPTATIVE_POST_V1.md#première-mission-utile-sans-claude-ni-codex-27-décembre-2026).
 
 ### Évaluation continue sur les projets réels

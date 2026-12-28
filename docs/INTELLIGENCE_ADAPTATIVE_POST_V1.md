@@ -695,6 +695,66 @@ Relevés pour alimenter les lots existants ; aucun développement engagé. Port�
 
 **Pistes rattachées :** A, évaluer la convergence avant chaque correction, sur les essais et fichiers touchés ; B, proposer au cadrage les cas « absent, illisible, ancien » ; C, dire à Codex que la lecture par commande est permise, et surveiller le volume transmis lors d'un relais (jusqu'à 230 000 caractères) ; D, distinguer panne d'environnement et échec d'essai ; F, contrôler un comportement visible sur un cas réaliste. Aucun gain mesuré.
 
+### Décomposition dynamique des missions — consolidation du 28 décembre 2026
+
+Demande de l'utilisateur : poursuivre le maximum de travaux même sans Claude ni Codex, et n'isoler que les blocages réellement insurmontables. Rattachement à l'asservissement adaptatif ci-dessus et à l'[indépendance vis-à-vis des fournisseurs](#indépendance-vis-à-vis-des-fournisseurs), lots existants, **sans nouveau moteur**. Prolonge « poursuivre les lots indépendants » du [programme d'excellence](EXCELLENCE_POST_V1.md). Documentation seule.
+
+#### Audit de l'existant (lecture du code, sans essai)
+
+| Capacité | En place | Écart |
+|---|---|---|
+| Planification | Une étape par lot ; aucun appel quand le cadrage décrit déjà les étapes | Le plan n'est jamais revu en cours de mission |
+| Regroupement (`batches`) | Petites étapes de même niveau jointes, taille selon forfait et durées | Regroupe, ne fractionne jamais |
+| Parallélisme (`levels`, `_parallel`) | 1 à 3 étapes sans fichier commun, espaces séparés, fusion ordonnée, conflit refait à la suite | Une étape prête attend la fin de tout le palier |
+| Relais (`orchestrator.py`) | Autre IA de niveau suffisant, travail commencé transmis, reprise automatique au retour d'une IA | Niveau fixe par étape ; sans candidat, **toute la mission** est suspendue |
+| Blocage | Étapes réussies conservées | Les étapes suivantes indépendantes ne sont pas tentées |
+| Contrôles locaux | Essais choisis, Ruff, compilation, sans IA | Moment du contrôle de chaque sous-étape à préciser avant réalisation |
+| Acquis | Chaque étape réussie est enregistrée ; travail interrompu gardé | À préserver tel quel |
+
+#### Cible, par ordre de valeur
+
+1. **Isoler** : une étape bloquée ne suspend que ce qui dépend d'elle ; les autres avancent. Sans appel d'IA supplémentaire.
+2. **Replanifier les seules tâches restantes**, sur fait constaté : aucune IA capable, échecs répétés, quota épuisé, réponse trop longue. Même périmètre, mêmes décisions validées, contrôles jamais abaissés, changement affiché.
+3. **Fractionner selon les compétences démontrées** : par fichiers ou interfaces, niveau calculé pour chaque morceau. Un travail sensible garde son exigence. Sans planificateur compétent : découpage mécanique si les fichiers sont connus, sinon isolement.
+4. **Assembler et vérifier** : fusion existante, essais touchés, puis critères du lot d'origine. Des morceaux réussis ne prouvent pas le lot.
+5. **Protéger les acquis** : étape acceptée jamais refaite ; une replanification par blocage et un seul niveau de découpage, puis suspension avec cause et prochaine action.
+
+**Insurmontable** seulement si aucune IA autorisée et démontrée ne peut prendre aucun morceau, ou si la suite exige un accord, une dépense ou la levée d'une protection.
+
+#### Autres leviers sous-exploités, gains non mesurés
+
+| Levier | Apport | Point d'attention |
+|---|---|---|
+| Modification proposée en texte par une IA en lecture seule (Ollama, Antigravity), appliquée et vérifiée par l'application | Des IA capables d'écrire au-delà d'OpenCode | Mêmes fichiers protégés, mêmes contrôles ; Antigravity reste hors enceinte |
+| Lancer une étape dès que ses dépendances sont prêtes | Moins d'attente | Fusion toujours ordonnée |
+| Dire avant le lancement quelles étapes n'auront aucune IA | Blocage connu d'avance, sans appel | Estimation, jamais une promesse |
+| N'envoyer aux petits modèles que les extraits utiles, comme au cadrage | Tâches à leur portée, moins de jetons | Ne jamais couper les règles du projet |
+| Étendre la qualification des IA gratuites à l'écriture | Plus de candidats | Seulement sur travaux vérifiés par essais, pas sur simple réponse |
+| Autres modèles gratuits, liste lue une fois, résultats de contrôles réutilisés | Déjà cadrés dans ce document et la validation adaptative | Aucun doublon |
+
+#### Essais progressifs, sans frais
+
+| Palier | Essai | Réussite |
+|---|---|---|
+| 0, IA simulées | Quota épuisé et étape hors niveau injectés | Aucune étape acceptée perdue ; toutes les étapes indépendantes tentées ; aucun appel payant sous « gratuit exclusivement » |
+| 1, projet jetable, OpenCode gratuit seul | Trois étapes dont une hors de portée | Deux livrées sur la branche, une isolée avec cause et action |
+| 2, fractionnement | Une étape à plusieurs fichiers refusée puis divisée | Critères du lot d'origine et contrôle caché réussis |
+| 3, vrai projet, Claude et Codex désactivés | Une fonction courante | Livrée, ou blocage limité à la partie réellement hors de portée |
+
+Mesures, avec une référence prise avant : part des étapes acceptées sans Claude ni Codex ; étapes acceptées refaites (cible 0) ; blocages dont la cause et l'action sont dites (cible 100 %) ; défauts graves livrés au contrôle caché (cible 0) ; appels, jetons, durée et interventions par étape acceptée.
+
+**Limites.** Découper ne rend pas un modèle compétent. Les quotas gratuits bornent le volume. Sans second contrôleur, le résultat reste annoncé non contrôlé de façon indépendante.
+
+#### Trois capacités d'autonomie, rattachements validés par l'utilisateur
+
+| Capacité | Rattachement | Réutilise | Critères | Protections |
+|---|---|---|---|---|
+| Arrêt à un seuil de quota choisi | Lot C | quota lu, `SPEND_SPARINGLY`, `pace`, suspension et reprise | Au seuil, plus d'appel à cette IA ; relais ou attente ; travail conservé | Quota inconnu dit inconnu ; aucun dépassement payant |
+| File de missions et départ différé | Gestion multiprojet (lots A, C, D) | minuteur de reprise, réservations, isolation | Missions confirmées d'avance ; départ visible et annulable ; rien de perdu ni doublé | Aucune mission créée ou confirmée seule |
+| Enchaîner sur un résultat non intégré | Exploitation intelligente de Git (lots A, B, D, F) | branche livrée, adoption, réconciliation | Chaîne choisie et affichée ; la suite n'est jamais intégrée seule | Intégration sur accord, dans l'ordre |
+
+Ordre suggéré : quota, file, enchaînement.
+
 ### Essais isolés du 24 décembre, sans IA
 **Annoncer l'impact d'un changement.** Pour chaque fichier modifié dans l'historique, retrouver les autres fichiers du même commit.
 
