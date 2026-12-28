@@ -250,9 +250,9 @@ class Enclosure:
             raise
         return self
 
-    def _command_mxc(self, argv, plain=False):
+    def _command_mxc(self, argv, plain=False, temp=None):
         """The user's own tools, read-only; no sign-in, no relay, no network. ``plain``: started by the engine itself."""
-        argv, lent, tools = [str(word) for word in argv], dict(self.lent), []
+        argv, lent, tools, temp = [str(word) for word in argv], dict(self.lent), [], self._temp(temp)
 
         def lend(path):
             path = Path(path).resolve()
@@ -286,11 +286,11 @@ class Enclosure:
         env = mxc.environment(self.own, tools) | {
             'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),
             'PYTHONUNBUFFERED': '1', 'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8', 'PYTHONDONTWRITEBYTECODE': '1',
-            'npm_config_cache': str(self.own / 'npm')}
+            'npm_config_cache': str(self.own / 'npm'), **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(temp))}
         hidden = Path(os.environ.get('LOCALAPPDATA') or 'C:/').resolve().parent
         if any(p.name == 'node_modules' and p.is_relative_to(hidden) for p in self.lent):
             env['NODE_OPTIONS'] = '--preserve-symlinks --preserve-symlinks-main'      # Node cannot examine that folder's parents
-        return mxc.wrap(argv, self.copy, env, read=lent, write=[self.home], temp=None if plain else self.own / 'temp')
+        return mxc.wrap(argv, self.copy, env, read=lent, write=[self.home], temp=None if plain else temp)
 
     def _copy(self):
         """A repository of its own, never linked to the first: same commit, same history, other files."""
@@ -311,17 +311,28 @@ class Enclosure:
             import _winapi
             _winapi.CreateJunction(str(mirror(installed)), str(self.copy / 'node_modules'))
 
-    def command(self, argv, plain=False):
-        """(the same command with mirrored tools, its environment)."""
+    def _temp(self, temp):
+        """The temporary folder of one command: by default the enclosure's own; else a folder inside it, never elsewhere."""
+        if temp is None:
+            return self.own / 'temp'
+        temp = Path(temp)
+        if not temp.is_absolute() or not os.path.normcase(os.path.abspath(temp)).startswith(
+                os.path.normcase(os.path.abspath(self.own / 'temp')) + os.sep):
+            raise NoWalls(f'dossier temporaire hors de l’enceinte : {temp}')
+        return temp
+
+    def command(self, argv, plain=False, temp=None):
+        """(the same command with mirrored tools, its environment). ``temp``: a folder of its own under the enclosure's
+        temporary folder, for commands that run at the same time in this enclosure."""
         if self.mxc:
-            return self._command_mxc(argv, plain)
+            return self._command_mxc(argv, plain, temp)
         argv = [str(word) for word in argv]
         windows = os.environ.get('SYSTEMROOT', r'C:\Windows')
         env = {'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),
                'PYTHONUNBUFFERED': '1', 'PYTHONDONTWRITEBYTECODE': '1',
                'HOME': str(self.own), 'USERPROFILE': str(self.own), 'HOMEDRIVE': self.own.drive, 'HOMEPATH': str(self.own)[2:],
                'APPDATA': str(self.own / 'Roaming'), 'LOCALAPPDATA': str(self.own),
-               **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.own / 'temp'))}
+               **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self._temp(temp)))}
         tools = []
         if Path(argv[0]).is_absolute() or not ('/' in argv[0] or '\\' in argv[0]):   # else: inside the copy
             found = shutil.which(argv[0])

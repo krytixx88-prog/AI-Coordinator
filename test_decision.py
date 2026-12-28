@@ -1302,6 +1302,76 @@ def test_selection_preserves_the_proof_needed_for_a_slowdown(tmp_path, monkeypat
     assert bool(engine._incomplete(run)) is not slower and bool(engine._failures(run)) is slower
 
 
+# After a correction: the files the change reaches, and those that had not passed, run again; the others keep their proof.
+
+def _corrected(tmp_path, payload=None, stamp=True):
+    """A mission at its second version: the whole suite (an earlier critical change), proved file by file at « v1 »."""
+    root = tree(tmp_path, PROJET)
+    engine, run = selection_engine(root)
+    engine._start_selection(run, {}, root)
+    events = []
+    engine.runs.event = lambda _id, text: events.append(text)
+    engine._framing = lambda _id: {'payload': payload or {}}
+    proofs = {f: ['echec' if f == 'test_unrelated.py' else 'reussi', 'v1'] for f in every_test(root)}
+    run.update(framing_id='c', head_sha='v2', tests={'commit': 'v1', 'results': [{
+        'command': ' '.join(SUGGEREE), 'argv': SUGGEREE, 'status': 'failed', 'failed': ['test_unrelated.py::test_rien'],
+        'output': '', 'empreinte': orchestrator._print(SUGGEREE) if stamp else ['autre'], 'preuves': proofs}]})
+    return root, engine, run, events
+
+
+def test_after_a_local_correction_only_the_reached_and_unsuccessful_files_run_again(tmp_path, monkeypatch):
+    root, engine, run, events = _corrected(tmp_path)
+    diffs = []
+    engine._git = lambda folder, *args: diffs.append(args[-3:-1]) or 'M\0calc.py\0'
+    aimed = [*SUGGEREE, '--rootdir=.', 'test_calc.py', 'test_other.py', 'test_unrelated.py']
+    seen = supplied(monkeypatch, {'status': 'passed', 'output': '3 passed in 0.1s'})
+    result, = verify(engine, run, root)
+    kept = {'test_guard.py', 'test_lecteur.py', 'tests/test_base.py', 'tests/test_top.py'}
+    assert seen == [(root, aimed)] and diffs == [('v1', 'v2')]
+    assert result['status'] == 'passed' and result['command'] == ' '.join(SUGGEREE) and result['argv'] == aimed
+    assert result['conserves'] == dict.fromkeys(kept, 'v1')
+    assert result['preuves'] == {**{f: ['reussi', 'v1'] for f in kept}, **{f: ['reussi', 'v2'] for f in aimed[-3:]}}
+    assert any('3 fichier(s) d’essais relancés' in e and '4 conservés de la version v1' in e for e in events)
+    text = orchestrator.verification_detail(run, [result])['text']
+    assert '4 fichier(s) d’essais conservés sans relance de la version v1, suite entière non relancée en totalité' in text
+    assert 'Conservés sans relance' in text and 'tests/test_top.py' in text
+    # One more correction: each kept file keeps the version that proved it.
+    run.update(tests=json.loads(json.dumps({'commit': 'v2', 'results': [result]})), head_sha='v3')
+    engine._git = lambda folder, *args: 'M\0guide.md\0'
+    seen = supplied(monkeypatch, {'status': 'passed', 'output': '1 passed in 0.1s'})
+    third, = verify(engine, run, root)
+    assert seen == [(root, [*SUGGEREE, '--rootdir=.', 'test_lecteur.py'])] and third['status'] == 'passed'
+    assert third['conserves']['test_calc.py'] == 'v2' and third['conserves']['test_guard.py'] == 'v1' and len(third['conserves']) == 6
+
+
+def test_a_failure_after_a_local_correction_is_never_hidden_by_the_kept_files(tmp_path, monkeypatch):
+    root, engine, run, _ = _corrected(tmp_path)
+    engine._git = lambda folder, *args: 'M\0calc.py\0'
+    broken = 'test_calc.py::test_add'
+    seen = supplied(monkeypatch, {'status': 'failed', 'failed': [broken]}, {'status': 'passed', 'output': '1 passed'},
+                    {'status': 'failed', 'failed': [broken]})
+    result, = verify(engine, run, root)
+    assert seen[0][1][-3:] == ['test_calc.py', 'test_other.py', 'test_unrelated.py'] and len(seen) == 3
+    assert result['status'] == 'failed' and result['nouveaux'] == [broken] and result['nature'] == 'code'
+    assert result['preuves']['test_calc.py'] == ['echec', 'v2'] and result['preuves']['test_guard.py'] == ['reussi', 'v1']
+
+
+@pytest.mark.parametrize('case, said', [
+    ('critique', ['est critique', 'conftest.py']),
+    ('jalon', ['mission jalon']),
+    ('empreinte', ['environnement des tests changé depuis la version v1', 'empreinte absente ou illisible']),
+])
+def test_a_critical_correction_a_milestone_or_another_environment_runs_everything_again(tmp_path, monkeypatch, case, said):
+    root, engine, run, events = _corrected(tmp_path, {'jalon': True} if case == 'jalon' else None, stamp=case != 'empreinte')
+    if case == 'critique':
+        engine._git = lambda *args: 'M\0conftest.py\0'      # otherwise no Git reading is expected at all
+    seen = supplied(monkeypatch, {'status': 'passed', 'output': '7 passed in 0.5s'})
+    result, = verify(engine, run, root)
+    assert seen == [(root, SUGGEREE)] and result['status'] == 'passed' and 'conserves' not in result
+    assert any(e.startswith('Tous les fichiers d’essais retenus relancés après la correction') and all(w in e for w in said)
+               for e in events)
+
+
 # Direct rendering of recorded checks. No mission, checkout or command.
 
 def _tests_section(engine, run, **details):

@@ -992,3 +992,218 @@ def test_a_list_leaves_raw_test_output_on_the_disk_and_a_run_gives_it_whole(tmp_
     runs.event('m0', 'Intégré dans principale')
     runs.event('m1', 'Non Intégré dans principale')
     assert runs.joined() == {'m0'}
+
+
+# Parallel groups in the verification: the real comparison methods, supplied group and command results only.
+
+APP = [sys.executable, '-m', 'pytest', '-q']      # the form detect_commands gives
+
+
+class _Said:
+    def __init__(self):
+        self.events = []
+
+    def event(self, _id, text):
+        self.events.append(text)
+
+    def runs(self, project_id=None, states=()):
+        return []
+
+
+def grouped_engine(folder):
+    engine = Orchestrator.__new__(Orchestrator)
+    engine.runs = _Said()
+    engine._checkout = lambda _id, sha: folder
+    engine._asked = lambda _run, _commands: []
+    engine._complement = lambda *a: []
+    return engine
+
+
+def grouped_run(commands=(['auto'],), personal=False):
+    return {'id': 'm', 'project_id': 'p', 'base_sha': 'a' * 40, 'head_sha': 'b' * 40, 'root': 'C:\\projet',
+            'commands': list(commands), 'tools': {'commandes_personnelles': personal}, 'tests': None,
+            'baseline': [{'command': ' '.join(APP), 'status': 'ready'}]}
+
+
+def supplied_commands(monkeypatch, *answers):
+    seen, left = [], list(answers)
+
+    def run_commands(folder, planned, stop_event, watch=None, limit=orchestrator.TEST_TIMEOUT_S, box=None, root=None):
+        (argv, _), = planned
+        seen.append({'argv': list(argv), 'limit': limit, 'box': box})
+        return [{'command': ' '.join(map(str, argv)), 'argv': list(argv), 'code': 0, 'duration_s': 1.0, **left.pop(0)}]
+    monkeypatch.setattr(orchestrator, 'run_commands', run_commands)
+    return seen
+
+
+def grouped_result(status, **more):
+    return {'command': ' '.join(APP), 'argv': APP, 'status': status, 'code': 1 if status == 'failed' else 0, 'duration_s': 3.0,
+            'output': 'Tests en 2 groupes parallèles', 'groupes': {'nombre': 2, 'fichiers': [['test_a.py'], ['test_b.py']],
+                                                                  'essais': 4, 'duree_murale': 3.0, 'durees': {}, 'etats': {}}, **more}
+
+
+def test_a_test_failing_in_groups_and_passing_alone_is_unstable_and_said(tmp_path, monkeypatch):
+    (tmp_path / 'test_a.py').write_text('def test_x():\n    pass\n', encoding='utf-8')
+    engine, run, box, launched = grouped_engine(tmp_path), grouped_run(), object(), []
+    monkeypatch.setattr(orchestrator.groupes, 'run_groups', lambda *a, **k: launched.append(a) or (
+        grouped_result('failed', failed=['test_a.py::test_x']), '', 3.0))
+    seen = supplied_commands(monkeypatch, {'status': 'passed', 'output': '1 passed in 0.1s'},
+                             {'status': 'passed', 'output': '1 passed in 0.1s'})
+    result, = engine._verify_in(box, run, tmp_path, [APP], [], Control(), None)
+    assert len(launched) == 1 and launched[0][0] is box
+    assert [s['argv'][-1] for s in seen] == ['test_a.py', 'test_a.py::test_x']      # the original version, then alone
+    assert result['instables'] == ['test_a.py::test_x'] and result['nouveaux'] == [] and result['deja_avant'] == []
+    assert any(c.startswith('Relance isolée') for c in result['comparaisons'])
+    said = orchestrator.outcome_text([result])
+    assert 'Échouent en groupes parallèles mais réussissent relancés seuls : test_a.py::test_x' in said
+    assert 'En 2 groupes parallèles' in said
+    assert any('2 groupes parallèles' in e for e in engine.runs.events)
+
+
+@pytest.mark.parametrize('commands, personal, with_box', [
+    ([APP], True, True),                                                       # a personal command
+    ([[sys.executable, '-m', 'unittest', 'discover', '-s', '.']], False, True),  # unittest, even proposed
+    ([APP], False, False),                                                     # no enclosure open
+    ([[*APP, '-x']], False, True),                                             # another form of pytest
+])
+def test_other_commands_run_as_before_in_one_process(tmp_path, monkeypatch, commands, personal, with_box):
+    engine, run = grouped_engine(tmp_path), grouped_run(commands, personal)
+    monkeypatch.setattr(orchestrator.groupes, 'run_groups', lambda *a, **k: pytest.fail('aucun groupe attendu'))
+    box = object() if with_box else None
+    seen = supplied_commands(monkeypatch, {'status': 'passed', 'output': '3 passed in 0.5s'})
+    result, = engine._verify_in(box, run, tmp_path, commands, [], Control(), None)
+    assert seen == [{'argv': commands[0], 'limit': orchestrator.TEST_TIMEOUT_S, 'box': box}]
+    assert result['status'] == 'passed' and result['output'] == '3 passed in 0.5s' and 'groupes' not in result
+    assert not any('groupes' in e for e in engine.runs.events)
+
+
+def test_groups_that_miss_tests_or_cannot_be_formed_leave_the_command_to_one_process(tmp_path, monkeypatch):
+    engine, run, box = grouped_engine(tmp_path), grouped_run(), object()
+    incomplete = grouped_result('error', incomplet={'manquants': 2, 'etrangers': 0, 'exemples': ['test_b.py::t']})
+    monkeypatch.setattr(orchestrator.groupes, 'run_groups', lambda *a, **k: (incomplete, '', 10.0))
+    seen = supplied_commands(monkeypatch, {'status': 'passed', 'output': '4 passed in 1s'})
+    result, = engine._verify_in(box, run, tmp_path, [APP], [], Control(), None)
+    assert seen[0]['argv'] == APP and seen[0]['limit'] == orchestrator.TEST_TIMEOUT_S - 10.0      # one limit for everything
+    assert result['status'] == 'passed' and result['essais'][0].startswith('Groupes parallèles — ')
+    assert 'incomplète : 2 essai(s)' in result['essais'][0]
+    assert any('un seul processus : 2 essai(s) sans résultat' in e for e in engine.runs.events)
+    monkeypatch.setattr(orchestrator.groupes, 'run_groups', lambda *a, **k: (None, 'moins de 2 cœurs', 0.0))
+    supplied_commands(monkeypatch, {'status': 'passed', 'output': '4 passed in 1s'})
+    assert engine._verify_in(box, run, tmp_path, [APP], [], Control(), None)[0]['status'] == 'passed'
+    assert engine.runs.events[-1] == 'Tests lancés en un seul processus : moins de 2 cœurs.'
+    monkeypatch.setattr(orchestrator.groupes, 'run_groups', lambda *a, **k: ({'status': 'interrupted'}, '', 1.0))
+    with pytest.raises(orchestrator.Stopped):
+        engine._verify_in(box, run, tmp_path, [APP], [], Control(), None)
+
+
+# Reuse of unchanged evidence: the same version, the same words and the same fingerprint, or the measure is made again.
+
+def test_a_resume_keeps_its_results_only_in_the_same_environment(tmp_path, monkeypatch):
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    stopped = {'command': ' '.join(APP), 'argv': APP, 'status': 'timeout', 'code': None, 'duration_s': 1200.0, 'output': '',
+               'empreinte': orchestrator._print(APP)}
+    run['tests'] = json.loads(json.dumps({'commit': run['head_sha'], 'reprise': True, 'results': [stopped]}))
+    assert Orchestrator._again(run) == {' '.join(APP)} and Orchestrator._moved(run) == ''
+    monkeypatch.setattr(orchestrator.mxc, 'enabled', lambda: True)      # the enclosure mode is part of the fingerprint
+    assert Orchestrator._again(run) is None and 'mode d’enceinte' in Orchestrator._moved(run)
+    seen = supplied_commands(monkeypatch, {'status': 'passed', 'output': '4 passed in 1s'})
+    result, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
+    assert [s['argv'] for s in seen] == [APP] and result['status'] == 'passed' and result['empreinte'][-1] == 'mxc'
+    assert any('tout est relancé' in e and 'mode d’enceinte' in e for e in engine.runs.events)
+
+
+def test_the_same_version_is_tested_again_only_when_its_environment_changed(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    run = grouped_run()
+    passed = {'command': ' '.join(APP), 'argv': APP, 'status': 'passed', 'code': 0, 'duration_s': 3.0,
+              'output': '4 passed in 1s', 'empreinte': orchestrator._print(APP)}
+    run['tests'] = {'commit': run['head_sha'], 'results': [passed]}
+    engine, verified = grouped_engine(tmp_path), []
+    engine.runs.run = lambda _id: run
+    engine.runs.update_step = lambda *a, **k: None
+    engine.runs.update_run = lambda _id, **fields: run.update(fields)
+    engine._step = lambda *a, **k: {'id': 't'}
+    engine._running = lambda step: nullcontext()
+    engine._watch = lambda _id: None
+    engine._repo = lambda _id: tmp_path
+    engine._test_diff = lambda *a: 'M\0calc.py\0'
+    engine._verify = lambda r, control, watch: verified.append(r['head_sha']) or [{**passed, 'empreinte': orchestrator._print(APP)}]
+    engine._test('m', Control())
+    assert verified == [] and not engine.runs.events      # same version, same words, same fingerprint: nothing runs
+    monkeypatch.setattr(orchestrator.mxc, 'enabled', lambda: True)
+    engine._test('m', Control())
+    assert verified == [run['head_sha']] and run['tests']['results'][0]['empreinte'][-1] == 'mxc'
+    assert any(e.startswith('Vérifications relancées sur la même version') and 'mode d’enceinte' in e for e in engine.runs.events)
+
+
+def test_an_original_measure_is_reused_only_with_the_same_fingerprint(tmp_path, monkeypatch):
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    engine._step = lambda *a, **k: None
+    run['baseline'] = [{'command': ' '.join(APP), 'status': 'passed', 'duration_s': 100.0}]
+    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed'})
+    first, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
+    assert len(seen) == 2 and first['origine']['cadre'] == orchestrator._print(APP)
+    later = {**run, 'tests': json.loads(json.dumps({'commit': run['head_sha'], 'results': [first]})), 'head_sha': 'c' * 40}
+    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''})
+    again, = engine._verify_in(None, later, tmp_path, [APP], [], Control(), None)
+    assert len(seen) == 1 and again['origine'] == later['tests']['results'][0]['origine']
+    assert any('mesure déjà faite' in c for c in again['comparaisons'])
+    monkeypatch.setattr(orchestrator.mxc, 'enabled', lambda: True)
+    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed'})
+    moved, = engine._verify_in(None, later, tmp_path, [APP], [], Control(), None)
+    assert len(seen) == 2 and 'environnement différent : mode d’enceinte' in moved['comparaisons'][0]
+
+
+def test_a_wider_original_measure_answers_for_fewer_files_without_running_again(tmp_path, monkeypatch):
+    """Reproduces a redundant run on the original version: a correction left failures in one of the two files already
+    measured there, and the exact words no longer matched."""
+    for name in ('test_a.py', 'test_b.py'):
+        (tmp_path / name).write_text('def test_x():\n    pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    both = ['test_a.py::x', 'test_b.py::y']
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': both}, {'status': 'passed', 'output': '2 passed'},
+                             {'status': 'failed', 'failed': both})
+    first, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
+    assert seen[1]['argv'][-2:] == ['test_a.py', 'test_b.py'] and first['nouveaux'] == both
+    later = {**run, 'tests': json.loads(json.dumps({'commit': run['head_sha'], 'results': [first]})), 'head_sha': 'c' * 40}
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': ['test_a.py::x']}, {'status': 'failed', 'failed': ['test_a.py::x']})
+    second, = engine._verify_in(None, later, tmp_path, [APP], [], Control(), None)
+    assert len(seen) == 2 and seen[1]['argv'][-1] == 'test_a.py::x'      # the original version was not run again
+    assert 'mesure déjà faite' in second['comparaisons'][0] and second['nouveaux'] == ['test_a.py::x']
+    assert second['origine_tests']['fichiers'] == ['test_a.py'] and second['origine_tests']['status'] == 'passed'
+
+
+def test_the_start_measure_shows_which_tests_the_original_version_did_not_load(tmp_path, monkeypatch):
+    (tmp_path / 'test_a.py').write_text('def test_old():\n    pass\n', encoding='utf-8')
+    listed = 'test_a.py::test_old\ntest_b.py::test_t\n\n2 tests collected in 0.01s\n'
+    found, _ = orchestrator.usable(tmp_path, [APP], lambda words: {'command': ' '.join(words), 'status': 'passed', 'output': listed},
+                                   swap=False)
+    assert found[0]['status'] == 'ready' and found[0]['charges'] == ['test_a.py::test_old', 'test_b.py::test_t']
+    cut, _ = orchestrator.usable(tmp_path, [APP], lambda words: {'command': '', 'status': 'passed', 'output': listed[20:]}, swap=False)
+    assert 'charges' not in cut[0]       # the kept output no longer lists them all: nothing is deduced
+    new = ['test_a.py::test_new']
+    failing, origin = {'status': 'failed', 'failed': new}, {'status': 'passed', 'output': '1 passed'}
+    # Same fingerprint: the original version is not run; another one (here none recorded): it is, as before.
+    for stamp, answers in ((orchestrator._print(APP), [failing, failing]), (None, [failing, origin, failing])):
+        engine, run = grouped_engine(tmp_path), grouped_run()
+        run['baseline'] = [{**found[0], 'empreinte': stamp}]
+        seen = supplied_commands(monkeypatch, *answers)
+        result, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
+        assert len(seen) == len(answers) and seen[-1]['argv'][-1] == 'test_a.py::test_new' and result['nouveaux'] == new
+        skipped = any(c.startswith('Non relancés sur la version d’origine') for c in result.get('comparaisons', []))
+        assert skipped is (len(answers) == 2)
+
+
+def test_what_each_test_file_proved_is_read_only_from_complete_results():
+    grouped = grouped_result('failed', failed=['test_b.py::t'])
+    grouped['groupes']['etats'] = {'test_a.py': {'passed': 2}, 'test_b.py': {'passed': 1, 'failed': 1}}
+    assert orchestrator._proofs(grouped, 'v') == {'test_a.py': ['reussi', 'v'], 'test_b.py': ['echec', 'v']}
+    grouped['groupes']['etats']['test_b.py'] = {'passed': 2}
+    assert orchestrator._proofs(grouped, 'v') == {}          # failed, yet no file shows why: nothing kept
+    del grouped['groupes']['etats']['test_b.py']
+    assert orchestrator._proofs({**grouped, 'status': 'passed'}, 'v') == {}      # a file without its own result
+    named = {'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py'], 'status': 'failed', 'failed': ['test_b.py::t']}
+    assert orchestrator._proofs(named, 'v') == {'test_a.py': ['reussi', 'v'], 'test_b.py': ['echec', 'v']}
+    assert orchestrator._proofs({**named, 'failed': None}, 'v') == {}
+    assert orchestrator._proofs({'argv': APP, 'status': 'passed'}, 'v') == {}   # the whole suite, files unknown
+    assert orchestrator._proofs({**named, 'status': 'error', 'incomplet': {'manquants': 1}}, 'v') == {}

@@ -88,6 +88,12 @@ Leviers : sélection des tests selon les fichiers touchés, groupes parallèles,
 
 Objectif : **5 minutes**, puis **2 minutes** seulement sans perte de fiabilité (non démontré). Comparaison sur les mêmes essais et la même version, trois passages, défauts semés tous détectés. Points de départ du 28 décembre, non comparables entre eux : 1 480 s dans l'application (vérification de S1, enceinte, série) ; 468 s hors enceinte, 996 fonctions d'essai, 30 groupes, 8 à la fois.
 
+**Comparaison série et parallèle : non mesuré** (28 décembre ; aucun commit, nombre de cœurs, mode d'enceinte ni durée à consigner). L'outil existe : `qualification/comparer.py`, essayé seulement sur un mini-projet (`qualification/test_comparer.py`). Sur un clone jetable, une enceinte par passage, il alterne trois passages série (`run_commands`) et trois passages parallèles (`groupes.run_groups`). Il exige les mêmes comptes et les mêmes échecs nommés, et note les essais instables. Il ajoute un passage de chaque mode avec 3 défauts semés dans le clone (`groupes.py`, `enclosure.py`, `qualification/suite.py`), qui doivent être détectés dans les deux modes. L'objectif de 5 minutes n'est dit « atteint » que si les trois passages parallèles durent chacun 300 s au plus et que la fiabilité est intacte. Commande, depuis la racine du dépôt (résumé dans `%USERPROFILE%\.ai-coordinator\qualification\comparaison-<date>\resume.json`) :
+
+    python qualification/comparer.py --commit <commit>
+
+Avec `AI_COORDINATOR_ENCEINTE=mxc`, les groupes refusent ce mode : la comparaison s'y conclut « non mesuré ». À surveiller : la vérification de S1 a pris 1 480 s, ce qui dépasse la limite de 1 200 s d'une seule commande. On ne sait pas encore combien en prend la seule commande pytest. Un passage qui atteint la limite est noté `timeout` et rend la comparaison non concluante, sans que la limite soit modifiée.
+
 #### Preuves du 28 décembre au soir
 
 - **Relais réel Codex → Claude** : Codex à son quota à 21 h 18 ; l'application a relayé à Claude avec demande, décisions et étapes terminées (19 k caractères), et la mission S1 a continué jusqu'au contrôle. Relais du développement, pas du coordinateur.
