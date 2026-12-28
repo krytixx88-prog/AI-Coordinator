@@ -63,6 +63,25 @@ S2 et S3 touchent des fichiers distincts en grande partie mais partagent le mote
 
 **Assouplissements temporaires, soirée du 28/12**, à retirer au bilan : A1, lancement de chaque lot suivant sans nouvel accord ; A2, intégration et envoi sur `developpement` des résultats validés sans nouvel accord. Restent inchangés : `main`, installation, dépenses, enceinte, droits, seuils et critères de validation. Résultat validé : contrôle favorable ou défauts corrigés, suite complète hors enceinte sans échec nouveau, aucun secret, réunion propre.
 
+### Missions successives après S1 (décision de l'utilisateur, 28 décembre au soir)
+
+Une mission par ligne, dans le projet AI Coordinator, chacune livrable et vérifiable seule. Un seul écrivain dans un même fichier : parallèle seulement entre lignes sans fichier commun.
+
+| Mission | Résultat vérifiable | Après |
+|---|---|---|
+| S1b | un accord couvre les missions « suite » nommées (G1-CHAIN-01) | S1 |
+| S2a | résultats mesurés par IA et travail : contrôle réussi du premier coup, corrections réussies, durée, consommation si observable, sinon « inconnue » | S1 |
+| S2b | ces résultats départagent des IA équivalentes en compétence et coût, sans exclure ni promouvoir sur peu de cas | S2a |
+| S2c | IA lente relayée sans perdre son travail | S2a |
+| S2d | opportunités et blocages résiduels suivis dans le registre (I1, I8) | S1 |
+| S3a | décision contestable sur preuve au cadrage (I2, I3) | S1 |
+| S3b | voies écartées conservées avec leur raison (I4) | S3a |
+| S4 | tests en groupes parallèles comparés à la série, adoptés seulement si démontrés (I5–I7) | S1 |
+| S5 | D65 : fondations conservées après correction | S1 |
+| S6 | qualification sur un second projet, sans Git (I9, I10) | S1b à S4, installation |
+
+**Qualifier les autres IA** (Antigravity, OpenCode, Ollama) : sur des travaux utiles, d'abord lecture, vérification et documentation, puis écritures bornées à contrôle indépendant. Un niveau ne s'élève que sur résultats ; aujourd'hui rien ne prouve qu'elles font le travail avancé. Claude et Codex restent pour ce qui l'exige. Aucun appel ajouté uniquement pour mesurer.
+
 ### Continuité indépendante de chaque IA (décision de l'utilisateur, 28 décembre au soir)
 
 Renforce l'[indépendance envers les fournisseurs](INTELLIGENCE_ADAPTATIVE_POST_V1.md#indépendance-vis-à-vis-des-fournisseurs) ; aucune dépense ni contournement d'une limite de fournisseur.
