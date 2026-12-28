@@ -3823,7 +3823,7 @@ class Orchestrator:
         # Kept by (mission, HEAD): another version of the project is always read again, even within RECONCILED_S.
         changes = self.runs.proof_changes.copy()
         if (listed is None and said and said.get('top') == top and time.monotonic() - said['at'] < RECONCILED_S
-                and max(changes.values(), default=0) <= said['at']):
+                and max(changes.values(), default=0) < said['at']):
             return deepcopy(said['vu'])
         try:
             if listed is None:

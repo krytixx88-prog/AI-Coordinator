@@ -7,7 +7,6 @@ delivered and controlled mission proves it.
 from __future__ import annotations
 
 import re
-import unicodedata
 
 PHASES = (('vision', 'Vision'), ('exigences', 'Cahier des charges'), ('architecture', 'Architecture'),
           ('route', 'Feuille de route'), ('developpement', 'Développement'), ('qualite', 'Contrôle qualité'),
