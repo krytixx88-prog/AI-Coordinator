@@ -1,6 +1,8 @@
 """Telemetry stays local, bounded and silent, and finds a mission that worked outside any step."""
 import json
+import subprocess
 import time
+from copy import deepcopy
 from uuid import uuid4
 
 import pytest
@@ -567,3 +569,177 @@ def test_reconstructed_009_and_010_original_failures_and_missing_proof(mission_i
     assert len(unknown) == 2 and all(r['raison'] for r in unknown)
     assert {r['cause'] for r in unknown} == ({'critère'} if count == 20 else {'non_execute', 'environnement'})
     assert not found['contradictions']
+
+
+# ------------------------------------------------------------------ the work of a pending mission found in the project
+
+NAMES_010 = [f'test_decision.py::test_{n}' for n in range(72)]
+COLLECTED = 'pytest test_telemetrie.py test_reliability.py'
+
+
+def reconstructed_010():
+    """The 010 case of test_reconstructed_009_and_010…: 72 failures « environnement », one command stopped at the
+    collection and one criterion outside the enclosure."""
+    checks = [{'command': 'pytest test_decision.py test_telemetrie.py test_reliability.py tests/test_gui_coordination.py',
+               'status': 'failed', 'droits': True, 'failed': NAMES_010, 'deja_avant': NAMES_010},
+              {'command': COLLECTED, 'status': 'failed',
+               'output': "ModuleNotFoundError: No module named 'ai_coordinator'\n1 error during collection"}]
+    run, steps = rounds(checks, checks, checks)
+    run['id'] = '5e6474f4'
+    run['review'] = {'commit': '3', 'verdict': 'approved', 'criteria': [
+        {'criterion': 'Critère 0', 'status': 'unverified', 'hors_enceinte': True}]}
+    return run, steps
+
+
+def passing(*targets):
+    argv = ['python', '-m', 'pytest', '-q', *targets]
+    return {'command': ' '.join(argv), 'argv': argv, 'status': 'passed', 'output': f'{len(targets)} passed in 1.0s'}
+
+
+def proof(kind, version, *items, mission='autre'):
+    return {'mission': mission, 'type': kind, 'version': version,
+            ('criteres' if kind == 'controle' else 'resultats'): list(items)}
+
+
+def complete():
+    return [proof('tests', 'v2', passing(*NAMES_010), {'command': COLLECTED, 'status': 'passed', 'output': '9 passed in 1.0s'}),
+            proof('controle', 'v2', {'criterion': 'critère  0', 'status': 'met', 'evidence': 'Lu dans le code.'})]
+
+
+def valid(_version):
+    return 'valable'
+
+
+def forbidden(*_, **__):
+    raise AssertionError('appel IA ou commande pendant le rapprochement')
+
+
+def test_the_reconstructed_010_is_resolved_outside_by_valid_local_proofs_with_their_origin(monkeypatch):
+    monkeypatch.setattr(Orchestrator, '_ask', forbidden)
+    monkeypatch.setattr(subprocess, 'run', forbidden)
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    found = telemetrie.gaps(*reconstructed_010())
+    asked = []
+    done = telemetrie.reconcile(found, complete(), lambda version: asked.append(version) or 'valable')
+    assert done['resolue'] and not done['restants'] and not done['refusees'] and len(done['leves']) == 74
+    assert asked == ['v2']
+    for row in done['leves']:
+        kind = 'contrôle' if row['genre'] == 'critère' else 'vérification'
+        assert row['provenance'] == [{'mission': 'autre', 'type': kind, 'version': 'v2'}]
+
+
+def test_partial_proofs_leave_only_the_gaps_they_do_not_lift_each_with_its_reason():
+    found = telemetrie.gaps(*reconstructed_010())
+    suite = {'command': 'pytest test_decision.py', 'status': 'passed', 'output': '72 passed in 1.0s'}
+    done = telemetrie.reconcile(found, [proof('tests', 'v2', passing(*NAMES_010[:70]), suite)], valid)
+    assert not done['resolue'] and len(done['leves']) == 70
+    left = {r['id']: r for r in done['restants']}
+    assert set(left) == {'test:' + n for n in NAMES_010[70:]} | {'commande:' + COLLECTED, 'critère:critère 0'}
+    assert all(r['raison'] for r in left.values())
+    assert left['critère:critère 0']['raison_registre'] == 'À vérifier hors de l’enceinte.'
+
+
+def test_a_criterion_naming_tests_is_proven_file_by_file_never_by_a_suite_a_selection_or_an_opinion():
+    text = 'Les tests test_decision.py et tests/test_gui_coordination.py réussissent'
+    run, steps = rounds([])
+    run['review'] = {'commit': '1', 'verdict': 'approved', 'criteria': [{'criterion': text, 'status': 'unverified'}]}
+    found = telemetrie.gaps(run, steps)
+    assert [r['genre'] for r in found['ecarts']] == ['critère']
+    suite = {'command': 'python -m pytest -q', 'status': 'passed', 'output': '300 passed in 9.0s'}
+    argv = ['python', '-m', 'pytest', '-q', '-k', 'date', 'tests/test_gui_coordination.py']
+    selected = dict(passing(), command=' '.join(argv), argv=argv)
+    opinion = {'criterion': text, 'status': 'met', 'evidence': 'Vu.'}
+    done = telemetrie.reconcile(found, [proof('tests', 'v', suite, passing('test_decision.py'), selected),
+                                        proof('controle', 'v', opinion)], valid)
+    row, = done['restants']
+    assert not done['resolue'] and row['raison'].endswith(': tests/test_gui_coordination.py.')
+    done = telemetrie.reconcile(found, [proof('tests', 'v', passing('test_decision.py')),
+                                        proof('baseline', 'w', passing('tests/test_gui_coordination.py'))], valid)
+    assert done['resolue'] and {(p['type'], p['version']) for p in done['leves'][0]['provenance']} == {
+        ('vérification', 'v'), ('tests avant modification', 'w')}
+
+
+@pytest.mark.parametrize('version,answer,reason', [
+    ('v1', ('périmée', 'La version ne contient pas le travail de la mission.'), 'ne contient pas le travail'),
+    ('v9', ('périmée', 'Version hors de l’historique de HEAD.'), 'hors de l’historique'),
+    ('v3', ('périmée', 'Fichiers de la mission modifiés depuis cette version.'), 'modifiés depuis'),
+    ('', None, 'Identifiant de version vide.'),
+    (None, None, 'Identifiant de version vide.'),
+])
+def test_a_stale_proof_is_refused_with_its_reason_and_an_empty_version_is_never_asked(version, answer, reason):
+    name = 't.py::test_a'
+    found = telemetrie.gaps(*rounds([checked(name)]))
+    asked = []
+    done = telemetrie.reconcile(found, [proof('tests', version, passing(name))],
+                                lambda v: asked.append(v) or answer)
+    assert not done['resolue'] and not done['leves'] and [r['id'] for r in done['restants']] == ['test:' + name]
+    refused, = done['refusees']
+    assert refused['etat'] == 'périmée' and reason in refused['raison'] and refused['mission'] == 'autre'
+    assert asked == ([] if answer is None else [version])
+
+
+def test_an_unverifiable_version_or_a_damaged_proof_lifts_nothing():
+    name = 't.py::test_a'
+    found = telemetrie.gaps(*rounds([checked(name)]))
+
+    def broken(_version):
+        raise RuntimeError('git rev-list : fatal')
+
+    for valable in (lambda v: 'non vérifiable', broken, lambda v: 'oui', lambda v: ('valable',)):
+        done = telemetrie.reconcile(found, [proof('tests', 'v2', passing(name))], valable)
+        assert not done['leves'] and [r['etat'] for r in done['refusees']] == ['non vérifiable']
+    damaged = [proof('tests', 'v2', None, 'x'), dict(proof('tests', 'v2'), resultats=3), None,
+               proof('controle', 'v2', {'status': 'met'})]
+    done = telemetrie.reconcile(found, damaged, valid)
+    assert not done['resolue'] and not done['leves'] and {r['etat'] for r in done['refusees']} == {'illisible'}
+
+
+def test_a_success_and_a_failure_on_valid_versions_are_both_refused_as_contradictory():
+    name = 't.py::test_a'
+    run, steps = rounds([checked(name)])
+    run['review'] = {'commit': '1', 'verdict': 'changes', 'criteria': [{'criterion': 'Date exacte', 'status': 'unmet'}]}
+    found = telemetrie.gaps(run, steps)
+    failing = {'command': 'pytest t.py', 'status': 'failed', 'failed': [name]}
+    done = telemetrie.reconcile(found, [
+        proof('tests', 'v2', passing(name)), proof('baseline', 'v3', failing, mission='tierce'),
+        proof('controle', 'v2', {'criterion': 'date exacte', 'status': 'met', 'evidence': 'vu'}),
+        proof('controle', 'v4', {'criterion': 'Date exacte', 'status': 'unmet'}, mission='tierce')], valid)
+    assert not done['resolue'] and not done['leves']
+    assert {r['id']: r['raison'] for r in done['restants']} == {
+        'test:' + name: telemetrie.CONTRADICTORY, 'critère:date exacte': telemetrie.CONTRADICTORY}
+    assert sorted((r['ecart'], r['mission']) for r in done['refusees']) == [
+        ('critère:date exacte', 'autre'), ('critère:date exacte', 'tierce'), ('test:' + name, 'autre'), ('test:' + name, 'tierce')]
+    assert {r['etat'] for r in done['refusees']} == {'contradictoire'}
+
+
+def test_reconciling_again_gives_the_same_result_and_changes_neither_the_register_nor_the_proofs():
+    run, steps = reconstructed_010()
+    found = telemetrie.gaps(run, steps)
+    before, proofs = deepcopy(found), complete()
+    kept = deepcopy(proofs)
+    first = telemetrie.reconcile(found, proofs, valid)
+    first['leves'][0]['provenance'][0]['version'] = 'abîmée'
+    first['leves'][0]['etat'] = 'abîmé'
+    again = telemetrie.reconcile(found, proofs, valid)
+    assert found == before and proofs == kept and telemetrie.gaps(run, steps) == before
+    assert again == telemetrie.reconcile(found, proofs, valid) and again['resolue'] and len(again['leves']) == 74
+    assert again['leves'][0]['provenance'][0]['version'] == 'v2'
+
+
+def test_proofs_come_from_the_other_missions_of_the_project_and_a_baseline_before_a_merge_is_refused():
+    mine = {'id': 'm', 'project_id': 'p'}
+    other = {'id': 'o', 'project_id': 'p', 'base_sha': 'b', 'baseline': json.dumps([passing('t.py::test_a')]),
+             'tests': {'commit': 'h', 'results': [passing('t.py::test_a')]},
+             'review': {'commit': 'h', 'criteria': [{'criterion': 'X', 'status': 'met', 'evidence': 'vu'}]}}
+    runs = [mine, other, dict(other, id='q', project_id='autre'), dict(other, id='m')]
+    found = telemetrie.preuves(mine, runs)
+    assert [(p['mission'], p['type'], p['version'], p['refus']) for p in found] == [
+        ('o', 'baseline', 'b', ''), ('o', 'tests', 'h', ''), ('o', 'controle', 'h', '')]
+    assert telemetrie.preuves({'id': 'm'}, runs) == []
+    merged = dict(other, review={**other['review'], 'avant_reunion': 'x'})
+    baseline = telemetrie.preuves(mine, [merged])[0]
+    assert baseline['type'] == 'baseline' and 'réunion' in baseline['refus']
+    done = telemetrie.reconcile({'ecarts': [], 'illisibles': 0}, [baseline], valid)
+    assert [r['etat'] for r in done['refusees']] == ['périmée']
+    damaged = telemetrie.preuves(mine, [dict(other, review='{')])
+    assert [(p['type'], bool(p['refus'])) for p in damaged] == [('baseline', True), ('tests', False), ('controle', True)]

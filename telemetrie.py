@@ -874,6 +874,214 @@ def _gaps(key):
             'verdict': review.get('verdict'), 'stagnation_controle': ''}
 
 
+# ------------------------------------------------------------------ the work of a pending mission already in the project
+
+PROOFS = {'baseline': 'tests avant modification', 'tests': 'vérification', 'controle': 'contrôle'}
+VALID, STALE, UNVERIFIABLE = 'valable', 'périmée', 'non vérifiable'
+CONTRADICTORY = 'Preuves contradictoires.'
+SETTLED = ('corrigé', 'levé')       # proven, or set apart by the current control: nothing to reconcile
+# Options that take a value, and selections that run only a part of what is named, as orchestrator._uncovered reads them.
+OPTION_VALUES = ('-k', '-m', '-p', '-c', '-n', '-o', '-W', '--deselect', '--ignore')
+SELECTIONS = ('-k', '-m', '--lf', '--last-failed', '--deselect', '--collect-only', '--co', '--collectonly')
+TEST_FILE = re.compile(r'(?<![\w./-])(?:[\w.-]+/)*(?:test_[\w.-]*|[\w.-]*_test)\.py\b')
+
+
+def preuves(mission, runs):
+    """What AI Coordinator recorded in the other missions of the same project, as ``reconcile`` reads it. No Git or base.
+
+    ``runs`` : missions as RunStore gives them (JSON decoded or not). A baseline is measured on ``base_sha``
+    (orchestrator.py, _readiness checks out base_sha); a merge (« réunion ») changes base_sha without measuring again and
+    leaves ``avant_reunion`` in the review: that baseline is then refused, never read at another version."""
+    project = mission.get('project_id')
+    if not project:
+        return []
+    return [p for run in runs if isinstance(run, dict) and run.get('id') != mission.get('id')
+            and run.get('project_id') == project for p in _proofs_of(run)]
+
+
+def _proofs_of(run):
+    mission, found = run.get('id') or '', []
+
+    def read(value, kind):
+        try:
+            data = _decoded(value)
+        except ValueError:
+            return None, 'Enregistrement illisible.'
+        return (data, '') if data is None or isinstance(data, kind) else (None, 'Enregistrement illisible.')
+
+    review, damaged = read(run.get('review'), dict)
+    review = review or {}
+    baseline, refused = read(run.get('baseline'), list)
+    if baseline or refused:
+        if not refused and damaged:
+            refused = 'Contrôle illisible : la version de la mesure avant modification n’est pas sûre.'
+        elif not refused and review.get('avant_reunion'):
+            refused = 'Mesure avant modification prise avant une réunion : elle ne correspond plus à base_sha.'
+        found.append({'mission': mission, 'type': 'baseline', 'version': _words(run.get('base_sha')),
+                      'resultats': baseline or [], 'refus': refused})
+    tests, refused = read(run.get('tests'), dict)
+    if tests or refused:
+        results = (tests or {}).get('results', [])
+        if not isinstance(results, list):
+            results, refused = [], 'Enregistrement illisible.'
+        found.append({'mission': mission, 'type': 'tests', 'version': _words((tests or {}).get('commit')),
+                      'resultats': results, 'refus': refused})
+    criteria = review.get('criteria', [])
+    if criteria or damaged:
+        if not isinstance(criteria, list):
+            criteria, damaged = [], 'Enregistrement illisible.'
+        found.append({'mission': mission, 'type': 'controle', 'version': _words(review.get('commit')),
+                      'criteres': criteria, 'refus': damaged})
+    return found
+
+
+def _whole_files(result):
+    """Test files a pytest command names whole: never a suite, a selection or a part of a file."""
+    from orchestrator import pytest_head
+
+    argv = result.get('argv') or str(result.get('command') or '').split()
+    start = pytest_head(argv)
+    if start is None:
+        return set()
+    words = [str(w).replace('\\', '/') for w in argv[len(start):]]
+    if any(w.split('=')[0] in SELECTIONS for w in words):
+        return set()
+    return {w.removeprefix('./').casefold() for before, w in zip(['', *words], words)
+            if not w.startswith('-') and before not in OPTION_VALUES and '::' not in w and w.endswith('.py')}
+
+
+def _validity(valable, version, seen):
+    if version not in seen:
+        try:
+            answer = valable(version)
+        except (OSError, RuntimeError, ValueError) as exc:
+            answer = (UNVERIFIABLE, f'Validité non vérifiable : {clean(str(exc))}')
+        if not isinstance(answer, tuple):
+            answer = (answer, '')
+        state, reason = answer if len(answer) == 2 else (None, '')
+        if state not in (VALID, STALE, UNVERIFIABLE) or not isinstance(reason, str):
+            state, reason = UNVERIFIABLE, 'Réponse de validité inconnue.'
+        seen[version] = state, clean(reason or ('Preuve périmée.' if state == STALE else
+                                                'Validité non vérifiable : Git illisible.' if state == UNVERIFIABLE else ''))
+    return seen[version]
+
+
+def reconcile(found, proofs, valable):
+    """Compare the gaps still open in one mission with the proofs of the other missions of its project. Pure: no Git, base,
+    AI or command; ``found`` (the result of ``gaps``) and ``proofs`` (``preuves``) are never modified.
+
+    ``valable(version)`` is given by the caller: 'valable', 'périmée' or 'non vérifiable', or (that, reason). An empty
+    version is never asked and never valid. A test is lifted by an individual pass (check_facts' ``passes``), a command by
+    its executed success, a criterion naming test files by an executed success targeting each of them whole, any other
+    criterion by the same criterion met with written evidence by a control. A success and a failure for the same gap are
+    both refused. Returns {'resolue', 'leves' (with 'provenance'), 'restants' (with 'raison'), 'refusees', 'illisibles'}."""
+    from orchestrator import check_facts
+
+    refused, seen, passed, failed, files = [], {}, {}, {}, []
+
+    def refuse(where, state, reason, gap=''):
+        entry = dict(where, etat=state, raison=reason, **({'ecart': gap} if gap else {}))
+        if entry not in refused:
+            refused.append(entry)
+
+    for proof in proofs:
+        kind = proof.get('type') if isinstance(proof, dict) else None
+        if kind not in PROOFS:
+            refuse({'mission': '', 'type': '', 'version': ''}, 'illisible', 'Preuve illisible.')
+            continue
+        where = {'mission': proof.get('mission') or '', 'type': PROOFS[kind], 'version': _words(proof.get('version'))}
+        if proof.get('refus'):
+            refuse(where, 'illisible' if 'illisible' in proof['refus'] else STALE, clean(proof['refus']))
+            continue
+        if not where['version']:
+            refuse(where, STALE, 'Identifiant de version vide.')
+            continue
+        state, reason = _validity(valable, where['version'], seen)
+        if state != VALID:
+            refuse(where, state, reason)
+            continue
+        listed = proof.get('criteres' if kind == 'controle' else 'resultats') or []
+        if not isinstance(listed, list):
+            refuse(where, 'illisible', 'Enregistrement illisible.')
+            continue
+        if kind == 'controle':
+            for item in listed:
+                try:
+                    value, status = _words(item['criterion']).casefold(), item['status']
+                    if not value:
+                        raise ValueError
+                except (KeyError, TypeError, ValueError):
+                    refuse(where, 'illisible', 'Critère illisible.')
+                    continue
+                if status == 'met' and _words(item.get('evidence')):
+                    passed.setdefault(_gap_id('critère', value), []).append(where)
+                elif status == 'unmet':
+                    failed.setdefault(_gap_id('critère', value), []).append(where)
+            continue
+        for result in listed:
+            try:
+                facts = check_facts(result)
+                points = list(_check_points(facts))
+                targets = _whole_files(result)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                refuse(where, 'illisible', 'Résultat illisible.')
+                continue
+            ran = facts['status'] == 'passed' and facts['nature'] == 'reussi'
+            broke = facts['status'] == 'failed' and facts['nature'] != 'non_execute'
+            for genre, value, _, outcome in points:
+                if outcome != 'inconnu':
+                    (passed if outcome == 'corrigé' else failed).setdefault(_gap_id(genre, value), []).append(where)
+            if broke and not any(genre == 'commande' for genre, *_ in points):
+                failed.setdefault(_gap_id('commande', facts['command']), []).append(where)
+            if broke:       # the files its named failures are in; all of them when it names none it targets
+                names = {n.replace('\\', '/').split('::')[0].removeprefix('./').casefold()
+                         for k in ('failed', 'nouveaux', 'deja_avant', 'instables') for n in facts.get(k, [])}
+                targets = {t for t in targets if t in names} or targets
+            if ran or broke:
+                files.extend((target, ran, where) for target in sorted(targets))
+
+    def unique(wheres):
+        return [w for i, w in enumerate(wheres) if w not in wheres[:i]]
+
+    lifted, left = [], []
+    for row in found.get('ecarts') or []:
+        if row.get('etat') in SETTLED:
+            continue
+        ident, genre, ok, ko, reason = row['id'], row['genre'], [], [], ''
+        named = sorted(set(TEST_FILE.findall(row['valeur'].replace('\\', '/').casefold()))) if genre == 'critère' else []
+        if named:
+            missing = []
+            for name in named:
+                mine = [(good, w) for target, good, w in files if target == name or target.endswith('/' + name)]
+                ok += [w for good, w in mine if good]
+                ko += [w for good, w in mine if not good]
+                if not any(good for good, _ in mine):
+                    missing.append(name)
+            reason = 'Fichiers de test sans commande réussie sur une version valable : ' + ', '.join(missing) + '.' if missing else ''
+        elif genre in ('test', 'commande', 'critère'):
+            ok, ko = passed.get(ident, []), failed.get(ident, [])
+            if not ok:
+                reason = {'test': 'Aucun succès individuel de ce test prouvé sur une version valable.',
+                          'commande': 'Aucune exécution réussie de cette commande sur une version valable.',
+                          'critère': 'Aucun contrôle d’une version valable ne note ce critère tenu avec une preuve écrite.'}[genre]
+        else:
+            reason = 'Remarque de contrôle : aucune preuve locale ne la lève.'
+        ok, ko = unique(ok), unique(ko)
+        if ok and ko:
+            for where in ok + ko:
+                refuse(where, 'contradictoire', CONTRADICTORY, ident)
+            reason = CONTRADICTORY
+        elif ko:
+            reason += ' Échec constaté sur une version valable.'
+        if reason:
+            left.append(dict(deepcopy(row), raison=reason, raison_registre=row.get('raison', ''), echecs=deepcopy(ko)))
+        else:
+            lifted.append(dict(deepcopy(row), provenance=deepcopy(ok)))
+    damaged = found.get('illisibles') or 0
+    return {'resolue': not left and not damaged, 'leves': lifted, 'restants': left, 'refusees': refused,
+            'illisibles': damaged}
+
+
 def _read_removed(path):
     try:
         text = path.read_text(encoding='utf-8')
