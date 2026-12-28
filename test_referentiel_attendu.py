@@ -542,7 +542,18 @@ LARGE = 'Privilégie une IA gratuite. Fais un audit complet du projet.'
       'Privilégie une IA gratuite. Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.'),
      'exigence'),
     (('Privilégie une IA gratuite. Il faut que ce soit gratuit.\nGratuité : pas une consigne pour les IA de ce travail.',),
-     '')])
+     ''),
+    # Reported at the second check: the product beside a wish about the agents, a refusal of paid agents beside
+    # free ones that may fail, the means in « en n'utilisant que » or « sans utiliser », « si possible » bearing on
+    # another clause, « n'importe quelle tâche ».
+    (('Utilise uniquement des IA gratuites pour corriger la page payante.',), 'exigence'),
+    (('N’utilise aucune IA payante même si les IA gratuites échouent.',), 'exigence'),
+    (('Uniquement une IA gratuite', 'N’utilise aucune IA payante même si les IA gratuites échouent.'), 'exigence'),
+    (('Ajoute des tests en n’utilisant que des IA gratuites.',), 'exigence'),
+    (('Ajoute des tests sans utiliser d’IA payante.',), 'exigence'),
+    (('Si possible, corrige le bug, mais n’utilise jamais d’IA payante.',), 'exigence'),
+    (('Utilise uniquement des IA gratuites pour n’importe quelle tâche.',), 'exigence'),
+    (('Aucune IA payante pour n’importe quelle tâche.',), 'exigence')])
 def test_only_the_users_wish_itself_is_read(messages, wish):
     from agents import voeu_gratuit
     assert voeu_gratuit(*messages) == wish

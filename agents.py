@@ -630,6 +630,9 @@ _PRODUIT_ACCOLE = re.compile(
     r"|personnes?|public|internautes?|usagers?)\b|\b(?:montant|somme|reste|total|prix)\s+a\s+payer\b")
 _PRODUIT_PROCHE = re.compile(rf"\b{_OBJET}\s+(?:[\w']+\s+){{0,2}}?(?:soit|soient|est|sont|reste|restent|devient"
                              r"|deviennent|sera|seront|serait|etre|rester|devenir|demeure)\s+(?:[\w']+\s+)?(?:gratuit|payant)")
+# The same, up to the end of the word: masked so the rest of the clause is still read (« Utilise uniquement des IA
+# gratuites pour corriger la page payante » requires).
+_PRODUIT_MASQUE = tuple(re.compile(rf"(?:{motif.pattern})\w*") for motif in (_PRODUIT_ACCOLE, _PRODUIT_PROCHE))
 _PRODUIT_SUJET = re.compile(
     r"(?:(?:alors|donc|aussi|enfin)\s+)?(?:(?:le|la|les|l'|un|une|des|mon|ma|mes|ton|ta|tes|notre|nos|votre|vos|son|sa"
     rf"|ses|leur|leurs|ce|cet|cette|ces|chaque|tout|toute|tous|toutes|aucun|aucune)\b\s*(?:[\w']+\s+)?{_OBJET}\b"
@@ -639,8 +642,9 @@ _TRAVAIL = r"\bpour\s+(?:ce travail|cette mission|cette tache|cette etape|ce lot
 _INSTRUMENT = re.compile(r"(?:\b(?:avec|par|via|grace a|a l'aide de|au moyen de)\s+|\b(?:a l'aide|au moyen) d')"
                          rf"(?:(?:uniquement|seulement|que)\s+)?(?:(?:une|des|les|un|la|le|du)\s+|l'|d')?{_NOM_IA}\b"
                          rf"|{_TRAVAIL}"
-                         r"|\ben\s+(?:utilisant|employant|prenant|passant par|recourant a|faisant appel a"
-                         r"|te limitant a|vous limitant a)\b")
+                         r"|\ben\s+(?:ne\s+|n')?(?:utilisant|employant|prenant|passant par|recourant a|faisant appel a"
+                         r"|te limitant a|vous limitant a)\b"
+                         r"|\bsans\s+(?:utiliser|employer|prendre|passer par|recourir a|faire appel a)\b")
 _SUJET_TRAVAIL = re.compile(rf"\b{_NOM_IA}\b|\bintelligences? artificielles?\b|{_TRAVAIL}"
                             r"|\b(?:ce travail|cette mission|cette tache|cette etape|ce lot|ce cadrage)\b")
 # The negation: « ne … pas », « aucun », « sans »… but never « ne … que », which restricts.
@@ -665,8 +669,9 @@ _OBLIGE = re.compile(r"\b(?:obligatoire\w*|oblige\w*|imperati\w*|absolument|exig
                      r"|necessaire\w*|il (?:me |nous |te )?faut|faut|doi[st] (?:etre|rester)|doivent (?:etre|rester)"
                      r"|devra(?:it)? (?:etre|rester)|devront (?:etre|rester)|je tiens a|j'exige)\b")
 # The constraint lifted, whatever the order of the words.
-_LEVE = re.compile(r"\b(?:peu importe|qu'importe|indifferent\w*)\b"
-                   r"|\bn'importe (?:quel|quelle|quels|quelles|lequel|laquelle)\b"
+_LEVE = re.compile(r"\b(?:peu importe|qu'importe|indifferent\w*)\b"     # « n'importe quelle tâche » lifts nothing
+                   rf"|\bn'importe (?:quel|quelle|quels|quelles)\s+(?:{_NOM_IA}|intelligences?)\b"
+                   r"|\bn'importe (?:lequel|laquelle|lesquels|lesquelles)\b"
                    r"|\bgratuit\w*\s+ou\s+(?:non|pas|payant\w*)\b|\bpayant\w*\s+ou\s+(?:non|pas|gratuit\w*)\b")
 _LEVE_BESOIN = re.compile(r"\bpas\s+(?:(?:du tout|vraiment)\s+)?(?:besoin|la peine|oblige\w*|obligatoire\w*|necessaire\w*"
                           r"|forcement|indispensable|impose\w*|exige\w*|requis\w*|tenue?s?|essentiel\w*)\b"
@@ -707,9 +712,12 @@ def _voeu_proposition(c):
     gratuit, payant = _GRATUIT.search(c), _PAYANT.search(c)
     if not (gratuit or payant):
         return ''
-    # The subject: the product to build (a page, an offer, its users…) says nothing about the agents of this work.
-    if _PRODUIT_ACCOLE.search(c) or _PRODUIT_PROCHE.search(c):
-        return ''
+    # The subject: the product to build (a page, an offer, its users…) says nothing about the agents of this work;
+    # masked, what the rest of the clause says of the agents is still read.
+    if any(motif.search(c) for motif in _PRODUIT_MASQUE):
+        for motif in _PRODUIT_MASQUE:
+            c = motif.sub(' objet ', c)
+        return _voeu_proposition(' '.join(c.split()))
     if _PRODUIT_SUJET.match(c):
         moyen = _INSTRUMENT.search(c)
         if moyen is None:
@@ -718,17 +726,21 @@ def _voeu_proposition(c):
         # gratuites » requires; « Ajoute un bouton avec une IA gratuite » stays undecided (which one?).
         return _voeu_proposition(c[moyen.start():]) or 'ambigu'
     nie = _NIE.search(c)
-    if _LEVE.search(c):
+    restreint = gratuit is not None and _accole(c, (_RESTREINT, _SE_LIMITER), gratuit)
+    if _LEVE.search(c) and not restreint:                    # « … uniquement des IA gratuites, peu importe la tâche »
         return 'leve'
     if _LEVE_BESOIN.search(c) or (nie and _SE_LIMITER.search(c)):
         return 'leve' if gratuit else 'preference'           # « pas besoin d'IA payante »: a free one will do
     if _CONDITION.match(c) and not _SOUPLE.match(c):
         return 'ambigu'                                      # « S'il y a une IA gratuite, … »: a wish or a test?
+    avant = c[:gratuit.start()] if gratuit else ''
+    if gratuit and payant and payant.start() < gratuit.start() and (_NIE.search(avant) or _REFUS.search(avant)):
+        gratuit = None      # the negation bears on the paid agents named first: « N'utilise aucune IA payante même si
+                            # les IA gratuites échouent » refuses them
     if gratuit:
-        restreint = _accole(c, (_RESTREINT, _SE_LIMITER), gratuit)
         # The negation bears on the free agents themselves, unless a restriction touches them: it then bears on
         # what comes before (« N'oublie pas d'utiliser uniquement des IA gratuites »).
-        if _NIE.search(c[:gratuit.start()]) and not restreint:
+        if _NIE.search(avant) and not restreint:
             return 'leve'
         if _SOUPLE.search(c):
             return 'preference'
@@ -779,16 +791,20 @@ def _voeu_phrase(phrase):
         return _BOUTONS[plate]
     if not (_GRATUIT.search(plate) or _PAYANT.search(plate)):
         return ''
-    propositions, attente = [], []
+    # A marker alone (« si possible ») goes with the clause about free agents beside it, never across another
+    # clause: in « Si possible, corrige le bug, mais n'utilise jamais d'IA payante » it bears on the bug.
+    propositions, attente, ferme = [], [], False
     for c in _PROPOSITION.split(plate):
         c = c.strip()
         c = c[_POLI.match(c).end():].strip()
         if _GRATUIT.search(c) or _PAYANT.search(c):
             propositions.append(' '.join((*attente, c)))
-            attente = []
+            attente, ferme = [], False
         elif c and _seul_repere(c):
             attente.append(c)
-    if attente and propositions:
+        elif c:
+            attente, ferme = [], True
+    if attente and propositions and not ferme:
         propositions[-1] = ' '.join((propositions[-1], *attente))
     return _tranche([_voeu_proposition(c) for c in propositions], phrase=True)
 
