@@ -278,3 +278,15 @@ Imperfection non bloquante : le modèle du cadrage n’est pas enregistré.
 2. Transmission aux fournisseurs gratuits : les cinq IA sont activées, coordinateur automatique. Simulation sur une copie des réglages, sans appel d’IA : protection MXC active, une très petite demande va à OpenCode, une demande courante à Claude ; sans MXC, la demande courante irait à Antigravity (Google). Autorisation donnée par IA dans Agents, sans annonce de cet envoi avant le cadrage : à vérifier.
 
 **Reprise sans Claude ni Codex.** Essais : `tests/test_gui_coordination.py`, `test_cadrage_adaptatif.py`, `test_referentiel_attendu.py`. À la portée démontrée d'une IA gratuite : un libellé ou une conséquence dans `views/politique_ia.py`, avec son essai. Hors de cette portée : tout ce qui touche la garde avant appel (`agents.py`, `reflection.py`).
+
+## Autonomie adaptative, premier lot, 28 décembre 2026 (non intégré)
+
+Branche locale `lot/autonomie-adaptative`, à partir de la 1.2.0rc2 et du [programme d’excellence](docs/EXCELLENCE_POST_V1.md).
+
+- Contrôle au niveau économique quand aucune IA autorisée de niveau courant n’est disponible, seulement pour un travail modeste, non sensible et dont les tests passent ; annoncé, jamais silencieux.
+- Une étape en attente d’une IA ne bloque plus les étapes qui n’en dépendent pas ; copie de travail non propre ou autre cause : arrêt immédiat comme avant.
+- Quand un même point revient, la correction suivante demande la cause commune et un essai qui la reproduit.
+
+Essais avec IA simulées : 340 réussis (autonomie, moteur, fiabilité, contrôle final, documents). Aucun essai réel.
+
+**Restent.** Replanification et fractionnement automatiques des tâches ; sélection selon résultats vérifiés par rôle et difficulté ; effort et prévision ; cadrage en gratuit exclusivement d’une demande courante.

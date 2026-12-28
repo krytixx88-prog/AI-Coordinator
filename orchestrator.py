@@ -81,6 +81,9 @@ def pace(used, durations, tested, cores=None):
                         why=found.why + ' ; sans test automatique, regroupements plus petits')
     return found
 MAX_DIFF_CHARS = 60000
+NEW_APPROACH = ('\n\nLes corrections précédentes n’ont pas convergé. Ne retouche pas le même endroit de la même façon : '
+                'cherche la cause commune de ces points, écris d’abord un essai qui la reproduit, puis corrige-la. '
+                'N’ajoute pas de cas particulier.')
 MAX_PARTIAL_CHARS = 20000   # unfinished work handed to the next agent
 OLDER_PARTIAL_CHARS = 6000  # and what somebody before had left
 MISSING = r'^\[Non transmis : (.+)\]$'      # a line the capture adds to an unfinished work
@@ -2680,13 +2683,37 @@ class Orchestrator:
         if joined:
             self.runs.event(run_id, 'Étapes regroupées, un seul appel chacune : ' + ' ; '.join(
                 ' et '.join(str(n + 1) for n in (s['lot'], *s['with'])) for s in joined) + '.')
+        blocked, stopped = set(), None
+        unfinished = lambda s: self._step(run_id, lot=s['lot'])['state'] != 'completed'
         for group in levels(plan, rythme.parallel):
-            todo = [s for s in group if self._step(run_id, lot=s['lot'])['state'] != 'completed']
+            todo = [s for s in group if unfinished(s)]
+            waiting = {s['lot'] for s in todo if set(s['depends_on']) & blocked}    # they build on a step that waits
+            blocked |= waiting
+            todo = [s for s in todo if s['lot'] not in waiting]
             if len(todo) > 1 and all(s['changes_files'] for s in todo):
-                self._parallel(run_id, payload, todo, control)
-                todo = [s for s in todo if self._step(run_id, lot=s['lot'])['state'] != 'completed']
+                try:
+                    self._parallel(run_id, payload, todo, control)
+                except Suspended as exc:
+                    stopped = stopped or self._isolate(run_id, exc, len(plan))
+                    blocked |= {s['lot'] for s in todo if unfinished(s)}
+                todo = [s for s in todo if unfinished(s) and s['lot'] not in blocked]
             for spec in todo:
-                self._build(run_id, payload, spec, self._repo(run_id), control)
+                try:
+                    self._build(run_id, payload, spec, self._repo(run_id), control)
+                except Suspended as exc:
+                    stopped = stopped or self._isolate(run_id, exc, len(plan))
+                    blocked.add(spec['lot'])
+        if stopped:
+            raise stopped
+
+    def _isolate(self, run_id, exc, steps):
+        """``exc`` when only this step is concerned: an agent is missing or its work was unusable. Anything else,
+        or anything left in the working copy, stops the mission at once as before."""
+        if not (exc.waiting or exc.spoilt or exc.resume_at) or self._git(self._repo(run_id), 'status', '--porcelain').strip():
+            raise exc
+        if steps > 1:
+            self.runs.event(run_id, 'Une étape attend : celles qui n’en dépendent pas continuent.')
+        return exc
 
     def _plan_used(self):
         """Share of the plan used by the agent that would write, or None: never guessed."""
@@ -3205,6 +3232,12 @@ class Orchestrator:
         # Whoever checks is a level above whoever wrote, up to the most advanced.
         level = min(ADVANCED, max((s['level'] for s in makers), default=ADVANCED) + 1) if all(
             s['level'] for s in makers) else ADVANCED
+        voeu = self._voeu(run)[0]
+        if (level == STANDARD and light_review(run, makers) and self.pool.select(level=level, gratuit=voeu) is None
+                and (voeu == 'exigence' or not self.pool.eligible(level=level, gratuit=voeu))):
+            level = ECONOMY      # said below: never silent, never for sensitive, untested or corrected work
+            self.runs.event(run_id, 'Contrôle au niveau économique : aucune IA autorisée de niveau courant n’est '
+                                    'disponible, et le travail est modeste, non sensible et vérifié par ses tests.')
         prompt = REVIEW_RULES + self._brief(
             payload, demande=self._wish(run), referentiel=self._reference(run_id), difference=self._diff(run), **self._past(run),
             alertes=self._alerts(run), tests_avant=brief_results(run['baseline']),
@@ -3532,6 +3565,9 @@ class Orchestrator:
         prompt = FIX_RULES + self._brief(
             payload, demande=self._wish(run), defauts=problems, controle=run['review'], **self._past(run), difference=self._diff(run),
             tests=brief_results((run['tests'] or {}).get('results')))
+        if stuck := self.stalled(run):
+            self.runs.event(run_id, f'Changement d’approche demandé : {stuck}')
+            prompt += NEW_APPROACH
         files = []
         makers = [s for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')
                   and s['agent'] not in ('', 'local') and s['state'] == 'completed']
