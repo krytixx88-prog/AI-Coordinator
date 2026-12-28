@@ -330,7 +330,7 @@ def test_trace_external_correction_and_lost_proof_in_structure(world):
     fixed = commit(world.root, 'calc.py', 'def add(a, b): return a + b\n')
     assert calculation_detail(world, desk)['conformite'] == 'inconnue'
     payload = {field: [] for field in world.store.FRAMING_FIELDS}
-    payload.update(objective='Vérifier le calcul', lots=['Vérification'])
+    payload.update(objective='Vérifier le calcul', lots=['Vérification'], acceptance=['La vérification est faite'])
     framing = world.store.add_framing(world.project, 'Vérifier', payload)
     world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
     other = desk.engine.create(framing, world.root)
