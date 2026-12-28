@@ -544,7 +544,13 @@ Une réussite avec des IA simulées est dite « simulée ». Seuls des usages r�
 
 ### Raccordement et ordre
 
-- **Traçabilité** : G3-TRACE-01 inventorie I1 à I10 comme toute exigence : provenance, état réel, preuve, écart. Les tableaux ci-dessus en donnent les critères. Aucune n'est acquise par sa seule rédaction.
-- **Asservissement continu** : il fournit les événements, compare l'état prouvé à la cible, applique les états d'une opportunité et arrête une recherche sans rendement.
-- **Rien n'interrompt la mission 013.** Après son intégration : 1. nature « opportunité » et ses états dans le registre (suite de G3, avec le lot 2) ; 2. contestation étayée et voies écartées dans le cadrage, sans appel de plus (G1) ; 3. essai de la suite parallèle, première preuve complète du chemin (G2) ; 4. qualification sur deux projets (G5). Chaque départ et chaque intégration gardent leur accord.
-- **Limite.** Tant que l'étape 1 n'est pas réalisée, le superviseur tient ce suivi dans cette section ; l'application ne le fait pas encore elle-même.
+Décision de l'utilisateur, 28 décembre au soir : ces capacités se réalisent **dès les prochains lots**, pas dans un programme ultérieur, par AI Coordinator sous supervision. Ordre opérationnel : [suite opérationnelle](ROADMAP.md#suite-opérationnelle-à-partir-du-28-décembre-au-soir). G3-TRACE-01 inventorie I1 à I10 comme toute exigence ; l'asservissement fournit les événements et arrête une recherche sans rendement.
+
+| Exigence | Lot qui la réalise | Validation propre au lot | État |
+|---|---|---|---|
+| I1 proactivité, I8 capitalisation | S2 (suite de G3, lot 2) | opportunité semée trouvée, rejeu sans doublon ni appel | à faire |
+| I3 remise en question, I4 créativité, I2 critique | S3 (cadrage) | décision périmée contestée avec dossier ; aucune question ni appel de plus sur une demande simple | à faire |
+| I5 possibilités inexploitées, I6 isolation, I7 comparaison | S4 (tests en parallèle) | même version, série puis groupes, trois passages, défauts semés tous détectés | à faire |
+| I9 ressources, I10 chaque projet | critères de chaque lot, puis S6 | aucune mission retardée, aucune dépense ; second projet sans Git | à faire |
+
+Un état ne change que sur preuve citée (essai, révision) : « simulé », « intégré » ou « réel ». Tant que le registre ne porte pas les opportunités (S2), le superviseur tient ce suivi ici.

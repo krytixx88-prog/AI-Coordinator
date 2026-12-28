@@ -45,6 +45,24 @@ Les lots et référentiels existants sont regroupés en cinq objectifs, sans nou
 
 **Règle transversale aux cinq objectifs, 28/12 :** [intelligence proactive, critique, créative et innovante](EXCELLENCE_POST_V1.md#9-intelligence-proactive-critique-créative-et-innovante--décision-de-lutilisateur-du-28-décembre-2026). G1 conteste et compare, G2 mesure et borne, G3 suit et capitalise, G4 profite des améliorations démontrées, G5 qualifie sur deux projets. Documentée ; première réalisation après l’intégration de la mission 013, sans nouveau chantier.
 
+### Suite opérationnelle à partir du 28 décembre au soir
+
+Décision de l'utilisateur : enchaîner sans attendre entre les lots, innovation incluse ([I1–I10](EXCELLENCE_POST_V1.md#raccordement-et-ordre)). Priorités P0 inchangées (preuves fiables, TESTS, D66/D65) ; aucun chantier nouveau.
+
+| Lot | Contenu | Dépend de | Rattachement |
+|---|---|---|---|
+| S0 | Contrôler et intégrer la mission 013 (traçabilité) | mission 013 | G3-TRACE-01 |
+| S1 | Enchaînement sans blocage : file libérée après intégration ou clôture prouvée, un accord pour les missions « suite », essai bloqué par l'enceinte jamais compté comme antérieur | S0 | G1-CHAIN-01, écarts G1 et G3 connus |
+| S2 | Choix des IA appris des résultats (« départager seulement ») et opportunités suivies dans le registre | S0 | suite de G3, I1, I8 |
+| S3 | Cadrage : décision contestable sur preuve, voies écartées gardées | S0 | G1, I2–I4 |
+| S4 | Suite de tests en groupes parallèles, comparée à la série | S1 | TESTS (P0), I5–I7 |
+| S5 | D65 : conserver les fondations après une correction | S0 | P0 inchangée |
+| S6 | Qualification sur deux projets réels | S1–S4, installation | G5, I9, I10 |
+
+S2 et S3 touchent des fichiers distincts en grande partie mais partagent le moteur : un lot à la fois écrit le code. Un lot bloqué est reporté seul, les suivants indépendants continuent.
+
+**Assouplissements temporaires, soirée du 28/12**, à retirer au bilan : A1, lancement de chaque lot suivant sans nouvel accord ; A2, intégration et envoi sur `developpement` des résultats validés sans nouvel accord. Restent inchangés : `main`, installation, dépenses, enceinte, droits, seuils et critères de validation. Résultat validé : contrôle favorable ou défauts corrigés, suite complète hors enceinte sans échec nouveau, aucun secret, réunion propre.
+
 ### G2 : préparation des travaux indépendants de G1
 
 | Livrable | Existant à réutiliser | Critère vérifiable |
