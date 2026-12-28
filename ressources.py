@@ -22,7 +22,11 @@ ETATS = {'raccordee': 'Raccordées', 'raccordable': 'Raccordables avec votre acc
          'etude': 'À étudier', 'incompatible': 'Incompatibles ou en double'}
 MODES = {'abonnement': 'Abonnement existant', 'gratuit': 'Gratuit, quota renouvelable', 'local': 'Sur ce PC, sans quota',
          'payant': 'API payante, désactivée', 'inconnu': 'Conditions non précisées'}
-INTERFACES = ('cli', 'api', 'local', 'application')
+INTERFACES = ('cli', 'api', 'local', 'application', 'mcp', 'a2a', 'gateway', 'sdk')
+CAPACITES = (
+    'cadrage', 'lecture', 'planification', 'developpement', 'correction',
+    'controle', 'outils', 'delegation', 'multimodal', 'specialise',
+)
 PERIME_JOURS = 90
 
 
@@ -51,6 +55,12 @@ def verifier(data):
         exiger(acces['mode'] != 'payant' or acces['etat'] != 'raccordee', f'{nom} est payant à l’usage')
         exiger(acces['etat'] != 'raccordee' or acces['installation']['source'].startswith('https://'), f'installation de {nom}')
         exiger((acces['etat'] == 'raccordee') == bool(acces.get('adaptateur')), f'raccordement de {nom}')
+        if 'capacites' in acces:
+            caps = acces['capacites']
+            exiger(isinstance(caps, list) and all(c in CAPACITES for c in caps), f'capacités de {nom}')
+        if 'quota_partage' in acces:
+            qp = acces['quota_partage']
+            exiger(isinstance(qp, str) and bool(qp.strip()), f'quota_partage de {nom}')
         noms = [m['nom'] for m in acces.get('modeles', [])]
         exiger(len(noms) == len(set(noms)), f'modèle en double dans {nom}')
         exiger(all(m['modele'] in data['modeles'] for m in acces.get('modeles', [])), f'modèle de {nom}')
@@ -92,6 +102,50 @@ def perimees(jour=None):
     """Sheets to read again in their official sources: a targeted update, never a new census."""
     jour = jour or date.today()
     return [a for a in referentiel()['acces'] if (jour - date.fromisoformat(a['verifie'])).days > PERIME_JOURS]
+
+
+def par_capacite(capacite, *, gratuit_ou_local=False, data=None):
+    """Return accesses declaring a given capability, sorted by priority (never disqualifies others)."""
+    if capacite not in CAPACITES:
+        raise ValueError(f'Capacité inconnue : {capacite}')
+    source = data if data is not None else referentiel()
+    found = [
+        a for a in source['acces']
+        if capacite in a.get('capacites', ())
+        and (not gratuit_ou_local or a['mode'] in ('gratuit', 'local'))
+    ]
+    return sorted(found, key=lambda a: (a.get('priorite') or 99, a['id']))
+
+
+def groupes_quota(data=None):
+    """Map shared quota group -> list of access ids sharing that quota pool."""
+    source = data if data is not None else referentiel()
+    groups = {}
+    for acces_fiche in source['acces']:
+        group = acces_fiche.get('quota_partage')
+        if group:
+            groups.setdefault(group, []).append(acces_fiche['id'])
+    return {k: sorted(v) for k, v in sorted(groups.items()) if len(v) > 1}
+
+
+def synthese(data=None):
+    """Compact deterministic inventory counts by state, mode, and interface."""
+    source = data if data is not None else referentiel()
+    by_state, by_mode, by_iface = {}, {}, {}
+    for a in source['acces']:
+        by_state[a['etat']] = by_state.get(a['etat'], 0) + 1
+        by_mode[a['mode']] = by_mode.get(a['mode'], 0) + 1
+        by_iface[a['interface']] = by_iface.get(a['interface'], 0) + 1
+    return {
+        'total_acces': len(source['acces']),
+        'total_fournisseurs': len(source['fournisseurs']),
+        'total_modeles': len(source['modeles']),
+        'total_agents': len(source['agents']),
+        'etats': by_state,
+        'modes': by_mode,
+        'interfaces': by_iface,
+        'quotas_partages': groupes_quota(source),
+    }
 
 
 class Releve:

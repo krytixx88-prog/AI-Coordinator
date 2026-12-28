@@ -504,9 +504,31 @@ class CoordinationService:
             return None
         return adoption(root, idea, parent)
 
+    def _est_reprise(self, project_id: str, idea: str, parent_id: str | None) -> bool:
+        """True si la demande ou l'un de ses ancêtres directs est une reprise de l'existant (D65)."""
+        from workspace import action_of
+
+        action = action_of(idea)
+        if action is not None and action.id == "reprise":
+            return True
+        if parent_id is None:
+            return False
+        rows = {f["id"]: f for f in self.store.framings(project_id)}
+        seen: set[str] = set()
+        current = parent_id
+        while current is not None and current not in seen:
+            seen.add(current)
+            node = rows.get(current)
+            if node is None:
+                break
+            anc_action = action_of(node.get("idea") or "")
+            if anc_action is not None and anc_action.id == "reprise":
+                return True
+            current = node.get("parent_id")
+        return False
+
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
         from reflection import reflect, voeu_cadrage
-        from workspace import action_of
 
         self._reflection.clear()
         # Vos seuls messages ; une demande encore ambiguë sur la gratuité est refusée ici, avant tout essai ou appel.
@@ -517,12 +539,13 @@ class CoordinationService:
         if repris is not None:
             return self.store.add_framing(project_id, idea, repris, parent_id=parent_id, gratuit=voeu)
         self.refresh_history(root)
-        action = action_of(idea)
-        precedents, connus, reprise = None, [], action is not None and action.id == "reprise"
-        if parent_id is None and reprise:
-            dernier = self.reprise_inchangee(project_id, root)
-            if dernier is not None and not self._exigences_a_lire(project_id, root, dernier["id"]):
-                return dernier["id"]      # actualisation locale : aucun appel IA
+        reprise = self._est_reprise(project_id, idea, parent_id)
+        precedents, connus = None, []
+        if reprise:
+            if parent_id is None:
+                dernier = self.reprise_inchangee(project_id, root)
+                if dernier is not None and not self._exigences_a_lire(project_id, root, dernier["id"]):
+                    return dernier["id"]      # actualisation locale : aucun appel IA
             connue = self._reprise(project_id)
             if connue is not None and connue[1]["decision"] == "approved":
                 # Ce qui est validé figure déjà dans le référentiel transmis. Toute autre
@@ -540,7 +563,7 @@ class CoordinationService:
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
         methode, empreintes, lecture, mesures = self._method_for(project_id, root, "" if reprise else idea), [], None, []
-        if parent_id is None and reprise:
+        if reprise:
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
             from framing_sources import empreinte, relever
 
@@ -551,7 +574,8 @@ class CoordinationService:
             lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu)
             if lecture and connus and not any(e["genre"] != "titre" for e in releve["elements"].values()):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.
-                framing_id = self.store.add_framing(project_id, idea, self._proposition_exigences(root, lecture, methode), gratuit=voeu)
+                framing_id = self.store.add_framing(project_id, idea, self._proposition_exigences(root, lecture, methode),
+                                                    parent_id=parent_id, gratuit=voeu)
                 self._garder_exigences(project_id, framing_id, lecture)
                 manifeste = self._lire_manifeste(project_id) or {}
                 self._ecrire_manifeste(project_id, manifeste.get("sources", {}), manifeste.get("inventaire"), framing_id, empreintes)
@@ -564,7 +588,7 @@ class CoordinationService:
             cancel=self._reflection, tools=tools, facts=facts,
             method=methode, precedents=precedents,
             manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion)
-        if manifeste_sortie.get("sources") and parent_id is None and reprise:
+        if manifeste_sortie.get("sources") and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
                                    manifeste_sortie.get("inventaire"), framing_id, empreintes)
         if lecture:

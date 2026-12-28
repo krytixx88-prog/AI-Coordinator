@@ -1852,9 +1852,11 @@ class AgentPool:
             detail, until = self._refusals().get(agent_id) or ('', 0)
             if until > now:
                 state = AgentStatus('quota', detail, reset_at=until)
+        deadline = min((t for t in (state.reset_at, state.retry_at) if t is not None and t > now), default=None)
+        expiry = min(now + self.TTL_S, deadline) if deadline is not None else now + self.TTL_S
         with self._lock:
             before = self._cache.get(agent_id)
-            self._cache[agent_id] = (state, now + self.TTL_S)
+            self._cache[agent_id] = (state, expiry)
         if before is None or before[0].state != state.state:
             telemetrie.note('agent', agent=agent_id, etat=state.state, utilise=state.used, retour=state.reset_at)
         return self._au_seuil(agent_id, state)
@@ -2044,10 +2046,13 @@ class AgentPool:
         if ready:
             return ready[0]
         if state is not None:
+            all_states = [*states.values(), state]
+            earliest_reset = min((s.reset_at for s in all_states if s.state == 'quota' and s.reset_at), default=None)
+            earliest_retry = min((s.retry_at for s in all_states if s.retry_at), default=None)
             kind = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable',
                     'unavailable': 'unavailable'}.get(state.state, 'failed')
             raise AgentError(kind, f'{self.agents[chosen].label} : {state.detail}',
-                             reset_at=state.reset_at, retry_at=state.retry_at)
+                             reset_at=earliest_reset, retry_at=earliest_retry)
         details = '\n'.join(
             f'• {a.label} : ' + (
                 states[a.id].detail if a.id in states else 'désactivé dans Agents.')
