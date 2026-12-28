@@ -1847,6 +1847,14 @@ class AgentPool:
             known = self._cache.get(agent_id)
         if known and not refresh and now < known[1]:
             return self._au_seuil(agent_id, known[0])
+        shared = self._quota_peers(agent_id)
+        for peer in (agent_id, *shared):
+            detail, until = self._refusals().get(peer) or ('', 0)
+            if until > now:
+                state = AgentStatus('quota', detail or f'{self.agents[agent_id].label} : quota partagé.', reset_at=until)
+                with self._lock:
+                    self._cache[agent_id] = (state, until)
+                return self._au_seuil(agent_id, state)
         state = self.agents[agent_id].status()
         if state.ready and getattr(self.agents[agent_id], 'blind', False):
             detail, until = self._refusals().get(agent_id) or ('', 0)
@@ -1865,6 +1873,18 @@ class AgentPool:
         """{agent: [message, return date]}: kept on disk, a restart must not make a spent agent look available."""
         raw = load_kept(self.path.with_name('refus-quota.json')) or {}
         return {k: v for k, v in raw.items() if isinstance(v, list) and len(v) == 2 and isinstance(v[1], (int, float))}
+
+    def _quota_peers(self, agent_id):
+        """Other access/agent ids in the same verified shared quota pool."""
+        peers = set()
+        try:
+            for ids in ressources.groupes_quota().values():
+                if agent_id in ids:
+                    peers.update(ids)
+        except (OSError, ValueError, KeyError):
+            return ()
+        peers.discard(agent_id)
+        return tuple(sorted(peers))
 
     def report_failure(self, agent_id, error):
         """Remember a refusal observed during a call, so another agent is chosen."""
@@ -1892,6 +1912,22 @@ class AgentPool:
             self._cache[agent_id] = (
                 AgentStatus(state, detail, reset_at=error.reset_at,
                             retry_at=error.retry_at), until)
+        if state == 'quota':
+            peers = self._quota_peers(agent_id)
+            deadline = error.reset_at or error.retry_at or until
+            for peer in peers:
+                if peer not in self.agents:
+                    continue
+                with self._lock:
+                    self._cache[peer] = (
+                        AgentStatus('quota', detail, reset_at=error.reset_at,
+                                    retry_at=error.retry_at), max(now, deadline))
+                if deadline > now:
+                    try:
+                        keep_one(self.path.with_name('refus-quota.json'), peer,
+                                 [detail, deadline])
+                    except OSError:
+                        pass
 
     def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit=''):
         """Allowed agents able to do this, available or not. Nobody is probed here.

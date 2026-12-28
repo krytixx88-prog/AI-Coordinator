@@ -167,10 +167,10 @@ class Releve:
     def noter(self, ident, offerts, jour=None):
         data, offerts = self.lire(), sorted(set(offerts))
         avant = data.get(ident) or {}
-        connus = set(avant.get('connus') or offerts)
+        anciens = set(avant.get('connus') or ())
         data[ident] = {'le': (jour or date.today()).isoformat(), 'offerts': offerts,
-                       'connus': sorted(connus | set(offerts)),
-                       'nouveaux': sorted(set(avant.get('nouveaux', ())) & set(offerts) | set(offerts) - connus)}
+                       'connus': sorted(anciens | set(offerts)),
+                       'nouveaux': sorted(set(offerts) - anciens)}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix('.tmp')

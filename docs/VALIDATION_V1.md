@@ -71,6 +71,20 @@ Une ligne « Testé » n'est pas une validation réelle.
 
 **Failover cadrage/orchestration — testé** : les agents factices couvrent la sélection autorisée et compétente, la reprise après délai fournisseur, l'absence de double appel, la conservation du plan, du contexte et de la demande, la suspension et l'absence de brouillon partiel. Après fusion sans conflit des changements disponibles sur `developpement` (`06d62e7`, `f360e7e`, `a626109`), suite complète Windows/Python 3.12.13, PySide6 6.12.1, pytest 9.2.0 : **390 réussis, 1 ignoré, 9 sous-tests réussis en 280,20 s**. Aucun appel d'inférence n'a été exécuté ; ces tests ne prouvent ni l'interopérabilité réelle des fournisseurs ni la qualité/latence d'une IA.
 
+## Ressources universelles IA — reprise Antigravity, 29 décembre 2026
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Inventaire fournisseurs/modèles/agents/interfaces | Testé | Référentiel étendu : 46 accès, 39 fournisseurs, 46 agents, 13 modèles ; `ressources.verifier()` | `ressources_ia.json`, `ressources.py` | Preuves individuelles toujours datées |
+| Découverte/déduplication dynamique | Testé | `discover_models`, déduplication endpoint/modèle, relevé des nouvelles offres | `openai_gateway.py`, `ressources.py` | Sondage périodique non relié à une mission |
+| Capacités et délégation qualifiées | Codé/Testé | Déclarations de capacités, quota partagé, pont conservant capacités/délégation | `ressources.py`, `gateway_agent_bridge.py` | Activation individuelle par capacité et MCP/A2A non éprouvées |
+| Gratuité et maîtrise des coûts | Testé | Boucle loopback, HTTPS distant, :free OpenRouter, refus payant, plafond explicite | `openai_gateway.py`, `gateway_agent_bridge.py` | Compteur global/cumul réel hors preuve |
+| Quotas partagés propagés | Testé | `test_shared_quota_blocks_each_peer_without_probing` | `agents.py` | Quotas découverts automatiquement non reliés |
+| Raccordement AgentPool | Testé | `attach_gateways()` avec modèle dédupliqué, status and run read-only | `gateway_agent_bridge.py` | Enregistrement opt-in ; pas d'enregistrement automatique implicite |
+| MXC Windows Antigravity/OpenCode/Ollama | Non prouvé | Script local préparé ; aucun essai réel | `scripts/qualifier-agents.ps1` | Essai Windows autorisé à effectuer |
+| Mission utile sans Claude/Codex | Non prouvé | Exécution locale simulée uniquement | `orchestrator.py`, passerelle | Besoin d'une IA gratuite qualifiée réellement |
+
+Suite ciblée après reprise : **32 réussis** (`test_ressources.py`, `test_ressources_universelles.py`, `test_quota_failover.py`, tests ciblés AgentPool). Aucun appel d'inférence, aucune dépense. Voir [ARCHITECTURE_RESSOURCES_UNIVERSELLE.md](ARCHITECTURE_RESSOURCES_UNIVERSELLE.md).
+
 ## Lot 6 — Agents, coordination et pilote FICSIT AI
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|

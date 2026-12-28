@@ -14,6 +14,13 @@ Suite ciblée Windows/Python 3.12.13, agents factices : 117 réussis en 127,13 s
 
 Après fusion sans conflit des derniers commits disponibles de `developpement` (`06d62e7`, `f360e7e`, `a626109`), suite complète Windows/Python 3.12.13, PySide6 6.12.1, pytest 9.2.0 : 390 réussis, 1 ignoré, 9 sous-tests réussis en 280,20 s. `py_compile` et `git diff --check` réussis. Les essais utilisent des fournisseurs factices : aucun appel d'inférence ni coût supplémentaire ; intégration aux fournisseurs réels et qualité IA non validées. Mesures locales : cadrage stub 1,478/1,409/1,401 s (médiane 1,409 s) ; dispatch de repli sur 101 sélections 0,113 ms médian, 0,151 ms au 95e percentile. Aucun changement de FICSIT AI.
 
+## Exploitation universelle des ressources IA, reprise du 29 décembre 2026
+La branche `feature/qualify-antigravity` et ses acquis publiés ont été fusionnés sans conflit dans une branche isolée dérivée du rc5 de `developpement`. Acquis confirmés : inventaire 46 accès/39 fournisseurs/46 agents/13 modèles, passerelle OpenAI-compatible pure stdlib, déduplication des modèles, limites locale/gratuite/HTTPS, registre des capacités et des quotas partagés, pont préparé pour `AgentPool`, relevé des modèles proposés.
+
+Développements indépendants ajoutés sur cette branche : échéances `Retry-After` et reset conservées par la passerelle ; nouveaux modèles distingués des offres déjà connues ; quota partagé propagé aux accès du même groupe avant tout nouveau sondage ; pont raccordable explicitement à un `AgentPool` uniquement pour les modèles locaux, gratuits vérifiés ou explicitement plafonnés ; erreurs passerelle convertibles en erreurs typées pour le basculement.
+
+Validation locale ciblée : 32 tests réussis sur les référentiels, passerelles, pont, quotas et cache. Aucun appel IA réel, aucune clé ni dépense supplémentaire. Restent non démontrés : qualification réelle MXC Windows d'Antigravity/OpenCode/Ollama, mission complète sans Claude/Codex, délégation MCP/A2A reliée à la planification, sondage périodique des passerelles, compteur cumulé des futurs crédits explicitement plafonnés.
+
 Lot 1 : persistance projets/missions, transitions atomiques et récupération explicite implémentées. Six tests présents ; exécution à vérifier, aucun résultat attesté pour ce lot. Restent migrations, journal des transitions, validation Python 3.12/Windows et orchestration de l'arrêt des workers. Lots 2–7 à faire. Aucun agent connecté.
 
 Cadrage intelligent : protocole documenté et obligatoire dans AGENTS.md ; automatisation, tests et validation réelle à faire. Voir docs/PROTOCOLE_CADRAGE.md.

@@ -19,10 +19,12 @@ import ipaddress
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 
 _SECRET_RE = re.compile(
     r'(?i)(["\']?(?:api[_-]?key|token|secret|password|authorization)["\']?\s*[:=]\s*(?:bearer\s+)?["\']?|bearer\s+)([^\s"\',;}]+)'
@@ -32,13 +34,54 @@ _SECRET_RE = re.compile(
 class GatewayError(RuntimeError):
     """Sanitized gateway error distinguishing quota, auth, config, and transport."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, *, reset_at: float | None = None,
+                 retry_at: float | None = None):
         super().__init__(_redact(message))
         self.kind = kind
+        self.reset_at = reset_at
+        self.retry_at = retry_at
 
 
 def _redact(text: str) -> str:
     return _SECRET_RE.sub(r'\1[masqué]', str(text))
+
+
+def _deadline(headers, now=None) -> tuple[float | None, float | None]:
+    """Read Retry-After and common reset headers without trusting a secret-bearing value."""
+    now = time.time() if now is None else now
+    reset_at = retry_at = None
+    for name in ('Retry-After', 'X-Retry-After'):
+        value = headers.get(name)
+        if value:
+            try:
+                seconds = int(str(value).strip())
+                retry_at = now + max(0, seconds)
+            except (TypeError, ValueError):
+                try:
+                    parsed = parsedate_to_datetime(str(value).strip())
+                    if parsed is not None:
+                        retry_at = parsed.timestamp()
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            if retry_at is not None:
+                break
+    for name in ('X-RateLimit-Reset', 'X-RateLimit-Reset-Requests'):
+        value = headers.get(name)
+        if not value:
+            continue
+        try:
+            number = float(str(value).strip())
+            reset_at = number if 1_000_000_000 <= number <= 100_000_000_000 else now + max(0, number)
+            break
+        except (TypeError, ValueError):
+            try:
+                parsed = parsedate_to_datetime(str(value).strip())
+                if parsed is not None:
+                    reset_at = parsed.timestamp()
+                    break
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return reset_at, retry_at
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -125,7 +168,14 @@ def discover_and_deduplicate(adapters: list['OpenAICompatibleAdapter']) -> dict:
     errors: dict[str, str] = {}
     for adapter in adapters:
         parsed = urllib.parse.urlparse(adapter.base_url)
-        endpoint_key = f'{(parsed.hostname or "").lower()}:{parsed.port or (443 if parsed.scheme == "https" else 80)}'
+        host = (parsed.hostname or '').lower()
+        port = parsed.port
+        default_port = 443 if parsed.scheme == 'https' else 80
+        port_text = '' if port in (None, default_port) else f':{port}'
+        path = re.sub(r'/+$', '', parsed.path or '')
+        if path.endswith('/v1'):
+            path = path[:-3]
+        endpoint_key = f'{parsed.scheme}://{host}{port_text}{path}'
         try:
             offered = adapter.discover_models()
         except GatewayError as exc:
@@ -199,10 +249,17 @@ class OpenAICompatibleAdapter:
                     raise GatewayError('output_limit', 'Réponse de la passerelle trop volumineuse.')
                 body = raw.decode('utf-8', errors='replace')
         except urllib.error.HTTPError as exc:
-            kind = 'quota' if exc.code == 429 else 'auth' if exc.code in (401, 403) else 'http'
-            raise GatewayError(kind, f'Passerelle {self.config.id} : erreur HTTP {exc.code}.') from exc
+            reset_at, retry_at = _deadline(exc.headers)
+            kind = ('quota' if exc.code == 429 else 'auth' if exc.code in (401, 403)
+                    else 'transient' if exc.code in (502, 503, 504) else 'http')
+            raise GatewayError(
+                kind, f'Passerelle {self.config.id} : erreur HTTP {exc.code}.',
+                reset_at=reset_at, retry_at=retry_at,
+            ) from exc
         except urllib.error.URLError as exc:
-            raise GatewayError('transport', f'Passerelle {self.config.id} inaccessible : {exc.reason}') from exc
+            reason = str(exc.reason)
+            kind = 'timeout' if 'timed out' in reason.lower() or 'timeout' in reason.lower() else 'transport'
+            raise GatewayError(kind, f'Passerelle {self.config.id} inaccessible : {exc.reason}') from exc
         except TimeoutError as exc:
             raise GatewayError('timeout', f'Passerelle {self.config.id} : délai dépassé.') from exc
         try:

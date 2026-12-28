@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -22,6 +23,12 @@ class _MockGatewayHandler(BaseHTTPRequestHandler):
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path == '/v1/limited/models':
+            self.send_response(429)
+            self.send_header('Retry-After', '37')
+            self.send_header('X-RateLimit-Reset', '1798324766')
+            self.end_headers()
             return
         self.send_response(404)
         self.end_headers()
@@ -193,6 +200,28 @@ def test_discover_and_deduplicate_removes_shared_endpoint_duplicates(mock_gatewa
     assert res['errors'] == {}
 
 
+def test_gateway_keeps_retry_and_reset_deadlines(mock_gateway_url):
+    adapter = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(id='limited', base_url=mock_gateway_url + '/limited', model='model-a')
+    )
+    before = time.time()
+    with pytest.raises(openai_gateway.GatewayError) as raised:
+        adapter.discover_models()
+    assert raised.value.kind == 'quota'
+    assert raised.value.retry_at is not None and raised.value.retry_at >= before + 36
+    assert raised.value.reset_at == 1798324766
+
+
+def test_releve_tracks_first_offers_as_new(tmp_path):
+    releve = ressources.Releve(tmp_path / 'offers.json')
+    releve.noter('gateway', ['model-a', 'model-b'])
+    first = releve.lire()['gateway']
+    assert first['nouveaux'] == ['model-a', 'model-b']
+    releve.noter('gateway', ['model-b'])
+    second = releve.lire()['gateway']
+    assert second['nouveaux'] == []
+
+
 def test_gateway_pool_agent_bridge_contract(mock_gateway_url):
     import gateway_agent_bridge
 
@@ -213,3 +242,24 @@ def test_gateway_pool_agent_bridge_contract(mock_gateway_url):
 
     with pytest.raises(openai_gateway.GatewayError, match='lecture seule'):
         agent.run('modify file', mode='write')
+
+
+def test_attach_gateways_deduplicates_and_registers_only_free_models(mock_gateway_url, tmp_path):
+    import gateway_agent_bridge
+    from agents import AgentPool
+
+    first = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(id='gw-primary', base_url=mock_gateway_url, model='model-a')
+    )
+    second = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(id='gw-alias', base_url=mock_gateway_url, model='model-a')
+    )
+    pool = AgentPool(tmp_path / 'agents.json', agents=[])
+    attached = gateway_agent_bridge.attach_gateways(
+        pool, [first, second],
+        labels={'gw-primary': 'Local gateway'},
+        levels={'gw-primary': 1},
+    )
+    assert len(attached) == 1
+    assert pool.agents['gw-primary'].status().ready
+    assert pool.status('gw-primary').ready

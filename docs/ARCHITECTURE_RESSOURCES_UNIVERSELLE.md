@@ -127,3 +127,15 @@ Implémentée dans `openai_gateway.classify_billing()` (sans assouplir les prote
 | Cohérence avec futures dépenses plafonnées S2 | **Fait (contrat)** | `classify_billing(..., spend_cap_eur=...)` | Implémenter l'accord utilisateur et le compteur cumulé dans S2 |
 | Qualification réelle Windows / MXC | **En attente Windows** | `scripts/qualifier-agents.ps1 -RunLive` | Exécution locale par Claude / utilisateur |
 | Mission réelle sans Claude ni Codex | **Non démontrée** | — | Après qualification réelle d'Antigravity / OpenCode / Ollama |
+
+## 8. Acquis de reprise du 29 décembre 2026
+
+| Acquisition | Preuve | Limite |
+|---|---|---|
+| Échéances HTTP conservées | `openai_gateway._deadline()` lit `Retry-After` et les en-têtes de reset ; test factice 429 | Aucun fournisseur distant réel |
+| Quota partagé propagé dans `AgentPool` | `AgentPool._quota_peers()` bloque les accès du même groupe avant tout nouveau sondage | Groupes issus du référentiel, pas quotas découverts par le réseau |
+| Pont universel raccordable | `gateway_agent_bridge.attach_gateways()` déduplique les modèles et n'attache que le local, le gratuit vérifié ou le plafond explicite | Enregistrement opt-in ; aucune activation automatique |
+| Relevé des modèles exact | `Releve.noter()` signale les offres réellement nouvelles, puis les mémorise | Aucun sondage périodique automatique |
+| Convertibilité des erreurs passerelle | `GatewayPoolAgent.run()` distingue quota, auth, timeout, sortie, transport et coût | Aucun essai réseau réel |
+
+**Restent hors preuve** : MXC réel Windows pour Antigravity/OpenCode/Ollama, mission complète sans Claude/Codex, plafonnement global dépensé avec compteur cumulé, délégation native MCP/A2A reliée à la planification, sondage périodique des passerelles, publication dynamique des nouveaux modèles après qualification individuelle.

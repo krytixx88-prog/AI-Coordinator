@@ -302,6 +302,23 @@ def test_authorization_changes_refresh_a_cached_failure(tmp_path):
     assert pool.status('a').ready and len(probes) == 2
 
 
+def test_shared_quota_blocks_each_peer_without_probing(tmp_path, monkeypatch):
+    first, second = Scripted('a'), Scripted('b')
+    peer_status = second.status
+    probes = []
+    second.status = lambda: (probes.append(1), peer_status())[1]
+    monkeypatch.setattr(agents.ressources, 'groupes_quota',
+                        lambda data=None: {'shared': ['a', 'b']})
+    pool = AgentPool(tmp_path / 'a.json', [first, second])
+    assert pool.status('a').ready
+    reset_at = time.time() + 60
+    pool.report_failure('a', AgentError('quota', 'Quota partagé', reset_at=reset_at))
+    state = pool.status('b')
+    assert state.state == 'quota'
+    assert state.reset_at == reset_at
+    assert not probes
+
+
 def test_temporary_failure_cache_honors_provider_retry_after(tmp_path):
     agent = Scripted('a')
     probes = []

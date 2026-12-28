@@ -21,6 +21,7 @@ class BridgeStatus:
     reset_at: float | None = None
     retry_at: float | None = None
     used: float | None = None
+    paid_credits: bool = False
 
     @property
     def ready(self) -> bool:
@@ -35,7 +36,9 @@ class GatewayPoolAgent:
     advanced = False
 
     def __init__(self, adapter: openai_gateway.OpenAICompatibleAdapter, *,
-                 label: str = '', level: int = 0, sheet_mode: str | None = None):
+                 label: str = '', level: int = 0, sheet_mode: str | None = None,
+                 capabilities: tuple[str, ...] = (), delegation: bool = False,
+                 quota_group: str | None = None):
         self.adapter = adapter
         self.id = adapter.config.id
         self.label = label or self.id
@@ -43,6 +46,9 @@ class GatewayPoolAgent:
         self.key = f'{self.id}/{self.model}'
         self._level = int(level)
         self._sheet_mode = sheet_mode
+        self.capabilities = tuple(capabilities)
+        self.delegation = bool(delegation)
+        self.quota_group = quota_group
         host = (urllib.parse.urlparse(adapter.base_url).hostname or '').lower()
         self.local = host in ('localhost', '127.0.0.1', '::1')
 
@@ -61,8 +67,10 @@ class GatewayPoolAgent:
         try:
             models = self.adapter.discover_models()
         except openai_gateway.GatewayError as exc:
-            state = 'quota' if exc.kind == 'quota' else 'signed_out' if exc.kind == 'auth' else 'unavailable'
-            return BridgeStatus(state, str(exc))
+            state = ('quota' if exc.kind == 'quota' else 'signed_out'
+                     if exc.kind == 'auth' else 'unavailable')
+            return BridgeStatus(state, str(exc), reset_at=getattr(exc, 'reset_at', None),
+                                retry_at=getattr(exc, 'retry_at', None))
         if not models:
             return BridgeStatus('unavailable', f'{self.label} : aucun modèle exposé.')
         if self.model not in models:
@@ -74,7 +82,22 @@ class GatewayPoolAgent:
         if mode != 'read':
             raise openai_gateway.GatewayError('config', 'Passerelle générique limitée au mode lecture seule.')
         system = 'Réponds uniquement par un objet JSON valide.' if schema is not None else ''
-        result = self.adapter.chat(system, prompt, model=self.model, json_object=schema is not None)
+        try:
+            result = self.adapter.chat(system, prompt, model=self.model, json_object=schema is not None)
+        except openai_gateway.GatewayError as exc:
+            from agents import AgentError
+            kind = {
+                'quota': 'quota',
+                'auth': 'auth',
+                'timeout': 'timeout',
+                'output_limit': 'output_limit',
+                'transport': 'unavailable',
+                'transient': 'transient',
+                'cost': 'cost',
+            }.get(exc.kind, 'unavailable')
+            raise AgentError(kind, str(exc),
+                             reset_at=getattr(exc, 'reset_at', None),
+                             retry_at=getattr(exc, 'retry_at', None)) from None
         text = result['text']
         structured = None
         if schema is not None:
@@ -90,3 +113,54 @@ class GatewayPoolAgent:
             'model': result['model'],
         }
         return text, structured, cost, usage
+
+
+def attach_gateways(pool, adapters: list[openai_gateway.OpenAICompatibleAdapter], *,
+                    labels=None, levels=None, sheets=None) -> list[GatewayPoolAgent]:
+    """Attach deduplicated, free or local gateway models to an existing AgentPool.
+
+    No model is activated by the mere presence of an API key: billing, remote access
+    and the free-only gate remain required. Unknown and paid remote configurations stay
+    outside the pool.
+    """
+    labels = labels or {}
+    levels = levels or {}
+    sheets = sheets or {}
+    discovery = openai_gateway.discover_and_deduplicate(adapters)
+    attached = []
+    for item in discovery['models']:
+        adapter = next((a for a in adapters if a.config.id == item['adapter_id']), None)
+        if adapter is None:
+            continue
+        sheet = sheets.get(adapter.config.id) or {}
+        billing, _ = openai_gateway.classify_billing(
+            adapter.base_url, item['model'], sheet_mode=sheet.get('mode'),
+            spend_cap_eur=sheet.get('spend_cap_eur'),
+        )
+        if billing not in ('local_free', 'verified_free', 'capped_authorized'):
+            continue
+        sheet_free_only = sheet.get('free_only', True)
+        if sheet_free_only:
+            try:
+                openai_gateway.check_free_model(
+                    adapter.base_url, item['model'], free_only=True,
+                    sheet_mode=sheet.get('mode'),
+                    spend_cap_eur=sheet.get('spend_cap_eur'),
+                )
+            except openai_gateway.GatewayError:
+                continue
+        agent = GatewayPoolAgent(
+            adapter, label=labels.get(adapter.config.id, adapter.config.id),
+            level=int(levels.get(adapter.config.id, 0)),
+            sheet_mode=sheet.get('mode'),
+            capabilities=tuple(sheet.get('capacites') or ()),
+            delegation=bool(sheet.get('delegation')),
+            quota_group=sheet.get('quota_partage'),
+        )
+        agent.model = item['model']
+        if agent.id in pool.agents:
+            continue
+        pool.agents[agent.id] = agent
+        pool._cache.pop(agent.id, None)
+        attached.append(agent)
+    return attached
