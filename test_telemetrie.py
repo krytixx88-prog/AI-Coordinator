@@ -3,6 +3,8 @@ import json
 import time
 from uuid import uuid4
 
+import pytest
+
 import telemetrie
 from orchestrator import RunStore
 
@@ -267,6 +269,14 @@ def test_a_comma_inside_the_parameters_of_a_test_never_makes_a_name_of_its_own()
     cut = 'pytest échoue. Nouveaux échecs : t_a, tests/test_a.py::test_x[1,\n[… 300 caractères non repris]'
     _, by_key = learned([ended(1_000, [cut]), ended(2_000, [cut])])
     assert {k for k in by_key if k.startswith('test:')} == {'test:t_a'}      # un nom coupé dans ses paramètres n'est pas repris
+
+
+@pytest.mark.parametrize('param', ['(', ')', '[', '(]', '1, (2', 'a)) b'])
+def test_a_literal_bracket_inside_the_parameters_never_hides_this_name_or_the_next_ones(param):
+    said = f'pytest échoue. Nouveaux échecs : t.py::test_symbole[{param}], t.py::test_ok.'
+    _, by_key = learned([ended(1_000, [said]), ended(2_000, [said])])
+    assert {k: v['etat'] for k, v in by_key.items() if k.startswith('test:')} == {
+        f'test:t.py::test_symbole[{param}]': 'actif', 'test:t.py::test_ok': 'actif'}
 
 
 def test_a_choice_of_removals_reads_nothing_again_and_leaves_what_was_read_untouched():

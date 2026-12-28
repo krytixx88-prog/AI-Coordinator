@@ -1642,6 +1642,23 @@ class CoordinationGuiTests(unittest.TestCase):
         boutons = [b.text() for b in view.lecons.body_widget.findChildren(QPushButton) if not b.isHidden()]
         self.assertEqual(boutons, ["Ne plus transmettre", "Ne plus transmettre"])   # retirer l'un fait place à l'autre
 
+    def test_la_confirmation_du_retablissement_dit_ce_qui_est_vraiment_transmis(self) -> None:
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        self._missions_terminees(key, 1, 2, "ancien.py : défaut")
+        self._missions_terminees(key, 3, 10, "recent.py : défaut")      # ancien.py n'est plus dans les 10 dernières
+        message = lambda: self.win.statusBar().currentMessage()
+        with patch.object(self.win, "_update_workspace"):
+            for cle in ("fichier:ancien.py", "fichier:recent.py"):
+                self.win._toggle_lecon(cle, True)
+                self.assertEqual(message(), "Ce constat ne sera plus transmis.")
+            self.win._toggle_lecon("fichier:ancien.py", False)
+            self.assertNotIn("fichier:ancien.py", service.lecons(key)["transmis"])
+            self.assertNotEqual(message(), "Ce constat sera de nouveau transmis.")
+            self.assertIn("n'est pas transmis pour l'instant : il est absent des dernières missions terminées", message())
+            self.win._toggle_lecon("fichier:recent.py", False)
+            self.assertIn("fichier:recent.py", service.lecons(key)["transmis"])
+            self.assertEqual(message(), "Ce constat sera de nouveau transmis.")
+
     def test_des_retraits_illisibles_ne_sont_jamais_pris_pour_aucun_retrait(self) -> None:
         service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
         self._missions_terminees(key, 1, 2, "a.py : défaut")

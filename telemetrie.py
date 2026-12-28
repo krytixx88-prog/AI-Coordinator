@@ -461,26 +461,16 @@ def _seen(finding):
 
 
 def _names(listed):
-    """Whole test names of « a, b[1, 2], c »: a comma inside the parameters of a name (brackets or parentheses) does not
-    separate two names. A name left open by a cut list (« b[1, ») is not a whole name and is dropped."""
-    names, depth, start = [], 0, 0
-    for i, char in enumerate(listed):
-        depth += (char in '[(') - (char in '])')
-        if depth <= 0 and listed.startswith(', ', i):
-            names.append(listed[start:i])
-            start = i + 2
-    names.append(listed[start:])
-    names = [n.strip(' ,') for n in names]
-    return [n for n in names if n and _balanced(n)]
-
-
-def _balanced(name):
-    depth = 0
-    for char in name:
-        depth += (char in '[(') - (char in '])')
-        if depth < 0:
-            return False
-    return depth == 0
+    """Whole test names of « a, b[1, 2], c ». A pytest id ends its parameters with the « ] » that closes the name: once
+    a « [ » has opened them, its text is free (« [(] », « [1, 2] ») and only a « ] » before « , » or the end closes it.
+    Characters inside the parameters are never counted. A name left open by a cut list (« b[1, ») is dropped."""
+    names, current = [], None
+    for piece in listed.split(', '):
+        current = piece if current is None else f'{current}, {piece}'
+        if '[' not in current or current.rstrip(' ,').endswith(']'):
+            names.append(current.strip(' ,'))
+            current = None
+    return [n for n in names if n]       # ``current`` still open: cut in its parameters, not a whole name
 
 
 def _plural(n, word):
