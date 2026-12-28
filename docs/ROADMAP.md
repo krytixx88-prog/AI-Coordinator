@@ -72,11 +72,11 @@ Une mission par ligne, dans le projet AI Coordinator, chacune livrable et vérif
 | S1b | un accord couvre les missions « suite » nommées (G1-CHAIN-01) | S1 |
 | S2a | résultats mesurés par IA et travail : contrôle réussi du premier coup, corrections réussies, durée, consommation si observable, sinon « inconnue » | S1 |
 | S2b | ces résultats départagent des IA équivalentes en compétence et coût, sans exclure ni promouvoir sur peu de cas | S2a |
-| S2c | IA lente relayée sans perdre son travail | S2a |
+| S2c | toutes les ressources accessibles exploitées, découpage adapté, disponibilités actualisées, IA lente relayée (détail ci-dessous) | S2a, prioritaire |
 | S2d | opportunités et blocages résiduels suivis dans le registre (I1, I8) | S1 |
 | S3a | décision contestable sur preuve au cadrage (I2, I3) | S1 |
 | S3b | voies écartées conservées avec leur raison (I4) | S3a |
-| S4 (prioritaire, avant S2 et S3) | validations plus rapides à fiabilité égale, détail ci-dessous (I5–I7) | S1 |
+| S4 (intégré le 29/12 ; gain non mesuré) | validations plus rapides à fiabilité égale, détail ci-dessous (I5–I7) | S1 |
 | S5 | D65 : fondations conservées après correction | S1 |
 | S6 | qualification sur un second projet, sans Git (I9, I10) | S1b à S4, installation |
 
@@ -98,6 +98,29 @@ Avec `AI_COORDINATOR_ENCEINTE=mxc`, les groupes refusent ce mode : la comparaiso
 
 - **Relais réel Codex → Claude** : Codex à son quota à 21 h 18 ; l'application a relayé à Claude avec demande, décisions et étapes terminées (19 k caractères), et la mission S1 a continué jusqu'au contrôle. Relais du développement, pas du coordinateur.
 - **S1** : contrôle favorable avec trois remarques mineures ; suite hors enceinte réussie, 1 014 fonctions d'essai, intégrée par le relais local (`16d6f6f`). Restent : accord unique (S1b) ; les nouveaux essais bloqués par l'enceinte sont encore rangés « nouveaux » ; une relance d'origine inutile possible (environ 12 minutes). Contrôle non indépendant (même IA), Codex étant indisponible.
+
+#### S2c : exploiter toutes les ressources (exigence fondamentale, confirmée le 29 décembre)
+
+Indépendant des fournisseurs et extensible : une IA, un moteur local ou une opération sans IA s'ajoute par sa fiche et son adaptateur, sans toucher au moteur. Réutiliser découverte, fiches, sélection, découpage, relais et contrôles existants ; aucun chantier nouveau.
+
+| Attendu | Critère vérifiable |
+|---|---|
+| Sans IA avancée, découper en tâches bornées, vérifiables et contextualisées, puis consolider et contrôler la cohérence | même résultat accepté, à fiabilité démontrée ; sinon la tâche attend et le dit |
+| Capacités partielles exploitées une par une (lire un texte fourni, contrôler, petite écriture) | chaque capacité activée sur preuve, sans attendre les autres |
+| Disponibilités relues avant l'échéance mémorisée, sans appel payant ; « Reprendre » force la lecture | retour anticipé détecté ; reprise sans geste |
+| Crédits achetés détectés, jamais consommés sans accord explicite, révocable et plafonné si possible | aucun appel payant sans cet accord |
+| Travaux indépendants poursuivis avec les autres ressources | aucune attente inutile |
+| Mesure de l'efficacité réelle sans appel ajouté | résultats par IA et travail (S2a) |
+
+**Constats du 29 décembre** (un passage par essai, mini-projets jetables, hors mission réelle) :
+
+- 39 accès catalogués, 5 raccordés (Claude, Codex, Antigravity, OpenCode, Ollama). Raccordables à étudier : Copilot (installation avec accord), Kilo (filtre strict des modèles payants), OpenRouter et Groq (clé, offre limitée), moteurs locaux Whisper et Docling selon les projets.
+- Sans Claude ni Codex, la sélection ne trouve **personne** pour un travail « courant » ou « avancé » ; OpenCode reçoit le travail « économique ». C'est le manque principal.
+- OpenCode dans l'enceinte : lecture, réponse structurée, petite écriture réussies. Attribution en mission réelle non éprouvée.
+- Ollama, contexte fourni dans la consigne (son adaptateur n'a aucun outil de fichiers) : `qwen2.5-coder:7b` et `qwen3:8b` réussissent lecture, contrôle avec et sans défaut, correction proposée ; `qwen3.5:4b` manque le défaut. Exemples très petits.
+- Antigravity : bloqué dans l'enceinte. `play.googleapis.com/log` est sa télémétrie et reste fermé ; son adaptateur ne déclare ni adresses ni fichier de connexion. Proposition à accorder avant essai : `cloudcode-pa.googleapis.com`, `daily-cloudcode-pa.googleapis.com` et `oauth2.googleapis.com` seuls ; lecture du fichier de connexion à vérifier.
+- Claude : aucune lecture gratuite du quota connue dans l'application ; Codex : lecture locale sans appel au modèle.
+- `scripts/qualifier-agents.ps1` (branche d'Antigravity) n'activait pas l'enceinte ; corrigé sur `lot/s5-qualification`, non intégré.
 
 ### Continuité indépendante de chaque IA (décision de l'utilisateur, 28 décembre au soir)
 
