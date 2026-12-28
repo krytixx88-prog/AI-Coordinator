@@ -828,28 +828,54 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(self.view.idee_edit.toPlainText(), "Ma demande précieuse")
 
     def test_une_gratuite_ambigue_demande_un_choix_avant_tout_envoi(self) -> None:
-        from agents import GRATUIT_BOUTONS, GRATUIT_QUESTION
-
         view, demande = self.view, "Il faut que ce soit gratuit. Corrige add."
-        donnees = self.tmp / "donnees"
         self.envoyer(demande)
         self.assertEqual(self.prompts, [])                       # aucune IA appelée
         self.assertEqual(view.idee_edit.toPlainText(), demande)  # rien perdu
         self.assertIn("Aucune IA n’a été appelée", view.erreur_label.text())
-        self.assertEqual(view.annonce_label.text(), GRATUIT_QUESTION)
-        self.assertFalse(view.annonce_label.isHidden())
-        self.assertFalse(view.gratuit_choix.isHidden())
-        self.assertEqual(list(view.gratuit_boutons), [libelle for libelle, _ in GRATUIT_BOUTONS])
-        fichiers = sorted(p.relative_to(donnees) for p in donnees.rglob("*"))
-        for libelle, phrase in GRATUIT_BOUTONS:
-            view.idee_edit.setPlainText(demande)
-            self.assertFalse(view.gratuit_choix.isHidden())
-            view.gratuit_boutons[libelle].click()
-            self.assertEqual(view.idee_edit.toPlainText(), f"{demande}\n{phrase}")
-            self.assertTrue(view.gratuit_choix.isHidden())
-            self.assertNotEqual(view.annonce_label.text(), GRATUIT_QUESTION)
-        self.assertEqual(sorted(p.relative_to(donnees) for p in donnees.rglob("*")), fichiers)   # aucun réglage gardé
+        self.assertIn("choisissez ici", view.politique.consequence.text())
+        view.politique.choisir("pas_consigne")                   # le choix explicite répond à la question
+        self.assertEqual(view.politique.lire(demande), "")
+
+    def test_la_page_projet_montre_et_applique_la_politique_avant_tout_appel(self) -> None:
+        home = self.win.dashboard_view
+        self.agent.subscription = True
+        self.assertEqual([home.politique.liste.itemText(i) for i in range(3)],
+                         ["Automatique", "Privilégier les IA gratuites", "IA gratuites exclusivement"])
+        home.intent_input.setPlainText("N'utilise que des IA gratuites.")      # le texte durcit, et c'est montré
+        self.assertIn("IA gratuites exclusivement", home.politique.consequence.text())
+        home.intent_input.setPlainText("Corrige add.")
+        self.assertIn("plus économique", home.politique.consequence.text())
+        home.politique.choisir("exigence")
+        home.send_btn.click()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.prompts, [])                       # aucune IA d'abonnement appelée
+        self.assertEqual(self.view.politique.choix(), "exigence")   # le choix suit la demande, rien à redire
+        self.view.envoyer_btn.click()
+        self.attendre(lambda: not self.view._runner.busy())
         self.assertEqual(self.prompts, [])
+
+    def test_le_choix_de_politique_ne_suit_pas_un_autre_projet(self) -> None:
+        home = self.win.dashboard_view
+        home.politique.choisir("exigence")
+        self.view.politique.choisir("exigence")
+        dossier = self.tmp / "autre"
+        dossier.mkdir()
+        self.view.recharger()
+        self.view.politique.choisir("exigence")
+        autre = self.vm.add_project(name="Autre", root_path=str(dossier))
+        self.vm.set_active_project(autre.project_id)
+        self.win.refresh_all(reread=False)
+        self.view.recharger()
+        self.assertEqual((home.politique.choix(), self.view.politique.choix()), (None, None))
+
+    def test_aucun_texte_n_assouplit_la_politique_choisie(self) -> None:
+        view = self.view
+        view.politique.choisir("exigence")
+        for texte in ("Tu peux utiliser les IA payantes.", "Gratuité : pas une consigne pour les IA de ce travail."):
+            self.assertEqual(view.politique.lire(texte), "exigence", texte)
+        view.politique.choisir("pas_consigne")
+        self.assertEqual(view.politique.lire("Utilise uniquement des IA gratuites."), "exigence")
 
     def test_fermeture_pendant_une_reflexion(self) -> None:
         self.gate.clear()

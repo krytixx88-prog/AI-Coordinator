@@ -215,8 +215,10 @@ class MainWindow(QMainWindow):
 
     def _submit(self, text: str) -> None:
         self.navigate_to("scoping")
-        if self.scoping_view.soumettre(text):
+        if self.scoping_view.soumettre(text, self.dashboard_view.politique.choix()):
             self.dashboard_view.set_draft("")
+            self.dashboard_view.politique.oublier()
+            self.dashboard_view.politique.lire("")
 
     def _prepare_text(self, text: str) -> None:
         self.navigate_to("scoping")
