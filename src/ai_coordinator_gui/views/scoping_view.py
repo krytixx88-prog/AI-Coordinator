@@ -333,6 +333,7 @@ class ScopingView(QWidget):
         tests = QHBoxLayout()
         tests.addWidget(QLabel("Tests à lancer"))
         self.commandes_edit = QLineEdit()
+        self._suggestion: tuple[str, str, bool] | None = None    # (projet, texte prérempli, personnelle ?)
         self.commandes_edit.setAccessibleName("Tests à lancer")
         self.commandes_edit.setPlaceholderText("Aucun : le résultat sera livré sans avoir été testé")
         self.commandes_edit.setToolTip(
@@ -867,8 +868,13 @@ class ScopingView(QWidget):
         self.avis_btn.setVisible(open_draft)
         self.technique.setVisible(not self.confirmation.isHidden())
         if not self.confirmation.isHidden() and not self.commandes_edit.isModified():
-            self.commandes_edit.setText(service.commands(
-                self._projet.coordination_id, self._projet.root_path))
+            texte, personnelle = service.suggestion(self._projet.coordination_id, self._projet.root_path)
+            self._suggestion = (self._projet.coordination_id, texte, personnelle)
+            self.commandes_edit.setPlaceholderText(
+                "Commande personnelle illisible. Indiquez une commande ou « auto »."
+                if personnelle and not texte and service.commande_illisible(self._projet.coordination_id)
+                else "Aucun : le résultat sera livré sans avoir été testé")
+            self.commandes_edit.setText(texte)
             self.commandes_edit.setCursorPosition(0)
         self.nouvelle_btn.setVisible(self._dernier is not None and not busy)
         self.idee_edit.setEnabled(ready and not busy)
@@ -1078,10 +1084,18 @@ class ScopingView(QWidget):
                      lambda _agent: self._afficher(), suivre=True,
                      suite="Ensuite : son avis s'ajoute sous la proposition. À vous de décider.")
 
+    def _prerempli(self) -> tuple[str, bool] | None:
+        """Une saisie manuelle reste personnelle même si elle reproduit la suggestion."""
+        if self.commandes_edit.isModified():
+            return self.commandes_edit.text(), True
+        if self._suggestion is None or self._projet is None or self._suggestion[0] != self._projet.coordination_id:
+            return None
+        return self._suggestion[1], self._suggestion[2]
+
     def _valider(self) -> None:
         try:
             self._vm.coordination.validate(self._dernier["id"], self._projet.coordination_id,
-                                           self.commandes_edit.text())
+                                           self.commandes_edit.text(), self._prerempli())
         except (ValueError, OSError) as exc:
             self._signaler(erreur=str(exc))
             return
@@ -1097,7 +1111,7 @@ class ScopingView(QWidget):
         try:
             run_id = self._vm.coordination.confirm(
                 self._dernier["id"], self._projet.coordination_id, self._projet.root_path,
-                self.commandes_edit.text())
+                self.commandes_edit.text(), self._prerempli())
         except (ValueError, RuntimeError) as exc:
             self._signaler(erreur=str(exc))
             self._afficher()

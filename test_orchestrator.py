@@ -322,6 +322,7 @@ def test_a_test_that_fails_only_in_series_is_named_not_corrected(world):
 def test_a_command_that_never_worked_is_replaced_by_the_one_of_the_project(world):
     dev = Scripted('dev', build=good)
     chain, run_id = world(dev, Scripted('relecteur'), commands=([sys.executable, '-m', 'outil_absent'],))
+    world.runs.update_run(run_id, tools={**(world.runs.run(run_id)['tools'] or {}), 'commandes_personnelles': False})
     assert chain.execute(run_id) == 'delivered'
     run = world.runs.run(run_id)
     assert run['commands'] == [[sys.executable, '-m', 'pytest', '-q']] and run['tests']['results'][0]['status'] == 'passed'

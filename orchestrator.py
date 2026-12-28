@@ -7,6 +7,7 @@ observed fact; the run can be suspended, resumed or stopped at any time.
 """
 from __future__ import annotations
 
+import ast
 import difflib
 import functools
 import hashlib
@@ -21,7 +22,8 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections import deque
+import warnings
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -291,7 +293,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             continue
         output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
         names = failed_tests(output) if done.status == 'failed' else None
-        results.append({'command': ' '.join(argv), 'status': done.status, 'code': done.returncode,
+        results.append({'command': ' '.join(argv), 'argv': argv, 'status': done.status, 'code': done.returncode,
                         'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
                         **({'tool': tool} if tool else {}), **({'failed': names} if names else {}),
                         **({'droits': True} if done.status != 'passed' and WALL.search(output) else {})})
@@ -338,7 +340,8 @@ def asked_commands(steps):
 
 def not_run(argv, tool, why):
     """A command that could not be confined is not run at all, and that is said."""
-    return {'command': ' '.join(map(str, argv)), 'status': 'error', 'code': None, 'duration_s': 0.0, 'enceinte': True, **({'tool': tool} if tool else {}),
+    return {'command': ' '.join(map(str, argv)), 'argv': list(map(str, argv)), 'status': 'error', 'code': None,
+            'duration_s': 0.0, 'enceinte': True, **({'tool': tool} if tool else {}),
             'output': f'Non lancé : la commande n’a pas pu être enfermée ({redact_secrets(str(why))}).'}
 
 
@@ -388,13 +391,52 @@ def cut_text(result):
     return f'arrêtée après {minutes()} avant la fin, cause non établie, aucun test en échec constaté'
 
 
+def collected_only(result):
+    argv = result.get('argv') or (result.get('command') or '').split()
+    return result.get('status') == 'ready' or bool(pytest_head(argv) and set(argv) & {'--collect-only', '--co', '--collectonly'})
+
+
+def launched(result):
+    """A collection or a launch error is not a test execution."""
+    return (not result.get('enceinte') and not collected_only(result)
+            and (result.get('status') in ('passed', 'failed', 'timeout') or result.get('code') is not None))
+
+
+def actual_command(result):
+    # Older related checks and pytest probes use the general command as the key for comparison and resume.
+    if result.get('argv'):
+        return subprocess.list2cmdline(result['argv'])
+    command = result.get('command') or 'Commande non enregistrée'
+    if result.get('partial') and SAME_ROOT not in command:
+        return 'Tests liés (commande exacte non enregistrée)'
+    return command + (' --collect-only' if result.get('status') == 'ready' and '--collect-only' not in command else '')
+
+
+def _outcome(result):
+    status = result['status']
+    if result.get('enceinte') or status == 'error' and result.get('code') is None:
+        return 'non lancée (isolation impossible)' if result.get('enceinte') else 'lancement impossible'
+    if status == 'timeout':
+        if collected_only(result):
+            return 'collecte préalable interrompue par la limite, tests non exécutés'
+        if result.get('tool'):
+            return 'contrôle interrompu par la limite, sans conclusion'
+        return 'vérification incomplète, ' + cut_text(result)
+    if collected_only(result):
+        if status not in ('ready', 'passed'):
+            return 'échec de la collecte préalable, tests non exécutés'
+        count = result.get('collected')
+        return 'collecte préalable uniquement, tests non exécutés' + (f' ({count} trouvés)' if count else '')
+    return {'passed': 'réussi', 'failed': 'échec'}.get(status, 'sans conclusion')
+
+
 def outcome_text(results):
     lines = []
     for r in results:
-        line = cut_text(r) if timed_out(r) else {'passed': 'réussi', 'ready': 'se lance correctement' + (
-            f', {r["collected"]} tests trouvés' if r.get('collected') else '')}.get(r['status'], 'échec')
-        lines.append(f'{r.get("tool") or r["command"]} : {line}'
+        lines.extend(r.get('essais', []))
+        lines.append(f'{actual_command(r)} : {_outcome(r)}'
                      + (' (seulement les tests liés aux fichiers modifiés)' if r.get('partial') else ''))
+        lines.extend(r.get('comparaisons', []))
         if r.get('droits'):
             lines.append('  Demande un accès que les commandes d’une mission n’ont pas (réseau ou fichiers extérieurs)')
         if 'incident' in r:
@@ -905,14 +947,17 @@ def works(result):
     return result['status'] in ('passed', 'ready') or bool(result.get('failed'))
 
 
-def usable(root, commands, one, swap=True):
+def usable(root, commands, one, swap=True, select=None):
     """(results, replacement or None): each command tried, pytest only loading its tests; if one cannot start,
     the project itself tells which command would. ``one`` runs a single command."""
+    attempts = []
+
     def probe(argv):
         if not pytest_head(argv):
             return one(argv)
-        result = one([*argv, '--collect-only'])
-        result['command'] = ' '.join(argv)
+        words = [*argv, '--collect-only']
+        result = one(words)
+        result.update(command=' '.join(argv), argv=words)
         if result['status'] == 'passed':
             found = re.search(r'(\d+)(?:/\d+)? tests? collected', result['output'])
             result.update(status='ready', collected=int(found.group(1)) if found else 0, output=result['output'][-300:])
@@ -923,11 +968,610 @@ def usable(root, commands, one, swap=True):
         found = detect_commands(root)
         # As found first: the interpreter in the registered command may be what is wrong. Then with that one.
         for other in (found, [[mine if argv[0] == 'python' else argv[0], *argv[1:]] for argv in found]):
-            if other and other != commands:
-                again = [probe(argv) for argv in other]
+            planned = select(other) if select else other
+            if planned and planned != commands:
+                again = [probe(argv) for argv in planned]
                 if all(map(works, again)):
-                    return again, other
+                    again[0]['essais'] = [outcome_text(results), *attempts, *again[0].get('essais', [])]
+                    return again, other     # keep the general commands for the next change
+                attempts.append(outcome_text(again))
+    if attempts and results:
+        results[-1].setdefault('comparaisons', []).extend(attempts)
     return results, None
+
+
+# What a change may break everywhere: the whole suite, whatever else changed with it.
+PYTEST_CONFIG = ('pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg')
+DEFAULT_TEST_FILES = ('test_*.py', '*_test.py')
+TEST_CONFIG = (*PYTEST_CONFIG, 'conftest.py', 'setup.py', 'noxfile.py',
+               'pipfile', 'pipfile.lock', 'poetry.lock', 'uv.lock', '.coveragerc')
+PROTECTION = re.compile(r'secur|sécur|secret|protect|guard|sandbox|enclos|allowlist|permission|access[_-]?control|auth(?!or)|authori[sz]|redact|gitleaks|bandit', re.I)
+DOCUMENTATION = ('.md', '.rst', '.txt', '.adoc')
+DOC_NAMES = ('readme', 'license', 'licence', 'authors', 'changelog', 'notice', 'copying', 'contributing')
+UNVISITED = ('__pycache__', 'node_modules', 'venv', 'site-packages')
+READ_LIMIT = 4_000_000       # beyond, a Python file is not read: its imports stay unknown, never taken as none
+
+
+def _is_test(rel, patterns=None):
+    path = PurePosixPath(rel)
+    if patterns is None:
+        patterns = DEFAULT_TEST_FILES
+    return rel.endswith('.py') and any(path.match(pattern) for pattern in patterns)
+
+
+def _pytest_config(name, text):
+    """None means pytest should keep looking for a configuration file."""
+    import configparser
+    import shlex
+
+    if name.endswith('.toml'):
+        import tomllib
+        data = tomllib.loads(text)
+        if name == 'pyproject.toml':
+            data = data.get('tool', {})
+            if 'pytest' not in data:
+                return None
+        section = data.get('pytest', {})
+        options = section.get('ini_options', section)
+    else:
+        config = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            config.read_string(text)
+        except configparser.Error as exc:
+            raise ValueError(name) from exc
+        section = 'tool:pytest' if name == 'setup.cfg' else 'pytest'
+        if section not in config and name not in ('pytest.ini', '.pytest.ini'):
+            return None
+        options = config[section] if section in config else {}
+
+    def values(key, default):
+        if key not in options:
+            return default
+        items = options[key]
+        if isinstance(items, str):
+            items = shlex.split(items)
+        if not isinstance(items, list) or not all(isinstance(p, str) and p for p in items):
+            raise ValueError(name)
+        return tuple(items)
+
+    patterns = values('python_files', DEFAULT_TEST_FILES)
+    if not all(PurePosixPath(p).parts for p in patterns):
+        raise ValueError(name)
+    return patterns, values('pythonpath', ())
+
+
+def _names_any(text, words):
+    """A dotted name or path must start here, not at the tail of another module or path."""
+    # In f"{root}/docs/guide.md", only docs/guide.md starts after the expression.
+    text = text.replace('\\\\', '/').replace('\\', '/').replace('}/', '} ')
+    return any(re.search(rf'(?<![\w./-])(?:\./)?{re.escape(word)}(?!\w)', text) for word in words)
+
+
+def _names_file(text, rel, reader):
+    """An explicit reference can be rooted at the project or relative to the reader."""
+    import posixpath
+
+    name = posixpath.basename(rel)
+    if name not in text:
+        return False
+    relative = posixpath.relpath('/' + rel, '/' + posixpath.dirname(reader))
+    return _names_any(text, {rel, relative, name})
+
+
+def _relative(root, entry):
+    """A changed file as a clean project path; None when it cannot be one: empty, outside the project."""
+    text = entry.strip().replace('\\', '/')
+    if not text or '\0' in text:
+        return None
+    if PurePosixPath(text).is_absolute() or PureWindowsPath(text).drive:
+        try:
+            text = Path(text).resolve().relative_to(Path(root).resolve()).as_posix()
+        except (ValueError, OSError, RuntimeError):
+            return None
+    parts = [p for p in text.split('/') if p not in ('', '.')]
+    return '/'.join(parts) if parts and '..' not in parts else None
+
+
+def _dependency_file(path):
+    doc = path.suffix.lower() in DOCUMENTATION or path.stem.lower() in DOC_NAMES
+    return (path.name.lower().startswith(('requirements', 'constraints'))
+            or (not doc or path.suffix.lower() == '.txt')
+            and any(part.lower() in ('requirements', 'constraints') for part in path.parts[:-1]))
+
+
+def _included_dependencies(paths, read, unread):
+    """Follow local pip inclusions relative to each manifest, without revisiting cycles."""
+    import posixpath
+
+    pending = [rel for rel in paths if _dependency_file(PurePosixPath(rel))]
+    seen = set()
+    while pending:
+        rel = pending.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        try:
+            manifest = read(paths[rel], 'utf-8-sig')
+        except (OSError, RuntimeError):
+            unread.append(rel)
+            continue
+        for line in manifest.splitlines():
+            match = re.match(r'^\s*(?:-[rc]\s*|--(?:requirement|constraint)(?:\s+|=))(.+)', line)
+            if match:
+                name = re.split(r'\s+#', match[1], maxsplit=1)[0].strip().strip('"\'').replace('\\', '/')
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), name))
+                if target in paths:
+                    pending.append(target)
+    return seen
+
+
+def _read_project(root, changed):
+    """Read the root pytest naming rules, Python sources and changed paths without running project code."""
+    base = Path(root).resolve()
+    texts, unread = {}, []
+
+    def inside(path):
+        return path == base or base in path.parents
+
+    def read(path, encoding='utf-8', errors='replace'):
+        if not inside(path.resolve()) or not path.is_file() or path.stat().st_size > READ_LIMIT:
+            raise OSError(str(path))
+        return path.read_text(encoding=encoding, errors=errors)
+
+    def failed(error):
+        try:
+            unread.append(Path(error.filename).resolve().relative_to(base).as_posix())
+        except (TypeError, ValueError, OSError, RuntimeError):
+            unread.append('.')
+
+    if not base.is_dir():
+        unread.append('.')
+    patterns, pythonpath = None, []
+    for name in PYTEST_CONFIG:
+        path = base / name
+        try:
+            if not path.exists() and not path.is_symlink():
+                continue
+            config = _pytest_config(name, read(path, 'utf-8-sig', 'strict'))
+            if config is not None:
+                patterns, paths = config
+                for entry in paths:
+                    folder = Path(os.path.normpath(base / entry.replace('\\', '/')))
+                    if inside(folder):
+                        pythonpath.append('/'.join(folder.relative_to(base).parts))
+                break
+        except (OSError, RuntimeError, ValueError, ImportError, AttributeError, TypeError):
+            unread.append(name)
+            break
+    paths = {}
+    for top, dirs, names in os.walk(base, onerror=failed):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in UNVISITED)
+        for name in sorted(names):
+            path = Path(top, name)
+            rel = path.relative_to(base).as_posix()
+            paths[rel] = path
+            if not name.endswith('.py'):
+                continue
+            try:
+                texts[rel] = read(path)
+            except (OSError, RuntimeError):
+                unread.append(rel)
+    states = {}
+    for rel in changed:
+        path = base / rel
+        try:
+            if not inside(path.resolve()):
+                states[rel] = 'hors'
+            elif path.is_file():
+                states[rel] = 'fichier'
+            else:
+                states[rel] = 'autre' if path.exists() or path.is_symlink() else 'absent'
+        except (OSError, RuntimeError):
+            states[rel] = 'autre'
+    dependencies = _included_dependencies(paths, read, unread) if changed else set()
+    return {'texts': texts, 'unread': sorted(set(unread)), 'states': states, 'patterns': patterns,
+            'pythonpath': pythonpath, 'dependencies': dependencies}
+
+
+def _imports(text, bindings=None):
+    """(level, module, names) of every import, even inside a function or a try; read, never run."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            tree = ast.parse(text)
+    except (SyntaxError, ValueError):       # unreadable for Python: its import lines still say what it uses
+        found = []
+        for m in re.finditer(r'^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+\(?([\w \t,]+)|^[ \t]*import[ \t]+([\w. \t,]+)', text, re.M):
+            if m.group(4):
+                found += [(0, n.split()[0], ()) for n in m.group(4).split(',') if n.split()]
+            else:
+                found.append((len(m.group(1)), m.group(2), tuple(n.split()[0] for n in m.group(3).split(',') if n.split())))
+        return found
+    loaders = {'import_module'}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if not node.level and node.module == 'importlib':
+                loaders.update(a.asname or a.name for a in node.names if a.name == 'import_module')
+            if bindings is not None:
+                bindings.update(a.name for a in node.names)
+        if bindings is not None and isinstance(node, (ast.Import, ast.ImportFrom)):
+            bindings.update(a.asname for a in node.names if a.asname)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [(0, alias.name, ()) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            found.append((node.level, node.module or '', tuple(a.name for a in node.names if a.name != '*')))
+        elif (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+              and isinstance(node.args[0].value, str)):
+            function = getattr(node.func, 'attr', getattr(node.func, 'id', ''))
+            if function not in ('import_module', '__import__') and not (isinstance(node.func, ast.Name) and function in loaders):
+                continue
+            module = node.args[0].value
+            level = 0
+            if module.startswith('.') and function in loaders:
+                package = node.args[1] if len(node.args) > 1 else next(
+                    (kw.value for kw in node.keywords if kw.arg == 'package'), None)
+                if isinstance(package, ast.Constant) and isinstance(package.value, str):
+                    from importlib.util import resolve_name
+                    try:
+                        module = resolve_name(module, package.value)
+                    except ImportError:
+                        continue
+                elif isinstance(package, ast.Name) and package.id == '__package__':
+                    level = len(module) - len(module.lstrip('.'))
+                    module = module[level:]
+            found.append((level, module, ()))
+    return found
+
+
+def _without_imported_names(text, bindings):
+    """Leave filenames, comments and quoted module names intact. Imports already have resolved edges."""
+    import io
+    import tokenize
+
+    lines = io.StringIO(text).readlines()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.NAME and token.string in bindings:
+                row, col = token.start
+                line = lines[row - 1]
+                lines[row - 1] = line[:col] + ' ' * len(token.string) + line[token.end[1]:]
+    except (tokenize.TokenError, IndentationError):
+        return text
+    return ''.join(lines)
+
+
+def _resolve(files, stem):
+    """'a/b/c': the file it is, with the package files run on the way; [] when it is not in the project."""
+    for candidate in (stem + '.py', stem + '/__init__.py'):
+        if candidate in files:
+            parts = stem.split('/')
+            return [candidate] + [p for p in ('/'.join(parts[:i]) + '/__init__.py' for i in range(1, len(parts))) if p in files]
+    return []
+
+
+def _top(files, rel):
+    """The folder Python starts from for this file: the first one up that is not a package."""
+    top = list(PurePosixPath(rel).parent.parts)
+    while top and '/'.join(top + ['__init__.py']) in files:
+        top.pop()
+    return '/'.join(top)
+
+
+def _targets(files, rel, imports, pythonpath=()):
+    """Project files this one imports: relative imports within its package, the others as Python would find them,
+    including pytest's configured import roots in their declared order."""
+    own = PurePosixPath(rel).parent.parts
+    bases = list(dict.fromkeys([*pythonpath, _top(files, rel), '', 'src']))
+    found = set()
+    for level, module, names in imports:
+        if level and level - 1 > len(own):
+            continue
+        places = ['/'.join(own[:len(own) - level + 1])] if level else bases
+        for place in places:
+            stem = '/'.join(p for p in (place, module.replace('.', '/')) if p)
+            hits = [h for name in names for h in _resolve(files, f'{stem}/{name}' if stem else name)]
+            whole = _resolve(files, stem) if stem else []
+            if hits or whole:
+                found.update(hits, whole)
+                break
+    found.discard(rel)
+    return found
+
+
+def _reach(users, starts):
+    """Distance from the changed files to everything that uses them, imports followed back; cycles end it."""
+    distance, queue = dict.fromkeys(starts, 0), deque(sorted(starts))
+    while queue:
+        node = queue.popleft()
+        for user in sorted(users.get(node, ())):
+            if user not in distance:
+                distance[user] = distance[node] + 1
+                queue.append(user)
+    return distance
+
+
+def _count(n):
+    return f'{n} fichier{"s" if n > 1 else ""} de test'
+
+
+def _decide(project, changed, renamed=(), jalon=False, unknown=False):
+    """The decision alone, from what was read: no reading, no writing, no command."""
+    texts = project['texts'].copy()
+    files = set(texts)
+    patterns = project.get('patterns')
+    tests = sorted(f for f in files if _is_test(f, patterns))
+
+    def whole(why, more=0):
+        tail = f', et {more} autre{"s" if more > 1 else ""} risque{"s" if more > 1 else ""} critique{"s" if more > 1 else ""}' if more else ''
+        return {'portee': 'entiere', 'tests': tests, 'raison': f'Suite entière : {why}{tail}.'}
+
+    if jalon:
+        return whole('un jalon exige la suite complète')
+    if unknown:
+        return whole('la liste des fichiers modifiés est inconnue ou contient un chemin hors du projet')
+    if not changed:
+        return {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
+    users = {f: set() for f in files}
+    changed_stems = {PurePosixPath(rel).stem for rel in changed}
+    for f in sorted(files):
+        bindings = set() if _is_test(f, patterns) else None
+        imports = _imports(texts[f], bindings)
+        for target in _targets(files, f, imports, project.get('pythonpath', ())):
+            users[target].add(f)
+        if bindings and not bindings.isdisjoint(changed_stems):
+            texts[f] = _without_imported_names(texts[f], bindings & changed_stems)
+    for f in files:          # what a conftest.py imports reaches every test of its folder
+        if PurePosixPath(f).name == 'conftest.py':
+            folder = str(PurePosixPath(f).parent)
+            users[f].update(t for t in tests if folder == '.' or t.startswith(folder + '/'))
+    stems = Counter(PurePosixPath(f).stem for f in files)
+    names = Counter(PurePosixPath(f).name for f in files)
+
+    def words(rel):
+        """How a test names a file: its path, its dotted name, its own name only when no other file has it."""
+        path, found = PurePosixPath(rel), {rel}
+        for base in dict.fromkeys([_top(files, rel), '', 'src']):
+            if not base or rel.startswith(base + '/'):
+                dotted = rel[len(base) + 1 if base else 0:].removesuffix('.py').removesuffix('/__init__').replace('/', '.')
+                if '.' in dotted:
+                    found.add(dotted)
+        if path.name != '__init__.py' and names[path.name] == 1:
+            found.add(path.name)
+        if path.stem != '__init__' and stems[path.stem] == 1 and len(path.stem) > 3:
+            found.add(path.stem)
+        return found
+
+    causes, retained, direct = [(4, f'{old} a été renommé') for old in renamed], set(), set()
+    for rel in changed:
+        state, path = project['states'].get(rel, 'autre'), PurePosixPath(rel)
+        doc = path.suffix.lower() in DOCUMENTATION or path.stem.lower() in DOC_NAMES
+        if state == 'hors':
+            causes.append((1, f'{rel} sort du projet'))
+        elif path.name.lower() in TEST_CONFIG or _dependency_file(path) or rel in project.get('dependencies', ()):
+            causes.append((2, f'{rel} configure les tests ou les dépendances'))
+        elif not doc and rel not in tests and PROTECTION.search(rel):
+            causes.append((3, f'{rel} touche aux protections ou à la sécurité'))
+        elif state == 'absent':
+            causes.append((4, f'{rel} a été supprimé ou renommé'))
+        elif state != 'fichier':
+            causes.append((5, f'{rel} n’est pas un fichier lisible du projet'))
+        else:
+            # A file that is not Python counts through the code that reads it; a documentation nothing reads, not at all.
+            starts = {rel} if rel.endswith('.py') else {f for f in sorted(files) if _names_file(texts[f], rel, f)}
+            if not starts:
+                if not doc:
+                    causes.append((7, f'aucun test ne couvre {rel}, qu’aucun code Python ne lit'))
+                continue
+            distance = _reach(users, starts)
+            found = distance.keys() & tests
+            named = {t for t in tests if any(_names_any(texts[t], words(s)) for s in starts)}
+            if not found | named:
+                causes.append((7, f'aucun test ne couvre {rel}'))
+                continue
+            retained |= found | named
+            direct |= named | {t for t in found if distance[t] <= 1}
+    if project['unread']:
+        causes.append((6, f'{project["unread"][0]} n’a pas pu être lu : ses dépendances restent inconnues'))
+    if causes:
+        causes.sort()
+        return whole(causes[0][1], len(causes) - 1)
+    if not retained:
+        return {'portee': 'liees', 'tests': [], 'raison': 'Aucun test à lancer : seule une documentation que rien ne lit a changé.'}
+    far = retained - direct
+    if far:
+        return {'portee': 'elargie', 'tests': sorted(retained), 'raison':
+                f'Portée élargie : {_count(len(retained))} couvrant les fichiers modifiés, dont {len(far)} par des imports indirects.'}
+    return {'portee': 'liees', 'tests': sorted(retained), 'raison':
+            f'Tests liés : {_count(len(retained))} couvrant directement les fichiers modifiés (import, mention ou modification).'}
+
+
+def choisir_tests(root, fichiers, jalon=False):
+    """The tests a change needs: {'portee': 'liees' | 'elargie' | 'entiere', 'tests': [...], 'raison': '...'}.
+
+    The same files give the same answer. Nothing is written, run, asked, nor sent to an AI: the project is only read,
+    each path checked first. When in doubt, the whole suite: a doubt is never taken for an absence of risk."""
+    changed, renamed, unknown = set(), set(), fichiers is None or isinstance(fichiers, (str, bytes))
+    try:
+        entries = [] if unknown else list(fichiers)
+    except TypeError:
+        entries, unknown = [], True
+    for entry in entries:
+        if not isinstance(entry, str):
+            unknown = True
+            continue
+        parts = entry.split(' -> ')       # « ancien -> nouveau », as Git says a renaming
+        paths = [_relative(root, part) for part in parts]
+        if len(parts) > 2 or None in paths:
+            unknown = True
+            continue
+        changed.update(paths)
+        if len(paths) == 2:
+            renamed.add(paths[0])
+    changed = sorted(changed)
+    return _decide(_read_project(root, changed), changed, sorted(renamed), bool(jalon), unknown)
+
+
+SCOPES = ('liees', 'elargie', 'entiere')
+
+
+def _valid_choice(choice):
+    # A saved choice can contain custom pytest names. Only accept clean relative Python paths.
+    def valid_path(t):
+        return (isinstance(t, str) and t.endswith('.py') and not t.startswith(('-', '@'))
+                and not any(c in t for c in ('\\', ':', '\0')) and not {'', '.', '..'}.intersection(t.split('/')))
+
+    return (isinstance(choice, dict) and choice.get('portee') in SCOPES and isinstance(choice.get('raison'), str)
+            and isinstance(choice.get('tests'), list) and all(map(valid_path, choice['tests'])))
+
+
+def _wider(before, found):
+    """Keep the widest decision and all tests acquired, even if a correction undoes a change."""
+    if not _valid_choice(before):
+        return {**found, 'portee': 'entiere', 'raison': 'Suite entière : la sélection précédente est illisible.'}
+    scope = max(before['portee'], found['portee'], key=SCOPES.index)
+    tests = sorted(set(before['tests']) | set(found['tests']))
+    for choice in (found, before):
+        if choice['portee'] == scope and (scope == 'entiere' or choice['tests'] == tests):
+            return {**choice, 'tests': tests}
+    label = 'Portée élargie' if scope == 'elargie' else 'Tests liés'
+    return {'portee': scope, 'tests': tests, 'raison': f'{label} : {_count(len(tests))} retenus au fil des changements.'}
+
+
+def _diff_choice(folder, raw):
+    """Read git diff --name-status -z -M. Even a deletion followed by a recreation must count."""
+    if not isinstance(raw, str) or (raw and not raw.endswith('\0')) or '\ufffd' in raw:
+        return choisir_tests(folder, None)
+    fields = deque(raw.split('\0')[:-1])
+    files = []
+    while fields:
+        status = fields.popleft()
+        if status == 'D' or re.fullmatch(r'R\d{1,3}', status):
+            why = 'une suppression' if status == 'D' else 'un renommage'
+            return {**choisir_tests(folder, None), 'raison': f'Suite entière : Git signale {why}.'}
+        if status not in ('A', 'M') or not fields or not fields[0] or _relative(folder, fields[0]) != fields[0]:
+            return choisir_tests(folder, None)
+        files.append(fields.popleft())
+    return choisir_tests(folder, files)
+
+
+def _provenance(run):
+    """'automatique', 'personnelle' or 'inconnue': who chose the recorded test commands.
+    The only reader of the mark: missing or damaged, it never allows a replacement."""
+    mark = (run.get('tools') or {}).get('commandes_personnelles')
+    if run.get('commands') == [AUTO] or mark is False:
+        return 'automatique'
+    return 'personnelle' if mark is True else 'inconnue'
+
+
+def _automatic(run):
+    # Une mission ancienne ne donne pas l'autorisation de remplacer une commande déjà choisie.
+    return _provenance(run) == 'automatique'
+
+
+def _test_path(folder, name):
+    """Only real files of this checkout. pytest also interprets options, response files and node ids."""
+    if (not name or name.startswith(('-', '@', '/', '\\')) or PureWindowsPath(name).drive
+            or '::' in name or _relative(folder, name) != name):
+        return False
+    try:
+        path = Path(folder) / name
+        if through_link(folder, name) or not path.is_file():
+            return False
+        with path.open('rb'):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _targeted(folder, commands, choice):
+    """Only the pytest groups made by detect_commands. unittest discover -s sets its own import root;
+    substituting file names changes that behaviour. Other tools and options keep their approved form."""
+    if not _valid_choice(choice) or choice['portee'] == 'entiere' or not commands:
+        return commands
+    first = commands[0]
+    head_ = pytest_head(first)
+    if not head_ or not (head_[1:] == ['-m', 'pytest']
+                         or len(head_) == 1 and PureWindowsPath(head_[0]).name.lower() in ('pytest', 'pytest.exe')):
+        return commands
+    start = [*head_, '-q']
+    apart = [argv[-1] for argv in commands[1:]]
+    if (first != [*start, *('--ignore=' + f for f in apart)]
+            or any(argv != [*start, f] or not _is_test(f) for argv, f in zip(commands[1:], apart))):
+        return commands
+    tests = choice['tests']
+    if not all(_test_path(folder, t) for t in set(tests) | set(apart)):
+        return commands     # never silently lose one of the retained tests
+    together = sorted(set(tests) - set(apart))
+    planned = [[*first, SAME_ROOT, *together]] if together else []
+    planned.extend(argv for argv in commands[1:] if argv[-1] in tests)
+    return planned
+
+
+def _is_targeted(argv, choice):
+    head_ = pytest_head(argv)
+    return bool(_valid_choice(choice) and choice['portee'] != 'entiere' and head_ and argv[-1] in choice['tests']
+                and (SAME_ROOT in argv or argv == [*head_, '-q', argv[-1]]))
+
+
+def verification_detail(run, results, *, before=False, skipped=''):
+    """Snapshot the decision and the evidence together. The choice can widen after this step."""
+    tools = run.get('tools') or {}
+    automatic = _automatic(run)
+    choice = tools.get('selection') if automatic else None
+    choice = choice if _valid_choice(choice) else None
+    project = [r for r in results if not r.get('tool') and not r.get('asked')]
+    builds = [r for r in project if automatic and (r.get('command') or '').endswith(' run build')]
+    project = [r for r in project if r not in builds]
+    executed = [r for r in project if launched(r)]
+    lines = []
+    if choice:
+        lines.append(('Prévision — ' if before else 'Sélection — ') + choice['raison'])
+    elif run['commands']:
+        lines.append('Commandes personnelles conservées.' if _provenance(run) == 'personnelle'
+                     else 'Commandes enregistrées, portée non établie.')
+    if skipped:
+        lines.append(skipped)
+    elif not project:
+        if builds:
+            lines.append('La compilation ne constitue pas un lancement des tests du projet.')
+        elif not run['commands'] and any(r.get('asked') for r in results):
+            lines.append('Seules des vérifications complémentaires étaient prévues.')
+        elif not run['commands']:
+            lines.append('Aucun test du projet autorisé.' if results or tools.get('checks')
+                         else 'Aucune commande autorisée, résultat non testé.')
+        elif choice and choice['portee'] != 'entiere' and not choice['tests']:
+            lines.append('Aucun test du projet lancé.')
+        elif run['commands'] == [AUTO]:
+            lines.append('Aucune commande de tests détectée, résultat non testé.')
+        else:
+            lines.append('Aucun lancement des tests du projet attesté.')
+    elif not executed and not any(collected_only(r) for r in project):
+        lines.append('Aucun test du projet lancé.')
+    if not executed or all(r.get('partial') for r in executed):
+        lines.append('À cette étape, suite entière non lancée.')
+    elif automatic:
+        if choice and choice['portee'] != 'entiere':
+            lines.append('Ciblage impossible sur cette copie, commande générale conservée.')
+        if any(r['status'] == 'timeout' for r in executed):
+            lines.append('Suite entière interrompue, vérification incomplète.')
+        elif len(executed) < len(project):
+            lines.append('Certaines commandes n’ont pas pu exécuter les tests, vérification incomplète.')
+    else:
+        lines.append('Le lancement de la suite entière n’est pas établi.')
+    previous = run.get('tests') or {}
+    if not before and previous.get('reprise'):
+        # _verify_in reuses the result objects of this version for commands it did not repeat.
+        retained = {id(r) for r in previous.get('results', [])}
+        kept = [actual_command(r) for r in results if id(r) in retained]
+        if kept:
+            lines.append('Résultats conservés sans relance pour ' + ', '.join(kept) + '.')
+    summary = '\n'.join(lines)
+    return {'commit': run['base_sha' if before else 'head_sha'], 'selection': choice, 'resume': summary,
+            'sans_relance': bool(skipped),
+            'text': '\n'.join(filter(None, (summary, outcome_text(results)))),
+            'results': [{**r, 'command': actual_command(r)} for r in results]}
 
 
 DIRECT_CHARS = 1500       # beyond, a lot is large enough to deserve instructions of its own
@@ -1355,6 +1999,7 @@ class Orchestrator:
         run = self.runs.run(run_id)
         payload = self._framing(run['framing_id'])['payload']
         repo = self._prepare(run)
+        run = self._start_selection(self.runs.run(run_id), payload, repo)
         if run['baseline'] is None and (run['commands'] or self._checks(run)):
             # Free and local: done before any agent call, so a wrong command costs no quota.
             baseline = self._measure(run, control)
@@ -1472,6 +2117,44 @@ class Orchestrator:
             raise RuntimeError(f'git {args[0]} : {detail}')
         return done.stdout.decode('utf-8', 'replace')
 
+    def _start_selection(self, run, payload, repo):
+        """Decide before the first measure, even when planning will need an agent. A resume keeps the decision."""
+        if not _automatic(run):
+            return run
+        tools = run['tools'] or {}
+        previous = choice = tools.get('selection')
+        if 'selection' not in tools:
+            try:
+                plan = framed_plan(payload) if payload.get('lots') else None
+            except (TypeError, AttributeError, ValueError):
+                plan = None
+            files = [f for step in plan or [] if step['changes_files'] for f in step['files']]
+            choice = choisir_tests(repo, files or None, jalon=payload.get('jalon', False))
+        elif not _valid_choice(choice):
+            choice = _wider(choice, choisir_tests(repo, None))
+        if run['head_sha'] != run['base_sha']:
+            choice = self._reselect(repo, run['base_sha'], run['head_sha'], choice)
+        if choice != previous:
+            fields = {'tools': {**tools, 'selection': choice}}
+            # A cached success at a narrower scope cannot answer a wider decision on resume.
+            cached = run['tests'] or {}
+            wider = not _valid_choice(previous) or (previous['portee'] != 'entiere'
+                                                   and (choice['portee'] == 'entiere' or choice['tests'] != previous['tests']))
+            if wider and cached.get('commit') == run['head_sha'] and not cached.get('reprise') and not self._cut(run):
+                fields['tests'] = None
+            self.runs.update_run(run['id'], **fields)
+            return {**run, **fields}
+        return run
+
+    def _test_diff(self, repo, before, after):
+        try:
+            return self._git(repo, 'diff', '--name-status', '-z', '-M', before, after, '--')
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return None       # unknown, never an empty change
+
+    def _reselect(self, repo, before, after, choice):
+        return _wider(choice, _diff_choice(repo, self._test_diff(repo, before, after)))
+
     def _measure(self, run, control):
         """Before any agent call: do the project's tests work? A step of its own, never hidden."""
         run_id = run['id']
@@ -1484,13 +2167,17 @@ class Orchestrator:
         with self._running(step):
             self.runs.update_step(step['id'], agent='local')
             baseline = self._readiness(run, control, self._watch(step['id']))
+            detail = verification_detail(run, baseline, before=True)
+            self.runs.update_step(step['id'], detail=detail)
             self.runs.update_run(run_id, baseline=baseline)
-            self.runs.update_step(step['id'], detail={'text': outcome_text(baseline), 'results': baseline})
+            self.runs.event(run_id, BASELINE + ' — ' + detail['text'])
         return baseline
 
     def _readiness(self, run, control, watch):
         """pytest only has to load its tests: a failure met later is run again on this same version."""
         commands, tools = self._planned(run, folder := self._checkout(run['id'], run['base_sha']))
+        if not commands and not tools:
+            return []
         try:
             with Enclosure(folder, run['root']) as box:
                 return self._probe_in(box, run, folder, commands, tools, control, watch)
@@ -1498,12 +2185,25 @@ class Orchestrator:
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
 
     def _probe_in(self, box, run, folder, commands, tools, control, watch):
+        # Only a command the application proposed may be swapped. The user's, or one of unknown origin, stays as it is.
+        origin = _provenance(run)
+        choice = (run['tools'] or {}).get('selection') if origin == 'automatique' else None
         results, found = usable(run['root'], commands, lambda words: self._sure(run, folder, words, control, watch, box=box),
-                                swap=run['commands'] != [AUTO])
+                                swap=run['commands'] != [AUTO] and origin == 'automatique',
+                                select=lambda other: _targeted(folder, other, choice))
+        if origin != 'automatique' and not all(map(works, results)):
+            self.runs.event(run['id'], 'La commande de tests que vous avez choisie ne démarre pas : elle est conservée telle '
+                                       'quelle, sans remplacement. Suspendez la mission pour la modifier.'
+                            if origin == 'personnelle' else
+                            'La commande de tests enregistrée ne démarre pas : elle est conservée telle quelle, sans '
+                            'remplacement, faute de savoir qui l’a choisie. Suspendez la mission pour la modifier.')
         if found:
             self.runs.update_run(run['id'], commands=found)
             self.runs.event(run['id'], 'La commande de tests enregistrée ne fonctionne pas : celle du projet, '
                                        'vérifiée à l’instant, la remplace pour cette mission.')
+        for result in results:
+            if result.get('argv') and collected_only(result) and _is_targeted(result['argv'][:-1], choice):
+                result['partial'] = True
         return results + (run_commands(folder, tools, control.event, watch, box=box) if tools else [])
 
     def _watch(self, step_id):
@@ -2019,9 +2719,15 @@ class Orchestrator:
         remove_tree(folder)
         self._git(repo, 'worktree', 'prune')
 
-    def _advance(self, run_id, repo):
-        sha = self._git(repo, 'rev-parse', 'HEAD').strip()
-        self.runs.update_run(run_id, head_sha=sha)
+    def _advance(self, run_id, repo, sha=None, **fields):
+        """Record the new version and its decision together, only once a parallel step has been merged."""
+        sha = sha or self._git(repo, 'rev-parse', 'HEAD').strip()
+        run = self.runs.run(run_id)
+        if _automatic(run) and sha != run['head_sha']:
+            tools = run['tools'] or {}
+            choice = self._reselect(repo, run['head_sha'], sha, tools.get('selection'))
+            fields['tools'] = {**tools, 'selection': choice}
+        self.runs.update_run(run_id, head_sha=sha, **fields)
         return sha
 
     def _build(self, run_id, payload, spec, folder, control, integrate=True):
@@ -2058,7 +2764,7 @@ class Orchestrator:
                     'text': clip(result.text, 20000), 'files': files, 'commit': sha,
                     'unplanned': [f for f in files if f not in planned]})
                 if integrate:
-                    self.runs.update_run(run_id, head_sha=sha)
+                    self._advance(run_id, folder, sha)
                 now = self._step(run_id, lot=spec['lot'])
                 for lot in spec.get('with', ()):   # same call, same commit: said on each, counted once
                     own = {f.replace('\\', '/') for f in next(s for s in run['plan'] if s['lot'] == lot)['files']}
@@ -2170,17 +2876,22 @@ class Orchestrator:
 
     def _planned(self, run, folder):
         """(approved commands, catalogue tools) to run in this checkout."""
-        return ([found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])],
-                [(check['argv'], check['name']) for check in self._checks(run)])
+        commands = [found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])]
+        if _automatic(run):
+            commands = _targeted(folder, commands, (run['tools'] or {}).get('selection'))
+        return commands, [(check['argv'], check['name']) for check in self._checks(run)]
 
     def _verify(self, run, control, watch):
-        """Tests of the changed version: the related ones first, everything next, then who broke what."""
+        """Check the changed version at the retained scope, then compare failures with the origin."""
         folder = self._checkout(run['id'], run['head_sha'])
         commands, tools = self._planned(run, folder)
         try:
             with Enclosure(folder, run['root']) as box:
                 return self._verify_in(box, run, folder, commands, tools, control, watch)
         except NoWalls as exc:
+            if self._again(run) is not None:
+                self.runs.event(run['id'], f'Reprise impossible dans l’enceinte : {redact_secrets(str(exc))}.')
+                return run['tests']['results']
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
 
     def _asked(self, run, commands):
@@ -2206,6 +2917,7 @@ class Orchestrator:
         try:
             self._checkout(run['id'], run['base_sha'])
             first = run_commands(folder, [(argv, None)], control.event, watch)[0]      # its own walls: these hold the other version
+            result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
         finally:
             self._checkout(run['id'], run['head_sha'])
         then = 0 if first['status'] == 'passed' else findings(url, first['output'])
@@ -2230,6 +2942,7 @@ class Orchestrator:
                 try:
                     self._checkout(run['id'], run['base_sha'])
                     first = run_commands(folder, [(words, None)], control.event, watch)[0]      # its own walls, as in _already_said
+                    result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
                 finally:
                     self._checkout(run['id'], run['head_sha'])
                 known = {'base': run['base_sha'], 'words': said, 'status': first['status'], 'duration_s': first.get('duration_s'),
@@ -2257,16 +2970,24 @@ class Orchestrator:
 
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
         again = self._again(run)
+        asked = self._asked(run, commands)
+        if again is not None:
+            # A command no longer available on this copy stays incomplete, even if discovery returned nothing.
+            again &= {' '.join(argv) for argv in commands} | {' '.join(argv) for argv, _ in asked}
         # Acquired for this very version: kept as they are, never run a second time.
         results = [] if again is None else [r for r in run['tests']['results'] if r['command'] not in again]
         # The whole suite was the form stopped, the related tests had passed: only the whole suite runs again.
         whole = set() if again is None else {r['command'] for r in self._cut(run) if not r.get('partial')}
         before = {r['command']: r for r in run['baseline'] or []}
+        legacy = _provenance(run) == 'inconnue'
+        choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
         for argv in commands:
             if again is not None and ' '.join(argv) not in again:
                 continue
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
-            related = [] if ' '.join(argv) in whole else self._related(run, folder, argv)
+            related = self._related(run, folder, argv) if legacy and ' '.join(argv) not in whole else []
+            targeted = _is_targeted(argv, choice)
+            trials = []
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
                 result = self._sure(run, folder, words, control, watch, old, box)
@@ -2275,13 +2996,17 @@ class Orchestrator:
                 if result['status'] == 'timeout':
                     self._origin(run, folder, words, old, result, control, watch)   # the whole suite would only stop too
                 elif partial and not result.get('nouveaux'):
+                    trials.append(outcome_text([{**result, 'argv': words, 'partial': True}]))
                     continue   # nothing broken nearby: only the whole suite proves it
-                results.append({**result, 'command': ' '.join(argv), **({'partial': True} if partial else {})})
+                # The general key still identifies a legacy command on resume. Keep the actual words separately.
+                results.append({**result, 'command': ' '.join(argv), 'argv': words,
+                                **({'essais': trials + result.get('essais', [])} if trials else {}),
+                                **({'partial': True} if partial or targeted else {})})
                 break
-        for argv, url in self._asked(run, commands):
+        for argv, url in asked:
             if again is not None and ' '.join(argv) not in again:
                 continue
-            self.runs.event(run['id'], f'Vérification demandée par une IA, lancée sur une copie isolée : {" ".join(argv)[:300]}')
+            self.runs.event(run['id'], f'Vérification demandée par une IA sur une copie isolée : {" ".join(argv)[:300]}')
             result = self._sure(run, folder, argv, control, watch, box=box)
             if result['status'] == 'timeout':      # never measured before the mission: nothing to compare with
                 self._origin(run, folder, argv, {}, result, control, watch)
@@ -2308,9 +3033,11 @@ class Orchestrator:
         limit = min(TEST_TIMEOUT_S, max(120, 10 * usual)) if usual else TEST_TIMEOUT_S
         again = run_commands(folder, [(words, None)], control.event, watch, limit, box)[0]
         if again['status'] != 'passed':
-            return again if again.get('failed') else first
+            if again.get('failed'):
+                return {**again, 'essais': ['Premier essai — ' + outcome_text([first])]}
+            return {**first, 'comparaisons': ['Nouvel essai — ' + outcome_text([again])]}
         self.runs.event(run['id'], f'« {" ".join(words)[-80:]} » a échoué puis réussi sans changement : incident, pas un défaut.')
-        return {**again, 'incident': first['output'][-500:]}
+        return {**again, 'incident': first['output'][-500:], 'essais': ['Premier essai — ' + outcome_text([first])]}
 
     def _related(self, run, folder, argv):
         """Test files that were changed or that name a changed file, to know early that something broke.
@@ -2331,26 +3058,33 @@ class Orchestrator:
         found = []
         for name in tests:
             text = (folder / name).read_text(encoding='utf-8', errors='replace')
-            if name in changed or any(re.search(rf'\b{re.escape(word)}\b', text) for word in words):
+            if name in changed or _names_any(text, words):
                 found.append(name)
         return found if len(found) <= min(25, len(tests) // 4) else []
 
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
         failed, head_ = set(result['failed']), pytest_head(argv)
-        known = failed & set(old.get('failed', ()))
+        known = failed & set(old.get('failed', ())) if old.get('status') == 'failed' else set()
         if head_ and failed != known:
-            files = sorted({name.split('::')[0] for name in failed})
-            folder = self._checkout(run['id'], run['base_sha'])
-            present = [f for f in files if (folder / f).is_file()]
-            if present:
-                first = run_commands(folder, [([*head_, '-q', SAME_ROOT, *present], None)], control.event, watch)[0]
-                known |= failed & set(first.get('failed', ()))
-            left = sorted(failed - known)
-            folder = self._checkout(run['id'], run['head_sha'])
+            files = sorted({name.split('::')[0] for name in failed - known})
+            try:
+                folder = self._checkout(run['id'], run['base_sha'])
+                present = [f for f in files if _test_path(folder, f)]
+                if present:
+                    first = run_commands(folder, [([*head_, '-q', SAME_ROOT, *present], None)], control.event, watch)[0]
+                    result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
+                    if first['status'] == 'failed':
+                        known.update(n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
+            finally:
+                folder = self._checkout(run['id'], run['head_sha'])
+            present = {f for f in files if _test_path(folder, f)}
+            left = sorted(n for n in failed - known if n.split('::')[0] in present)
             alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
+            if alone:
+                result.setdefault('comparaisons', []).append('Relance isolée — ' + outcome_text([alone]))
             unstable = left if alone.get('status') == 'passed' else (
-                sorted(set(left) - set(alone['failed'])) if alone.get('failed') else [])
+                sorted(set(left) - set(alone['failed'])) if alone.get('status') == 'failed' and alone.get('failed') else [])
         elif not head_ and old.get('status') != 'failed':
             known, unstable = set(), []
         else:
@@ -2398,27 +3132,26 @@ class Orchestrator:
         step = self._step(run_id, 'tests')
         if run['tests'] is not None and run['tests'].get('commit') == run['head_sha'] and not run['tests'].get('reprise'):
             return
+
+        def record(results, skipped=''):
+            detail = verification_detail(run, [] if skipped else results, skipped=skipped)
+            self.runs.update_step(step['id'], detail=detail, **({'state': 'skipped'} if skipped else {}))
+            self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': results})
+            self.runs.event(run_id, 'Vérifications — ' + detail['text'])
+
         if not run['commands'] and not self._checks(run) and not self._asked(run, []):
-            self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': []})
-            self.runs.update_step(step['id'], state='skipped', detail={
-                'text': 'Aucune commande de vérification autorisée : résultat non testé.'})
+            record([], 'Aucune commande de vérification autorisée, résultat non testé.')
             return
-        if run['head_sha'] == run['base_sha']:
-            self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': [
-                r for r in run['baseline'] or [] if r['status'] != 'ready']})
-            self.runs.update_step(step['id'], state='skipped', detail={
-                'text': 'Aucun fichier modifié : les tests donneraient le même résultat qu’avant.'})
+        unchanged = run['head_sha'] == run['base_sha']
+        if not unchanged and _provenance(run) != 'inconnue':
+            unchanged = self._test_diff(self._repo(run_id), run['base_sha'], run['head_sha']) == ''
+        if unchanged:
+            record([r for r in run['baseline'] or [] if r['status'] != 'ready'],
+                   'Aucun fichier modifié, tests non relancés.')
             return
         with self._running(step):
             self.runs.update_step(step['id'], agent='local')
-            results = self._verify(run, control, self._watch(step['id']))
-            self.runs.update_run(run_id, tests={'commit': run['head_sha'], 'results': results})
-            self.runs.update_step(step['id'], detail={'text': outcome_text(results), 'results': results})
-            good = sum(r['status'] == 'passed' for r in results)
-            self.runs.event(run_id, ('Tests après modification : aucun test trouvé, rien n’a été lancé.' if not results else
-                                     f'Tests après modification : {good} commande{"s" * (good > 1)} sur {len(results)} sans échec.')
-                            + ''.join(f' {words} : {len(names)}.' for key, words in KNOWN_FAILURES.items()
-                                      if (names := [n for r in results for n in r.get(key, ())])))
+            record(self._verify(run, control, self._watch(step['id'])))
 
     def _diff(self, run):
         repo = self._repo(run['id'])
@@ -2637,7 +3370,7 @@ class Orchestrator:
     @staticmethod
     def _incomplete(run):
         """What stays locked while a verification could not go to its end, apart from the defects a correction addresses."""
-        return [f'{r["command"]} : vérification incomplète, {cut_text(r)}.' for r in Orchestrator._cut(run)]
+        return [f'{actual_command(r)} : vérification incomplète, {cut_text(r)}.' for r in Orchestrator._cut(run)]
 
     def check_only(self, run):
         """True when nothing is left but an incomplete verification of a version the control approved without a blocking point:
@@ -2783,7 +3516,7 @@ class Orchestrator:
             nth = len((step['detail'] or {}).get('defauts', [])) + 1      # of the mission, a resume does not start again at one
             sha = self._commit(repo, files, f'Correction {nth}\n\nRéalisée par {agent.label}, '
                                f'mission {run_id[:8]}.', normalized=True)
-            self.runs.update_run(run_id, head_sha=sha, corrections=number)
+            self._advance(run_id, repo, sha, corrections=number)
             before = step['detail'] or {}
             earlier = before.get('text', '')
             self.runs.update_step(step['id'], detail={
@@ -2839,15 +3572,24 @@ class Orchestrator:
             self.runs.update_step(step['id'], detail={'text': message})
         return 'delivered', message
 
-    def set_commands(self, run_id, commands):
-        """Replace the approved commands of a paused run; they are measured again."""
+    def set_commands(self, run_id, commands, personnelles=None):
+        """Replace the approved commands of a paused run; they are measured again.
+        ``personnelles`` None: other commands are the user's own, the same ones keep where they came from."""
         commands = [[str(a) for a in argv] for argv in commands]
         if any(not argv or not argv[0].strip() for argv in commands):
             raise ValueError('Commande de vérification vide.')
         with self.runs.lock(run_id):
-            if self.runs.run(run_id)['state'] not in ('queued', 'suspended', 'attention'):
+            run = self.runs.run(run_id)
+            if run['state'] not in ('queued', 'suspended', 'attention'):
                 raise ValueError('Suspendez d’abord la mission.')
-            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None)
+            tools = dict(run['tools'] or {})
+            if commands == [AUTO]:
+                personnelles = False          # discovery, not a command of anyone's
+            elif personnelles is None:
+                personnelles = True if commands != run['commands'] else tools.get('commandes_personnelles')
+            if personnelles is not None:
+                tools['commandes_personnelles'] = bool(personnelles)
+            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None, tools=tools)
             step = self._step(run_id, 'baseline')
             if step:
                 self.runs.update_step(step['id'], state='pending', detail=None)
@@ -3030,6 +3772,10 @@ class Orchestrator:
                                      + (', '.join(files[:5]) or 'plusieurs fichiers') + '. Rien n’a été modifié. Demandez au coordinateur '
                                      'de reprendre ce travail sur la version actuelle.') from None
                 joined = {**run, 'base_sha': base, 'head_sha': self._git(repo, 'rev-parse', 'HEAD').strip()}
+                if _automatic(run):
+                    tools = run['tools'] or {}
+                    choice = self._reselect(repo, run['head_sha'], joined['head_sha'], tools.get('selection'))
+                    joined['tools'] = {**tools, 'selection': choice}
                 try:
                     results = self._verify(joined, control, lambda _text=None: None) if run['commands'] or self._checks(run) else []
                 except Stopped:
@@ -3043,13 +3789,15 @@ class Orchestrator:
                     raise ValueError('Réunis, vos changements récents et la mission n’ont pas pu être vérifiés jusqu’au bout : '
                                      'vérification incomplète. Rien n’a été modifié. ' + clip(' '.join(cut), 500))
                 self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
-                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'],
+                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'], tools=joined['tools'],
                                      review={**run['review'], 'commit': joined['head_sha'], 'avant_reunion': run['head_sha']},
                                      accepted=run['accepted'] and {**run['accepted'], 'commit': joined['head_sha']})
+                detail = verification_detail(joined, results)
+                if step := self._step(run_id, 'tests'):
+                    self.runs.update_step(step['id'], detail=detail)
                 files = self._git(repo, 'diff', '--name-only', '-z', base, joined['head_sha']).split('\0')
                 Path(run['report']).write_text(self.report(run_id, self._framing(run['framing_id'])['payload'], [f for f in files if f]), encoding='utf-8')
-                self.runs.event(run_id, 'Réuni aux changements récents du projet sur une copie, puis vérifié de nouveau : '
-                                + (outcome_text(results).replace('\n', ' ; ') or 'aucun test autorisé') + '.')
+                self.runs.event(run_id, 'Réunion avec les changements récents du projet — ' + detail['text'])
             finally:
                 remove_tree(self._dir(run_id))
 
@@ -3133,8 +3881,10 @@ class Orchestrator:
     @staticmethod
     def shown_command(run, result):
         """The command really run, exact and ready to copy, without the folders of this PC."""
-        known = [*run['commands'], *(c['argv'] for c in (run['tools'] or {}).get('checks', [])), *([result['argv']] if result.get('argv') else [])]
-        argv = next((list(a) for a in known if ' '.join(a) == result['command']), None)
+        if result.get('partial') and not result.get('argv') and SAME_ROOT not in result['command']:
+            return actual_command(result)
+        known = [*run['commands'], *(c['argv'] for c in (run['tools'] or {}).get('checks', []))]
+        argv = result.get('argv') or next((list(a) for a in known if ' '.join(a) == result['command']), None)
         if argv is None:       # recorded before its words were kept: every folder goes, whatever it is
             return redact_secrets(re.sub(r'[A-Za-z]:\\(?:[^\\\n"]+\\)+', '', result['command'].replace(run['root'] + os.sep, '')))
         inside = [str(a).replace(run['root'] + os.sep, '') for a in argv]
@@ -3162,6 +3912,8 @@ class Orchestrator:
     @staticmethod
     def _verdict(run, result):
         """What a check said, understandable without the report, which stays on this PC."""
+        if result.get('enceinte') or collected_only(result) or result['status'] == 'error' and result.get('code') is None:
+            return _outcome(result)
         if result['status'] == 'passed':
             return 'réussi'
         if timed_out(result):
@@ -3306,15 +4058,42 @@ class Orchestrator:
             lines += ['', '### Critères', ''] + [f'- {c["criterion"]} : **{states[c["status"]]}**. {c["evidence"]}'
                                                  for c in sorted(review['criteria'], key=lambda c: c['status'] == 'met')]
         lines += ['', '## Tests', '']
-        results = (run['tests'] or {}).get('results', [])
+        checks = {s['kind']: s['detail'] or {} for s in steps if s['kind'] in ('baseline', 'tests')}
+        if run['baseline'] is not None:
+            baseline = checks.get('baseline', {})
+            text = baseline.get('text') if baseline.get('resume') else outcome_text(run['baseline'])
+            lines += ['### Avant modification', '', text or 'Aucun lancement enregistré.', '']
+        lines += ['### Résultat de la mission', '']
+        detail = checks.get('tests', {})
+        tests = run['tests'] or {}
+        results = tests.get('results')
+        if tests.get('commit', run['head_sha']) != run['head_sha'] or not isinstance(results, list):
+            choice = (run['tools'] or {}).get('selection')
+            if _automatic(run) and _valid_choice(choice):
+                lines.append('Sélection prévue — ' + choice['raison'])
+            lines.append('Aucun résultat enregistré pour cette version, lancement non établi.')
+            results = []
+        elif detail.get('commit') == run['head_sha'] and detail.get('resume'):
+            lines.append(detail['resume'])
+            if detail.get('sans_relance'):     # unchanged: the retained baseline was not run again
+                results = []
+        else:
+            skipped = ''
+            if run['commands'] and run['head_sha'] == run['base_sha'] and not results:
+                skipped = 'Aucun fichier modifié, tests non relancés.'
+            lines.append(verification_detail(run, results, skipped=skipped)['resume'])
         before = {r['command']: r for r in run['baseline'] or []}
 
         def told(r):
             said, left_out, why = tally(r)
             old = before.get(r['command'], {})
+            if collected_only(old) or r.get('partial') and r.get('argv') != old.get('argv'):
+                old = {}
             was = tally(old)[0] if old.get('status') in ('passed', 'failed') else ''
-            word = {'passed': 'réussi', 'failed': 'échec'}.get(r['status'], r['status'])
-            return ''.join(['- `', r['command'], f'` : {word} en {r["duration_s"]:.0f} s', f', {said}' if said else '',
+            duration = f' en {r["duration_s"]:.0f} s' if launched(r) and isinstance(r.get('duration_s'), (int, float)) else ''
+            return ''.join([*(f'- {trial}\n' for trial in r.get('essais', [])),
+                            '- `', actual_command(r), f'` : {_outcome(r)}{duration}', f', {said}' if said else '',
+                            *(f'\n  - {trial}' for trial in r.get('comparaisons', [])),
                             f'\n  - Avant la mission : {was}' if was and was != said else '',
                             '\n  - Des tests échouaient avant et réussissent maintenant. Si la mission ne touche pas leur code, '
                             'ils sont instables.' if old.get('status') == 'failed' and r['status'] == 'passed' else '',
@@ -3323,11 +4102,7 @@ class Orchestrator:
         lines += [told(r)
                   + ''.join(f'\n  - {words} : ' + ', '.join(f'`{n}`' for n in r[key])
                             for key, words in KNOWN_FAILURES.items() if r.get(key))
-                  for r in results] or ['Aucun fichier modifié : tests non relancés.' if run['commands'] and
-                                        run['head_sha'] == run['base_sha'] else
-                                        'Aucune commande autorisée : **résultat non testé**.']
-        if results and all(r.get('tool') for r in results):
-            lines.append('Aucun test du projet autorisé : seuls les outils du catalogue ont été lancés.')
+                  for r in results]
         points = self.reliability(run_id)
         if points:
             words = {fiabilite.CRITICAL: 'Critique', fiabilite.CHECK: 'À lire', fiabilite.CONFIRMED: 'Confirmé'}

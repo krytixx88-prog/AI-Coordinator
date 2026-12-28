@@ -571,20 +571,55 @@ class CoordinationService:
 
     def commands(self, project_id: str, root: str) -> str:
         """Commandes déjà approuvées pour ce projet, sinon une suggestion."""
-        from orchestrator import detect_commands
+        return self.suggestion(project_id, root)[0]
 
+    def _saved_commands(self, project_id: str) -> tuple[list[list[str]] | None, bool]:
+        """(commandes enregistrées ou None, personnelles ?). Un ancien enregistrement sans provenance est personnel."""
         try:
             saved = json.loads(self._commands_path().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
-        argv = saved.get(project_id)
+        entry = saved.get(project_id) if isinstance(saved, dict) else None
+        if isinstance(entry, dict):
+            argv = entry.get("commandes")
+            if not (isinstance(argv, list) and all(isinstance(a, list) and a and all(isinstance(s, str) for s in a)
+                                                  and a[0].strip() for a in argv)):
+                # Une commande identifiée comme personnelle mais illisible laisse le champ à corriger.
+                return None, entry.get("origine") == "personnelle"
+            return argv, entry.get("origine") != "automatique"
+        return (entry, True) if isinstance(entry, list) else (None, False)
+
+    def commande_illisible(self, project_id: str) -> bool:
+        """Une liste vide peut être un choix explicite. Seule une entrée personnelle invalide est signalée."""
+        return self._saved_commands(project_id) == (None, True)
+
+    def suggestion(self, project_id: str, root: str) -> tuple[str, bool]:
+        """(texte du champ prérempli, commande personnelle ?). Une commande personnelle n'est jamais remplacée ici."""
+        from orchestrator import detect_commands
+
+        argv, personnelle = self._saved_commands(project_id)
+        if argv is None and personnelle:
+            return "", True
         pret = self.tests_prets(project_id, root)
-        if pret and pret["ready"] and argv in (None, pret["demandees"]):
+        if pret and pret["ready"] and not personnelle and argv in (None, pret["demandees"]):
             argv = pret["commands"]       # essayée à l'instant : elle démarre
         if argv is None:
             # Un projet encore sans tests : ceux que la mission créera seront cherchés après coup.
-            argv = detect_commands(root) or [["auto"]]
-        return " && ".join(self._join(a) for a in argv)
+            argv, personnelle = detect_commands(root) or [["auto"]], False
+        return " && ".join(self._join(a) for a in argv), personnelle
+
+    def _personnelle(self, project_id: str, root: str | None, parsed: list[list[str]],
+                     suggestion: tuple[str, bool] | None) -> bool:
+        """Provenance de ce qui est confirmé : la suggestion préremplie gardée telle quelle garde la sienne,
+        toute autre saisie est celle de l'utilisateur. « auto » reste la découverte automatique."""
+        if parsed == [["auto"]]:
+            return False
+        if suggestion is None:
+            if root is None:
+                return True               # rien à comparer : la prudence garde le choix de l'utilisateur
+            suggestion = self.suggestion(project_id, root)
+        texte, personnelle = suggestion
+        return bool(personnelle) or parsed != self.parse_commands(texte)
 
     def preparer_tests(self, project_id: str, root: str) -> dict | None:
         """Pendant la réflexion : les tests démarrent-ils, et avec quelle commande ? Sans IA, sur une copie."""
@@ -592,13 +627,21 @@ class CoordinationService:
         from enclosure import NoWalls
         from orchestrator import Stopped
 
-        demandees = self.parse_commands(self.commands(project_id, root))
+        texte, personnelle = self.suggestion(project_id, root)
+        demandees = self.parse_commands(texte)
         if not demandees or demandees == [["auto"]]:
             return None
         try:
-            self._prets[project_id] = self.engine.prepare(root, demandees, self._reflection) | {"demandees": demandees}
+            pret = self.engine.prepare(root, demandees, self._reflection)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, NoWalls, Stopped):
             return None                   # rien d'affirmé : la mission fera cette vérification elle-même
+        if personnelle and pret["commands"] != demandees:
+            # La vôtre ne démarre pas : celle du projet est seulement nommée, jamais substituée sans votre accord.
+            autre = " && ".join(self._join(a) for a in pret["commands"])
+            pret = pret | {"commands": demandees, "ready": False, "collected": 0,
+                           "reason": f"la commande que vous avez choisie ne démarre pas ; celle du projet démarrerait : "
+                                     f"« {autre} ». Elle n'est pas appliquée sans votre accord."}
+        self._prets[project_id] = pret | {"demandees": demandees}
         return self.tests_prets(project_id, root)
 
     def tests_prets(self, project_id: str, root: str, commands: str | None = None) -> dict | None:
@@ -629,9 +672,12 @@ class CoordinationService:
             result.append(list(lexer))
         return result
 
-    def confirm(self, framing_id: str, project_id: str, root: str, commands: str) -> str:
-        """Confirme le cadrage, prépare la mission et la démarre."""
+    def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
+                suggestion: tuple[str, bool] | None = None) -> str:
+        """Confirme le cadrage, prépare la mission et la démarre. ``suggestion`` : (texte, personnelle) préremplis à l'écran."""
         parsed = self.parse_commands(commands)
+        if not parsed and self.commande_illisible(project_id):
+            raise ValueError("Commande de tests personnelle illisible. Indiquez une commande ou saisissez « auto ».")
         existing = self.runs.run_for_framing(framing_id)
         if existing:
             return existing["id"]
@@ -653,8 +699,9 @@ class CoordinationService:
         tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"])
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
+        tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
         run_id = self.engine.create(framing_id, root, parsed, tools)
-        self._remember(project_id, parsed)
+        self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
             self.runs.event(run_id, f"Au départ de la mission, {distant[1]}. Elle part de la version de ce PC.")
         self.start(run_id)
@@ -678,7 +725,8 @@ class CoordinationService:
             answers[number] = label
         self._save("choix.json", framing["id"], answers)
 
-    def validate(self, framing_id: str, project_id: str, commands: str) -> None:
+    def validate(self, framing_id: str, project_id: str, commands: str,
+                 suggestion: tuple[str, bool] | None = None) -> None:
         """Valide le référentiel proposé, sans créer de mission ni toucher au projet."""
         parsed = self.parse_commands(commands)
         framing = next(f for f in self.store.framings(project_id) if f["id"] == framing_id)
@@ -690,7 +738,7 @@ class CoordinationService:
         elif framing["decision"] != "approved":
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         if parsed:
-            self._remember(project_id, parsed)
+            self._remember(project_id, parsed, self._personnelle(project_id, None, parsed, suggestion))
 
     def checks(self, project_id: str | None, root: str) -> dict:
         """Tests du projet : approuvés ou seulement proposés, et dernier résultat mesuré."""
@@ -734,19 +782,32 @@ class CoordinationService:
         parsed = self.parse_commands(commands)
         if not parsed:
             raise ValueError("Aucune commande de tests indiquée.")
-        self._remember(project_id, parsed)
+        self._remember(project_id, parsed, parsed != [["auto"]])     # enregistrée explicitement : son choix
 
-    def _remember(self, project_id: str, commands: list[list[str]]) -> None:
-        self._save("verifications.json", project_id, commands)
+    def _remember(self, project_id: str, commands: list[list[str]], personnelle: bool = False) -> None:
+        """Mémorise les commandes avec leur provenance : une commande personnelle n'est jamais remplacée ensuite."""
+        self._save("verifications.json", project_id,
+                   {"commandes": commands, "origine": "personnelle" if personnelle else "automatique"})
 
     def run_commands(self, run_id: str) -> str:
-        return " && ".join(self._join(a) for a in self.runs.run(run_id)["commands"])
+        """Le champ de remplacement en pause doit garder la commande autorisée, même après un ciblage."""
+        from orchestrator import actual_command, launched
+
+        run = self.runs.run(run_id)
+        if run.get("state") in ("suspended", "attention"):
+            return " && ".join(self._join(a) for a in run["commands"])
+        if run.get("state") == "running":    # ce libellé reste affiché jusqu'au prochain changement d'état
+            return "voir les étapes de vérification et le journal d’activité"
+        results = (run.get("tests") or {}).get("results") or []
+        return " && ".join(actual_command(r) for r in results if launched(r) and not r.get("tool"))
 
     def change_commands(self, run_id: str, text: str) -> None:
         """Remplace les tests d'une mission en pause, puis la reprend."""
         parsed = self.parse_commands(text)
         self.engine.set_commands(run_id, parsed)
-        self._remember(self.runs.run(run_id)["project_id"], parsed)
+        run = self.runs.run(run_id)
+        # Une autre commande devient personnelle ; la même garde sa provenance (inconnue : personnelle, par prudence).
+        self._remember(run["project_id"], parsed, (run["tools"] or {}).get("commandes_personnelles", True))
         self.start(run_id)
 
     def executing(self, run_id: str) -> bool:
@@ -1075,8 +1136,9 @@ class CoordinationService:
             raise ValueError("Aucune commande de tests indiquée.")
         self._reflection.clear()
         self.refresh_history(root)
+        personnelle = self._personnelle(project_id, root, parsed, None)     # avant la mesure, qui peut changer la suggestion
         measure = self.engine.measure(root, parsed, self._reflection, watch)
-        self._remember(project_id, parsed)
+        self._remember(project_id, parsed, personnelle)
         self._save("mesures.json", project_id, measure)
         return measure
 
@@ -1883,8 +1945,11 @@ class CoordinationService:
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""
-        review, results = run["review"] or {}, (run["tests"] or {}).get("results", [])
-        reussis = max((int(n) for r in results for n in re.findall(r"\b(\d+) passed", r["output"] or "")), default=0)   # une suite peut en contenir une autre
+        from orchestrator import launched
+
+        review = run["review"] or {}
+        results = [r for r in (run["tests"] or {}).get("results") or [] if launched(r)]
+        reussis = max((int(n) for r in results for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)   # une suite peut en contenir une autre
         issues = review.get("issues", [])
         criteres = review.get("criteria", [])
         return {"tests": reussis or None, "verifications": sum(r["status"] == "passed" for r in results), "lancees": len(results),
@@ -1896,6 +1961,10 @@ class CoordinationService:
     @staticmethod
     def verification(run: dict, result: dict) -> str:
         """Le nom d'une vérification tel que l'utilisateur le comprend ; sa commande exacte reste dans les détails."""
+        from orchestrator import collected_only
+
+        if collected_only(result):
+            return "Collecte préalable"
         command = result["command"].lower()
         if result.get("tool") and result["tool"].lower() != "compileall":
             return f"Analyse du code ({result['tool']})"
@@ -2285,8 +2354,21 @@ class CoordinationService:
 
     def explication(self, run: dict, steps: list[dict], step: dict) -> tuple[str, str, str] | None:
         """Un échec en quatre réponses : nouveau ou non, corrigé ou non, la mission continue-t-elle, dois-je agir. Faits enregistrés seulement."""
+        from orchestrator import collected_only, cut_text, launched, slower, timed_out
+
         detail = step["detail"] or {}
-        rates = [r for r in detail.get("results", []) if r["status"] not in ("passed", "ready")]
+        results = detail.get("results") or []
+        rates = [r for r in results if r["status"] not in ("passed", "ready")]
+        if step["state"] in ("completed", "skipped") and detail.get("resume") and step["kind"] in ("baseline", "tests"):
+            if rates and all(not launched(r) for r in rates):
+                collecte = any(collected_only(r) and r["status"] in ("failed", "timeout") for r in rates)
+                titre = "Collecte incomplète" if collecte else "Lancement impossible"
+                return titre, "status_alert", detail["text"]
+            if not rates and not any(launched(r) for r in results):
+                titre = "Collecte préalable" if results else "Aucun nouveau lancement"
+                return titre, "status_wait", detail["text"]
+            if step["kind"] == "baseline" and any(timed_out(r) for r in rates):
+                return "Vérification incomplète", "status_alert", detail["text"]
         demande = detail.get("verdict") == "changes"
         if step["state"] != "completed" or not rates and not demande:
             return None
@@ -2301,8 +2383,6 @@ class CoordinationService:
             "Si nécessaire, une correction automatique suivra. " if etat == "running" else "")
         if demande:
             return ("Corrections demandées", "status_wait", f"Le contrôle a relevé des points à corriger. {correction}{suite}")
-        from orchestrator import cut_text, slower, timed_out
-
         verdicts = [(r, self.engine._verdict(run, r)) for r in rates]
         neufs = [r for r, v in verdicts if r.get("nouveaux") or "de plus" in v and not v.startswith("aucun")]
         lents = [r for r in rates if slower(r)]
