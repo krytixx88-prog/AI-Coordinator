@@ -866,3 +866,22 @@ Consolidation du mécanisme adaptatif existant, rattachée à G3 et aux acquis G
 - Présenter à l'utilisateur une synthèse simple : objectif, état prouvé, écart restant, action effective, raison d'une attente ou d'un arrêt. Détails et historique en diagnostic ; intervention humaine uniquement lorsque nécessaire.
 
 Qualification à rattacher aux scénarios et métriques existants, sans nouvelle campagne artificielle systématique : zéro action dupliquée sur un événement rejoué ; zéro appel IA sans changement pertinent dans le scénario stable ; zéro dépassement des autorisations ; aucune régression masquée ; convergence mesurée par critères satisfaits, récurrence des défauts, corrections, durée, jetons et interventions par résultat accepté. Comparer à des missions réelles comparables, documenter les limites des échantillons. Les seuils de stabilité et de rentabilité doivent être justifiés par les mesures, non imposés arbitrairement. État : exigence validée, réalisation et efficacité non attestées par cette inscription.
+
+#### Cas pilote : mission 009, G2 (`b594affa`, 28 décembre 2026)
+
+Relevés pour les lots existants, sans nouveau mécanisme. Preuve : enregistrements de la mission, code livré, fonctions rejouées sur une copie des données.
+
+| Écart | Cause établie | État |
+|---|---|---|
+| Trois fichiers de tests modifiés jamais exécutés | Une commande personnelle limitée à `test_decision.py` remplaçait toute sélection | **Corrigé** : la commande reste telle quelle, les tests du changement s’y ajoutent et c’est dit. Rejoué sur G2 : les fichiers oubliés sont retrouvés |
+| Choix automatique de 37 fichiers sur 42 pour le périmètre de G3 | Un module central atteint presque tout par imports indirects | **Corrigé** : 14 fichiers directement liés, limite déjà en usage ; suite entière gardée aux jalons et changements critiques, tests écartés annoncés |
+| 20 échecs « déjà présents » dans `test_decision.py`, recomparés à chaque tour | L’enceinte : le même code passe hors enceinte (1280 réussis). Mécanisme précis non établi | Moteur : garder la comparaison à l’origine pour tous les tours d’une mission |
+| Corrections presque aussi coûteuses que la réalisation (4,5 M jetons lus contre 5,0 M) | Deux tours, chacun relisant le contexte ; une même demande revenue | Moteur : transmettre à la correction les constats et fichiers visés seulement |
+| Approuvée avec deux critères « non vérifiés » | L’accord du contrôleur n’est pas distingué d’une preuve d’exécution | Structure l’affiche déjà « à vérifier » ; moteur : exécuter le contrôle manquant avant une correction ou l’accord |
+| G2 réalisé sans G1, même affichage réécrit deux fois | Départ de `developpement` alors qu’un lot fini attendait sur sa branche | Base réunie ; moteur : signaler au cadrage une branche locale en avance sur les mêmes fichiers |
+| Durée restante « Inconnue » en début de mission | Durées de tests trop dispersées, toutes portées confondues (rapport 7) | Moteur : comparer à portée de tests égale |
+| Étape courante confiée à Opus | Trois refus successifs de Sonnet au contrôle | Observation unique, aucune règle tirée |
+
+**Applicable dès maintenant :** faire partir une mission d’une base qui contient les lots finis ; dire au cadrage ce qui est reporté ; ne contrôler que sur un événement nouveau (résultat, échec, intégration, quota).
+
+**Convergence G1, G2, G3 :** `convergence/g1-g2` réunit G1, G2 et cette documentation. G3 doit partir de cette base ; s’il part de `developpement`, `src/ai_coordinator_gui/services/coordination.py` est le point de contact à relire. Ensuite : essais des fichiers touchés par la réunion, une seule suite complète au jalon, puis intégration sur accord.

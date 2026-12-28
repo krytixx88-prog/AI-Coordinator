@@ -1327,6 +1327,32 @@ def _reach(users, starts):
     return distance
 
 
+def _nearby_limit(total):
+    """How many test files still count as « related » in a suite of this size; None: small enough to run them all."""
+    return min(25, total // 4) if total >= 10 else None
+
+
+def _uncovered(commands, tests):
+    """The test files that these commands never run whole. A command that is not pytest, or that runs it on
+    everything, covers them all: nothing is guessed about it."""
+    left = set(tests)
+    for argv in commands:
+        head_ = pytest_head(argv)
+        if head_ is None:
+            continue
+        words = [str(w).replace('\\', '/') for w in argv[len(head_):]]
+        # Options that take a value: what follows them is not a path.
+        paths = [w for before, w in zip(['', *words], words) if not w.startswith('-')
+                 and before not in ('-k', '-m', '-p', '-c', '-n', '-o', '-W', '--deselect', '--ignore')]
+        if any(w.split('=')[0] in ('-k', '-m', '--lf', '--last-failed', '--collect-only') for w in words):
+            continue        # only a part of what it names; an exclusion written by the user stays theirs
+        if not paths:
+            return []
+        left -= {t for t in left if any(t == (p := path.removeprefix('./').rstrip('/')) or p in ('', '.') or t.startswith(p + '/')
+                                        for path in paths)}
+    return sorted(left) if any(map(pytest_head, commands)) else []
+
+
 def _count(n):
     return f'{n} fichier{"s" if n > 1 else ""} de test'
 
@@ -1414,7 +1440,12 @@ def _decide(project, changed, renamed=(), jalon=False, unknown=False):
         return whole(causes[0][1], len(causes) - 1)
     if not retained:
         return {'portee': 'liees', 'tests': [], 'raison': 'Aucun test à lancer : seule une documentation que rien ne lit a changé.'}
-    far = retained - direct
+    far, limit = retained - direct, _nearby_limit(len(tests))
+    if far and direct and limit is not None and len(retained) > limit:
+        # A central module reaches nearly every test: the milestones and critical changes above run them all.
+        return {'portee': 'liees', 'tests': sorted(direct), 'raison':
+                f'Tests liés : {_count(len(direct))} couvrant directement les fichiers modifiés. {len(far)} atteints seulement par '
+                'des imports indirects, laissés à la suite entière des jalons et des changements critiques.'}
     if far:
         return {'portee': 'elargie', 'tests': sorted(retained), 'raison':
                 f'Portée élargie : {_count(len(retained))} couvrant les fichiers modifiés, dont {len(far)} par des imports indirects.'}
@@ -3140,6 +3171,8 @@ class Orchestrator:
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
         again = self._again(run)
         asked = self._asked(run, commands)
+        beyond = self._complement(run, folder, [*commands, *(argv for argv, _ in asked)])
+        asked = [*asked, *((argv, None) for argv in beyond)]
         if again is not None:
             # A command no longer available on this copy stays incomplete, even if discovery returned nothing.
             again &= {' '.join(argv) for argv in commands} | {' '.join(argv) for argv, _ in asked}
@@ -3175,7 +3208,9 @@ class Orchestrator:
         for argv, url in asked:
             if again is not None and ' '.join(argv) not in again:
                 continue
-            self.runs.event(run['id'], f'Vérification demandée par une IA sur une copie isolée : {" ".join(argv)[:300]}')
+            self.runs.event(run['id'], (
+                'Tests ajoutés à votre commande, qui ne couvre pas tous les fichiers modifiés : ' if argv in beyond else
+                'Vérification demandée par une IA sur une copie isolée : ') + ' '.join(argv)[:300])
             result = self._sure(run, folder, argv, control, watch, box=box)
             if result['status'] == 'timeout':      # never measured before the mission: nothing to compare with
                 self._origin(run, folder, argv, {}, result, control, watch)
@@ -3220,8 +3255,13 @@ class Orchestrator:
             return []
         tracked = self._git(folder, 'ls-files').splitlines()
         tests = [f for f in tracked if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
-        if len(tests) < 10:
+        if _nearby_limit(len(tests)) is None:
             return []
+        return self._nearby(run, folder, tests)[1]
+
+    def _nearby(self, run, folder, tests):
+        """(test files changed by the mission, those and the ones naming a changed file, [] when too many to be « near »)."""
+        limit = _nearby_limit(len(tests))
         changed = self._git(folder, 'diff', '--name-only', '--diff-filter=d', run['base_sha'], run['head_sha']).splitlines()
         words = {PurePosixPath(f).stem for f in changed if f not in tests and len(PurePosixPath(f).stem) > 3}
         found = []
@@ -3229,7 +3269,16 @@ class Orchestrator:
             text = (folder / name).read_text(encoding='utf-8', errors='replace')
             if name in changed or _names_any(text, words):
                 found.append(name)
-        return found if len(found) <= min(25, len(tests) // 4) else []
+        return [t for t in tests if t in changed], found if limit is None or len(found) <= limit else []
+
+    def _complement(self, run, folder, commands):
+        """What a personal command leaves out of this very change: it is kept as it is, and never hides these tests."""
+        if _automatic(run) or not any(map(pytest_head, commands)) or not _uncovered(commands, ['\0']):
+            return []
+        tests = [f for f in self._git(folder, 'ls-files').splitlines() if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
+        changed, near = self._nearby(run, folder, tests)
+        left = [t for t in _uncovered(commands, near or changed) if _test_path(folder, t)]
+        return [[*next(filter(None, map(pytest_head, commands))), '-q', SAME_ROOT, *left]] if left else []
 
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""

@@ -299,7 +299,17 @@ Essais avec IA simulées : 340 réussis avant ces deux ajouts ; ensuite moteur, 
 - Étape trop grande : découpée par un planificateur (2 à 4 parties plus petites, même périmètre, contrôlé sans IA), sinon fichier par fichier ; tout ou rien. Personne du niveau et aucun retour annoncé : seule une étape standard et non sensible peut être découpée en parties économiques.
 - File : une mission confirmée pendant qu'une autre du même projet travaille attend et démarre seule après sa livraison.
 - Enchaînement : elle part du résultat précédent, intégré ou non ; son intégration exige celle de la précédente.
-- G2 : temps restant dit « Inconnu pour l'instant » faute de mesures ; l'avancement dit sa base.
+- G2 : affichages remplacés par ceux de la mission 009, plus précis (voir la convergence).
 - Non fait : poids progressif des résultats dans le choix des IA. Deux règles validées (test_selection) exigent un nombre minimal de résultats ; arbitrage à rendre avant de les changer.
 - Preuves (IA simulées) : suite complète, 1286 réussis, 8 échecs, 2 ignorés. Les 8 venaient de ces ajouts : lecture de la file depuis le service, et appel de découpage pour une étape d’un seul fichier. Code corrigé, essais concernés inchangés ; revérification ciblée après correction : 367 réussis (décision, fiabilité, autonomie, moteur, interface). Suite complète non relancée sur le code corrigé.
-- Installateur `dist/AI-Coordinator-1.3.0rc1-Installation.exe`, SHA-256 `ff67edb3b01373160e99715dd7101872e719ec2c5a5d7b04b32ffa4638443583`. Non installé. Aucun essai réel. Aucune relecture indépendante.
+- Installateur `dist/AI-Coordinator-1.3.0rc1-Installation.exe`, SHA-256 `ff67edb3b01373160e99715dd7101872e719ec2c5a5d7b04b32ffa4638443583`. Installée le 28 décembre ; la mission 009 a tourné dessus et y a déclenché le changement d’approche. File, enchaînement, découpage et seuil : aucun essai réel. Aucune relecture indépendante.
+
+## Convergence G1 et G2 — base pour G3 (28 décembre 2026)
+
+Branche `convergence/g1-g2` : G1, G2 (`b594affa`) et la documentation de `developpement` (69bf785). `main` et `developpement` inchangés.
+
+- Un conflit, `missions_view.py` : affichage de la durée restante réécrit deux fois, version de G2 gardée. Fichiers propres à chaque lot identiques à l’original.
+- Sélection des tests : une commande personnelle ne masque plus les tests du changement ; le choix automatique ne lance plus presque toute la suite pour un module central.
+- Preuves hors enceinte (IA simulées) : réunion, 146 réussis (moteur, télémétrie, interface) ; après la correction de sélection, 565 réussis (moteur, autonomie, fiabilité, décision, documents, contrôle final). Suite complète non lancée, prévue au jalon G1-G2-G3. Aucun essai réel de la version réunie ni relecture indépendante.
+- L’application installée (1.3.0rc1) ne contient ni G2 ni la correction de sélection.
+- [Causes des écarts et suites](docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md#cas-pilote--mission-009-g2-b594affa-28-décembre-2026).

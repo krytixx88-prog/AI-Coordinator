@@ -1245,3 +1245,38 @@ def test_selection_text_explains_what_did_not_run(tmp_path, monkeypatch, case):
         assert ('suite entière non lancée' in text) == (case not in ('arrêt', 'incompatible'))
         assert 'vérification complète' not in text.lower()
     assert service.controle(run)['lancees'] == int(case in ('catalogue', 'arrêt', 'incompatible'))
+
+
+def test_a_central_module_does_not_drag_the_whole_suite_outside_a_milestone(tmp_path):
+    """Mission 009 : the automatic choice of an ordinary change reached 37 test files out of 42."""
+    files = {'coeur.py': 'X = 1\n', 'facade.py': 'import coeur\n', 'test_coeur.py': 'import coeur\n',
+             **{f'test_loin{n}.py': 'import facade\n' for n in range(12)}}
+    root = tree(tmp_path, files)
+    chosen = orchestrator.choisir_tests(root, ['coeur.py'])
+    assert (chosen['portee'], chosen['tests']) == ('liees', ['test_coeur.py'])
+    assert '12 atteints seulement par des imports indirects' in chosen['raison']      # said, never hidden
+    assert len(orchestrator.choisir_tests(root, ['coeur.py'], jalon=True)['tests']) == 13
+    assert orchestrator.choisir_tests(root, ['coeur.py', 'pytest.ini'])['portee'] == 'entiere'
+    # Reached only from afar: they are all there is, they stay.
+    (tmp_path / 'test_coeur.py').unlink()
+    assert len(orchestrator.choisir_tests(root, ['coeur.py'])['tests']) == 12
+
+
+@pytest.mark.parametrize('command, added', [
+    ([*SUGGEREE, 'test_autre.py'], ['test_calc.py', 'test_neuf.py']),
+    ([*SUGGEREE, 'test_calc.py::test_un'], ['test_calc.py', 'test_neuf.py']),
+    ([*SUGGEREE, '-k', 'rapide'], ['test_calc.py', 'test_neuf.py']),
+    ([*SUGGEREE, 'test_calc.py', './test_neuf.py'], []),
+    ([*SUGGEREE, '.'], []), (SUGGEREE, []), ([*SUGGEREE, '--ignore', 'test_calc.py'], []),
+    (['npm', 'test'], []),
+])
+def test_a_personal_command_is_kept_and_never_hides_the_tests_of_the_change(tmp_path, monkeypatch, command, added):
+    """Mission 009 : three changed test files were never run, the saved command named another one."""
+    root = tree(tmp_path, {'calc.py': 'X = 1\n', 'test_calc.py': 'import calc\n', 'test_neuf.py': 'Y = 1\n', 'test_autre.py': 'Z = 1\n'})
+    engine, run = selection_engine(root)
+    run.update(commands=[command], tools={'commandes_personnelles': True}, head_sha='apres')
+    engine._git = lambda _where, *args: 'calc.py\ntest_neuf.py' if args[0] == 'diff' else 'calc.py\ntest_autre.py\ntest_calc.py\ntest_neuf.py'
+    seen = supplied(monkeypatch, {'status': 'passed'}, {'status': 'passed'})
+    results = verify(engine, run, root)
+    assert [argv for _, argv in seen] == [command, *([[*SUGGEREE, '--rootdir=.', *added]] if added else [])]
+    assert run['commands'] == [command] and len(results) == len(seen)
