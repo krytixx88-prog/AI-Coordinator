@@ -264,4 +264,10 @@ Branche locale `lot/selecteur-cadrage`. `developpement` et `main` ne contiennent
 
 **Limites.** L'évaluation d'un outil, le classement de documents hors d'une demande et l'essai de connexion d'Agents IA n'ont pas de sélecteur. Reprise, relais et quota épuisé non essayés en réel.
 
+**Installation, 28 décembre.** Sur accord de l’utilisateur : sauvegarde vérifiée (`avant-1.2.0rc2`, 217 fichiers ; programme rc1, 250 fichiers), rc2 installée, données intactes à l’installation. Retour : `bascule-1.2.0rc2.py retour`. Qualification réelle à mener étape par étape.
+
+**Réserves conservées, à lever avant intégration.**
+1. Seuils choisis sans mesure : moins de 300 caractères avec un fichier nommé ; 8 réponses utilisables sur 10. Contraires à « pas de nouveau seuil arbitraire » ([programme d’excellence](docs/EXCELLENCE_POST_V1.md)) et, pour le second, au poids progressif demandé le 27/12.
+2. Transmission aux fournisseurs gratuits : les cinq IA sont activées, coordinateur automatique. Simulation sur une copie des réglages, sans appel d’IA : protection MXC active, une très petite demande va à OpenCode, une demande courante à Claude ; sans MXC, la demande courante irait à Antigravity (Google). Autorisation donnée par IA dans Agents, sans annonce de cet envoi avant le cadrage : à vérifier.
+
 **Reprise sans Claude ni Codex.** Essais : `tests/test_gui_coordination.py`, `test_cadrage_adaptatif.py`, `test_referentiel_attendu.py`. À la portée démontrée d'une IA gratuite : un libellé ou une conséquence dans `views/politique_ia.py`, avec son essai. Hors de cette portée : tout ce qui touche la garde avant appel (`agents.py`, `reflection.py`).
