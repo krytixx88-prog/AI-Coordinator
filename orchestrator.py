@@ -365,8 +365,9 @@ def not_run(argv, tool, why):
 
 
 def brief_results(results):
-    """The same results without the rows of dots: they teach a reader nothing and cost quota."""
-    return results and [{**r, 'output': re.sub(r'(?m)^[.sxXFE]+ *(\[ *\d+%\])?\r?\n', '', r.get('output', ''))} for r in results]
+    """The same results without the rows of dots, nor the bookkeeping of reuse: they teach a reader nothing and cost quota."""
+    return results and [{**{k: v for k, v in r.items() if k not in ('charges', 'preuves', 'empreinte')},
+                         'output': re.sub(r'(?m)^[.sxXFE]+ *(\[ *\d+%\])?\r?\n', '', r.get('output', ''))} for r in results]
 
 
 def tally(result):
@@ -461,6 +462,13 @@ def outcome_text(results):
                          f'durée murale {grouped.get("duree_murale") or 0:.0f} s')
         if isinstance(r.get('incomplet'), dict):
             lines.append(f'  Vérification incomplète : {r["incomplet"].get("manquants")} essai(s) collecté(s) sans résultat')
+        if isinstance(r.get('conserves'), dict) and r['conserves']:
+            versions = {}
+            for name, version in sorted(r['conserves'].items()):
+                versions.setdefault(str(version)[:7], []).append(name)
+            lines.append('  Conservés sans relance, réussis à une version précédente et non atteints par la correction : ' + '; '.join(
+                f'{len(names)} fichier(s) de la version {version} ({", ".join(names[:10])}{", …" if len(names) > 10 else ""})'
+                for version, names in sorted(versions.items())))
         lines.extend(r.get('comparaisons', []))
         if r.get('droits'):
             lines.append('  Demande un accès que les commandes d’une mission n’ont pas (réseau ou fichiers extérieurs)')
@@ -1028,7 +1036,10 @@ def usable(root, commands, one, swap=True, select=None):
         result.update(command=' '.join(argv), argv=words)
         if result['status'] == 'passed':
             found = re.search(r'(\d+)(?:/\d+)? tests? collected', result['output'])
-            result.update(status='ready', collected=int(found.group(1)) if found else 0, output=result['output'][-300:])
+            # The tests this version loads, when the kept output lists them all: a later failure of another one was not there.
+            loaded = groupes.collected_ids(result['output'])
+            result.update(status='ready', collected=int(found.group(1)) if found else 0, output=result['output'][-300:],
+                          **({'charges': loaded} if loaded else {}))
         return result
     results = [probe(argv) for argv in commands]
     if swap and not all(map(works, results)):
@@ -1370,6 +1381,66 @@ def _setting(head_):
     tool = Path(shutil.which(str(head_[0])) or str(head_[0]))
     return [str(tool), stamp(tool), stamp(tool.parent.parent / 'Lib' / 'site-packages'), stamp(sys.executable),
             stamp(shutil.which('git') or ''), str(sys.getwindowsversion()[:3]) if hasattr(sys, 'getwindowsversion') else '']
+
+
+SETTING_PARTS = ('interpréteur', 'interpréteur', 'paquets installés', 'Python de l’application', 'Git', 'version de Windows',
+                 'mode d’enceinte')
+
+
+def _print(argv, box=None):
+    """Fingerprint of a pytest measure: _setting of its head and the enclosure mode; None for any other tool."""
+    head_ = pytest_head([str(w) for w in argv or ()])
+    if not head_:
+        return None
+    walls = getattr(box, 'mxc', None)
+    return [*_setting(head_), 'mxc' if (mxc.enabled() if walls is None else walls) else 'enceinte']
+
+
+def _what_moved(then, now):
+    """What differs between two fingerprints, said for the user."""
+    if not isinstance(then, list) or not isinstance(now, list) or len(then) != len(now) or len(now) != len(SETTING_PARTS):
+        return 'empreinte absente ou illisible'
+    return ', '.join(dict.fromkeys(SETTING_PARTS[i] for i, (a, b) in enumerate(zip(then, now)) if a != b)) or 'aucune différence'
+
+
+def _proof_ok(proof):
+    return isinstance(proof, list) and len(proof) == 2 and proof[0] == 'reussi' and isinstance(proof[1], str) and bool(proof[1])
+
+
+def _proofs(result, version):
+    """{test file: ['reussi' or 'echec', version]} that a later correction may keep; {} when the result does not tell each file.
+
+    From the JUnit states of the parallel groups, or from a command naming its files whose failures are all named."""
+    if result.get('status') not in ('passed', 'failed') or result.get('incomplet') or result.get('enceinte'):
+        return {}
+    grouped = result.get('groupes') if isinstance(result.get('groupes'), dict) else {}
+    states = grouped.get('etats')
+    if isinstance(states, dict) and isinstance(grouped.get('fichiers'), list):
+        files = [f for group in grouped['fichiers'] if isinstance(group, list) for f in group]
+        if not files or any(not isinstance(f, str) or not isinstance(states.get(f), dict) for f in files):
+            return {}
+        found = {f: ['echec' if states[f].get('failed') else 'reussi', version] for f in files}
+        bad = any(state == 'echec' for state, _ in found.values())
+        return found if bad == (result['status'] == 'failed') else {}      # failed for a reason no file shows: nothing kept
+    words = [str(w) for w in result.get('argv') or ()]
+    files = words[words.index(SAME_ROOT) + 1:] if SAME_ROOT in words else []
+    if not files or not all(f.endswith('.py') and not f.startswith('-') for f in files):
+        return {}
+    if result['status'] == 'passed':
+        return {f: ['reussi', version] for f in files}
+    bad = {str(n).split('::')[0] for n in result.get('failed') or ()}
+    return {f: ['echec' if f in bad else 'reussi', version] for f in files} if bad and bad <= set(files) else {}
+
+
+def _stamps(result, version, box, own):
+    """Fingerprint of a pytest result and, for the application's own command, what each test file proved."""
+    argv = result.get('argv') or str(result.get('command') or '').split()
+    found = {}
+    if not result.get('enceinte') and (fingerprint_ := _print(argv, box)) is not None:
+        found['empreinte'] = fingerprint_
+    if own and _app_pytest(argv) and (proofs := _proofs(result, version)):
+        found['preuves'] = proofs
+    return found
 
 
 def _files_only(argv):
@@ -1800,6 +1871,11 @@ def verification_detail(run, results, *, before=False, skipped=''):
             lines.append('Certaines commandes n’ont pas pu exécuter les tests, vérification incomplète.')
     else:
         lines.append('Le lancement de la suite entière n’est pas établi.')
+    for r in executed:
+        if isinstance(r.get('conserves'), dict) and r['conserves']:
+            versions = ', '.join(sorted({str(v)[:7] for v in r['conserves'].values()}))
+            lines.append(f'{actual_command(r)} : {len(r["conserves"])} fichier(s) d’essais conservés sans relance de la version '
+                         f'{versions}' + (', suite entière non relancée en totalité.' if not r.get('partial') else '.'))
     previous = run.get('tests') or {}
     if not before and previous.get('reprise'):
         # _verify_in reuses the result objects of this version for commands it did not repeat.
@@ -2189,7 +2265,8 @@ class Orchestrator:
                     return 'queued'
                 run = self._chain(run)
             # A verification alone interrupted before its results: still the verification alone, still without any AI.
-            only = self._again(run) is not None
+            # The mark alone decides: a changed environment runs everything again (_again), still without any AI.
+            only = bool((run['tests'] or {}).get('reprise')) and (run['tests'] or {}).get('commit') == run['head_sha']
             if run['state'] == 'attention':
                 # One more round, as announced; a version already controlled is not read, nor paid for, a second time.
                 same = (run['review'] or {}).get('commit') == run['head_sha']
@@ -2482,6 +2559,8 @@ class Orchestrator:
         for result in results:
             if result.get('argv') and collected_only(result) and _is_targeted(result['argv'][:-1], choice):
                 result['partial'] = True
+            if not result.get('tool'):
+                result.update(_stamps(result, run['base_sha'], box, False))
         return results + (run_commands(folder, tools, control.event, watch, box=box) if tools else [])
 
     def _watch(self, step_id):
@@ -3345,17 +3424,25 @@ class Orchestrator:
             step = self._step(run['id'], 'tests')
             detail = (step or {}).get('detail') or {}
             earlier = [*(run['tests'] or {}).get('results', []), *detail.get('results', [])]
-            measured = [*(r['origine'] for r in earlier if r.get('origine')), *detail.get('origines', [])]
-            known = next((o for o in measured if o.get('base') == run['base_sha'] and o.get('words') == said
-                          and not o.get('enceinte')), None)
-            if known is None:
+            measured = [o for o in (*(r['origine'] for r in earlier if r.get('origine')), *detail.get('origines', []))
+                        if isinstance(o, dict)]
+            cadre = _print(words)
+            same = [o for o in measured if o.get('base') == run['base_sha'] and o.get('words') == said and not o.get('enceinte')]
+            known = next((o for o in same if o.get('cadre') == cadre), None)
+            if known is not None:
+                result.setdefault('comparaisons', []).append(
+                    f'Sur la version d’origine ({run["base_sha"][:7]}), mesure déjà faite avec la même commande et le même '
+                    'environnement : non relancée.')
+            else:
+                moved = f' (mesurée à nouveau, environnement différent : {_what_moved(same[-1].get("cadre"), cadre)})' if same else ''
                 try:
                     self._checkout(run['id'], run['base_sha'])
                     first = run_commands(folder, [(words, None)], control.event, watch)[0]      # its own walls, as in _already_said
-                    result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
+                    result['comparaisons'] = [f'Sur la version d’origine{moved} — ' + outcome_text([first])]
                 finally:
                     self._checkout(run['id'], run['head_sha'])
-                known = {'base': run['base_sha'], 'words': said, 'status': first['status'], 'duration_s': first.get('duration_s'),
+                known = {'base': run['base_sha'], 'words': said, 'cadre': cadre, 'status': first['status'],
+                         'duration_s': first.get('duration_s'),
                          **({'enceinte': True} if first.get('enceinte') else {})}      # not run at all: tried again next time
                 if step and not known.get('enceinte'):      # kept at once: a later stop of the series must not lose it
                     detail = (self._step(run['id'], 'tests') or {}).get('detail') or {}
@@ -3374,9 +3461,23 @@ class Orchestrator:
     def _again(run):
         """On a resume limited to the verification: the commands stopped by the limit, the only ones run again; else None."""
         tests = run['tests'] or {}
-        if tests.get('reprise') and tests.get('commit') == run['head_sha']:
+        if tests.get('reprise') and tests.get('commit') == run['head_sha'] and not Orchestrator._moved(run):
             return {r['command'] for r in Orchestrator._cut(run)}
         return None
+
+    @staticmethod
+    def _moved(run):
+        """Why the recorded results no longer stand for this environment, or ''. A pytest result recorded before fingerprints
+        existed has none to compare: it keeps the rule it was recorded under (version and command)."""
+        for r in (run['tests'] or {}).get('results') or []:
+            then = r.get('empreinte') if isinstance(r, dict) else None
+            words = r.get('argv') or r.get('mots') if isinstance(r, dict) else None      # « mots »: nothing run, all kept
+            if then is None or not isinstance(words, list):
+                continue
+            now = _print(words)
+            if then != now:
+                return f'environnement des tests changé depuis la mesure ({_what_moved(then, now)})'
+        return ''
 
     def _verify_in(self, box, run, folder, commands, tools, control, watch):
         kept = (run['tests'] or {}).get('results', [])      # acquired results stay word for word what they were
@@ -3385,6 +3486,9 @@ class Orchestrator:
 
     def _verify_all(self, box, run, folder, commands, tools, control, watch):
         again = self._again(run)
+        recorded = run['tests'] or {}
+        if again is None and recorded.get('reprise') and recorded.get('commit') == run['head_sha']:
+            self.runs.event(run['id'], f'Reprise de la vérification : tout est relancé, {self._moved(run)}.')
         asked = self._asked(run, commands)
         beyond = self._complement(run, folder, [*commands, *(argv for argv, _ in asked)])
         asked, repeated = _without_repeats(commands, [*asked, *((argv, None) for argv in beyond)])
@@ -3404,8 +3508,13 @@ class Orchestrator:
             if again is not None and ' '.join(argv) not in again:
                 continue
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
-            related = self._related(run, folder, argv) if legacy and ' '.join(argv) not in whole else []
             targeted = _is_targeted(argv, choice)
+            plan = self._kept(run, folder, argv, box) if again is None and choice is not None else None
+            if plan is not None:
+                results.append({**self._partly(run, folder, argv, plan, old, box, control, watch),
+                                **({'partial': True} if targeted else {})})
+                continue
+            related = self._related(run, folder, argv) if legacy and ' '.join(argv) not in whole else []
             trials = []
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
@@ -3418,9 +3527,10 @@ class Orchestrator:
                     trials.append(outcome_text([{**result, 'argv': words, 'partial': True}]))
                     continue   # nothing broken nearby: only the whole suite proves it
                 # The general key still identifies a legacy command on resume. Keep the actual words separately.
-                results.append({**result, 'command': ' '.join(argv), 'argv': words,
-                                **({'essais': trials + result.get('essais', [])} if trials else {}),
-                                **({'partial': True} if partial or targeted else {})})
+                row = {**result, 'command': ' '.join(argv), 'argv': words,
+                       **({'essais': trials + result.get('essais', [])} if trials else {}),
+                       **({'partial': True} if partial or targeted else {})}
+                results.append({**row, **_stamps(row, run['head_sha'], box, _automatic(run) and not partial)})
                 break
         for argv, url in asked:
             if again is not None and ' '.join(argv) not in again:
@@ -3435,7 +3545,8 @@ class Orchestrator:
                 self._already_said(run, folder, argv, url, result, control, watch)
             elif result['status'] == 'failed' and result.get('failed'):      # it was never measured before the mission: compared now
                 self._tell_apart(run, result, argv, {}, control, watch)
-            results.append({**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True})
+            row = {**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True}
+            results.append({**row, **_stamps(row, run['head_sha'], box, False)})
         # A tool runs only when the mission changed files it can check; on the verification alone, its result is kept.
         if not tools or again is not None:
             return results
@@ -3444,6 +3555,86 @@ class Orchestrator:
         for argv, name in (t for t in tools if t not in useful):
             self.runs.event(run['id'], f'{name} non lancé : aucun fichier concerné n’a été modifié.')
         return results + (run_commands(folder, useful, control.event, watch, box=box) if useful else [])
+
+    def _kept(self, run, folder, argv, box):
+        """After a correction outside a milestone, the application's own pytest command with the same words and the same
+        fingerprint as at the version tested before: (files to run again, {file: proof} kept, that version).
+
+        Run again: the test files the change between the two versions reaches (_diff_choice), and those that had not passed.
+        None: everything retained runs, and the reason is said when there was something to keep."""
+        recorded, said = run['tests'] or {}, ' '.join(map(str, argv))
+        before = recorded.get('commit')
+        if (not _automatic(run) or not _app_pytest(argv) or not isinstance(before, str) or not before
+                or before == run['head_sha'] or recorded.get('reprise')):
+            return None
+        earlier = [r for r in recorded.get('results') or [] if isinstance(r, dict) and not r.get('asked')]
+        prior = next((r for r in earlier if r.get('command') == said), None)
+        proofs = (prior or {}).get('preuves')
+        if not isinstance(proofs, dict) or not proofs:
+            if prior is None and any(isinstance(r.get('preuves'), dict) and r['preuves'] for r in earlier):
+                self.runs.event(run['id'], f'Tous les fichiers d’essais retenus relancés : la commande a changé depuis la version '
+                                           f'{before[:7]} (sélection élargie).')
+            return None
+        try:
+            jalon = milestone(self._framing(run['framing_id'])['payload'])
+        except (KeyError, TypeError, ValueError, AttributeError, StopIteration, sqlite3.Error):
+            jalon = True        # unknown: never less than the whole selection
+        now, why, choice = _print(argv, box), '', None
+        if jalon:
+            why = 'mission jalon, chaque version vérifiée relance toute la sélection'
+        elif prior.get('empreinte') != now:
+            why = f'environnement des tests changé depuis la version {before[:7]} ({_what_moved(prior.get("empreinte"), now)})'
+        else:
+            choice = _diff_choice(folder, self._test_diff(folder, before, run['head_sha']))
+            if choice['portee'] == 'entiere':
+                why = f'le changement depuis la version {before[:7]} est critique. {choice["raison"]}'.removesuffix('.')
+        again, kept = [], {}
+        if not why:
+            head_ = pytest_head(argv)
+            rest = [str(w) for w in argv[len(head_):]]
+            ignored = {w[len('--ignore='):] for w in rest if w.startswith('--ignore=')}
+            aimed = set(rest[rest.index(SAME_ROOT) + 1:]) if SAME_ROOT in rest else None
+            reached = {*choice['tests'], *(f for f, proof in proofs.items() if not _proof_ok(proof))}
+            again = sorted(f for f in reached if isinstance(f, str) and f not in ignored and (aimed is None or f in aimed))
+            kept = {f: proof for f, proof in proofs.items() if f not in again and _proof_ok(proof)}
+            if not kept:
+                why = 'tous les fichiers d’essais sont atteints par la correction ou n’avaient pas réussi'
+            elif not all(_test_path(folder, f) for f in again):
+                why = 'un fichier d’essais à relancer est absent ou illisible'      # never silently lose one
+        if why:
+            self.runs.event(run['id'], f'Tous les fichiers d’essais retenus relancés après la correction : {why}.')
+            return None
+        return again, kept, before
+
+    def _partly(self, run, folder, argv, plan, old, box, control, watch):
+        """The same command after a correction: only the files to run again, the others kept with their version.
+        It covers the same files as before, and passes only when all of them do."""
+        again, kept, before = plan
+        said = ' '.join(map(str, argv))
+        versions = ', '.join(sorted({proof[1][:7] for proof in kept.values()}))
+        self.runs.event(run['id'], f'Après la correction : {len(again)} fichier(s) d’essais relancés (atteints par le changement '
+                                   f'depuis la version {before[:7]} ou sans réussite), {len(kept)} conservés de la version {versions}.')
+        note = (f'Conservés sans relance : {len(kept)} fichier(s) d’essais réussis à la version {versions}, non atteints par la '
+                'correction.\n')
+        if not again:
+            result = {'command': said, 'mots': list(map(str, argv)), 'status': 'passed', 'code': 0, 'duration_s': 0.0,
+                      'output': note + 'Aucun fichier d’essais à relancer : aucun n’est atteint par la correction.'}
+            return {**result, 'conserves': {f: proof[1] for f, proof in kept.items()}, 'preuves': dict(kept),
+                    **_stamps({'argv': list(argv)}, run['head_sha'], box, False)}
+        head_ = pytest_head(argv)
+        words = [*head_, '-q', *(w for w in map(str, argv[len(head_):]) if w.startswith('--ignore=')), SAME_ROOT, *again]
+        result = self._sure(run, folder, words, control, watch, old, box, groups=True)
+        if result['status'] == 'failed' and result.get('failed'):
+            self._tell_apart(run, result, argv, old, control, watch)
+        if result['status'] == 'timeout':
+            self._origin(run, folder, words, old, result, control, watch)
+        fresh = _proofs({**result, 'argv': words}, run['head_sha'])
+        output = str(result.get('output') or '')
+        return {**result, 'command': said, 'argv': words, 'conserves': {f: proof[1] for f, proof in kept.items()},
+                'output': note + output[-(12000 - len(note)):],
+                # Kept next time only when every file run again told its own result.
+                'preuves': {**kept, **fresh} if set(again) <= set(fresh) else {},
+                **_stamps({'argv': words}, run['head_sha'], box, False)}
 
     def _launch(self, run, folder, words, control, watch, limit=TEST_TIMEOUT_S, box=None, groups=False):
         """One test command. ``groups``: the application's own pytest command, run in parallel groups when it can be
@@ -3541,31 +3732,30 @@ class Orchestrator:
         # Stopped by a wall of the enclosure on the original version: neither earlier nor passed, only unverified.
         known, blocked = (set(), seen) if old.get('droits') else (seen, set())
         if head_ and failed != known:
-            files = sorted({name.split('::')[0] for name in failed - known})
-            try:
-                folder = self._checkout(run['id'], run['base_sha'])
-                present = [f for f in files if _test_path(folder, f)]
-                if present:
-                    words = [*head_, '-q', SAME_ROOT, *present]
-                    key = {'base': run['base_sha'], 'words': ' '.join(map(str, words)), 'cadre': _setting(head_)}
-                    # The original version does not change between two corrections: compared once, as long as all of this is the same.
-                    first = next((r['origine_tests'] for r in (run['tests'] or {}).get('results', [])
-                                  if {k: (r.get('origine_tests') or {}).get(k) for k in key} == key), None)
-                    again = first is not None
-                    first = first or run_commands(folder, [(words, None)], control.event, watch)[0]
-                    said = first.get('texte') or outcome_text([first])
-                    result['comparaisons'] = [f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said]
-                    if not first.get('enceinte') and (first['status'] == 'passed' or first['status'] == 'failed' and first.get('failed')):
-                        result['origine_tests'] = {**key, 'status': first['status'], 'failed': first.get('failed'), 'texte': said,
-                                                   **({'droits': True} if first.get('droits') else {})}
-                        if not first.get('droits'):      # measured without a wall: its answer replaces the blocked one
-                            blocked -= {n for n in blocked if n.split('::')[0] in present}
-                    if first['status'] == 'failed':
-                        (blocked if first.get('droits') else known).update(
-                            n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
-            finally:
+            # The start measure of these same words, in this same environment, lists what the original version loads: a
+            # failed test of a file it loaded, yet absent from that list, did not exist there. Nothing to compare it with.
+            loaded = old.get('charges') if (old.get('status') == 'ready' and isinstance(old.get('charges'), list)
+                                            and old.get('empreinte') == _print(argv)) else None
+            unseen = set()
+            if loaded is not None:
+                there = {str(n).split('::')[0] for n in loaded}
+                unseen = {n for n in failed - known if n.split('::')[0] in there and n not in set(loaded)}
+            files = sorted({name.split('::')[0] for name in failed - known - unseen})
+            if unseen:
+                result.setdefault('comparaisons', []).append(
+                    f'Non relancés sur la version d’origine, que la mesure de départ montre sans ces essais : '
+                    f'{", ".join(sorted(unseen)[:20])}')
+            if files:
+                try:
+                    folder = self._checkout(run['id'], run['base_sha'])
+                    present = [f for f in files if _test_path(folder, f)]
+                    if present:
+                        self._origin_tests(run, result, folder, head_, present, failed, known, blocked, control, watch)
+                finally:
+                    folder = self._checkout(run['id'], run['head_sha'])
+            else:
                 folder = self._checkout(run['id'], run['head_sha'])
-            present = {f for f in files if _test_path(folder, f)}
+            present = {f for f in {name.split('::')[0] for name in failed - known} if _test_path(folder, f)}
             left = sorted(n for n in failed - known - blocked if n.split('::')[0] in present)
             alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
             if alone:
@@ -3579,6 +3769,40 @@ class Orchestrator:
         blocked -= known
         result.update(deja_avant=sorted(known), instables=unstable, nouveaux=sorted(failed - known - blocked - set(unstable)),
                       **({'non_verifies': sorted(blocked)} if blocked else {}))
+
+    def _origin_tests(self, run, result, folder, head_, present, failed, known, blocked, control, watch):
+        """The failed test files on the original version, checked out in ``folder``; ``known`` and ``blocked`` are completed.
+
+        The original version does not change between two corrections: compared once, as long as the base, the command and its
+        fingerprint are the same. A measure of more files already answers for these ones: it is not run again either."""
+        words = [*head_, '-q', SAME_ROOT, *present]
+        key = {'base': run['base_sha'], 'words': ' '.join(map(str, words)), 'cadre': _print(words)}
+        measured = [o for r in (run['tests'] or {}).get('results', []) if isinstance(r, dict)
+                    and isinstance(o := r.get('origine_tests'), dict)]
+        first = next((o for o in measured if {k: o.get(k) for k in key} == key), None)
+        if first is None:
+            wider = next((o for o in measured if o.get('base') == key['base'] and o.get('cadre') == key['cadre']
+                          and isinstance(o.get('fichiers'), list) and set(present) <= set(o['fichiers'])
+                          and o.get('words') == ' '.join(map(str, [*head_, '-q', SAME_ROOT, *o['fichiers']]))), None)
+            if wider is not None:
+                names = [n for n in wider.get('failed') or () if str(n).split('::')[0] in present]
+                first = {**wider, 'status': 'failed' if names else 'passed', 'failed': names or None,
+                         'texte': f'{wider.get("texte") or ""} (mesure de {len(wider["fichiers"])} fichiers, dont ceux-ci)',
+                         **({'droits': True} if names and wider.get('droits') else {'droits': False})}
+        again = first is not None
+        if not again and any(o.get('base') == key['base'] and o.get('words') == key['words'] for o in measured):
+            result.setdefault('comparaisons', []).append('Version d’origine mesurée à nouveau : environnement des tests différent.')
+        first = first or run_commands(folder, [(words, None)], control.event, watch)[0]
+        said = first.get('texte') or outcome_text([first])
+        result.setdefault('comparaisons', []).append(f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said)
+        if not first.get('enceinte') and (first['status'] == 'passed' or first['status'] == 'failed' and first.get('failed')):
+            result['origine_tests'] = {**key, 'fichiers': list(present), 'status': first['status'], 'failed': first.get('failed'),
+                                       'texte': said, **({'droits': True} if first.get('droits') else {})}
+            if not first.get('droits'):      # measured without a wall: its answer replaces the blocked one
+                blocked -= {n for n in blocked if n.split('::')[0] in present}
+        if first['status'] == 'failed':
+            (blocked if first.get('droits') else known).update(
+                n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
 
     def measure(self, root, commands, stop_event, watch=None):
         """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""
@@ -3620,7 +3844,10 @@ class Orchestrator:
         run = self.runs.run(run_id)
         step = self._step(run_id, 'tests')
         if run['tests'] is not None and run['tests'].get('commit') == run['head_sha'] and not run['tests'].get('reprise'):
-            return
+            moved = self._moved(run)        # same version: kept only when measured in this same environment
+            if not moved:
+                return
+            self.runs.event(run_id, f'Vérifications relancées sur la même version : {moved}.')
 
         def record(results, skipped=''):
             detail = verification_detail(run, [] if skipped else results, skipped=skipped)
