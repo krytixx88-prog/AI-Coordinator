@@ -282,6 +282,17 @@ Ces exigences transversales complètent les 18 activités sans ajouter de moteur
 
 Conserver D67, puis D66, puis D65 comme ordre initial confirmé, avec préparation des preuves indépendantes et travaux DOC/TESTS en lecture seule lorsque compatibles. Réexaminer la priorité à la fin d’un lot ou lorsqu’un fait nouveau change réellement les dépendances, la sécurité, la valeur ou le coût. Utiliser le suivi existant : gravité, fréquence observée ou inconnue, impact sur les objectifs, dépendances, effort estimé, confiance et preuve. Un défaut critique avéré prime ; un gain hypothétique ne déplace pas automatiquement un travail validé. Ne pas interrompre une mission saine pour un enrichissement facultatif. Documenter les changements de priorité et soumettre les changements de périmètre ou de protections à accord. Les travaux indépendants autorisés continuent même si une IA ou un contrôle particulier est indisponible.
 
+### Maturité d’AI Coordinator visible dans l’application (exigence du 28 décembre 2026)
+
+Demandée par l’utilisateur ; documentée seulement, développement non engagé, sans effet sur la qualification V1.
+
+- **Objet :** la maturité d’AI Coordinator lui-même. Elle est distincte de « Santé du projet », qui juge le projet ouvert : ni note commune, ni couleur ou libellé qui les confonde, et changer de projet ne la change pas.
+- **Sources :** preuves déjà enregistrées (critères de validation et de qualification, résultats d’essais avec leur version, missions, anomalies ouvertes, réserves). Calcul local, sans appel IA. Chaque élément dit sa preuve, sa version et sa date ; une preuve absente ou d’une autre version reste « non établie », jamais acquise. Pas de pourcentage global qui masquerait un blocage.
+- **Actualisation :** quand les preuves changent ; rien n’est déclaré à la main par une IA.
+- **Emplacement :** audit des espaces existants. Projet, Structure, Missions et Outils décrivent le projet ouvert, Projet portant déjà sa Santé ; Agents IA décrit les ressources. **Paramètres**, seul espace propre à l’application, est recommandé : une rubrique repliée « Maturité d’AI Coordinator », sans nouvelle page. A confirmer à l’écran avant réalisation.
+- **Rattachement :** aux lots existants de l’[intelligence adaptative](INTELLIGENCE_ADAPTATIVE_POST_V1.md) (A mesure, B causes et prévention, F essais comparatifs et stabilité). Aucun moteur ni registre parallèle : un défaut constaté alimente les mêmes mécanismes.
+- **Validation :** une preuve retirée ou périmée fait reculer l’élément ; un projet différent ne change rien ; aucune requête réseau ni IA à l’affichage.
+
 ## 7. Mandat de la première mission à confier à AI Coordinator
 
 **Après clôture V1 et accord sur le périmètre.** Sur copie isolée du dernier commit alors validé, actualiser uniquement les preuves qui ont changé depuis cet audit. Objectif unique : respecter une préférence de coût avant le premier appel puis pendant la mission, D66. Ne pas modifier le modèle de facturation, les protections MXC, les autorisations globales, le mécanisme de preuve ni les seuils. Réserver la sélection et ses tests au lot IA. DOC conserve ses propres fichiers. TESTS observe la sélection sans modifier les mêmes tests.
