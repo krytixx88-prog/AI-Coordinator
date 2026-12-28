@@ -51,7 +51,7 @@ Décision de l'utilisateur : enchaîner sans attendre entre les lots, innovation
 
 | Lot | Contenu | Dépend de | Rattachement |
 |---|---|---|---|
-| S0 | Contrôler et intégrer la mission 013 (traçabilité) | mission 013 | G3-TRACE-01 |
+| S0 (intégré le 28/12) | Contrôler et intégrer la mission 013 (traçabilité) | mission 013 | G3-TRACE-01 |
 | S1 | Enchaînement sans blocage : file libérée après intégration ou clôture prouvée, un accord pour les missions « suite », essai bloqué par l'enceinte jamais compté comme antérieur | S0 | G1-CHAIN-01, écarts G1 et G3 connus |
 | S2 | Choix des IA appris des résultats (« départager seulement ») et opportunités suivies dans le registre | S0 | suite de G3, I1, I8 |
 | S3 | Cadrage : décision contestable sur preuve, voies écartées gardées | S0 | G1, I2–I4 |
