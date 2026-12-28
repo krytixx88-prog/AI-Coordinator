@@ -171,7 +171,43 @@ def names(paths, limit=60):
     return paths if len(paths) <= limit else [*paths[:limit], f'(et {len(paths) - limit} autres, non lus ici)']
 
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None):
+_FALLBACK_SECRET = re.compile(
+    r'(?i)(["\']?(?:api[_-]?key|token|secret|password|authorization|bearer)["\']?\s*[:=]\s*["\']?)([^\s"\',;}]+)'
+)
+
+
+def _redact_text(text: str) -> str:
+    try:
+        from agents import redact_secrets
+        return redact_secrets(text)
+    except Exception:
+        return _FALLBACK_SECRET.sub(r'\1[masqué]', text)
+
+
+def archive_rejected(directory, project_id, reason, raw, *, max_answer=None):
+    """Persist a rejected framing response locally without secrets for D68 diagnosis/recovery."""
+    import time
+    from pathlib import Path
+
+    target_dir = Path(directory) / 'rejets-cadrage' / str(project_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+    length = len(raw) if isinstance(raw, str) else None
+    safe_body = _redact_text(raw) if isinstance(raw, str) else f'<{type(raw).__name__}>'
+    record = {
+        'timestamp': stamp,
+        'project_id': str(project_id),
+        'reason': str(reason),
+        'length': length,
+        'max_answer': max_answer,
+        'response': safe_body,
+    }
+    path = target_dir / f'{stamp}-{time.monotonic_ns()}.json'
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
+    return path
+
+
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None, on_rejected=None):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -252,18 +288,34 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
               'properties': {key: {'type': 'string'} if key == 'objective'
                              else {'type': 'array', 'items': {'type': 'string'}}
                              for key in fields}}
+    def _notify_rejected(reason, raw):
+        if callable(on_rejected):
+            try:
+                on_rejected({
+                    'project_id': project_id,
+                    'reason': reason,
+                    'length': len(raw) if isinstance(raw, str) else None,
+                    'max_answer': max_answer,
+                    'raw': raw,
+                })
+            except Exception:
+                pass
+
     def request(rules):
         structured = getattr(provider, 'structured', None)
         raw = structured(rules, data, schema) if callable(structured) else provider(rules, data)
         if not isinstance(raw, str):
+            _notify_rejected('non_str', raw)
             raise ValueError('La réponse de l’IA est inutilisable : illisible (type inattendu). '
                              'Réduisez ou découpez la demande avant de relancer.')
         if len(raw) > max_answer:
+            _notify_rejected('oversized', raw)
             raise ValueError(f'La réponse de l’IA est inutilisable : trop longue ({len(raw)} > {max_answer} caractères). '
                              'Ne renvoyez pas la même demande telle quelle : découpez-la ou ciblez un sous-ensemble.')
         try:
             return json.loads(raw)
         except json.JSONDecodeError as exc:
+            _notify_rejected(f'invalid_json: {exc.msg}', raw)
             raise ValueError(f'La réponse de l’IA est inutilisable : JSON incomplet ou illisible '
                              f'({len(raw)} caractères, {exc.msg}). '
                              'Ne renvoyez pas la même demande telle quelle : découpez-la ou ciblez un sous-ensemble.') from exc
