@@ -511,15 +511,36 @@ def _en_main(state, **more):
             'tests': None, 'review': None, 'base_sha': BASE, 'head_sha': HEAD, **more}
 
 
-@pytest.mark.parametrize('run, shown, tone', [
-    (_en_main('running'), 'En cours', 'info'), (_en_main('queued'), 'En attente', 'none'),
-    (_en_main('suspended', resume_at=5.0), 'En attente', 'none'), (_en_main('suspended', waiting=True, auto_resume=True), 'En attente', 'none'),
-    (_en_main('suspended'), 'Suspendue', 'wait'), (_en_main('attention'), 'Votre décision est attendue', 'wait')])
-def test_d66_only_a_running_mission_is_shown_as_activity(run, shown, tone):
+@pytest.mark.parametrize('run, now, shown, tone', [
+    (_en_main('running'), {'kind': 'execution', 'action': 'Aucune', 'live': True}, 'En cours', 'info'),
+    (_en_main('running'), {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En cours', 'none'),   # no sign of activity
+    (_en_main('running'), {'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'En cours', 'none'),     # relaunched by itself
+    (_en_main('queued'), {'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'En attente', 'wait'),
+    (_en_main('suspended', resume_at=5.0), {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),
+    (_en_main('suspended', waiting=True, auto_resume=True), {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),
+    (_en_main('suspended'), {'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'wait'),
+    (_en_main('suspended'), {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'blocked'),   # stopped by an obstacle
+    (_en_main('attention'), {'kind': 'decision', 'action': 'Votre décision', 'live': False}, 'Votre décision est attendue', 'wait')])
+def test_d66_structure_colours_a_mission_with_the_rule_of_the_other_screens(run, now, shown, tone):
+    from ai_coordinator_gui.theme import TONS, sens_situation
     rows = framings(['route | ajouter | ici | Lecture'])
-    etape = method.outline(method.reference(rows), [run], lambda r: 'à vérifier', rows)[4]['children'][0]
+    etape = method.outline(method.reference(rows), [{**run, 'sens': sens_situation(now)}], lambda r: 'à vérifier', rows)[4]['children'][0]
     assert (etape['state'], etape['tone']) == (shown, tone)
     assert (etape['children'][0]['state'], etape['children'][0]['tone']) == (shown, tone)
+    assert TONS[etape['tone']] == sens_situation(now)      # the same meaning as Projet and Missions for the same facts
+
+
+def test_d66_without_its_situation_a_running_mission_is_never_blue():
+    rows = framings(['route | ajouter | ici | Lecture'])
+    etape = method.outline(method.reference(rows), [_en_main('running')], lambda r: 'à vérifier', rows)[4]['children'][0]
+    assert (etape['state'], etape['tone']) == ('En cours', 'none')
+
+
+def test_d66_a_step_state_takes_the_icon_and_colour_of_its_meaning():
+    from ai_coordinator_gui.theme import SENS, etat_etape
+    for sens, (teinte, icone, _) in SENS.items():
+        assert etat_etape(sens, 'Texte') == (icone, 'Texte', teinte)      # always with its words
+    assert etat_etape('inconnu', 'Texte') == (SENS['neutre'][1], 'Texte', SENS['neutre'][0])
 
 
 @pytest.mark.parametrize('more, proof, shown, tone', [

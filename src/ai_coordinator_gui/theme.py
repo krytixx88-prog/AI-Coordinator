@@ -109,6 +109,12 @@ def presentation(sens: str) -> tuple[str, str, str]:
     return SENS.get(sens, SENS["neutre"])
 
 
+def etat_etape(sens: str, texte: str) -> tuple[str, str, str]:
+    """(icône, texte, teinte) d'un état écrit dans une liste : la même icône et la même teinte pour le même sens."""
+    teinte, icone, _ = presentation(sens)
+    return icone, texte, teinte
+
+
 def sens_situation(now: dict) -> str:
     """Le sens d'une situation de mission (CoordinationService._situation), d'après ses faits et non son seul nom.
 

@@ -655,7 +655,9 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("n'a pas changé", dire()["suite"])
         self.assertNotIn("0 blocage.", [p for p, _ in dire()["points"]])      # aucune vérification réelle : jamais le zéro vert
         deja = dire(tests={"results": [ancien, ancien]})
-        self.assertEqual((deja["titre"], sum("déjà avant" in p for p, _ in deja["points"])), ("En attente d’intégration, contrôlée", 1))      # dit une fois, pas par commande
+        # Des échecs antérieurs à la mission ne rendent jamais la synthèse rouge : jaune, l'intégration seule vous attend.
+        self.assertEqual((deja["titre"], deja["ton"], sum("déjà avant" in p for p, _ in deja["points"])),
+                         ("En attente d’intégration, contrôlée", "status_wait", 1))      # dit une fois, pas par commande
         self.assertEqual(dire(tests={"results": [{**ancien, "deja_avant": [], "nouveaux": ["t.py::b"]}]})["ton"], "status_alert")
         self.assertEqual(dire(tests={"results": [{**ancien, "deja_avant": []}]})["ton"], "status_alert")      # origine inconnue : jamais rassurant
         self.assertEqual(dire(review={**controle, "independent": False})["ton"], "status_wait")
@@ -1365,6 +1367,11 @@ class CoordinationGuiTests(unittest.TestCase):
                                      ("pending", True, False), ("completed", True, False), ("skipped", True, False)):
             row.update_step(step | {"state": state}, "Claude", 3, live)
             self.assertEqual(row.mark.turning(), turning, (state, live))
+        # D66 : le bleu ne dit qu'une activité observée ; sans signe, l'étape garde son texte, en gris.
+        from ai_coordinator_gui.theme import PALETTE
+        for live, teinte in ((True, "accent"), (False, "text_secondary")):
+            row.update_step(step, "Claude", 3, live)
+            self.assertEqual((row.status.text(), row.status.styleSheet()), ("En cours", f"color: {PALETTE[teinte]};"), live)
         row.update_step(step, "Claude", 3, True)
         self.win.navigate_to("settings")
         self.assertFalse(row.mark.turning())   # écran quitté : aucun travail de dessin

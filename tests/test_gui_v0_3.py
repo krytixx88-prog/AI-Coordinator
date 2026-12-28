@@ -187,10 +187,15 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertEqual(PALETTE["status_hold"], "#ABA8B6")
         # D66 : ces deux teintes subsistent dans la palette, mais aucun état ne s'affiche plus en orange.
         from ai_coordinator_gui.theme import SENS
-        from ai_coordinator_gui.views.missions_view import LEVELS
+        from ai_coordinator_gui.theme import etat_etape
+        from ai_coordinator_gui.views.missions_view import LEVELS, STEP_STATES
         from ai_coordinator_gui.views.structure_view import TONES
         etats = {t for t, *_ in SENS.values()} | {t for _, t in TONES.values()} | {t for _, t in LEVELS.values()}
         self.assertFalse(etats & {"status_fix", "status_hold"}, etats)
+        # Une seule règle : les étapes et les points de fiabilité tirent icône et teinte du même sens.
+        self.assertEqual((STEP_STATES["completed"], STEP_STATES["running"]), (etat_etape("reussi", "Terminé"), etat_etape("actif", "En cours")))
+        self.assertEqual({k: t for k, (_, t) in LEVELS.items()},
+                         {"critique": SENS["bloque"][0], "a_voir": SENS["vigilance"][0], "confirme": SENS["reussi"][0]})
 
         qss = build_stylesheet()
         self.assertIn("Segoe UI", qss)

@@ -1239,6 +1239,20 @@ class CoordinationService:
         a_jour = tests.get("commit") in (None, head) and review.get("commit") == head
         return complet and a_jour and review.get("verdict") in ("approved", "changes")
 
+    def _sens(self, run: dict) -> str | None:
+        """Le sens d'une mission active selon la règle commune (theme.sens_situation), sur sa situation réelle :
+        Structure colore comme Projet et Missions. Une mission close ou une situation illisible n'en a pas (gris)."""
+        import method
+
+        from ..theme import sens_situation
+
+        if run["state"] not in method.ACTIVE:
+            return None
+        try:
+            return sens_situation(self.overview(run["id"])["now"])
+        except Exception:  # vue informative : sans situation lisible, aucune activité n'est affirmée
+            return None
+
     def structure(self, project_id: str | None, found: dict | None = None,
                   root: str | None = None, listing: tuple | None = None, reread: bool = True,
                   runs: list | None = None, reference: dict | None = None) -> dict:
@@ -1319,7 +1333,8 @@ class CoordinationService:
                 ecarts = ()
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
                                         "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"])),
-                                        "dans_projet": r["state"] == "delivered" and self._dans_le_projet(r)} for r in runs], self._proven, framings, lot_title,
+                                        "dans_projet": r["state"] == "delivered" and self._dans_le_projet(r),
+                                        "sens": self._sens(r)} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)

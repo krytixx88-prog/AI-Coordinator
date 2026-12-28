@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..theme import PALETTE, presentation, sens_situation
+from ..theme import PALETTE, etat_etape, presentation, sens_situation
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import TEINTES, Synthese, chiffres, constat, pastille, poser_etat, text as fait, vider
@@ -32,9 +32,11 @@ from ..workers import TaskRunner, apart
 from .dashboard_view import hairline, label, link
 from .scoping_view import PHRASES, phrase, sans_balises
 
+# Les états qui portent un sens viennent de la règle commune (theme.etat_etape) ; « À venir » et « Non nécessaire »
+# gardent leurs marques de position dans le plan, sans couleur d'état.
 STEP_STATES = {
-    "completed": ("valide", "Terminé", "status_ok"), "running": ("encours", "En cours", "accent"),
-    "pending": ("avenir", "À venir", "text_secondary"),
+    "completed": etat_etape("reussi", "Terminé"), "running": etat_etape("actif", "En cours"),
+    "pending": ("avenir", "À venir", presentation("neutre")[0]),
     "skipped": ("ignore", "Non nécessaire", "text_muted")}
 # « delivered » sans autre fait : un résultat pas encore dans le projet. etat_mission précise Intégrée ou Sans changement.
 RUN_STATES = {"queued": "En attente", "running": "En cours", "suspended": "Suspendue",
@@ -45,7 +47,8 @@ ACTIVE = ("queued", "running", "suspended", "attention")
 KINDS = {"execution": "En cours", "basculement": "Relais en cours", "attente": "En attente", "suspension": "Suspendue",
          "blocage": "Bloquée", "decision": "Votre décision est attendue"}
 # Un point de fiabilité : ce qu'il vaut, dit en mots, jamais en note. « À corriger » est rouge s'il bloque, jaune s'il attend votre accord.
-LEVELS = {"critique": ("À corriger", "status_alert"), "a_voir": ("À lire", "status_wait"), "confirme": ("Confirmé", "status_ok")}
+LEVELS = {"critique": ("À corriger", presentation("bloque")[0]), "a_voir": ("À lire", presentation("vigilance")[0]),
+          "confirme": ("Confirmé", presentation("reussi")[0])}
 
 
 def etat_mission(run: dict, integree: bool) -> str:
@@ -151,26 +154,27 @@ class StepRow(QWidget):
                     explication: tuple[str, str, str] | None = None) -> None:
         detail = step["detail"] or {}
         mark, text, color = STEP_STATES[step["state"]]
+        if step["state"] == "running" and not live:      # sans signe d'activité, jamais bleu (même règle que la situation)
+            mark, text, color = etat_etape("neutre", text)
         # Une étape exécutée n'est pas forcément une étape réussie.
         if step["state"] == "completed":
             failed = [r for r in detail.get("results", []) if r["status"] not in ("passed", "ready")]
             if failed and all("nouveaux" in r and not r["nouveaux"] for r in failed):
-                mark, text, color = "attente", "Aucun nouvel échec", "status_wait"
+                mark, text, color = etat_etape("vigilance", "Aucun nouvel échec")
             elif failed:
-                mark, text, color = "echec", "Échec constaté", "status_alert"
+                mark, text, color = etat_etape("bloque", "Échec constaté")
             elif detail.get("verdict") == "changes":
-                mark, text, color = "attente", "Corrections demandées", "status_wait"
+                mark, text, color = etat_etape("vigilance", "Corrections demandées")
         # Mission arrêtée : une étape commencée n'est pas « à venir ».
         started = step["state"] == "pending" and mission in ("suspended", "cancelled") and (seconds >= 1 or step.get("partial"))
         if started and step.get("kind") in ("baseline", "tests", "review"):      # à refaire aussi quand une correction a changé la version
-            mark, text, color = "attente", "À refaire" if mission == "suspended" else "Non terminée", "status_wait"
+            mark, text, color = etat_etape("vigilance", "À refaire" if mission == "suspended" else "Non terminée")
         elif started:
-            mark, text, color = "attente", "Interrompue", "status_wait"
+            mark, text, color = etat_etape("vigilance", "Interrompue")
         elif step["state"] == "pending" and mission == "cancelled":
             text = "Non commencée"
         if explication:
-            text, color = explication[:2]
-            mark = "echec" if color == "status_alert" else "attente"
+            mark, text, color = etat_etape("bloque" if explication[1] == presentation("bloque")[0] else "vigilance", explication[0])
         self.said.setText(explication[2] if explication else "")
         self.said.setVisible(bool(explication))
         self.mark.show_state(live and step["state"] == "running", color, mark)

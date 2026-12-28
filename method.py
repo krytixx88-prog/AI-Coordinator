@@ -586,15 +586,23 @@ PHASE_TONES = {'renseignée': 'none', 'terminée': 'ok', 'vérifiée': 'ok', 'at
 RENSEIGNEES = ('Renseignée', 'Terminée', 'Vérifiée', 'Atteinte')
 
 
+# The meaning decided once by the interface (theme.sens_situation), written as an outline tone.
+TON_DU_SENS = {'actif': 'info', 'vigilance': 'wait', 'bloque': 'blocked', 'reussi': 'ok', 'neutre': 'none'}
+
+
 def etat_actif(run):
-    """(state, tone) of the mission in hand: only a running one is activity; a planned resume stays grey."""
+    """(state, tone) of the mission in hand. The words follow its state; the tone follows only the meaning
+    decided on its facts (run['sens'], from theme.sens_situation), the same rule as the two other screens.
+    Without that fact, nothing is claimed: grey, never an invented activity."""
     if run['state'] == 'running':
-        return 'En cours', 'info'
-    if run['state'] == 'attention':
-        return 'Votre décision est attendue', 'wait'
-    if run['state'] == 'suspended' and not (run.get('resume_at') or run.get('waiting') and run.get('auto_resume')):
-        return 'Suspendue', 'wait'
-    return 'En attente', 'none'
+        state = 'En cours'
+    elif run['state'] == 'attention':
+        state = 'Votre décision est attendue'
+    elif run['state'] == 'suspended' and not (run.get('resume_at') or run.get('waiting') and run.get('auto_resume')):
+        state = 'Suspendue'
+    else:
+        state = 'En attente'
+    return state, TON_DU_SENS.get(run.get('sens'), 'none')
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 VERBS = {'ajouter': 'Ajouté', 'modifier': 'Modifié', 'retirer': 'Retiré', 'terminer': 'Annoncé terminé'}
 NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
