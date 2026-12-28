@@ -1,0 +1,284 @@
+"""Comparaison série et parallèle de la commande pytest de l'application, sur la même version et les mêmes essais.
+
+    python qualification/comparer.py [sortie] [--projet DOSSIER] [--commit REF]
+
+Sur un clone jetable du commit donné, chaque passage ouvre sa propre enceinte, comme une vérification de l'application
+(mode selon AI_COORDINATOR_ENCEINTE). Trois passages série (run_commands, la commande d'aujourd'hui) alternent avec trois
+passages en groupes parallèles (groupes.run_groups). Chacun doit donner les mêmes comptes et les mêmes échecs nommés ; un
+essai dont le résultat change d'un passage à l'autre est noté instable. Vient ensuite un passage de chaque mode avec des
+défauts semés dans le clone seul (3 au moins, dans 3 fichiers distincts) : chacun doit faire échouer les essais qui le
+couvrent, dans les deux modes. Le résumé JSON est écrit après chaque passage dans un dossier de sortie neuf, hors du
+projet. Le projet n'est que lu (rev-parse, clone). Outil de développement, absent de l'application.
+
+Le lanceur (orchestrator, groupes, enclosure) est celui de ce dossier ; les essais et le code essayé sont ceux du commit.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(RACINE / 'src'), str(RACINE / 'executor/src'), str(RACINE)]
+import groupes  # noqa: E402
+import mxc  # noqa: E402
+from enclosure import Enclosure, remove_tree  # noqa: E402
+from local_history import SAFE_GIT  # noqa: E402
+from orchestrator import TEST_TIMEOUT_S, TOTAL, Stopped, _app_pytest, detect_commands, run_commands  # noqa: E402
+
+SORTIE = Path.home() / '.ai-coordinator/qualification'
+OBJECTIF_S = 300            # 5 minutes, durée murale de chaque passage parallèle
+PASSAGES = 3
+ESSAIS = ('passed', 'failed', 'skipped', 'xfailed', 'xpassed')     # ce qui compte un essai exécuté une fois
+SORTIE_MAX = 1500           # fin de sortie gardée par passage dans le résumé
+
+# Défauts semés dans le clone de ce dépôt : un remplacement unique chacun, et les essais connus qui doivent échouer.
+DEFAUTS = (
+    {'nom': 'nom JUnit d’un essai', 'fichier': 'groupes.py',
+     'avant': "names[0].replace('/', '.')", 'apres': "names[0].replace('/', '_')",
+     'essais': ['test_groupes.py::test_the_junit_name_of_a_test_follows_pytest']},
+    {'nom': 'dossier temporaire de l’enceinte', 'fichier': 'enclosure.py',
+     'avant': "os.path.normcase(os.path.abspath(self.own / 'temp')) + os.sep)",
+     'apres': "os.path.normcase(os.path.abspath(self.own / 'temp')))",
+     'essais': ['test_groupes.py::test_a_command_temp_folder_stays_inside_the_enclosure']},
+    {'nom': 'répartition de la qualification', 'fichier': 'qualification/suite.py',
+     'avant': 'group = loads.index(min(loads))', 'apres': 'group = loads.index(max(loads))',
+     'essais': ['qualification/test_suite.py::test_order_independent_of_wall_clock']},
+)
+
+
+def git(racine, *args):
+    fait = subprocess.run(['git', *SAFE_GIT, '-c', 'core.longpaths=true', '-c', 'user.name=Comparer',
+                           '-c', 'user.email=comparer@example.invalid', '-C', str(racine), *args],
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300,
+                          env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_LFS_SKIP_SMUDGE': '1'})
+    if fait.returncode:
+        raise RuntimeError(f'git {args[0]} : {fait.stderr.strip()[-300:]}')
+    return fait.stdout.strip()
+
+
+def cloner(projet, commit, clone):
+    """Le commit résolu, extrait seul dans ``clone`` ; le projet n'est que lu."""
+    sha = git(projet, 'rev-parse', '--verify', '--quiet', f'{commit}^{{commit}}')
+    git(clone.parent, 'clone', '--quiet', '--no-hardlinks', '--no-checkout', '--', str(projet), str(clone))
+    git(clone, 'checkout', '--quiet', '--detach', sha)
+    return sha
+
+
+def verifier_defauts(clone, defauts):
+    """Le premier problème qui empêche de semer ces défauts, ou '' : rien n'est jamais semé à moitié."""
+    if len(defauts) < 3 or len({d['fichier'] for d in defauts}) < 3:
+        return 'il faut au moins 3 défauts dans 3 fichiers distincts'
+    for d in defauts:
+        try:
+            texte = (clone / d['fichier']).read_bytes().decode('utf-8')
+        except (OSError, UnicodeDecodeError) as exc:
+            return f'défaut « {d["nom"]} » : {d["fichier"]} illisible ({exc})'
+        if d['avant'] == d['apres'] or not d.get('essais'):
+            return f'défaut « {d["nom"]} » : aucun changement ou aucun essai attendu'
+        if texte.count(d['avant']) != 1:
+            return f'défaut « {d["nom"]} » : le texte à remplacer apparaît {texte.count(d["avant"])} fois dans {d["fichier"]}'
+    return ''
+
+
+def semer(clone, defauts):
+    """Les défauts appliqués et validés dans le clone (l'enceinte copie le commit, pas les fichiers modifiés)."""
+    for d in defauts:
+        chemin = clone / d['fichier']
+        chemin.write_bytes(chemin.read_bytes().decode('utf-8').replace(d['avant'], d['apres'], 1).encode('utf-8'))
+    git(clone, 'add', '--', *sorted({d['fichier'] for d in defauts}))
+    git(clone, 'commit', '--quiet', '--no-verify', '-m', 'Défauts semés pour la comparaison')
+    return git(clone, 'rev-parse', 'HEAD')
+
+
+def faits(resultat, raison=''):
+    """Ce qui se compare d'un passage : statut, comptes de la dernière ligne de pytest, essais, échecs nommés."""
+    if resultat is None:
+        return {'statut': 'non_groupe', 'raison': raison, 'comptes': None, 'essais': None, 'echecs': None}
+    sortie = resultat.get('output') or ''
+    total = TOTAL.findall(sortie)
+    comptes = {}
+    for n, mot in re.findall(r'(\d+) ((?:subtests? )?\w+)', total[-1]) if total else []:
+        mot = mot[:-1] if mot in ('errors', 'warnings') else mot
+        if mot != 'warning':        # avertissements dédoublonnés par processus : ils diffèrent d'un mode à l'autre
+            comptes[mot] = comptes.get(mot, 0) + int(n)
+    statut = resultat.get('status')
+    echecs = sorted(resultat.get('failed') or []) if statut == 'failed' else [] if statut == 'passed' else None
+    if statut == 'failed' and not resultat.get('failed'):
+        echecs = None           # échecs non nommés : jamais une liste vide ni partielle
+    grouped = resultat.get('groupes') or {}
+    return {'statut': statut, 'raison': raison or ('vérification incomplète' if resultat.get('incomplet') else ''),
+            'comptes': comptes or None, 'essais': sum(comptes.get(m, 0) for m in ESSAIS) if comptes else None,
+            'echecs': echecs, 'duree_s': round(float(resultat.get('duration_s') or 0), 3),
+            **({'groupes': grouped.get('nombre'), 'durees_groupes': grouped.get('durees_groupes')} if grouped else {}),
+            **({'incomplet': resultat['incomplet']} if resultat.get('incomplet') else {}),
+            'sortie': sortie[-SORTIE_MAX:]}
+
+
+def passage(ouvrir, clone, argv, mode, arret, coeurs, historique=None):
+    """Un passage dans sa propre enceinte. La durée murale ne compte que la commande, pas la copie du projet.
+
+    ``historique`` : durées par fichier du dernier passage groupé, reprises comme le fait l'application, puis mises à jour."""
+    historique = {} if historique is None else historique
+    with ouvrir(clone) as boite:
+        debut = time.monotonic()
+        if mode == 'serie':
+            resultat, raison = run_commands(clone, [(argv, None)], arret, limit=TEST_TIMEOUT_S, box=boite)[0], ''
+        else:
+            resultat, raison, _ = groupes.run_groups(boite, argv, arret, TEST_TIMEOUT_S, cores=coeurs,
+                                                     history=dict(historique))
+            if resultat is not None and resultat.get('status') == 'interrupted':
+                raise Stopped
+            durees = ((resultat or {}).get('groupes') or {}).get('durees')
+            if isinstance(durees, dict) and durees:
+                historique.clear()
+                historique.update(durees)
+        murale = time.monotonic() - debut
+    return {'mode': mode, **faits(resultat, raison), 'duree_murale_s': round(murale, 3)}
+
+
+def analyser(propres):
+    """(différences, instables) des passages sans défaut, comparés au premier passage exploitable."""
+    bons = [p for p in propres if p['statut'] in ('passed', 'failed') and p['comptes'] is not None]
+    ref, differences, exploitables = (bons[0] if bons else None), [], {id(p) for p in bons}
+    for p in propres:
+        nom = f'{p["mode"]} {p["rang"]}'
+        if id(p) not in exploitables:
+            manque = ', dernière ligne de pytest absente' if p['statut'] in ('passed', 'failed') else ''
+            differences.append(f'{nom} : {p["statut"]}' + (f' ({p["raison"]})' if p.get('raison') else '') + manque)
+            continue
+        if p['echecs'] is None:
+            differences.append(f'{nom} : échecs non nommés')
+        if p['comptes'] != ref['comptes']:
+            differences.append(f'{nom} : {p["comptes"]} au lieu de {ref["comptes"]}')
+        elif p['echecs'] is not None and ref['echecs'] is not None and p['echecs'] != ref['echecs']:
+            differences.append(f'{nom} : échecs différents du passage {ref["mode"]} {ref["rang"]}')
+    nommes = [p for p in bons if p['echecs'] is not None]
+    tous = set().union(*(p['echecs'] for p in nommes)) if nommes else set()
+    communs = set.intersection(*(set(p['echecs']) for p in nommes)) if nommes else set()
+    instables = {e: [f'{p["mode"]} {p["rang"]}' for p in nommes if e in p['echecs']] for e in sorted(tous - communs)}
+    return differences, instables
+
+
+def detecter(defauts, serie, parallele):
+    """{défaut: {mode: tous ses essais en échec nommé}} : un échec non nommé ne prouve rien."""
+    def vu(p, d):
+        return bool(p and p['statut'] == 'failed' and p['echecs'] is not None and set(d['essais']) <= set(p['echecs']))
+    return {d['nom']: {'serie': vu(serie, d), 'parallele': vu(parallele, d)} for d in defauts}
+
+
+def objectif(paralleles, fiable, passages=PASSAGES):
+    """« atteint » seulement avec tous les passages parallèles mesurés, chacun sous 5 minutes, et la fiabilité intacte."""
+    durees = [p['duree_murale_s'] for p in paralleles if p['statut'] in ('passed', 'failed')]
+    if len(durees) < passages:
+        return 'non mesuré'
+    return 'atteint' if fiable and max(durees) <= OBJECTIF_S else 'non atteint'
+
+
+def ecrire(sortie, resume):
+    provisoire = sortie / 'resume.json.tmp'
+    provisoire.write_text(json.dumps(resume, ensure_ascii=False, indent=1), encoding='utf-8')
+    os.replace(provisoire, sortie / 'resume.json')       # jamais un résumé à moitié écrit après une coupure
+
+
+def comparer(projet, sortie, commit='HEAD', defauts=DEFAUTS, argv=None, ouvrir=Enclosure, coeurs=None,
+             passages=PASSAGES, travail=None, suivre=print):
+    """Le résumé, écrit aussi dans ``sortie``/resume.json, dossier neuf hors du projet. Rien n'est jamais pris pour réussi :
+    une étape impossible est dite dans « erreur » et le reste n'est pas mesuré."""
+    projet, sortie = Path(projet).resolve(), Path(sortie).resolve()
+    if sortie.is_relative_to(projet):
+        raise ValueError(f'le dossier de sortie doit être hors du projet : {sortie}')
+    sortie.mkdir(parents=True, exist_ok=False)
+    coeurs = (os.cpu_count() or 1) if coeurs is None else coeurs
+    resume = {'date': datetime.now().isoformat(timespec='seconds'), 'projet': str(projet), 'commit': None,
+              'enceinte': 'mxc' if mxc.enabled() else 'appcontainer', 'coeurs': coeurs,
+              'groupes_max': min(coeurs, groupes.MAX_GROUPS), 'limite_s': TEST_TIMEOUT_S, 'commande': None,
+              'non_comparees': [], 'passages': [], 'propres': None, 'defauts': None,
+              'durees': {'serie': [], 'parallele': []}, 'objectif_5_min': 'non mesuré', 'termine': False, 'erreur': None}
+    arret = threading.Event()
+    dossier = Path(tempfile.mkdtemp(prefix='comparer-', dir=travail))
+    clone = dossier / 'projet'
+    try:
+        resume['commit'] = cloner(projet, commit, clone)
+        commandes = [argv] if argv else detect_commands(clone)
+        if not commandes or not _app_pytest(commandes[0]):
+            raise ValueError('aucune commande pytest de la forme proposée par l’application pour ce commit')
+        argv = [str(w) for w in commandes[0]]
+        resume['commande'] = ' '.join(argv)
+        resume['non_comparees'] = [' '.join(map(str, c)) for c in commandes[1:]]
+        pourquoi = verifier_defauts(clone, defauts)
+        if pourquoi:
+            raise ValueError(pourquoi)
+        ecrire(sortie, resume)
+        propres, historique = [], {}
+        for rang in range(1, passages + 1):
+            for mode in ('serie', 'parallele'):
+                suivre(f'Passage {mode} {rang} sur {passages}…')
+                p = {'rang': rang, **passage(ouvrir, clone, argv, mode, arret, coeurs, historique)}
+                propres.append(p)
+                resume['passages'].append(p)
+                resume['durees'][mode].append(p['duree_murale_s'])
+                ecrire(sortie, resume)
+                suivre(f'  {p["statut"]}, {p["essais"]} essais, {p["duree_murale_s"]:.1f} s')
+        differences, instables = analyser(propres)
+        resume['propres'] = {'identiques': not differences, 'differences': differences, 'instables': instables,
+                             'essais': sorted({p['essais'] for p in propres if p['essais'] is not None})}
+        resume['defauts'] = {'liste': [{k: d[k] for k in ('nom', 'fichier', 'essais')} for d in defauts],
+                             'commit': semer(clone, defauts)}
+        ecrire(sortie, resume)
+        vus = {}
+        for mode in ('serie', 'parallele'):
+            suivre(f'Passage {mode} avec {len(defauts)} défauts semés…')
+            vus[mode] = {'rang': 'défauts', **passage(ouvrir, clone, argv, mode, arret, coeurs, dict(historique))}
+            resume['passages'].append(vus[mode])
+            ecrire(sortie, resume)
+        detail = detecter(defauts, vus['serie'], vus['parallele'])
+        comptes = vus['serie']['comptes']
+        resume['defauts'].update(detectes=detail, tous_detectes=all(all(v.values()) for v in detail.values()),
+                                 memes_comptes=comptes is not None and comptes == vus['parallele']['comptes'])
+        fiable = resume['propres']['identiques'] and resume['defauts']['tous_detectes']
+        resume['fiabilite_intacte'] = fiable
+        resume['objectif_5_min'] = objectif([p for p in propres if p['mode'] == 'parallele'], fiable, passages)
+        resume['termine'] = True
+    except Stopped:
+        resume['erreur'] = 'arrêt demandé'
+    except KeyboardInterrupt:
+        arret.set()
+        resume['erreur'] = 'arrêt demandé'
+        raise
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:      # NoWalls est un OSError
+        resume['erreur'] = f'{type(exc).__name__} : {exc}'
+    finally:
+        try:
+            remove_tree(dossier)
+        except OSError as exc:
+            resume['nettoyage'] = f'dossier jetable non supprimé : {dossier} ({exc})'
+        ecrire(sortie, resume)
+    return resume
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('sortie', type=Path, nargs='?', help='dossier neuf, hors du projet')
+    parser.add_argument('--projet', type=Path, default=RACINE)
+    parser.add_argument('--commit', default='HEAD')
+    a = parser.parse_args()
+    sortie = a.sortie or SORTIE / f'comparaison-{datetime.now():%Y%m%d-%H%M%S}'
+    try:
+        resume = comparer(a.projet, sortie, a.commit)
+    except (ValueError, FileExistsError) as exc:
+        parser.error(str(exc))
+    print(json.dumps({k: resume.get(k) for k in ('commit', 'enceinte', 'coeurs', 'durees', 'objectif_5_min',
+                                                 'fiabilite_intacte', 'erreur')}, ensure_ascii=False))
+    print(f'Résumé : {Path(sortie).resolve() / "resume.json"}')
+    return 0 if resume['termine'] and resume.get('fiabilite_intacte') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
