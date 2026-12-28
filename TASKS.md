@@ -244,9 +244,9 @@ Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves
 
 **Pour l’IA suivante :** lire ce paragraphe et `AGENTS.md`, partir de `developpement`, ne rien rejouer de ce qui est prouvé à ce commit.
 
-## Lot sélecteur et cadrage proportionné, 28 décembre 2026 (candidate 1.2.0rc2, non intégrée)
+## Lot sélecteur et cadrage proportionné, 28 décembre 2026 (1.2.0rc2, qualifiée en réel et intégrée)
 
-Branche locale `lot/selecteur-cadrage`. `developpement` et `main` ne contiennent pas ce code.
+Intégré dans `developpement` le 28/12 sur accord de l’utilisateur ; `main` inchangé.
 
 **Installateur.** `dist/AI-Coordinator-1.2.0rc2-Installation.exe` (SHA-256 commençant par 29bb84026c6fcece), non installé. Le programme fabriqué démarre sur des données d’essai séparées. Passage et retour sans perte : `~/.ai-coordinator/fabrication/bascule-1.2.0rc2.py`.
 
@@ -266,7 +266,14 @@ Branche locale `lot/selecteur-cadrage`. `developpement` et `main` ne contiennent
 
 **Installation, 28 décembre.** Sur accord de l’utilisateur : sauvegarde vérifiée (`avant-1.2.0rc2`, 217 fichiers ; programme rc1, 250 fichiers), rc2 installée, données intactes à l’installation. Retour : `bascule-1.2.0rc2.py retour`. Qualification réelle à mener étape par étape.
 
-**Réserves conservées, à lever avant intégration.**
+**Qualification réelle, 28 décembre** (projet d’essai jetable, enregistrements relus).
+1. Sélecteur sur la page Projet et l’écran Demande : validé par l’utilisateur.
+2. « Gratuit exclusivement » (mission `0cd5dbb7`) : cadrage, réalisation et contrôle par OpenCode, aucun appel Claude ni Codex, 0 €, livrée et intégrée au projet d’essai. A exigé de choisir OpenCode comme coordinateur à la main ; contrôle non indépendant, annoncé.
+3. « Automatique », petite demande : cadrage par OpenCode, 7 869 jetons lus contre 36 013 par Claude à la 1.2.0rc1 (demande différente, comparaison indicative).
+
+Imperfection non bloquante : le modèle du cadrage n’est pas enregistré.
+
+**Réserves conservées** (intégration décidée par l’utilisateur ; à lever avant `main`).
 1. Seuils choisis sans mesure : moins de 300 caractères avec un fichier nommé ; 8 réponses utilisables sur 10. Contraires à « pas de nouveau seuil arbitraire » ([programme d’excellence](docs/EXCELLENCE_POST_V1.md)) et, pour le second, au poids progressif demandé le 27/12.
 2. Transmission aux fournisseurs gratuits : les cinq IA sont activées, coordinateur automatique. Simulation sur une copie des réglages, sans appel d’IA : protection MXC active, une très petite demande va à OpenCode, une demande courante à Claude ; sans MXC, la demande courante irait à Antigravity (Google). Autorisation donnée par IA dans Agents, sans annonce de cet envoi avant le cadrage : à vérifier.
 
