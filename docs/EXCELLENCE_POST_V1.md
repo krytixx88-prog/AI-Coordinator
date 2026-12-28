@@ -356,3 +356,20 @@ Reprendre les cibles exploratoires du cadrage d'asservissement : -30 % de correc
 ### Transmission et limites
 
 L'audit du 28 décembre a consulté les fichiers agents.py, orchestrator.py, method.py, telemetrie.py, fiabilite.py et les référentiels cités, ainsi que ARCHITECTURE, ROADMAP, COORDINATION, UX_UI_V1, PROTOCOLE_CADRAGE et CAHIER_DES_CHARGES. Il s'agit de lectures ciblées du code et de documents sur developpement, non d'une inspection exhaustive de chaque fichier, test, interface ou permission. Aucun test ni essai Windows exécuté dans cette consolidation ; aucun gain nouveau démontré. Les méthodes externes (orchestration dynamique, boucles évaluateur/optimiseur, régulation de charge, coupe-circuit, déploiement progressif) sont des pistes d'ingénierie, non une validation comparative expérimentale du produit. Avant réalisation, actualiser les constats sur le commit de départ et les travaux concurrents, dédupliquer avec les exigences existantes, conserver les décisions et tracer chaque levier comme existant, partiel, prévu, absent ou non prouvé. Ne pas refaire les lectures encore valides. AI Coordinator doit rechercher les omissions restantes et proposer les arbitrages indispensables, sans étendre implicitement le périmètre.
+
+### Actions intelligentes de Projet — exigence utilisateur validée le 28 décembre 2026
+
+Les huit actions existantes doivent être des compétences métier contextualisées, non de simples raccourcis vers un prompt générique. Réutiliser le moteur commun, la connaissance du projet, le cadrage proportionné, les opérations locales, l'orchestration adaptative, la validation et la capitalisation. Aucun moteur parallèle ni nouveau chantier. Un clic prépare un objectif pertinent ; seules les précisions indispensables et les autorisations existantes sont demandées. Aucune action sensible ni dépense interdite sans accord.
+
+| Action | Résultat attendu |
+|---|---|
+| Auditer le projet | Risques, incohérences, angles morts et opportunités fondés sur des preuves, priorisés. |
+| Contrôler le code | Défauts, causes et corrections vérifiées dans le périmètre autorisé. |
+| Vérifier les tests | Couverture, lacunes, contrôles pertinents et résultats, sans suite disproportionnée. |
+| Consolider le dépôt | État Git, branches, travaux concurrents et intégrations à arbitrer, sans publication implicite. |
+| Optimiser le projet | Goulots mesurés, améliorations proportionnées et comparaison avant/après. |
+| Vérifier la documentation | Sources actuelles, contradictions, omissions, décisions obsolètes et synthèse exploitable. |
+| Nettoyer le projet | Résidus et doublons justifiés, aucune suppression sans autorisation. |
+| Rechercher des outils | Utilité, compatibilité, coût, sécurité et alternatives ; aucune installation implicite. |
+
+Rattachement : G1 exécution adaptative, G2 proportionnalité et suivi, G3 connaissance et apprentissage, G4 présentation et parcours, G5 qualification réelle. Vérifier les huit actions sur des projets représentatifs : objectif contextualisé sans réécriture manuelle du prompt, lecture seule sans tests de code injustifiés, ressources autorisées, résultats vérifiables, corrections internes et intervention humaine limitée aux arbitrages. Comparer temps humain, coût observable et qualité ; distinguer simulation et usage réel. Conserver les protections et confirmations existantes. Exigence documentée, réalisation et qualification non établies ; ne pas interrompre G1 en cours.
