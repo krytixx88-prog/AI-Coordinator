@@ -149,6 +149,110 @@ def test_one_statement_reaches_every_element_it_rules():
     assert regle['texte'] in [d['texte'] for d in exige['M3']] and [d['texte'] for d in exige['M4']] == [regle['texte']]
 
 
+def test_coverage_counts_a_statement_once_and_requires_every_link():
+    import method
+
+    e, = lu('Vérifier la date.')
+    f = {'id': 'f', 'decision': 'approved', 'decided_at': '2026-01-01', 'payload': {'method': [
+        'route | ajouter | @g | Objectif', 'route | ajouter | @a ; ici ; dans @g | Lire [date.py:8]',
+        'route | ajouter | @b ; ici ; dans @g | Écrire']}}
+    items = method.reference([f], lambda _: 'prouvé')
+    registre = {e['cle']: e | {'etat': 'reprise', 'cible': '@a', 'aussi': ['@b', 'M2']}}
+    attaches, courant = x.attachees([('f', registre)], items)
+    assert len(attaches['M2']) == 1 and 'liens' not in registre[e['cle']]
+    etats = {'M2': 'conforme'}
+
+    def mesure():
+        phase = x.couverture([e], courant, items, preuve=lambda lien: {'conformite': etats.get(lien['element'], 'inconnue')})['exigences']
+        assert phase['total'] == phase['gardes'] == 1
+        return phase['traces'][e['cle']]
+
+    a, b = mesure()['liens']
+    assert a['objectif'] == b['objectif'] == 'M1' and a['sources'] == ['date.py:8']
+    assert mesure()['conformite'] == 'inconnue'
+    etats['M3'] = 'non conforme'
+    assert mesure()['conformite'] == 'non conforme'
+    etats['M3'] = 'conforme'
+    assert mesure()['conformite'] == 'conforme' and mesure() == mesure()
+    incomplet = x.couverture([e], courant, items[:2], preuve=lambda _: {'conformite': 'conforme'})
+    assert incomplet['exigences']['traces'][e['cle']]['conformite'] == 'inconnue'
+    tardif = x.couverture([e], courant, items, preuve=lambda _: {'conformite': 'conforme'}, dates={'f': '2026-02-01'})
+    assert tardif['exigences']['traces'][e['cle']]['conformite'] == 'inconnue'
+
+
+def _mission_date():
+    cadre = {'id': 'f', 'decision': 'approved', 'payload': {'acceptance': ['Date exacte']}}
+    run = {'id': 'm', 'framing_id': 'f', 'project_id': 'p', 'head_sha': 'v2', 'state': 'delivered',
+           'tests': {'commit': 'v2', 'results': [{'command': 'pytest test_date.py', 'status': 'passed'}]},
+           'review': {'verdict': 'approved', 'commit': 'v2', 'criteria': [
+               {'criterion': 'Date exacte', 'status': 'met', 'evidence': 'test_date.py:8'}]}}
+    return cadre, run
+
+
+@pytest.mark.parametrize('defaut', ['absent', 'perime', 'fusion', 'texte', 'outil', 'partiel', 'collecte', 'autre', 'echec', 'abime'])
+def test_a_document_or_control_alone_never_proves_the_requirement(defaut):
+    cadre, run = _mission_date()
+    if defaut == 'absent':
+        run['tests'] = None
+    elif defaut == 'perime':
+        run['tests']['commit'] = 'v1'
+    elif defaut == 'fusion':
+        run['review']['avant_reunion'] = 'v1'
+    elif defaut == 'texte':
+        run['review']['criteria'][0]['evidence'] = ' '
+    elif defaut == 'outil':
+        run['tests']['results'][0]['tool'] = 'ruff'
+    elif defaut == 'partiel':
+        run['tests']['results'][0]['partial'] = True
+    elif defaut == 'collecte':
+        run['tests']['results'][0]['command'] += ' --collect-only'
+    elif defaut == 'autre':
+        cadre['payload']['acceptance'].append('Heure exacte')
+    elif defaut == 'echec':
+        run['tests']['results'].append({'command': 'pytest test_heure.py', 'status': 'failed'})
+    else:
+        run['tests']['results'].append(None)
+    trace = x.preuves_missions('p', 'v2', [run], [cadre])(run)
+    assert trace['conformite'] != 'conforme' and trace['restants']
+
+
+def test_evidence_is_scoped_to_the_project_revision_and_criterion():
+    cadre, run = _mission_date()
+    autre = run | {'id': 'a', 'review': {'commit': 'v2', 'criteria': [{'criterion': ' DATE  exacte ', 'status': 'unmet'}]}}
+
+    def mesure(revision, tiers):
+        return x.preuves_missions('p', revision, [run, tiers], [cadre])(run)
+
+    assert mesure('v3', autre)['conformite'] == 'inconnue'
+    ok = mesure('v2', autre | {'project_id': 'ailleurs'})
+    assert ok['conformite'] == 'conforme' and not ok['restants']
+    assert ok['preuves'][0]['provenance'] == [{'mission': 'm', 'type': 'contrôle', 'version': 'v2'}]
+    conflit = mesure('v2', autre)
+    assert conflit['conformite'] != 'conforme' and 'contradictoires' in conflit['raison']
+    assert conflit['restants'] == ['Date exacte']
+
+
+def test_external_resolution_requires_matching_reconciled_evidence():
+    import telemetrie
+
+    cadre, run = _mission_date()
+    run.update(state='attention', tests=None, review=None)
+    texte = 'Les tests test_date.py réussissent'
+    cadre['payload']['acceptance'] = [texte]
+    lire = x.preuves_missions('p', 'v3', [run], [cadre])
+    vu = {'presence': True, 'head': 'v3', 'resolue': True, 'leves': [], 'restants': [], 'illisibles': 0}
+    assert lire(run, vu)['conformite'] == 'inconnue'
+    ident = telemetrie._gap_id('critère', texte.casefold())
+    autre = {'id': 'autre', 'project_id': 'p', 'tests': {'commit': 'v3', 'results': [
+        {'command': 'pytest test_date.py', 'status': 'passed'}]}}
+    ecarts = {'ecarts': [{'id': ident, 'genre': 'critère', 'valeur': texte, 'etat': 'ouvert'}]}
+    vu.update(telemetrie.reconcile(ecarts, telemetrie.preuves(run, [autre]), lambda _: telemetrie.VALID))
+    assert lire(run, vu)['conformite'] == 'conforme'
+    assert lire(run, vu)['preuves'][0]['provenance'][0]['mission'] == 'autre'
+    for defaut in ({'head': 'v2'}, {'erreur': 'occupé'}, {'illisibles': 1}, {'presence': None}, {'resolue': False}):
+        assert lire(run, vu | defaut)['conformite'] == 'inconnue'
+
+
 def test_a_compound_statement_said_replaced_is_questioned_for_what_the_reason_forgets():
     lecture, demandes = lire(rep(exclues=[('remplacee', 'R1', 'défense retirée', 'M2')], rattachees=[('M3', 'R2-R3')]), rep(rattachees=[('M4', 'R1')]))
     assert 'multi-étages' in demandes[1]['doutes']['R1']['doute'] and lecture['relus'] == 1

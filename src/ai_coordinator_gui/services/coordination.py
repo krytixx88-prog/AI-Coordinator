@@ -358,6 +358,7 @@ class CoordinationService:
     def _registres(self, project_id: str | None, aussi: str = "") -> list[tuple[str, dict]]:
         """Registre des énoncés de chaque cadrage validé, du plus ancien au plus récent ; ``aussi`` : une proposition en attente."""
         from agents import load_kept
+        from exigences import registre_lisible
 
         rows = {f["id"]: f for f in self.store.framings(project_id)} if project_id else {}
         retenus = sorted((f for f in rows.values() if f["decision"] == "approved"), key=lambda f: f["decided_at"])
@@ -366,19 +367,26 @@ class CoordinationService:
         trouves = []
         for cadrage in retenus:
             f = cadrage
+            vus = set()
             while f is not None:       # une version corrigée garde la lecture de celle qu'elle remplace
+                if f["id"] in vus:
+                    raise ValueError("Cycle dans les versions du cadrage")
+                vus.add(f["id"])
                 path = self._registre_path(project_id, f["id"])
                 try:
-                    cle = (str(path), path.stat().st_mtime_ns)
-                    if cle not in self._registres_lus:
-                        lu = load_kept(path)
-                        if lu is None:
-                            raise ValueError("registre illisible")
-                        self._registres_lus[cle] = lu
-                    trouves.append((cadrage["id"], self._registres_lus[cle]))
-                    break
-                except (OSError, ValueError):
+                    stat = path.stat()
+                except FileNotFoundError:
                     f = rows.get(f["parent_id"])
+                    continue
+                cle = (str(path), stat.st_mtime_ns, stat.st_size)
+                if cle not in self._registres_lus:
+                    lu = load_kept(path)
+                    apres = path.stat()
+                    if not registre_lisible(lu) or (apres.st_mtime_ns, apres.st_size) != cle[1:]:
+                        raise ValueError("Registre illisible ou modifié en cours de lecture")
+                    self._registres_lus[cle] = lu
+                trouves.append((cadrage["id"], self._registres_lus[cle]))
+                break
         return trouves
 
     def _enonces(self, root: str, relire: bool = True) -> list[dict]:
@@ -388,8 +396,8 @@ class CoordinationService:
 
         version, connus = self._sections.get(root, ("", None))
         if connus is None or relire and version != head(root):   # naviguer ne relit rien
-            version, connus = head(root), exigences.inventaire(root)
-            self._sections[root] = (version, connus)
+            connus = exigences.inventaire(root)
+            self._sections[root] = (connus.revision, connus)
         return connus
 
     def _exigences_a_lire(self, project_id: str, root: str, aussi: str = "") -> list[dict]:
@@ -403,7 +411,52 @@ class CoordinationService:
         connus = {i["id"] for i in items}
         return [e for e in self._enonces(root) if exigences.a_lire(e, courant, connus)]
 
-    def _couverture(self, project_id: str | None, items: list, root: str | None, relire: bool) -> dict | None:
+    def _preuves_exigences(self, project_id, revision, runs, cadrages):
+        """Une lecture par mission qui revendique un élément, partagée entre tous ses énoncés."""
+        import exigences
+        import telemetrie
+        from orchestrator import FINISHED_STEPS
+
+        par_cadrage = {r["framing_id"]: r for r in runs if project_id and r.get("project_id") == project_id}
+        lire = None
+        lus = {}
+
+        def preuve(lien):
+            nonlocal lire
+            run = par_cadrage.get(lien["cadrage"])
+            if not run:
+                return {}
+            ident = run["id"]
+            if ident not in lus:
+                try:
+                    if lire is None:
+                        lire = exigences.preuves_missions(project_id, revision, runs, cadrages)
+                    trace = lire(run, self.rapprochement(run))
+                    code = []
+                    for step in self.runs.steps(ident):
+                        if step["kind"] not in ("development", "correction"):
+                            continue
+                        if step["state"] not in FINISHED_STEPS:
+                            trace["restants"].append(step["title"])
+                        detail = step.get("detail") or {}
+                        fichiers = detail.get("files", [])
+                        if not isinstance(fichiers, list) or not all(isinstance(f, str) and f.strip() for f in fichiers):
+                            raise ValueError("Fichiers de l’étape illisibles")
+                        if fichiers:
+                            code.append({"revision": detail.get("commit"), "fichiers": [telemetrie.clean(f) for f in fichiers]})
+                    trace["implementation"] = code
+                    lus[ident] = trace
+                except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+                    lus[ident] = {"mission": ident, "conformite": "inconnue", "raison": "Preuves de la mission illisibles."}
+            trace = lus[ident]
+            if trace["conformite"] == "conforme" and (trace["restants"] or (
+                    run["state"] not in ("attention", "suspended") and lien["etat"] != "terminé")):
+                return trace | {"conformite": "inconnue", "raison": "Travail non confirmé dans le projet."}
+            return trace
+        return preuve
+
+    def _couverture(self, project_id: str | None, items: list, root: str | None, relire: bool, *,
+                    runs: list | None = None, cadrages: list | None = None) -> dict | None:
         """Chaque énoncé des documents fondateurs face au référentiel : lecture locale, aucune IA."""
         import exigences
 
@@ -411,15 +464,27 @@ class CoordinationService:
             return None
         try:
             _, courant = exigences.attachees(self._registres(project_id), items)
-            couvert, elements = exigences.couverture(self._enonces(root, relire), courant, items), self._enonces(root, relire)
-            attente = next((f for f in reversed(self.store.framings(project_id)) if f["decision"] is None
+            elements = self._enonces(root, relire)
+            if cadrages is None:
+                cadrages = self.store.framings(project_id)
+            preuve = None
+            if runs is not None:
+                preuve = self._preuves_exigences(project_id, getattr(elements, "revision", ""), runs, cadrages)
+            couvert = exigences.couverture(elements, courant, items, preuve=preuve,
+                                           dates={f["id"]: f["decided_at"] for f in cadrages if f["decision"] == "approved"})
+            if runs is not None and getattr(elements, "missing", None):
+                if not couvert:
+                    return None
+                for phase in couvert.values():
+                    phase["sources_indisponibles"] = elements.missing
+            attente = next((f for f in reversed(cadrages) if f["decision"] is None
                             and self._registre_path(project_id, f["id"]).exists()), None)
             propose = dict(self._registres(project_id, attente["id"])).get(attente["id"], {}) if attente else {}
             for e in elements:      # lu, mais pas encore validé : dit à part, jamais compté comme conservé
                 if e["cle"] in propose and e["cle"] not in courant:
                     couvert[e["phase"]]["proposes"] = couvert[e["phase"]].get("proposes", 0) + 1
             return couvert
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             return None
 
     def _adoption(self, project_id: str, root: str, idea: str, parent_id: str | None) -> dict | None:
@@ -921,15 +986,24 @@ class CoordinationService:
         """Une livraison ne prouve quelque chose que testée et contrôlée sans réserve.
 
         Un échec ne l'empêche pas s'il est démontré plus ancien que la mission, test par test."""
-        review, tests = run["review"] or {}, (run["tests"] or {}).get("results", [])
-        real = [t for t in tests if not t.get("tool")]
-        clean = (review.get("verdict") == "approved" and real and all(c["status"] == "met" for c in review.get("criteria", []))
+        review, tests = run["review"] or {}, run["tests"] or {}
+        if not isinstance(review, dict) or not isinstance(tests, dict):
+            return "à vérifier"
+        criteria, results = review.get("criteria", []), tests.get("results", [])
+        if not isinstance(criteria, list) or not isinstance(results, list):
+            return "à vérifier"
+        real = [t for t in results if isinstance(t, dict) and not t.get("tool")]
+        clean = (review.get("verdict") == "approved" and real and all(isinstance(c, dict) and c.get("status") == "met" for c in criteria)
                  and self._echecs(run)[0])
         return "prouvé" if clean else "à vérifier"
 
     def _echecs(self, run: dict) -> tuple:
         """(aucun échec dû à la mission, ce qui le montre ou ce qui manque), relu une fois par version."""
-        if all(t["status"] == "passed" for t in (run["tests"] or {}).get("results", [])):
+        tests = run.get("tests")
+        results = tests.get("results") if isinstance(tests, dict) else None
+        if not isinstance(results, list) or not all(isinstance(t, dict) and t.get("status") for t in results):
+            return False, ["Résultats de vérification illisibles."]
+        if all(t["status"] == "passed" for t in results):
             return True, []
         cle = (run.get("id"), run.get("head_sha"))
         if cle not in self._anciens:
@@ -1458,7 +1532,7 @@ class CoordinationService:
         """« complete », « incomplete » ou « indisponible » : une mesure absente ou illisible n'est jamais une couverture complète."""
         if not isinstance(couvert, dict):
             return "indisponible"
-        return "incomplete" if manquent else "complete"
+        return "incomplete" if manquent or any(c.get("sources_indisponibles") for c in couvert.values()) else "complete"
 
     @staticmethod
     def pourcentage_affiche(projet_pct: int | None, couverture: str) -> int | None:
@@ -1580,7 +1654,7 @@ class CoordinationService:
                 self._changes[project_id, root] = self._documents_changes(project_id, root)
             changes = self._changes[project_id, root]
         listing = listing or (self._listing(root) if root else None)
-        couvert = self._couverture(project_id, items, root, reread)
+        couvert = self._couverture(project_id, items, root, reread, runs=runs, cadrages=framings)
         if listing:
             try:
                 attente = self._en_attente(runs)
@@ -1624,7 +1698,12 @@ class CoordinationService:
         couverture = self.etat_couverture(couvert, manquent)
         avancement["couverture"] = couverture
         avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
+        suivi, indisponibles = None, None
+        if couvert is not None:
+            suivi = {cle: t for c in couvert.values() for cle, t in c.get("traces", {}).items()}
+            indisponibles = next(iter(couvert.values()), {}).get("sources_indisponibles", [])
         return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "couverture": couverture,
+                "suivi_exigences": suivi, "sources_indisponibles": indisponibles,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
                 "found": any((found or {}).values()), "proposed": len(proposed),

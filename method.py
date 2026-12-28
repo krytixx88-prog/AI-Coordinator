@@ -515,6 +515,22 @@ def liens(items):
     return {i['id']: i for i in items}, enfants
 
 
+def rattachement(item, par_id):
+    """Only the current wording can claim a mission. A document's own proof stays separate."""
+    ident = item['id']
+    objectif, vus = item, set()
+    while objectif.get('parent') in par_id and objectif['id'] not in vus:
+        vus.add(objectif['id'])
+        objectif = par_id[objectif['parent']]
+    derniere = next((t for t in reversed(item['history']) if not t.get('sans_suite')), {})
+    return {'element': ident, 'etat': item['state'], 'texte': item['text'],
+            'objectif': objectif['id'], 'intitule': sources_de(objectif['text'])[0],
+            'parent': item.get('parent'), 'dependances': item.get('depends', ()), 'priorite': item.get('priority'),
+            'sources': sources_de(item['text'])[1], 'preuve_origine': item.get('proof', ''),
+            'cadrage': derniere.get('framing'), 'date': derniere.get('at'),
+            'engagement': bool(derniere.get('claims') and item['state'] != 'retiré')}
+
+
 def contexte(item, items, runs=(), index=None):
     """What pursuing this element must rest on: goal, prerequisites, work done and left. Facts of the reference only."""
     par_id, fils = index or liens(items)

@@ -522,6 +522,22 @@ def cibles(d):
     return [d['cible'], *d.get('aussi', [])] if d['etat'] == 'reprise' else []
 
 
+def registre_lisible(registre):
+    """A broken entry cannot be replaced silently by an older decision."""
+    if not isinstance(registre, dict):
+        return False
+    for c, d in registre.items():
+        if not isinstance(d, dict) or d.get('cle') != c or not all(isinstance(d.get(k), str) for k in ('texte', 'source', 'section')):
+            return False
+        if d.get('etat') == 'exclue':
+            if d.get('motif') not in MOTIFS or not isinstance(d.get('raison'), str):
+                return False
+        elif (d.get('etat') != 'reprise' or not d.get('cible') or not isinstance(d.get('aussi', []), list)
+              or not all(isinstance(a, str) and a.strip() for a in cibles(d))):
+            return False
+    return True
+
+
 def dit(d):
     """The statement in the document's own words, with what was decided about a part or the whole of it."""
     return (f'[{ATTENTE}] ' if d.get('attente') else '') + d['texte'] + (f' [Sauf : {d["sauf"]}]' if d.get('sauf') else '')
@@ -589,13 +605,162 @@ def rapprochements(elements, limite=25):
     return [(a, b) for _, a, b in sorted(paires, key=lambda p: -p[0])[:limite]]
 
 
-def couverture(elements, courant, items):
-    """{phase: counts, unread sections, reasons of exclusion}: each statement of the current documents against the register."""
+def _critere(texte):
+    import telemetrie
+    return telemetrie._gap_id('critère', ' '.join(texte.split()).casefold())
+
+
+def preuves_missions(project_id, revision, runs, cadrages):
+    """Reconcile the approved criteria once for this snapshot. Keep references, never the test logs."""
+    import telemetrie
+    from orchestrator import actual_command, launched
+
+    attendus, points = {}, {}
+    concernes = {r.get('framing_id') for r in runs if r.get('project_id') == project_id}
+    for f in cadrages:
+        if f['decision'] != 'approved' or f['id'] not in concernes:
+            continue
+        textes = f['payload'].get('acceptance')
+        if not isinstance(textes, list) or not all(isinstance(t, str) and t.strip() for t in textes):
+            continue
+        attendus[f['id']] = {}
+        for texte in textes:
+            ident = _critere(texte)
+            attendus[f['id']][ident] = telemetrie.clean(texte)
+            points[ident] = {'id': ident, 'genre': 'critère', 'valeur': texte}
+
+    missions = [r for r in runs if project_id and r.get('project_id') == project_id]
+    preuves = telemetrie.preuves({'project_id': project_id}, missions)
+    commandes, controles, invalides, conflits = defaultdict(list), defaultdict(set), set(), set()
+    actuelles = []
+    for p in preuves:
+        mission = p['mission']
+        if not revision or p['version'] != revision or p.get('refus'):
+            continue
+        actuelles.append(p)
+        if p['type'] == 'controle':
+            for c in p['criteres']:
+                if not isinstance(c, dict) or not telemetrie._words(c.get('criterion')):
+                    invalides.add(mission)
+                elif c.get('status') == 'met' and telemetrie._words(c.get('evidence')):
+                    controles[mission].add(_critere(c['criterion']))
+                else:
+                    if c.get('status') == 'contradictory':
+                        conflits.add(_critere(c['criterion']))
+                    invalides.add(mission)
+        elif p['type'] == 'tests':
+            for t in p['resultats']:
+                if (not isinstance(t, dict) or not telemetrie._words(t.get('command')) or t.get('partial')
+                        or t.get('argv') and (not isinstance(t['argv'], list) or not all(isinstance(a, str) for a in t['argv']))
+                        or t.get('status') != 'passed' or t.get('code') not in (0, None) or not launched(t)):
+                    invalides.add(mission)
+                elif not t.get('tool'):
+                    commande = actual_command(t)
+                    ident = telemetrie._gap_id('commande', commande)
+                    points[ident] = {'id': ident, 'genre': 'commande', 'valeur': telemetrie.clean(commande)}
+                    commandes[mission].append(ident)
+    bilan = telemetrie.reconcile({'ecarts': list(points.values())}, actuelles,
+                                 lambda v: telemetrie.VALID if v == revision else telemetrie.STALE)
+    leves = {p['id']: p['provenance'] for p in bilan['leves']}
+    restants = {p['id']: p for p in bilan['restants']}
+    invalides.update(p['mission'] for p in bilan['refusees'] if p['etat'] == 'illisible')
+
+    def mission(run, rapproche=None):
+        """A mission must actually cover these criteria, even when its register has no open gap."""
+        mid, head = run['id'], run.get('head_sha')
+        criteres = attendus.get(run['framing_id'], {})
+        tests = run['tests'] if isinstance(run.get('tests'), dict) else {}
+        controle = run['review'] if isinstance(run.get('review'), dict) else {}
+        origine = controle.get('avant_reunion', controle.get('commit'))
+        trace = {'mission': mid, 'etat_mission': run['state'], 'revision': head, 'revision_tests': tests.get('commit'),
+                 'revision_controle': origine, 'criteres': list(criteres.values()), 'preuves': [], 'restants': [],
+                 'conformite': 'inconnue'}
+        externe = run['state'] in ('suspended', 'attention')
+        if externe:
+            vu = rapproche or {}
+            present = head and revision and vu.get('head') == revision and vu.get('presence') is True and not vu.get('erreur')
+            valide = present and vu.get('resolue') is True and vu.get('restants') == [] and vu.get('illisibles') == 0
+            acquis = {p['id']: p['provenance'] for p in vu.get('leves', []) if p.get('provenance') and all(
+                v.get('mission') and v['mission'] != mid and v.get('version') and v.get('type') in telemetrie.PROOFS.values()
+                for v in p['provenance'])} if present else {}
+            trace['rapprochement'] = vu.get('head')
+            trace['restants'] += [telemetrie.clean(p['valeur']) for p in vu.get('restants', [])]
+        else:
+            valide = (run['state'] in ('delivered', 'cancelled') and head and head == revision == tests.get('commit') == origine
+                      and controle.get('commit') == head and controle.get('verdict') == 'approved' and mid not in invalides
+                      and not any(i.get('severity') == 'blocking' for i in controle.get('issues', [])))
+            acquis = {k: [p for p in leves.get(k, ()) if p['mission'] == mid] for k in controles[mid]}
+        for ident, texte in criteres.items():
+            manque = restants.get(ident, {})
+            if ident in conflits or manque.get('echecs') or not acquis.get(ident):
+                trace['restants'].append(texte)
+                if ident in conflits or manque.get('raison') == telemetrie.CONTRADICTORY:
+                    trace['raison'] = telemetrie.CONTRADICTORY
+                elif manque.get('echecs'):
+                    trace['conformite'] = 'non conforme'
+                    trace['raison'] = manque['raison']
+            else:
+                trace['preuves'].append({'critere': texte, 'provenance': acquis[ident]})
+        executes = [k for k in commandes[mid] if k in leves and any(p['mission'] == mid for p in leves[k])]
+        trace['verifications'] = [points[k]['valeur'] for k in dict.fromkeys(executes)]
+        execution = executes and len(executes) == len(commandes[mid])
+        if externe:
+            execution = any(p['type'] in (telemetrie.PROOFS['tests'], telemetrie.PROOFS['baseline'])
+                            for v in acquis.values() for p in v)
+            trace['ecarts_leves'] = acquis
+        elif head and (head != revision or head != origine or head != tests.get('commit')):
+            trace.setdefault('raison', 'Révision de la preuve absente ou périmée.')
+        trace['restants'] = list(dict.fromkeys(trace['restants']))
+        if valide and execution and criteres and not trace['restants']:
+            trace['conformite'] = 'conforme'
+        else:
+            trace.setdefault('raison', 'Preuve absente, incomplète ou périmée.' if not externe else 'Rapprochement insuffisant.')
+            if not trace['restants']:
+                trace['restants'] = list(criteres.values()) or ['Établir les critères de résolution.']
+        return trace
+    return mission
+
+
+def couverture(elements, courant, items, *, preuve=None, dates=None):
+    """Counts stay documentary. With a proof reader, keep one functional trace per statement, even with several targets."""
     connus, sortie = {i['id'] for i in items}, {}
+    conflits = {cle for groupe in getattr(elements, 'contradictions', ()) for cle in groupe}
+    lus = {}
     for e in elements:
         c = sortie.setdefault(e['phase'], {'total': 0, 'gardes': 0, 'exclus': 0, 'non_lus': 0, 'a_lire': [], 'raisons': []})
         c['total'] += 1
         d = courant.get(e['cle'])
+        if preuve is not None:
+            liens = []
+            for lien in (d.get('liens', ()) if d and d['etat'] == 'reprise' else ()):
+                ident = lien['element']
+                if ident not in lus:
+                    lus[ident] = preuve(lien) if ident in connus and lien.get('engagement') else {}
+                detail = {'conformite': 'inconnue', 'restants': []} | lien | lus[ident]
+                if detail['conformite'] != 'inconnue':
+                    # A later attachment cannot be proved retroactively. A criterion for one of several
+                    # statements must not validate its neighbours just because they share an element.
+                    date = (dates or {}).get(d['cadrage'])
+                    if dates is not None and (not date or not lien.get('date') or date > lien['date']):
+                        detail.update(conformite='inconnue', raison='Rattachement non établi à la date de la mission.')
+                    elif lien.get('partage') and not any(e['cle'] in t or e['texte'].casefold() == t.casefold()
+                                                         for t in detail.get('criteres', ())):
+                        detail.update(conformite='inconnue', raison='Aucun critère propre à cet énoncé.')
+                if detail['conformite'] != 'conforme' and not detail['restants']:
+                    detail['restants'] = [e['texte']]
+                liens.append(detail)
+            etats = [lien['conformite'] for lien in liens]
+            etat = 'non conforme' if 'non conforme' in etats else 'inconnue'
+            if (liens and all(s == 'conforme' for s in etats) and not d.get('attente') and e['cle'] not in conflits
+                    and not a_lire(e, courant, connus)
+                    and d.get('section') == e['section'] and d.get('texte') == e['texte']):
+                etat = 'conforme'
+            restants = list(dict.fromkeys(t for lien in liens for t in lien['restants']))
+            c.setdefault('traces', {})[e['cle']] = e | {
+                'liens': liens, 'conformite': etat, 'contradiction': e['cle'] in conflits,
+                'document': (d or {}).get('etat', 'non lu'), 'cadrage': (d or {}).get('cadrage'),
+                'decision': {k: d[k] for k in ('attente', 'sauf', 'motif', 'raison', 'par') if k in (d or {})},
+                'restants': [] if etat == 'conforme' or d and d['etat'] == 'exclue' else restants or [e['texte']]}
         if a_lire(e, courant, connus):
             c['non_lus'] += 1
             ligne, ou = f"{e['source']} · {e['section'].split(' > ')[-1][:70]}", c['a_lire']
@@ -617,17 +782,26 @@ def a_lire(e, courant, connus):
 
 def attachees(registres, items):
     """{element id: [statements]} from the registers of approved framings, oldest first: {framing id: register}."""
-    reperes = {(i['history'][0]['framing'], i.get('repere')): i['id'] for i in items}
+    import method
+    par_id = {i['id']: i for i in items}
+    reperes = {(i['history'][0]['framing'], i['repere']): i['id'] for i in items if i.get('repere')}
     courant = {}
     for cadrage, registre in registres:
         for c, d in registre.items():
-            courant[c] = d | {'element': reperes.get((cadrage, d.get('cible')), d.get('cible')),
+            courant[c] = d | {'cadrage': cadrage, 'element': reperes.get((cadrage, d.get('cible')), d.get('cible')),
                               'autres': [reperes.get((cadrage, a), a) for a in d.get('aussi', [])]}
-    sortie = defaultdict(list)
+    sortie, liens = defaultdict(list), {}
     for d in courant.values():
         if d['etat'] == 'reprise':
-            for element in (d['element'], *d['autres']):
+            d['liens'] = []
+            for element in dict.fromkeys((d['element'], *d['autres'])):
+                if element not in liens:
+                    liens[element] = (method.rattachement(par_id[element], par_id) if element in par_id
+                                      else {'element': element, 'etat': 'inconnu'})
+                d['liens'].append(liens[element])
                 sortie[element].append(d)
+    for element, ds in sortie.items():
+        liens[element]['partage'] = len(ds) > 1
     return sortie, courant
 
 
