@@ -358,7 +358,7 @@ def foundations(root, found, technologies=(), tools=(), checks=None, tree=None):
     code = [n for n in kept if PurePosixPath(n).suffix.lower() in CODE]
     tests = [n for n in code if re.search(r'(^|/)tests?/|(^|/)test_|[._]test\.|\.spec\.', n)]
     size = len(code) - len(tests)
-    settled = {node['id'] for node in tree.get('nodes', ()) if node['tone'] == 'set'}
+    settled = {node['id'] for node in tree.get('nodes', ()) if node['state'] == 'Renseignée'}   # by state: the colour may change (D66)
     kinds = ', '.join(t.capitalize() for t in technologies if t not in ('tests', 'documentation'))
     nature = (f"{'Logiciel' if size >= LARGE else 'Petit logiciel'}{' ' + kinds if kinds else ''}, {plural(size, 'fichier')} de code" if size
               else 'Projet documentaire' if kept else 'Dossier encore vide')

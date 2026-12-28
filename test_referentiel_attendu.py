@@ -52,7 +52,7 @@ def test_proven_work_is_finished_only_once_in_the_project(world):
     state = lambda: read()['nodes'][4]['children'][0]['state']
     assert state() == 'En attente' or state() == 'En cours'
     assert chain.execute(run_id) == 'delivered'
-    assert state() == 'Livré, à intégrer' and read()['avancement']['prouvees'] == 0
+    assert state() == 'En attente d’intégration' and read()['avancement']['prouvees'] == 0
     chain.integrate(run_id)
     assert state() == 'Prouvé par une mission' and read()['avancement']['prouvees'] == 1
 
@@ -464,3 +464,126 @@ def test_the_summary_never_calls_an_incomplete_verification_a_defect():
     defect = {**cut, 'constat': 'Défaut non résolu.'}
     assert 'défaut critique' not in fiabilite.summary([cut]) and 'bloquée' in fiabilite.summary([cut])
     assert '1 défaut critique.' in fiabilite.summary([cut, defect])      # a real one beside it stays said
+
+
+# D66: one presentation rule decided on facts. Data in memory only: no mission, no wait, no Git.
+@pytest.mark.parametrize('now, sens', [
+    ({'kind': 'attente', 'action': 'Aucune', 'live': False}, 'neutre'),          # automatic resume: grey
+    ({'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'neutre'),          # relaunched by the application itself
+    ({'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'bloque'),       # stopped by an obstacle: red
+    ({'kind': 'decision', 'action': 'Votre décision', 'live': False}, 'vigilance'),
+    ({'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'vigilance'),
+    ({'kind': 'execution', 'action': 'Aucune', 'live': True}, 'actif'),
+    ({'kind': 'basculement', 'action': 'Aucune', 'live': True}, 'actif'),
+    ({'kind': 'execution', 'action': 'Aucune', 'live': False}, 'neutre'),       # no sign of activity: never blue
+    ({'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'vigilance'),
+    ({'kind': 'fin', 'action': 'Aucune', 'live': False}, 'neutre')])
+def test_d66_a_situation_takes_its_colour_from_its_facts(now, sens):
+    from ai_coordinator_gui.theme import SENS, presentation, sens_situation
+    assert sens_situation(now) == sens
+    teinte, icone, famille = presentation(sens)
+    assert (teinte, icone, famille) == SENS[sens]
+    assert presentation('inconnu') == SENS['neutre']      # an unknown meaning is never a success
+
+
+def test_d66_one_icon_per_meaning_and_no_orange_state():
+    from ai_coordinator_gui.theme import SENS, TONS
+    assert len({icone for _, icone, _ in SENS.values()}) == len(SENS)
+    assert {famille for *_, famille in SENS.values()} == {'neutral', 'running', 'success', 'warning', 'danger'}
+    assert 'status_fix' not in {teinte for teinte, *_ in SENS.values()} and set(TONS.values()) <= set(SENS)
+    assert {'set', 'fix'}.isdisjoint(TONS) and {t for _, t in method.ITEM_STATES.values()} <= set(TONS)
+
+
+def test_d66_origins_are_grey_and_a_validation_is_green():
+    mine = framings(['vision | ajouter | - | Un but'])
+    valide = method.outline(method.reference(mine), [], lambda r: None, mine)[0]['children'][0]
+    assert (valide['state'], valide['tone']) == ('Validé par vous', 'ok')
+    lu = takeover('vision | ajouter | - | Un but [S.md:1]', 'route | ajouter | acquis | Fait [S.md:2]')
+    nodes = method.outline(method.reference(lu), [], lambda r: None, lu)
+    repris, fait = nodes[0]['children'][0], nodes[4]['children'][0]
+    assert (repris['state'], repris['tone']) == ('Repris de vos documents', 'none')
+    assert (fait['state'], fait['tone']) == ('Déjà réalisé', 'none')
+    assert 'info' not in {n['tone'] for n in nodes}      # no phase is blue without real activity
+
+
+def _en_main(state, **more):
+    return {'id': 'r', 'framing_id': 'c0', 'state': state, 'title': 'Lot', 'message': '', 'created_at': 1.0,
+            'tests': None, 'review': None, 'base_sha': BASE, 'head_sha': HEAD, **more}
+
+
+@pytest.mark.parametrize('run, shown, tone', [
+    (_en_main('running'), 'En cours', 'info'), (_en_main('queued'), 'En attente', 'none'),
+    (_en_main('suspended', resume_at=5.0), 'En attente', 'none'), (_en_main('suspended', waiting=True, auto_resume=True), 'En attente', 'none'),
+    (_en_main('suspended'), 'Suspendue', 'wait'), (_en_main('attention'), 'Votre décision est attendue', 'wait')])
+def test_d66_only_a_running_mission_is_shown_as_activity(run, shown, tone):
+    rows = framings(['route | ajouter | ici | Lecture'])
+    etape = method.outline(method.reference(rows), [run], lambda r: 'à vérifier', rows)[4]['children'][0]
+    assert (etape['state'], etape['tone']) == (shown, tone)
+    assert (etape['children'][0]['state'], etape['children'][0]['tone']) == (shown, tone)
+
+
+@pytest.mark.parametrize('more, proof, shown, tone', [
+    ({'dans_projet': False}, 'prouvé', 'En attente d’intégration', 'wait'),      # its checks passed, still not in the project
+    ({}, 'prouvé', 'En attente d’intégration', 'wait'),                          # presence unknown: never said in
+    ({'dans_projet': False}, 'à vérifier', 'En attente d’intégration, à vérifier', 'wait'),
+    ({'dans_projet': True}, 'prouvé', 'Intégrée et prouvée', 'ok'),
+    ({'dans_projet': True}, 'à vérifier', 'Intégrée, à vérifier', 'wait'),
+    ({'head_sha': BASE}, 'prouvé', 'Sans changement', 'none')])
+def test_d66_a_result_waits_for_integration_until_the_project_holds_it(more, proof, shown, tone):
+    rows = framings(['route | ajouter | ici | Lecture'])
+    mission = method.outline(method.reference(rows), [_en_main('delivered', **more)], lambda r: proof, rows)[4]['children'][0]['children'][0]
+    assert (mission['state'], mission['tone']) == (shown, tone)
+    reserve = method.outline(method.reference(rows), [_en_main('delivered', dans_projet=True)], lambda r: 'à vérifier', rows,
+                             issue=lambda r: method.ACCEPTE)[4]['children'][0]['children'][0]
+    assert (reserve['state'], reserve['tone']) == ('Intégrée, réserves acceptées', 'wait')      # its own words, never green
+
+
+def test_d66_the_percentage_waits_for_a_complete_coverage():
+    etat, montre = CoordinationService.etat_couverture, CoordinationService.pourcentage_affiche
+    assert (etat(None, 0), etat({}, 0), etat({'vision': {'non_lus': 2}}, 2)) == ('indisponible', 'complete', 'incomplete')
+    assert (montre(60, 'complete'), montre(60, 'incomplete'), montre(60, 'indisponible'), montre(None, 'complete')) == (60, None, None, None)
+
+
+def _fini(**more):
+    return {'id': 'm', 'state': 'delivered', 'base_sha': BASE, 'head_sha': HEAD, 'message': 'Livré', 'accepted': None,
+            'tests': {'commit': HEAD, 'results': [_done('passed', 3.0)]}, 'review': {**_approved(), 'summary': 'Fait.'}, **more}
+
+
+@pytest.mark.parametrize('run, blocages, vert', [
+    (_fini(), 0, True),
+    (_fini(tests={'commit': HEAD, 'results': [_done('passed', 3.0), _done('failed', 3.0, deja_avant=['t'])]}), 0, True),
+    (_fini(), 1, False),                                                                     # a blocking point
+    (_fini(tests=None), 0, False), (_fini(tests={'commit': HEAD, 'results': []}), 0, False),  # no real verification
+    (_fini(tests={'commit': HEAD, 'results': [{'command': 'ruff', 'status': 'passed', 'tool': 'Ruff'}]}), 0, False),
+    (_fini(tests={'commit': HEAD, 'results': [_done('timeout')]}), 0, False),                # stopped by the limit: incomplete
+    (_fini(tests={'commit': HEAD, 'results': [_done('passed', 3.0), _done('error', 3.0)]}), 0, False),
+    (_fini(tests={'commit': HEAD, 'results': [_done('passed', 3.0, partial=True)]}), 0, False),
+    (_fini(tests={'commit': BASE, 'results': [_done('passed', 3.0)]}), 0, False),           # verifications of another version
+    (_fini(review=None), 0, False), (_fini(review=_approved(commit=BASE)), 0, False),        # no control, or an outdated one
+    (_fini(review={k: v for k, v in _approved().items() if k != 'commit'}), 0, False),      # control of an unknown version
+    (_fini(review=_approved(verdict=None)), 0, False),
+    (_fini(tests={'commit': HEAD, 'results': 'abîmé'}), 0, False), (_fini(head_sha=''), 0, False)])
+def test_d66_zero_blockage_is_green_only_on_complete_facts(run, blocages, vert):
+    assert CoordinationService.zero_blocage(run, blocages) is vert
+
+
+def _bureau_fini(integre=''):
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.engine = SimpleNamespace(integrated=lambda _id: integre, sent=lambda _id: '')
+    desk.agent_label = str
+    return desk
+
+
+def test_d66_the_summary_says_zero_blockage_once_and_waits_for_integration():
+    vue = _bureau_fini().synthese(_fini())
+    assert (vue['titre'], vue['ton']) == ('En attente d’intégration, contrôlée', 'status_wait')
+    assert [p for p in vue['points'] if p[0] == '0 blocage.'] == [('0 blocage.', 'status_ok')]
+    for run in (_fini(review=None), _fini(review=_approved(commit=BASE)), _fini(tests={'commit': HEAD, 'results': []})):
+        assert '0 blocage.' not in [p for p, _ in _bureau_fini().synthese(run)['points']]
+    grave = {'severity': 'blocking', 'file': 'a.py', 'description': 'Perte de données.'}
+    bloque = _bureau_fini().synthese(_fini(review=_approved(verdict='changes', issues=[grave])))
+    assert bloque['ton'] == 'status_alert' and bloque['titre'].startswith('En attente d’intégration') and '0 blocage.' not in [p for p, _ in bloque['points']]
+    assert '0 blocage.' not in [p for p, _ in _bureau_fini().synthese(_fini(), {'bloque': True})['points']]
+    dedans = _bureau_fini('Intégré dans main.').synthese(_fini())
+    assert (dedans['titre'], dedans['ton']) == ('Intégrée à votre projet', 'status_ok')
+    assert _bureau_fini().synthese(_fini(head_sha=BASE))['titre'] == 'Terminée, sans changement'

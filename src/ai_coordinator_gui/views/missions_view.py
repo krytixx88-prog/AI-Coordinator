@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..theme import PALETTE
+from ..theme import PALETTE, presentation, sens_situation
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import TEINTES, Synthese, chiffres, constat, pastille, poser_etat, text as fait, vider
@@ -36,16 +36,26 @@ STEP_STATES = {
     "completed": ("valide", "Terminé", "status_ok"), "running": ("encours", "En cours", "accent"),
     "pending": ("avenir", "À venir", "text_secondary"),
     "skipped": ("ignore", "Non nécessaire", "text_muted")}
+# « delivered » sans autre fait : un résultat pas encore dans le projet. etat_mission précise Intégrée ou Sans changement.
 RUN_STATES = {"queued": "En attente", "running": "En cours", "suspended": "Suspendue",
-              "attention": "Votre décision est attendue", "delivered": "Livrée",
+              "attention": "Votre décision est attendue", "delivered": "En attente d’intégration",
               "cancelled": "Arrêtée"}
 ACTIVE = ("queued", "running", "suspended", "attention")
-# Nature réelle de la situation : libellé et teinte
-KINDS = {"execution": ("En cours", "running"), "basculement": ("Relais en cours", "running"),
-         "attente": ("En attente", "warning"), "suspension": ("Suspendue", "warning"),
-         "blocage": ("Bloquée", "warning"), "decision": ("Votre décision est attendue", "warning")}
-# Un point de fiabilité : ce qu'il vaut, dit en mots, jamais en note
-LEVELS = {"critique": ("À corriger", "danger_fg"), "a_voir": ("À lire", "status_wait"), "confirme": ("Confirmé", "status_ok")}
+# Nature réelle de la situation : son libellé. Sa teinte se décide sur les faits (theme.sens_situation).
+KINDS = {"execution": "En cours", "basculement": "Relais en cours", "attente": "En attente", "suspension": "Suspendue",
+         "blocage": "Bloquée", "decision": "Votre décision est attendue"}
+# Un point de fiabilité : ce qu'il vaut, dit en mots, jamais en note. « À corriger » est rouge s'il bloque, jaune s'il attend votre accord.
+LEVELS = {"critique": ("À corriger", "status_alert"), "a_voir": ("À lire", "status_wait"), "confirme": ("Confirmé", "status_ok")}
+
+
+def etat_mission(run: dict, integree: bool) -> str:
+    """L'état d'une mission dans les sélecteurs et l'historique : un résultat qui modifie des fichiers est
+    « En attente d’intégration » tant que le projet ne le contient pas, même contrôlé avec succès."""
+    if run["state"] == "delivered":
+        return "Sans changement" if run["head_sha"] == run["base_sha"] else "Intégrée" if integree else RUN_STATES["delivered"]
+    if run["state"] == "cancelled" and integree:
+        return "Déjà dans le projet"
+    return RUN_STATES[run["state"]]
 GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
           "Terminées": ("delivered",)}
 PAGE = 30   # missions terminées affichées d'un coup
@@ -471,8 +481,8 @@ class MissionsView(QWidget):
         """Les plus récentes, puis la suite sur demande : aucune n'est cachée, le reste est compté."""
         service = self._vm.coordination
         for run in closed[:PAGE]:
-            state = "Intégrée" if run["state"] == "delivered" and run["head_sha"] != run["base_sha"] else (
-                "Sans changement" if run["state"] == "delivered" else "Déjà dans le projet" if service.engine.integrated(run["id"]) else RUN_STATES[run["state"]])
+            # Une mission close et livrée avec des changements est intégrée : c'est ce qui la range ici (closes).
+            state = etat_mission(run, run["state"] == "delivered" or bool(service.engine.integrated(run["id"])))
             planned = service.planned_control(run["id"])
             line = QHBoxLayout()
             line.addWidget(label(f"{datetime.fromtimestamp(run['created_at']):%d/%m %H:%M} · {state} · {service.titre(run)}"
@@ -496,7 +506,9 @@ class MissionsView(QWidget):
 
     def _entree(self, run: dict) -> str:
         when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")
-        return f"{when} · {RUN_STATES[run['state']]} · {self._vm.coordination.titre(run)}"
+        service = self._vm.coordination
+        integree = run["state"] in ("delivered", "cancelled") and bool(service.engine.integrated(run["id"]))
+        return f"{when} · {etat_mission(run, integree)} · {service.titre(run)}"
 
     def _choisir(self, index: int) -> None:
         self._run_id = self.choice.itemData(index)
@@ -538,7 +550,9 @@ class MissionsView(QWidget):
         self.bar.setValue(view["progress"])
         needs_user = state in ("attention", "suspended")
         planned = current["kind"] == "attente"
-        text, tone = KINDS.get(current["kind"], (RUN_STATES[state], "success" if state == "delivered" else "neutral"))
+        sens = sens_situation(current)      # la même règle que Projet : une reprise automatique reste grise
+        couleur, _, tone = presentation(sens)
+        text = KINDS.get(current["kind"]) or etat_mission(run, fini and bool(service.engine.integrated(run["id"])))
         self.state.setText(text)
         pastille(self.state, tone)
         self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")
@@ -554,7 +568,7 @@ class MissionsView(QWidget):
             self.now_whole.setText(whole)
         self.now_more.setVisible(bool(whole))
         self._choix(run if state == "attention" else None)
-        self.pulse.show_state(current["live"], "accent" if tone == "running" and current["live"] else "status_wait")
+        self.pulse.show_state(current["live"], couleur)
         events = service.runs.events(self._run_id)
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
         joined, sent = service.engine.integrated(run["id"]), service.engine.sent(run["id"])
@@ -666,7 +680,9 @@ class MissionsView(QWidget):
             (f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
             (f"{found['verifications']}/{found['lancees']}", "Vérifications réussies", "status_ok" if found["verifications"] == found["lancees"] else "status_alert")
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
-            (str(ouverts), "Blocage" if ouverts < 2 else "Blocages", "status_alert" if bilan["ton"] == "status_alert" else "text_primary"),
+            # Zéro n'est vert que vérifications complètes, contrôle à jour et rien de bloquant ; sinon il reste neutre.
+            (str(ouverts), "Blocage" if ouverts < 2 else "Blocages", "status_alert" if bilan["ton"] == "status_alert" else
+             "status_ok" if bilan.get("zero_vert") and not ouverts else "text_primary"),
             (str(remarques), "Remarque" if remarques < 2 else "Remarques", "text_primary")]))
         # La synthèse dit déjà ce qui compte ; ici, chaque anomalie en entier, avec la commande qui la prouve.
         resume = [sans_balises(p) for p in PHRASES.split(found["resume"]) if p]
@@ -728,6 +744,8 @@ class MissionsView(QWidget):
             order = list(LEVELS)
             for point in sorted(found["points"], key=lambda p: order.index(p["niveau"])):
                 word, tone = LEVELS[point["niveau"]]
+                if point["niveau"] == "critique" and point.get("accord"):
+                    tone = "status_wait"      # à corriger, mais levable par votre accord : ne bloque pas
                 claim = label(f"{word} · {point['constat']}")
                 claim.setStyleSheet(f"color: {PALETTE[tone]};")
                 proof = label(point["preuve"], "muted")

@@ -17,20 +17,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..theme import PALETTE
+from ..theme import PALETTE, TONS, presentation
 from ..widgets.action_card import ActionCard
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
-from .dashboard_view import label, link
+from .dashboard_view import label, link, manques_texte
 
-# Palette sémantique commune (PILOTAGE_INTELLIGENT, section 3) : chaque état
-# garde sa couleur ET son libellé ; orange = à corriger, rouge = bloqué,
-# gris violet = suspendu, sans introduire de fond noir ni de nouveau thème.
-TONES = {"ok": ("valide", "status_ok"), "set": ("valide", "accent"), "info": ("encours", "accent"),
-         "wait": ("attente", "status_wait"), "fix": ("attente", "status_fix"),
-         "blocked": ("echec", "status_alert"), "hold": ("suspendre", "status_hold"),
-         "none": ("avenir", "text_muted")}
+# Chaque état garde son libellé ; sa teinte et son icône viennent de la règle commune du thème (D66) :
+# le même sens, la même icône, sur tous les écrans. Un ton inconnu reste neutre.
+TONES = {ton: presentation(sens)[1::-1] for ton, sens in TONS.items()}
+
+
+def teinte_de(node: dict) -> tuple[str, str]:
+    """(icône, teinte) d'un nœud."""
+    return TONES.get(node.get("tone"), TONES["none"])
 NODE = Qt.ItemDataRole.UserRole
 PHASE, STEP, PLAIN, GAP = 42, 40, 32, 8
 
@@ -69,7 +70,11 @@ class ReferenceTree(QTreeWidget):
 
     @staticmethod
     def resume(node: dict) -> str:
-        """« 3 sur 8 réalisées » : ce que contient un chantier replié, compté sur ses dernières étapes."""
+        """« 3 étapes : 1 vérifiée, 1 déclarée, 0 avec réserves » : ce que contient un chantier replié, compté sur ses
+        dernières étapes. Vérifié par une mission, déclaré par vos documents et intégré avec réserves acceptées ne
+        s'additionnent jamais ; chaque compte est dit, même nul, comme dans le résumé de Structure."""
+        from method import ACCEPTE, ITEM_STATES, PAST, plural
+
         feuilles, pile = [], [c for c in node["children"] if not c["id"] in node["runs"]]
         while pile:
             child = pile.pop()
@@ -77,8 +82,13 @@ class ReferenceTree(QTreeWidget):
             pile += sous
             if not sous:
                 feuilles.append(child)
-        faits = sum(c["state"] in ("Déjà réalisé", "Prouvé par une mission") for c in feuilles)
-        return f"{faits} sur {len(feuilles)} réalisée{'s' * (faits > 1)}" if feuilles else "mission liée"
+        if not feuilles:
+            return "mission liée"
+        compte = lambda etat: sum(c["state"] == etat for c in feuilles)  # noqa: E731
+        verifiees, declarees = compte(ITEM_STATES["terminé"][0]), compte(ITEM_STATES[PAST][0])
+        reserves = compte(ITEM_STATES[ACCEPTE][0])
+        return (f"{plural(len(feuilles), 'étape')} : {verifiees} vérifiée{'s' * (verifiees > 1)}, "
+                f"{declarees} déclarée{'s' * (declarees > 1)}, {reserves} avec réserves")
 
     def drawRow(self, painter, option, index) -> None:  # type: ignore[override]
         item = self.itemFromIndex(index)
@@ -102,7 +112,7 @@ class ReferenceTree(QTreeWidget):
         left, middle = rect.left() + 10 + 24 * depth, rect.center().y()
         value = node.get("value")
         line = QRectF(rect.left(), rect.top(), rect.width(), rect.height() - (10 if value is not None else 0))
-        mark, color = TONES[node["tone"]]
+        mark, color = teinte_de(node)
 
         def draw(kind: str, tone: str, x: float, size: int) -> None:
             painter.drawPixmap(QPointF(x, line.center().y() - size / 2), pixmap(kind, PALETTE[tone], size))
@@ -120,7 +130,7 @@ class ReferenceTree(QTreeWidget):
         shown = node["state"] + (f" · {self.resume(node)}" if depth and node["children"] else "")
         state_width = painter.fontMetrics().horizontalAdvance(shown)
         right = rect.right() - 12
-        painter.setPen(QColor(PALETTE[color if node["tone"] != "none" else "text_secondary"]))
+        painter.setPen(QColor(PALETTE[color]))
         painter.drawText(QRectF(right - state_width, line.top(), state_width + 1, line.height()),
                          Qt.AlignmentFlag.AlignVCenter, shown)
         if depth == 0:
@@ -240,7 +250,7 @@ class StructureView(QWidget):
         layout.addWidget(self._bottom, 1)
 
     def update_structure(self, project, data: dict | None) -> None:
-        from method import plural
+        from method import RENSEIGNEES, plural
 
         self.title.setText(project.name if project else "Aucun projet")
         for widget in (self.content, self.summary):
@@ -257,16 +267,23 @@ class StructureView(QWidget):
         # Le pourcentage n'existe que sur un périmètre explicite : les étapes
         # feuilles du référentiel, acquis historiques justifiés compris. Les
         # missions AI Coordinator restent un compteur séparé.
-        if projet is not None:
+        montre = av.get("pct_affiche")
+        if projet is not None and montre is not None:
             # Déclaré par des documents et vérifié par une mission ne se confondent jamais.
             self.progress.setText("Avancement du projet" if av["prouvees"] else "Avancement déclaré par vos documents")
-            self.figure.setText(f"{projet} %")
+            self.figure.setText(f"{montre} %")
             self.bar.setVisible(True)
-            self.bar.setValue(projet)
+            self.bar.setValue(montre)
+        elif projet is not None:
+            # Des sections fondatrices ne sont citées par aucune étape, ou la couverture n'est pas mesurée :
+            # un pourcentage dirait un périmètre complet. Les étapes répertoriées et les manques le remplacent.
+            self.progress.setText("Étapes répertoriées")
+            self.figure.setText(plural(av["total"], "étape") + " répertoriée" + "s" * (av["total"] > 1))
+            self.bar.setVisible(False)
         else:
             self.figure.setText("Inconnu")
             self.bar.setVisible(False)
-        settled = sum(node["tone"] in ("set", "ok") for node in data["nodes"])
+        settled = sum(node["state"] in RENSEIGNEES for node in data["nodes"])      # par l'état, jamais par la couleur
         seen = [node["state"] for node in data["nodes"]]
         self.phases.setText(", ".join([f"{len(seen)} rubriques", plural(settled, "renseignée")] + [
             f"{seen.count(state)} {word}{'s' * (state != 'À confirmer' and seen.count(state) > 1)}"
@@ -274,9 +291,10 @@ class StructureView(QWidget):
                                 ("Non détecté", "non détectée"))
             if state in seen]))
         if projet is not None:
-            attente = av.get("a_tester", 0)
+            attente, acceptees = av.get("a_tester", 0), av.get("acceptees", 0)
             parts = [(av["prouvees"], "Vérifiées par une mission", "status_ok" if av["prouvees"] else "text_primary"),
                      (av["historiques"], "Réalisées selon vos documents", "text_primary"),
+                     (acceptees, "Intégrées avec réserves acceptées", "status_wait" if acceptees else "text_primary"),
                      (attente, "À tester ou à intégrer", "status_wait" if attente else "text_primary"),
                      (av["ouvertes"] - attente - av.get("inconnues", 0), "Autres étapes ouvertes", "text_primary"),
                      *([(av["inconnues"], "État non précisé", "text_primary")] if av.get("inconnues") else [])]
@@ -295,7 +313,8 @@ class StructureView(QWidget):
             vider(self.parts)
             self.steps.setText("Aucune feuille de route validée")
         ecarts = data.get("incoherences") or ()
-        lignes = [f"Prochaine étape : {data['next']}"] if data.get("next") else []
+        manques = manques_texte(data) if projet is not None else ""
+        lignes = ([manques] if manques else []) + ([f"Prochaine étape : {data['next']}"] if data.get("next") else [])
         if data["analysis"]:
             lignes.append(data["analysis"])
         if ecarts:
@@ -323,7 +342,7 @@ class StructureView(QWidget):
             self._notice("Le référentiel et le projet ne concordent pas partout.",
                          "Consolider", lambda: self.action_requested.emit("consolider", "\n".join(
                              f"• {e['titre'] + ' : ' if e.get('titre') else ''}{e['detail']}" for e in ecarts)),
-                         tone="status_fix")
+                         tone="status_wait")      # à corriger sans bloquer : jaune, jamais orange
         elif data.get("changes"):
             manquent = data.get("manquent") or 0
             self._notice(f"{plural(data['changes'], 'document')} du projet "
@@ -366,7 +385,8 @@ class StructureView(QWidget):
 
     def _notice(self, text: str, action: str, handler, tone: str | None = None) -> None:
         self.notice_text.setText(text)
-        poser_etat(self.notice, {"status_alert": "danger", "status_wait": "warning", "status_ok": "success"}.get(tone, "running"))
+        # Un avis sans teinte est neutre : le bleu ne dit qu'une activité réelle.
+        poser_etat(self.notice, {"status_alert": "danger", "status_wait": "warning", "status_ok": "success", "accent": "running"}.get(tone, "neutral"))
         self.notice_btn.setText(action)
         self._notice_action = handler
         self.notice.show()
@@ -411,6 +431,8 @@ class StructureView(QWidget):
         aucune n'appelle une IA avant l'envoi, aucune ne modifie le projet.
         """
         etat = node.get("state", "")
+        if etat in ("En attente", "Suspendue", "Votre décision est attendue") and "contexte" in node:
+            etat = "En cours"      # une étape dont la mission est en main : les mêmes actions qu'avant (D66)
         propositions = {
             ("À réaliser",): [dict(icon="encours", title="Poursuivre ce chantier",
                                    detail="Reprend son objectif, ses prérequis et le travail déjà fait.", action="poursuivre")],
@@ -445,7 +467,7 @@ class StructureView(QWidget):
             column.addWidget(label("DÉTAIL", "eyebrow"))
             column.addWidget(label(node["label"], "sectionTitle"))
             state = label(node["state"])
-            state.setStyleSheet(f"color: {PALETTE[TONES[node['tone']][1]]};")
+            state.setStyleSheet(f"color: {PALETTE[teinte_de(node)[1]]};")
             column.addWidget(state)
             for caption, text in node["lines"]:
                 column.addSpacing(8)

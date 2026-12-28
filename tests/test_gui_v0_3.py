@@ -185,6 +185,12 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertEqual(PALETTE["status_wait"], "#D9AC63")
         self.assertEqual(PALETTE["status_fix"], "#DF9259")
         self.assertEqual(PALETTE["status_hold"], "#ABA8B6")
+        # D66 : ces deux teintes subsistent dans la palette, mais aucun état ne s'affiche plus en orange.
+        from ai_coordinator_gui.theme import SENS
+        from ai_coordinator_gui.views.missions_view import LEVELS
+        from ai_coordinator_gui.views.structure_view import TONES
+        etats = {t for t, *_ in SENS.values()} | {t for _, t in TONES.values()} | {t for _, t in LEVELS.values()}
+        self.assertFalse(etats & {"status_fix", "status_hold"}, etats)
 
         qss = build_stylesheet()
         self.assertIn("Segoe UI", qss)

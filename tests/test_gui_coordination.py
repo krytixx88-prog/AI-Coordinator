@@ -650,10 +650,12 @@ class CoordinationGuiTests(unittest.TestCase):
         controle = {"agent": "claude", "independent": True, "summary": "Fait. Bien. Long.", "issues": [], "criteria": []}
         ancien = {"command": r"C:\\x\\python.exe -m pytest -q", "status": "failed", "output": "", "code": 1, "duration_s": 1.0, "deja_avant": ["t.py::a"]}
         dire = lambda trust=None, **k: service.synthese({**base, "review": controle, "tests": {"results": []}, "accepted": None, **k}, trust)
-        self.assertEqual((dire()["titre"], dire()["ton"], dire()["resultat"]), ("Livrée et contrôlée", "status_ok", "Fait. Bien."))
+        # D66 : pas encore dans le projet, même contrôlé : « En attente d'intégration », en jaune, la décision vous revient.
+        self.assertEqual((dire()["titre"], dire()["ton"], dire()["resultat"]), ("En attente d’intégration, contrôlée", "status_wait", "Fait. Bien."))
         self.assertIn("n'a pas changé", dire()["suite"])
+        self.assertNotIn("0 blocage.", [p for p, _ in dire()["points"]])      # aucune vérification réelle : jamais le zéro vert
         deja = dire(tests={"results": [ancien, ancien]})
-        self.assertEqual((deja["ton"], sum("déjà avant" in p for p, _ in deja["points"])), ("status_ok", 1))      # dit une fois, pas par commande
+        self.assertEqual((deja["titre"], sum("déjà avant" in p for p, _ in deja["points"])), ("En attente d’intégration, contrôlée", 1))      # dit une fois, pas par commande
         self.assertEqual(dire(tests={"results": [{**ancien, "deja_avant": [], "nouveaux": ["t.py::b"]}]})["ton"], "status_alert")
         self.assertEqual(dire(tests={"results": [{**ancien, "deja_avant": []}]})["ton"], "status_alert")      # origine inconnue : jamais rassurant
         self.assertEqual(dire(review={**controle, "independent": False})["ton"], "status_wait")

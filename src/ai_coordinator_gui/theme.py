@@ -90,6 +90,40 @@ STATUS_LABELS: dict[str, tuple[str, str]] = {
 }
 
 
+# Une seule décision de présentation pour tous les écrans (D66) : un sens, sa teinte, son icône et sa
+# famille de cadre. Gris : neutre ou attente autonome ; bleu : activité réelle ; vert : réussite
+# confirmée ; jaune : vigilance ou intervention utile ; rouge : blocage établi. Aucun état n'est orange.
+SENS: dict[str, tuple[str, str, str]] = {
+    "neutre": ("text_secondary", "note", "neutral"),
+    "actif": ("accent", "encours", "running"),
+    "reussi": ("status_ok", "valide", "success"),
+    "vigilance": ("status_wait", "attente", "warning"),
+    "bloque": ("status_alert", "echec", "danger"),
+}
+# Les tons des nœuds écrits par method.outline (sans dépendance graphique), rangés par sens.
+TONS = {"ok": "reussi", "info": "actif", "wait": "vigilance", "blocked": "bloque", "none": "neutre", "hold": "neutre"}
+
+
+def presentation(sens: str) -> tuple[str, str, str]:
+    """(teinte de PALETTE, icône, famille de cadre) d'un sens ; un sens inconnu reste neutre, jamais une réussite."""
+    return SENS.get(sens, SENS["neutre"])
+
+
+def sens_situation(now: dict) -> str:
+    """Le sens d'une situation de mission (CoordinationService._situation), d'après ses faits et non son seul nom.
+
+    Une reprise que l'application fera seule reste grise ; ce qui attend l'utilisateur est jaune ; seul un
+    arrêt qui demande une reprise est un blocage ; le bleu ne dit qu'une activité réellement observée."""
+    kind, action = now.get("kind"), now.get("action") or "Aucune"
+    if kind in ("decision", "suspension"):
+        return "vigilance"
+    if kind == "blocage":
+        return "neutre" if action == "Aucune" else "bloque"
+    if action != "Aucune":
+        return "vigilance"
+    return "actif" if kind in ("execution", "basculement") and now.get("live") else "neutre"
+
+
 def resolve_status_style(status: str) -> tuple[str, str, str, str]:
     """Retourne (libellé, texte, fond, bordure)."""
     label, tone = STATUS_LABELS.get(status, (status or "Inconnu", "neutral"))
