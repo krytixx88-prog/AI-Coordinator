@@ -135,7 +135,7 @@ def framers(kind):
     return seen, [Scripted(n, advanced=n != 'faible', frame=frame(n)) for n in ('coord', 'faible', 'interdit', 'relais')]
 
 
-def chosen(world, agents):
+def chosen(world, agents):  # noqa: F811 (la fixture partagée)
     pool = AgentPool(world.tmp / 'agents.json', agents)
     pool.set_coordinator('coord')
     pool.set_enabled('interdit', False)
@@ -143,7 +143,7 @@ def chosen(world, agents):
 
 
 @pytest.mark.parametrize('kind', ['quota', 'unavailable'])
-def test_a_framing_coordinator_cut_hands_over_with_the_same_snapshot_and_context(world, kind):
+def test_a_framing_coordinator_cut_hands_over_with_the_same_snapshot_and_context(world, kind):  # noqa: F811
     seen, agents = framers(kind)
     framing_id, agent = reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents))
     assert agent == 'relais' and set(seen) == {'coord', 'relais'}          # never the economical nor the forbidden one
@@ -152,7 +152,7 @@ def test_a_framing_coordinator_cut_hands_over_with_the_same_snapshot_and_context
     assert [f['id'] for f in world.store.framings(world.project)] == [framing_id]
 
 
-def test_a_framing_coordinator_cut_with_nobody_able_to_take_over_is_said_and_nothing_is_kept(world):
+def test_a_framing_coordinator_cut_with_nobody_able_to_take_over_is_said_and_nothing_is_kept(world):  # noqa: F811
     seen, agents = framers('quota')
     with pytest.raises(AgentError, match='Aucun autre agent compétent') as cut:
         reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents[:3]))
@@ -160,7 +160,7 @@ def test_a_framing_coordinator_cut_with_nobody_able_to_take_over_is_said_and_not
     assert world.store.framings(world.project) == []
 
 
-def test_walls_met_while_framing_are_blamed_on_nobody(world):
+def test_walls_met_while_framing_are_blamed_on_nobody(world):  # noqa: F811
     seen, agents = framers('walls')
     pool = chosen(world, agents)
     with pytest.raises(AgentError) as cut:
