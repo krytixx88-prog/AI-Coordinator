@@ -179,9 +179,10 @@ _FALLBACK_SECRET = re.compile(
 def _redact_text(text: str) -> str:
     try:
         from agents import redact_secrets
-        return redact_secrets(text)
+        text = redact_secrets(text)
     except Exception:
-        return _FALLBACK_SECRET.sub(r'\1[masqué]', text)
+        pass
+    return _FALLBACK_SECRET.sub(r'\1[masqué]', text)
 
 
 def archive_rejected(directory, project_id, reason, raw, *, max_answer=None):
