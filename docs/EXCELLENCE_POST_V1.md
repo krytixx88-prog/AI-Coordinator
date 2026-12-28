@@ -140,6 +140,20 @@ Le cumul observé est de **2 358 s, soit 39 min 18**. Les deux modes n’ont ni 
 3. [Orchestrator._related](../orchestrator.py) 2224–2243 cible par noms et texte. Les suppressions, imports indirects et configurations communes sont des cas adverses. Conserver la suite de confirmation. Comparer la sélection proposée aux défauts réellement trouvés par la suite entière en observation seule. Introduire sur copies des défauts connus par module sensible, dont une perte de priorité, une double reprise, une mauvaise révision et un accord périmé. Aucun défaut précédemment détecté ne doit passer. Toute suppression exige un équivalent nommé.
 4. Mesurer trois paires alternées, mêmes versions, charge, effectifs et état des caches. Jamais deux suites lourdes simultanées. Comparer médianes, cas extrêmes et instabilités. Si la détection baisse, revenir au dernier réglage sûr quel que soit le gain.
 
+### Complément du 28 décembre 2026 — durée des tests, dans la validation adaptative
+
+Demandé par l’utilisateur ; cadrage seul, non lancé. Rattaché à la sélection des tests (Validation intelligente) et à l’[asservissement adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md), sans chantier ni moteur parallèle. But : le plus grand gain de durée accessible sans perte de couverture, de fiabilité ni de stabilité.
+
+1. **Profiler en local**, sans IA : durée par essai et par fichier, préparation comprise (Git, interface, attentes), machine et version notées.
+2. **Identifier** les lenteurs et les redondances. Un essai n’est retiré ou fusionné que si un autre garantit la même chose, preuve à l’appui.
+3. **Paralléliser selon la machine** : processeur, mémoire et charge observés, avec repli sur l’exécution en série. Réutiliser les scripts de fabrication existants (`suite.sh`, `suite-groupe.py`, hors dépôt), après les avoir relus et rejoués.
+4. **Isoler les essais sensibles** (interface, délais, processus, ports, fichiers partagés) : hors parallèle. Un échec sous charge qui réussit seul est signalé instable et sa cause recherchée, jamais effacé par une relance.
+5. **Réutiliser les preuves** tant que version, environnement et périmètre concernés sont inchangés ; sinon rejouer.
+
+**Mesures avant/après**, même version et même machine, plusieurs passages : durée totale et médiane, dispersion, nombre d’essais exécutés, échecs, instabilités, défauts volontairement introduits toujours détectés. Aucun gain annoncé sans ces mesures. Les résultats alimentent le lot A (mesure) et le lot F (comparaison et stabilité) ; une adaptation qui dégrade est annulée.
+
+Point de départ observé le 28/12/2026 : environ 10 minutes pour 310 essais ciblés ; deux essais d’interface en échec pendant d’autres travaux, réussis seuls (cause non établie).
+
 ## 5. Cohérence fonctionnelle, visuelle et ergonomique
 
 **Appuis.** La [synthèse du service](../src/ai_coordinator_gui/services/coordination.py) 1973–1991 distingue travail déjà intégré, arrêt et absence de modification. [Missions](../src/ai_coordinator_gui/views/missions_view.py) 612–634 adapte le texte et met une action en avant. V 1334–1403 décrit les harmonisations. Les essais de palette, de clavier et d’échelles antérieurs constituent des acquis partiels pour les futurs écrans. Aucune inspection visuelle en direct dans cet audit.
