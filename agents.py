@@ -635,6 +635,8 @@ _PRODUIT_PROCHE = re.compile(rf"\b{_OBJET}\s+(?:[\w']+\s+){{0,2}}?(?:soit|soient
 _PRODUIT_MASQUE = tuple(re.compile(rf"(?:{motif.pattern})\w*") for motif in (_PRODUIT_ACCOLE, _PRODUIT_PROCHE))
 _ARGENT = re.compile(r"\b(?:euros?|centimes?|budgets?|facture(?:e?s?)|debours\w*|abonnements?|quotas?|depenses?)\b")
 _ELEMENT = re.compile(rf"\b{_OBJET}\b")
+# The user's own money (« mon abonnement ») is never a part of the product, whatever the word also names.
+_ARGENT_A_MOI = re.compile(rf"\b(?:mon|ma|mes|notre|nos)\s+{_ARGENT.pattern}")
 _PRODUIT_SUJET = re.compile(
     r"(?:(?:alors|donc|aussi|enfin)\s+)?(?:(?:le|la|les|l'|un|une|des|mon|ma|mes|ton|ta|tes|notre|nos|votre|vos|son|sa"
     rf"|ses|leur|leurs|ce|cet|cette|ces|chaque|tout|toute|tous|toutes|aucun|aucune)\b\s*(?:[\w']+\s+)?{_OBJET}\b"
@@ -720,7 +722,7 @@ def _voeu_proposition(c):
     refus = nie or _REFUS.search(c)
     moyen = _INSTRUMENT.search(c)
     if not (gratuit or payant):
-        if _ARGENT.search(c) and (travail or refus and not _PRODUIT_SUJET.search(c)):
+        if _ARGENT.search(c) and (travail or refus and (_ARGENT_A_MOI.search(c) or not _PRODUIT_SUJET.search(c))):
             return 'ambigu'
         return ''
     if _PRODUIT_SUJET.match(c):

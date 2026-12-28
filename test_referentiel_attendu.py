@@ -769,7 +769,8 @@ def test_an_undecided_request_calls_no_ai_and_runs_no_test(world, monkeypatch): 
     assert seen == []
     for (_, added), wish in zip(GRATUIT_BOUTONS, ('exigence', 'preference', '')):
         world.store.amend_correction(first, f'{AMBIGU}\n{added}')
-        assert reflection.voeu_cadrage(world.store, world.project, 'Corrige add.', first)[0] == wish
+        clic = (f'{AMBIGU}\n{added}', {'exigence': 'exigence', 'preference': 'preference', '': 'pas_consigne'}[wish])   # a button, never the text, lifts
+        assert reflection.voeu_cadrage(world.store, world.project, 'Corrige add.', first, clic)[0] == wish
     assert chef.calls == libre.calls == []
     # Already sent before this release, an undecided request counts as required; only the new message may block.
     old = world.store.add_framing(world.project, AMBIGU, payload)
@@ -861,3 +862,10 @@ def test_a_required_free_agent_that_fails_says_why_and_calls_no_paid_one(world):
     with pytest.raises(AgentError, match='^Aucun autre agent compétent et autorisé disponible'):
         reflection.classer(pool)('Règles', '{}', {'required': []}, False)
     assert chef.calls == ['frame']
+
+
+@pytest.mark.parametrize('phrase', ['N’entame pas mon abonnement : modèles libres seulement.', 'Ne touche pas à mon abonnement.',
+                                    'N’entame pas mes quotas.', 'Je ne veux rien prélever sur notre budget.'])
+def test_the_users_own_money_is_never_silently_ignored(phrase):
+    from agents import voeu_gratuit
+    assert voeu_gratuit(phrase) in ('ambigu', 'exigence')
