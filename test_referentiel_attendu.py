@@ -623,3 +623,125 @@ def test_d66_the_summary_says_zero_blockage_once_and_waits_for_integration():
     assert _bureau_fini().synthese(_fini(head_sha=BASE))['titre'] == 'Terminée, sans changement'
     # Two missing references do not establish « no change »: the same words as the selector and Structure.
     assert _bureau_fini().synthese(_fini(base_sha=None, head_sha=None))['titre'].startswith('En attente d’intégration')
+
+
+# D66 B, lot 1: present, absent, or not verifiable. A Git failure is never a presence.
+def _presence(monkeypatch, *reponses, integre=''):
+    """Service without a database: Git answers in turn (an exception is raised), the clock is moved by hand."""
+    import reflection
+    from ai_coordinator_gui.services import coordination
+    desk = CoordinationService.__new__(CoordinationService)
+    desk._reunis = {}
+    desk.engine = SimpleNamespace(integrated=lambda _id: integre)
+    horloge, appels, file = [1000.0], [], list(reponses)
+
+    def git(root, *args):
+        appels.append(args)
+        reponse = file.pop(0)
+        if isinstance(reponse, Exception):
+            raise reponse
+        return reponse
+    monkeypatch.setattr(reflection, 'git', git)
+    monkeypatch.setattr(coordination, 'time', SimpleNamespace(time=lambda: horloge[0]))
+    return desk, horloge, appels
+
+
+def test_d66b_an_unreadable_git_is_not_verifiable_then_read_again_after_20_s(monkeypatch):
+    desk, horloge, appels = _presence(monkeypatch, ValueError('Opération Git impossible'), OSError('occupé'), HEAD + '\n', '')
+    run = _en_main('delivered', root='.')
+    assert desk._dans_le_projet(run) is None
+    assert desk._dans_le_projet(run) is None and len(appels) == 1          # the 20 s window holds for an unknown answer too
+    assert desk._reunis[('r', HEAD)][0] is not True                           # never memorised as a presence
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is None and len(appels) == 2
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is False and len(appels) == 3         # Git answers again: absent
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is True and len(appels) == 4          # then present, without restarting the service
+    horloge[0] += 21
+    assert desk._dans_le_projet(run) is True and len(appels) == 4          # a confirmed presence stays acquired
+
+
+def test_d66b_a_presence_already_acquired_survives_a_git_failure(monkeypatch):
+    desk, horloge, appels = _presence(monkeypatch, ValueError('Opération Git impossible'), integre='Intégré dans main.')
+    assert desk._dans_le_projet(_en_main('delivered', root='.')) is True and appels == []
+    desk, horloge, appels = _presence(monkeypatch, '', ValueError('Opération Git impossible'))
+    run = _en_main('delivered', root='.')
+    assert desk._dans_le_projet(run) is True
+    horloge[0] += 60
+    assert desk._dans_le_projet(run) is True and len(appels) == 1
+
+
+@pytest.mark.parametrize('base, head', [(None, None), ('', ''), (BASE, None), (None, HEAD), ('', HEAD), (BASE, '')])
+def test_d66b_empty_references_establish_nothing_and_git_is_not_asked(monkeypatch, base, head):
+    desk, _, appels = _presence(monkeypatch, '')
+    run = _en_main('delivered', root='.', base_sha=base, head_sha=head)
+    assert desk._dans_le_projet(run) is None and appels == []
+    desk, _, appels = _presence(monkeypatch, '', integre='Intégré dans main.')
+    assert desk._dans_le_projet(run) is True and appels == []
+    same = _en_main('delivered', root='.', head_sha=BASE)
+    assert desk._dans_le_projet(same) is True and appels == []
+    rows = framings(['route | ajouter | ici | Lecture'])
+    for marque in ({'dans_projet': False, method.PRESENCE_NON_VERIFIABLE: True}, {}):
+        mission = method.outline(method.reference(rows), [{**run, **marque}], lambda r: 'prouvé', rows)[4]['children'][0]['children'][0]
+        assert mission['state'] != 'Sans changement' and not mission['state'].startswith('Intégrée')
+    sans = method.outline(method.reference(rows), [{**same}], lambda r: 'prouvé', rows)[4]['children'][0]['children'][0]
+    assert sans['state'] == 'Sans changement'
+
+
+def test_d66b_a_result_not_verifiable_is_grey_in_structure_and_distinct_from_an_absent_key():
+    rows = framings(['route | ajouter | ici | Lecture'])
+    for proof in ('prouvé', 'à vérifier'):
+        run = _en_main('delivered', dans_projet=False, **{method.PRESENCE_NON_VERIFIABLE: True})
+        mission = method.outline(method.reference(rows), [run], lambda r: proof, rows)[4]['children'][0]['children'][0]
+        assert (mission['state'], mission['tone']) == ('Présence dans le projet non vérifiable', 'none')
+    etape = method.outline(method.reference(rows, lambda f: method.NON_VERIFIABLE), [], lambda r: 'prouvé', rows)[4]['children'][0]
+    assert (etape['state'], etape['tone']) == ('Présence non vérifiable', 'none') and etape['value'] is None
+    # A modified step keeps its words: the project is not known to hold the new ones.
+    found = framings([f'route | ajouter | - | {OLD}'], [f'route | modifier | M1 | {NEW}'])
+    item = method.reference(found, lambda i: method.NON_VERIFIABLE if i == 'c1' else None)[0]
+    assert item['text'] == OLD and 'non vérifiable' in item['prevu']['ou']
+
+
+def _livree_hors(**change):
+    from test_method import RESERVE, _livree
+    return _livree(**{'head_sha': 'def', 'accepted': {'commit': 'def', 'reserves': [RESERVE], 'at': 1.0}, **change})
+
+
+PROUVEE = {'review': {'verdict': 'approved', 'criteria': [{'criterion': 'export CSV', 'status': 'met'}]}, 'accepted': None}
+
+
+def test_d66b_a_presence_not_verifiable_is_never_proven_accepted_nor_green(monkeypatch):
+    from test_method import _bureau, _vue
+    assert _bureau(monkeypatch, dedans=True)._issue(_livree_hors()) == method.ACCEPTE       # the control: in, agreed
+    desk = _bureau(monkeypatch, dedans=None)
+    assert desk._issue(_livree_hors()) != method.ACCEPTE
+    for run in (_livree_hors(), _livree_hors(**PROUVEE)):
+        reference, tree, etapes = _vue(desk, run)
+        assert reference['items'][0]['state'] == method.NON_VERIFIABLE
+        etape = etapes['M1']
+        assert (etape['state'], etape['tone']) == ('Présence non vérifiable', 'none') and etape['value'] != 100
+        mission = etape['children'][0]
+        assert (mission['state'], mission['tone']) == ('Présence dans le projet non vérifiable', 'none')
+        assert 'Intégrée' not in mission['state'] and 'prouvée' not in mission['state']
+        avancement = tree['avancement']
+        assert (avancement['prouvees'], avancement['acceptees'], avancement['a_tester']) == (0, 0, 1)
+    _, _, prouvee = _vue(_bureau(monkeypatch, dedans=True), _livree_hors(**PROUVEE))
+    assert (prouvee['M1']['state'], prouvee['M1']['tone']) == ('Prouvé par une mission', 'ok')       # the control
+
+
+def test_d66b_pending_files_and_the_reference_never_say_an_unknown_presence_established(monkeypatch):
+    import reflection
+    from test_method import _bureau
+    desk = _bureau(monkeypatch, dedans=None)
+    desk._attente = {}
+    monkeypatch.setattr(reflection, 'git', lambda root, *args: 'docs/a.md\0')
+    assert desk._en_attente([_livree_hors()]) == {'docs/a.md'}      # still waiting, never counted as in the project
+    run = _livree_hors(project_id='p')
+    desk.runs = SimpleNamespace(author=lambda framing_id: None, runs=lambda project_id: [run])
+    for dedans, debut in ((None, 'Présence dans le projet non vérifiable : '), (False, 'Appliqué une fois le travail dans le projet : ')):
+        monkeypatch.setattr(desk, '_dans_le_projet', lambda r, d=dedans: d)
+        lignes = desk._referentiel_concerne(run)
+        assert lignes and all(ligne.startswith(debut) for ligne in lignes)
+    monkeypatch.setattr(desk, '_dans_le_projet', lambda r: True)
+    assert not any(ligne.startswith(('Présence', 'Appliqué')) for ligne in desk._referentiel_concerne(run))

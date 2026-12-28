@@ -796,21 +796,31 @@ class CoordinationService:
 
         return record(root) if active(root) else []
 
-    def _dans_le_projet(self, run: dict) -> bool:
-        """Le projet contient-il ce résultat, intégré ici ou fusionné ailleurs puis récupéré ? Une réponse impossible ne retire rien."""
-        if run["head_sha"] == run["base_sha"]:
+    def _dans_le_projet(self, run: dict) -> bool | None:
+        """Le projet contient-il ce résultat, intégré ici ou fusionné ailleurs puis récupéré ?
+
+        True : présent ; False : absent, selon Git ; None : non vérifiable (Git illisible, référence vide).
+        Une présence acquise (intégration enregistrée, ou confirmée par Git) le reste ; None n'en est jamais une,
+        et Git n'est relu qu'après 20 s, que la dernière réponse soit « absent » ou « non vérifiable »."""
+        base, head = run.get("base_sha"), run.get("head_sha")
+        if base and head and base == head:
             return True
-        key = (run["id"], run["head_sha"])
-        known, at = self._reunis.get(key, (False, 0.0))
-        if not known and self.engine.integrated(run["id"]):
-            self._reunis[key] = known, at = True, time.time()
-        if not known and time.time() - at > 20:
+        key = (run["id"], head)
+        known, at = self._reunis.get(key, (None, 0.0))
+        if known is True:
+            return True
+        if self.engine.integrated(run["id"]):
+            self._reunis[key] = True, time.time()
+            return True
+        if not base or not head:
+            return None     # rien à demander à Git : la présence n'est pas établie
+        if time.time() - at > 20:
             from reflection import git
 
             try:
-                known = not git(run["root"], "rev-list", "-1", run["head_sha"], "--not", "HEAD").strip()
+                known = not git(run["root"], "rev-list", "-1", head, "--not", "HEAD").strip()
             except (ValueError, OSError):
-                known = True
+                known = None    # lecture impossible : ni présent ni absent
             self._reunis[key] = known, time.time()
         return known
 
@@ -880,7 +890,8 @@ class CoordinationService:
             couvert = not bloquantes and set(acceptables) <= set(dites)
         except Exception:  # dépôt de la mission illisible ou accord abîmé : rien n'est accordé
             return found
-        return ACCEPTE if couvert and self._dans_le_projet(run) else found
+        # une présence non vérifiable (None) n'accorde rien
+        return ACCEPTE if couvert and self._dans_le_projet(run) is True else found
 
     def _en_attente(self, runs: list) -> set:
         """Fichiers ajoutés ou modifiés par les livraisons pas encore dans le projet ; une lecture impossible est ignorée."""
@@ -888,7 +899,8 @@ class CoordinationService:
 
         chemins: set = set()
         for run in runs:
-            if run["state"] != "delivered" or not run.get("base_sha") or not run.get("head_sha") or self._dans_le_projet(run):
+            # présent seulement si c'est établi : une présence non vérifiable laisse ses fichiers en attente, jamais dans le projet
+            if run["state"] != "delivered" or not run.get("base_sha") or not run.get("head_sha") or self._dans_le_projet(run) is True:
                 continue
             key = (run.get("root"), run["base_sha"], run["head_sha"])   # deux versions figées : la liste ne change plus
             if key not in self._attente:
@@ -969,7 +981,10 @@ class CoordinationService:
                 return None if run is None else "prévu" if run["state"] != "cancelled" else (
                     self._proven(run) if self.engine.integrated(run["id"]) else "abandonné")
             found = decisions[run["id"]] = self._issue(run)
-            return found if self._dans_le_projet(run) else {"prouvé": "à intégrer"}.get(found, "à relire")
+            present = self._dans_le_projet(run)
+            if present is None:
+                return method.NON_VERIFIABLE      # ni prouvé ni absent : jamais compté comme fait
+            return found if present else {"prouvé": "à intégrer"}.get(found, "à relire")
 
         items = method.reference(framings, outcome)
         method.actualiser(items, self._relire(project_id, root, framings, items))
@@ -1298,7 +1313,7 @@ class CoordinationService:
             "inconnues": sum(i["state"] == method.INCONNU for i in feuilles), "plus_tard": len(toutes) - len(feuilles),
         }
         steps = [i for i in feuilles if i["state"] != method.PAST]
-        en_attente = [i for i in feuilles if i["state"] in ("à tester", "à vérifier", "à intégrer")]
+        en_attente = [i for i in feuilles if i["state"] in ("à tester", "à vérifier", "à intégrer", method.NON_VERIFIABLE)]
         avancement["a_tester"] = len(en_attente)
         prochaine = method.next_step(items)
         last, analysis = (framings[-1] if framings else None), ""
@@ -1331,11 +1346,12 @@ class CoordinationService:
                                              attente=attente)
             except Exception:  # vue informative : une lecture impossible ne la casse pas
                 ecarts = ()
+        # Présence d'une livraison : True, False ou None (non vérifiable, dit par une marque explicite).
+        present = {r["id"]: self._dans_le_projet(r) for r in runs if r["state"] == "delivered"}
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
                                         "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"])),
-                                        # sans version livrée ni intégration enregistrée, rien n'établit sa présence
-                                        "dans_projet": r["state"] == "delivered" and bool(r["head_sha"] or self.engine.integrated(r["id"]))
-                                        and self._dans_le_projet(r),
+                                        "dans_projet": present.get(r["id"]) is True,
+                                        method.PRESENCE_NON_VERIFIABLE: r["id"] in present and present[r["id"]] is None,
                                         "sens": self._sens(r)} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
@@ -2095,7 +2111,9 @@ class CoordinationService:
             return []
         import method
 
-        when = "" if self._dans_le_projet(run) else "Appliqué une fois le travail dans le projet : "
+        present = self._dans_le_projet(run)
+        when = ("" if present else "Appliqué une fois le travail dans le projet : " if present is False
+                else "Présence dans le projet non vérifiable : ")
         return [when + line for line in method.describe(lines, self.method(run["project_id"])["items"])]
 
     def fondations_proposees(self, project_id: str, framing: dict) -> dict:
