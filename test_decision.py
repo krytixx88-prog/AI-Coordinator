@@ -461,3 +461,157 @@ def test_an_unreadable_python_file_is_never_taken_for_an_absence_of_dependency(t
     chosen = orchestrator.choisir_tests(root, ['calc.py'])
     assert chosen['portee'] == 'entiere' and 'test_unrelated.py' in chosen['raison']
     assert orchestrator.choisir_tests(tmp_path / 'absent', ['calc.py'])['portee'] == 'entiere'
+
+
+# Commands chosen by the user: direct calls on stand-ins, no mission, no command, no waiting.
+
+SUGGEREE = ['python', '-m', 'pytest', '-q']
+
+
+def coordination(tmp_path, monkeypatch, prepared=None):
+    """The real confirmation and memory of the service, around stand-ins for what they call."""
+    import threading
+    from types import SimpleNamespace
+
+    import reflection
+    import toolbox
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [list(SUGGEREE)])
+    monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root: {})
+    monkeypatch.setattr(reflection, 'head', lambda root: 'v1')
+    made, service = [], Service.__new__(Service)
+    service.data_dir, service._prets, service._reflection = tmp_path / 'donnees', {}, threading.Event()
+    service.data_dir.mkdir()
+    service.runs = SimpleNamespace(run_for_framing=lambda framing_id: None, event=lambda *a: None)
+    service.store = SimpleNamespace(framings=lambda project_id: [{'id': 'f', 'payload': {'lots': ['x']}, 'decision': 'approved'}])
+    service.engine = SimpleNamespace(create=lambda framing_id, root, parsed, tools: made.append((parsed, tools)) or 'r',
+                                     prepare=lambda root, commands, stop: {'commit': 'v1', 'reason': '', **(prepared or {
+                                         'commands': commands, 'ready': True, 'collected': 2})})
+    for name in ('catalogue', 'refresh_history', 'distant', 'start'):
+        setattr(service, name, lambda *a: None)
+    service._mission_reference = lambda *a: None
+    return service, made
+
+
+def saved(service):
+    return json.loads((service.data_dir / 'verifications.json').read_text(encoding='utf-8'))
+
+
+def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_users(tmp_path, monkeypatch):
+    service, made = coordination(tmp_path, monkeypatch)
+    root = str(tmp_path)
+    assert service.suggestion('p', root) == ('python -m pytest -q', False)
+    service.confirm('f', 'p', root, 'python -m pytest -q', ('python -m pytest -q', False))
+    assert made[-1] == ([SUGGEREE], {'reference': None, 'commandes_personnelles': False})
+    assert saved(service)['p'] == {'commandes': [SUGGEREE], 'origine': 'automatique'}
+    # Typed again identical to the suggestion, without the screen's help: still the suggestion.
+    service.confirm('f', 'p', root, '  python  -m pytest   -q ')
+    assert made[-1][1]['commandes_personnelles'] is False
+    # Edited by hand: the user's own, with every argument, kept for the next mission.
+    service.confirm('f', 'p', root, 'python -m pytest -q -k "rapide et sûr"', ('python -m pytest -q', False))
+    mine = SUGGEREE + ['-k', 'rapide et sûr']
+    assert made[-1] == ([mine], {'reference': None, 'commandes_personnelles': True})
+    assert saved(service)['p'] == {'commandes': [mine], 'origine': 'personnelle'}
+    assert service.suggestion('p', root) == ('python -m pytest -q -k "rapide et sûr"', True)
+    # Retyped identical to a personal suggestion: it stays personal.
+    service.confirm('f', 'p', root, 'python -m pytest -q -k "rapide et sûr"', service.suggestion('p', root))
+    assert made[-1][1]['commandes_personnelles'] is True
+    # « auto » remains the discovery, whatever was shown.
+    service.confirm('f', 'p', root, 'auto', ('python -m pytest -q', True))
+    assert made[-1][1]['commandes_personnelles'] is False and saved(service)['p']['origine'] == 'automatique'
+
+
+def test_an_old_record_without_provenance_is_personal_and_an_unavailable_one_is_said_not_replaced(tmp_path, monkeypatch):
+    service, made = coordination(tmp_path, monkeypatch, prepared={'commands': [SUGGEREE], 'ready': True, 'collected': 3})
+    root, ancienne = str(tmp_path), ['mon-python', '-m', 'pytest', '-q', '-k', 'rapide']
+    (service.data_dir / 'verifications.json').write_text(json.dumps({'p': [ancienne]}), encoding='utf-8')
+    assert service.suggestion('p', root) == ('mon-python -m pytest -q -k rapide', True)
+    # The project's command would start: it is named, never put in place of the user's.
+    pret = service.preparer_tests('p', root)
+    assert not pret['ready'] and pret['commands'] == [ancienne] and pret['collected'] == 0
+    assert 'python -m pytest -q' in pret['reason'] and 'pas appliquée' in pret['reason']
+    assert service.suggestion('p', root) == ('mon-python -m pytest -q -k rapide', True)
+    service.confirm('f', 'p', root, 'mon-python -m pytest -q -k rapide', service.suggestion('p', root))
+    assert made[-1] == ([ancienne], {'reference': None, 'sans_preuve': True, 'commandes_personnelles': True})
+    assert saved(service)['p'] == {'commandes': [ancienne], 'origine': 'personnelle'}
+
+
+def test_an_automatic_record_may_still_be_replaced_by_one_that_starts(tmp_path, monkeypatch):
+    bonne = ['bon-python.exe', '-m', 'pytest', '-q']
+    service, _ = coordination(tmp_path, monkeypatch, prepared={'commands': [bonne], 'ready': True, 'collected': 3})
+    service._remember('p', [SUGGEREE])
+    assert service.preparer_tests('p', str(tmp_path))['ready']
+    assert service.suggestion('p', str(tmp_path)) == ('bon-python.exe -m pytest -q', False)
+    # A project still without tests keeps its discovery.
+    assert service.suggestion('neuf', str(tmp_path)) == ('python -m pytest -q', False)
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [])
+    assert service.suggestion('neuf', str(tmp_path)) == ('auto', False)
+
+
+def test_saved_and_replaced_commands_keep_who_chose_them(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    service, _ = coordination(tmp_path, monkeypatch)
+    service.save_checks('p', 'python -m pytest -q')        # recorded explicitly by the user
+    assert saved(service)['p']['origine'] == 'personnelle'
+    service.save_checks('p', 'auto')
+    assert saved(service)['p']['origine'] == 'automatique'
+    tools = {}
+    service.engine = SimpleNamespace(set_commands=lambda run_id, parsed: None)
+    service.runs = SimpleNamespace(run=lambda run_id: {'project_id': 'p', 'tools': tools})
+    service.change_commands('r', 'python -m pytest -q --maxfail=1')
+    assert saved(service)['p'] == {'commandes': [SUGGEREE + ['--maxfail=1']], 'origine': 'personnelle'}   # unknown: the user's
+    tools['commandes_personnelles'] = False
+    service.change_commands('r', 'python -m pytest -q')
+    assert saved(service)['p']['origine'] == 'automatique'
+    (service.data_dir / 'verifications.json').write_text(json.dumps({'p': {'commandes': 'abîmé'}}), encoding='utf-8')
+    assert service.suggestion('p', str(tmp_path)) == ('python -m pytest -q', False)    # unusable entry: never run as such
+
+
+def engine_stand_in(run, tried):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    events = []
+
+    def update(run_id, **values):
+        run.update(values)
+    runs = SimpleNamespace(lock=lambda run_id: nullcontext(), run=lambda run_id: run, update_run=update,
+                           update_step=lambda *a, **k: None, event=lambda run_id, text: events.append(text))
+
+    def sure(_run, folder, words, control, watch, box=None):
+        tried.append(words)
+        ok = words[0] == 'python'
+        return {'command': ' '.join(words), 'status': 'passed' if ok else 'failed',
+                'output': '2 tests collected' if ok else 'mon-outil introuvable'}
+    return SimpleNamespace(runs=runs, _sure=sure, _step=lambda run_id, kind=None: None), events
+
+
+def test_a_personal_command_that_cannot_start_is_kept_and_said_never_swapped(tmp_path, monkeypatch):
+    found = []
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: found.append(root) or [list(SUGGEREE)])
+    mine = [['mon-outil', '--rapide']]
+    run, tried = {'id': 'r', 'root': str(tmp_path), 'commands': mine, 'tools': {'commandes_personnelles': True}}, []
+    stand_in, events = engine_stand_in(run, tried)
+    results = orchestrator.Orchestrator._probe_in(stand_in, None, run, tmp_path, mine, [], None, None)
+    assert [r['status'] for r in results] == ['failed'] and tried == mine and not found
+    assert run['commands'] == mine and any('sans remplacement' in e for e in events)
+    # Without any mark of provenance, a mission keeps its former behaviour: the project's command replaces it.
+    run['tools'], events[:] = {}, []
+    orchestrator.Orchestrator._probe_in(stand_in, None, run, tmp_path, mine, [], None, None)
+    assert run['commands'] == [SUGGEREE] and any('ne fonctionne pas' in e for e in events)
+
+
+def test_a_replacement_in_pause_keeps_the_provenance_of_unchanged_commands(tmp_path):
+    run = {'id': 'r', 'state': 'suspended', 'commands': [SUGGEREE], 'tools': {'commandes_personnelles': False, 'checks': []}}
+    stand_in, _ = engine_stand_in(run, [])
+    orchestrator.Orchestrator.set_commands(stand_in, 'r', [SUGGEREE])
+    assert run['tools'] == {'commandes_personnelles': False, 'checks': []}
+    orchestrator.Orchestrator.set_commands(stand_in, 'r', [SUGGEREE + ['-x']])
+    assert run['tools']['commandes_personnelles'] is True and run['commands'] == [SUGGEREE + ['-x']]
+    orchestrator.Orchestrator.set_commands(stand_in, 'r', [SUGGEREE + ['-x']])
+    assert run['tools']['commandes_personnelles'] is True
+    orchestrator.Orchestrator.set_commands(stand_in, 'r', [['auto']])
+    assert run['tools']['commandes_personnelles'] is False
+    run.update(commands=[SUGGEREE], tools={})
+    orchestrator.Orchestrator.set_commands(stand_in, 'r', [SUGGEREE])
+    assert run['tools'] == {}                                   # nothing invented for an older mission

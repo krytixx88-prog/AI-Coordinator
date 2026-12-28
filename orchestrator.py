@@ -1773,8 +1773,13 @@ class Orchestrator:
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
 
     def _probe_in(self, box, run, folder, commands, tools, control, watch):
+        # A command the user chose is theirs: never swapped behind their back. Without that mark, as before.
+        mine = bool((run['tools'] or {}).get('commandes_personnelles'))
         results, found = usable(run['root'], commands, lambda words: self._sure(run, folder, words, control, watch, box=box),
-                                swap=run['commands'] != [AUTO])
+                                swap=run['commands'] != [AUTO] and not mine)
+        if mine and not all(map(works, results)):
+            self.runs.event(run['id'], 'La commande de tests que vous avez choisie ne démarre pas : elle est conservée telle '
+                                       'quelle, sans remplacement. Suspendez la mission pour la modifier.')
         if found:
             self.runs.update_run(run['id'], commands=found)
             self.runs.event(run['id'], 'La commande de tests enregistrée ne fonctionne pas : celle du projet, '
@@ -3114,15 +3119,24 @@ class Orchestrator:
             self.runs.update_step(step['id'], detail={'text': message})
         return 'delivered', message
 
-    def set_commands(self, run_id, commands):
-        """Replace the approved commands of a paused run; they are measured again."""
+    def set_commands(self, run_id, commands, personnelles=None):
+        """Replace the approved commands of a paused run; they are measured again.
+        ``personnelles`` None: other commands are the user's own, the same ones keep where they came from."""
         commands = [[str(a) for a in argv] for argv in commands]
         if any(not argv or not argv[0].strip() for argv in commands):
             raise ValueError('Commande de vérification vide.')
         with self.runs.lock(run_id):
-            if self.runs.run(run_id)['state'] not in ('queued', 'suspended', 'attention'):
+            run = self.runs.run(run_id)
+            if run['state'] not in ('queued', 'suspended', 'attention'):
                 raise ValueError('Suspendez d’abord la mission.')
-            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None)
+            tools = dict(run['tools'] or {})
+            if commands == [AUTO]:
+                personnelles = False          # discovery, not a command of anyone's
+            elif personnelles is None:
+                personnelles = True if commands != run['commands'] else tools.get('commandes_personnelles')
+            if personnelles is not None:
+                tools['commandes_personnelles'] = bool(personnelles)
+            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None, tools=tools)
             step = self._step(run_id, 'baseline')
             if step:
                 self.runs.update_step(step['id'], state='pending', detail=None)

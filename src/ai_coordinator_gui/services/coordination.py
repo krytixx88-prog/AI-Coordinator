@@ -571,20 +571,45 @@ class CoordinationService:
 
     def commands(self, project_id: str, root: str) -> str:
         """Commandes déjà approuvées pour ce projet, sinon une suggestion."""
-        from orchestrator import detect_commands
+        return self.suggestion(project_id, root)[0]
 
+    def _saved_commands(self, project_id: str) -> tuple[list[list[str]] | None, bool]:
+        """(commandes enregistrées ou None, personnelles ?). Un ancien enregistrement sans provenance est personnel."""
         try:
             saved = json.loads(self._commands_path().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
-        argv = saved.get(project_id)
+        entry = saved.get(project_id) if isinstance(saved, dict) else None
+        if isinstance(entry, dict):
+            argv = entry.get("commandes")
+            return (argv if isinstance(argv, list) else None), entry.get("origine") != "automatique"
+        return (entry, True) if isinstance(entry, list) else (None, False)
+
+    def suggestion(self, project_id: str, root: str) -> tuple[str, bool]:
+        """(texte du champ prérempli, commande personnelle ?). Une commande personnelle n'est jamais remplacée ici."""
+        from orchestrator import detect_commands
+
+        argv, personnelle = self._saved_commands(project_id)
         pret = self.tests_prets(project_id, root)
-        if pret and pret["ready"] and argv in (None, pret["demandees"]):
+        if pret and pret["ready"] and not personnelle and argv in (None, pret["demandees"]):
             argv = pret["commands"]       # essayée à l'instant : elle démarre
         if argv is None:
             # Un projet encore sans tests : ceux que la mission créera seront cherchés après coup.
-            argv = detect_commands(root) or [["auto"]]
-        return " && ".join(self._join(a) for a in argv)
+            argv, personnelle = detect_commands(root) or [["auto"]], False
+        return " && ".join(self._join(a) for a in argv), personnelle
+
+    def _personnelle(self, project_id: str, root: str | None, parsed: list[list[str]],
+                     suggestion: tuple[str, bool] | None) -> bool:
+        """Provenance de ce qui est confirmé : la suggestion préremplie gardée telle quelle garde la sienne,
+        toute autre saisie est celle de l'utilisateur. « auto » reste la découverte automatique."""
+        if parsed == [["auto"]]:
+            return False
+        if suggestion is None:
+            if root is None:
+                return True               # rien à comparer : la prudence garde le choix de l'utilisateur
+            suggestion = self.suggestion(project_id, root)
+        texte, personnelle = suggestion
+        return bool(personnelle) or parsed != self.parse_commands(texte)
 
     def preparer_tests(self, project_id: str, root: str) -> dict | None:
         """Pendant la réflexion : les tests démarrent-ils, et avec quelle commande ? Sans IA, sur une copie."""
@@ -592,13 +617,21 @@ class CoordinationService:
         from enclosure import NoWalls
         from orchestrator import Stopped
 
-        demandees = self.parse_commands(self.commands(project_id, root))
+        texte, personnelle = self.suggestion(project_id, root)
+        demandees = self.parse_commands(texte)
         if not demandees or demandees == [["auto"]]:
             return None
         try:
-            self._prets[project_id] = self.engine.prepare(root, demandees, self._reflection) | {"demandees": demandees}
+            pret = self.engine.prepare(root, demandees, self._reflection)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, NoWalls, Stopped):
             return None                   # rien d'affirmé : la mission fera cette vérification elle-même
+        if personnelle and pret["commands"] != demandees:
+            # La vôtre ne démarre pas : celle du projet est seulement nommée, jamais substituée sans votre accord.
+            autre = " && ".join(self._join(a) for a in pret["commands"])
+            pret = pret | {"commands": demandees, "ready": False, "collected": 0,
+                           "reason": f"la commande que vous avez choisie ne démarre pas ; celle du projet démarrerait : "
+                                     f"« {autre} ». Elle n'est pas appliquée sans votre accord."}
+        self._prets[project_id] = pret | {"demandees": demandees}
         return self.tests_prets(project_id, root)
 
     def tests_prets(self, project_id: str, root: str, commands: str | None = None) -> dict | None:
@@ -629,8 +662,9 @@ class CoordinationService:
             result.append(list(lexer))
         return result
 
-    def confirm(self, framing_id: str, project_id: str, root: str, commands: str) -> str:
-        """Confirme le cadrage, prépare la mission et la démarre."""
+    def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
+                suggestion: tuple[str, bool] | None = None) -> str:
+        """Confirme le cadrage, prépare la mission et la démarre. ``suggestion`` : (texte, personnelle) préremplis à l'écran."""
         parsed = self.parse_commands(commands)
         existing = self.runs.run_for_framing(framing_id)
         if existing:
@@ -653,8 +687,9 @@ class CoordinationService:
         tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"])
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
+        tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
         run_id = self.engine.create(framing_id, root, parsed, tools)
-        self._remember(project_id, parsed)
+        self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
             self.runs.event(run_id, f"Au départ de la mission, {distant[1]}. Elle part de la version de ce PC.")
         self.start(run_id)
@@ -678,7 +713,8 @@ class CoordinationService:
             answers[number] = label
         self._save("choix.json", framing["id"], answers)
 
-    def validate(self, framing_id: str, project_id: str, commands: str) -> None:
+    def validate(self, framing_id: str, project_id: str, commands: str,
+                 suggestion: tuple[str, bool] | None = None) -> None:
         """Valide le référentiel proposé, sans créer de mission ni toucher au projet."""
         parsed = self.parse_commands(commands)
         framing = next(f for f in self.store.framings(project_id) if f["id"] == framing_id)
@@ -690,7 +726,7 @@ class CoordinationService:
         elif framing["decision"] != "approved":
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         if parsed:
-            self._remember(project_id, parsed)
+            self._remember(project_id, parsed, self._personnelle(project_id, None, parsed, suggestion))
 
     def checks(self, project_id: str | None, root: str) -> dict:
         """Tests du projet : approuvés ou seulement proposés, et dernier résultat mesuré."""
@@ -734,10 +770,12 @@ class CoordinationService:
         parsed = self.parse_commands(commands)
         if not parsed:
             raise ValueError("Aucune commande de tests indiquée.")
-        self._remember(project_id, parsed)
+        self._remember(project_id, parsed, parsed != [["auto"]])     # enregistrée explicitement : son choix
 
-    def _remember(self, project_id: str, commands: list[list[str]]) -> None:
-        self._save("verifications.json", project_id, commands)
+    def _remember(self, project_id: str, commands: list[list[str]], personnelle: bool = False) -> None:
+        """Mémorise les commandes avec leur provenance : une commande personnelle n'est jamais remplacée ensuite."""
+        self._save("verifications.json", project_id,
+                   {"commandes": commands, "origine": "personnelle" if personnelle else "automatique"})
 
     def run_commands(self, run_id: str) -> str:
         return " && ".join(self._join(a) for a in self.runs.run(run_id)["commands"])
@@ -746,7 +784,9 @@ class CoordinationService:
         """Remplace les tests d'une mission en pause, puis la reprend."""
         parsed = self.parse_commands(text)
         self.engine.set_commands(run_id, parsed)
-        self._remember(self.runs.run(run_id)["project_id"], parsed)
+        run = self.runs.run(run_id)
+        # Une autre commande devient personnelle ; la même garde sa provenance (inconnue : personnelle, par prudence).
+        self._remember(run["project_id"], parsed, (run["tools"] or {}).get("commandes_personnelles", True))
         self.start(run_id)
 
     def executing(self, run_id: str) -> bool:
@@ -1060,8 +1100,9 @@ class CoordinationService:
             raise ValueError("Aucune commande de tests indiquée.")
         self._reflection.clear()
         self.refresh_history(root)
+        personnelle = self._personnelle(project_id, root, parsed, None)     # avant la mesure, qui peut changer la suggestion
         measure = self.engine.measure(root, parsed, self._reflection, watch)
-        self._remember(project_id, parsed)
+        self._remember(project_id, parsed, personnelle)
         self._save("mesures.json", project_id, measure)
         return measure
 
