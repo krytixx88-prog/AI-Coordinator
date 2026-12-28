@@ -206,6 +206,10 @@ Les six dernières lignes ont été validées avec ChatGPT et transmises par l'u
 
 Non couvert par cet essai : missions complexes, reprise, relais, quota épuisé, autres formulations financières.
 
+#### Lot groupé suivant : sélecteur financier et cadrage proportionné (priorité validée le 28 décembre)
+
+Audit de l’existant, sans développement. **Cause confirmée par lecture** du cadrage disproportionné : `cadreur` demande toujours le niveau avancé quand aucune gratuité n’est demandée ; et avec une préférence qu’aucune IA gratuite ne peut satisfaire, `AgentPool.lead` rend le coordinateur à son niveau le plus haut, quel que soit le niveau demandé (cas de la mission `e0b29cc8`). À réutiliser : `simple_request` (demande courte, ni sensible ni large), `niveau_voeu`, la contrainte enregistrée, la garde avant appel, `choix_gratuit`. Aucun nouveau mécanisme. Le détail du sélecteur est ci-dessous.
+
 #### D66 A — sélecteur de politique des IA (décision du 28 décembre 2026)
 
 Décidé par l'utilisateur ; fait partie de D66 A, développement non lancé.
