@@ -64,6 +64,15 @@ class AgentsView(QWidget):
         self.coordinator.setStyleSheet("QComboBox { min-width: 360px; }")
         self.coordinator.activated.connect(self._coordinateur)
         line.addWidget(self.coordinator)
+        line.addSpacing(16)
+        line.addWidget(QLabel("Arrêt des abonnements à"))
+        self.seuil = QComboBox()
+        for libelle, valeur in (("Aucun seuil", None), ("50 % utilisés", 0.5), ("70 % utilisés", 0.7), ("90 % utilisés", 0.9)):
+            self.seuil.addItem(libelle, valeur)
+        self.seuil.setToolTip("Au-delà, plus aucun appel à cet abonnement : une autre IA autorisée prend le relais, sinon le "
+                              "travail attend. Une consommation non communiquée n'est jamais devinée.")
+        self.seuil.activated.connect(self._seuiller)
+        line.addWidget(self.seuil)
         line.addStretch()
         layout.addLayout(line)
         self.message = QLabel("")
@@ -127,6 +136,7 @@ class AgentsView(QWidget):
         self.refresh_btn.setEnabled(True)
         self.message.setText(self.NOTE)
         self.coordinator.clear()
+        self.seuil.setCurrentIndex(max(0, self.seuil.findData(self._vm.coordination.pool.settings().get("seuil"))))
         self.coordinator.addItem("Automatique : meilleur agent avancé disponible", None)
         body = QWidget()
         column = QVBoxLayout(body)
@@ -248,6 +258,10 @@ class AgentsView(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
         self._vm.coordination.pool.forget()
+        self.recharger()
+
+    def _seuiller(self, index: int) -> None:
+        self._vm.coordination.pool.set_seuil(self.seuil.itemData(index))
         self.recharger()
 
     def _coordinateur(self, index: int) -> None:

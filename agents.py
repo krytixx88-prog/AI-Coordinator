@@ -577,6 +577,7 @@ _EFFORTS = {'low': 'légère', 'medium': 'moyenne', 'high': 'élevée', 'xhigh':
 
 ECONOMY, STANDARD, ADVANCED = 1, 2, 3
 LEVELS = {ECONOMY: 'économique', STANDARD: 'courant', ADVANCED: 'avancé'}
+SEUILS = (0.5, 0.7, 0.9)     # shares of a subscription the user may choose to stop at
 SPEND_SPARINGLY = 0.8  # share of a plan beyond which an equal agent goes first
 
 # The user's own words about free agents. Read without any AI; quotations are only mentioned, never meant.
@@ -1770,8 +1771,29 @@ class AgentPool:
         self._allowed = raw
         enabled = raw.get('enabled') if isinstance(raw.get('enabled'), dict) else {}
         coordinator = raw.get('coordinator')
-        return {'enabled': {i: bool(enabled.get(i, a.subscription)) for i, a in self.agents.items()},
-                'coordinator': coordinator if coordinator in self.agents else None}
+        found = {'enabled': {i: bool(enabled.get(i, a.subscription)) for i, a in self.agents.items()},
+                 'coordinator': coordinator if coordinator in self.agents else None}
+        if raw.get('seuil') in SEUILS:
+            found['seuil'] = raw['seuil']
+        return found
+
+    def set_seuil(self, seuil):
+        """Stop calling a subscription once this share of its plan is used; None: no threshold of your own."""
+        with self._lock:
+            settings = self.settings()
+            settings.pop('seuil', None)
+            if seuil in SEUILS:
+                settings['seuil'] = seuil
+            self._save(settings)
+
+    def _au_seuil(self, agent_id, state):
+        """The user's threshold, applied to what was read: an unknown use is never guessed nor blocked."""
+        seuil = self.settings().get('seuil')
+        if seuil is None or not state.ready or state.used is None or state.used < seuil \
+                or not self.agents[agent_id].subscription:
+            return state
+        return AgentStatus('quota', f'Seuil choisi de {round(seuil * 100)} % atteint ({round(state.used * 100)} % utilisés) : '
+                           'plus aucun appel.', state.quota, state.reset_at, state.paid_credits, state.retry_at, state.used)
 
     def _save(self, settings):
         keep(self.path, settings, indent=2)
@@ -1801,7 +1823,7 @@ class AgentPool:
         with self._lock:
             known = self._cache.get(agent_id)
         if known and not refresh and now < known[1]:
-            return known[0]
+            return self._au_seuil(agent_id, known[0])
         state = self.agents[agent_id].status()
         if state.ready and getattr(self.agents[agent_id], 'blind', False):
             detail, until = self._refusals().get(agent_id) or ('', 0)
@@ -1812,7 +1834,7 @@ class AgentPool:
             self._cache[agent_id] = (state, now + self.TTL_S)
         if before is None or before[0].state != state.state:
             telemetrie.note('agent', agent=agent_id, etat=state.state, utilise=state.used, retour=state.reset_at)
-        return state
+        return self._au_seuil(agent_id, state)
 
     def _refusals(self):
         """{agent: [message, return date]}: kept on disk, a restart must not make a spent agent look available."""

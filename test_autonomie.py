@@ -1,5 +1,7 @@
 """Poursuivre le plus loin possible : étapes indépendantes, contrôle en gratuit seul, correction qui ne converge pas."""
-from agents import AgentError, ECONOMY
+import pytest
+
+from agents import ECONOMY, AgentPool, AgentStatus
 from orchestrator import NEW_APPROACH
 from test_orchestrator import Scripted, bad, good, step, verdict, world  # noqa: F401
 
@@ -65,3 +67,44 @@ def test_un_point_qui_revient_change_la_consigne_de_correction(world):  # noqa: 
     chain.execute(run_id)
     assert len(prompts) == 3
     assert NEW_APPROACH not in prompts[1] and NEW_APPROACH in prompts[2]
+
+
+@pytest.mark.parametrize('seuil,used,abonnement,ready', [
+    (None, 0.95, True, True), (0.7, 0.69, True, True), (0.7, 0.71, True, False),
+    (0.5, None, True, True),          # consommation inconnue : jamais devinée
+    (0.5, 0.99, False, True),         # une IA gratuite n'a pas d'abonnement à préserver
+])
+def test_le_seuil_choisi_arrete_les_appels_a_un_abonnement(tmp_path, seuil, used, abonnement, ready):
+    agent = Scripted('a')
+    agent.subscription, agent.state = abonnement, AgentStatus('ready', 'ok', used=used)
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('a', True)
+    pool.status('a')
+    pool.set_seuil(seuil)              # appliqué aussitôt, même à un état déjà lu
+    assert pool.status('a').ready is ready
+    assert pool.settings()['enabled']['a'] and pool.settings().get('seuil') == seuil
+
+
+def test_une_etape_trop_grande_est_reprise_fichier_par_fichier(world):  # noqa: F811
+    def build(cwd, prompt):
+        for name in ('x.py', 'y.py'):
+            if f'ne traite maintenant que `{name}`' in prompt:
+                (cwd / name).write_text('V = 1\n', encoding='utf-8')
+    dev = Scripted('dev', build=build, plan=[step(0, ['x.py', 'y.py'])])
+    chain, run_id = world(dev, Scripted('relecteur', build=lambda c, p: None), lots=('A', 'B'))
+    dev.plan = [step(0, ['x.py', 'y.py']), step(1, ['x.py', 'y.py'], depends=(0,))]
+    chain.execute(run_id)
+    done = [s for s in world.runs.steps(run_id) if s['kind'] == 'development' and s['state'] == 'completed']
+    assert done and set(done[0]['detail']['files']) == {'x.py', 'y.py'}
+    assert any('fichier par fichier' in e['message'] for e in world.runs.events(run_id))
+
+
+def test_une_partie_impossible_laisse_la_copie_comme_avant(world):  # noqa: F811
+    def build(cwd, prompt):
+        if 'ne traite maintenant que `x.py`' in prompt:
+            (cwd / 'x.py').write_text('V = 1\n', encoding='utf-8')
+    dev = Scripted('dev', build=build, plan=[step(0, ['x.py', 'y.py'])])
+    chain, run_id = world(dev, Scripted('relecteur', build=lambda c, p: None), lots=('A', 'B'))
+    assert chain.execute(run_id) != 'delivered'
+    repo = chain._repo(run_id)
+    assert not (repo / 'x.py').exists() and not chain._git(repo, 'status', '--porcelain').strip()

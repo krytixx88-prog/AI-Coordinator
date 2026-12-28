@@ -287,6 +287,9 @@ Branche locale `lot/autonomie-adaptative`, à partir de la 1.2.0rc2 et du [progr
 - Une étape en attente d’une IA ne bloque plus les étapes qui n’en dépendent pas ; copie de travail non propre ou autre cause : arrêt immédiat comme avant.
 - Quand un même point revient, la correction suivante demande la cause commune et un essai qui la reproduit.
 
-Essais avec IA simulées : 340 réussis (autonomie, moteur, fiabilité, contrôle final, documents). Aucun essai réel.
+- Seuil de quota choisi dans Agents IA (50, 70 ou 90 %) : au-delà, l’abonnement n’est plus appelé ; une consommation inconnue n’est jamais devinée.
+- Une étape que personne ne réussit d’un coup est reprise fichier par fichier, une fois, au même niveau et sous les mêmes contrôles ; tout ou rien.
 
-**Restent.** Replanification et fractionnement automatiques des tâches ; sélection selon résultats vérifiés par rôle et difficulté ; effort et prévision ; cadrage en gratuit exclusivement d’une demande courante.
+Essais avec IA simulées : 340 réussis avant ces deux ajouts ; ensuite moteur, agents, sélection, fiabilité, contrôle final et interface : 264 réussis et 2 échecs dus à une erreur d’affichage d’Agents IA, corrigée ; 76 réussis sur le fichier concerné. Suite complète non lancée. Aucun essai réel.
+
+**Restent.** Replanification par une IA des tâches restantes ; file de missions et enchaînement ; sélection selon résultats vérifiés par rôle et difficulté ; effort et prévision ; cadrage en gratuit exclusivement d’une demande courante.

@@ -2790,11 +2790,14 @@ class Orchestrator:
                 self.runs.update_step(step['id'], detail={'text': clip(result.text, 20000)})
             else:
                 files = []
-                agent, result = self._ask(
-                    run_id, step, prompt, folder, control, mode=WRITE, level=level,
-                    partial=lambda: self._partial(folder),
-                    check=lambda _: files.extend(self._changes(folder)),
-                    reset=lambda: self._reset(folder, base))
+                try:
+                    agent, result = self._ask(
+                        run_id, step, prompt, folder, control, mode=WRITE, level=level,
+                        partial=lambda: self._partial(folder),
+                        check=lambda _: files.extend(self._changes(folder)),
+                        reset=lambda: self._reset(folder, base))
+                except Suspended as exc:
+                    agent, result = self._split(run_id, step, prompt, spec, folder, control, level, base, files, exc)
                 sha = self._commit(folder, files, f'{clip_title(spec["title"], 72)}\n\nRéalisé par {agent.label}, '
                                    f'mission {run_id[:8]}, lot {spec["lot"] + 1}.', normalized=True)
                 planned = {f.replace('\\', '/') for f in spec['files']} or set(files)
@@ -2813,6 +2816,35 @@ class Orchestrator:
             for lot in (spec['lot'], *spec.get('with', ())):
                 self._mission(run, lot, 'review')
         return sha if spec['changes_files'] else self._git(folder, 'rev-parse', 'HEAD').strip()
+
+    def _split(self, run_id, step, prompt, spec, folder, control, level, base, files, refused):
+        """A step nobody could do in one piece is asked file by file, once, at the same level and under the same
+        checks. All pieces or nothing: otherwise the copy is as before and ``refused`` is said."""
+        planned = [f.replace('\\', '/') for f in spec['files']]
+        if not refused.spoilt or len(planned) < 2:
+            raise refused
+        self._reset(folder, base)
+        self.runs.event(run_id, f'{step["title"]} : trop pour un seul appel, reprise fichier par fichier ({len(planned)}).')
+        files.clear()
+        texts = []
+        try:
+            for name in planned:
+                start, changed = self._git(folder, 'rev-parse', 'HEAD').strip(), []
+                agent, result = self._ask(
+                    run_id, step, prompt + f'\n\nUne partie seulement : ne traite maintenant que `{name}`. Les autres '
+                    'fichiers de l’étape sont traités à part.', folder, control, mode=WRITE, level=level,
+                    partial=lambda: self._partial(folder),
+                    check=lambda _: changed.extend(self._changes(folder)),
+                    reset=lambda: self._reset(folder, start))
+                self._commit(folder, changed, f'partie : {name}', normalized=True)
+                files.extend(f for f in changed if f not in files)
+                texts.append(result.text)
+        except (Suspended, Stopped):
+            self._reset(folder, base)
+            files.clear()
+            raise
+        self._git(folder, 'reset', '--quiet', '--soft', base)      # one commit for the step, as if done at once
+        return agent, replace(result, text='\n'.join(texts))
 
     def _changes(self, folder):
         """Files really changed by the agent; refuse none and protected ones."""
