@@ -1,6 +1,10 @@
 import json
 
+import pytest
+
 import exigences as x
+import framing_sources as f
+from test_framing_sources import _commit
 
 DOC = '''# Règles
 
@@ -167,3 +171,118 @@ def test_a_component_given_up_elsewhere_is_compared_with_what_is_about_to_be_add
     notes = x.notes(lecture)
     assert notes[-2].startswith('Contradiction dans vos documents') and notes[-2].endswith('Conseil : Suspendre.') and notes[-1].startswith('Évolution normale')
     assert x.ABANDON.search('TASKS : ollama-local.bat obsolète') and not x.ABANDON.search('Le drone relie deux machines.')
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    f._git(tmp_path, 'init')
+    _commit(tmp_path, {'notes.txt': 'Introduction.'})
+    return tmp_path
+
+
+def test_inventory_keeps_wordings_keys_and_locations_out_of_current_prompts(checkout):
+    ancien = 'REQ-7 : Limite de 30 m.'
+    regle = 'Toujours conserver la sauvegarde.'
+    _commit(checkout, {'VISION.md': f'- {ancien}\n- {regle}\n- Ne jamais publier.'})
+    avant = f.inventaire(checkout)[0]
+    f._git(checkout, 'rm', 'VISION.md')
+    _commit(checkout, {'docs/CAHIER.md': f'- REQ-7 : Limite de 45 m.\n- {regle}\n- {regle}',
+                       'docs/notes.md': '# Réunion\nBrouillon.\n## Décisions validées\nAccord pour le mode local.',
+                       'archives/FONDATIONS.md': 'Prototype uniquement.'})
+    courant = x.inventaire(checkout)
+    assert {e['texte'] for e in courant} == {'REQ-7 : Limite de 45 m.', regle, 'Accord pour le mode local.'}
+    assert len(courant) == 3
+    traces = {e['texte']: e for e in courant.historique}
+    assert traces[ancien]['cle'] == x.cle('VISION.md', ancien)
+    assert traces[ancien]['revision'] == avant and traces[ancien]['evolution'] == 'modifié'
+    assert traces[ancien]['rapprochement'] == x.cle('docs/CAHIER.md', 'REQ-7 : Limite de 45 m.')
+    assert traces[regle]['evolution'] == 'déplacé'
+    assert traces['Ne jamais publier.']['evolution'] == traces['Prototype uniquement.']['evolution'] == 'à vérifier'
+    assert any('VISION.md' in m for m in courant.missing)
+    assert courant.manifeste[avant + ':VISION.md']['oid'] == traces[ancien]['oid']
+    assert all(e['empreinte'] == f.empreinte(e) for e in courant)
+    assert x.inventaire(checkout).historique == courant.historique
+
+
+def test_inventory_reports_missing_damaged_and_conflicting_sources(checkout, monkeypatch):
+    _commit(checkout, {'docs/EXIGENCES.md': '- R42 : Toujours ouvrir.\n- [Voir](absent.md#but)',
+                       'DÉCISIONS.md': 'R42 : Ne jamais ouvrir.', 'VISION.md': '', 'FONDEMENTS.md': 'illisible'})
+    oid = f.inventaire(checkout)[1]['FONDEMENTS.md'][0]
+    monkeypatch.setitem(f.BLOBS, oid, b'\xff')
+    courant = x.inventaire(checkout, attendus=['origine.md'])
+    assert all(any(c in m for m in courant.missing) for c in ('VISION.md', 'FONDEMENTS.md', 'docs/absent.md', 'origine.md'))
+    assert len(courant.contradictions) == 1
+    assert set(courant.contradictions[0]) == {e['cle'] for e in courant if e['texte'].startswith('R42')}
+
+
+def test_only_approved_decisions_can_explain_a_withdrawal(checkout):
+    def cadre(n, action, cible, texte, decision='approved'):
+        return {'id': f'f{n}', 'decision': decision, 'decided_at': str(n), 'reason': f'accord {n}',
+                'payload': {'method': [f'exigences | {action} | {cible} | {texte}']}}
+
+    cadres = [cadre(1, 'ajouter', '-', 'Export local.'), cadre(2, 'modifier', 'M1', 'Export signé.'),
+              cadre(3, 'retirer', 'M1', 'Simple proposition.', None), cadre(4, 'retirer', 'M1', 'Format abandonné.')]
+    vus = x.inventaire(checkout, cadrages=cadres).decisions
+    assert [(d['element'], d['framing']) for d in vus] == [('M1', 'f1'), ('M1', 'f2'), ('M1', 'f4')]
+    assert vus[-1]['action'] == 'retirer' and vus[-1]['raison'] == 'accord 4' and vus[-1]['text'] == 'Format abandonné.'
+
+
+def test_approved_choices_without_method_lines_and_moved_source(checkout):
+    _commit(checkout, {'VISION.md': 'R2 : Accès local.'})
+    f._git(checkout, 'rm', 'VISION.md')
+    _commit(checkout, {'guide.md': 'R2 : Accès local.'})
+    _commit(checkout, {'guide.md': 'R2 : Accès local uniquement.'})
+    decision = {'id': 'f', 'decision': 'approved', 'decided_at': '2026-12-28',
+                'payload': {'questions': ['Accès ?']}, 'reason': 'Accord\nQ1 : local uniquement'}
+    courant = x.inventaire(checkout, cadrages=[decision, decision])
+    assert [e['source'] for e in courant] == ['guide.md']
+    assert all(e['rapprochement'] == courant[0]['cle'] for e in courant.historique)
+    assert [d['text'] for d in courant.decisions] == ['Q1 : local uniquement']
+    assert not courant.missing
+
+
+def test_shallow_history_is_not_complete_and_current_provenance_survives_reading(checkout, monkeypatch):
+    _commit(checkout, {'CAHIER.md': 'Saisie locale.'})
+    real = f._git
+
+    def shallow(root, *args):
+        answer = real(root, *args)
+        if '--is-shallow-repository' in args:
+            answer.stdout = b'true\n'
+        return answer
+
+    monkeypatch.setattr(f, '_git', shallow)
+    courant = x.inventaire(checkout)
+    assert 'Historique Git partiel' in courant.missing
+    lecture = x.lire(courant, CONNUS, lambda *args: rep(rattachees=[('M2', 'R1')]))
+    d = lecture['registre'][courant[0]['cle']]
+    assert d['revision'] == courant.revision and d['oid'] == courant[0]['oid'] and d['empreinte'] == f.empreinte(d)
+
+
+def test_interrupted_inventory_retries_without_losing_or_duplicating_history(checkout, monkeypatch):
+    _commit(checkout, {'VISION.md': 'Avant.'})
+    ancien = f.inventaire(checkout)[1]['VISION.md'][0]
+    _commit(checkout, {'VISION.md': 'Après.'})
+    real = f.blobs
+
+    def busy(root, oids):
+        if ancien in oids:
+            raise PermissionError('occupé')
+        return real(root, oids)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(f, 'BLOBS_MAX', 1)
+        patch.setattr(f, 'blobs', busy)
+        with pytest.raises(PermissionError):
+            x.inventaire(checkout)
+    reprise = x.inventaire(checkout)
+    assert [e['texte'] for e in reprise] == ['Après.']
+    assert [e['texte'] for e in reprise.historique] == ['Avant.']
+
+
+def test_unreadable_progress_does_not_restart_classification(tmp_path):
+    path = tmp_path / 'lecture.json'
+    path.write_text('{"interrompu":', encoding='utf-8')
+    with pytest.raises(ValueError, match='avancement illisible'):
+        x.lire(lu(), [], lambda *args: pytest.fail('nouvel appel'), path)
+    assert path.read_text(encoding='utf-8') == '{"interrompu":'

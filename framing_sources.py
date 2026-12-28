@@ -9,18 +9,21 @@ lets a later pass skip unchanged documents without any AI call.
 from __future__ import annotations
 
 import hashlib
+import os
 import posixpath
 import re
 import unicodedata
 import subprocess
 from functools import lru_cache
 from pathlib import PurePosixPath
+from urllib.parse import unquote
 
 from local_history import prefix
 
 TEXT_SUFFIXES = ('.md', '.rst', '.txt', '.adoc')
 ASIDE = {'archives', 'archive', 'node_modules', 'vendor', 'venv', 'env', 'build',
          'dist', 'fixtures', '__pycache__'}
+ARCHIVES = {'archives', 'archive'}
 MIN_EXTRAIT = 500          # en dessous, on ne lit pas un document tronqué
 PART_FIRST = 0.6           # le document de route/priorités peut prendre 60 %
 PART_NEXT = 0.3            # les suivants 30 % chacun, pour lire aussi la feuille de route
@@ -33,8 +36,14 @@ GOVERNANCE = re.compile(r'(^|/)(agents|readme|vision|architecture|decisions?|con
 CONTRACT = re.compile(r'contract|contrat|cahier|spec|requirement|exigence', re.I)
 
 
+def _local():
+    # Same read-only boundary as the reconciliation of mission evidence, including partial clones.
+    return {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_LAZY_FETCH': '1'}
+
+
 def _git(root, *args):
     return subprocess.run(['git', *prefix(root), *args], capture_output=True,
+                          env=_local(),
                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                           timeout=15, check=True)
 
@@ -50,16 +59,18 @@ def blobs(root, oids):
         if len(BLOBS) + len(voulus) > BLOBS_MAX:
             BLOBS.clear()
             voulus = list(dict.fromkeys(oids))
-        flux = subprocess.run(['git', *prefix(root), 'cat-file', '--batch'], input=('\n'.join(voulus) + '\n').encode('ascii'),
+        flux = subprocess.run(['git', *prefix(root), 'cat-file', '--batch'], input=('\n'.join(voulus) + '\n').encode('ascii'), env=_local(),
                               capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                               timeout=30, check=True).stdout
         debut = 0
         for oid in voulus:
             fin = flux.index(b'\n', debut)
             entete = flux[debut:fin].split()
-            if len(entete) != 3:
+            if len(entete) != 3 or entete[:2] != [oid.encode('ascii'), b'blob'] or not entete[2].isdigit():
                 raise ValueError(f'Document illisible dans Git : {oid[:12]}')
             debut = fin + 1 + int(entete[2]) + 1
+            if flux[debut - 1:debut] != b'\n':
+                raise ValueError(f'Document tronqué dans Git : {oid[:12]}')
             BLOBS[oid] = flux[fin + 1:debut - 1]
     return {o: BLOBS[o] for o in oids}
 
@@ -89,7 +100,7 @@ def _arbre(root, revision):
     return _git(root, 'ls-tree', '-r', '-z', '-l', revision).stdout
 
 
-def inventaire(root):
+def inventaire(root, *, archives=False):
     """(revision, {path: (oid, size)}) for tracked UTF-8 documents of HEAD."""
     revision = _git(root, 'rev-parse', '--verify', 'HEAD').stdout.decode('ascii').strip()
     documents = {}
@@ -104,7 +115,7 @@ def inventaire(root):
         p = PurePosixPath(chemin)
         if p.suffix.lower() not in TEXT_SUFFIXES:
             continue
-        if ASIDE & {part.lower() for part in p.parts[:-1]}:
+        if (ASIDE - ARCHIVES if archives else ASIDE) & {part.lower() for part in p.parts[:-1]}:
             continue
         if any(0xDC80 <= ord(c) <= 0xDCFF for c in chemin):
             continue
@@ -247,20 +258,90 @@ def empreinte(element):
     return hashlib.sha256((element['source'] + '\0' + element['texte']).encode()).hexdigest()[:12]
 
 
-FONDATEURS = (('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT|DECISION'),
+FONDATEURS = (('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT|DECISION|ARBITRAGE|FONDEMENT|FONDATION|FOUNDATION|POST[ _-]*V1(?!\d)|REFERENTIEL'),
               ('architecture', r'ARCHITECT|(^|/)ADR|SYSTEME|CONCEPTION'),
               ('vision', r'VISION|PRODUIT|PRODUCT(?!ION)|OBJECTIF'))
 
 
-def documents_fondateurs(root, documents=None):
+def _archive(chemin):
+    return bool(ARCHIVES & set(chemin.lower().split('/')[:-1])) or chemin.lower().startswith(('docs/archive', 'archive'))
+
+
+def documents_fondateurs(root, documents=None, *, archives=False):
     """[(path, content id, phase)] of the documents that say what the project is, must do and how it is built."""
-    documents, retenus = documents if documents is not None else inventaire(root)[1], []
+    documents, retenus = documents if documents is not None else inventaire(root, archives=archives)[1], []
     for chemin in sorted(documents, key=lambda c: (c.count('/'), c.lower())):
         nom = ''.join(c for c in unicodedata.normalize('NFD', chemin) if not unicodedata.combining(c)).upper()
         phase = next((p for p, motif in FONDATEURS if re.search(motif, nom)), None)
-        if phase is not None and chemin.lower().endswith(('.md', '.rst', '.txt')) and not nom.startswith(('TEST', 'DOCS/ARCHIVE', 'ARCHIVE')):
+        if not archives and _archive(chemin):
+            continue
+        if phase is not None and chemin.lower().endswith(TEXT_SUFFIXES) and not nom.startswith('TEST'):
             retenus.append((chemin, documents[chemin][0], phase))
     return retenus
+
+
+def versions_documentaires(root, revision):
+    """(commit, path, blob) changes reachable from this commit, including deleted and archived documents.
+
+    Read the changes in one pass. A merge can have its own wording. No branch tip or working file
+    is consulted after selecting the revision. NUL separates paths even when they contain newlines.
+    """
+    chemins = [f':(icase,glob)**/*{suffixe}' for suffixe in TEXT_SUFFIXES]
+    flux = _git(root, 'log', '--format=%x00%H%x00', '--raw', '--root', '-m', '--full-history', '--no-abbrev',
+                '--no-renames', '--no-ext-diff', '--no-textconv', '--no-show-signature', '--no-notes',
+                '--no-color', '-z', revision, '--', *chemins).stdout
+    if flux and not flux.endswith(b'\0'):
+        raise ValueError('Historique documentaire tronqué')
+    champs = iter(flux.split(b'\0'))
+    commit = None
+    for brut in champs:
+        meta = brut.strip()
+        if not meta:
+            continue
+        if re.fullmatch(rb'[0-9a-f]{40}(?:[0-9a-f]{24})?', meta):
+            commit = meta.decode('ascii')
+            continue
+        if not commit or not meta.startswith(b':'):
+            raise ValueError('Historique documentaire illisible')
+        _, mode, _, oid, _ = meta.split()
+        chemin = next(champs, b'').decode('utf-8')
+        if not chemin:
+            raise ValueError('Historique documentaire tronqué')
+        if mode in (b'100644', b'100755') and not (ASIDE - ARCHIVES) & set(chemin.lower().split('/')[:-1]):
+            yield commit, chemin, oid.decode('ascii')
+
+
+def liens_absents(chemin, texte, documents):
+    """Only local documentary references. Never follow a link outside the snapshot."""
+    for cible, _ in LIEN.findall(texte):
+        cible = unquote(cible.split('?', 1)[0])
+        if ':' in cible or cible.startswith('//') or not cible.lower().endswith(TEXT_SUFFIXES):
+            continue
+        vise = posixpath.normpath(posixpath.join(posixpath.dirname(chemin), cible)).lstrip('/')
+        if vise not in documents:
+            yield f'{chemin} → {vise} : source absente'
+
+
+def corpus(root, revision, documents):
+    """Current documents first, then each earlier wording once. Archives are never current rules."""
+    versions = {(c, oid): revision for c, (oid, _) in documents.items()}
+    for commit, chemin, oid in versions_documentaires(root, revision):
+        versions.setdefault((chemin, oid), commit)
+    phases = {c: p for c, _, p in documents_fondateurs(root, {c: (oid, 0) for c, oid in versions}, archives=True)}
+    # An exact move can leave a founding document under a name that no longer says what it is.
+    deplaces = {oid: phases[c] for c, oid in versions if c in phases and c not in documents and not _archive(c)}
+    for chemin, oid in versions:
+        if oid in deplaces:
+            phases.setdefault(chemin, deplaces[oid])
+    ordre = sorted(versions, key=lambda v: (versions[v] != revision, v[0].count('/'), v[0].lower()))
+    ordre = [(c, oid) for c, oid in ordre if not {'test', 'tests'} & set(c.lower().split('/')[:-1])]
+    for debut in range(0, len(ordre), BLOBS_MAX):
+        lot = ordre[debut:debut + BLOBS_MAX]
+        contenus = blobs(root, [oid for _, oid in lot])
+        for chemin, oid in lot:
+            commit = versions[chemin, oid]
+            actuel = commit == revision and not _archive(chemin)
+            yield commit, chemin, oid, phases.get(chemin), actuel, contenus[oid]
 
 
 def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
@@ -367,6 +448,11 @@ def _decouper(data: bytes, max_seg: int = SEGMENT_MAX):
     return out
 
 
+def manifeste_document(oid, morceaux):
+    return {'oid': oid, 'segments': [
+        {'start': m[0], 'end': m[1], 'digest': m[2]} for m in morceaux]}
+
+
 TEXTE_ENTIER = 4000      # en deçà, un document est donné entier
 PART_UTILE = 3000        # au-delà, ce qui touche à la demande, et la liste de ce qui reste à ouvrir au besoin
 
@@ -465,8 +551,7 @@ def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
         morceaux = _decouper(part)
         texte_lu = ''.join(m[3] for m in morceaux)
         sources[revision + ':' + chemin] = texte_lu
-        manifeste[chemin] = {'oid': oid, 'segments': [
-            {'start': m[0], 'end': m[1], 'digest': m[2]} for m in morceaux]}
+        manifeste[chemin] = manifeste_document(oid, morceaux)
         if reste_structure > 0:
             extrait = extraire_structure(texte_lu, max_chars=min(2000, reste_structure))
             if extrait:

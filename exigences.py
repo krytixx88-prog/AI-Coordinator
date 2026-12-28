@@ -136,12 +136,133 @@ def sans_appui(texte, appui):
     return [p for p in morceaux if len({m[:6] for m in _mots(p)} & dits) * 2 < len(_mots(p))] if len(morceaux) > 1 else []
 
 
-def inventaire(root):
-    """Every statement of the founding documents of the current version."""
-    from framing_sources import blobs, documents_fondateurs
-    retenus = documents_fondateurs(root)
-    contenus = blobs(root, [oid for _, oid, _ in retenus])
-    return [e for chemin, oid, phase in retenus for e in enonces(chemin, contenus[oid].decode('utf-8', 'replace'), phase)]
+PASSAGE = re.compile(r"\b(?:vision (?:initiale|consolidée)|fondements?|fondations?|cahier des charges|référentiel consolidé|post[ _-]*v1\b|"
+                     r"(?:d[ée]cisions?|arbitrages?|exigences?) (?:de l['’])?(?:utilisateur|valid[ée]|approuv[ée]|accept[ée])|"
+                     r"approved decisions?|initial vision)", re.I)
+IDENTIFIANT = re.compile(r'^\s*[*`\[]*([A-Z]+(?:-?[0-9]+)(?:-[A-Z0-9]+)*)\b')
+
+
+class Inventaire(list):
+    """Iteration stays limited to current statements for classification and mission prompts."""
+
+    def __init__(self, revision):
+        super().__init__()
+        self.revision = revision
+        self.manifeste = {}
+        self.historique = []
+        self.missing = []
+        self.contradictions = []
+        self.decisions = []
+
+
+def _rapprocher(inventaire):
+    """Preserve both keys. Shared wording or a written id is a lead, never authority to retire a rule."""
+    identifiants, mots = defaultdict(list), defaultdict(list)
+    for e in inventaire:
+        mots[e['section'], e['texte']].append(e)
+        if ident := IDENTIFIANT.match(e['texte']):
+            identifiants[ident[1]].append(e)
+    for groupe in identifiants.values():
+        if len({e['texte'] for e in groupe}) > 1:
+            inventaire.contradictions.append([e['cle'] for e in groupe])
+    for a, b in rapprochements(inventaire):
+        paire = [a['cle'], b['cle']]
+        if paire not in inventaire.contradictions:
+            inventaire.contradictions.append(paire)
+    for ancien in inventaire.historique:
+        candidats = mots[ancien['section'], ancien['texte']]
+        if not candidats and (ident := IDENTIFIANT.match(ancien['texte'])):
+            candidats = identifiants[ident[1]]
+        if len(candidats) == 1:
+            actuel = candidats[0]
+            ancien['rapprochement'] = actuel['cle']
+            ancien['evolution'] = 'déplacé' if ancien['texte'] == actuel['texte'] else 'modifié'
+        else:
+            ancien['evolution'] = 'à vérifier'
+
+
+def _decisions(cadrages):
+    """Replay the approved reference, including its reasons for removal and choices outside method lines."""
+    import method
+    approuves = {}
+    for f in cadrages:
+        if f['decision'] == 'approved' and approuves.setdefault(f['id'], f) != f:
+            raise ValueError(f'Cadrages approuvés contradictoires : {f["id"]}')
+    for item in method.reference(approuves.values()):
+        for trace in item['history']:
+            f = approuves[trace['framing']]
+            yield trace | {'element': item['id'], 'raison': f.get('reason', '')}
+    for f in approuves.values():
+        raison = f.get('reason') or ''
+        choix = raison.splitlines()[1:] if f['payload'].get('questions') else []
+        choix = choix or f['payload'].get('decisions', [])
+        if not isinstance(choix, list) or not all(isinstance(t, str) and t.strip() for t in choix):
+            raise ValueError(f'Décisions illisibles : {f["id"]}')
+        for texte in dict.fromkeys(choix):
+            yield {'action': 'arbitrage', 'framing': f['id'], 'at': f['decided_at'], 'text': texte, 'raison': raison}
+
+
+def inventaire(root, *, attendus=(), cadrages=()):
+    """Pinned local corpus. A missing source or a disappearance is never an approved withdrawal."""
+    import framing_sources as sources
+    revision, documents = sources.inventaire(root, archives=True)
+    resultat = Inventaire(revision)
+    attendus = set(attendus)
+    partiel = sources._git(root, 'rev-parse', '--is-shallow-repository').stdout.strip()
+    if partiel not in (b'true', b'false'):
+        raise ValueError('Profondeur de l’historique Git inconnue')
+    if partiel == b'true':
+        resultat.missing.append('Historique Git partiel')
+    vus, anciens, courants = {}, set(), set()
+    for commit, chemin, oid, phase, actuel, data in sources.corpus(root, revision, documents):
+        ref = f'{commit}:{chemin}'
+        try:
+            texte = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            resultat.missing.append(f'{ref} : texte UTF-8 illisible')
+            continue
+        if not texte.strip() or '\x00' in texte:
+            if phase or chemin in attendus:
+                resultat.missing.append(f'{ref} : document vide ou binaire')
+            continue
+        if chemin in attendus and not phase:
+            phase = 'exigences'
+        if not phase and not PASSAGE.search(texte):
+            continue
+        if actuel:
+            resultat.missing.extend(sources.liens_absents(chemin, texte, documents))
+        elements = enonces(chemin, texte, phase or 'exigences')
+        if not phase:   # Keep the whole paragraph, including sentences after the decision, not the entire work log.
+            lignes = {e['ligne'] for e in elements if PASSAGE.search(e['section']) or PASSAGE.search(e['texte'])}
+            elements = [e for e in elements if e['ligne'] in lignes]
+        if not elements:
+            if phase:
+                resultat.missing.append(f'{ref} : aucun énoncé lisible')
+            continue
+        resultat.manifeste[ref] = sources.manifeste_document(oid, sources._decouper(data))
+        if actuel:
+            courants.add(chemin)
+        elif chemin not in documents:
+            anciens.add(chemin)
+        for e in elements:
+            place = e['cle'], e['section']
+            if place in vus:
+                precedent = vus[place]
+                if precedent['ligne'] != e['ligne']:
+                    precedent.setdefault('positions', {}).setdefault(e['ligne'], ref)
+                continue
+            vus[place] = e
+            e.update(revision=commit, oid=oid, empreinte=sources.empreinte(e))
+            (resultat if actuel else resultat.historique).append(e)
+    _rapprocher(resultat)
+    sans_suite = {e['source'] for e in resultat.historique if e['evolution'] == 'à vérifier'}
+    for chemin in sorted((attendus - courants) | (anciens & sans_suite)):
+        resultat.missing.append(f'{chemin} : source courante indisponible')
+    if not resultat:
+        resultat.missing.append('Aucun document fondateur courant lisible')
+    resultat.missing = list(dict.fromkeys(resultat.missing))
+    resultat.decisions = list(_decisions(cadrages))
+    return resultat
 
 
 def lots(elements, limite=LOT_MAX):
@@ -350,7 +471,9 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
     connus = {i['id']: i['text'] for i in items if i['state'] != 'retiré'}
     numeros = {e['cle']: f'R{n}' for n, e in enumerate(elements, 1)}
     path = Path(avancement) if avancement else None
-    memoire = load_kept(path) or {} if path else {}
+    memoire = load_kept(path) if path else {}
+    if memoire is None:
+        raise ValueError('Lecture interrompue : avancement illisible')
 
     def poser(regles, lot, fort, **plus):
         nonlocal appels
@@ -387,7 +510,7 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
         for e in groupe:
             registre[e['cle']] = {'etat': 'reprise', 'cible': ref}
     for e in elements:
-        registre[e['cle']] |= {k: e[k] for k in ('cle', 'source', 'ligne', 'section', 'phase', 'texte')}
+        registre[e['cle']] |= {k: e[k] for k in ('cle', 'source', 'ligne', 'section', 'phase', 'texte', 'revision', 'oid', 'empreinte') if k in e}
     clairs = en_clair([c['constat'] for c in contradictions], elements, {**connus, **{k: n['texte'] for k, n in nouveaux.items()}})
     contradictions = [c | {'constat': clair} for c, clair in zip(contradictions, clairs) if clair]
     return {'registre': {e['cle']: registre[e['cle']] for e in elements}, 'nouveaux': nouveaux, 'contradictions': contradictions,
@@ -421,7 +544,7 @@ def notes(resultat):
     for d in r:
         if d['etat'] == 'exclue':
             exclus[d['motif']] += 1
-    lignes = [f'Lecture complète : {len(r)} énoncés, {sum(d["etat"] == "reprise" for d in r)} conservés mot pour mot, {sum(exclus.values())} exclus avec leur '
+    lignes = [f'Sur les {len(r)} énoncés transmis, {sum(d["etat"] == "reprise" for d in r)} conservés mot pour mot, {sum(exclus.values())} exclus avec leur '
               f'raison, 0 oublié. {resultat["relus"]} décisions douteuses relues une seconde fois.']
     if exclus:
         lignes.append('Exclus : ' + ', '.join(f'{n} {MOT[m]}' for m, n in sorted(exclus.items(), key=lambda x: -x[1])) + '.')
