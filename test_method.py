@@ -653,10 +653,97 @@ def test_a_mission_receives_the_part_of_the_reference_its_own_request_is_about(t
         seen.append((idea, limit))
         return {'text': method.as_text([*route, rule], [], idea=idea, limit=limit)}
     desk.method = lasting
+    _sans_lecons(desk, tmp_path)
     text = desk._mission_reference('p', {'objective': 'Export tableur', 'lots': ['Garder les accents']})
     assert seen == [('Export tableur Garder les accents', method.MISSION_REFERENCE_MAX)]
     assert 'Export tableur avec accents' in text and 'Aucun envoi sur internet' in text
     assert 'non transmis' in text and len(text) < method.MISSION_REFERENCE_MAX
+    assert CoordinationService.LECONS_TITRE not in text      # aucune mission terminée : aucun bloc
+
+
+def _sans_lecons(desk, folder, runs=(), steps=None):
+    """Missions simulées pour un service sans base : ``steps`` {mission: étapes}, chaque lecture comptée dans ``desk.lues``."""
+    from types import SimpleNamespace
+    desk.lues = []
+    desk.data_dir, desk._lecons_vues = folder, {}
+    desk.runs = SimpleNamespace(runs=lambda project_id: [r for r in runs if r['project_id'] == project_id],
+                                steps=lambda run_id: desk.lues.append(run_id) or (steps or {}).get(run_id, []))
+
+
+def _terminee(n, project='p', said=('pytest échoue. Nouveaux échecs : tests/test_a.py::test_x.',), proven=True):
+    """Mission terminée n (la plus grande est la plus récente), avec une correction qui dit ``said``."""
+    run = {'id': f'{n:08d}-mission', 'project_id': project, 'state': 'delivered', 'created_at': 1_000.0 + n,
+           'finished_at': 1_766_000_000.0 + n * 86_400, 'head_sha': f'h{n}', 'title': f'Mission {n}',
+           'review': {'verdict': 'approved', 'commit': f'h{n}' if proven else 'autre', 'issues': [], 'criteria': []}}
+    return run, [{'kind': 'correction', 'detail': {'defauts': [{'constats': list(said)}]}}]
+
+
+def _reference(desk):
+    desk.method = lambda project_id, idea='', limit=None: {'text': 'RÉFÉRENTIEL'}
+    return desk._mission_reference('p', {'objective': 'x', 'lots': []})
+
+
+def test_what_comes_back_in_two_missions_reaches_the_plan_and_the_review_until_the_user_removes_it(tmp_path):
+    desk = CoordinationService.__new__(CoordinationService)
+    (r1, s1), (r2, s2) = _terminee(1), _terminee(2, proven=False)
+    autre, s3 = _terminee(3, project='q', said=('src/x.py : défaut',) * 1)
+    _sans_lecons(desk, tmp_path, [r1, autre], {r1['id']: s1, autre['id']: s3})
+    seule = _reference(desk)
+    assert seule == 'RÉFÉRENTIEL'           # une seule mission : une observation, jamais transmise
+    _sans_lecons(desk, tmp_path, [r1, r2, autre], {r1['id']: s1, r2['id']: s2, autre['id']: s3})
+    texte = _reference(desk)
+    assert texte.startswith('RÉFÉRENTIEL\n' + CoordinationService.LECONS_TITRE)
+    assert 'tests/test_a.py::test_x' in texte and '00000001, 00000002' not in texte and '00000002, 00000001' in texte
+    assert 'éprouvée dans 1, non dans 1' in texte and 'src/x.py' not in texte and autre['id'] not in desk.lues
+    assert desk.lecons('q')['lecons'][0]['missions'] == 1      # l'autre projet ne compte que ses missions
+    desk.retirer_lecon('p', 'test:tests/test_a.py::test_x')
+    assert 'test_x' not in _reference(desk)
+    assert desk.lues == [r2['id'], r1['id'], autre['id']]          # retirer ne relit aucune étape
+    desk.retirer_lecon('p', 'test:tests/test_a.py::test_x', False)
+    assert 'test_x' in _reference(desk)
+
+
+def test_the_repeated_findings_block_keeps_to_its_bound_and_is_not_recomputed_without_a_new_mission(tmp_path):
+    desk = CoordinationService.__new__(CoordinationService)
+    said = tuple(f'pytest échoue. Nouveaux échecs : tests/test_{"n" * 60}_{k}.py::test_{k}.' for k in range(8))
+    missions = [_terminee(n, said=said) for n in (1, 2)]
+    _sans_lecons(desk, tmp_path, [r for r, _ in missions], {r['id']: s for r, s in missions})
+    texte = _reference(desk)
+    bloc = texte.removeprefix('RÉFÉRENTIEL')
+    assert len(bloc) <= CoordinationService.LECONS_MAX and bloc.count('\n- ') >= 2
+    assert desk._mission_reference('p', {'objective': 'x', 'lots': []}) == texte and len(desk.lues) == 2
+    lu = desk.lecons('p')
+    actifs = [x['cle'] for x in lu['lecons'] if x['etat'] == 'actif']
+    # Ce que Structure annonce comme transmis est exactement ce que le bloc borné contient.
+    assert len(actifs) == 8 and len(lu['transmis']) == bloc.count('\n- ') < len(actifs)
+    assert all(cle.split(':', 1)[1] in bloc for cle in lu['transmis'])
+    assert not any(cle.split(':', 1)[1] in bloc for cle in actifs if cle not in lu['transmis'])
+
+
+def test_removing_or_restoring_a_finding_applies_the_choice_without_analysing_the_missions_again(tmp_path, monkeypatch):
+    import telemetrie
+    desk = CoordinationService.__new__(CoordinationService)
+    missions = [_terminee(n) for n in (1, 2)]
+    _sans_lecons(desk, tmp_path, [r for r, _ in missions], {r['id']: s for r, s in missions})
+    analyses, lire = [], telemetrie.lesson_findings
+    monkeypatch.setattr(telemetrie, 'lesson_findings', lambda *a: analyses.append(a) or lire(*a))
+    assert 'test_x' in _reference(desk)
+    desk.retirer_lecon('p', 'test:tests/test_a.py::test_x')
+    assert 'test_x' not in _reference(desk)
+    desk.retirer_lecon('p', 'test:tests/test_a.py::test_x', False)
+    assert 'test_x' in _reference(desk)
+    assert len(analyses) == 1 and len(desk.lues) == 2      # une seule analyse tant que les missions terminées sont les mêmes
+
+
+def test_an_old_finding_and_missions_of_an_earlier_version_are_never_sent(tmp_path):
+    desk = CoordinationService.__new__(CoordinationService)
+    anciennes = [_terminee(n) for n in (1, 2)]
+    recentes = [(r, [{'kind': 'correction', 'detail': {'statut': 'version antérieure, sans défauts'}}])
+                for r, _ in (_terminee(n) for n in range(3, 13))]
+    _sans_lecons(desk, tmp_path, [r for r, _ in anciennes + recentes], {r['id']: s for r, s in anciennes + recentes})
+    assert _reference(desk) == 'RÉFÉRENTIEL'
+    lu = desk.lecons('p')
+    assert {x['etat'] for x in lu['lecons']} == {'ancien'} and lu['illisibles'] == 0 and lu['erreur'] == ''
 
 
 RESERVE = 'Critère non atteint : export CSV'

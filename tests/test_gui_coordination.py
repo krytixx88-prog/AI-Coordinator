@@ -1573,6 +1573,107 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Prérequis : M2", texte)
         self.assertEqual(len(self.prompts), avant)  # prépare seulement : aucun appel IA
 
+    def _missions_terminees(self, key: str, debut: int, n: int, said: str) -> None:
+        """Missions terminées simulées dans missions.db, chacune avec une correction qui dit ``said``."""
+        import json
+
+        for k in range(debut, debut + n):
+            run_id = f"{k:08d}-lecon"
+            self.vm.coordination.runs.create({
+                "id": run_id, "project_id": key, "framing_id": f"cadrage-{run_id}", "title": f"Mission {k}",
+                "root": str(self.root), "state": "delivered", "message": "Livré", "base_branch": "developpement",
+                "base_sha": "a", "head_sha": "a", "branch": "aic/x", "commands": "[]", "created_at": 1000.0 + k,
+                "finished_at": 1_766_000_000.0 + k * 86_400,
+                "review": json.dumps({"verdict": "approved", "commit": "a", "issues": [], "criteria": []})},
+                [{"position": 0, "kind": "correction", "title": "Correction", "state": "completed",
+                  "detail": json.dumps({"defauts": [{"correction": 1, "constats": [said]}]})}])
+
+    def test_les_constats_repetes_sont_vus_et_retirables_dans_structure(self) -> None:
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        view = self.win.structure_view
+        textes = lambda: [w.text() for w in view.lecons.body_widget.findChildren(QLabel) if not w.isHidden()]
+        boutons = lambda: [b for b in view.lecons.body_widget.findChildren(QPushButton) if not b.isHidden()]
+        view._montrer_lecons({"lecons": [], "missions": 0, "illisibles": 0, "erreur": ""})
+        self.assertEqual(textes(), ["Aucun constat répété pour l'instant."])
+        dit = "python -m pytest échoue. Nouveaux échecs : tests/test_calc.py::test_add."
+        self._missions_terminees(key, 1, 1, dit)
+        self._missions_terminees("autre-projet", 5, 3, dit)        # un autre projet ne compte jamais
+        self.assertEqual(service._bloc_lecons(service.lecons(key)), "")     # une seule mission : une observation
+        view._montrer_lecons(service.lecons(key))
+        self.assertEqual(textes(), ["Aucun constat répété pour l'instant."])
+        self._missions_terminees(key, 2, 1, dit)
+        lu = service.lecons(key)
+        test = next(x for x in lu["lecons"] if x["cle"] == "test:tests/test_calc.py::test_add")
+        self.assertEqual((test["etat"], test["missions"], test["provenance"], test["eprouvees"]),
+                         ("actif", 2, ["00000002", "00000001"], 2))
+        self.assertIn("tests/test_calc.py::test_add", service._bloc_lecons(lu))
+        avant = (service.runs.runs(key), [service.runs.steps(r["id"]) for r in service.runs.runs(key)])
+        view._montrer_lecons(lu)
+        self.assertIn("Transmis au cadrage et aux missions · missions 00000002, 00000001 · dernière le",
+                      " ".join(textes()))
+        self.assertEqual({b.text() for b in boutons()}, {"Ne plus transmettre"})
+        with patch.object(self.win, "_update_workspace") as relu:
+            next(b for b in boutons() if any("test_add" in w.text() for w in b.parentWidget().findChildren(QLabel))).click()
+            relu.assert_called_once()
+        lu = service.lecons(key)
+        self.assertEqual(next(x for x in lu["lecons"] if x["cle"] == test["cle"])["etat"], "retiré")
+        self.assertNotIn("test_add", service._bloc_lecons(lu))
+        self.assertTrue((service.data_dir / "telemetrie" / "lecons_retirees.json").is_file())
+        self.assertEqual(avant, (service.runs.runs(key), [service.runs.steps(r["id"]) for r in service.runs.runs(key)]))
+        view._montrer_lecons(lu)
+        self.assertIn("Transmettre à nouveau", {b.text() for b in boutons()})
+        with patch.object(self.win, "_update_workspace"):
+            next(b for b in boutons() if b.text() == "Transmettre à nouveau").click()
+        self.assertIn("test_add", service._bloc_lecons(service.lecons(key)))
+
+    def test_structure_n_annonce_transmis_que_ce_que_le_bloc_borne_contient(self) -> None:
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        view = self.win.structure_view
+        lecon = lambda cle: {"cle": cle, "etat": "actif", "texte": f"Le test {cle} a échoué.",
+                             "provenance": ["aaaaaaaa", "bbbbbbbb"], "derniere_le": "2026-12-01"}
+        view._montrer_lecons({"lecons": [lecon("test:a"), lecon("test:b")], "missions": 2, "illisibles": 0,
+                              "erreur": "", "transmis": ["test:a"]})
+        textes = " ".join(w.text() for w in view.lecons.body_widget.findChildren(QLabel) if not w.isHidden())
+        self.assertEqual(textes.count("Transmis au cadrage et aux missions"), 1)
+        self.assertIn("Non transmis : le bloc des constats répétés, de longueur limitée, est déjà plein", textes)
+        boutons = [b.text() for b in view.lecons.body_widget.findChildren(QPushButton) if not b.isHidden()]
+        self.assertEqual(boutons, ["Ne plus transmettre", "Ne plus transmettre"])   # retirer l'un fait place à l'autre
+
+    def test_la_confirmation_du_retablissement_dit_ce_qui_est_vraiment_transmis(self) -> None:
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        self._missions_terminees(key, 1, 2, "ancien.py : défaut")
+        self._missions_terminees(key, 3, 10, "recent.py : défaut")      # ancien.py n'est plus dans les 10 dernières
+        message = lambda: self.win.statusBar().currentMessage()
+        with patch.object(self.win, "_update_workspace"):
+            for cle in ("fichier:ancien.py", "fichier:recent.py"):
+                self.win._toggle_lecon(cle, True)
+                self.assertEqual(message(), "Ce constat ne sera plus transmis.")
+            self.win._toggle_lecon("fichier:ancien.py", False)
+            self.assertNotIn("fichier:ancien.py", service.lecons(key)["transmis"])
+            self.assertNotEqual(message(), "Ce constat sera de nouveau transmis.")
+            self.assertIn("n'est pas transmis pour l'instant : il est absent des dernières missions terminées", message())
+            self.win._toggle_lecon("fichier:recent.py", False)
+            self.assertIn("fichier:recent.py", service.lecons(key)["transmis"])
+            self.assertEqual(message(), "Ce constat sera de nouveau transmis.")
+
+    def test_des_retraits_illisibles_ne_sont_jamais_pris_pour_aucun_retrait(self) -> None:
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        self._missions_terminees(key, 1, 2, "a.py : défaut")
+        self.assertIn("a.py", service._bloc_lecons(service.lecons(key)))
+        fichier = service.data_dir / "telemetrie" / "lecons_retirees.json"
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        fichier.write_text("{abîmé", encoding="utf-8")
+        lu = service.lecons(key)
+        self.assertIn("illisible", lu["erreur"])
+        self.assertEqual(service._bloc_lecons(lu), "")
+        self.assertNotIn("actif", {x["etat"] for x in lu["lecons"]})
+        with self.assertRaises(ValueError):
+            service.retirer_lecon(key, "fichier:a.py")
+        self.assertEqual(fichier.read_text(encoding="utf-8"), "{abîmé")
+
     def test_page_projet_adapte_son_ordre_et_montre_des_fondations_reelles(self) -> None:
         home = self.win.dashboard_view
         self.win.navigate_to("dashboard")

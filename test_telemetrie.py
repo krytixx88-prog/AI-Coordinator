@@ -3,6 +3,8 @@ import json
 import time
 from uuid import uuid4
 
+import pytest
+
 import telemetrie
 from orchestrator import RunStore
 
@@ -176,3 +178,176 @@ def test_the_comparison_counts_calls_and_tokens_over_the_same_work(tmp_path):
     with store.transaction() as db:
         db.execute("INSERT INTO framing_calls(framing_id,at,agent,model,duration_s,sent_chars,tokens_in,tokens_out) VALUES('f1',1,'a','m',1,1,700,60)")
     assert (seen()['appels'], seen()['jetons_lus'], seen()['jetons_produits']) == (2, 1000, 100)
+
+
+# Words written by Orchestrator._failures (orchestrator.py:3501) and _cause: frozen here, a change of wording would mute the lessons.
+FAIL = 'python -m pytest échoue. Nouveaux échecs : tests/test_a.py::test_x, tests/test_b.py::test_y.'
+DAY = 86400.0
+
+
+def ended(when, findings=None, project='p', state='delivered', proven=False):
+    """A finished mission and its steps, as RunStore gives them; ``findings`` : what its correction was sent."""
+    run = {'id': uuid4().hex, 'project_id': project, 'state': state, 'created_at': when - 60, 'finished_at': when, 'head_sha': 'h' * 40,
+           'review': {'verdict': 'approved' if proven else 'changes', 'commit': 'h' * 40}}
+    steps = [{'kind': 'development', 'detail': None}]
+    if findings is not None:
+        steps.append({'kind': 'correction', 'detail': {'defauts': [{'correction': 1, 'constats': findings}]}})
+    return run, steps
+
+
+def learned(missions, project='p', removed=()):
+    found = telemetrie.lessons(project, [r for r, _ in missions], {r['id']: s for r, s in missions}, removed)
+    return found, {lesson['cle']: lesson for lesson in found['lecons']}
+
+
+def test_a_test_failing_in_two_missions_becomes_a_lesson_with_its_origin_read_from_the_real_store(tmp_path):
+    store, ids = RunStore(tmp_path / 'missions.db'), []
+    for n, proven in enumerate((True, False)):
+        run_id = mission(store, f'f{n}', state='delivered', finished_at=1_800_000_000 + n * DAY,
+                         review={'verdict': 'approved' if proven else 'changes', 'commit': 'a' * 40})
+        store.update_step(store.steps(run_id)[1]['id'], kind='correction',
+                          detail={'defauts': [{'correction': 1, 'constats': [FAIL, 'src/app.py : la date est fausse']}]})
+        ids.append(run_id)
+    runs = store.runs('p')
+    found, by_key = learned([(r, store.steps(r['id'])) for r in runs])
+    lesson = by_key['test:tests/test_a.py::test_x']
+    assert lesson['etat'] == 'actif' and lesson['missions'] == 2 and lesson['provenance'] == [ids[1][:8], ids[0][:8]]
+    assert lesson['derniere'] == 1_800_000_000 + DAY and lesson['derniere_le'] == telemetrie.datetime.fromtimestamp(1_800_000_000 + DAY).date().isoformat()
+    assert (lesson['eprouvees'], lesson['non_eprouvees']) == (1, 1)
+    assert lesson['texte'] == ('Le test tests/test_a.py::test_x a échoué pendant une correction dans 2 missions ; '
+                               'correction éprouvée dans 1, non dans 1.')
+    assert {'test:tests/test_b.py::test_y', 'fichier:src/app.py', 'cause:tests', 'cause:contrôle'} <= set(by_key)
+    assert 'date est fausse' not in json.dumps(found, ensure_ascii=False) and found['illisibles'] == 0
+
+
+def test_seen_in_one_mission_it_stays_an_observation(tmp_path):
+    _, by_key = learned([ended(1_800_000_000, [FAIL]), ended(1_800_000_100, ['Critère non atteint : Import complet'])])
+    assert {k: v['etat'] for k, v in by_key.items() if k.startswith('test:')} == {
+        'test:tests/test_a.py::test_x': 'observation', 'test:tests/test_b.py::test_y': 'observation'}
+    assert by_key['cause:critère']['etat'] == 'observation' and 'Import complet' not in json.dumps(by_key, ensure_ascii=False)
+
+
+def test_missions_of_another_project_change_neither_the_count_nor_the_list():
+    mine = [ended(1_800_000_000, [FAIL, 'a.py : x']), ended(1_800_000_100, [FAIL])]
+    others = [ended(1_800_000_200 + n, [FAIL, 'a.py : x'], project='autre') for n in range(3)]
+    alone, with_others = learned(mine)[0], learned(mine + others)[0]
+    assert alone == with_others and alone['missions'] == 2
+    assert learned(mine + others)[1]['fichier:a.py']['etat'] == 'observation'
+
+
+def test_a_lesson_older_than_the_last_ten_missions_is_old_and_only_finished_missions_count():
+    old = [ended(1_000 + n, [FAIL]) for n in range(2)]
+    later = [ended(10_000 + n, []) for n in range(telemetrie.LESSONS_RECENT)]
+    running = ended(20_000, [FAIL], state='running')
+    _, by_key = learned(old + later + [running])
+    assert by_key['test:tests/test_a.py::test_x']['etat'] == 'ancien' and by_key['test:tests/test_a.py::test_x']['missions'] == 2
+    _, by_key = learned(old + later[1:])
+    assert by_key['test:tests/test_a.py::test_x']['etat'] == 'actif'
+
+
+def test_at_most_eight_lessons_are_active_the_most_frequent_then_the_latest_first():
+    names = [f't{n}' for n in range(12)]
+    missions = [ended(1_000 + n, [f'pytest échoue. Nouveaux échecs : {", ".join(names[:n + 2])}.']) for n in range(10)]
+    found, _ = learned(missions)
+    active = [lesson['cle'] for lesson in found['lecons'] if lesson['etat'] == 'actif']
+    assert len(active) == telemetrie.LESSONS_SENT == len(set(active))
+    assert active[:3] == ['cause:tests', 'test:t0', 'test:t1'] and 'test:t11' not in active
+
+
+def test_a_cut_list_of_failures_keeps_only_whole_names():
+    cut = 'pytest échoue. Nouveaux échecs : t_a, t_b,\n[… 300 caractères non repris]'
+    _, by_key = learned([ended(1_000, [cut]), ended(2_000, [cut])])
+    assert {k for k in by_key if k.startswith('test:')} == {'test:t_a', 'test:t_b'}
+
+
+def test_a_comma_inside_the_parameters_of_a_test_never_makes_a_name_of_its_own():
+    said = lambda p: f'pytest échoue. Nouveaux échecs : tests/test_a.py::test_x[{p}], t_b.'
+    _, by_key = learned([ended(1_000, [said('1, 2')]), ended(2_000, [said('1, 3')])])
+    assert {k: v['etat'] for k, v in by_key.items() if k.startswith('test:')} == {
+        'test:tests/test_a.py::test_x[1, 2]': 'observation', 'test:tests/test_a.py::test_x[1, 3]': 'observation',
+        'test:t_b': 'actif'}
+    cut = 'pytest échoue. Nouveaux échecs : t_a, tests/test_a.py::test_x[1,\n[… 300 caractères non repris]'
+    _, by_key = learned([ended(1_000, [cut]), ended(2_000, [cut])])
+    assert {k for k in by_key if k.startswith('test:')} == {'test:t_a'}      # un nom coupé dans ses paramètres n'est pas repris
+
+
+@pytest.mark.parametrize('param', ['(', ')', '[', '(]', '1, (2', 'a)) b'])
+def test_a_literal_bracket_inside_the_parameters_never_hides_this_name_or_the_next_ones(param):
+    said = f'pytest échoue. Nouveaux échecs : t.py::test_symbole[{param}], t.py::test_ok.'
+    _, by_key = learned([ended(1_000, [said]), ended(2_000, [said])])
+    assert {k: v['etat'] for k, v in by_key.items() if k.startswith('test:')} == {
+        f'test:t.py::test_symbole[{param}]': 'actif', 'test:t.py::test_ok': 'actif'}
+
+
+def test_a_choice_of_removals_reads_nothing_again_and_leaves_what_was_read_untouched():
+    missions = [ended(1_000, [FAIL]), ended(2_000, [FAIL])]
+    found = telemetrie.lesson_findings('p', [r for r, _ in missions], {r['id']: s for r, s in missions})
+    before = json.dumps(found, sort_keys=True)
+    key = 'test:tests/test_a.py::test_x'
+    removed = {x['cle']: x['etat'] for x in telemetrie.lessons_chosen(found, {key})['lecons']}
+    assert removed[key] == 'retiré' and json.dumps(found, sort_keys=True) == before
+    assert telemetrie.lessons_chosen(found) == learned(missions)[0]
+
+
+def test_missions_without_defects_or_with_damaged_ones_teach_nothing_and_say_so():
+    earlier = [ended(1_000 + n) for n in range(3)]
+    for run, steps in earlier:
+        steps.append({'kind': 'correction', 'detail': {'note': 'version antérieure'}})
+    damaged = ended(5_000)
+    damaged[1].append({'kind': 'correction', 'detail': '{abîmé'})
+    found, by_key = learned([*earlier, damaged])
+    assert by_key == {} and found['missions'] == 4 and found['illisibles'] == 1
+    assert telemetrie.lessons('p', [], {}) == {'lecons': [], 'missions': 0, 'illisibles': 0}
+
+
+def test_removing_a_lesson_is_kept_apart_repeated_safely_and_undone(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    mission(store, 'f1', state='delivered')
+    before = (tmp_path / 'missions.db').read_bytes()
+    missions = [ended(1_000, [FAIL]), ended(2_000, [FAIL])]
+    key = 'test:tests/test_a.py::test_x'
+    assert telemetrie.removed_lessons(tmp_path, 'p') == set()
+    assert telemetrie.set_lesson_removed(tmp_path, 'p', key) == {key} == telemetrie.set_lesson_removed(tmp_path, 'p', key)
+    telemetrie.set_lesson_removed(tmp_path, 'autre', 'cause:tests')
+    assert learned(missions, removed=telemetrie.removed_lessons(tmp_path, 'p'))[1][key]['etat'] == 'retiré'
+    assert telemetrie.set_lesson_removed(tmp_path, 'p', key, removed=False) == set()
+    assert learned(missions, removed=telemetrie.removed_lessons(tmp_path, 'p'))[1][key]['etat'] == 'actif'
+    saved = json.loads((tmp_path / 'telemetrie' / telemetrie.REMOVED).read_text(encoding='utf-8'))
+    assert saved == {'autre': ['cause:tests']} and (tmp_path / 'missions.db').read_bytes() == before
+    assert [p.name for p in (tmp_path / 'telemetrie').iterdir()] == [telemetrie.REMOVED]      # no temporary file left
+
+
+def test_a_damaged_file_of_removals_is_never_taken_for_none_and_never_overwritten(tmp_path):
+    path = tmp_path / 'telemetrie' / telemetrie.REMOVED
+    path.parent.mkdir()
+    path.write_text('{"p": ["test:a"', encoding='utf-8')
+    for action in (lambda: telemetrie.removed_lessons(tmp_path, 'p'), lambda: telemetrie.set_lesson_removed(tmp_path, 'p', 'test:b')):
+        try:
+            action()
+            raise AssertionError('un fichier abîmé a été pris pour une absence de retrait')
+        except ValueError as error:
+            assert 'illisible' in str(error)
+    assert path.read_text(encoding='utf-8') == '{"p": ["test:a"'
+    try:
+        telemetrie.set_lesson_removed(tmp_path, 'p', 'sans genre')
+        raise AssertionError('une clé sans genre a été enregistrée')
+    except ValueError:
+        pass
+
+
+def test_lessons_need_no_ai_git_or_network_and_their_key_follows_the_finished_missions(monkeypatch):
+    import socket
+    import subprocess
+
+    def forbidden(*_, **__):
+        raise AssertionError('appel extérieur pendant le calcul des enseignements')
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    missions = [ended(1_000, [FAIL]), ended(2_000, [FAIL])]
+    assert learned(missions)[1]['test:tests/test_a.py::test_x']['etat'] == 'actif'
+    runs = [r for r, _ in missions]
+    key = telemetrie.lessons_key('p', runs)
+    assert telemetrie.lessons_key('p', [*runs, ended(3_000, project='autre')[0], ended(3_000, state='running')[0]]) == key
+    assert telemetrie.lessons_key('p', [*runs, ended(3_000)[0]]) != key
+    runs[0]['review'] = {'verdict': 'approved', 'commit': 'h' * 40}
+    assert telemetrie.lessons_key('p', runs) != key      # a proof given later changes what is told

@@ -405,6 +405,208 @@ def _cause(finding):
     return 'outil' if ' de plus qu’avant la mission' in finding else 'contrôle'
 
 
+# ------------------------------------------------------------------ what comes back in the missions of one project
+
+LESSONS_READ, LESSONS_FROM, LESSONS_RECENT, LESSONS_SENT = 30, 2, 10, 8
+ENDED = ('delivered', 'cancelled')       # finished, as CoordinationService._restes says
+# Orchestrator._failures writes « <commande> échoue. Nouveaux échecs : a, b. » (orchestrator.py:3501), kept through
+# clip(…, 500) which may cut after a whole word and add « \n[… N caractères non repris] » (orchestrator.py:768).
+NEW_FAILURES = 'Nouveaux échecs : '
+CAUSES = {'critère': 'Des critères d’acceptation non atteints ont demandé une correction',
+          'tests': 'Des tests en échec ont demandé une correction',
+          'outil': 'Un outil de contrôle a signalé plus de points qu’avant la mission',
+          'contrôle': 'Le contrôle a relevé des défauts à corriger'}
+STATES = ('actif', 'retiré', 'ancien', 'observation')
+REMOVED = 'lecons_retirees.json'
+_removing = threading.Lock()
+
+
+def _decoded(value):
+    """A JSON column as RunStore gives it (decoded), or still as text."""
+    return json.loads(value or 'null') if isinstance(value, (str, bytes)) else value
+
+
+def _proven(run):
+    """Delivered and approved on the delivered commit: the rule of ``experience``. A damaged review proves nothing."""
+    try:
+        review = _decoded(run.get('review')) or {}
+    except ValueError:
+        return False
+    return isinstance(review, dict) and run.get('state') == 'delivered' and review.get('verdict') == 'approved' \
+        and review.get('commit') == run.get('head_sha')
+
+
+def _ended(project_id, runs):
+    """Finished missions of this project only, the latest first."""
+    mine = [r for r in runs if r.get('project_id') == project_id and r.get('state') in ENDED]
+    return sorted(mine, key=lambda r: r.get('finished_at') or r.get('created_at') or 0, reverse=True)
+
+
+def lessons_key(project_id, runs):
+    """What ``lessons`` depends on, read from the missions alone: unchanged, its result can be kept without reading steps."""
+    return tuple((r['id'], r['state'], _proven(r)) for r in _ended(project_id, runs))
+
+
+def _seen(finding):
+    """[(genre, value)] a defect sent to correction says, from the fixed words the engine writes it with."""
+    cause, out = _cause(finding), []
+    if cause == 'tests' and NEW_FAILURES in finding:
+        names = finding.split(NEW_FAILURES, 1)[1].split('\n', 1)[0].strip().removesuffix('.')
+        out = [('test', n) for n in _names(names)]
+    elif cause in ('contrôle', 'outil'):
+        file, sep, _ = finding.partition(' : ')    # same rule as CoordinationService._corriges
+        if sep and file.strip() and ' ' not in file.strip():
+            out = [('fichier', file.strip().replace('\\', '/'))]
+    return [('cause', cause), *((genre, clean(value)) for genre, value in out)]
+
+
+def _names(listed):
+    """Whole test names of « a, b[1, 2], c ». A pytest id ends its parameters with the « ] » that closes the name: once
+    a « [ » has opened them, its text is free (« [(] », « [1, 2] ») and only a « ] » before « , » or the end closes it.
+    Characters inside the parameters are never counted. A name left open by a cut list (« b[1, ») is dropped."""
+    names, current = [], None
+    for piece in listed.split(', '):
+        current = piece if current is None else f'{current}, {piece}'
+        if '[' not in current or current.rstrip(' ,').endswith(']'):
+            names.append(current.strip(' ,'))
+            current = None
+    return [n for n in names if n]       # ``current`` still open: cut in its parameters, not a whole name
+
+
+def _plural(n, word):
+    return f'{n} {word}{"s" * (n > 1)}'
+
+
+def _said(genre, value, n, proven):
+    where = f' dans {_plural(n, "mission")} ; correction éprouvée dans {proven}, non dans {n - proven}.'
+    if genre == 'test':
+        return f'Le test {value} a échoué pendant une correction' + where
+    if genre == 'fichier':
+        return f'Le fichier {value} était visé par un défaut corrigé' + where
+    return CAUSES.get(value, f'Cause « {value} »') + where
+
+
+def lessons(project_id, runs, steps, removed=()):
+    """What comes back in the corrections of the last finished missions of one project. No AI, Git or network.
+
+    ``runs`` : missions as RunStore.runs gives them (those of another project are ignored); ``steps`` : {run id: its steps};
+    ``removed`` : keys the user no longer wants sent. Only test names, file names and causes are kept, never a request or a
+    description. Seen in one mission it is an « observation »; from two it is « actif », « ancien » when none of its missions
+    is among the last ``LESSONS_RECENT``, « retiré » when removed. At most ``LESSONS_SENT`` are active: the others are left out.
+    Returns {'lecons', 'missions' read, 'illisibles': correction steps whose defects could not be read}."""
+    return lessons_chosen(lesson_findings(project_id, runs, steps), removed)
+
+
+def lesson_findings(project_id, runs, steps):
+    """The whole reading of ``lessons``, before any removal: {'lignes', 'missions', 'illisibles'}. It depends only on the
+    finished missions (``lessons_key``) and their steps: a removal or a return does not need it again."""
+    ended, damaged, seen = _ended(project_id, runs)[:LESSONS_READ], 0, {}
+    recent = {r['id'] for r in ended[:LESSONS_RECENT]}
+    for run in ended:                     # the latest first: the first occurrence is the last one
+        found = set()
+        for step in steps.get(run['id']) or []:
+            if step.get('kind') != 'correction':
+                continue
+            try:
+                detail = _decoded(step.get('detail')) or {}
+                said = [c for d in detail.get('defauts') or [] for c in d['constats']]   # none in an earlier version
+                if not all(isinstance(c, str) for c in said):
+                    raise TypeError
+            except (ValueError, TypeError, KeyError, AttributeError):
+                damaged += 1      # told, never taken for « nothing came back »
+                continue
+            found.update(pair for c in said for pair in _seen(c))
+        for pair in found:
+            mine = seen.setdefault(pair, {'runs': [], 'derniere': run.get('finished_at') or run.get('created_at'), 'eprouvees': 0})
+            mine['runs'].append(run['id'])
+            mine['eprouvees'] += _proven(run)
+    rows = []
+    for (genre, value), mine in seen.items():
+        key, n = f'{genre}:{value}', len(mine['runs'])
+        state = 'observation' if n < LESSONS_FROM else 'actif' if recent & set(mine['runs']) else 'ancien'
+        when = mine['derniere']
+        rows.append({'cle': key, 'genre': genre, 'valeur': value, 'texte': _said(genre, value, n, mine['eprouvees']),
+                     'missions': n, 'provenance': [i[:8] for i in mine['runs']], 'derniere': when,
+                     'derniere_le': datetime.fromtimestamp(when).date().isoformat() if when else None,
+                     'eprouvees': mine['eprouvees'], 'non_eprouvees': n - mine['eprouvees'], 'etat': state})
+    return {'lignes': rows, 'missions': len(ended), 'illisibles': damaged}
+
+
+def lessons_chosen(found, removed=()):
+    """The removals applied to what ``lesson_findings`` read, without reading anything again: « retiré » when removed, at
+    most ``LESSONS_SENT`` active. ``found`` is never modified, so it can be kept while the missions do not change."""
+    removed = set(removed)
+    rows = [dict(r, etat='retiré') if r['etat'] != 'observation' and r['cle'] in removed else dict(r)
+            for r in found['lignes']]
+    rows.sort(key=lambda r: (STATES.index(r['etat']), -r['missions'], -(r['derniere'] or 0), r['cle']))
+    kept, active = [], 0
+    for r in rows:
+        active += r['etat'] == 'actif'
+        if r['etat'] != 'actif' or active <= LESSONS_SENT:
+            kept.append(r)
+    return {'lecons': kept, 'missions': found['missions'], 'illisibles': found['illisibles']}
+
+
+def _read_removed(path):
+    try:
+        text = path.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not all(isinstance(v, list) and all(isinstance(k, str) for k in v) for v in data.values()):
+        # Never taken for « nothing removed »: a removed lesson would be sent again without anyone knowing.
+        raise ValueError(f'{path.name} est illisible : les constats retirés ne sont pas connus et rien n’a été modifié.')
+    return data
+
+
+def removed_lessons(folder, project_id):
+    """Keys of the lessons the user no longer wants sent for this project. Raises OSError or ValueError when unreadable."""
+    return set(_read_removed(Path(folder) / 'telemetrie' / REMOVED).get(project_id, []))
+
+
+def set_lesson_removed(folder, project_id, key, removed=True):
+    """Remove a lesson (``removed``) or send it again; kept apart from missions.db, which is never written. Returns the
+    keys removed for this project. Repeating the same action changes nothing."""
+    if not isinstance(project_id, str) or not project_id or not isinstance(key, str) or ':' not in key:
+        raise ValueError('Constat inconnu : rien n’a été enregistré.')
+    path = Path(folder) / 'telemetrie' / REMOVED
+    with _removing:
+        data = _read_removed(path)       # unreadable: refused, the other projects' choices are not overwritten
+        keys = set(data.get(project_id, []))
+        wanted = keys | {key} if removed else keys - {key}
+        if wanted != keys:
+            if wanted:
+                data[project_id] = sorted(wanted)
+            else:
+                data.pop(project_id, None)
+            _replace(path, json.dumps(data, ensure_ascii=False, indent=1))
+        return wanted
+
+
+def _replace(path, text, tries=5):
+    """Whole file or nothing, even if the PC stops while writing; a file briefly held by another program is waited for."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+    try:
+        with temporary.open('w', encoding='utf-8') as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        for attempt in range(tries):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                if attempt == tries - 1:
+                    raise
+                time.sleep(0.1)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def markdown(data, versions):
     lines = [f'# Diagnostic de la mission {data["mission"][:8]}', '',
              f'Créé le {data["cree_le"]} par AI Coordinator {data["version"] or "(version non enregistrée)"}. État : {data["etat"]}. '

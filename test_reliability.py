@@ -589,6 +589,27 @@ def test_what_one_mission_leaves_reaches_the_next_framing(world):
     assert not any('Reste à faire' in line for line in second['method'])       # already in the reference: not written twice
 
 
+def test_repeated_findings_follow_what_was_left_open_and_change_nothing_else(world):  # noqa: F811 (fixture importée)
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef')])
+    project, root = world.store.add_project('Q', 'repo'), str(world.root)
+    desk._restes = lambda runs, limit=6: ['Export : critère non confirmé : Accents conservés']
+    sans = desk._method_for(project, root, 'Gère les CSV')
+    assert CoordinationService.LECONS_TITRE not in sans['text']       # aucune mission terminée : aucun bloc
+    actif = {'cle': 'test:t.py::a', 'etat': 'actif', 'texte': 'Le test t.py::a a échoué pendant une correction.',
+             'provenance': ['aaaaaaaa', 'bbbbbbbb'], 'derniere_le': '2026-12-01'}
+    lu = {'lecons': [actif, actif | {'cle': 'x', 'etat': 'ancien', 'texte': 'ANCIEN'},
+                     actif | {'cle': 'y', 'etat': 'observation', 'texte': 'OBSERVATION'},
+                     actif | {'cle': 'z', 'etat': 'retiré', 'texte': 'RETIRÉ'}], 'missions': 3, 'illisibles': 0, 'erreur': ''}
+    desk.lecons = lambda project_id, runs=None: lu
+    avec = desk._method_for(project, root, 'Gère les CSV')['text']
+    ouvert = '\n[laissé ouvert par les missions précédentes]\nExport : critère non confirmé : Accents conservés'
+    bloc = '\n' + CoordinationService.LECONS_TITRE + '\n- Le test t.py::a a échoué pendant une correction. Missions aaaaaaaa, bbbbbbbb, dernière le 2026-12-01.'
+    assert ouvert in sans['text'] and avec == sans['text'].replace(ouvert, ouvert + bloc, 1)
+    lu['erreur'] = 'Aucun constat répété n’est transmis : retraits illisibles.'
+    dit = desk._method_for(project, root, 'Gère les CSV')
+    assert dit['text'] == sans['text'] and lu['erreur'] in dit['notes']     # dit à l'utilisateur, rien de transmis
+
+
 def test_a_mission_the_user_stopped_is_not_brought_back():
     run = lambda state: {'title': 'Ajouter la TVA', 'state': state, 'review': None}
     assert CoordinationService._restes([run('cancelled'), run('delivered')]) == []

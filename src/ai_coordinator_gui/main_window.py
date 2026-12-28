@@ -136,6 +136,7 @@ class MainWindow(QMainWindow):
             view.action_requested.connect(self._prepare_action)
             view.mission_requested.connect(self._open_mission)
         self.structure_view.reference_requested.connect(self._open_reference)
+        self.structure_view.lecon_toggled.connect(self._toggle_lecon)
         for view in (self.dashboard_view, self.scoping_view):
             view.tools_requested.connect(lambda: self.navigate_to("catalog"))
             view.cleanup_requested.connect(self._open_cleanup)
@@ -250,6 +251,33 @@ class MainWindow(QMainWindow):
         project = self._vm.get_active_project()
         path = self._vm.coordination.export_method(project.coordination_id, project.name)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _toggle_lecon(self, cle: str, retirer: bool) -> None:
+        """« Ne plus transmettre » ou « Transmettre à nouveau » ; un enregistrement refusé est dit, rien n'est supposé fait."""
+        service, project = self._vm.coordination, self._vm.get_active_project()
+        if service is None or project is None or not project.coordination_id:
+            return
+        try:
+            service.retirer_lecon(project.coordination_id, cle, retirer)
+        except (OSError, ValueError) as exc:
+            self.statusBar().showMessage(f"Choix non enregistré : {exc}")
+            return
+        self.statusBar().showMessage(self._lecon_dite(service.lecons(project.coordination_id), cle, retirer), 4000)
+        self._update_workspace(reread=False)
+
+    @staticmethod
+    def _lecon_dite(lu: dict, cle: str, retirer: bool) -> str:
+        """Confirmation tirée de ce que le service transmet vraiment (``transmis``), comme l'état affiché dans Structure."""
+        if retirer:
+            return "Ce constat ne sera plus transmis."
+        if cle in lu.get("transmis", ()):
+            return "Ce constat sera de nouveau transmis."
+        etat = next((x["etat"] for x in lu.get("lecons", []) if x["cle"] == cle), None)
+        pourquoi = ("les retraits n'ont pas pu être lus" if lu.get("erreur") else
+                    "il est absent des dernières missions terminées" if etat == "ancien" else
+                    "le bloc des constats répétés, de longueur limitée, est déjà plein" if etat == "actif" else
+                    "il ne fait plus partie des constats répétés retenus")
+        return f"Retrait annulé, mais ce constat n'est pas transmis pour l'instant : {pourquoi}."
 
     def _open_cleanup(self) -> None:
         project = self._vm.get_active_project()
