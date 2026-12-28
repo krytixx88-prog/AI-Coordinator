@@ -186,6 +186,24 @@ Les six dernières lignes ont été validées avec ChatGPT et transmises par l'u
 
 **Proposées par l'audit, à confirmer** ([programme d'excellence](EXCELLENCE_POST_V1.md#d66--une-règle-de-mission-appliquée-au-bon-moment)) : distinguer « privilégier le gratuit », « gratuit uniquement », « abonnement sans supplément » et aucune préférence ; montrer la contrainte avant le premier appel ; dire dans Agents IA et Missions l'IA retenue, l'option écartée et la raison.
 
+#### D66 A — sélecteur de politique des IA (décision du 28 décembre 2026)
+
+Décidé par l'utilisateur ; fait partie de D66 A, développement non lancé.
+
+| Choix | Conséquence à afficher |
+|---|---|
+| **Automatique** (par défaut) | L'application choisit l'IA compétente la plus économique ; vos abonnements peuvent être utilisés, sans frais supplémentaires. |
+| **Privilégier les IA gratuites** | Une IA gratuite d'abord ; si aucune ne convient, un abonnement peut être utilisé, et c'est dit. Qualité possiblement moindre, attente possible. |
+| **IA gratuites exclusivement** | Aucune IA payante ni d'abonnement, à aucun moment. Sans IA gratuite capable, la mission attend ; certaines tâches peuvent être impossibles. |
+
+- **Où :** dans le formulaire de demande, partout où une demande peut être envoyée (écran Demande **et** page Projet).
+- **Portée :** le choix est enregistré avec le cadrage et la mission ; il vaut pour les compléments, les contrôles, les relais, les reprises et les redémarrages. Réutiliser la contrainte enregistrée et la garde unique avant appel déjà en place ; aucun second mécanisme.
+- **Langage naturel :** un complément. Une phrase plus stricte que le sélecteur s'applique et s'affiche ; aucune phrase n'assouplit une restriction. Seul un changement du sélecteur par l'utilisateur la lève.
+- **Pas de confirmation redondante :** un choix explicite répond à la question d'ambiguïté ; les trois boutons actuels sont remplacés par le sélecteur.
+- **Validation :** les trois choix, sur les deux formulaires ; phrase plus stricte et phrase assouplissante ; reprise, relais et redémarrage sous « exclusivement » sans aucun appel payant ; essai à l'écran avec l'application installée.
+
+**Constat sur la 1.2.0rc1.** Les essais à l'écran de l'utilisateur (annonce « IA gratuite exigée », puis question à trois boutons) n'ont pas montré les indications attendues. Cause probable, lue dans le code : le champ de la page Projet n'a ni annonce ni boutons et « Envoyer » transmet aussitôt ; ils n'existent que sur l'écran Demande. A confirmer à l'écran. La protection avant appel est vérifiée par les essais automatiques avec des IA simulées, **pas** avec de vraies IA dans l'application installée.
+
 #### Même logique pour les agents et les outils spécialisés
 Demande de l’utilisateur du 27/12, consolidée dans ce lot. **Principe commun aux IA, agents et outils** : maximiser l’exploitation pertinente, réduire au minimum les interventions humaines, aucune dépense supplémentaire, aucune installation inutile. Existant audité le 27/12 dans le code ; [VEILLE_OUTILS](VEILLE_OUTILS.md) reste la règle de la veille.
 
