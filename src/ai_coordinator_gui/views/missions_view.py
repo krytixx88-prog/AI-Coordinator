@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..services.coordination import CoordinationService
 from ..theme import PALETTE, etat_etape, presentation, sens_situation
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
@@ -43,9 +44,6 @@ RUN_STATES = {"queued": "En attente", "running": "En cours", "suspended": "Suspe
               "attention": "Votre décision est attendue", "delivered": "En attente d’intégration",
               "cancelled": "Arrêtée"}
 ACTIVE = ("queued", "running", "suspended", "attention")
-# Nature réelle de la situation : son libellé. Sa teinte se décide sur les faits (theme.sens_situation).
-KINDS = {"execution": "En cours", "basculement": "Relais en cours", "attente": "En attente", "suspension": "Suspendue",
-         "blocage": "Bloquée", "decision": "Votre décision est attendue"}
 # Un point de fiabilité : ce qu'il vaut, dit en mots, jamais en note. « À corriger » est rouge s'il bloque, jaune s'il attend votre accord.
 LEVELS = {"critique": ("À corriger", presentation("bloque")[0]), "a_voir": ("À lire", presentation("vigilance")[0]),
           "confirme": ("Confirmé", presentation("reussi")[0])}
@@ -62,6 +60,14 @@ def etat_mission(run: dict, integree: bool) -> str:
     if run["state"] == "cancelled" and integree:
         return "Déjà dans le projet"
     return RUN_STATES[run["state"]]
+
+
+def etat_affiche(run: dict, now: dict, integree: bool) -> tuple[str, str]:
+    """(libellé, sens) de la pastille et de l'entrée courante du sélecteur. Une mission active est dite sur sa
+    situation réelle (CoordinationService.etat_situation), comme Structure et Projet ; une mission close garde sa conclusion."""
+    if run["state"] in ACTIVE:
+        return CoordinationService.etat_situation(now)
+    return etat_mission(run, integree), sens_situation(now)
 GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
           "Terminées": ("delivered",)}
 PAGE = 30   # missions terminées affichées d'un coup
@@ -511,11 +517,13 @@ class MissionsView(QWidget):
             suite.clicked.connect(montrer)
             self.history.body_layout.addWidget(suite)
 
-    def _entree(self, run: dict) -> str:
+    def _entree(self, run: dict, now: dict | None = None) -> str:
+        """Une entrée du sélecteur ; l'entrée courante, avec sa situation, dit le même mot que la pastille."""
         when = datetime.fromtimestamp(run["created_at"]).strftime("%d/%m %H:%M")
         service = self._vm.coordination
         integree = run["state"] in ("delivered", "cancelled") and bool(service.engine.integrated(run["id"]))
-        return f"{when} · {etat_mission(run, integree)} · {service.titre(run)}"
+        state = etat_mission(run, integree) if now is None else etat_affiche(run, now, integree)[0]
+        return f"{when} · {state} · {service.titre(run)}"
 
     def _choisir(self, index: int) -> None:
         self._run_id = self.choice.itemData(index)
@@ -547,7 +555,7 @@ class MissionsView(QWidget):
             self.commands_text.setText("Tests lancés par le coordinateur : " + (service.run_commands(run["id"]) or "aucun")
                                        + f"\nMission {run['id']}, branche {run['branch']}")
         self.title.setText(service.titre(run))
-        self.choice.setItemText(self.choice.currentIndex(), self._entree(run))
+        self.choice.setItemText(self.choice.currentIndex(), self._entree(run, current))
         self.metrics["progress"].setText(f"{view['progress']} %")
         fini = state in ("delivered", "cancelled")      # « 100 % » dirait une exécution, pas une réussite
         for widget in self.progress:
@@ -557,9 +565,9 @@ class MissionsView(QWidget):
         self.bar.setValue(view["progress"])
         needs_user = state in ("attention", "suspended")
         planned = current["kind"] == "attente"
-        sens = sens_situation(current)      # la même règle que Projet : une reprise automatique reste grise
+        # La même règle que Projet et Structure : une reprise automatique reste grise, « En cours » suppose une activité.
+        text, sens = etat_affiche(run, current, fini and bool(service.engine.integrated(run["id"])))
         couleur, _, tone = presentation(sens)
-        text = KINDS.get(current["kind"]) or etat_mission(run, fini and bool(service.engine.integrated(run["id"])))
         self.state.setText(text)
         pastille(self.state, tone)
         self.number.setText(f"MISSION {self._numbers.get(self._run_id, 0):03d}")

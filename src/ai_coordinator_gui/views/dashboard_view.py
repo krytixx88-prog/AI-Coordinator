@@ -79,6 +79,18 @@ def comptes_texte(av: dict) -> str:
             f"{plural(av.get('acceptees', 0), 'intégrée')} avec réserves acceptées")
 
 
+def cadre_mission(run: dict, now: dict) -> tuple[str, str, str]:
+    """(titre du cadre, libellé, sens) de la mission montrée : une mission active est dite par
+    CoordinationService.etat_situation, comme Structure et Missions ; « Mission en cours » seulement si le sens est actif."""
+    from ..services.coordination import CoordinationService
+    from .missions_view import ACTIVE, RUN_STATES
+
+    if run["state"] not in ACTIVE:
+        return "Dernière mission", RUN_STATES[run["state"]], sens_situation(now)
+    state, sens = CoordinationService.etat_situation(now)
+    return ("Mission en cours" if sens == "actif" else "Mission en attente"), state, sens
+
+
 class Progress(QFrame):
     """Bloc commun des maquettes : pictogramme, titre, pourcentage, objet et barre ; encadré quand il porte un état."""
 
@@ -424,7 +436,7 @@ class DashboardView(QWidget):
         """Avancement, mission et outils, lus dans les registres réels."""
         from method import plural
 
-        from .missions_view import ACTIVE, KINDS, RUN_STATES
+        from .missions_view import ACTIVE
 
         for widget in (self.actions_box, self.related):
             widget.setVisible(data is not None)
@@ -483,16 +495,15 @@ class DashboardView(QWidget):
             self._run_id = run["id"]
             view = overview(run["id"])
             now = view["now"]
-            state = KINDS.get(now["kind"], RUN_STATES[run["state"]])
+            cadre, state, sens = cadre_mission(run, now)      # le même mot et le même sens que Structure et Missions
             fin = verdict(view["run"]) if verdict else None      # la même conclusion que dans Missions, jamais une autre couleur
             if fin:
                 state = fin["titre"]
             self.mission_box.show_state(
-                ("Mission en cours" if now["kind"] in ("execution", "basculement") else "Mission en attente") if run["state"] in ACTIVE
-                else "Dernière mission", view["progress"] if run["state"] in ACTIVE else None,
+                cadre, view["progress"] if run["state"] in ACTIVE else None,
                 f"{title(run)}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
                                                        if now["title"] and now["title"] != state else ""), "Ouvrir la mission", now["live"],
-                TEINTES[fin["ton"]][1] if fin else presentation(sens_situation(now))[2])      # la même règle que Missions
+                TEINTES[fin["ton"]][1] if fin else presentation(sens)[2])
 
         used = sum(t["utilisable"] for t in data["tools"])
         self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else

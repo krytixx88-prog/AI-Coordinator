@@ -1254,19 +1254,36 @@ class CoordinationService:
         a_jour = tests.get("commit") in (None, head) and review.get("commit") == head
         return complet and a_jour and review.get("verdict") in ("approved", "changes")
 
-    def _sens(self, run: dict) -> str | None:
-        """Le sens d'une mission active selon la règle commune (theme.sens_situation), sur sa situation réelle :
-        Structure colore comme Projet et Missions. Une mission close ou une situation illisible n'en a pas (gris)."""
-        import method
-
+    @staticmethod
+    def etat_situation(now: dict) -> tuple[str, str]:
+        """(libellé, sens) d'une mission active, d'après sa situation réelle (_situation) : la seule source des
+        trois écrans. Le sens est celui de theme.sens_situation ; « En cours » seulement avec une activité observée."""
         from ..theme import sens_situation
 
+        sens, kind = sens_situation(now), now.get("kind")
+        if sens == "actif":
+            libelle = "Relais en cours" if kind == "basculement" else "En cours"
+        elif kind == "decision":
+            libelle = "Votre décision est attendue"
+        elif kind == "suspension":
+            libelle = "Suspendue"
+        elif sens == "bloque":
+            libelle = "Bloquée"
+        else:   # reprise automatique, mission à démarrer ou aucun signe d'activité
+            libelle = "En attente"
+        return libelle, sens
+
+    def _etat(self, run: dict) -> tuple[str, str] | tuple[None, None]:
+        """(libellé, sens) d'une mission active selon etat_situation, sur sa situation réelle : Structure dit
+        et colore comme Projet et Missions. Une mission close ou une situation illisible n'en a pas (gris)."""
+        import method
+
         if run["state"] not in method.ACTIVE:
-            return None
+            return None, None
         try:
-            return sens_situation(self.overview(run["id"])["now"])
+            return self.etat_situation(self.overview(run["id"])["now"])
         except Exception:  # vue informative : sans situation lisible, aucune activité n'est affirmée
-            return None
+            return None, None
 
     def structure(self, project_id: str | None, found: dict | None = None,
                   root: str | None = None, listing: tuple | None = None, reread: bool = True,
@@ -1352,7 +1369,7 @@ class CoordinationService:
                                         "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"])),
                                         "dans_projet": present.get(r["id"]) is True,
                                         method.PRESENCE_NON_VERIFIABLE: r["id"] in present and present[r["id"]] is None,
-                                        "sens": self._sens(r)} for r in runs], self._proven, framings, lot_title,
+                                        **dict(zip(("etat", "sens"), self._etat(r)))} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)

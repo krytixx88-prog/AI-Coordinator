@@ -513,13 +513,13 @@ def _en_main(state, **more):
 
 @pytest.mark.parametrize('run, now, shown, tone', [
     (_en_main('running'), {'kind': 'execution', 'action': 'Aucune', 'live': True}, 'En cours', 'info'),
-    (_en_main('running'), {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En cours', 'none'),   # no sign of activity
-    (_en_main('running'), {'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'En cours', 'none'),     # relaunched by itself
+    (_en_main('running'), {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),   # no sign of activity
+    (_en_main('running'), {'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),     # relaunched by itself
     (_en_main('queued'), {'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'En attente', 'wait'),
     (_en_main('suspended', resume_at=5.0), {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),
     (_en_main('suspended', waiting=True, auto_resume=True), {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'none'),
     (_en_main('suspended'), {'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'wait'),
-    (_en_main('suspended'), {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'blocked'),   # stopped by an obstacle
+    (_en_main('suspended'), {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Bloquée', 'blocked'),   # stopped by an obstacle
     (_en_main('attention'), {'kind': 'decision', 'action': 'Votre décision', 'live': False}, 'Votre décision est attendue', 'wait')])
 def test_d66_structure_colours_a_mission_with_the_rule_of_the_other_screens(run, now, shown, tone):
     from ai_coordinator_gui.theme import TONS, sens_situation
@@ -533,7 +533,88 @@ def test_d66_structure_colours_a_mission_with_the_rule_of_the_other_screens(run,
 def test_d66_without_its_situation_a_running_mission_is_never_blue():
     rows = framings(['route | ajouter | ici | Lecture'])
     etape = method.outline(method.reference(rows), [_en_main('running')], lambda r: 'à vérifier', rows)[4]['children'][0]
-    assert (etape['state'], etape['tone']) == ('En cours', 'none')
+    assert (etape['state'], etape['tone']) == ('Situation non vérifiable', 'none')
+
+
+# Requirement 5: (recorded state, situation, words, meaning), the same on Structure, Missions and Projet.
+SITUATIONS = [
+    ('running', {'kind': 'execution', 'action': 'Aucune', 'live': True}, 'En cours', 'actif'),
+    ('running', {'kind': 'basculement', 'action': 'Aucune', 'live': True}, 'Relais en cours', 'actif'),
+    ('queued', {'kind': 'execution', 'action': 'Aucune', 'live': True}, 'En cours', 'actif'),        # queued, really active
+    ('running', {'kind': 'blocage', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),     # relaunched by itself
+    ('running', {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),   # no sign of activity
+    ('running', {'kind': 'basculement', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
+    ('queued', {'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'En attente', 'vigilance'),
+    ('suspended', {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
+    ('suspended', {'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'vigilance'),
+    ('suspended', {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Bloquée', 'bloque'),
+    ('attention', {'kind': 'decision', 'action': 'Votre décision', 'live': False}, 'Votre décision est attendue', 'vigilance')]
+
+
+@pytest.mark.parametrize('state, now, shown, sens', SITUATIONS)
+def test_d66_b_one_word_and_one_meaning_on_the_three_screens(state, now, shown, sens):
+    from ai_coordinator_gui.theme import TONS, sens_situation
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    assert CoordinationService.etat_situation(now) == (shown, sens) and sens_situation(now) == sens
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.overview = lambda run_id: {'now': now}
+    run = _en_main(state)
+    etat, lu = desk._etat(run)      # what structure() hands to the outline
+    rows = framings(['route | ajouter | ici | Lecture'])
+    etape = method.outline(method.reference(rows), [{**run, 'etat': etat, 'sens': lu}], lambda r: 'à vérifier', rows)[4]['children'][0]
+    assert (etape['state'], TONS[etape['tone']]) == (shown, sens)                                   # Structure
+    assert (etape['children'][0]['state'], TONS[etape['children'][0]['tone']]) == (shown, sens)
+    assert etat_affiche(run, now, False) == (shown, sens)                                          # Missions: pastille and current entry
+    assert cadre_mission(run, now) == ('Mission en cours' if sens == 'actif' else 'Mission en attente', shown, sens)   # Projet
+    if now['kind'] != 'basculement':      # with only the meaning, Structure finds the same words
+        seul = method.outline(method.reference(rows), [{**run, 'sens': sens}], lambda r: 'à vérifier', rows)[4]['children'][0]
+        assert (seul['state'], TONS[seul['tone']]) == (shown, sens)
+
+
+def _pas_a_pas(**step):
+    return {'id': 's', 'state': 'running', 'agent': 'local', 'model': '', 'activity': 'Lecture', 'title': 'Développement',
+            'running_since': 1.0, 'seen_at': None, 'partial': None, 'kind': 'dev', **step}
+
+
+@pytest.mark.parametrize('state, steps, executing, shown, sens', [
+    ('running', [], False, 'En attente', 'neutre'),                                          # stopped without warning, relaunched
+    ('running', [_pas_a_pas(seen_at=0.0)], True, 'En attente', 'neutre'),                   # no sign of activity for a long time
+    ('running', [_pas_a_pas(seen_at=9e12)], True, 'En cours', 'actif'),
+    ('queued', [], True, 'En cours', 'actif'),                                                # queued with activity observed
+    ('queued', [_pas_a_pas(seen_at=9e12)], True, 'En cours', 'actif'),
+    ('queued', [], False, 'En attente', 'vigilance')])
+def test_d66_b_en_cours_only_with_an_observed_activity(state, steps, executing, shown, sens):
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.runs = SimpleNamespace(calls=lambda run_id: [])
+    run = {**_en_main(state), 'plan': None}
+    now = desk._situation(run, steps, executing)
+    assert CoordinationService.etat_situation(now) == (shown, sens)
+    assert etat_affiche(run, now, False) == (shown, sens)
+    assert cadre_mission(run, now)[0] == ('Mission en cours' if sens == 'actif' else 'Mission en attente')
+
+
+def test_d66_b_an_unreadable_situation_is_never_en_cours():
+    def illisible(run_id):
+        raise OSError('base occupée')
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.overview = illisible
+    assert desk._etat(_en_main('running')) == (None, None)
+    assert desk._etat(_en_main('delivered')) == (None, None)       # a closed mission has no situation
+    assert method.etat_actif({**_en_main('running'), 'etat': None, 'sens': None}) == ('Situation non vérifiable', 'none')
+    assert method.etat_actif({**_en_main('running'), 'etat': 'En cours', 'sens': 'inconnu'}) == ('Situation non vérifiable', 'none')
+
+
+def test_d66_b_a_finished_mission_keeps_its_conclusion():
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    fin = {'kind': 'fin', 'title': '', 'live': False, 'action': 'Aucune', 'lines': ['']}
+    assert etat_affiche(_en_main('delivered'), fin, True) == ('Intégrée', 'neutre')
+    assert etat_affiche(_en_main('delivered'), fin, False) == ('En attente d’intégration', 'neutre')
+    assert etat_affiche(_en_main('cancelled'), fin, False) == ('Arrêtée', 'neutre')
+    assert cadre_mission(_en_main('delivered'), fin) == ('Dernière mission', 'En attente d’intégration', 'neutre')
 
 
 def test_d66_a_step_state_takes_the_icon_and_colour_of_its_meaning():

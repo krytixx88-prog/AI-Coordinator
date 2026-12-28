@@ -596,18 +596,25 @@ TON_DU_SENS = {'actif': 'info', 'vigilance': 'wait', 'bloque': 'blocked', 'reuss
 
 
 def etat_actif(run):
-    """(state, tone) of the mission in hand. The words follow its state; the tone follows only the meaning
-    decided on its facts (run['sens'], from theme.sens_situation), the same rule as the two other screens.
-    Without that fact, nothing is claimed: grey, never an invented activity."""
-    if run['state'] == 'running':
+    """(state, tone) of the mission in hand, words and tone decided on its facts, never on its recorded state:
+    run['etat'] and run['sens'] from CoordinationService.etat_situation, the same rule as the two other screens.
+    With only the meaning, the same words are found from it; without it, nothing is claimed: grey, never « En cours »."""
+    sens = run.get('sens')
+    if sens not in TON_DU_SENS:
+        return 'Situation non vérifiable', 'none'
+    if run.get('etat'):
+        return run['etat'], TON_DU_SENS[sens]
+    if sens == 'actif':
         state = 'En cours'
-    elif run['state'] == 'attention':
-        state = 'Votre décision est attendue'
-    elif run['state'] == 'suspended' and not (run.get('resume_at') or run.get('waiting') and run.get('auto_resume')):
+    elif sens == 'bloque':
+        state = 'Bloquée'
+    elif sens == 'vigilance' and run['state'] == 'suspended':
         state = 'Suspendue'
+    elif sens == 'vigilance' and run['state'] == 'attention':
+        state = 'Votre décision est attendue'
     else:
         state = 'En attente'
-    return state, TON_DU_SENS.get(run.get('sens'), 'none')
+    return state, TON_DU_SENS[sens]
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 VERBS = {'ajouter': 'Ajouté', 'modifier': 'Modifié', 'retirer': 'Retiré', 'terminer': 'Annoncé terminé'}
 NEXT = {'à établir': 'À établir dans un cadrage que vous confirmez.',
