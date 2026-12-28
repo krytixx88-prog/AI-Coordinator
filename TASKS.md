@@ -225,9 +225,9 @@ Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves
 
 ## Relais du 28 décembre 2026 — continuer sans Claude ni Codex
 
-**État.** Branche locale `integration/d66-p0` (commit c37a4ed, non publiée, non intégrée) : D66 A, D66 B et choix des tests réunis, version 1.2.0rc1. Suite complète : 1267 réussis, 2 ignorés. Installateur `dist/AI-Coordinator-1.2.0rc1-Installation.exe` (empreinte SHA-256 commençant par f29a6a72d5433ee5), installé et essayé le 28/12 ([résultats et réserves](docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md)) ; non intégré. Branches sources conservées : `ai-coordinator/0b6ed7be`, `ai-coordinator/6ce432b5`, `correction/d66a-reprise`.
+**État.** Intégré dans `developpement` le 28/12 (code de c37a4ed, suite complète réussie à ce code) : D66 A, D66 B et choix des tests réunis, version 1.2.0rc1. Suite complète : 1267 réussis, 2 ignorés. Installateur `dist/AI-Coordinator-1.2.0rc1-Installation.exe` (empreinte SHA-256 commençant par f29a6a72d5433ee5), installé et essayé le 28/12 ([résultats et réserves](docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md)) ; intégré dans `developpement`, `main` inchangé. D66 A sans relecture indépendante ; reprise, relais et quota épuisé non essayés en réel. Branches sources conservées : `ai-coordinator/0b6ed7be`, `ai-coordinator/6ce432b5`, `correction/d66a-reprise`.
 
-**Reste avant intégration.** Accord de l’utilisateur ; `main` seulement après validation de publication.
+**Reste.** `main` seulement après validation de publication. Priorités validées : sélecteur financier, cadrage proportionné, puis finitions.
 
 **Limites à connaître.** D66 A : commencé par Codex, terminé et contrôlé par Claude, qui est aussi l’auteur des contrôles cachés : relecture non indépendante. Deux phrases sont lues « exigence » au lieu du résultat attendu par le contrôle c (plus prudent). « Préserve mon abonnement » reste non compris. Missions n’affiche pas « non vérifiable » dans toutes ses entrées.
 
@@ -242,4 +242,4 @@ Orchestration et bascule intelligentes, SW1–SW6 (24/12/2026) : états, preuves
 
 **Conséquence.** Sans Claude ni Codex, AI Coordinator ne peut pas mener un chantier avancé ni offrir un contrôle aussi fiable : il faut attendre leur retour, ou découper en retouches simples avec essais locaux comme juge. Le basculement et la reprise automatique existants suffisent ; laisser le coordinateur sur « Automatique ».
 
-**Pour l’IA suivante :** lire ce paragraphe et `AGENTS.md`, partir de `integration/d66-p0`, ne rien rejouer de ce qui est prouvé à ce commit.
+**Pour l’IA suivante :** lire ce paragraphe et `AGENTS.md`, partir de `developpement`, ne rien rejouer de ce qui est prouvé à ce commit.
