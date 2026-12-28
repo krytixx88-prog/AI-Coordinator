@@ -246,6 +246,107 @@ def test_a_mission_that_improves_is_not_called_stuck(world):
     assert all(r['etat'] in ('ouvert', 'inconnu', 'levé') for r in found['ecarts'])
 
 
+def trace_project(world, text, *agents):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from test_telemetrie import commit
+
+    commit(world.root, 'EXIGENCES.md', f'- {text}\n')
+    return CoordinationService(world.store, world.tmp / 'donnees', list(agents))
+
+
+def approved_calculation(world, desk, text, commands=()):
+    from agents import keep
+
+    payload = {field: [] for field in world.store.FRAMING_FIELDS}
+    payload.update(objective='Clarifier add', acceptance=[text], lots=['Calcul'], method=['route | ajouter | ici | Calcul'])
+    framing = world.store.add_framing(world.project, 'Calcul', payload)
+    statement, = desk._enonces(str(world.root))
+    keep(desk._registre_path(world.project, framing),
+         {statement['cle']: statement | {'etat': 'reprise', 'cible': 'M1'}})
+    world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    return desk.engine.create(framing, world.root, commands)
+
+
+def calculation_detail(world, desk):
+    tree = desk.structure(world.project, root=str(world.root))
+    development = next(n for n in tree['nodes'] if n['id'] == 'developpement')
+    item = next(n for n in development['children'] if n['id'] == 'M1')
+    detail, = item['exigences']
+    assert tree['exigences'] == [detail]
+    assert [r for r in tree['ecarts_exigences']['ecarts'] if r['genre'] == 'exigence'] == [detail['ecart']]
+    return detail
+
+
+def test_trace_omission_correction_and_proof_in_structure(world):
+    from test_orchestrator import TEST, good
+
+    text = 'add fonctionne'
+    changes = iter([bad, good])
+    refused = said()
+    refused['criteria'][0]['status'] = 'unmet'
+    dev = Writer(build=lambda cwd, prompt: next(changes)(cwd, prompt))
+    judge = Judge(refused, said() | {'verdict': 'approved'})
+    desk = trace_project(world, text, dev, judge)
+    tree = desk.structure(world.project, root=str(world.root))
+    omitted, = tree['exigences']
+    gap = omitted['ecart']
+    assert tree['manquent'] == 1 and tree['couverture'] == 'incomplete'
+    assert gap['cause'] == 'rattachement manquant' and gap['prise_en_charge'] == 'reprise'
+    assert gap['criteres'] and gap['mission'] is None and not desk.runs.runs(world.project)
+
+    run_id = approved_calculation(world, desk, text, [TEST])
+    assert desk.engine.execute(run_id) == 'delivered'
+    assert sent(dev.asked[1])['exigences'] == [gap['id']]
+    assert calculation_detail(world, desk)['conformite'] == 'inconnue'  # still on the delivery branch
+    desk.engine.integrate(run_id)
+    done = calculation_detail(world, desk)
+    row = done['ecart']
+    assert row['id'] == gap['id'] and row['etat'] == 'corrigé' and done['conformite'] == 'conforme'
+    assert row['preuve']['commit'] == sh(world.root, 'rev-parse', 'HEAD')
+    assert row['preuve']['provenance'][0]['mission'] == run_id and done['trace']['liens'][0]['verifications']
+    saved, = [r for r in desk.ecarts_mission(run_id)['ecarts'] if r['genre'] == 'exigence']
+    correction, = saved['corrections']
+    assert saved['id'] == gap['id'] and correction['apres'] == row['preuve']['commit']
+    before = desk.runs.calls(run_id), desk.runs.events(run_id)
+    assert calculation_detail(world, desk) == done
+    assert before == (desk.runs.calls(run_id), desk.runs.events(run_id))
+    assert len(desk.runs.runs(world.project)) == 1
+
+
+def test_trace_external_correction_and_lost_proof_in_structure(world):
+    from test_telemetrie import built, checked, commit, noted, passing
+
+    text = 'Les tests test_calc.py réussissent'
+    desk = trace_project(world, text, Writer(), Judge())
+    waiting = approved_calculation(world, desk, text)
+    mine = commit(world.root, 'calc.py', 'def add(a, b): return a - b\n')
+    built(desk.runs, waiting)
+    correction = next(s for s in desk.runs.steps(waiting) if s['kind'] == 'correction')
+    desk.runs.update_step(correction['id'], state='skipped')
+    desk.runs.update_run(waiting, state='attention', head_sha=mine, review={
+        'commit': mine, 'verdict': 'changes', 'issues': [], 'criteria': [{'criterion': text, 'status': 'unmet'}]})
+    first = calculation_detail(world, desk)
+    assert first['conformite'] == 'non conforme'
+    fixed = commit(world.root, 'calc.py', 'def add(a, b): return a + b\n')
+    assert calculation_detail(world, desk)['conformite'] == 'inconnue'
+    payload = {field: [] for field in world.store.FRAMING_FIELDS}
+    payload.update(objective='Vérifier le calcul', lots=['Vérification'])
+    framing = world.store.add_framing(world.project, 'Vérifier', payload)
+    world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    other = desk.engine.create(framing, world.root)
+    desk.runs.update_run(other, state='delivered', tests={'commit': fixed, 'results': [passing('test_calc.py')]})
+    done = calculation_detail(world, desk)
+    assert done['conformite'] == 'conforme' and done['ecart']['id'] == first['ecart']['id']
+    proof = done['ecart']['preuve']
+    assert proof['source'] == 'rapprochement' and proof['provenance'][0]['mission'] == other
+    events = noted(desk.runs, waiting)
+    assert events and calculation_detail(world, desk) == done and noted(desk.runs, waiting) == events
+    desk.runs.update_run(other, tests={'commit': fixed, 'results': [checked('test_calc.py::test_add')]})
+    reopened = calculation_detail(world, desk)
+    assert reopened['ecart']['id'] == first['ecart']['id'] and not reopened['ecart']['preuve']
+    assert reopened['conformite'] != 'conforme' and not desk.runs.calls(waiting) and not desk.runs.calls(other)
+
+
 def test_authorised_corrections_follow_only_their_requirement_across_restart(world, monkeypatch):
     from agents import keep
     from ai_coordinator_gui.services.coordination import CoordinationService

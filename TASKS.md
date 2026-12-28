@@ -329,3 +329,9 @@ Branche `convergence/g1-g2` : G1, G2 (`b594affa`) et la documentation de `develo
 - Preuves hors enceinte (IA simulées) : réunion, 146 réussis (moteur, télémétrie, interface) ; après la correction de sélection, 565 réussis (moteur, autonomie, fiabilité, décision, documents, contrôle final). Suite complète non lancée, prévue au jalon G1-G2-G3. Aucun essai réel de la version réunie ni relecture indépendante.
 - L’application installée (1.3.0rc1) ne contient ni G2 ni la correction de sélection.
 - [Causes des écarts et suites](docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md#cas-pilote--mission-009-g2-b594affa-28-décembre-2026).
+
+## G3-TRACE-01 — Structure et parcours contrôlé (28 décembre 2026)
+
+Mission `aab34d61`, après l’inventaire (`5035b243`), le rapprochement des preuves (`67ce02fc`) et le registre G3 (`18d8d6ef`).
+Le lot 4 relie les exigences aux éléments de Structure. Le lot 5 ajoute les scénarios de correction, de rejeu et de réouverture.
+[Corpus, preuves disponibles et limites](docs/EXCELLENCE_POST_V1.md#suivi-de-g3-trace-01). Qualification G5 ouverte.

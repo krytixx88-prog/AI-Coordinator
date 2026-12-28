@@ -435,6 +435,10 @@ class CoordinationService:
                     # Les résultats viennent d'être relus, même si HEAD n'a pas changé depuis le dernier rapprochement.
                     vu = self.engine.rapprochement(run, listed=runs) if run["state"] in ("attention", "suspended") else None
                     trace = lire(run, vu)
+                    if run["state"] in ("attention", "suspended", "queued") and trace["conformite"] != "conforme":
+                        motif = (vu or {}).get("raison") or run.get("message")
+                        if motif:
+                            trace["attente"] = telemetrie.clean(motif)
                     code = []
                     for step in self.runs.steps(ident):
                         if step["kind"] not in ("development", "correction"):
@@ -1252,7 +1256,7 @@ class CoordinationService:
             return {}       # lecture impossible : les derniers états connus restent
 
     def method(self, project_id: str | None, idea: str = "", limit: int | None = None, runs: list | None = None,
-               root: str | None = None) -> dict:
+               root: str | None = None, *, affichage: bool = False) -> dict:
         """Référentiel du projet, rejoué depuis les cadrages validés, et état des sept phases.
 
         ``runs`` : la liste des missions, quand l'appelant vient de la lire. ``root`` : relit aussi les états des documents.
@@ -1279,7 +1283,12 @@ class CoordinationService:
 
         items = method.reference(framings, outcome)
         method.actualiser(items, self._relire(project_id, root, framings, items))
-        registres = self._registres(project_id)
+        try:
+            registres = self._registres(project_id)
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+            if not affichage:
+                raise
+            registres = None  # garder l'arbre des décisions, sans conclure sur les rattachements
         if registres:
             import exigences
 
@@ -1288,7 +1297,7 @@ class CoordinationService:
                 item["enonces"] = exige.get(item["id"], [])
         return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),
                 "text": method.as_text(items, runs, lot_title, idea, limit or method.REFERENCE_MAX),
-                "decisions": decisions}
+                "decisions": decisions, "registre_indisponible": registres is None}
 
     def _method_for(self, project_id: str, root: str, idea: str = "") -> dict:
         """Référentiel transmis à la réflexion, avec ce que l'historique local laisse de côté."""
@@ -1483,7 +1492,7 @@ class CoordinationService:
             except OSError:
                 found = {}
         partial = bool(known and known.get("partial"))
-        reference = self.method(project_id, runs=runs, root=root if known is None else None)
+        reference = self.method(project_id, runs=runs, root=root if known is None else None, affichage=True)
         tree = self.structure(project_id, found, None if partial else root, listing, known is None, runs, reference)
         tree["lecons"] = self.lecons(project_id, runs) if project_id else None
         if known is None:
@@ -1628,6 +1637,29 @@ class CoordinationService:
         except Exception:  # vue informative : sans situation lisible, aucune activité n'est affirmée
             return None, None
 
+    @staticmethod
+    def _exigences_structure(registre, suivi, par_id):
+        """Une fiche par écart G3, partagée entre les éléments et leurs objectifs, y compris après résolution."""
+        fiches = []
+        for ecart in registre["ecarts"]:
+            if ecart["genre"] != "exigence":
+                continue
+            trace = (suivi or {}).get(ecart["cle"], {})
+            # Un rattachement peut paraître conforme alors que le référentiel reste incohérent.
+            etat = "inconnue"
+            if ecart["etat"] == "corrigé" and ecart["preuve"] and not registre["illisibles"]:
+                etat = "conforme"
+            elif trace.get("conformite") == "non conforme":
+                etat = "non conforme"
+            fiche = {"ecart": ecart, "trace": trace, "conformite": etat}
+            fiches.append(fiche)
+            cibles = set(ecart["elements"] + ecart["objectifs"]).intersection(par_id)
+            if not cibles:  # omission, ou ancien rattachement à un élément retiré
+                cibles = {trace.get("phase", "exigences")}
+            for ident in cibles:
+                par_id.get(ident, par_id["exigences"]).setdefault("exigences", []).append(fiche)
+        return fiches
+
     def structure(self, project_id: str | None, found: dict | None = None,
                   root: str | None = None, listing: tuple | None = None, reread: bool = True,
                   runs: list | None = None, reference: dict | None = None) -> dict:
@@ -1640,7 +1672,7 @@ class CoordinationService:
         framings = self.store.framings(project_id) if project_id else []
         if runs is None:
             runs = self.runs.runs(project_id) if project_id else []
-        reference = reference or self.method(project_id, runs=runs, root=root if reread else None)
+        reference = reference or self.method(project_id, runs=runs, root=root if reread else None, affichage=True)
         items = reference["items"]
         # L'étape, son détail et le nœud de sa mission reprennent la même décision, même si une relecture échoue.
         decisions = dict(reference.get("decisions") or {})
@@ -1695,7 +1727,8 @@ class CoordinationService:
                 self._changes[project_id, root] = self._documents_changes(project_id, root)
             changes = self._changes[project_id, root]
         listing = listing or (self._listing(root) if root else None)
-        couvert, ecarts, registre = self._suivi_g3(project_id, root, items, runs, framings, listing, reread)
+        lecture = None if reference.get("registre_indisponible") else root
+        couvert, ecarts, registre = self._suivi_g3(project_id, lecture, items, runs, framings, listing, reread)
         # Présence d'une livraison : True, False ou None (non vérifiable, dit par une marque explicite).
         present = {r["id"]: self._dans_le_projet(r) for r in runs if r["state"] == "delivered"}
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
@@ -1727,13 +1760,18 @@ class CoordinationService:
                 ecart["titre"] = par_id[ecart["element"]]["label"]
         manquent = sum(c["non_lus"] for c in (couvert or {}).values())
         couverture = self.etat_couverture(couvert, manquent)
-        avancement["couverture"] = couverture
-        avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
         suivi, indisponibles = None, None
         if couvert is not None:
             suivi = {cle: t for c in couvert.values() for cle, t in c.get("traces", {}).items()}
             indisponibles = next(iter(couvert.values()), {}).get("sources_indisponibles", [])
+            # Un ancien énoncé peut avoir disparu d'un document toujours lisible.
+            if any(e["genre"] == "exigence" and e["cle"] not in suivi for e in registre["ecarts"]):
+                couverture = "incomplete"
+        fiches = self._exigences_structure(registre, suivi, par_id)
+        avancement["couverture"] = couverture
+        avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
         return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "couverture": couverture,
+                "exigences": fiches,
                 "suivi_exigences": suivi, "sources_indisponibles": indisponibles, "ecarts_exigences": registre,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
