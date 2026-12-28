@@ -147,8 +147,7 @@ def test_une_mission_en_file_s_enchaine_et_s_integre_dans_l_ordre(world):  # noq
     before = world.runs.run(first)['base_sha']
     chain, second = world(Scripted('dev', build=build), Scripted('relecteur', build=lambda c, p: None))
     world.runs.update_run(second, tools={'apres': first})
-    with pytest.raises(ValueError, match='attend la fin'):
-        chain.execute(second)
+    assert chain.execute(second) == 'queued'
     assert chain.execute(first) == 'delivered'
     assert chain.execute(second) == 'delivered'
     assert world.runs.run(second)['base_sha'] == world.runs.run(first)['head_sha'] != before

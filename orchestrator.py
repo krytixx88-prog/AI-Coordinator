@@ -1877,6 +1877,13 @@ class Orchestrator:
         sha = head(root)
         self.store.create_framing_missions(framing_id)
         run_id = str(uuid4())
+        devant = [r for r in self.runs.runs(states=('running', 'queued')) if r['project_id'] == framing['project_id']
+                  and (r['state'] == 'running' or (r['tools'] or {}).get('apres'))]
+        attente = ''
+        if devant:      # one mission at a time per project: this one queues
+            devant = max(devant, key=lambda r: r['created_at'])
+            tools = {**(tools or {}), 'apres': devant['id']}
+            attente = f'En file : démarrera seule après « {devant["title"]} ».'
         author = self.runs.author(framing_id) or {'agent': '', 'duration_s': 0}
         steps = [dict(kind='framing', title='Cadrage et réflexion', state='completed',
                       agent=author['agent'], duration_s=author['duration_s']),
@@ -1892,7 +1899,7 @@ class Orchestrator:
         self.runs.create(dict(
             id=run_id, project_id=framing['project_id'], framing_id=framing_id,
             title=lot_title(framing['payload']['objective']), root=str(root), state='queued',
-            message='Prête à démarrer.', base_branch=git(root, 'branch', '--show-current'),
+            message=attente or 'Prête à démarrer.', base_branch=git(root, 'branch', '--show-current'),
             base_sha=sha, head_sha=sha, branch='ai-coordinator/' + run_id[:8],
             commands=json.dumps(commands), tools=json.dumps(tools or {}, ensure_ascii=False),
             created_at=time.time()), steps)
@@ -1918,6 +1925,10 @@ class Orchestrator:
             if run['state'] not in ACTIVE:
                 raise ValueError('Cette mission est terminée.')
             if run['state'] == 'queued' and (run['tools'] or {}).get('apres'):
+                prior = self.runs.run(run['tools']['apres'])
+                if prior['state'] not in ('delivered', 'cancelled'):
+                    self.runs.update_run(run_id, message=f'En file : démarrera seule après « {prior["title"]} ».')
+                    return 'queued'
                 run = self._chain(run)
             # A verification alone interrupted before its results: still the verification alone, still without any AI.
             only = self._again(run) is not None
@@ -2830,7 +2841,7 @@ class Orchestrator:
         # Nobody of the level at all, with no return announced: only an ordinary, harmless step may go down a level.
         absent = (not refused.spoilt and bool(refused.waiting) and not refused.resume_at and level == STANDARD
                   and not SENSITIVE.search(spec['title'] + ' ' + spec['instructions']))
-        if not (refused.spoilt or absent):
+        if not (refused.spoilt and len(planned) > 1 or absent):      # one file cannot be cut: asked once, never more
             raise refused
         self._reset(folder, base)
         parts = self._replan(run_id, step, spec, folder, control, planned)
@@ -2840,8 +2851,6 @@ class Orchestrator:
                 raise refused
             levels_ = [needed(p, tested=tested) for p in parts]
         else:
-            if not parts and len(planned) < 2:
-                raise refused
             parts = parts or [{'files': [f], 'instructions': f'Ici, ne traite maintenant que `{f}`. Les autres fichiers de '
                                                              'l’étape sont traités à part.'} for f in planned]
             levels_ = [level] * len(parts)
@@ -2886,8 +2895,6 @@ class Orchestrator:
     def _chain(self, run):
         """A queued mission takes its base when it starts: the previous result, added to the project or not yet."""
         prior = self.runs.run(run['tools']['apres'])
-        if prior['state'] not in ('delivered', 'cancelled'):
-            raise ValueError(f'Cette mission attend la fin de « {prior["title"]} ».')
         joined = prior['state'] == 'cancelled' or self.integrated(prior['id'])
         sha = head(run['root']) if joined else prior['head_sha']
         self.runs.update_run(run['id'], base_sha=sha, head_sha=sha)

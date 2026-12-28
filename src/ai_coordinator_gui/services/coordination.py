@@ -713,21 +713,11 @@ class CoordinationService:
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
-        devant = [r for r in self.runs.runs(states=("running", "queued")) if r["project_id"] == project_id
-                  and (r["state"] == "running" or (r["tools"] or {}).get("apres"))]
-        if devant:     # une mission à la fois par projet : celle-ci prend la file
-            devant = max(devant, key=lambda r: r["created_at"])
-            tools["apres"] = devant["id"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
             self.runs.event(run_id, f"Au départ de la mission, {distant[1]}. Elle part de la version de ce PC.")
-        if devant:
-            attente = f"En file : démarrera seule après « {devant['title']} »."
-            self.runs.update_run(run_id, message=attente)
-            self.runs.event(run_id, attente)
-        else:
-            self.start(run_id)
+        self.start(run_id)      # en file : le moteur attend la mission précédente
         return run_id
 
     def choices(self, framing_id: str) -> dict[int, str]:

@@ -301,4 +301,5 @@ Essais avec IA simulées : 340 réussis avant ces deux ajouts ; ensuite moteur, 
 - Enchaînement : elle part du résultat précédent, intégré ou non ; son intégration exige celle de la précédente.
 - G2 : temps restant dit « Inconnu pour l'instant » faute de mesures ; l'avancement dit sa base.
 - Non fait : poids progressif des résultats dans le choix des IA. Deux règles validées (test_selection) exigent un nombre minimal de résultats ; arbitrage à rendre avant de les changer.
-- Preuves : IA simulées. Aucun essai réel. Aucune relecture indépendante.
+- Preuves (IA simulées) : suite complète, 1286 réussis, 8 échecs, 2 ignorés. Les 8 venaient de ces ajouts : lecture de la file depuis le service, et appel de découpage pour une étape d’un seul fichier. Code corrigé, essais concernés inchangés ; revérification ciblée après correction : 367 réussis (décision, fiabilité, autonomie, moteur, interface). Suite complète non relancée sur le code corrigé.
+- Installateur `dist/AI-Coordinator-1.3.0rc1-Installation.exe`, SHA-256 `ff67edb3b01373160e99715dd7101872e719ec2c5a5d7b04b32ffa4638443583`. Non installé. Aucun essai réel. Aucune relecture indépendante.
