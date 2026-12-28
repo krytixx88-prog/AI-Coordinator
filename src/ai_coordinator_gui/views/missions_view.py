@@ -80,6 +80,15 @@ def count_text(steps: list[dict]) -> str:
     return plural(sum(s["state"] == "completed" for s in live), "étape") + f" sur {len(live)}"
 
 
+def scope_text(overview: dict) -> str:
+    """Ce que mesure le pourcentage, avec les mêmes comptes que orchestrator.progress (« Non nécessaire » compte comme fait)."""
+    from orchestrator import FINISHED_STEPS
+
+    steps = overview["steps"]
+    done = sum(s["state"] in FINISHED_STEPS for s in steps)
+    return f"{overview['progress_scope'].capitalize()} : {done} sur {len(steps)}"
+
+
 def duration_text(seconds: float) -> str:
     seconds = int(seconds)
     if seconds < 60:
@@ -99,15 +108,28 @@ def live_text(seconds: float) -> str:
 
 
 def left_text(overview: dict) -> str:
-    """Fourchette arrondie, ou rien : une estimation peu sûre n'est pas montrée."""
+    """Fourchette arrondie et ce sur quoi elle repose ; « Inconnue » et sa raison quand elle serait peu sûre.
+    Rien seulement hors d'une mission en cours, où aucune durée restante n'est calculée."""
+    basis = overview.get("left_basis")
     if overview["left"] is None:
-        return ""
+        if basis is None:
+            return ""
+        if basis["raison"] == "irreguliers":
+            return "Inconnue : durées trop irrégulières"
+        if basis["raison"] == "peu":
+            return (f"Inconnue : {plural(basis['vues'], 'mesure comparable')}, "
+                    f"il en faut {basis['minimum']}")
+        return "Inconnue"
     low, high = (v / 60 for v in overview["left"])
     if high < 2:
-        return "Moins de 2 min"
-    unit = 5 if high >= 20 else 1
-    low, high = unit * int(low // unit), unit * -int(-high // unit)
-    return f"{low} à {high} min" if low else f"Moins de {high} min"
+        text = "Moins de 2 min"
+    else:
+        unit = 5 if high >= 20 else 1
+        low, high = unit * int(low // unit), unit * -int(-high // unit)
+        text = f"{low} à {high} min" if low else f"Moins de {high} min"
+    if basis and basis["mesures"]:
+        text += f", d’après {plural(basis['mesures'], 'étape comparable')}"
+    return text
 
 
 ENTIERS = ("Référentiel concerné",)     # ce que la mission change au référentiel reste à côté de la synthèse
@@ -302,6 +324,8 @@ class MissionsView(QWidget):
         self.metrics: dict[str, QLabel] = {}
         self.metrics["progress"], self.steps_count = label("", "figure"), label("", "subtitle", wrap=False)
         body.addWidget(self.metrics["progress"])
+        self.progress_scope = label("", "subtitle")      # le périmètre du pourcentage, jamais un pourcentage seul
+        body.addWidget(self.progress_scope)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         body.addWidget(self.bar)
@@ -320,10 +344,10 @@ class MissionsView(QWidget):
             column.addStretch()
             metrics.addWidget(self.cells[key], 1)
         self.metrics["left"].setToolTip(
-            "Fourchette tirée des missions déjà faites sur ce projet. Absente tant qu'elle serait trop incertaine.")
+            "Fourchette tirée des étapes déjà faites sur ce projet, avec leur nombre. « Inconnue » et sa raison tant qu'elle serait trop incertaine.")
         self.metrics["elapsed"].setToolTip("Temps de travail de la mission, sans le cadrage ni les pauses.")
         self.metrics["cost"].setToolTip("Dépense constatée en plus de vos abonnements.")
-        self.progress = [self.metrics["progress"], self.bar]
+        self.progress = [self.metrics["progress"], self.progress_scope, self.bar]
         body.addLayout(metrics)
         self.notice = label()
         self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -557,6 +581,7 @@ class MissionsView(QWidget):
         self.title.setText(service.titre(run))
         self.choice.setItemText(self.choice.currentIndex(), self._entree(run, current))
         self.metrics["progress"].setText(f"{view['progress']} %")
+        self.progress_scope.setText(scope_text(view))
         fini = state in ("delivered", "cancelled")      # « 100 % » dirait une exécution, pas une réussite
         for widget in self.progress:
             widget.setVisible(not fini)
@@ -728,6 +753,7 @@ class MissionsView(QWidget):
         for title, lines in (("Avis complet du contrôle", resume), ("Historique des contrôles", bilan["controles"]), ("Vérifications lancées", [f"{service.engine.shown_command(run, r)} : {service.engine._verdict(run, r)}" for r in (run["tests"] or {}).get("results", [])]),
                              ("Référentiel concerné", found["referentiel"]), ("Critères remplis", [c["criterion"] for c in found["remplis"]]), ("Fichiers modifiés", fichiers),
                              ("Agents et modèles utilisés", agents), ("Temps et jetons par étape", service.couts(run, steps)),
+                             ("Consommation des missions acceptées", service.consommation(run["project_id"])),
                              ("Traçabilité technique", [service.message(run), f"Mission {run['id']}", f"Branche {run['branch']}", f"Version livrée {run['head_sha']}", f"Version de départ {run['base_sha']}"])):
             if lines:
                 row = DisclosureRow(title, meta=str(len(lines)) if title != "Traçabilité technique" else "")

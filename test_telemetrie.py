@@ -81,6 +81,35 @@ def test_time_and_tokens_are_told_step_by_step_and_unknown_stays_unknown(tmp_pat
     assert '## Temps et jetons par étape' in text and 'non communiqué' in text
 
 
+def test_accepted_missions_are_summed_by_kind_free_agents_included_and_unknown_kept(tmp_path):
+    """Exigence 6 : a free call counts with its tokens and no spending; a token count not given stays None."""
+    store = RunStore(tmp_path / 'missions.db')
+    accepted, refused = mission(store, 'f1', state='delivered', active_s=90.0), mission(store, 'f2', state='delivered', active_s=50.0)
+    for run_id, seconds in ((accepted, 30.0), (refused, 500.0)):
+        for step in store.steps(run_id):
+            store.update_step(step['id'], duration_s=seconds, state='completed')
+    development = store.steps(accepted)[1]
+    store.add_call(accepted, development['id'], 'gratuite', 'm-free', 1, 9.0, 100, 40, 'ok', 300)
+    store.add_spent(accepted, 'Gratuite', 0.0)
+    store.add_call(accepted, development['id'], 'payante', 'm', 2, 9.0, 100, 60, 'ok', 700)
+    store.add_spent(accepted, 'Payante', 0.25)
+    store.add_call(refused, store.steps(refused)[1]['id'], 'payante', 'm', 2, 9.0, 100, 999, 'ok', 999)
+    store.add_spent(refused, 'Payante', 3.0)
+    found = telemetrie.accepted_costs(store.path, [accepted])
+    kinds = {c['etape']: c for c in found['etapes']}
+    assert (found['missions'], found['absentes'], found['euros'], found['euros_inconnus']) == (1, 0, 0.25, [])
+    assert kinds['development'] == {'etape': 'development', 'missions': 1, 'duree_s': 30.0, 'appels': 2, 'jetons_lus': 1000, 'jetons_produits': 100}
+    assert kinds['baseline']['appels'] == 0 and kinds['baseline']['duree_s'] == 30.0
+    # An agent that did not give its tokens or its cost: unknown, never zero.
+    store.add_call(accepted, development['id'], 'muette', 'm', 1, 9.0, 100, None, 'ok', None)
+    store.add_spent(accepted, 'Muette', None)
+    found = telemetrie.accepted_costs(store.path, [accepted, 'disparue'])
+    development = {c['etape']: c for c in found['etapes']}['development']
+    assert (development['appels'], development['jetons_lus'], development['jetons_produits']) == (3, None, None)
+    assert found['euros_inconnus'] == ['Muette'] and found['absentes'] == 1 and found['missions'] == 1
+    assert telemetrie.accepted_costs(store.path, []) == {'missions': 0, 'absentes': 0, 'etapes': [], 'euros': 0.0, 'euros_inconnus': []}
+
+
 def test_the_comparison_counts_calls_and_tokens_over_the_same_work(tmp_path):
     """Tokens included the framing and calls did not: the audit of 26 December 2026 found it by reading."""
     store = RunStore(tmp_path / 'missions.db')

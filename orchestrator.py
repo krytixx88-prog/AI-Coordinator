@@ -827,6 +827,28 @@ def estimate(steps, durations, *, minimum=5, now=None):
     return low, high
 
 
+def estimate_basis(steps, durations, *, minimum=5):
+    """What ``estimate`` rests on, with its own rules: {'mesures': comparable past durations of the kinds left,
+    'raison': None, 'peu' or 'irreguliers', 'vues': measures of the kind that fails, 'minimum'}. Nothing is estimated here."""
+    counted, kinds = 0, set()
+    for step in steps:
+        if step['state'] in FINISHED_STEPS:
+            continue
+        kind = MEASURED.get(step['kind'], step['kind'])
+        seen = durations.get(kind, [])
+        if kind == 'correction' and len(seen) < minimum:
+            continue  # optional step, left out by estimate too
+        if kind not in kinds:
+            kinds.add(kind)
+            counted += len(seen)
+        if len(seen) < minimum:
+            return {'mesures': counted, 'raison': 'peu', 'vues': len(seen), 'minimum': minimum}
+        quarter = statistics.quantiles(seen, n=4)
+        if quarter[2] > 4 * quarter[0]:
+            return {'mesures': counted, 'raison': 'irreguliers', 'vues': len(seen), 'minimum': minimum}
+    return {'mesures': counted, 'raison': None, 'vues': None, 'minimum': minimum}
+
+
 def forecast(lots, reading, *, minimum=3):
     """{'appels': (few, most), 'jetons': (usual, high) or None, 'mesures': n} until the user is asked again, corrections included.
 
@@ -1411,6 +1433,20 @@ def choisir_tests(root, fichiers, jalon=False):
             renamed.add(paths[0])
     changed = sorted(changed)
     return _decide(_read_project(root, changed), changed, sorted(renamed), bool(jalon), unknown)
+
+
+def milestone(payload):
+    """A framing is a milestone when it says so, finishes an element (« terminer ») or changes the delivery criteria.
+
+    Method lines read "phase | action | target | text" (method.RULES); a line that cannot be read decides nothing."""
+    if payload.get('jalon'):
+        return True
+    lines = payload.get('method') or []
+    for line in [lines] if isinstance(lines, str) else lines if isinstance(lines, (list, tuple)) else []:
+        parts = [p.strip().lower() for p in line.split('|', 3)] if isinstance(line, str) else []
+        if len(parts) == 4 and (parts[1] == 'terminer' or parts[0] == 'livraison'):
+            return True
+    return False
 
 
 SCOPES = ('liees', 'elargie', 'entiere')
@@ -2129,7 +2165,7 @@ class Orchestrator:
             except (TypeError, AttributeError, ValueError):
                 plan = None
             files = [f for step in plan or [] if step['changes_files'] for f in step['files']]
-            choice = choisir_tests(repo, files or None, jalon=payload.get('jalon', False))
+            choice = choisir_tests(repo, files or None, jalon=milestone(payload))
         elif not _valid_choice(choice):
             choice = _wider(choice, choisir_tests(repo, None))
         if run['head_sha'] != run['base_sha']:

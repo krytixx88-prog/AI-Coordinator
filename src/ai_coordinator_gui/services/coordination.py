@@ -1963,14 +1963,16 @@ class CoordinationService:
 
     def overview(self, run_id: str) -> dict:
         """Tout ce que l'écran de suivi affiche, issu des seuls faits enregistrés."""
-        from orchestrator import elapsed, estimate, progress
+        from orchestrator import elapsed, estimate, estimate_basis, progress
 
         run, steps = self.runs.run(run_id), self.runs.steps(run_id)
-        left, executing = None, self.executing(run_id)
+        left, basis, executing = None, None, self.executing(run_id)
         if run["state"] == "running":
-            left = estimate(steps, self.runs.durations(run["project_id"]))
-        return {"run": run, "steps": steps, "progress": progress(steps),
-                "elapsed": elapsed(run), "left": left, "executing": executing,
+            durations = self.runs.durations(run["project_id"])
+            left, basis = estimate(steps, durations), estimate_basis(steps, durations)
+        # « progress » : étapes terminées (ou non nécessaires) sur étapes prévues, jamais une réussite.
+        return {"run": run, "steps": steps, "progress": progress(steps), "progress_scope": "étapes terminées sur prévues",
+                "elapsed": elapsed(run), "left": left, "left_basis": basis, "executing": executing,
                 "now": self._situation(run, steps, executing)}
 
     ETAPES = {"framing": "Proposition", "baseline": "Tests avant modification", "planning": "Organisation", "development": "Réalisation",
@@ -1989,6 +1991,38 @@ class CoordinationService:
                       + ("jetons non communiqués" if c["jetons_produits"] is None else f"{c['jetons_produits']:,} jetons produits".replace(",", "\u202f")))
             lignes.append(f"{self.ETAPES.get(c['etape'], c['etape'])} : {c['duree_s']:.0f} s, {jetons}")
         return lignes
+
+    def consommation(self, project_id: str) -> list[str]:
+        """Ce qu'ont consommé les missions acceptées du projet, par type d'étape, IA gratuites comprises.
+
+        Acceptée : livrée, et prouvée ou intégrée avec des réserves acceptées (_issue, même décision que Structure).
+        Une valeur non communiquée est dite, jamais comptée zéro ; une lecture impossible n'est jamais « aucune mission »."""
+        from method import ACCEPTE, plural
+        from telemetrie import accepted_costs
+
+        try:
+            ids = [r["id"] for r in self.runs.runs(project_id, states=("delivered",)) if self._issue(r) in ("prouvé", ACCEPTE)]
+            found = accepted_costs(self.runs.path, ids)
+        except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as exc:
+            return [f"Consommation illisible : {type(exc).__name__}. Rien n'est compté."]
+        absentes = [f"{plural(found['absentes'], 'mission')} introuvable(s) dans la base, non comptée(s)"] if found["absentes"] else []
+        if not found["missions"]:
+            return ["Aucune mission acceptée", *absentes]
+        nombre = lambda n: "non communiqués" if n is None else f"{n:,}".replace(",", "\u202f")
+        lignes = [f"{plural(found['missions'], 'mission acceptée')}, IA gratuites comprises"]
+        for c in found["etapes"]:
+            if not c["duree_s"] and not c["appels"]:
+                continue
+            if c["appels"]:
+                jetons = (f"{c['appels']} appel" + ("s" if c["appels"] > 1 else "")
+                          + f", jetons lus : {nombre(c['jetons_lus'])}, jetons produits : {nombre(c['jetons_produits'])}")
+            else:
+                jetons = "jetons non mesurés" if c["etape"] == "framing" else "sans IA"
+            lignes.append(f"{self.ETAPES.get(c['etape'], c['etape'])} : {c['duree_s']:.0f} s, {jetons}")
+        euros = f"{found['euros']:.2f} €".replace(".", ",")
+        lignes.append(f"Euros constatés, par mission et non par étape : {euros}"
+                      + (f" ; non vérifiables pour {', '.join(found['euros_inconnus'])}" if found["euros_inconnus"] else ""))
+        return lignes + absentes
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""
