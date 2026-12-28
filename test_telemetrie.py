@@ -351,3 +351,18 @@ def test_lessons_need_no_ai_git_or_network_and_their_key_follows_the_finished_mi
     assert telemetrie.lessons_key('p', [*runs, ended(3_000)[0]]) != key
     runs[0]['review'] = {'verdict': 'approved', 'commit': 'h' * 40}
     assert telemetrie.lessons_key('p', runs) != key      # a proof given later changes what is told
+
+
+def test_a_parameter_holding_a_list_never_gives_a_false_test_name():
+    assert telemetrie._names('t.py::test_x[[1], 2], t.py::test_ok') == ['t.py::test_x[[1], 2]', 't.py::test_ok']
+    assert telemetrie._names('t.py::test_x[(], t.py::test_ok, t.py::test_y[[1], ') == ['t.py::test_x[(]', 't.py::test_ok']
+
+
+def test_findings_that_are_not_a_list_are_told_and_a_missing_version_proves_nothing():
+    runs = [{'id': i, 'project_id': 'p', 'state': 'delivered', 'finished_at': n, 'review': {'verdict': 'approved'}}
+            for n, i in enumerate('ab', 1)]
+    step = lambda said: [{'kind': 'correction', 'detail': {'defauts': [{'constats': said}]}}]
+    read = telemetrie.lessons('p', runs, {i: step('abc') for i in 'ab'})
+    assert read['lecons'] == [] and read['illisibles'] == 2
+    read = telemetrie.lessons('p', runs, {i: step(['a.py : défaut']) for i in 'ab'})
+    assert read['lecons'] and all(r['eprouvees'] == 0 for r in read['lecons'])

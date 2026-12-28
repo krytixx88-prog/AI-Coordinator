@@ -433,7 +433,7 @@ def _proven(run):
     except ValueError:
         return False
     return isinstance(review, dict) and run.get('state') == 'delivered' and review.get('verdict') == 'approved' \
-        and review.get('commit') == run.get('head_sha')
+        and bool(run.get('head_sha')) and review.get('commit') == run['head_sha']
 
 
 def _ended(project_id, runs):
@@ -461,16 +461,22 @@ def _seen(finding):
 
 
 def _names(listed):
-    """Whole test names of « a, b[1, 2], c ». A pytest id ends its parameters with the « ] » that closes the name: once
-    a « [ » has opened them, its text is free (« [(] », « [1, 2] ») and only a « ] » before « , » or the end closes it.
-    Characters inside the parameters are never counted. A name left open by a cut list (« b[1, ») is dropped."""
-    names, current = [], None
+    """Whole test names of « a, b[1, 2], c ». The parameters of a pytest id are free text (« [(] », « [[1], 2] »): they
+    are over when as many « ] » as « [ » were read, or when another test starts (« file.py:: »). A name left open by a cut
+    list (« b[1, ») is dropped."""
+    def closed(name):
+        return '[' not in name or name.endswith(']') and name.count('[') == name.count(']')
+
+    names = []
     for piece in listed.split(', '):
-        current = piece if current is None else f'{current}, {piece}'
-        if '[' not in current or current.rstrip(' ,').endswith(']'):
-            names.append(current.strip(' ,'))
-            current = None
-    return [n for n in names if n]       # ``current`` still open: cut in its parameters, not a whole name
+        if names and not closed(names[-1]) and not re.match(r'[^\s\[\]]+\.py::', piece):
+            names[-1] += f', {piece}'
+        else:
+            names.append(piece)
+    names = [n.strip(' ,') for n in names]
+    if names and listed.rstrip().endswith(',') and not closed(names[-1]):
+        names.pop()
+    return [n for n in names if n and ('[' not in n or n.endswith(']'))]
 
 
 def _plural(n, word):
@@ -509,8 +515,9 @@ def lesson_findings(project_id, runs, steps):
                 continue
             try:
                 detail = _decoded(step.get('detail')) or {}
-                said = [c for d in detail.get('defauts') or [] for c in d['constats']]   # none in an earlier version
-                if not all(isinstance(c, str) for c in said):
+                given = [d['constats'] for d in detail.get('defauts') or []]   # none in an earlier version
+                said = [c for some in given if isinstance(some, list) for c in some]
+                if not all(isinstance(some, list) for some in given) or not all(isinstance(c, str) for c in said):
                     raise TypeError
             except (ValueError, TypeError, KeyError, AttributeError):
                 damaged += 1      # told, never taken for « nothing came back »

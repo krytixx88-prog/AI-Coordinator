@@ -1628,6 +1628,27 @@ class CoordinationGuiTests(unittest.TestCase):
             next(b for b in boutons() if b.text() == "Transmettre à nouveau").click()
         self.assertIn("test_add", service._bloc_lecons(service.lecons(key)))
 
+    def test_un_enseignement_ancien_reste_retirable_depuis_structure(self) -> None:
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        service, key = self.vm.coordination, self.vm.coordination_project_id(self.vm.active_project_id)
+        self._missions_terminees(key, 1, 2, "ancien.py : défaut")
+        self._missions_terminees(key, 3, 10, "sans fichier cité")
+        view, cle = self.win.structure_view, "fichier:ancien.py"
+        etat = lambda: next(x["etat"] for x in service.lecons(key)["lecons"] if x["cle"] == cle)
+        bouton = lambda: next(b for b in reversed(view.lecons.body_widget.findChildren(QPushButton)) if not b.isHidden() and any(
+            "ancien.py" in w.text() for w in b.parentWidget().findChildren(QLabel)))
+        self.assertEqual(etat(), "ancien")
+        view._montrer_lecons(service.lecons(key))
+        self.assertEqual(bouton().text(), "Ne plus transmettre")
+        with patch.object(self.win, "_update_workspace"):
+            bouton().click()
+            self.assertEqual(etat(), "retiré")
+            self._missions_terminees(key, 20, 1, "ancien.py : défaut")      # il revient : le choix de l'utilisateur tient
+            self.assertNotIn(cle, service.lecons(key)["transmis"])
+            view._montrer_lecons(service.lecons(key))
+            self.assertEqual(bouton().text(), "Transmettre à nouveau")
+
     def test_structure_n_annonce_transmis_que_ce_que_le_bloc_borne_contient(self) -> None:
         from PySide6.QtWidgets import QLabel, QPushButton
 

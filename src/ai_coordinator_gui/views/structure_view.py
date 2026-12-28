@@ -436,7 +436,7 @@ class StructureView(QWidget):
             texte.addWidget(label(f"{etats.get(x['etat'], x['etat'])} · missions {', '.join(x['provenance'])} · "
                                   f"dernière le {quand}", "muted"))
             line.addLayout(texte, 1)
-            if x["etat"] in ("actif", "omis", "retiré") and not lu.get("erreur"):
+            if x["etat"] in ("actif", "omis", "ancien", "retiré") and not lu.get("erreur"):
                 retirer = x["etat"] != "retiré"
                 bouton = link("Ne plus transmettre" if retirer else "Transmettre à nouveau")
                 bouton.clicked.connect(lambda _checked=False, cle=x["cle"], r=retirer: self.lecon_toggled.emit(cle, r))
