@@ -1372,6 +1372,60 @@ def test_an_origin_that_could_not_run_is_never_kept_as_a_proof(monkeypatch, tmp_
     assert 'origine_tests' not in fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
 
 
+# Mission 012 (docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md, « Régression invisible dans l'enceinte ») : stopped by the enclosure
+# on the original version, a failure after the work proves nothing either way.
+WALLED = {**_failing('test_a.py::old', more='OSError: [WinError 10013] accès refusé\n'), 'droits': True}
+
+
+def test_a_failure_the_enclosure_already_stopped_on_the_original_is_unverified_never_earlier(monkeypatch, tmp_path):
+    from orchestrator import Control, nature, outcome_text
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    seen = _ran(monkeypatch, _failing('test_a.py::old'), WALLED)
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert len(seen) == 2       # nothing run again alone, nothing run outside the enclosure
+    assert result['non_verifies'] == ['test_a.py::old'] and result['deja_avant'] == [] and result['nouveaux'] == []
+    assert result['nature'] == nature(result) == 'environnement'
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    shown = outcome_text([result])
+    assert 'Échouaient déjà avant la mission' not in shown and 'Non vérifiés' in shown and 'test_a.py::old' in shown
+    assert fake._verdict(run, result).startswith('non vérifié')
+    sur, dits = fake.earlier_failures(run)
+    assert not sur and 'non vérifié' in dits[0]
+    assert fake._failures(run) == [] and any(r.startswith('À prouver hors de l’enceinte') for r in fake._reserves(run))
+    # A correction compares with the same original: the blocked measurement is reused as it is, still not an earlier failure.
+    seen = _ran(monkeypatch, _failing('test_a.py::old'))
+    again = fake._verify_in(None, _round(fake, run, [result]), tmp_path, [], [], Control(), None)[0]
+    assert len(seen) == 1 and again['non_verifies'] == ['test_a.py::old'] and again['nature'] == 'environnement'
+
+
+def test_a_real_earlier_failure_stays_earlier_and_a_new_one_stays_a_defect(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
+    same = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert same['nature'] == 'anterieur' and same['deja_avant'] == ['test_a.py::old'] and 'non_verifies' not in same
+    for origin in (_done('passed', 3.0, output='4 passed in 1.0s\n'), WALLED):
+        run = _cut_run(commands=[])
+        fake = _asking(tmp_path, run, PYTEST)
+        _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin, _failing('test_a.py::broken'))
+        found = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+        assert found['nouveaux'] == ['test_a.py::broken'] and found['nature'] == 'code'
+
+
+@pytest.mark.parametrize('origin, kind', [(_failing('test_a.py::old'), 'anterieur'), (WALLED, 'environnement')])
+def test_a_baseline_stopped_by_the_enclosure_is_earlier_only_on_a_clean_measure(monkeypatch, tmp_path, origin, kind):
+    from orchestrator import Control, nature
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    seen = _ran(monkeypatch, origin)
+    result = _failing('test_a.py::old')
+    fake._tell_apart(run, result, PYTEST, {'status': 'failed', 'failed': ['test_a.py::old'], 'droits': True}, Control(), None)
+    assert len(seen) == 1 and nature(result) == kind
+    assert ('non_verifies' in result) == (kind == 'environnement')
+
+
 def test_what_a_check_says_is_told_apart_by_nature():
     from orchestrator import nature, outcome_text
     known = {'status': 'failed', 'output': '', 'failed': ['t.py::a'], 'deja_avant': ['t.py::a'], 'instables': [], 'nouveaux': []}

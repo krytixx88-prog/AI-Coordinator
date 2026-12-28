@@ -211,7 +211,7 @@ pourrait le prouver et que les tests fournis ne la montrent pas ; `contradictory
 et donne-le dans evidence ; ce n'est pas un défaut du travail. referentiel : décisions durables
 du projet ; une contradiction introduite par ce travail est un défaut. tests_apres : deja_avant
 échouaient déjà sur la version d'origine, instables réussissent seuls ; ce ne sont pas des défauts de
-ce travail, sauf preuve contraire dans le code. nature : `code` (échec nouveau), `environnement` ou `anterieur` (mêmes échecs
+ce travail, sauf preuve contraire dans le code ; non_verifies, bloqués par l'enceinte dès l'origine, ne sont ni réussis ni antérieurs. nature : `code` (échec nouveau), `environnement` ou `anterieur` (mêmes échecs
 sur l'origine), `non_execute` (rien n'a été prouvé), `a_etablir`. Un critère qui demande la réussite de tests dont les seuls
 échecs sont deja_avant est `unverified`, pas `unmet` : aucune correction ne peut le prouver ici."""
 
@@ -469,7 +469,8 @@ def outcome_text(results):
 
 # How each failed test was told apart, by running it again on the original version then alone.
 KNOWN_FAILURES = {'nouveaux': 'Nouveaux échecs', 'deja_avant': 'Échouaient déjà avant la mission',
-                  'instables': 'Échouent en série mais réussissent seuls'}
+                  'instables': 'Échouent en série mais réussissent seuls',
+                  'non_verifies': 'Non vérifiés, bloqués par l’enceinte dès la version d’origine'}
 
 
 def tokens_read(usage):
@@ -1383,16 +1384,20 @@ def _without_repeats(commands, asked):
 
 def nature(result):
     """What a check really says: 'reussi', 'code' (new failures), 'environnement' (the same failures on the original version,
-    for want of an access), 'anterieur' (the same failures there), 'non_execute' (nothing proven), 'a_etablir'."""
+    for want of an access, or stopped by the enclosure there: unverified), 'anterieur' (the same failures there),
+    'non_execute' (nothing proven), 'a_etablir'."""
     if result['status'] == 'passed':
         return 'reussi'
     if result.get('nouveaux'):
         return 'code'
     if result.get('enceinte') or result['status'] != 'failed' or re.search(r'errors? during collection', result.get('output', '')):
         return 'non_execute'
-    known = result.get('deja_avant')
-    if known and not result.get('instables') and not set(result.get('failed') or ()) - set(known):
+    known, rest = result.get('deja_avant'), set(result.get('failed') or ()) - set(result.get('deja_avant') or ())
+    if known and not result.get('instables') and not rest:
         return 'environnement' if result.get('droits') else 'anterieur'
+    blocked = set(result.get('non_verifies') or ())
+    if rest & blocked and not result.get('instables') and not rest - blocked:
+        return 'environnement'      # never 'anterieur': the original version could not show it
     return 'a_etablir'
 
 
@@ -1439,7 +1444,8 @@ def asks_tests_to_pass(text):
 
 def check_facts(result):
     """Keep the scope and outcome across corrections, without copying output or timings."""
-    facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'droits', 'tool') if k in result}
+    facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'droits', 'tool')
+             if k in result}
     kind = 'non_execute' if collected_only(result) or result.get('enceinte') else result.get('nature') or nature(result)
     argv = result.get('argv') or result['command'].split()
     if kind == 'reussi' and (prefix := pytest_head(argv)):
@@ -3470,7 +3476,9 @@ class Orchestrator:
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
         failed, head_ = set(result['failed']), pytest_head(argv)
-        known = failed & set(old.get('failed', ())) if old.get('status') == 'failed' else set()
+        seen = failed & set(old.get('failed', ())) if old.get('status') == 'failed' else set()
+        # Stopped by a wall of the enclosure on the original version: neither earlier nor passed, only unverified.
+        known, blocked = (set(), seen) if old.get('droits') else (seen, set())
         if head_ and failed != known:
             files = sorted({name.split('::')[0] for name in failed - known})
             try:
@@ -3487,13 +3495,17 @@ class Orchestrator:
                     said = first.get('texte') or outcome_text([first])
                     result['comparaisons'] = [f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said]
                     if not first.get('enceinte') and (first['status'] == 'passed' or first['status'] == 'failed' and first.get('failed')):
-                        result['origine_tests'] = {**key, 'status': first['status'], 'failed': first.get('failed'), 'texte': said}
+                        result['origine_tests'] = {**key, 'status': first['status'], 'failed': first.get('failed'), 'texte': said,
+                                                   **({'droits': True} if first.get('droits') else {})}
+                        if not first.get('droits'):      # measured without a wall: its answer replaces the blocked one
+                            blocked -= {n for n in blocked if n.split('::')[0] in present}
                     if first['status'] == 'failed':
-                        known.update(n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
+                        (blocked if first.get('droits') else known).update(
+                            n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
             finally:
                 folder = self._checkout(run['id'], run['head_sha'])
             present = {f for f in files if _test_path(folder, f)}
-            left = sorted(n for n in failed - known if n.split('::')[0] in present)
+            left = sorted(n for n in failed - known - blocked if n.split('::')[0] in present)
             alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
             if alone:
                 result.setdefault('comparaisons', []).append('Relance isolée — ' + outcome_text([alone]))
@@ -3503,7 +3515,9 @@ class Orchestrator:
             known, unstable = set(), []
         else:
             unstable = []
-        result.update(deja_avant=sorted(known), instables=unstable, nouveaux=sorted(failed - known - set(unstable)))
+        blocked -= known
+        result.update(deja_avant=sorted(known), instables=unstable, nouveaux=sorted(failed - known - blocked - set(unstable)),
+                      **({'non_verifies': sorted(blocked)} if blocked else {}))
 
     def measure(self, root, commands, stop_event, watch=None):
         """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""
@@ -3716,7 +3730,7 @@ class Orchestrator:
             return False
         low = criterion['criterion'].lower()
         known = {n.split('::')[-1].split('[')[0].lower() for r in results if (r.get('nature') or nature(r)) == 'environnement'
-                 for n in r.get('deja_avant') or [] if '::' in n}
+                 for n in [*(r.get('deja_avant') or []), *(r.get('non_verifies') or [])] if '::' in n}
         return (asks_tests_to_pass(low) and bool(re.search(r'existant|historique|toujours|continu|déjà|antérieur', low))
                 and any(name in criterion['evidence'].lower() for name in known))
 
@@ -4095,7 +4109,10 @@ class Orchestrator:
                 missing.append(f'{name} : n’a pas pu aller au bout.')
             elif 'nouveaux' in r:
                 tests = [n for n in names if '::' in n]
-                if r['nouveaux'] or r.get('instables') or not names or set(r.get('failed') or ()) - set(names):
+                if r.get('non_verifies') and not r['nouveaux']:
+                    missing.append(f'{name} : non vérifié, bloqué par l’enceinte dès la version d’avant : '
+                                   f'{", ".join(r["non_verifies"][:20])}.')
+                elif r['nouveaux'] or r.get('instables') or not names or set(r.get('failed') or ()) - set(names):
                     missing.append(f'{name} : des échecs ne sont pas expliqués par la version d’avant.')
                 elif any(n.split('::')[0].replace('\\', '/').lower() in ours for n in tests):
                     missing.append(f'{name} : un test des fichiers de la mission échoue, même s’il échouait avant.')
@@ -4123,6 +4140,9 @@ class Orchestrator:
                 for c in (run['review'] or {}).get('criteria', []) if c['status'] == 'contradictory'] + [
                 f'À prouver hors de l’enceinte, aucun nouvel échec constaté : {c["criterion"]}'
                 for c in (run['review'] or {}).get('criteria', []) if c.get('hors_enceinte')] + [
+                f'À prouver hors de l’enceinte, non vérifié car bloqué dès la version d’origine : {r["command"]} '
+                f'({", ".join(r["non_verifies"][:20])})'
+                for r in (run['tests'] or {}).get('results', []) if r.get('non_verifies') and r['status'] != 'passed'] + [
                 f'{r["command"]} n’a pas pu aller au bout : '
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
@@ -4619,6 +4639,8 @@ class Orchestrator:
             now, then = findings(url, result['output']), findings(url, old.get('output', ''))
             if now is not None and then is not None:
                 return f'{now - then} remarque(s) de plus qu’avant ce travail' if now > then else 'aucune remarque de plus qu’avant ce travail'
+        elif result.get('non_verifies'):
+            return 'non vérifié, bloqué par l’enceinte dès la version d’origine : ' + ', '.join(result['non_verifies'][:5])
         elif result.get('deja_avant'):
             return 'aucun échec de plus qu’avant ce travail'
         return 'non terminé, sans conclusion' if result['status'] == 'error' else 'échec'
