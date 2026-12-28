@@ -310,7 +310,7 @@ Branche `convergence/g1-g2-g3` : `developpement` 6ccfdb1, corrections d’asserv
 
 - [Constats, corrections, limites et suite de G3](docs/INTELLIGENCE_ADAPTATIVE_POST_V1.md#cas-pilote--mission-010-g3-5e6474f4-28-décembre-2026-relevé-en-cours-de-mission).
 - Preuves hors enceinte, IA simulées : suite complète du jalon, 1366 réussis, 2 ignorés, aucun échec. Aucune relecture indépendante de la version réunie.
-- La 1.3.0rc2 fabriquée n’a pas été installée ; la 1.3.0rc3 la remplace. Restent à essayer en réel : file et enchaînement, seuil de quota, redécoupage, IA gratuites exclusivement, réutilisation des comparaisons.
+- La 1.3.0rc2 fabriquée n’a pas été installée ; la 1.3.0rc3 la remplace. Installée le 28/12 (sha256 785fe495…) après sauvegarde vérifiée, données identiques ; retour possible à la 1.3.0rc1. Restent à essayer en réel : file et enchaînement, seuil de quota, redécoupage, IA gratuites exclusivement, réutilisation des comparaisons.
 
 ## Convergence G1 et G2 — base pour G3 (28 décembre 2026)
 
