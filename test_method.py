@@ -100,6 +100,7 @@ def _objectif(issues, parent_cible='@g2', avant=()):
         runs.append({'id': f'r{n}', 'framing_id': f'f{n}', 'state': 'delivered', 'title': f'Mission {nom}', 'message': 'Livré',
                      'created_at': float(n), 'tests': None, 'review': None,
                      method.PRESENCE_NON_VERIFIABLE: suite == method.NON_VERIFIABLE})
+    cadrages = [{**c, 'idea': 'Pilotage'} for c in cadrages]     # a stored framing always carries its request (Store.framings)
     issue = {f'f{n}': suite for n, (_, suite) in enumerate(issues, 1)}
     items = method.reference(cadrages, issue.get)
     par_run = {r['id']: issue[r['framing_id']] for r in runs}

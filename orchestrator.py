@@ -531,6 +531,9 @@ class RunStore:
             db.execute("""CREATE TABLE IF NOT EXISTS framing_calls(
                 id INTEGER PRIMARY KEY, framing_id TEXT NOT NULL, at REAL NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
                 duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL, tokens_in INTEGER, tokens_out INTEGER)""")
+            # Euros of each call, by step: cost NULL when the agent did not give it. runs.spent stays the mission's total.
+            db.execute("""CREATE TABLE IF NOT EXISTS spent_steps(
+                id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, step_id INTEGER NOT NULL, agent TEXT NOT NULL, cost REAL)""")
             if 'actions' not in {r['name'] for r in db.execute('PRAGMA table_info(steps)')}:
                 db.execute('ALTER TABLE steps ADD COLUMN actions TEXT')
             known = {r['name'] for r in db.execute('PRAGMA table_info(runs)')}
@@ -671,8 +674,11 @@ class RunStore:
                            (step['title'], 'development' if step['changes_files'] else 'analysis',
                             run_id, step['lot']))
 
-    def add_spent(self, run_id, agent, cost):
+    def add_spent(self, run_id, agent, cost, step_id=None):
+        """``cost`` None: not given by the agent, said by name, never zero. ``step_id``: the step it was spent on."""
         with self.transaction() as db:
+            if step_id is not None:
+                db.execute('INSERT INTO spent_steps(run_id,step_id,agent,cost) VALUES(?,?,?,?)', (run_id, step_id, agent, cost))
             if cost is not None:
                 db.execute('UPDATE runs SET spent=spent+? WHERE id=?', (cost, run_id))
                 return
@@ -2514,7 +2520,7 @@ class Orchestrator:
             try:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
                 result = appel_autorise(ready.watched(self._watch(step['id'])), voeu, sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
-                self.runs.add_spent(run_id, agent.label, result.cost)
+                self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
                                     f'en {result.duration_s:.0f} s.')
@@ -2543,7 +2549,7 @@ class Orchestrator:
                     self.runs.event(run_id, str(exc))
                     raise Suspended(f'{exc} Aucune autre IA n’a été sollicitée. Votre projet est inchangé.') from None
                 if exc.kind == 'cost':  # stopped too late to know the amount: never shown as zero
-                    self.runs.add_spent(run_id, agent.label, None)
+                    self.runs.add_spent(run_id, agent.label, None, step['id'])
                 # A lighter model that is not offered says nothing about the account.
                 alone = exc.kind == 'unavailable' and agent.models and choice.level < ADVANCED
                 if not alone:

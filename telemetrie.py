@@ -220,13 +220,23 @@ def _framing(db, run):
         return []      # base written by an earlier version
 
 
+def _spent_steps(db, run_id):
+    try:
+        return _rows(db, 'SELECT * FROM spent_steps WHERE run_id=? ORDER BY id', run_id)
+    except sqlite3.Error:
+        return []      # base written by an earlier version: euros by mission only
+
+
 def accepted_costs(database, run_ids):
     """What the accepted missions consumed, by kind of step: {'missions', 'etapes': [{etape, missions, duree_s, appels,
-    jetons_lus, jetons_produits}], 'euros', 'euros_inconnus'}.
+    jetons_lus, jetons_produits, euros, euros_inconnu}], 'euros', 'euros_inconnus'}.
 
     Which missions are accepted is the caller's decision (proof and agreements live in the application). Free agents
     count like the others: their calls and tokens are recorded, their spending is 0. Tokens an agent did not give stay
-    None, never zero. Euros are recorded per mission only, never per step. A missing mission is left out and counted."""
+    None, never zero. A step's ``euros`` adds the amounts known for it; ``euros_inconnu`` says some are missing: an
+    agent that did not give its cost, framing calls (never priced) or a mission recorded before euros were kept by
+    step. The top ``euros`` is the known total of the missions, ``euros_inconnus`` the agents whose cost is unknown.
+    A missing mission is left out and counted."""
     wanted, kinds, order = list(dict.fromkeys(run_ids)), {}, []
     add = lambda a, b: None if a is None or b is None else a + b
     euros, unknown, found = 0.0, [], 0
@@ -242,16 +252,26 @@ def accepted_costs(database, run_ids):
             calls = _rows(db, 'SELECT * FROM calls WHERE run_id=? ORDER BY id', run_id)
             euros += run['spent'] or 0.0
             unknown += [n for n in (run['spent_unknown'] or '').split(', ') if n and n not in unknown]
+            kind_of, paid = {s['id']: s['kind'] for s in steps}, {}
+            spent = _spent_steps(db, run_id)
+            for s in spent:
+                paid.setdefault(kind_of.get(s['step_id'], '?'), []).append(s['cost'])
             for c in costs(steps, calls, _framing(db, run)):
                 if c['etape'] not in kinds:
                     order.append(c['etape'])
-                    kinds[c['etape']] = {'etape': c['etape'], 'missions': 0, 'duree_s': 0.0, 'appels': 0, 'jetons_lus': 0, 'jetons_produits': 0}
+                    kinds[c['etape']] = {'etape': c['etape'], 'missions': 0, 'duree_s': 0.0, 'appels': 0, 'jetons_lus': 0,
+                                         'jetons_produits': 0, 'euros': 0.0, 'euros_inconnu': False}
                 row = kinds[c['etape']]
                 row['missions'] += 1
                 row['duree_s'] = round(row['duree_s'] + c['duree_s'], 1)
                 row['appels'] += c['appels']
                 for name in ('jetons_lus', 'jetons_produits'):
                     row[name] = add(row[name], c[name])
+                amounts = paid.get(c['etape'], [])
+                row['euros'] = round(row['euros'] + sum(a for a in amounts if a is not None), 2)
+                # Calls without any amount by step: framing, or a mission recorded per mission only. Unknown, never zero.
+                silent = c['appels'] and (c['etape'] == 'framing' or not spent)
+                row['euros_inconnu'] = row['euros_inconnu'] or None in amounts or bool(silent)
     return {'missions': found, 'absentes': len(wanted) - found, 'etapes': [kinds[k] for k in order],
             'euros': round(euros, 2), 'euros_inconnus': unknown}
 

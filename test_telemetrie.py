@@ -90,24 +90,48 @@ def test_accepted_missions_are_summed_by_kind_free_agents_included_and_unknown_k
             store.update_step(step['id'], duration_s=seconds, state='completed')
     development = store.steps(accepted)[1]
     store.add_call(accepted, development['id'], 'gratuite', 'm-free', 1, 9.0, 100, 40, 'ok', 300)
-    store.add_spent(accepted, 'Gratuite', 0.0)
+    store.add_spent(accepted, 'Gratuite', 0.0, development['id'])
     store.add_call(accepted, development['id'], 'payante', 'm', 2, 9.0, 100, 60, 'ok', 700)
-    store.add_spent(accepted, 'Payante', 0.25)
+    store.add_spent(accepted, 'Payante', 0.25, development['id'])
     store.add_call(refused, store.steps(refused)[1]['id'], 'payante', 'm', 2, 9.0, 100, 999, 'ok', 999)
-    store.add_spent(refused, 'Payante', 3.0)
+    store.add_spent(refused, 'Payante', 3.0, store.steps(refused)[1]['id'])
     found = telemetrie.accepted_costs(store.path, [accepted])
     kinds = {c['etape']: c for c in found['etapes']}
     assert (found['missions'], found['absentes'], found['euros'], found['euros_inconnus']) == (1, 0, 0.25, [])
-    assert kinds['development'] == {'etape': 'development', 'missions': 1, 'duree_s': 30.0, 'appels': 2, 'jetons_lus': 1000, 'jetons_produits': 100}
+    assert kinds['development'] == {'etape': 'development', 'missions': 1, 'duree_s': 30.0, 'appels': 2, 'jetons_lus': 1000, 'jetons_produits': 100,
+                                    'euros': 0.25, 'euros_inconnu': False}
     assert kinds['baseline']['appels'] == 0 and kinds['baseline']['duree_s'] == 30.0
+    assert (kinds['baseline']['euros'], kinds['baseline']['euros_inconnu']) == (0.0, False)
     # An agent that did not give its tokens or its cost: unknown, never zero.
     store.add_call(accepted, development['id'], 'muette', 'm', 1, 9.0, 100, None, 'ok', None)
-    store.add_spent(accepted, 'Muette', None)
+    store.add_spent(accepted, 'Muette', None, development['id'])
     found = telemetrie.accepted_costs(store.path, [accepted, 'disparue'])
     development = {c['etape']: c for c in found['etapes']}['development']
     assert (development['appels'], development['jetons_lus'], development['jetons_produits']) == (3, None, None)
+    assert (development['euros'], development['euros_inconnu']) == (0.25, True)      # the known part, said as such
     assert found['euros_inconnus'] == ['Muette'] and found['absentes'] == 1 and found['missions'] == 1
     assert telemetrie.accepted_costs(store.path, []) == {'missions': 0, 'absentes': 0, 'etapes': [], 'euros': 0.0, 'euros_inconnus': []}
+
+
+def test_euros_are_given_by_kind_of_step_and_an_older_mission_stays_unknown(tmp_path):
+    """Exigence 6 : 0,25 € of work and 0,10 € of checks are two amounts, not one total of 0,35 €."""
+    store = RunStore(tmp_path / 'missions.db')
+    run_id, older = mission(store, 'f1', state='delivered'), mission(store, 'f2', state='delivered')
+    baseline, development = store.steps(run_id)
+    store.add_call(run_id, development['id'], 'payante', 'm', 2, 9.0, 100, 60, 'ok', 700)
+    store.add_spent(run_id, 'Payante', 0.25, development['id'])
+    store.add_call(run_id, baseline['id'], 'payante', 'm', 2, 9.0, 100, 10, 'ok', 100)
+    store.add_spent(run_id, 'Payante', 0.10, baseline['id'])
+    kinds = {c['etape']: c for c in telemetrie.accepted_costs(store.path, [run_id])['etapes']}
+    assert {k: (c['euros'], c['euros_inconnu']) for k, c in kinds.items()} == {'baseline': (0.1, False), 'development': (0.25, False)}
+    # Spending recorded by mission only, as an earlier version did: its steps' euros are unknown, its total stays known.
+    store.add_call(older, store.steps(older)[1]['id'], 'payante', 'm', 2, 9.0, 100, 10, 'ok', 100)
+    store.add_spent(older, 'Payante', 0.40)
+    found = telemetrie.accepted_costs(store.path, [run_id, older])
+    kinds = {c['etape']: c for c in found['etapes']}
+    assert (kinds['development']['euros'], kinds['development']['euros_inconnu']) == (0.25, True)
+    assert (kinds['baseline']['euros'], kinds['baseline']['euros_inconnu']) == (0.1, False)
+    assert found['euros'] == 0.75 and found['euros_inconnus'] == []
 
 
 def test_the_comparison_counts_calls_and_tokens_over_the_same_work(tmp_path):

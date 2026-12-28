@@ -515,15 +515,38 @@ class CoordinationGuiTests(unittest.TestCase):
         cumul = {"missions": 2, "absentes": 0, "euros": 0.25, "euros_inconnus": ["Muette"], "etapes": [
             {"etape": "tests", "missions": 2, "duree_s": 8.0, "appels": 0, "jetons_lus": 0, "jetons_produits": 0},
             {"etape": "planning", "missions": 2, "duree_s": 0.0, "appels": 0, "jetons_lus": 0, "jetons_produits": 0},
-            {"etape": "development", "missions": 2, "duree_s": 30.0, "appels": 2, "jetons_lus": None, "jetons_produits": 1024}]}
+            {"etape": "development", "missions": 2, "duree_s": 30.0, "appels": 2, "jetons_lus": None, "jetons_produits": 1024,
+             "euros": 0.25, "euros_inconnu": True},
+            {"etape": "review", "missions": 2, "duree_s": 9.0, "appels": 1, "jetons_lus": 10, "jetons_produits": 5,
+             "euros": 0.1, "euros_inconnu": False}]}
         with patch.object(service.runs, "runs", return_value=[{"id": k, "state": "delivered"} for k in issues]), \
                 patch.object(service, "_issue", side_effect=lambda run: issues[run["id"]]), \
                 patch("telemetrie.accepted_costs", side_effect=lambda _path, ids: seen.append(ids) or cumul):
             self.assertEqual(service.consommation("p"), [
                 "2 missions acceptées, IA gratuites comprises", "Vérifications : 8 s, sans IA",
-                "Réalisation : 30 s, 2 appels, jetons lus : non communiqués, jetons produits : 1\u202f024",
-                "Euros constatés, par mission et non par étape : 0,25 € ; non vérifiables pour Muette"])
+                "Réalisation : 30 s, 2 appels, jetons lus : non communiqués, jetons produits : 1\u202f024, euros : non communiqués (0,25 € connus)",
+                "Contrôle : 9 s, 1 appel, jetons lus : 10, jetons produits : 5, euros : 0,10 €",
+                "Euros constatés au total : inconnus ; montants connus : 0,25 € ; non communiqués pour Muette"])
         self.assertEqual(seen, [["a", "c"]])      # livrée mais seulement « à vérifier » : jamais comptée
+        # Toute la dépense inconnue : jamais « 0,00 € ».
+        muette = {"missions": 1, "absentes": 0, "euros": 0.0, "euros_inconnus": ["Muette"], "etapes": [
+            {"etape": "development", "missions": 1, "duree_s": 30.0, "appels": 1, "jetons_lus": None, "jetons_produits": None,
+             "euros": 0.0, "euros_inconnu": True}]}
+        with patch.object(service.runs, "runs", return_value=[{"id": "a", "state": "delivered"}]), \
+                patch.object(service, "_issue", return_value="prouvé"), \
+                patch("telemetrie.accepted_costs", return_value=muette):
+            lignes = service.consommation("p")
+        self.assertEqual(lignes[-2:], ["Réalisation : 30 s, 1 appel, jetons lus : non communiqués, jetons produits : non communiqués, euros : non communiqués",
+                                       "Euros constatés au total : inconnus ; non communiqués pour Muette"])
+        self.assertFalse(any("0,00 €" in ligne for ligne in lignes))
+        # Tout connu, IA gratuite comprise : un vrai total.
+        connu = {"missions": 1, "absentes": 0, "euros": 0.0, "euros_inconnus": [], "etapes": [
+            {"etape": "development", "missions": 1, "duree_s": 30.0, "appels": 1, "jetons_lus": 300, "jetons_produits": 40,
+             "euros": 0.0, "euros_inconnu": False}]}
+        with patch.object(service.runs, "runs", return_value=[{"id": "a", "state": "delivered"}]), \
+                patch.object(service, "_issue", return_value="prouvé"), \
+                patch("telemetrie.accepted_costs", return_value=connu):
+            self.assertEqual(service.consommation("p")[-1], "Euros constatés au total : 0,00 €")
         with patch.object(service.runs, "runs", return_value=[]):
             self.assertEqual(service.consommation("p"), ["Aucune mission acceptée"])
         with patch("telemetrie.accepted_costs", side_effect=sqlite3.OperationalError("verrou")), \

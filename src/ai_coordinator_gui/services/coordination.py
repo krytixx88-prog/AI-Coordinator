@@ -2009,19 +2009,29 @@ class CoordinationService:
         if not found["missions"]:
             return ["Aucune mission acceptée", *absentes]
         nombre = lambda n: "non communiqués" if n is None else f"{n:,}".replace(",", "\u202f")
+        somme = lambda e: f"{e:.2f} €".replace(".", ",")
+
+        def euros(montant, inconnu):
+            # Un montant dont une part manque n'est jamais un total : il est dit inconnu, le connu à part.
+            if not inconnu:
+                return somme(montant)
+            return "non communiqués" + (f" ({somme(montant)} connus)" if montant else "")
+
         lignes = [f"{plural(found['missions'], 'mission acceptée')}, IA gratuites comprises"]
         for c in found["etapes"]:
             if not c["duree_s"] and not c["appels"]:
                 continue
             if c["appels"]:
                 jetons = (f"{c['appels']} appel" + ("s" if c["appels"] > 1 else "")
-                          + f", jetons lus : {nombre(c['jetons_lus'])}, jetons produits : {nombre(c['jetons_produits'])}")
+                          + f", jetons lus : {nombre(c['jetons_lus'])}, jetons produits : {nombre(c['jetons_produits'])}"
+                          + f", euros : {euros(c.get('euros') or 0.0, c.get('euros_inconnu', True))}")
             else:
                 jetons = "jetons non mesurés" if c["etape"] == "framing" else "sans IA"
             lignes.append(f"{self.ETAPES.get(c['etape'], c['etape'])} : {c['duree_s']:.0f} s, {jetons}")
-        euros = f"{found['euros']:.2f} €".replace(".", ",")
-        lignes.append(f"Euros constatés, par mission et non par étape : {euros}"
-                      + (f" ; non vérifiables pour {', '.join(found['euros_inconnus'])}" if found["euros_inconnus"] else ""))
+        inconnu = bool(found["euros_inconnus"]) or any(c.get("euros_inconnu") for c in found["etapes"])
+        total = (f"Euros constatés au total : {somme(found['euros'])}" if not inconnu else
+                 "Euros constatés au total : inconnus" + (f" ; montants connus : {somme(found['euros'])}" if found["euros"] else ""))
+        lignes.append(total + (f" ; non communiqués pour {', '.join(found['euros_inconnus'])}" if found["euros_inconnus"] else ""))
         return lignes + absentes
 
     def controle(self, run: dict) -> dict:
