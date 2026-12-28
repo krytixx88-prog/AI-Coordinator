@@ -100,6 +100,7 @@ TEST_TIMEOUT_S = 1200.0
 ACTIVE = ('queued', 'running', 'suspended', 'attention')
 INTEGRATED = ('Résultat ajouté', 'Intégré dans')   # events saying the project has the result
 FINISHED_STEPS = ('completed', 'skipped')
+RELEASING = ('delivered', 'cancelled')      # a previous mission in these states frees the one queued after it (held_by)
 # A waiting mission whose work the project already holds: noted once per conclusion, never a change of its state.
 WAITING = ('attention', 'suspended')
 RECONCILED = 'Rapprochement avec le projet à la version '
@@ -2152,8 +2153,8 @@ class Orchestrator:
             if run['state'] not in ACTIVE:
                 raise ValueError('Cette mission est terminée.')
             if run['state'] == 'queued' and (run['tools'] or {}).get('apres'):
-                prior = self.runs.run(run['tools']['apres'])
-                if prior['state'] not in ('delivered', 'cancelled'):
+                prior = self.held_by(run)
+                if prior is not None:
                     self.runs.update_run(run_id, message=f'En file : démarrera seule après « {prior["title"]} ».')
                     return 'queued'
                 run = self._chain(run)
@@ -3130,12 +3131,26 @@ class Orchestrator:
             pass      # nobody can plan it: the mechanical cut remains
         return None
 
+    def held_by(self, run):
+        """The previous mission a queued one still waits for, else None: the only rule of the queue, asked by execute and
+        by the interface. Delivered or closed (stopped by the user, or closed by settle on a proven presence) frees it;
+        anything else holds it, never a supposition. ValueError when the previous mission cannot be read."""
+        after = (run.get('tools') or {}).get('apres') if run.get('state') == 'queued' else None
+        if not after:
+            return None
+        prior = self.runs.run(after)
+        return None if prior['state'] in RELEASING else prior
+
     def _chain(self, run):
         """A queued mission takes its base when it starts: the previous result, added to the project or not yet."""
         prior = self.runs.run(run['tools']['apres'])
-        joined = prior['state'] == 'cancelled' or self.integrated(prior['id'])
+        added = self.integrated(prior['id'])
+        joined = prior['state'] == 'cancelled' or added
         sha = head(run['root']) if joined else prior['head_sha']
         self.runs.update_run(run['id'], base_sha=sha, head_sha=sha)
+        if prior['state'] == 'cancelled' and not added:
+            self.runs.event(run['id'], f'« {prior["title"]} » a été arrêtée sans que l’application ajoute son travail au projet : '
+                            'cette mission part de l’état actuel du projet.')
         if not joined:
             self.runs.event(run['id'], f'Enchaînée sur le résultat de « {prior["title"]} », pas encore ajouté au projet : '
                             'ajoutez-le avant celui-ci.')
@@ -4281,19 +4296,40 @@ class Orchestrator:
     def settle(self, run_id):
         """Close a stopped run whose work the project already holds, taken up elsewhere. The project is only read; True when closed.
 
-        Only when all its building is done: a run with lots left keeps waiting, even if its first ones were merged."""
+        Only when all its building is done: a run with lots left keeps waiting, even if its first ones were merged. With or
+        without automatic resumption: a resumption would only redo what the project holds. The presence is the ancestry of
+        its version, or the one rapprochement establishes (True only); None or False closes nothing."""
+        def candidate(run, steps):
+            built = [s for s in steps if s['kind'] == 'development']
+            return (run['state'] in WAITING and run['head_sha'] != run['base_sha'] and built
+                    and all(s['state'] in FINISHED_STEPS for s in built))
+
+        run = self.runs.run(run_id)
+        if not candidate(run, self.runs.steps(run_id)):
+            return False      # most waiting missions: no Git reading at all
+        # Read before the lock: rapprochement notes its conclusion under that same lock. Kept by (mission, HEAD).
+        try:
+            found = self.rapprochement(run) or {}
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+            found = {}        # a failed reading is no presence: only the ancestry below can still close it
+        mine = run['head_sha']
         with self.runs.lock(run_id):
             run, steps = self.runs.run(run_id), self.runs.steps(run_id)
-            built = [s for s in steps if s['kind'] == 'development']
-            if (run['state'] not in ('suspended', 'attention') or run['auto_resume'] or run['head_sha'] == run['base_sha']
-                    or not built or any(s['state'] not in FINISHED_STEPS for s in built) or active(run['root'])):
+            if not candidate(run, steps) or active(run['root']):
                 return False
             try:
-                if git(run['root'], 'rev-list', '-1', run['head_sha'], '--not', 'HEAD').strip():
-                    return False
+                ancestry = not git(run['root'], 'rev-list', '-1', run['head_sha'], '--not', 'HEAD').strip()
+                if not ancestry:
+                    top = git(run['root'], 'rev-parse', '--verify', 'HEAD^{commit}').strip()
+                    # The same versions of the project and of the mission as the reading: a later move is read again next time.
+                    if not (found.get('presence') is True and found.get('head') == top and run['head_sha'] == mine):
+                        return False
                 where = git(run['root'], 'branch', '--show-current').strip() or 'votre projet'
             except (ValueError, OSError):
                 return False      # nothing established: the mission keeps waiting
+            if not ancestry:
+                self.runs.event(run_id, 'Présence établie par le rapprochement avec le projet '
+                                f'({found.get("maniere") or "sans précision"}), sans ascendance de sa version.')
             self.runs.event(run_id, f'Intégré dans {where} : le projet contenait déjà ce travail. Mission close.')
             self.runs.update_run(run_id, state='cancelled', finished_at=time.time(),
                                  message='Ce travail est déjà dans votre projet. Il n’y a rien à reprendre.')

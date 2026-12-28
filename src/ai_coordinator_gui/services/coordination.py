@@ -2083,17 +2083,23 @@ class CoordinationService:
                 again = not self.runs.run(run_id)["resumes"]
                 self.runs.update_run(run_id, message="Le travail s'est arrêté sans prévenir.",
                                      resume_at=now if again else None)
+        # Avec ou sans reprise automatique : un travail déjà dans le projet n'est jamais repris, et sa clôture libère la file.
         for run in self.runs.runs(states=("suspended", "attention")):
-            if not run["auto_resume"] and not self.executing(run["id"]):
+            if not self.executing(run["id"]):
                 try:
                     self.engine.settle(run["id"])
                 except (ValueError, RuntimeError, OSError):
                     continue      # occupée ou illisible : revue au prochain passage
         for run in self.runs.runs(states=("queued",)):
-            prior = (run["tools"] or {}).get("apres")
-            if prior and not self.executing(run["id"]) and self.runs.run(prior)["state"] == "delivered":
-                self.start(run["id"], alone=True)
-                resumed.append(run["id"])
+            if not (run["tools"] or {}).get("apres") or self.executing(run["id"]):
+                continue
+            try:
+                if self.engine.held_by(run) is not None:     # la règle du moteur, la même qu'Orchestrator.execute
+                    continue
+            except ValueError:
+                continue      # précédente illisible : rien ne démarre sur une supposition
+            self.start(run["id"], alone=True)
+            resumed.append(run["id"])
         for run in self.runs.runs(states=("suspended",)):
             if run["state"] != "suspended" or not run["auto_resume"] or self.executing(run["id"]):
                 continue
@@ -2663,6 +2669,8 @@ class CoordinationService:
         if state == "running" and not executing:
             return {"kind": "blocage", "title": "Le travail s'est arrêté sans prévenir", "live": False, "action": "Aucune",
                     "lines": ["L'application le relance d'elle-même dans la minute."]}
+        if state == "queued" and not executing and (file := self._file(run)):
+            return file
         if state in ("running", "queued"):
             active = [s for s in steps if s["state"] == "running"]
             if not active:
@@ -2716,7 +2724,8 @@ class CoordinationService:
         if state == "attention":
             rapproche = self.rapprochement(run)
             if dit := self.dit_rapprochement(rapproche):
-                # Le même calcul que _restes et Structure ; la mission n'est ni close ni modifiée sans l'utilisateur.
+                # Le même calcul que _restes et Structure ; l'affichage ne modifie rien. Seul resume_due la clôt (settle), et
+                # seulement quand toutes ses étapes de développement sont terminées.
                 resolue = bool(rapproche.get("resolue")) and not rapproche.get("erreur")
                 titre = "Résolue hors de l'application" if resolue else "Travail déjà dans votre projet"
                 # « Rien n'est à refaire » seulement pour une résolution établie : sinon les écarts restants sont à vérifier.
@@ -2726,6 +2735,32 @@ class CoordinationService:
             return {"kind": "decision", "title": "Votre décision est nécessaire", "live": False,
                     "action": "Votre décision", "lines": [self.decision(run)["situation"]]}
         return {"kind": "fin", "title": "", "live": False, "action": "Aucune", "lines": [message]}
+
+    def _file(self, run: dict) -> dict | None:
+        """Une mission en file que sa précédente retient (Orchestrator.held_by) : elle démarre seule, sans action ni
+        « Reprendre » ; une précédente bloquée dit sa cause et ce qu'elle attend. None sans précédente, ou une fois libérée."""
+        if not (run.get("tools") or {}).get("apres"):
+            return None
+        try:
+            prior = self.engine.held_by(run)
+        except ValueError:
+            return {"kind": "file", "title": "Démarre seule après la mission précédente", "live": False, "action": "Aucune",
+                    "lines": ["La mission précédente est illisible : rien ne démarre sur une supposition."]}
+        if prior is None:
+            return None
+        nom = self.titre(prior)
+        lines = []
+        if prior["state"] in ("suspended", "attention"):
+            # La situation de la précédente, telle que ses propres écrans la disent.
+            vue = self._situation(prior, self.runs.steps(prior["id"]), self.executing(prior["id"]))
+            cause = next((line for line in vue["lines"] if line), "")
+            lines.append(f"« {nom} » est arrêtée" + (f" : {cause}" if cause else "."))
+            lines.append(f"Elle attend : {vue['title']}" + ("." if vue["action"] == "Aucune" else f" (action : {vue['action']})."))
+        elif prior["state"] == "running":
+            lines.append(f"« {nom} » est en cours.")
+        elif prior["state"] == "queued":
+            lines.append(f"« {nom} » est elle-même en file.")
+        return {"kind": "file", "title": f"Démarre seule après « {nom} »", "live": False, "action": "Aucune", "lines": lines}
 
     @staticmethod
     def _suite(steps: list[dict], active: list[dict]) -> str:

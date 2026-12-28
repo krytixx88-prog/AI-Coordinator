@@ -547,6 +547,7 @@ SITUATIONS = [
     ('running', {'kind': 'execution', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),   # no sign of activity
     ('running', {'kind': 'basculement', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
     ('queued', {'kind': 'execution', 'action': 'À démarrer', 'live': False}, 'En attente', 'vigilance'),
+    ('queued', {'kind': 'file', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),       # held by its previous mission
     ('suspended', {'kind': 'attente', 'action': 'Aucune', 'live': False}, 'En attente', 'neutre'),
     ('suspended', {'kind': 'suspension', 'action': 'Reprendre', 'live': False}, 'Suspendue', 'vigilance'),
     ('suspended', {'kind': 'blocage', 'action': 'Reprendre', 'live': False}, 'Bloquée', 'bloque'),
@@ -596,6 +597,80 @@ def test_d66_b_en_cours_only_with_an_observed_activity(state, steps, executing, 
     assert CoordinationService.etat_situation(now) == (shown, sens)
     assert etat_affiche(run, now, False) == (shown, sens)
     assert cadre_mission(run, now)[0] == ('Mission en cours' if sens == 'actif' else 'Mission en attente')
+
+
+@pytest.mark.parametrize('prior, said', [
+    ({'state': 'running'}, '« Avant » est en cours.'),
+    ({'state': 'suspended', 'message': 'Forfait épuisé.', 'resume_at': None, 'waiting': None, 'auto_resume': 0},
+     '« Avant » est arrêtée : Forfait épuisé.'),
+    ({'state': 'suspended', 'message': 'Forfait épuisé.', 'resume_at': 2e9, 'waiting': None, 'auto_resume': 1},
+     '« Avant » est arrêtée : Forfait épuisé.')])
+def test_mission_014_a_queued_mission_says_what_it_waits_for_without_asking_anything(prior, said):
+    """Lot 1, attendu 2: neither « À démarrer » nor « Reprendre » behind a previous mission; a blocked one gives its cause."""
+    from ai_coordinator_gui.views.dashboard_view import cadre_mission
+    from ai_coordinator_gui.views.missions_view import etat_affiche
+    before = {**_en_main('suspended'), 'id': 'p', 'title': 'Avant', 'plan': None, **prior}
+    desk = CoordinationService.__new__(CoordinationService)
+    desk.runs = SimpleNamespace(calls=lambda run_id: [], steps=lambda run_id: [])
+    desk.engine = SimpleNamespace(held_by=lambda run: before)
+    desk.executing = lambda run_id: False
+    run = {**_en_main('queued'), 'plan': None, 'tools': {'apres': 'p'}}
+    now = desk._situation(run, [], False)
+    assert (now['kind'], now['action'], now['title']) == ('file', 'Aucune', 'Démarre seule après « Avant »')
+    assert now['lines'][0] == said
+    if prior['state'] == 'suspended':
+        assert now['lines'][1].startswith('Elle attend : ')
+    assert CoordinationService.etat_situation(now) == ('En attente', 'neutre')
+    assert etat_affiche(run, now, False) == ('En attente', 'neutre')
+    assert cadre_mission(run, now) == ('Mission en attente', 'En attente', 'neutre')
+    # Freed (delivered or closed): the ordinary rendering comes back, the engine starts it on its next pass.
+    desk.engine = SimpleNamespace(held_by=lambda run: None)
+    assert desk._situation(run, [], False)['action'] == 'À démarrer'
+    # An unreadable previous mission frees nothing and is said so.
+    def illisible(run):
+        raise ValueError('Mission inconnue')
+    desk.engine = SimpleNamespace(held_by=illisible)
+    assert 'illisible' in desk._situation(run, [], False)['lines'][0]
+
+
+class _File:
+    """RunStore réduit à ce que resume_due lit : des missions de deux projets."""
+    def __init__(self, *rows):
+        self.rows = {r['id']: r for r in rows}
+
+    def runs(self, project_id=None, states=()):
+        return [dict(r) for r in self.rows.values() if not states or r['state'] in states]
+
+    def run(self, run_id):
+        if run_id not in self.rows:
+            raise ValueError('Mission inconnue')
+        return dict(self.rows[run_id])
+
+
+def test_mission_014_resume_due_starts_a_queue_by_the_rule_of_the_engine_project_by_project():
+    """Attendus 1, 4 et 10: the interface asks Orchestrator.held_by; a blocked mission of A never holds B."""
+    from orchestrator import Orchestrator
+    row = lambda ident, project, state, apres=None: {'id': ident, 'project_id': project, 'state': state, 'auto_resume': 0,
+                                                    'tools': {'apres': apres} if apres else {}, 'title': ident}
+    runs = _File(row('a1', 'A', 'suspended'), row('a2', 'A', 'queued', 'a1'),
+                 row('b1', 'B', 'delivered'), row('b2', 'B', 'queued', 'b1'),
+                 row('c1', 'C', 'cancelled'), row('c2', 'C', 'queued', 'c1'),
+                 row('d2', 'D', 'queued', 'perdue'), row('e1', 'E', 'queued'))
+    closed = []
+    engine = Orchestrator.__new__(Orchestrator)
+    engine.runs, engine.settle = runs, lambda run_id: closed.append(run_id) or False
+    started = []
+    desk = CoordinationService.__new__(CoordinationService)
+    desk._balaye, desk._active, desk.runs, desk.engine = True, set(), runs, engine
+    desk.executing = lambda run_id: False
+    desk.start = lambda run_id, alone=False: started.append(run_id)
+    assert sorted(desk.resume_due(now=1.0)) == ['b2', 'c2']    # delivered or closed; A blocked, D unreadable, E alone
+    assert closed == ['a1']                                     # settle asked first, even without automatic resumption
+    # The previous mission closed by settle (work proven in the project): its queue leaves on the same pass.
+    runs.rows['a1']['auto_resume'] = 1
+    engine.settle = lambda run_id: runs.rows[run_id].update(state='cancelled') or True
+    started.clear()
+    assert 'a2' in desk.resume_due(now=2.0) and 'a2' in started
 
 
 def test_d66_b_an_unreadable_situation_is_never_en_cours():

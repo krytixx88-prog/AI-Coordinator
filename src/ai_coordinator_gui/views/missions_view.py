@@ -649,7 +649,8 @@ class MissionsView(QWidget):
         self.wait_text.setText(waiting)
         self.wait_text.setVisible(bool(waiting))
         self.wait_off.setVisible(bool(waiting and service.planned_control(run["id"])))
-        shown = {"manual": bool(planned), "resume": needs_user or state == "queued", "commands": needs_user,
+        # Une mission que sa précédente retient démarre seule : « Reprendre » ne lui est pas proposé.
+        shown = {"manual": bool(planned), "resume": needs_user or state == "queued" and current["kind"] != "file", "commands": needs_user,
                  "force": state == "attention",
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
