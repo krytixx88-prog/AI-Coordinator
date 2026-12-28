@@ -82,3 +82,48 @@ Fournisseur (entité, licence, confidentialité)
 4. **P3 — Local sans quota** : qualifier `llama-server` / LM Studio via `openai_gateway.py` comme renfort d'Ollama.
 5. **P4 — Cloud gratuit encadré** : qualifier OpenRouter `:free` (`free_only=True`) et Cloudflare Workers AI (modèles gratuits uniquement) avec accord utilisateur pour toute clé stockée hors dépôt.
 6. **P5 — Standardisation outils/agents** : évaluer MCP (outils locaux déterministes) et A2A (délégation inter-agents) en lot post-S4.
+
+---
+
+## 7. Mise à jour du socle — Inventaire étendu, délégation native et couverture exhaustive
+
+État au **28 décembre 2026** (suite de `1de3701`) :
+- `ressources_ia.json` : **46 accès**, **39 fournisseurs**, **46 agents**, **13 modèles** (`ressources.verifier()` : **0 erreur**).
+  - Répartition interfaces : `cli: 16`, `local: 10`, `application: 4`, `api: 13`, `gateway: 1`, `mcp: 1`, `a2a: 1`.
+  - Répartition états : `raccordee: 5`, `raccordable: 10`, `etude: 25`, `incompatible: 6`.
+  - Quotas partagés avérés : `anthropic-claude` (`claude`, `claude-app`), `openai-chatgpt` (`codex`, `chatgpt`).
+
+### 7.1 Capacités natives de délégation et sous-agents (vérifié le 28/12/2026)
+
+| Ressource | Délégation native | Détail vérifié | Source officielle |
+|---|---|---|---|
+| **Claude Code** | **Oui** | Sous-agents (`Agent`, ex-`Task`), équipes d'agents (`agent-teams`) et workflows dynamiques. | [code.claude.com/docs/en/sub-agents](https://code.claude.com/docs/en/sub-agents) |
+| **OpenAI Codex** | **Oui** | Sous-agents parallèles (modes CLI/Ultra). | [learn.chatgpt.com/docs/models](https://learn.chatgpt.com/docs/models) |
+| **OpenCode** | **Oui** | Agent MIT **200+ fournisseurs** (Ollama local, modèles gratuits Zen, pont Claude) ; sous-agents natifs avec `permission: subagent`. *Attention* : certains anciens modèles gratuits pouvaient réutiliser les données. | [opencode.ai/docs/agents/](https://opencode.ai/docs/agents/) |
+| **Goose (AAIF)** | **Oui** | Core Rust Apache-2.0, 85+ fournisseurs, 70+ extensions MCP, sous-agents internes. | [goose-docs.ai/docs/guides/context-engineering/subagents/](https://goose-docs.ai/docs/guides/context-engineering/subagents/) |
+| **Protocole A2A** | **Oui (standard)** | Standard ouvert Linux Foundation (v1.0 mars 2026) pour délégation inter-agents. | [a2a-protocol.org/latest/](https://a2a-protocol.org/latest/) |
+
+### 7.2 Cohérence gratuité stricte vs futures autorisations plafonnées (S2)
+
+Implémentée dans `openai_gateway.classify_billing()` (sans assouplir les protections actuelles) :
+- `local_free` : serveur loopback (`127.0.0.1`, `localhost`, `::1`) — aucune facturation API.
+- `verified_free` : variante explicitement gratuite (ex. OpenRouter `openrouter/free` ou `:free`).
+- `refused_paid` : accès `mode == 'payant'` **sans** plafond positif explicite (`spend_cap_eur`).
+- `unknown_risk` : hôte distant compatible OpenAI sans preuve de gratuité — **refusé par défaut** en mode gratuit strict. *La compatibilité OpenAI ne prouve jamais la gratuité.*
+- `capped_authorized` : préparé pour les futures autorisations explicites plafonnées de **S2** (`spend_cap_eur > 0`), jamais activé automatiquement.
+
+### 7.3 Matrice de couverture des exigences
+
+| Exigence | Statut | Preuve / Fichier | Restant |
+|---|---|---|---|
+| Audit de l'existant | **Fait** | §1 de ce document | — |
+| Inventaire enrichi (> 39 accès) | **Fait (46 accès)** | `ressources_ia.json` + `ressources.py` | Enrichir les modèles détaillés des fiches `raccordable` à la qualification |
+| Cartographie fournisseurs/modèles/agents/passerelles + OpenCode | **Fait** | §2, §3, §7.1 | — |
+| Découverte dynamique et déduplication | **Fait (Linux)** | `openai_gateway.discover_and_deduplicate()` | Brancher à l'actualisation périodique de `Releve` après S4 |
+| Quotas partagés | **Fait (schéma + avérés)** | `ressources.groupes_quota()` | Propager l'état de quota partagé dans `AgentPool` après S2 |
+| Analyse délégation native | **Fait** | §7.1 | Exposer la délégation dans la planification après S2/S3 |
+| Pont universel `AgentPool` | **Préparé (non invasif)** | `gateway_agent_bridge.py` | Enregistrer dans `agents.ADAPTERS` après stabilisation S2/S4 |
+| Garantie de gratuité / compatibilité OpenAI ≠ gratuité | **Fait (Linux)** | `openai_gateway.classify_billing()` | — |
+| Cohérence avec futures dépenses plafonnées S2 | **Fait (contrat)** | `classify_billing(..., spend_cap_eur=...)` | Implémenter l'accord utilisateur et le compteur cumulé dans S2 |
+| Qualification réelle Windows / MXC | **En attente Windows** | `scripts/qualifier-agents.ps1 -RunLive` | Exécution locale par Claude / utilisateur |
+| Mission réelle sans Claude ni Codex | **Non démontrée** | — | Après qualification réelle d'Antigravity / OpenCode / Ollama |

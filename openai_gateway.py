@@ -74,18 +74,82 @@ def validate_base_url(base_url: str, *, allow_remote: bool = False) -> str:
     return raw
 
 
-def check_free_model(base_url: str, model: str, *, free_only: bool = True) -> None:
-    """Guard against accidental paid model calls on multi-model routers like OpenRouter."""
+def classify_billing(base_url: str, model: str, *, sheet_mode: str | None = None,
+                     spend_cap_eur: float | None = None) -> tuple[str, str]:
+    """Classify billing safety of a gateway call.
+
+    Technical OpenAI compatibility NEVER proves zero billing.
+    Prepares coherence with future S2 explicit capped-spend authorizations
+    while preserving strict default refusal when no positive cap is granted.
+    """
+    host = (urllib.parse.urlparse(base_url).hostname or '').lower()
+    if _is_loopback(host):
+        return 'local_free', 'Serveur local (loopback) : aucune facturation API.'
+    if host.endswith('openrouter.ai') and (model == 'openrouter/free' or model.endswith(':free')):
+        return 'verified_free', 'Variante OpenRouter explicitement gratuite (:free / openrouter/free).'
+    if sheet_mode == 'payant':
+        if spend_cap_eur is not None and spend_cap_eur > 0:
+            return 'capped_authorized', f'Ressource payante autorisée sous plafond explicite ({spend_cap_eur:.2f} €).'
+        return 'refused_paid', 'Ressource payante refusée sans plafond explicite autorisé.'
+    if spend_cap_eur is not None and spend_cap_eur > 0:
+        return 'capped_authorized', f'Coût non garanti gratuit, autorisé sous plafond explicite ({spend_cap_eur:.2f} €).'
+    return 'unknown_risk', 'Compatibilité OpenAI ≠ gratuité : facturation non écartée sur cet hôte distant.'
+
+
+def check_free_model(base_url: str, model: str, *, free_only: bool = True,
+                     sheet_mode: str | None = None, spend_cap_eur: float | None = None) -> None:
+    """Guard against accidental paid model calls on multi-model routers or unverified remote endpoints."""
     if not free_only:
+        return
+    status, reason = classify_billing(base_url, model, sheet_mode=sheet_mode, spend_cap_eur=spend_cap_eur)
+    if status in ('local_free', 'verified_free', 'capped_authorized'):
         return
     host = (urllib.parse.urlparse(base_url).hostname or '').lower()
     if host.endswith('openrouter.ai'):
-        if model != 'openrouter/free' and not model.endswith(':free'):
-            raise GatewayError(
-                'cost',
-                f'Modèle OpenRouter non garanti gratuit refusé : {model}. '
-                'Utilisez openrouter/free ou un identifiant se terminant par :free.',
-            )
+        raise GatewayError(
+            'cost',
+            f'Modèle OpenRouter non garanti gratuit refusé : {model}. '
+            'Utilisez openrouter/free ou un identifiant se terminant par :free.',
+        )
+    raise GatewayError('cost', f'Appel distant refusé (mode gratuit strict) : {reason}')
+
+
+def discover_and_deduplicate(adapters: list['OpenAICompatibleAdapter']) -> dict:
+    """Discover models across multiple gateways and deduplicate identical endpoint/model pairs.
+
+    Returns {'models': [...], 'duplicates': [...], 'errors': {...}}.
+    """
+    seen: dict[tuple[str, str], str] = {}
+    models: list[dict] = []
+    duplicates: list[dict] = []
+    errors: dict[str, str] = {}
+    for adapter in adapters:
+        parsed = urllib.parse.urlparse(adapter.base_url)
+        endpoint_key = f'{(parsed.hostname or "").lower()}:{parsed.port or (443 if parsed.scheme == "https" else 80)}'
+        try:
+            offered = adapter.discover_models()
+        except GatewayError as exc:
+            errors[adapter.config.id] = str(exc)
+            continue
+        for model_id in offered:
+            key = (endpoint_key, model_id)
+            if key in seen:
+                duplicates.append({
+                    'endpoint': endpoint_key,
+                    'model': model_id,
+                    'kept': seen[key],
+                    'duplicate_of': adapter.config.id,
+                })
+                continue
+            seen[key] = adapter.config.id
+            billing, _ = classify_billing(adapter.base_url, model_id)
+            models.append({
+                'adapter_id': adapter.config.id,
+                'endpoint': endpoint_key,
+                'model': model_id,
+                'billing': billing,
+            })
+    return {'models': models, 'duplicates': duplicates, 'errors': errors}
 
 
 @dataclass(frozen=True)

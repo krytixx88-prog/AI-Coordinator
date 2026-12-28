@@ -153,3 +153,63 @@ def test_gateway_safety_guards():
     # Secret redaction
     err = openai_gateway.GatewayError('auth', 'Authorization: Bearer SECRET_XYZ_999 failed')
     assert 'SECRET_XYZ_999' not in str(err)
+
+
+def test_real_referentiel_extended_inventory_and_shared_quotas():
+    summary = ressources.synthese()
+    assert summary['total_acces'] >= 46
+    assert summary['total_fournisseurs'] >= 39
+    assert 'anthropic-claude' in summary['quotas_partages']
+    assert 'openai-chatgpt' in summary['quotas_partages']
+    assert summary['quotas_partages']['anthropic-claude'] == ['claude', 'claude-app']
+    assert summary['quotas_partages']['openai-chatgpt'] == ['chatgpt', 'codex']
+
+
+def test_classify_billing_distinguishes_free_unknown_and_s2_capped():
+    assert openai_gateway.classify_billing('http://127.0.0.1:11434/v1', 'qwen3:8b')[0] == 'local_free'
+    assert openai_gateway.classify_billing('https://openrouter.ai/api/v1', 'openrouter/free')[0] == 'verified_free'
+    assert openai_gateway.classify_billing('https://openrouter.ai/api/v1', 'qwen/qwen3:free')[0] == 'verified_free'
+    assert openai_gateway.classify_billing('https://api.example.com/v1', 'm')[0] == 'unknown_risk'
+    assert openai_gateway.classify_billing('https://api.example.com/v1', 'm', sheet_mode='payant')[0] == 'refused_paid'
+    assert openai_gateway.classify_billing(
+        'https://api.example.com/v1', 'm', sheet_mode='payant', spend_cap_eur=5.0
+    )[0] == 'capped_authorized'
+
+    with pytest.raises(openai_gateway.GatewayError, match='gratuit strict'):
+        openai_gateway.check_free_model('https://api.example.com/v1', 'some-model', free_only=True)
+
+
+def test_discover_and_deduplicate_removes_shared_endpoint_duplicates(mock_gateway_url):
+    a1 = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(id='gw-primary', base_url=mock_gateway_url, model='model-a')
+    )
+    a2 = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(id='gw-alias', base_url=mock_gateway_url, model='model-a')
+    )
+    res = openai_gateway.discover_and_deduplicate([a1, a2])
+    assert len(res['models']) == 2
+    assert len(res['duplicates']) == 2
+    assert all(d['kept'] == 'gw-primary' for d in res['duplicates'])
+    assert res['errors'] == {}
+
+
+def test_gateway_pool_agent_bridge_contract(mock_gateway_url):
+    import gateway_agent_bridge
+
+    adapter = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(id='local-gw', base_url=mock_gateway_url, model='model-a')
+    )
+    agent = gateway_agent_bridge.GatewayPoolAgent(adapter, label='Local GW', level=0)
+    st = agent.status()
+    assert st.ready is True
+    assert agent.local is True
+    assert agent.can_write is False
+
+    text, structured, cost, usage = agent.run('hello', mode='read')
+    assert text == 'OK:hello'
+    assert structured is None
+    assert cost == 0.0
+    assert usage['model'] == 'model-a'
+
+    with pytest.raises(openai_gateway.GatewayError, match='lecture seule'):
+        agent.run('modify file', mode='write')
