@@ -795,6 +795,61 @@ def test_a_replacement_in_pause_keeps_the_provenance_of_unchanged_commands(tmp_p
     assert run['tools'] == {}                                   # nothing invented for an older mission
 
 
+@pytest.mark.parametrize('commands, tools, expected', [
+    ([['auto']], {}, 'automatique'),
+    ([['auto']], None, 'automatique'),
+    ([SUGGEREE], {'commandes_personnelles': False}, 'automatique'),
+    ([SUGGEREE], {'commandes_personnelles': True}, 'personnelle'),
+    ([SUGGEREE], {}, 'inconnue'),
+    ([SUGGEREE], None, 'inconnue'),
+    ([], {}, 'inconnue'),
+    ([SUGGEREE], {'commandes_personnelles': 'oui'}, 'inconnue'),
+    ([SUGGEREE], {'commandes_personnelles': 0}, 'inconnue'),
+])
+def test_the_provenance_of_the_commands_has_one_rule(commands, tools, expected):
+    run = {'commands': commands, 'tools': tools}
+    assert orchestrator._provenance(run) == expected
+    assert orchestrator._automatic(run) is (expected == 'automatique')
+
+
+def test_an_old_auto_mission_without_mark_stays_automatic_and_is_never_said_kept(tmp_path, monkeypatch):
+    found = []
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: found.append(root) or [list(SUGGEREE)])
+    run, tried = {'id': 'r', 'root': str(tmp_path), 'commands': [['auto']], 'tools': {}}, []
+    stand_in, events = engine_stand_in(run, tried)
+    assert orchestrator._provenance(run) == 'automatique'
+    orchestrator.Orchestrator._probe_in(stand_in, None, run, tmp_path, [['mon-outil']], [], None, None)
+    assert run['commands'] == [['auto']] and not found
+    assert not any('sans remplacement' in e for e in events)
+
+
+def test_a_proposed_command_kept_in_pause_stays_replaceable(tmp_path, monkeypatch):
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [list(SUGGEREE)])
+    proposed = [['mon-python', '-m', 'pytest', '-q']]
+    run = {'id': 'r', 'root': str(tmp_path), 'state': 'suspended', 'commands': proposed,
+           'tools': {'commandes_personnelles': False}}
+    stand_in, events = engine_stand_in(run, [])
+    orchestrator.Orchestrator.set_commands(stand_in, 'r', proposed)
+    assert run['tools']['commandes_personnelles'] is False
+    orchestrator.Orchestrator._probe_in(stand_in, None, run, tmp_path, proposed, [], None, None)
+    assert run['commands'] == [SUGGEREE] and any('ne fonctionne pas' in e for e in events)
+    assert not any('sans remplacement' in e for e in events)
+
+
+def test_an_old_mission_kept_as_is_in_pause_is_still_never_swapped(tmp_path, monkeypatch):
+    found = []
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: found.append(root) or [list(SUGGEREE)])
+    old = [['mon-outil', '--rapide']]
+    run = {'id': 'r', 'root': str(tmp_path), 'state': 'suspended', 'commands': old, 'tools': {}}
+    stand_in, events = engine_stand_in(run, [])
+    orchestrator.Orchestrator.set_commands(stand_in, 'r', old)
+    assert run['tools'] == {}
+    results = orchestrator.Orchestrator._probe_in(stand_in, None, run, tmp_path, old, [], None, None)
+    assert [r['status'] for r in results] == ['failed'] and not found and run['commands'] == old
+    kept = [e for e in events if 'sans remplacement' in e]
+    assert kept and 'faute de savoir' in kept[0] and 'Suspendez la mission pour la modifier' in kept[0]
+
+
 # Applying the decision: real planning and comparison methods, supplied Git and command results only.
 
 PREVISION = {'lots': ['Corriger le calcul de la somme dans calc.py et conserver les résultats déjà justes.'],

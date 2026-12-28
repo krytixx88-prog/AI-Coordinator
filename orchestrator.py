@@ -1456,12 +1456,18 @@ def _diff_choice(folder, raw):
     return choisir_tests(folder, files)
 
 
+def _provenance(run):
+    """'automatique', 'personnelle' or 'inconnue': who chose the recorded test commands.
+    The only reader of the mark: missing or damaged, it never allows a replacement."""
+    mark = (run.get('tools') or {}).get('commandes_personnelles')
+    if run.get('commands') == [AUTO] or mark is False:
+        return 'automatique'
+    return 'personnelle' if mark is True else 'inconnue'
+
+
 def _automatic(run):
     # Une mission ancienne ne donne pas l'autorisation de remplacer une commande déjà choisie.
-    commands = run.get('commands')
-    if commands and commands != [['auto']] and 'commandes_personnelles' not in (run.get('tools') or {}):
-        return False
-    return run['commands'] == [AUTO] or (run['tools'] or {}).get('commandes_personnelles') is False
+    return _provenance(run) == 'automatique'
 
 
 def _test_path(folder, name):
@@ -1523,7 +1529,7 @@ def verification_detail(run, results, *, before=False, skipped=''):
     if choice:
         lines.append(('Prévision — ' if before else 'Sélection — ') + choice['raison'])
     elif run['commands']:
-        lines.append('Commandes personnelles conservées.' if tools.get('commandes_personnelles')
+        lines.append('Commandes personnelles conservées.' if _provenance(run) == 'personnelle'
                      else 'Commandes enregistrées, portée non établie.')
     if skipped:
         lines.append(skipped)
@@ -2179,15 +2185,18 @@ class Orchestrator:
             return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
 
     def _probe_in(self, box, run, folder, commands, tools, control, watch):
-        # A command the user chose is theirs: never swapped behind their back. Without that mark, as before.
-        mine = bool((run['tools'] or {}).get('commandes_personnelles'))
-        choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
+        # Only a command the application proposed may be swapped. The user's, or one of unknown origin, stays as it is.
+        origin = _provenance(run)
+        choice = (run['tools'] or {}).get('selection') if origin == 'automatique' else None
         results, found = usable(run['root'], commands, lambda words: self._sure(run, folder, words, control, watch, box=box),
-                                swap=run['commands'] != [AUTO] and not mine,
+                                swap=run['commands'] != [AUTO] and origin == 'automatique',
                                 select=lambda other: _targeted(folder, other, choice))
-        if mine and not all(map(works, results)):
+        if origin != 'automatique' and not all(map(works, results)):
             self.runs.event(run['id'], 'La commande de tests que vous avez choisie ne démarre pas : elle est conservée telle '
-                                       'quelle, sans remplacement. Suspendez la mission pour la modifier.')
+                                       'quelle, sans remplacement. Suspendez la mission pour la modifier.'
+                            if origin == 'personnelle' else
+                            'La commande de tests enregistrée ne démarre pas : elle est conservée telle quelle, sans '
+                            'remplacement, faute de savoir qui l’a choisie. Suspendez la mission pour la modifier.')
         if found:
             self.runs.update_run(run['id'], commands=found)
             self.runs.event(run['id'], 'La commande de tests enregistrée ne fonctionne pas : celle du projet, '
@@ -2970,7 +2979,7 @@ class Orchestrator:
         # The whole suite was the form stopped, the related tests had passed: only the whole suite runs again.
         whole = set() if again is None else {r['command'] for r in self._cut(run) if not r.get('partial')}
         before = {r['command']: r for r in run['baseline'] or []}
-        legacy = not _automatic(run) and 'commandes_personnelles' not in (run['tools'] or {})
+        legacy = _provenance(run) == 'inconnue'
         choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
         for argv in commands:
             if again is not None and ' '.join(argv) not in again:
@@ -3134,7 +3143,7 @@ class Orchestrator:
             record([], 'Aucune commande de vérification autorisée, résultat non testé.')
             return
         unchanged = run['head_sha'] == run['base_sha']
-        if not unchanged and (_automatic(run) or 'commandes_personnelles' in (run['tools'] or {})):
+        if not unchanged and _provenance(run) != 'inconnue':
             unchanged = self._test_diff(self._repo(run_id), run['base_sha'], run['head_sha']) == ''
         if unchanged:
             record([r for r in run['baseline'] or [] if r['status'] != 'ready'],
