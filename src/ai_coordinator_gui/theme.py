@@ -39,8 +39,6 @@ PALETTE = {
     "status_ok": "#78C6A0",
     "status_alert": "#E47878",
     "status_wait": "#D9AC63",
-    "status_fix": "#DF9259",
-    "status_hold": "#ABA8B6",
     # Alias sémantiques rétrocompatibles
     "success_fg": "#78C6A0",
     "success_bg": "#20322B",

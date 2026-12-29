@@ -97,6 +97,17 @@ class CoordinationGuiTests(unittest.TestCase):
             row.update_step({**step, "detail": detail}, "AI Coordinator", 1)
             self.assertEqual(row.status.text(), expected)
 
+    def test_d66_une_etape_terminee_est_verte_et_sans_sens_reste_grise(self) -> None:
+        from ai_coordinator_gui.theme import PALETTE
+        from ai_coordinator_gui.views.missions_view import StepRow
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        base = {"title": "Tests", "agent": "local", "attempts": 1, "detail": None}
+        for state, shown, teinte in (("completed", "Terminé", "status_ok"), ("pending", "À venir", "text_secondary"),
+                                     ("skipped", "Non nécessaire", "text_muted"), ("running", "En cours", "text_secondary")):
+            row.update_step({**base, "state": state}, "AI Coordinator", 1, live=False)
+            self.assertEqual((row.status.text(), row.status.styleSheet()), (shown, f"color: {PALETTE[teinte]};"), state)
+
     def test_une_etape_interrompue_n_est_pas_a_venir(self) -> None:
         from ai_coordinator_gui.views.missions_view import StepRow
         row = StepRow()
@@ -157,6 +168,25 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(any(t.startswith("1.  Réécrire add\n2.  Vérifier") for t in textes), textes)
         self.assertTrue(any(t.endswith("Aucune décision supplémentaire.") for t in textes))
         self.view._afficher()
+
+    def test_d66_les_textes_ia_s_affichent_sans_marques_markdown(self) -> None:
+        from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        self.questions = []
+        self.envoyer("Rends add plus claire")
+        payload = self.view._dernier["payload"]
+        payload["objective"] = "## Objectif\n**Clarifier** `add`"
+        payload["proposal"] = ["- Réécrire **add**", "1. Vérifier [la doc](https://exemple.test)"]
+        page = QWidget()
+        self.addCleanup(page.deleteLater)
+        self.view._proposition(QVBoxLayout(page), self.view._dernier, self.vm.coordination)
+        textes = [w.text() for w in page.findChildren(QLabel)]
+        self.assertTrue(any("Objectif\nClarifier add" in t for t in textes), textes)
+        self.assertTrue(any("• Réécrire add" in t for t in textes), textes)
+        self.assertTrue(any("Vérifier la doc" in t for t in textes), textes)
+        for t in textes:
+            self.assertNotIn("**", t)
+            self.assertNotIn("`", t)
+            self.assertNotIn("](https://", t)
 
     def test_la_page_garde_les_memes_reperes_de_la_saisie_a_la_reponse(self) -> None:
         view, etat = self.view, lambda: next((r.text() for r in self.view._reperes if "border" in r.styleSheet()), "")

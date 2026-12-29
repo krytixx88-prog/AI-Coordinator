@@ -210,8 +210,8 @@ class StepRow(QWidget):
         self.said.setVisible(bool(explication))
         self.mark.show_state(live and step["state"] == "running", color, mark)
         self.status.setText(text)
-        plain = color in ("status_ok", "text_secondary", "text_muted")
-        self.status.setStyleSheet(f"color: {PALETTE['text_secondary' if plain else color]};")
+        # D66 : gris pour un état neutre ou sans suite, vert pour une réussite confirmée (« Terminé »).
+        self.status.setStyleSheet(f"color: {PALETTE[color]};")
         self.title.setText(step["title"])
         who = agent if step["agent"] or step["state"] != "skipped" else ""
         self.agent.setText(" · ".join(filter(None, (
@@ -779,19 +779,19 @@ class MissionsView(QWidget):
                 self._trust = None if self._run_id != run_id else self._trust
                 return
             self._trust = (run_id, found)
-            self.trust_text.setText(found["resume"])
+            self.trust_text.setText(sans_balises(found["resume"]))
             self.trust_text.setStyleSheet(f"color: {PALETTE['danger_fg']};" if found["bloque"] else "")
             self.trust.clear_body()
             if not found["bloque"]:
-                self.trust.body_layout.addWidget(label(found["resume"], "subtitle"))
+                self.trust.body_layout.addWidget(label(sans_balises(found["resume"]), "subtitle"))
             order = list(LEVELS)
             for point in sorted(found["points"], key=lambda p: order.index(p["niveau"])):
                 word, tone = LEVELS[point["niveau"]]
                 if point["niveau"] == "critique" and point.get("accord"):
                     tone = "status_wait"      # à corriger, mais levable par votre accord : ne bloque pas
-                claim = label(f"{word} · {point['constat']}")
+                claim = label(f"{word} · {sans_balises(point['constat'])}")
                 claim.setStyleSheet(f"color: {PALETTE[tone]};")
-                proof = label(point["preuve"], "muted")
+                proof = label(sans_balises(point["preuve"]), "muted")
                 for text in (claim, proof):
                     text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                     self.trust.body_layout.addWidget(text)

@@ -489,11 +489,26 @@ def test_d66_a_situation_takes_its_colour_from_its_facts(now, sens):
 
 
 def test_d66_one_icon_per_meaning_and_no_orange_state():
-    from ai_coordinator_gui.theme import SENS, TONS
+    from ai_coordinator_gui.theme import PALETTE, SENS, TONS
     assert len({icone for _, icone, _ in SENS.values()}) == len(SENS)
     assert {famille for *_, famille in SENS.values()} == {'neutral', 'running', 'success', 'warning', 'danger'}
-    assert 'status_fix' not in {teinte for teinte, *_ in SENS.values()} and set(TONS.values()) <= set(SENS)
+    assert {teinte for teinte, *_ in SENS.values()} == {'text_secondary', 'accent', 'status_ok', 'status_wait', 'status_alert'}
+    assert {'status_fix', 'status_hold'}.isdisjoint(PALETTE)
+    assert set(TONS.values()) <= set(SENS)
     assert {'set', 'fix'}.isdisjoint(TONS) and {t for _, t in method.ITEM_STATES.values()} <= set(TONS)
+
+
+def test_d66_markdown_is_shown_as_text_never_as_raw_markup():
+    from ai_coordinator_gui.views.scoping_view import sans_balises
+    assert sans_balises('**Ce qui est signalé :** `x` vaut 2**3**2 et 2 ** 3') == 'Ce qui est signalé : x vaut 232 et 2 ** 3'
+    assert sans_balises('# Titre\n## Sous-titre') == 'Titre\nSous-titre'
+    assert sans_balises('- premier\n* second\n1. garde son ordre') == '• premier\n• second\n1. garde son ordre'
+    assert sans_balises('Voir [la doc](https://exemple.test/x).') == 'Voir la doc.'
+    assert sans_balises('```python\nprint(1)\n```') == 'print(1)\n'
+    assert sans_balises('Un *italique* et _autre_ restent lisibles ; 2 * 3 et snake_case intacts') == \
+        'Un italique et autre restent lisibles ; 2 * 3 et snake_case intacts'
+    assert sans_balises('~~barré~~ et __gras__') == 'barré et gras'
+    assert sans_balises('> citation') == 'citation'
 
 
 def test_d66_origins_are_grey_and_a_validation_is_green():

@@ -183,15 +183,18 @@ class TestGuiV03Contracts(unittest.TestCase):
         self.assertEqual(PALETTE["status_ok"], "#78C6A0")
         self.assertEqual(PALETTE["status_alert"], "#E47878")
         self.assertEqual(PALETTE["status_wait"], "#D9AC63")
-        self.assertEqual(PALETTE["status_fix"], "#DF9259")
-        self.assertEqual(PALETTE["status_hold"], "#ABA8B6")
-        # D66 : ces deux teintes subsistent dans la palette, mais aucun état ne s'affiche plus en orange.
+        # D66 : cinq teintes d'état seulement ; l'orange et le gris-violet quittent la palette.
+        self.assertNotIn("status_fix", PALETTE)
+        self.assertNotIn("status_hold", PALETTE)
         from ai_coordinator_gui.theme import SENS
         from ai_coordinator_gui.theme import etat_etape
         from ai_coordinator_gui.views.missions_view import LEVELS, STEP_STATES
         from ai_coordinator_gui.views.structure_view import TONES
-        etats = {t for t, *_ in SENS.values()} | {t for _, t in TONES.values()} | {t for _, t in LEVELS.values()}
-        self.assertFalse(etats & {"status_fix", "status_hold"}, etats)
+        teintes = {t for t, *_ in SENS.values()}
+        etats = teintes | {t for _, t in TONES.values()} | {t for _, t in LEVELS.values()}
+        self.assertEqual(teintes, {"text_secondary", "accent", "status_ok", "status_wait", "status_alert"})
+        self.assertNotIn("status_fix", etats)
+        self.assertNotIn("status_hold", etats)
         # Une seule règle : les étapes et les points de fiabilité tirent icône et teinte du même sens.
         self.assertEqual((STEP_STATES["completed"], STEP_STATES["running"]), (etat_etape("reussi", "Terminé"), etat_etape("actif", "En cours")))
         self.assertEqual({k: t for k, (_, t) in LEVELS.items()},
@@ -219,7 +222,7 @@ class TestGuiV03Contracts(unittest.TestCase):
         from pathlib import Path
 
         from ai_coordinator_gui.theme import contrast
-        for front in ("text_primary", "text_secondary", "text_muted", "accent", "status_ok", "status_alert", "status_wait", "status_fix", "status_hold"):
+        for front in ("text_primary", "text_secondary", "text_muted", "accent", "status_ok", "status_alert", "status_wait"):
             for back in ("bg_canvas", "bg_surface", "bg_elevated", "bg_input"):
                 self.assertGreaterEqual(contrast(PALETTE[front], PALETTE[back]), 4.5, (front, back))
         for front, back in (("nav_active", "bg_selection"), ("text_primary", "bg_selection"), ("on_primary", "primary")):

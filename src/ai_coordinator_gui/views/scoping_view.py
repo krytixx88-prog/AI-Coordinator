@@ -124,8 +124,22 @@ PHRASES = re.compile(r"(?<=[^\W\d][.!?])\s+(?=[A-ZÉÈÊÀÂÎÔÇ«`(])|(?<=[)�
 
 
 def sans_balises(text: str) -> str:
-    """Le texte d'une IA sans ses marques de mise en forme, qui s'afficheraient telles quelles."""
-    return re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"\1", text).replace("`", "")
+    """Le texte d'une IA sans ses marques de mise en forme, qui s'afficheraient telles quelles.
+
+    Les opérateurs entourés d'espaces (« 2 ** 3 ») restent intacts ; les balises Markdown
+    courantes (titres, listes, liens, blocs de code, gras, italique, barré) sont retirées.
+    """
+    text = re.sub(r"(?m)^[ \t]*```[^\n]*\n?", "", text)              # blocs de code : garder le contenu
+    text = re.sub(r"!?\[([^\]]+)\]\([^)]+\)", r"\1", text)           # [libellé](adresse) : garder le libellé
+    text = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+", "", text)          # titres
+    text = re.sub(r"(?m)^([ \t]*)[-*+][ \t]+", r"\1• ", text)        # listes à puces
+    text = re.sub(r"(?m)^[ \t]*>[ \t]?", "", text)                   # citations
+    text = re.sub(r"~~(?=\S)([^\n]+?)(?<=\S)~~", r"\1", text)        # barré
+    text = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"\1", text)        # gras
+    text = re.sub(r"(?<!\w)__(?=\S)([^\n]+?)(?<=\S)__(?!\w)", r"\1", text)
+    text = re.sub(r"(?<![\w*])\*(?![\s*])([^\n]+?)(?<![\s*])\*(?![\w*])", r"\1", text)      # italique
+    text = re.sub(r"(?<!\w)_(?![\s_])([^\n]+?)(?<![\s_])_(?!\w)", r"\1", text)
+    return text.replace("`", "")
 
 
 def phrase(text: str, limit: int = 220) -> str:
@@ -472,7 +486,7 @@ class ScopingView(QWidget):
                 column.addWidget(bulle)
             if index < len(chain) - 1 or self._envoye:
                 old = CollapsibleTechPanel("Proposition précédente")
-                old.set_entries({"Objectif": cadrage["payload"]["objective"]})
+                old.set_entries({"Objectif": sans_balises(cadrage["payload"]["objective"])})
                 column.addWidget(old)
             else:
                 self._proposition(column, cadrage, service)
@@ -511,8 +525,8 @@ class ScopingView(QWidget):
         column.addWidget(rule)
         lots = payload.get("lots") or []
         seul = re.sub(r"^\s*(?:étape\s+)?\d+\s*[.):]\s*", "", service.lot_title(lots[0]), flags=re.I) if service and len(lots) == 1 else ""
-        column.addWidget(_text(seul or titre(cadrage["idea"], 200), style=f"font-size: 16px; font-weight: 600;"
-                                                                         f" color: {PALETTE['text_primary']};"))
+        column.addWidget(_text(sans_balises(seul) or titre(cadrage["idea"], 200), style=f"font-size: 16px; font-weight: 600;"
+                                                                                       f" color: {PALETTE['text_primary']};"))
         if seul:
             column.addWidget(_text("Votre demande : " + titre(cadrage["idea"], 120), role="subtitle"))
         # Le même premier regard que pour une mission finie : la conclusion, le résultat attendu, puis ce que l'utilisateur doit faire.
@@ -525,7 +539,7 @@ class ScopingView(QWidget):
             synthese = Synthese()
             synthese.montrer({"ton": "status_ok" if prete else "status_wait" if fondations or ouvertes or manque else "accent", "volet": "", "points": [],
                               "titre": "Prête à confirmer" if prete else "Fondations à valider" if fondations else "Votre réponse est attendue" if ouvertes or manque else "Réponse à lire",
-                              "resultat": payload["objective"],
+                              "resultat": sans_balises(payload["objective"]),
                               "suite": ("À vous : confirmez, ou répondez. Aucune décision supplémentaire." if not a_voir else
                                         f"À vous : lisez {plural(a_voir, 'point')} que vous seul pouvez vérifier, puis confirmez ou répondez.") if prete else
                               f"À vous : {'répondez à la question' if ouvertes == 1 else f'répondez aux {ouvertes} questions'} ci-dessous." if ouvertes else
@@ -533,7 +547,7 @@ class ScopingView(QWidget):
                               "À vous : validez les fondations, ou répondez. Aucun fichier du projet ne sera modifié." if fondations else "Aucune modification n'est prévue."})
             column.addWidget(synthese)
         else:
-            column.addWidget(_text(payload["objective"]))
+            column.addWidget(_text(sans_balises(payload["objective"])))
         for problem, values in (("Informations indispensables manquantes", payload["missing_sources"]),
                                 ("Critères de réussite absents", [] if payload["acceptance"] else
                                  ["Demandez-les dans votre réponse : sans eux, rien ne peut être confirmé."])):
@@ -552,7 +566,7 @@ class ScopingView(QWidget):
         dedans.addWidget(_text("Travail proposé", role="sectionTitle"))
         column.addWidget(prevu)
         titles = [re.sub(r"^\s*(?:étape\s+)?\d+\s*[.):]\s*", "", service.lot_title(v) if service else v, flags=re.I) for v in lots]
-        dedans.addWidget(_text("\n".join(f"{n}.  {v}" if n <= min(4, len(titles)) else f"•  {v}"
+        dedans.addWidget(_text("\n".join(f"{n}.  {sans_balises(v)}" if n <= min(4, len(titles)) else f"•  {sans_balises(v)}"
                                          for n, v in enumerate(travail(payload, titles), 1))))
         risks = payload.get("risks") or []
         if risks and lots:
@@ -583,9 +597,9 @@ class ScopingView(QWidget):
             column.addWidget(_text(
                 f"Avis de {service.agent_label(opinion['agent'])} : {VERDICTS[content['verdict']]}",
                 role="sectionTitle"))
-            column.addWidget(_text(content["summary"]))
+            column.addWidget(_text(sans_balises(content["summary"])))
             if content["points"]:
-                self._section(column, "Points relevés", [("", "\n".join(f"• {p}" for p in content["points"]))],
+                self._section(column, "Points relevés", [("", "\n".join(f"• {sans_balises(p)}" for p in content["points"]))],
                               len(content["points"]))
         self._details = CollapsibleTechPanel("Afficher plus de détails")
         details = self._details.body_layout
@@ -674,10 +688,10 @@ class ScopingView(QWidget):
             question = questions[n - 1]
             self._cadres[n], column = self._cadre("warning")
             page.addWidget(self._cadres[n])
-            column.addWidget(_text(f"{n}. {question}" if len(questions) > 1 else question, role="cardTitle"))
+            column.addWidget(_text(sans_balises(f"{n}. {question}" if len(questions) > 1 else question), role="cardTitle"))
             advice = next((o for o in entry["options"] if o[0] == RECOMMEND), None)
             if advice:
-                column.addWidget(_text(f"Recommandation du coordinateur : {advice[1]}. {advice[2]}", role="subtitle"))
+                column.addWidget(_text(sans_balises(f"Recommandation du coordinateur : {advice[1]}. {advice[2]}"), role="subtitle"))
             row, self._boutons_choix[n] = FlowLayout(), {}
             for kind, label, reason in entry["options"]:
                 button = QPushButton(label.replace("&", "&&"))
@@ -685,13 +699,13 @@ class ScopingView(QWidget):
                 button.setCheckable(True)
                 if kind == RECOMMEND:
                     button.setIcon(icon("coche", PALETTE["nav_active"], 14))
-                button.setToolTip(reason)
+                button.setToolTip(sans_balises(reason))
                 button.setAccessibleName(f"{label}, réponse à : {question}")
                 button.clicked.connect(lambda checked, q=n, text=label: self._choisir(q, text if checked else None))
                 self._boutons_choix[n][label] = button
             explain = QPushButton("M'expliquer")
             explain.setObjectName("ChoiceButton")
-            text = _text(entry["explanation"], role="subtitle")
+            text = _text(sans_balises(entry["explanation"]), role="subtitle")
             text.hide()
             explain.clicked.connect(lambda _checked=False, q=n, box=text: self._expliquer(q, box))
             for button in (*self._boutons_choix[n].values(), explain):
@@ -863,7 +877,7 @@ class ScopingView(QWidget):
             from method import describe
 
             values = describe(values, service.method(self._projet.coordination_id)["items"])
-        return "\n".join(f"{i}. {v}" if key == "lots" else f"• {v}"
+        return "\n".join(f"{i}. {sans_balises(v)}" if key == "lots" else f"• {sans_balises(v)}"
                          for i, v in enumerate(values, 1))
 
     @staticmethod

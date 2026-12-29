@@ -24,6 +24,7 @@ from ..widgets.facts import chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
 from ..workers import TaskWorker
 from .dashboard_view import label, link, manques_texte
+from .scoping_view import sans_balises
 
 # Chaque état garde son libellé ; sa teinte et son icône viennent de la règle commune du thème (D66) :
 # le même sens, la même icône, sur tous les écrans. Un ton inconnu reste neutre.
@@ -744,13 +745,13 @@ class StructureView(QWidget):
                 column.addWidget(suivi)
             if "objectif" in node and self._lire_ecarts:
                 column.addWidget(label("Objectif", "muted"))
-                column.addWidget(label(node["objectif"] or "Objectif non enregistré."))
+                column.addWidget(label(sans_balises(node["objectif"]) if node["objectif"] else "Objectif non enregistré."))
                 self._ecarts_mission = EcartsMission(self._lire_ecarts, node["id"])
                 column.addWidget(self._ecarts_mission)
             for caption, text in node["lines"]:
                 column.addSpacing(8)
                 column.addWidget(label(caption, "muted"))
-                value = label(text)
+                value = label(sans_balises(text))
                 value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 column.addWidget(value)
             for number, run_id in enumerate(node["runs"], 1):
