@@ -179,16 +179,20 @@ class NodeidHelperTests(unittest.TestCase):
     def test_run_recorder_preserves_failure_and_detects_teardown_error_and_duplicates(self):
         rec = pytest_nodeid_helper.RunRecorder()
         # Normal pass
+        rec.record_start('test_a.py::test_ok')
         rec.record_report('test_a.py::test_ok', 'setup', 'passed', 0.1)
         rec.record_report('test_a.py::test_ok', 'call', 'passed', 0.4)
         rec.record_report('test_a.py::test_ok', 'teardown', 'passed', 0.1)
         # Teardown error upgrades passed -> error
+        rec.record_start('test_a.py::test_td')
         rec.record_report('test_a.py::test_td', 'setup', 'passed', 0.1)
         rec.record_report('test_a.py::test_td', 'call', 'passed', 0.2)
         rec.record_report('test_a.py::test_td', 'teardown', 'failed', 0.1)
         # Setup skip
+        rec.record_start('test_a.py::test_skip')
         rec.record_report('test_a.py::test_skip', 'setup', 'skipped', 0.05)
-        # Duplicate call phase
+        # A second execution of the same item, not a subtest.
+        rec.record_start('test_a.py::test_ok')
         rec.record_report('test_a.py::test_ok', 'call', 'passed', 0.2)
 
         payload = rec.build_payload(group='shard-1', exit_code=1, pytest_s=2.0)
@@ -198,6 +202,31 @@ class NodeidHelperTests(unittest.TestCase):
         self.assertEqual(payload['nodeids']['test_a.py::test_skip']['outcome'], 'skipped')
         self.assertEqual(payload['duplicate_nodeids'], ['test_a.py::test_ok'])
         self.assertEqual(payload['outcomes'], {'passed': 1, 'failed': 0, 'errors': 1, 'skipped': 1})
+
+
+    def test_subtest_reports_do_not_count_as_duplicate_execution(self):
+        rec = pytest_nodeid_helper.RunRecorder()
+        nid = 'test_a.py::TestCases::test_subtests'
+        rec.record_start(nid)
+        rec.record_report(nid, 'setup', 'passed', 0.1)
+        for outcome in ('passed', 'failed', 'passed'):
+            rec.record_report(nid, 'call', outcome, 0.1)
+        rec.record_report(nid, 'teardown', 'passed', 0.1)
+        payload = rec.build_payload(group='shard-1', exit_code=1, pytest_s=1.0)
+        self.assertEqual(payload['unique_nodeid_count'], 1)
+        self.assertEqual(payload['nodeid_count'], 1)
+        self.assertEqual(payload['duplicate_nodeids'], [])
+        self.assertEqual(payload['nodeids'][nid]['outcome'], 'failed')
+
+    def test_duplicate_setup_skip_is_detected(self):
+        rec = pytest_nodeid_helper.RunRecorder()
+        nid = 'test_a.py::test_skip'
+        for _ in range(2):
+            rec.record_start(nid)
+            rec.record_report(nid, 'setup', 'skipped', 0.1)
+        payload = rec.build_payload(group='shard-1', exit_code=0, pytest_s=1.0)
+        self.assertEqual(payload['duplicate_nodeids'], [nid])
+        self.assertEqual(payload['nodeid_count'], 2)
 
 
 class MergeJunitTests(unittest.TestCase):
