@@ -5128,5 +5128,6 @@ class Orchestrator:
                 for level in words for p in points if p['niveau'] == level]
         if payload.get('method'):
             lines += ['', '## Évolution du référentiel', ''] + [f'- {l}' for l in payload['method']]
-        lines += details
+        lines += ['', '<details>', '<summary>Étapes, fichiers et résumés des agents</summary>', '', *details,
+                  '', '</details>']
         return redact_secrets('\n'.join(lines)) + '\n'

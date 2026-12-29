@@ -555,6 +555,8 @@ def test_without_command_the_report_says_untested(world):
     assert chain.execute(run_id) == 'delivered'
     text = Path(world.runs.run(run_id)['report']).read_text(encoding='utf-8')
     assert 'résultat non testé' in text and '**non indépendant**' in text
+    assert text.index('résultat non testé') < text.index('<details>') < text.index('## Repères')
+    assert text.rstrip().endswith('</details>')
     assert 'non testé' in world.runs.run(run_id)['message']
 
 
