@@ -422,7 +422,9 @@ def test_a_test_that_fails_only_in_series_is_named_not_corrected(world):
     assert 'réussissent seuls' in run['message']
 
 
-def test_a_command_that_never_worked_is_replaced_by_the_one_of_the_project(world):
+def test_a_command_that_never_worked_is_replaced_by_the_one_of_the_project(world, monkeypatch):
+    # Whatever this computer has installed: the interpreter running the tests, never one that happens to hold pytest too.
+    monkeypatch.setattr(orchestrator, 'pythons', lambda root: [sys.executable])
     dev = Scripted('dev', build=good)
     chain, run_id = world(dev, Scripted('relecteur'), commands=([sys.executable, '-m', 'outil_absent'],))
     world.runs.update_run(run_id, tools={**(world.runs.run(run_id)['tools'] or {}), 'commandes_personnelles': False})
