@@ -391,6 +391,37 @@ class MergeJunitTests(unittest.TestCase):
             self.assertTrue(summary['complete_coverage'])
             self.assertIn('shard-1', summary['failed_groups'])
             self.assertTrue(hist.is_file())
+            self.assertEqual(summary['failed_nodeids'], ['tests/test_s1.py::test_a[1.2]'])
+            self.assertTrue(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], ['tests/test_s1.py'])
+            self.assertEqual(summary['nodeid_results']['tests/test_s1.py::test_b'],
+                             [{'group': 'shard-1', 'outcome': 'passed'}])
+
+    def test_inconsistent_outcomes_are_not_accepted_for_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', 'failed'),
+                ('tests.test_s1', 'test_b', 'passed'),
+            ])
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+            self.assertTrue(any('junit_outcome_mismatch' in issue for issue in summary['incomplete_reports']))
+
+    def test_unexplained_nonzero_exit_is_not_a_test_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=2)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertTrue(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
 
 
 class WorkflowInvariantsTests(unittest.TestCase):
