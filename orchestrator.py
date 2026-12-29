@@ -3272,10 +3272,15 @@ class Orchestrator:
         payload = self._framing(run['framing_id'])['payload']
         plan = framed_plan(payload)
         objective = payload.get('objective', '').casefold()
-        return bool(plan and all(not step['changes_files'] for step in plan)
-                    and not adopted(payload)
-                    and 'sans modifier aucun fichier' in objective
+        scope = ' '.join([objective, *payload.get('lots', []),
+                          *payload.get('requirements', []), *payload.get('assumptions', [])]).casefold()
+        explicit = ('sans modifier aucun fichier' in objective
                     and 'indépendamment des missions précédentes' in objective)
+        static = bool(re.search(r'analys\w*\s+statiquement\s+[`"]?[\w./-]+\.py\b', objective)
+                      and re.search(r'sans modifier (?:le code|aucun fichier|les fichiers)', objective)
+                      and not re.search(r'\b(?:après|précédent\w*|dépend\w*|non intégré\w*)\b', scope))
+        return bool(plan and all(not step['changes_files'] for step in plan)
+                    and not adopted(payload) and (explicit or static))
 
     def held_by(self, run):
         """The previous mission a queued one still waits for, else None: the only rule of the queue, asked by execute and
