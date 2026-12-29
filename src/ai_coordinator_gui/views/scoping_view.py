@@ -323,8 +323,12 @@ class ScopingView(QWidget):
                 "Hors périmètre de cette mission : ignorer ce point et concentrer la réalisation uniquement sur le code et les tests locaux."
             )
         )
+        self.btn_quick_send_ignore = QPushButton("Tout ignorer et lancer")
+        self.btn_quick_send_ignore.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_quick_send_ignore.clicked.connect(self._quick_ignore_and_send)
         self.quick_row.addWidget(self.btn_quick_existing)
         self.quick_row.addWidget(self.btn_quick_ignore)
+        self.quick_row.addWidget(self.btn_quick_send_ignore)
         self.quick_row.addStretch(1)
         inner.addLayout(self.quick_row)
         inner.addWidget(self.idee_edit)
@@ -955,6 +959,7 @@ class ScopingView(QWidget):
         is_rep = bool(self._reponse())
         self.btn_quick_existing.setVisible(is_rep)
         self.btn_quick_ignore.setVisible(is_rep)
+        self.btn_quick_send_ignore.setVisible(is_rep)
         self.saisie_titre.setText("Votre réponse" if is_rep else "Votre demande")
         self.idee_edit.setAccessibleName(self.saisie_titre.text())
         self.idee_edit.setPlaceholderText(
@@ -1245,3 +1250,11 @@ class ScopingView(QWidget):
             self._vm.coordination.cancel_reflection()
         self._timer.stop()
         return self._runner.shutdown()
+
+
+    def _quick_ignore_and_send(self) -> None:
+        self.idee_edit.setPlainText(
+            "Hors périmètre de cette mission : ignorer ces points et concentrer la réalisation uniquement sur le code et les tests locaux."
+        )
+        if self.envoyer_btn.isEnabled():
+            self._bouton_envoyer()

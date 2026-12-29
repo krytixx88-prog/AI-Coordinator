@@ -711,4 +711,37 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     ):
         raise ValueError('Invalid missing sources response')
     payload['missing_sources'] = list(dict.fromkeys(missing + payload['missing_sources']))
+    payload = _arbitrate_framing_payload(idea, payload)
     return store.add_framing(project_id, idea, payload, parent_id=parent_id, gratuit=gratuit)
+
+
+_INFRA_NOISE = re.compile(
+    r"github\s*actions|installateur|documentation\s+canonique|validation\s+windows|essai\s+r[ée]el\s+[àa]\s+confirmer",
+    re.I,
+)
+_ACTION_VERB = re.compile(
+    r"\b(?:int[èe]gre|impl[ée]mente|ajoute|corrige|cr[ée]e|modifie|optimise|d[ée]veloppe|r[ée]alise|compl[èe]te)\b",
+    re.I,
+)
+
+
+def _arbitrate_framing_payload(idea: str, payload: dict) -> dict:
+    """Filter out spurious doc-noise questions and prevent empty lots on actionable requests."""
+    idea_low = (idea or "").lower()
+    kept_q, moved_excl = [], list(payload.get("exclusions") or [])
+    for q in payload.get("questions") or []:
+        m = _INFRA_NOISE.search(q)
+        if m and m.group(0).lower() not in idea_low:
+            moved_excl.append(f"Hors périmètre (suivi interne) : {q}")
+        else:
+            kept_q.append(q)
+    payload["questions"] = kept_q
+    payload["exclusions"] = list(dict.fromkeys(moved_excl))
+
+    if "lots" in payload and not payload.get("lots") and _ACTION_VERB.search(idea or ""):
+        obj = (payload.get("objective") or idea or "").strip()
+        first_sentence = re.split(r"[.!?\n]+", obj)[0].strip() or "Réalisation demandée"
+        payload["lots"] = [f"{first_sentence.rstrip('.')}. Implémenter la modification ciblée et ajouter les tests unitaires associés."]
+        if "etapes" in payload and not payload.get("etapes"):
+            payload["etapes"] = ["1 | standard | - | -"]
+    return payload

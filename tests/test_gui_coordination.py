@@ -2288,11 +2288,39 @@ def test_lot2_verified_progress_and_d66_summary():
 
 def test_lot3_local_wish_and_quick_reply_buttons():
     from agents import voeu_gratuit
+    from ai_coordinator_gui.viewmodels import CoordinatorViewModel
     from ai_coordinator_gui.views.scoping_view import ScopingView
 
     assert voeu_gratuit("Intègre une équipe d'agents locaux Ollama.") == "preference"
-    view = ScopingView()
+    view = ScopingView(CoordinatorViewModel())
     assert hasattr(view, "btn_quick_existing")
     assert hasattr(view, "btn_quick_ignore")
     view.btn_quick_existing.click()
     assert "Appliquer les règles" in view.idee_edit.toPlainText()
+
+
+def test_lot4_smart_arbitration_filters_noise_and_keeps_action():
+    from framing import _arbitrate_framing_payload
+    from ai_coordinator_gui.viewmodels import CoordinatorViewModel
+    from ai_coordinator_gui.views.scoping_view import ScopingView
+
+    payload = {
+        "objective": "Intègre une équipe d'agents locaux Ollama dans l'orchestrateur.",
+        "questions": [
+            "Validation Windows de la correction à constater sur GitHub Actions",
+            "Fabrication de l'installateur avec MXC installé et essai réel à confirmer",
+            "Actualise la documentation canonique et adapte GitHub Actions si nécessaire",
+            "Quel modèle local utiliser par défaut pour la relecture ?",
+        ],
+        "exclusions": [],
+        "lots": [],
+        "etapes": [],
+    }
+    res = _arbitrate_framing_payload("Intègre une équipe d'agents locaux Ollama", payload)
+    assert res["questions"] == ["Quel modèle local utiliser par défaut pour la relecture ?"]
+    assert len(res["exclusions"]) == 3
+    assert len(res["lots"]) == 1
+    assert "tests unitaires" in res["lots"][0]
+
+    view = ScopingView(CoordinatorViewModel())
+    assert hasattr(view, "btn_quick_send_ignore")
