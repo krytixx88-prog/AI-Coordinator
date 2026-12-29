@@ -2894,9 +2894,17 @@ class Orchestrator:
             try:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
                 watch = self._watch(step['id'])
+                effective_schema = schema
+                if getattr(agent, 'local', False) and mode == WRITE and schema is None:
+                    effective_schema = _LOCAL_EDITS_SCHEMA
+                    sent = (
+                        "INSTRUCTION OBLIGATOIRE DE FORMAT : Réponds uniquement avec le schéma JSON demandé "
+                        '({"edits": [{"file": "chemin/relatif.py", "search": "lignes exactes actuelles", "replace": "nouvelles lignes"}], "no_changes": false}). '
+                        "Copie les lignes exactes du fichier dans 'search' (sans numéros de ligne).\n\n" + sent
+                    )
                 if getattr(agent, 'local', False) and len(sent) > 11000:
                     sent = _compact_prompt_for_local(cwd, sent, max_chars=11000)
-                result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
+                result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
@@ -5261,6 +5269,7 @@ def _record_local_learning(project_root, *, model_id, role, success, tokens_per_
 from orchestrator_local import (
     _adapt_pytest_for_enclosure,
     _apply_local_search_replace,
+    _LOCAL_EDITS_SCHEMA,
     _compact_prompt_for_local,
     next_ready_queued_runs,  # noqa: F401
 )

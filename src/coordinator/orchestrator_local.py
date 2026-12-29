@@ -88,7 +88,7 @@ def _compact_prompt_for_local(cwd, prompt: str, max_chars: int = 11000) -> str:
     header = prompt.split("\n\n", 2)[0]
     refs = _LINE_REF.findall(prompt)
     if not refs:
-        return prompt[:max_chars] + "\n[... contexte tronqu? pour tenir dans la fen?tre VRAM locale ...]"
+        return prompt[:max_chars] + "\n[... contexte tronqué pour tenir dans la fenêtre VRAM locale ...]"
     slices = []
     seen = set()
     for rel_raw, start_s, end_s in refs[:8]:
@@ -104,6 +104,28 @@ def _compact_prompt_for_local(cwd, prompt: str, max_chars: int = 11000) -> str:
         seen.add(key)
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         snippet = "\n".join(f"{idx}: {ln}" for idx, ln in enumerate(lines[s_line - 1:e_line], start=s_line))
-        slices.append(f"### Extrait cibl? de {rel} (lignes {s_line}-{min(e_line, len(lines))})\n{snippet}")
+        slices.append(f"### Extrait ciblé de {rel} (lignes {s_line}-{min(e_line, len(lines))})\n{snippet}")
     compact = header + "\n\n" + "\n\n".join(slices)
     return compact[:max_chars]
+
+_LOCAL_EDITS_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["edits", "no_changes"],
+    "properties": {
+        "edits": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["file", "search", "replace"],
+                "properties": {
+                    "file": {"type": "string"},
+                    "search": {"type": "string"},
+                    "replace": {"type": "string"},
+                },
+            },
+        },
+        "no_changes": {"type": "boolean"},
+    },
+}
