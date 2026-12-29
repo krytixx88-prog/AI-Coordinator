@@ -2821,8 +2821,25 @@ class Orchestrator:
                                                          exclude=(*out, *away), gratuit=voeu)
                     choice = (ask(*kept) if kept else None) or ask()      # the last judge writes only if nobody else can
             except AgentError as exc:
-                raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
-                                waiting={'level': level, 'write': mode == WRITE, **wanted}) from None
+                if level > ECONOMY and voeu != 'exigence':
+                    choice, _ = self.pool.select_with_local_fallback(
+                        level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
+                    )
+                else:
+                    choice = None
+                if choice is None:
+                    raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
+                                    waiting={'level': level, 'write': mode == WRITE, **wanted}) from None
+            if choice is None and level > ECONOMY and kinds <= {'quota', 'unavailable'}:
+                fb_choice, used_local_fb = self.pool.select_with_local_fallback(
+                    level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
+                )
+                if used_local_fb and fb_choice is not None:
+                    choice = fb_choice
+                    prompt = (
+                        "Mode relais local autonome (quota cloud atteint) : traite ce lot de manière bornée, "
+                        "fichier par fichier, en vérifiant chaque modification par les tests locaux.\n\n" + prompt
+                    )
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
                 eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu)
