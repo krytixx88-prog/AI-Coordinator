@@ -1,4 +1,16 @@
 # Suivi
+## Consolidation finale du dépôt — 29 décembre 2026
+État vérifié depuis `developpement` au commit `6fc670e`, dans une worktree isolée `consolidation/final-20261229`.
+Références locales, distantes et worktrees sauvegardés sous `refs/archive/pre-consolidation-20261229-final/`.
+
+- Acquis déjà intégrés : `feature/universal-ia-antigravity`, `perf/tests-rc17`, `lot/d66-ergonomie-restante` et la livraison documentaire du lot rc8.
+- Acquis non intégrés conservés actifs : `feature/r123-consolidation`, `feature/r2-source-sections`, `lot/m4-mise-a-jour-autonome`, `lot/qualification-ia-locale`, la consolidation documentaire, l'excellence post-V1 et les essais de performance.
+- `feature/local-agent-bridge` est une option documentaire unique mais redondante avec l'architecture actuelle ; elle reste conservée et non intégrée sans arbitrage.
+- Les branches R123/R2 sont des PR/branches actives dont les diffs globaux reviennent à une base historique divergent; aucun cherry-pick massif ni écrasement n'a été effectué.
+- Aucune simplification globale n'a été appliquée : la lecture et les mesures ne montrent pas de bénéfice démontré suffisant pour déplacer les modules encore utilisés; les modifications non commitées concurrentes restent intactes.
+
+Validation ciblée sur `developpement` : 89 tests réussis en 25,35 s pour le cadrage adaptatif, les exigences, les sources et la réflexion. `py_compile` des modules concernés et `git diff --check` ont réussi. La suite complète a été tentée mais est bloquée par l’absence de `PySide6` dans l’environnement disponible et par un premier conflit de collecte de deux modules `test_ressources`; aucun environnement ni paquet n’a été installé. Aucun appel IA, fournisseur réel ou dépense n’a été engagé.
+
 ## Audit de simplification — branche `feature/universal-ia-antigravity`
 Premier lot local : l'écran Agents IA lisait deux fois les mêmes observations par agent pour afficher les modèles puis leur preuve. Le snapshot est désormais partagé ; le test mesure une réduction de 2 à 1 lecture par agent, sans changement de statut ni de preuve. Mesure locale avec agent factice : médiane de la page chaude 1,046 ms avant / 0,870 ms après (un échantillon court, non généralisable). Aucun appel IA, dépense ou changement d'arbitrage. Le paragraphe sur les timeouts dans `docs/COORDINATION.md` est aligné sur le comportement existant et couvert en reprise simulée. Audit général non exhaustif : toute autre simplification exige un bénéfice démontré.
 

@@ -2,6 +2,19 @@
 
 **Référence actuelle : [qualification finale](#qualification-finale-du-produit)**, 25 décembre 2026, mise à jour le 26, version 1.1.0rc15. Suite : [programme de clôture](#essais-de-lutilisateur-pour-la-v1).
 
+## Consolidation du 29 décembre 2026
+
+| Contrôle | Résultat | Limite |
+|---|---|---|
+| Socle vérifié | `developpement` au commit `6fc670e`, worktree isolée `consolidation/final-20261229` | Aucun changement sur `main` |
+| Références sauvegardées | Pointeurs locaux/distants sous `refs/archive/pre-consolidation-20261229-final/` | Les worktrees restent séparés |
+| Acquis déjà intégrés | universelles IA, D66, perf rc17 et cadrage consolidés | Pas de refonte globale |
+| Travaux conservés | R123, R2, M4, qualification IA locale, docs et performance | Modifications concurrentes non écrasées |
+| Tests ciblés | 89 tests réussis en 25,35 s | Cadrage, exigences, sources et réflexion uniquement |
+| Compilation | `py_compile` réussi; `git diff --check` réussi | |
+| Suite complète | Non conclue | `PySide6` absent; conflit de collecte entre deux modules homonymes `test_ressources.py` |
+| IA réelle/dépense | Aucun appel | Résultats exclusivement locaux/simulés |
+
 Les lots ci-dessous gardent l'état du 23 décembre 2026, version 1.0.0, livrée sur décision de l'utilisateur avec des validations différées.
 
 | Signe | Sens |
