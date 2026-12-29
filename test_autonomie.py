@@ -337,3 +337,37 @@ def test_recovery_rechecks_state_under_lock(world, monkeypatch):
     monkeypatch.setattr(world.runs, 'runs', lambda: snapshot)
     assert world.runs.recover() == []
     assert world.runs.run(key)['state'] == 'delivered'
+
+
+@pytest.mark.parametrize('independent,analysis,allowed', [
+    (True, True, True),
+    (False, True, False),
+    (True, False, False),
+])
+def test_s1_independent_analysis_queue(world, monkeypatch, independent, analysis, allowed):
+    chain, first, second = _file(world)
+    world.runs.update_run(first, state='suspended')
+    original = chain._framing
+    framing_id = world.runs.run(second)['framing_id']
+    def framing(key):
+        value = original(key)
+        if key != framing_id:
+            return value
+        objective = 'Analyser calc.py sans modifier aucun fichier'
+        if independent:
+            objective += ' indépendamment des missions précédentes'
+        return {**value, 'payload': {**value['payload'], 'objective': objective,
+                'lots': ['Analyser le contenu de calc.py et expliquer précisément son fonctionnement actuel.'],
+                'etapes': ['1 | simple | calc.py | - | ' + ('analyse' if analysis else 'modification')]}}
+    monkeypatch.setattr(chain, '_framing', framing)
+    run = world.runs.run(second)
+    assert (chain.held_by(run) is None) is allowed
+    before = world.runs.run(first)
+    if allowed:
+        monkeypatch.setattr(chain, '_deliver_all', lambda *args: ('delivered', 'Analyse terminée.'))
+        assert chain.execute(second) == 'delivered'
+        assert 'apres' not in world.runs.run(second)['tools']
+        assert world.runs.run(second)['base_sha'] == run['base_sha']
+    else:
+        assert chain.execute(second) == 'queued'
+    assert world.runs.run(first) == before
