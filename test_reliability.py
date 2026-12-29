@@ -152,6 +152,19 @@ def test_timeout_without_a_replacement_gets_only_one_automatic_resume(world, rec
         assert run['resume_at'] is None
 
 
+def test_a_complete_mission_can_run_with_only_a_free_alternative(world):
+    alternative = Scripted('opencode', build=good)
+    alternative.subscription = False
+    chain, run_id = world(alternative)
+    chain.pool.set_enabled('opencode', True)
+    assert all(agent.id not in ('claude', 'codex') for agent in chain.pool.agents.values())
+    assert chain.execute(run_id) == 'delivered'
+    run = world.runs.run(run_id)
+    assert run['spent_unknown'] == ''
+    assert 'a + b' in sh(world.root, 'show', run['branch'] + ':calc.py')
+    assert alternative.calls.count('write') == 1
+
+
 def test_a_limit_met_again_at_once_or_a_refusal_stops_the_automatic_resume(world):
     reset = time.time() + 1000
     chain, run_id = world(Scripted('dev', build=raising(AgentError('quota', 'x', reset_at=reset))))

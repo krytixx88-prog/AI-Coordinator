@@ -14,8 +14,10 @@ def qualification_par_nature(stages, *, reelle, mxc):
     evidence = {}
     for stage, nature in NATURES.items():
         result = stages.get(stage, {})
+        detail = result.get("detail")
+        nested = detail if isinstance(detail, dict) else {}
+        cost = result.get("cost", nested.get("cost"))
         validated = result.get("validated") is True
-        cost = result.get("cost")
         zero_cost = isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost == 0
         qualified = reelle is True and mxc is True and result.get("status") == "ok" and validated and zero_cost
         reasons = []

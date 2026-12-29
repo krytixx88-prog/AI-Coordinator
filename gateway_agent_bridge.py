@@ -38,7 +38,8 @@ class GatewayPoolAgent:
     def __init__(self, adapter: openai_gateway.OpenAICompatibleAdapter, *,
                  label: str = '', level: int = 0, sheet_mode: str | None = None,
                  capabilities: tuple[str, ...] = (), delegation: bool = False,
-                 quota_group: str | None = None):
+                 quota_group: str | None = None, spend_cap_eur: float | None = None,
+                 authorized_spend: bool = False):
         self.adapter = adapter
         self.id = adapter.config.id
         self.label = label or self.id
@@ -46,6 +47,8 @@ class GatewayPoolAgent:
         self.key = f'{self.id}/{self.model}'
         self._level = int(level)
         self._sheet_mode = sheet_mode
+        self._spend_cap_eur = spend_cap_eur
+        self._authorized_spend = authorized_spend
         self.capabilities = tuple(capabilities)
         self.delegation = bool(delegation)
         self.quota_group = quota_group
@@ -61,9 +64,12 @@ class GatewayPoolAgent:
     def status(self) -> BridgeStatus:
         billing, reason = openai_gateway.classify_billing(
             self.adapter.base_url, self.model, sheet_mode=self._sheet_mode,
+            spend_cap_eur=self._spend_cap_eur,
         )
         if billing in ('refused_paid', 'unknown_risk'):
             return BridgeStatus('unavailable', reason)
+        if billing == 'capped_authorized' and not self._authorized_spend:
+            return BridgeStatus('unavailable', 'Dépense plafonnée non autorisée explicitement.')
         try:
             models = self.adapter.discover_models()
         except openai_gateway.GatewayError as exc:
@@ -81,6 +87,14 @@ class GatewayPoolAgent:
         """Execute a single read-only call and return AgentPool's 4-tuple."""
         if mode != 'read':
             raise openai_gateway.GatewayError('config', 'Passerelle générique limitée au mode lecture seule.')
+        billing, reason = openai_gateway.classify_billing(
+            self.adapter.base_url, self.model, sheet_mode=self._sheet_mode,
+            spend_cap_eur=self._spend_cap_eur,
+        )
+        if billing not in ('local_free', 'verified_free') and not (
+            billing == 'capped_authorized' and self._authorized_spend
+        ):
+            raise openai_gateway.GatewayError('cost', reason)
         system = 'Réponds uniquement par un objet JSON valide.' if schema is not None else ''
         try:
             result = self.adapter.chat(system, prompt, model=self.model, json_object=schema is not None)
@@ -106,7 +120,7 @@ class GatewayPoolAgent:
                 structured = parsed if isinstance(parsed, dict) else None
             except json.JSONDecodeError:
                 structured = None
-        cost = 0.0 if self.local else None
+        cost = 0.0 if billing in ('local_free', 'verified_free') else None
         usage = {
             'input_tokens': result['usage'].get('input_tokens'),
             'output_tokens': result['usage'].get('output_tokens'),
@@ -116,7 +130,8 @@ class GatewayPoolAgent:
 
 
 def attach_gateways(pool, adapters: list[openai_gateway.OpenAICompatibleAdapter], *,
-                    labels=None, levels=None, sheets=None) -> list[GatewayPoolAgent]:
+                    labels=None, levels=None, sheets=None,
+                    authorized_spend=False) -> list[GatewayPoolAgent]:
     """Attach deduplicated, free or local gateway models to an existing AgentPool.
 
     No model is activated by the mere presence of an API key: billing, remote access
@@ -139,6 +154,8 @@ def attach_gateways(pool, adapters: list[openai_gateway.OpenAICompatibleAdapter]
         )
         if billing not in ('local_free', 'verified_free', 'capped_authorized'):
             continue
+        if billing == 'capped_authorized' and not authorized_spend:
+            continue
         sheet_free_only = sheet.get('free_only', True)
         if sheet_free_only:
             try:
@@ -156,11 +173,18 @@ def attach_gateways(pool, adapters: list[openai_gateway.OpenAICompatibleAdapter]
             capabilities=tuple(sheet.get('capacites') or ()),
             delegation=bool(sheet.get('delegation')),
             quota_group=sheet.get('quota_partage'),
+            spend_cap_eur=sheet.get('spend_cap_eur'),
+            authorized_spend=authorized_spend,
         )
         agent.model = item['model']
+        agent.key = f'{agent.id}/{agent.model}'
+        if agent.id in pool.agents:
+            agent.id = f'{adapter.config.id}/{item["model"]}'
+            agent.key = f'{agent.id}/{agent.model}'
         if agent.id in pool.agents:
             continue
         pool.agents[agent.id] = agent
         pool._cache.pop(agent.id, None)
+        pool.set_enabled(agent.id, True)
         attached.append(agent)
     return attached

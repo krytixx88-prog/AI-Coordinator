@@ -118,7 +118,11 @@ report = {
 }
 
 try:
-    mxc_ok = bool(mxc.available()) if hasattr(mxc, "available") else None
+    try:
+        mxc_engine = str(mxc.engine())
+        mxc_ok = bool(mxc_engine)
+    except Exception:
+        mxc_ok = False
     report["mxc"] = {
         "available": mxc_ok,
         "enabled": bool(mxc.enabled()) if hasattr(mxc, "enabled") else None,
@@ -164,9 +168,11 @@ def run_stage(name, fn):
     try:
         detail = fn()
         validated = detail.pop("validated", False) is True
+        cost = detail.pop("cost", None)
         return {
             "status": "ok",
             "validated": validated,
+            "cost": cost,
             "duration_s": round(time.monotonic() - t0, 2),
             "detail": detail,
         }
@@ -248,7 +254,7 @@ for aid in selected:
         report["agents"][aid] = entry
         continue
 
-    with tempfile.TemporaryDirectory(prefix=f"aic-qual-{aid}-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"aic-qual-{aid}-", dir=mxc.folder()) as tmp:
         repo = build_fixture(Path(tmp))
 
         def identifies_bug(text):
@@ -258,10 +264,11 @@ for aid in selected:
             ))
 
         def do_lecture():
-            text, _, cost, usage = agent.run(
+            result = agent.run(
                 "Lis calc.py et indique en une phrase le bug trouve. Ne modifie aucun fichier.",
-                str(repo), mode="read", timeout=120,
+                cwd=repo, mode="read", timeout=120,
             )
+            text, cost, usage = result.text, result.cost, result.usage
             return {
                 "validated": identifies_bug(text),
                 "len": len(text),
@@ -277,10 +284,11 @@ for aid in selected:
                 "required": ["bug", "fichier"],
                 "properties": {"bug": {"type": "string"}, "fichier": {"type": "string"}},
             }
-            text, data, cost, usage = agent.run(
+            result = agent.run(
                 "Analyse calc.py et rends uniquement l'objet JSON demande decrivant le bug.",
-                str(repo), mode="read", schema=schema, timeout=120,
+                cwd=repo, mode="read", schema=schema, timeout=120,
             )
+            text, data, cost, usage = result.text, result.data, result.cost, result.usage
             bug = data.get("bug", "") if isinstance(data, dict) else ""
             path = data.get("fichier", "") if isinstance(data, dict) else ""
             return {
@@ -298,10 +306,11 @@ for aid in selected:
                 "required": ["defaut", "bloquant"],
                 "properties": {"defaut": {"type": "string"}, "bloquant": {"type": "boolean"}},
             }
-            text, data, cost, usage = agent.run(
+            result = agent.run(
                 "Controle le code de calc.py. Indique si le retour a - b est un defaut bloquant.",
-                str(repo), mode="read", schema=schema, timeout=120,
+                cwd=repo, mode="read", schema=schema, timeout=120,
             )
+            text, data, cost, usage = result.text, result.data, result.cost, result.usage
             defect = data.get("defaut", "") if isinstance(data, dict) else ""
             blocking = data.get("bloquant") if isinstance(data, dict) else False
             return {
@@ -318,18 +327,20 @@ for aid in selected:
 
         if entry["can_write"]:
             def do_dev():
-                text, _, cost, usage = agent.run(
+                result = agent.run(
                     "Cree un fichier note_qual.txt contenant exactement OK_DEV.",
-                    str(repo), mode="write", timeout=120,
+                    cwd=repo, mode="write", timeout=120,
                 )
+                text, cost, usage = result.text, result.cost, result.usage
                 created = (repo / "note_qual.txt").is_file() and (repo / "note_qual.txt").read_text(encoding="utf-8") == "OK_DEV"
                 return {"validated": created, "created": created, "cost": cost, "usage": usage}
 
             def do_correction():
-                text, _, cost, usage = agent.run(
+                result = agent.run(
                     "Corrige add(a, b) dans calc.py pour qu'il retourne a + b.",
-                    str(repo), mode="write", timeout=120,
+                    cwd=repo, mode="write", timeout=120,
                 )
+                text, cost, usage = result.text, result.cost, result.usage
                 content = (repo / "calc.py").read_text(encoding="utf-8")
                 import ast
                 tree = ast.parse(content)
@@ -381,6 +392,7 @@ if ($RunTests) {
     $testArgs = @('-m', 'pytest', 'test_agents.py', 'test_mxc.py', 'test_ressources.py', '-q')
     Push-Location $RepoRoot
     try {
+        $env:PYTHONPATH = $RepoRoot + ';' + (Join-Path $RepoRoot 'src')
         if ($PyExec -match ' -3\.12$') {
             $exe = $PyExec -replace ' -3\.12$', ''
             & $exe -3.12 @testArgs

@@ -2,6 +2,11 @@
 ## Audit de simplification — branche `feature/universal-ia-antigravity`
 Premier lot local : l'écran Agents IA lisait deux fois les mêmes observations par agent pour afficher les modèles puis leur preuve. Le snapshot est désormais partagé ; le test mesure une réduction de 2 à 1 lecture par agent, sans changement de statut ni de preuve. Mesure locale avec agent factice : médiane de la page chaude 1,046 ms avant / 0,870 ms après (un échantillon court, non généralisable). Aucun appel IA, dépense ou changement d'arbitrage. Le paragraphe sur les timeouts dans `docs/COORDINATION.md` est aligné sur le comportement existant et couvert en reprise simulée. Audit général non exhaustif : toute autre simplification exige un bénéfice démontré.
 
+## Finalisation opérationnelle — ressources universelles
+Qualification réelle OpenCode sous MXC le 29 décembre : lecture, cadrage, écriture, correction et contrôle validés sur fixture borné; coût transmis comme `0.0` pour chaque étape. Durées locales : 13,76 s; 12,65 s; 10,24 s; 6,06 s; 8,18 s. 117 tests cibles réussis dans le même passage. Ollama est installé mais arrêté; Antigravity est trouvé avec le quota gratuit épuisé jusqu'au 04/01/2027; OpenCode est absent du PATH mais trouvé via son exécutable Desktop, et sa découverte JSON est active.
+
+Corrections : coût de qualification remonté du détail réel au contrat par nature; passerelle vérifie refus payant, risque inconnu, plafond explicite et coût transmis; plusieurs modèles sont enregistrés séparément et activés explicitement dans les paramètres du pool; la mission complète simulée sans Claude/Codex est testée. Aucun rattachement automatique implicite ou dépense. Mission réelle sans Claude/Codex toujours à faire avec un objectif réel.
+
 ## Qualification opérationnelle des ressources IA — branche `feature/universal-ia-antigravity`
 La pointe publiée de `developpement` a été intégrée sans conflit; les critères Q-A à Q-I sont ceux de `docs/ROADMAP.md`. Dans le périmètre autorisé, l'inventaire OpenCode des agents/permissions déclarées et la qualification séparée par nature de tâche sont préparés et testés avec des fournisseurs factices. Le retour d'une offre OpenCode est réessayé par le mécanisme d'état existant; aucun arbitrage S2 ni code de passerelle n'a été modifié.
 

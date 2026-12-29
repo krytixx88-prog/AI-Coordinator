@@ -52,3 +52,13 @@ def test_each_task_kind_is_qualified_independently():
     assert not results["ecriture"]["qualified"]
     assert not results["correction"]["qualified"]
     assert results["controle"]["qualified"]
+
+
+def test_nested_run_cost_is_transmitted_to_the_qualification_contract():
+    results = qualification_par_nature(
+        {"lecture": {"status": "ok", "validated": True, "detail": {"cost": 0.0}}},
+        reelle=True,
+        mxc=True,
+    )
+    assert results["lecture"]["qualified"]
+    assert results["lecture"]["cost_zero_confirmed"]

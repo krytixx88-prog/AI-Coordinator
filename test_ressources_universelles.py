@@ -186,6 +186,36 @@ def test_classify_billing_distinguishes_free_unknown_and_s2_capped():
         openai_gateway.check_free_model('https://api.example.com/v1', 'some-model', free_only=True)
 
 
+def test_gateway_bridge_blocks_unknown_and_unapproved_spend_before_any_call():
+    import gateway_agent_bridge
+
+    unknown = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(
+            id='unknown', base_url='https://api.example.com/v1',
+            model='model-a', allow_remote=True,
+        )
+    )
+    agent = gateway_agent_bridge.GatewayPoolAgent(
+        unknown, label='Unknown', level=1,
+    )
+    with pytest.raises(openai_gateway.GatewayError, match='facturation'):
+        agent.run('hello', mode='read')
+
+    capped = openai_gateway.OpenAICompatibleAdapter(
+        openai_gateway.GatewayConfig(
+            id='capped', base_url='https://api.example.com/v1',
+            model='model-a', allow_remote=True,
+        )
+    )
+    blocked = gateway_agent_bridge.GatewayPoolAgent(
+        capped, label='Capped', level=1, sheet_mode='payant',
+        spend_cap_eur=1.0, authorized_spend=False,
+    )
+    assert blocked.status().state == 'unavailable'
+    with pytest.raises(openai_gateway.GatewayError, match='plafond'):
+        blocked.run('hello', mode='read')
+
+
 def test_discover_and_deduplicate_removes_shared_endpoint_duplicates(mock_gateway_url):
     a1 = openai_gateway.OpenAICompatibleAdapter(
         openai_gateway.GatewayConfig(id='gw-primary', base_url=mock_gateway_url, model='model-a')
@@ -260,6 +290,10 @@ def test_attach_gateways_deduplicates_and_registers_only_free_models(mock_gatewa
         labels={'gw-primary': 'Local gateway'},
         levels={'gw-primary': 1},
     )
-    assert len(attached) == 1
+    assert len(attached) == 2
     assert pool.agents['gw-primary'].status().ready
+    assert pool.agents['gw-primary/model-b'].status().ready
+    assert pool.settings()['enabled']['gw-primary'] is True
+    assert pool.settings()['enabled']['gw-primary/model-b'] is True
+    assert pool.status('gw-primary').ready
     assert pool.status('gw-primary').ready

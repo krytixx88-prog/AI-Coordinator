@@ -99,6 +99,13 @@ Suite ciblée de la reprise : **69 réussis en 12,11 s** (`test_agents.py`, `qua
 ### Audit de simplification — observations et timeout
 `CoordinationService.agents()` partage maintenant le même snapshot `AgentPool.observed` entre l'affichage des modèles et la preuve : **2 à 1 lectures par agent**. Mesure avec agent factice, 11 lectures de page (la première exclue de la latence chaude) : médiane observée 1,046 ms avant et 0,870 ms après ; c'est un micro-mesurage local court, pas une promesse de gain utilisateur. La latence d'une lecture observée était 0,065 ms médiane dans les deux cas. Le timeout a été suivi dans l'orchestration : repli immédiat, une reprise automatique unique après une minute si elle est activée et qu'aucun remplaçant n'existe, puis décision utilisateur ; les trois reprises 1/2/4 min restent propres aux pannes temporaires. Test simulé, sans inférence ni dépense réelle.
 
+### Finalisation universelle — OpenCode réel sous MXC
+Le 29 décembre 2026, `scripts/qualifier-agents.ps1 -Agents opencode -RunLive -RunTests` a réalisé cinq tâches bornées sous MXC : lecture (13,76 s), cadrage structuré (12,65 s), contrôle (10,24 s), petite écriture (6,06 s) et correction AST contrôlée (8,18 s). Toutes ont réussi; chaque `cost` rapporté est `0.0`, transmis au contrat de qualification par nature. `-RunTests` a exécuté 117 tests ciblés Windows/Python 3.14 avec succès. Résultat réel de ressource alternative; aucun coût payant.
+
+Le pont `gateway_agent_bridge.py` refuse les hôtes distants inconnus, les modes payants sans plafond explicite et les plafonds sans autorisation d'appel; les modèles gratuits vérifiés/locaux transmettent un coût nul. L'attachement aux modèles d'une passerelle donne un identifiant distinct par modèle, active explicitement l'accès dans `AgentPool` et conserve les gardes de gratuité. `test_a_complete_mission_can_run_with_only_a_free_alternative` vérifie qu'une mission peut être livrée avec une seule alternative libre; c'est une mission simulée, pas une validation Q-E réelle.
+
+Inventaire réel sans appel IA : Ollama est installé mais son serveur n'est pas démarré; Antigravity est installé mais le quota gratuit est épuisé jusqu'au 04/01/2027; OpenCode est installé via son exécutable Desktop, expose plusieurs modèles gratuits, sept agents déclarés et ses capacités. Claude/Codex n'ont pas été appelés pour cette qualification. Une mission utilisateur réelle sans eux reste nécessaire pour Q-E.
+
 ## Lot 6 — Agents, coordination et pilote FICSIT AI
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
