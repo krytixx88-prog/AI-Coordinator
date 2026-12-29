@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -204,6 +205,8 @@ def _run_tests(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    # Match python -m pytest: repository modules must precede qualification aliases.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     parser = argparse.ArgumentParser(description='Pytest nodeid collection and execution helper.')
     sub = parser.add_subparsers(dest='command', required=True)
 
