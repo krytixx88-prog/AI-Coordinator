@@ -201,7 +201,7 @@ def aide_pedagogique(titre: str, explication: str) -> QFrame:
     lay = QVBoxLayout(box)
     lay.setContentsMargins(12, 8, 12, 8)
     lay.setSpacing(4)
-    hdr = QLabel(f"??  {titre}")
+    hdr = QLabel(f"i  {titre}")
     hdr.setStyleSheet("color: #89C8E6; font-size: 12px; font-weight: 600; border: none; background: transparent;")
     body = QLabel(explication)
     body.setWordWrap(True)
