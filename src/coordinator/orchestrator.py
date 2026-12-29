@@ -2894,6 +2894,8 @@ class Orchestrator:
             try:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
                 watch = self._watch(step['id'])
+                if getattr(agent, 'local', False) and len(sent) > 11000:
+                    sent = _compact_prompt_for_local(cwd, sent, max_chars=11000)
                 result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
@@ -5315,3 +5317,34 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
             if rel not in touched:
                 touched.append(rel)
     return touched
+
+
+_LINE_REF = re.compile(r"([\w./\\-]+\.py):(\d+)(?:-(\d+))?")
+
+def _compact_prompt_for_local(cwd, prompt: str, max_chars: int = 11000) -> str:
+    """Keep local Ollama prompts within safe VRAM context by extracting only targeted line windows."""
+    if len(prompt) <= max_chars:
+        return prompt
+    root = Path(cwd).resolve()
+    header = prompt.split("\n\n", 2)[0]
+    refs = _LINE_REF.findall(prompt)
+    if not refs:
+        return prompt[:max_chars] + "\n[... contexte tronqu? pour tenir dans la fen?tre VRAM locale ...]"
+    slices = []
+    seen = set()
+    for rel_raw, start_s, end_s in refs[:8]:
+        rel = rel_raw.strip().lstrip("./\\")
+        target = (root / rel).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            continue
+        s_line = max(1, int(start_s) - 20)
+        e_line = int(end_s or start_s) + 20
+        key = (rel, s_line // 40)
+        if key in seen:
+            continue
+        seen.add(key)
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        snippet = "\n".join(f"{idx}: {ln}" for idx, ln in enumerate(lines[s_line - 1:e_line], start=s_line))
+        slices.append(f"### Extrait cibl? de {rel} (lignes {s_line}-{min(e_line, len(lines))})\n{snippet}")
+    compact = header + "\n\n" + "\n\n".join(slices)
+    return compact[:max_chars]

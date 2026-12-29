@@ -418,3 +418,16 @@ def test_local_ollama_search_replace_writer(tmp_path):
     patched = _apply_local_search_replace(tmp_path, reply)
     assert patched == ["src/demo.py"]
     assert "return x * 2" in target.read_text(encoding="utf-8")
+
+
+def test_compact_prompt_for_local_vram(tmp_path):
+    from orchestrator import _compact_prompt_for_local
+
+    big_file = tmp_path / "src" / "huge.py"
+    big_file.parent.mkdir(parents=True)
+    big_file.write_text("\n".join(f"x_{i} = {i}" for i in range(1, 500)), encoding="utf-8")
+
+    huge_prompt = "Corrige src/huge.py:250-255\n\n" + ("blabla " * 5000)
+    compacted = _compact_prompt_for_local(tmp_path, huge_prompt, max_chars=4000)
+    assert len(compacted) <= 4000
+    assert "x_250 = 250" in compacted
