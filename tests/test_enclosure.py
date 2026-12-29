@@ -156,7 +156,9 @@ def test_installed_packages_are_lent_read_only_and_a_build_comes_before_the_test
     commands = detect_commands(root)
     assert [c[1:] for c in commands] == [['run', 'build'], ['test']]
     results = run_commands(root, [(c, None) for c in commands], threading.Event(), limit=60)
-    assert [r['status'] for r in results] == ['passed', 'passed'], results
+    assert [r['status'] for r in results] == ['passed', 'passed'], '\n'.join(
+        f"{r['command']}: {r['status']}\n{r['output']}" for r in results
+    )
     assert 'PERCEE' not in results[0]['output'] and package.read_text() == 'module.exports=7'
     kept = root / 'node_modules' if enclosure.mxc.enabled() else enclosure.mirror(root / 'node_modules')      # what was lent
     assert (kept / 'un-paquet/index.js').read_text() == 'module.exports=7'     # the link was removed, not followed
