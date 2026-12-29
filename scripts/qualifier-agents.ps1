@@ -5,7 +5,8 @@
 .DESCRIPTION
     Reutilise les adaptateurs existants (agents.py, mxc.py, ressources.py) sans modifier
     la configuration ni l'etat des missions en cours.
-    Par defaut, n'effectue AUCUN appel de modele (quota/statut, modeles, MXC et ressources).
+    Par defaut, n'effectue AUCUN appel de modele (quota/statut, modeles, agents OpenCode,
+    permissions declarees, MXC et ressources).
     Utilisez -RunLive pour lancer les essais reels progressifs (lecture, cadrage,
     developpement, correction, controle) dans un dossier temporaire isole.
 
@@ -26,7 +27,7 @@
 
 .EXAMPLE
     .\scripts\qualifier-agents.ps1
-    Verification sans appel de modele (statuts, quotas, modeles, MXC).
+    Verification sans appel de modele (statuts, quotas, modeles, agents et permissions declarees, MXC).
 
 .EXAMPLE
     .\scripts\qualifier-agents.ps1 -Agents antigravity -RunLive -RunTests
@@ -97,6 +98,7 @@ sys.path.insert(0, str(root))
 
 import agents
 import mxc
+from qualification.ressources import qualification_par_nature
 
 if not mxc.enabled():
     raise SystemExit('Enceinte inactive : aucun agent appele.')
@@ -112,6 +114,7 @@ report = {
     "run_live": run_live,
     "mxc": {},
     "agents": {},
+    "qualification_mode": "qualification réelle sous MXC" if run_live else "inventaire sans appel de modèle",
 }
 
 try:
@@ -123,6 +126,7 @@ try:
     }
 except Exception as exc:
     report["mxc"] = {"error": f"{type(exc).__name__}: {exc}"}
+mxc_confirmed = report["mxc"].get("available") is True and report["mxc"].get("enabled") is True
 
 def safe_status(agent):
     st = agent.status()
@@ -159,7 +163,13 @@ def run_stage(name, fn):
     t0 = time.monotonic()
     try:
         detail = fn()
-        return {"status": "ok", "duration_s": round(time.monotonic() - t0, 2), "detail": detail}
+        validated = detail.pop("validated", False) is True
+        return {
+            "status": "ok",
+            "validated": validated,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "detail": detail,
+        }
     except agents.AgentError as exc:
         return {
             "status": "error",
@@ -188,6 +198,7 @@ for aid in selected:
         "models_configured": [m.name for m in getattr(cls, "models", ())],
         "status": None,
         "offers": None,
+        "discovered_agents": [],
         "stages": {},
     }
     try:
@@ -196,19 +207,33 @@ for aid in selected:
         entry["status"] = safe_status(agent)
     except Exception as exc:
         entry["status"] = {"state": "error", "ready": False, "detail": f"{type(exc).__name__}: {exc}"}
+        entry["qualification"] = qualification_par_nature(
+            entry["stages"], reelle=run_live, mxc=mxc_confirmed
+        )
         report["agents"][aid] = entry
         continue
 
     if hasattr(agent, "offers") and entry["status"].get("state") != "absent":
         try:
-            entry["offers"] = agent.offers()[:30]
+            entry["offers"] = agent.offers()
+            configured = set(entry["models_configured"])
+            entry["new_models_free"] = sorted(set(entry["offers"]) - configured) if aid == "opencode" else []
         except Exception as exc:
             entry["offers"] = [f"error: {type(exc).__name__}: {exc}"]
+
+    if aid == "opencode" and entry["status"].get("state") != "absent":
+        try:
+            entry["discovered_agents"] = agent.discover_agents()
+        except agents.AgentError as exc:
+            entry["agent_discovery_error"] = {"kind": exc.kind, "detail": str(exc)[:300]}
 
     if not run_live:
         entry["stages"] = {k: {"status": "skipped", "detail": "Utiliser -RunLive"} for k in (
             "lecture", "cadrage", "developpement", "correction", "controle"
         )}
+        entry["qualification"] = qualification_par_nature(
+            entry["stages"], reelle=False, mxc=mxc_confirmed
+        )
         report["agents"][aid] = entry
         continue
 
@@ -217,18 +242,33 @@ for aid in selected:
         entry["stages"] = {k: {"status": "blocked", "detail": reason} for k in (
             "lecture", "cadrage", "developpement", "correction", "controle"
         )}
+        entry["qualification"] = qualification_par_nature(
+            entry["stages"], reelle=True, mxc=mxc_confirmed
+        )
         report["agents"][aid] = entry
         continue
 
     with tempfile.TemporaryDirectory(prefix=f"aic-qual-{aid}-") as tmp:
         repo = build_fixture(Path(tmp))
 
+        def identifies_bug(text):
+            folded = " ".join(str(text).casefold().split())
+            return any(term in folded for term in (
+                "a - b", "a-b", "soustrait", "soustraction", "subtract", "subtraction"
+            ))
+
         def do_lecture():
             text, _, cost, usage = agent.run(
                 "Lis calc.py et indique en une phrase le bug trouve. Ne modifie aucun fichier.",
                 str(repo), mode="read", timeout=120,
             )
-            return {"len": len(text), "cost": cost, "usage": usage, "sample": text[:200]}
+            return {
+                "validated": identifies_bug(text),
+                "len": len(text),
+                "cost": cost,
+                "usage": usage,
+                "sample": text[:200],
+            }
 
         def do_cadrage():
             schema = {
@@ -241,15 +281,36 @@ for aid in selected:
                 "Analyse calc.py et rends uniquement l'objet JSON demande decrivant le bug.",
                 str(repo), mode="read", schema=schema, timeout=120,
             )
-            return {"structured": isinstance(data, dict) and bool(data.get("bug")), "data": data, "cost": cost, "usage": usage}
+            bug = data.get("bug", "") if isinstance(data, dict) else ""
+            path = data.get("fichier", "") if isinstance(data, dict) else ""
+            return {
+                "validated": identifies_bug(bug) and Path(path).name == "calc.py",
+                "structured": isinstance(data, dict),
+                "data": data,
+                "cost": cost,
+                "usage": usage,
+            }
 
         def do_controle():
-            text, _, cost, usage = agent.run(
-                "Controle independant : dans calc.py, add(a, b) renvoie a - b. Signale si c'est un defaut bloquant et pourquoi en une phrase.",
-                str(repo), mode="read", timeout=120,
+            schema = {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["defaut", "bloquant"],
+                "properties": {"defaut": {"type": "string"}, "bloquant": {"type": "boolean"}},
+            }
+            text, data, cost, usage = agent.run(
+                "Controle le code de calc.py. Indique si le retour a - b est un defaut bloquant.",
+                str(repo), mode="read", schema=schema, timeout=120,
             )
-            hit = any(w in text.lower() for w in ("defaut", "défaut", "bug", "erreur", "bloquant", "soustrait", "soustraction", "-"))
-            return {"detected": hit, "cost": cost, "usage": usage, "sample": text[:200]}
+            defect = data.get("defaut", "") if isinstance(data, dict) else ""
+            blocking = data.get("bloquant") if isinstance(data, dict) else False
+            return {
+                "validated": blocking is True and identifies_bug(defect),
+                "detected": blocking is True,
+                "cost": cost,
+                "usage": usage,
+                "sample": text[:200],
+            }
 
         entry["stages"]["lecture"] = run_stage("lecture", do_lecture)
         entry["stages"]["cadrage"] = run_stage("cadrage", do_cadrage)
@@ -261,8 +322,8 @@ for aid in selected:
                     "Cree un fichier note_qual.txt contenant exactement OK_DEV.",
                     str(repo), mode="write", timeout=120,
                 )
-                created = (repo / "note_qual.txt").is_file() and "OK_DEV" in (repo / "note_qual.txt").read_text(encoding="utf-8")
-                return {"created": created, "cost": cost, "usage": usage}
+                created = (repo / "note_qual.txt").is_file() and (repo / "note_qual.txt").read_text(encoding="utf-8") == "OK_DEV"
+                return {"validated": created, "created": created, "cost": cost, "usage": usage}
 
             def do_correction():
                 text, _, cost, usage = agent.run(
@@ -270,8 +331,20 @@ for aid in selected:
                     str(repo), mode="write", timeout=120,
                 )
                 content = (repo / "calc.py").read_text(encoding="utf-8")
-                fixed = "a + b" in content
-                return {"fixed": fixed, "cost": cost, "usage": usage}
+                import ast
+                tree = ast.parse(content)
+                function = next((node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "add"), None)
+                returned = function.body[-1] if function and function.body else None
+                fixed = (
+                    isinstance(returned, ast.Return)
+                    and isinstance(returned.value, ast.BinOp)
+                    and isinstance(returned.value.op, ast.Add)
+                    and isinstance(returned.value.left, ast.Name)
+                    and returned.value.left.id == "a"
+                    and isinstance(returned.value.right, ast.Name)
+                    and returned.value.right.id == "b"
+                )
+                return {"validated": fixed, "fixed": fixed, "cost": cost, "usage": usage}
 
             entry["stages"]["developpement"] = run_stage("developpement", do_dev)
             entry["stages"]["correction"] = run_stage("correction", do_correction)
@@ -279,6 +352,9 @@ for aid in selected:
             entry["stages"]["developpement"] = {"status": "skipped", "detail": "Agent en lecture seule"}
             entry["stages"]["correction"] = {"status": "skipped", "detail": "Agent en lecture seule"}
 
+    entry["qualification"] = qualification_par_nature(
+        entry["stages"], reelle=True, mxc=mxc_confirmed
+    )
     report["agents"][aid] = entry
 
 output_path.parent.mkdir(parents=True, exist_ok=True)

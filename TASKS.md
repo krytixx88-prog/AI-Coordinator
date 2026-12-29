@@ -1,4 +1,9 @@
 # Suivi
+## Qualification opérationnelle des ressources IA — branche `feature/universal-ia-antigravity`
+La pointe publiée de `developpement` a été intégrée sans conflit; les critères Q-A à Q-I sont ceux de `docs/ROADMAP.md`. Dans le périmètre autorisé, l'inventaire OpenCode des agents/permissions déclarées et la qualification séparée par nature de tâche sont préparés et testés avec des fournisseurs factices. Le retour d'une offre OpenCode est réessayé par le mécanisme d'état existant; aucun arbitrage S2 ni code de passerelle n'a été modifié.
+
+Reste non prouvé : compatibilité avec une installation OpenCode réelle, qualification réelle sous MXC, emploi automatique des agents découverts et mission complète sans Claude/Codex. Aucun appel d'inférence ni coût n'a été engagé. La sélection des ressources découvertes attend le lot d'intégration autorisé; les simulations ne comptent pas comme qualification.
+
 ## Prochains travaux : plan de compréhension et de coordination, 23 décembre 2026
 [Plan en neuf lots](docs/PLAN_COORDINATION.md) : **référence courante de l'avancement et des preuves par lot**. Le constat suivant est historique (avant démarrage du plan), et non un état actuel. Référentiel indépendant de FICSIT AI établi au commit `efe570b` : 106 éléments, citations vérifiées. La reprise faite par Claude avant R1 à R4 retrouve 9 chantiers sur 20 : cibles R6 non atteintes. Trois défauts reproduits dans la reprise et le classement des pannes (A1 à A3), à corriger au lot 1. FICSIT AI n'a été que lu ; aucun appel à une IA depuis l'application.
 

@@ -1463,6 +1463,55 @@ class OpenCodeAgent(Agent):
         _, out, _ = run_process([self.executable, 'models'], timeout=60)
         return [name for name in out.split() if name.endswith('-free')]
 
+    def discover_agents(self):
+        """Inventory configured OpenCode agents and declared permissions, never model outputs."""
+        code, out, _ = run_process([self.executable, 'debug', 'agents'], timeout=30)
+        if code:
+            raise AgentError('unavailable', 'OpenCode ne peut pas énumérer ses agents configurés.')
+        try:
+            rows = json.loads(out)
+        except (TypeError, json.JSONDecodeError):
+            raise AgentError('failed', 'OpenCode a renvoyé une liste d’agents illisible.') from None
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise AgentError('failed', 'OpenCode a renvoyé un inventaire d’agents invalide.')
+
+        agents_found = []
+        for row in rows:
+            ident = row.get('id')
+            if not isinstance(ident, str) or not ident.strip():
+                raise AgentError('failed', 'OpenCode a renvoyé un agent sans identifiant.')
+            permissions = row.get('permissions', [])
+            if not isinstance(permissions, list) or any(not isinstance(rule, dict) for rule in permissions):
+                raise AgentError('failed', 'OpenCode a renvoyé des permissions d’agent illisibles.')
+            actions = {rule.get('action', '').casefold() for rule in permissions
+                       if rule.get('effect') == 'allow' and isinstance(rule.get('action'), str)}
+            capabilities = set()
+            if actions & {'read', 'glob', 'grep', 'list'}:
+                capabilities.add('lecture')
+            if actions & {'edit', 'write'}:
+                capabilities.add('écriture')
+            if actions & {'bash', 'terminal'}:
+                capabilities.add('exécution de commande')
+            if actions & {'task', 'delegate'}:
+                capabilities.add('délégation')
+            model = row.get('model')
+            if isinstance(model, dict):
+                provider = model.get('providerID')
+                name = model.get('model') or model.get('id')
+                model = f'{provider}/{name}' if isinstance(provider, str) and isinstance(name, str) else None
+            if not isinstance(model, str):
+                model = None
+            agents_found.append({
+                'id': ident,
+                'mode': row.get('mode') if isinstance(row.get('mode'), str) else None,
+                'model': model,
+                'declared_capabilities': sorted(capabilities),
+                'capability_evidence': 'permissions OpenCode déclarées, non qualifiées',
+                'qualified_for': [],
+            })
+
+        return sorted(agents_found, key=lambda row: row['id'])
+
     @staticmethod
     def describe(event):
         part = event.get('part') or {}

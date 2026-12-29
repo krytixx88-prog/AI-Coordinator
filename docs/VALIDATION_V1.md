@@ -85,6 +85,17 @@ Une ligne « Testé » n'est pas une validation réelle.
 
 Suite ciblée après reprise : **32 réussis** (`test_ressources.py`, `test_ressources_universelles.py`, `test_quota_failover.py`, tests ciblés AgentPool). Aucun appel d'inférence, aucune dépense. Voir [ARCHITECTURE_RESSOURCES_UNIVERSELLE.md](ARCHITECTURE_RESSOURCES_UNIVERSELLE.md).
 
+### Qualification opérationnelle Q-A–Q-I — état de la branche isolée
+
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Inventaire OpenCode des offres gratuites et agents configurés | Codé/Testé | `opencode models` reste la source des modèles proposés; `opencode debug agents` fournit un inventaire JSON. Seuls identifiant, mode, modèle et capacités déduites des permissions `allow` sont conservés; instructions, descriptions libres et requêtes sont exclus. | `agents.py`, `test_agents.py`, `scripts/qualifier-agents.ps1` | Binaire OpenCode absent ici; compatibilité de la version réellement installée non éprouvée. Les permissions décrivent une configuration, pas une compétence prouvée. |
+| Qualification par nature de tâche | Codé/Testé simulé | Relevé séparé lecture, cadrage, écriture, correction et contrôle; validation structurée, vérification exacte du fichier et analyse AST sans exécuter le code généré. Un résultat ne qualifie que si l'essai est réel, MXC disponible/activée, contrôle réussi et coût explicitement égal à zéro. | `qualification/ressources.py`, `qualification/test_ressources.py`, `scripts/qualifier-agents.ps1` | Pas de résultat réel; les essais de qualification restent facultatifs (`-RunLive`) et n'ont pas été lancés. |
+| Retour d'une ressource OpenCode indisponible | Testé simulé | `test_opencode_rediscovers_a_model_after_it_returns`; `AgentPool` expire l'état après 120 s au plus, ou à l'échéance annoncée. | `agents.py`, `test_agents.py` | Fenêtre maximale de re-détection selon le cache; retour fournisseur non observé dans cette session. |
+| Exécution bornée et contrôle du résultat | Codé/Testé simulé | Épreuves préparées dans un projet temporaire; chaque appel a un délai de 120 s; vérification de contenu, schéma ou AST avant de marquer une nature qualifiée. | `scripts/qualifier-agents.ps1`, `qualification/ressources.py` | Aucun modèle n'a été appelé. La qualification individuelle n'est pas raccordée à l'arbitrage S2, qui reste inchangé. |
+
+Suite ciblée de la reprise : **69 réussis en 12,11 s** (`test_agents.py`, `qualification/test_ressources.py`, Windows/Python 3.14, pytest 9.2.0); fournisseurs factices uniquement. Syntaxe PowerShell, Python embarqué et `py_compile` vérifiés. Aucun appel IA ni coût supplémentaire. Ces résultats ne valident pas Q-A à Q-I : le protocole exige une démonstration réelle reproductible, et l'usage automatique des agents découverts reste à intégrer dans le périmètre S2 autorisé.
+
 ## Lot 6 — Agents, coordination et pilote FICSIT AI
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
