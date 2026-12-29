@@ -696,7 +696,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         payload['method'], refused = settle_method(payload['method'], method.get('items', []), releve=method.get('releve'))
         payload['method'] += method.get('lignes', [])       # requirements read statement by statement beforehand
         payload['assumptions'] = notes + payload['assumptions']
-        connus = [i['text'] for i in method['items'] if i['state'] != 'retiré'] + payload['method']
+        connus = [i['text'] for i in method.get('items', []) if i['state'] != 'retiré'] + payload['method']
         payload['method'] += [s for s in suites if not any(s.split(' : ', 1)[1].lower() in c.lower() for c in connus)]
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
         payload['assumptions'] += method.get('notes', [])

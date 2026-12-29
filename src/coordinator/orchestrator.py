@@ -5301,12 +5301,28 @@ _SR_BLOCK = re.compile(
 )
 
 def _apply_local_search_replace(cwd, text: str) -> list[str]:
-    """Deterministically apply SEARCH/REPLACE blocks returned by a local text-only model inside cwd."""
-    if not text or "<<<<<<< SEARCH" not in text:
+    """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
+    if not text:
         return []
     root = Path(cwd).resolve()
+    pairs = list(_SR_BLOCK.findall(text))
+    if not pairs and "{" in text:
+        try:
+            raw_json = text[text.find("{"):text.rfind("}") + 1]
+            data = json.loads(raw_json)
+            edits = data.get("edits") or data.get("corrections") or []
+            if isinstance(edits, list):
+                for item in edits:
+                    if isinstance(item, dict):
+                        f = item.get("file") or item.get("fichier") or item.get("path") or ""
+                        s = item.get("search") or item.get("old") or ""
+                        r = item.get("replace") or item.get("new") or ""
+                        if f and s:
+                            pairs.append((str(f), str(s), str(r)))
+        except Exception:
+            pass
     touched = []
-    for rel_raw, search_blk, replace_blk in _SR_BLOCK.findall(text):
+    for rel_raw, search_blk, replace_blk in pairs:
         rel = rel_raw.strip().lstrip("./\\")
         target = (root / rel).resolve()
         if not target.is_relative_to(root) or not target.is_file():
