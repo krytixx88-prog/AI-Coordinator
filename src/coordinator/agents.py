@@ -775,6 +775,8 @@ def _voeu_proposition(c):
             return 'preference'
         if _OBLIGE.search(c) and _SUJET_TRAVAIL.search(c):
             return 'exigence'
+        if re.search(r"\b(?:local(?:e|es|aux)?|ollama)\b", c):
+            return 'preference'
         return 'ambigu'
     if not (_SUJET_TRAVAIL.search(c) or not payant.group().startswith('payant')):
         return 'ambigu'                                      # « Ce ne doit pas être payant »: the work or the product?

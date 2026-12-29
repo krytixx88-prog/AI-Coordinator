@@ -2284,3 +2284,15 @@ def test_lot2_verified_progress_and_d66_summary():
     assert summary["headline"] == "Votre décision est attendue."
     assert len(summary["anomalies"]) == 1
     assert summary["has_technical_details"] is True
+
+
+def test_lot3_local_wish_and_quick_reply_buttons():
+    from agents import voeu_gratuit
+    from ai_coordinator_gui.views.scoping_view import ScopingView
+
+    assert voeu_gratuit("Intègre une équipe d'agents locaux Ollama.") == "preference"
+    view = ScopingView()
+    assert hasattr(view, "btn_quick_existing")
+    assert hasattr(view, "btn_quick_ignore")
+    view.btn_quick_existing.click()
+    assert "Appliquer les règles" in view.idee_edit.toPlainText()
