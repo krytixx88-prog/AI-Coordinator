@@ -261,3 +261,14 @@ Objectif : exploiter au mieux le matériel existant pour les jeux, le développe
 - Critère de clôture : gains réellement mesurés ou absence de gain documentée, données protégées, stabilité vérifiée et modifications traçables. Les simulations ne valent pas validation sur le PC réel.
 
 Prochaine étape après qualification V1 et lancement explicite : P1, audit en lecture seule. Les priorités et critères V1 ci-dessus restent inchangés.
+
+## Suivi de simplification au service de l'autonomie — 29/12/2026
+
+Suivi transversal des chantiers existants G1, S1–S4, DOC, TESTS et M4 ; aucun nouveau chantier produit. Audit ciblé sur la rc8 (2b1b741), non assimilé à une qualification réelle. Les pourcentages représentent des jalons de travail : diagnostic 20, audit 20, correction 25, tests 20, validation réelle 15.
+
+- Lot 1 (20/100, Copilot sollicité) : reflection.py (niveau_voeu, cadreur), agents.py (lead, eligible, proven), orchestrator.py (_ask, planification, revue). Décomposer avant le refus de sélection ; distinguer difficulté globale et compétence par opération. Préserver gratuité stricte, sécurité et contrôle indépendant. Rejouer la demande complexe de reprise documentaire avec seules ressources économiques, vérifier couverture et refus justifiés. Aucun correctif vérifié.
+- Lot 2 (40/100, audit ciblé) : ressources_ia.json, ressources.py, qualification/ressources.py, agents.py. Ollama découvre les offres via /api/tags mais catalogue limité à qwen3:8b ; Releve annonce les nouveautés sans les rendre sélectionnables. Qualifier automatiquement les modèles locaux détectés par nature, réutiliser les preuves valides, sélectionner les variantes effectivement disponibles, actualiser sur changement pertinent. Les groupes quota_partage et leur propagation existent : vérifier persistance, expiration et absence de tentatives redondantes, sans recréer le mécanisme. Aucun téléchargement, coût ou accès non autorisé. Aucun correctif ni essai réel. Coordonner agents.py avec le lot 1.
+- Lot 3 (0/100) : auditer les relectures, appels IA, tests et opérations Git redondants ; réutiliser S4 et les preuves valides. Mesurer avant/après sans diminuer la couverture.
+- Lots suivants : automatisation technique (M4 et mécanismes existants), consolidation DOC/UX, qualification réelle de bout en bout. Non commencés dans ce suivi.
+
+Ne pas fabriquer une nouvelle version pour ces seuls constats. Intégrer après revue des modifications concurrentes, tests ciblés et preuves ; distinguer tests simulés et usage réel Windows/MXC.
