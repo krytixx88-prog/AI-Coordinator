@@ -569,7 +569,8 @@ class CoordinationReportsMixin:
 
         if state == "attention":
 
-            rapproche = self.rapprochement(run)
+            from .coordination import CoordinationService
+        rapproche = (getattr(self, 'rapprochement', None) or (lambda r: CoordinationService.rapprochement(self, r)))(run)
 
             if dit := self.dit_rapprochement(rapproche):
 
@@ -855,7 +856,7 @@ class CoordinationReportsMixin:
 
         rapproche = self.rapprochement(run)
 
-        etabli = bool(self.dit_rapprochement(rapproche)) and not rapproche.get("erreur")
+        etabli = bool(getattr(self, "dit_rapprochement", CoordinationService.dit_rapprochement)(rapproche)) and not rapproche.get("erreur")
 
         resolue = etabli and bool(rapproche.get("resolue"))
 
