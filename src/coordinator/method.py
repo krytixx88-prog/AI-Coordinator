@@ -264,7 +264,7 @@ def bilan(lines, releve):
                 repris += ids
     vus = {*repris, *(i for ids, _ in ecartes for i in ids)}
     return (list(dict.fromkeys(repris)), ecartes,
-            [i for i, e in releve.items() if i not in vus and e['genre'] != 'titre'])
+            [i for i, e in releve.items() if i not in vus and e.get('genre') != 'titre'])
 
 
 def notes_releve(lines, releve, incomplets=()):
@@ -272,7 +272,7 @@ def notes_releve(lines, releve, incomplets=()):
     if not releve:
         return []
     repris, ecartes, oublis = bilan(lines, releve)
-    ou = lambda i: f"{releve[i]['source']} ligne {releve[i]['ligne']}"
+    ou = lambda i: f"{releve[i].get('source') or releve[i].get('chemin') or 'document'} ligne {releve[i].get('ligne', 0)}"
     notes = [f"Relevé des documents : {plural(len(releve), 'ligne lue')}, {plural(len(repris), 'reprise')}, "
              f"{plural(sum(len(ids) for ids, _ in ecartes), 'écartée')} avec raison, "
              f"{plural(len(oublis), 'oubliée')}."]
