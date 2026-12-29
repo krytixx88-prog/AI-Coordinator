@@ -414,7 +414,9 @@ class CoordinationGuiTests(unittest.TestCase):
             missions.buttons["publish"].click()
             self.attendre(lambda: not missions._deep_runner.busy() and missions.deep_text.text() != "Comparaison avec le dépôt distant.")
         self.assertIn("Envoyé sur le dépôt distant", missions.deep_text.text())
-        self.assertEqual(self.sh(distant, "for-each-ref", "--format=%(refname)").strip(), "refs/heads/" + service.runs.runs()[0]["branch"])
+        # This command reads the bare repository created by this test under Git's explicit policy.
+        refs = self.sh(distant, "-c", "safe.bareRepository=all", "for-each-ref", "--format=%(refname)")
+        self.assertEqual(refs.strip(), "refs/heads/" + service.runs.runs()[0]["branch"])
         self.assertTrue(missions.buttons["publish"].isHidden())
         # L'accueil dit où en est la branche face au distant, après l'affichage du dossier.
         self.win._reread()
