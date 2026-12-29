@@ -2287,6 +2287,7 @@ class Orchestrator:
                 if self._independent_analysis(run):
                     tools = dict(run['tools'] or {})
                     tools.pop('apres', None)
+                    tools['analyse_independante'] = True
                     self.runs.update_run(run_id, tools=tools)
                     self.runs.event(run_id, 'Analyse indépendante : lecture de la révision initiale, sans reprendre les travaux précédents.')
                     run = self.runs.run(run_id)
@@ -2398,7 +2399,13 @@ class Orchestrator:
                                 'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
                                 'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
         if run['plan'] is None:
-            if adopted(payload):
+            if (run['tools'] or {}).get('analyse_independante'):
+                self.runs.save_plan(run_id, [{'lot': i, 'title': lot_title(lot), 'files': [],
+                    'depends_on': [], 'difficulty': 'standard', 'changes_files': False, 'instructions': lot}
+                    for i, lot in enumerate(payload['lots'])])
+                self.runs.update_step(self._step(run_id, 'planning')['id'], state='skipped',
+                                      detail={'text': 'Analyse indépendante en lecture seule.'})
+            elif adopted(payload):
                 self._adopt(run_id, payload, repo)
             else:
                 self._plan(run_id, payload, repo, control)
@@ -2412,7 +2419,7 @@ class Orchestrator:
                 self._review(run_id, payload, control)
             run = self.runs.run(run_id)
             problems = self._forbidden(run) + self._problems(run)
-            if only:
+            if only or (run['tools'] or {}).get('analyse_independante'):
                 break
             if problems:
                 self._blame(run)
@@ -3268,19 +3275,25 @@ class Orchestrator:
         return None
 
     def _independent_analysis(self, run):
-        """Only an approved, explicitly independent analysis of the existing revision may bypass the queue."""
-        payload = self._framing(run['framing_id'])['payload']
-        plan = framed_plan(payload)
+        """Recognize a bounded analysis of the existing revision, not a pending result."""
+        framing = self._framing(run['framing_id'])
+        payload = framing['payload']
         objective = payload.get('objective', '').casefold()
-        scope = ' '.join([objective, *payload.get('lots', []),
-                          *payload.get('requirements', []), *payload.get('assumptions', [])]).casefold()
+        idea = framing.get('idea', '').casefold()
         explicit = ('sans modifier aucun fichier' in objective
                     and 'indépendamment des missions précédentes' in objective)
-        static = bool(re.search(r'analys\w*\s+statiquement\s+[`"]?[\w./-]+\.py\b', objective)
-                      and re.search(r'sans modifier (?:le code|aucun fichier|les fichiers)', objective)
-                      and not re.search(r'\b(?:après|précédent\w*|dépend\w*|non intégré\w*)\b', scope))
-        return bool(plan and all(not step['changes_files'] for step in plan)
-                    and not adopted(payload) and (explicit or static))
+        plan = framed_plan(payload)
+        if adopted(payload) or (plan and any(step['changes_files'] for step in plan)):
+            return False
+        if explicit and plan:
+            return True
+        scope = ' '.join([idea, objective, *payload.get('lots', []),
+                          *payload.get('requirements', []), *payload.get('assumptions', [])]).casefold()
+        return bool(framing.get('decision') == 'approved'
+                    and re.search(r'^analys\w*\s+(?:(?:le fichier|statiquement)\s+)?[`"]?[\w./-]+\.py\b', idea)
+                    and re.search(r'sans modifier (?:le code|aucun fichier|les fichiers)', idea)
+                    and len(payload.get('lots', [])) == 1
+                    and not re.search(r'\b(?:après|précédent\w*|non intégré\w*)\b', scope))
 
     def held_by(self, run):
         """The previous mission a queued one still waits for, else None: the only rule of the queue, asked by execute and
