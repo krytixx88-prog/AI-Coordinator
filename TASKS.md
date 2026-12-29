@@ -1,4 +1,7 @@
 # Suivi
+## Audit de simplification — branche `feature/universal-ia-antigravity`
+Premier lot local : l'écran Agents IA lisait deux fois les mêmes observations par agent pour afficher les modèles puis leur preuve. Le snapshot est désormais partagé ; le test mesure une réduction de 2 à 1 lecture par agent, sans changement de statut ni de preuve. Mesure locale avec agent factice : médiane de la page chaude 1,046 ms avant / 0,870 ms après (un échantillon court, non généralisable). Aucun appel IA, dépense ou changement d'arbitrage. Le paragraphe sur les timeouts dans `docs/COORDINATION.md` est aligné sur le comportement existant et couvert en reprise simulée. Audit général non exhaustif : toute autre simplification exige un bénéfice démontré.
+
 ## Qualification opérationnelle des ressources IA — branche `feature/universal-ia-antigravity`
 La pointe publiée de `developpement` a été intégrée sans conflit; les critères Q-A à Q-I sont ceux de `docs/ROADMAP.md`. Dans le périmètre autorisé, l'inventaire OpenCode des agents/permissions déclarées et la qualification séparée par nature de tâche sont préparés et testés avec des fournisseurs factices. Le retour d'une offre OpenCode est réessayé par le mécanisme d'état existant; aucun arbitrage S2 ni code de passerelle n'a été modifié.
 

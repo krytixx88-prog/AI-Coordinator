@@ -131,6 +131,27 @@ def test_resume_waits_for_the_plan_and_never_spends(world):
     assert run['state'] == 'delivered' and run['resumes'] == 1
 
 
+@pytest.mark.parametrize('recovers', [True, False])
+def test_timeout_without_a_replacement_gets_only_one_automatic_resume(world, recovers):
+    dev = Scripted('dev', build=raising(AgentError('timeout', 'délai dépassé')))
+    chain, run_id = world(dev)
+    assert chain.execute(run_id) == 'suspended'
+    retry_at = world.runs.run(run_id)['resume_at']
+    assert retry_at == pytest.approx(time.time() + orchestrator.RESUME_MARGIN_S, abs=1)
+    assert dev.calls.count('plan') == 1 and dev.calls.count('write') == 1
+
+    dev.build = good if recovers else raising(AgentError('timeout', 'toujours indisponible'))
+    chain.pool._cache.clear()
+    desk = service(world, chain)
+    assert desk.resume_due(now=retry_at + 1) == [run_id]
+    desk._active[run_id][0].join(60)
+    run = world.runs.run(run_id)
+    assert run['state'] == ('delivered' if recovers else 'suspended') and run['resumes'] == 1
+    assert dev.calls.count('plan') == 1 and dev.calls.count('write') == 2
+    if not recovers:
+        assert run['resume_at'] is None
+
+
 def test_a_limit_met_again_at_once_or_a_refusal_stops_the_automatic_resume(world):
     reset = time.time() + 1000
     chain, run_id = world(Scripted('dev', build=raising(AgentError('quota', 'x', reset_at=reset))))

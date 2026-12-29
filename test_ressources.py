@@ -203,3 +203,29 @@ def test_agents_refresh_and_empty_pool(tmp_path, world):
     assert desk.agents()[0]['state'] == 'ready'
     assert desk.agents(refresh=True)[0]['state'] == 'signed_out'
     assert CoordinationService(world.store, tmp_path / 'vide', []).agents() == []
+
+
+def test_agents_page_reuses_observations_for_models_and_proof(tmp_path, world, monkeypatch):
+    desk = CoordinationService(world.store, tmp_path / 'donnees', [Scripted('claude')])
+    calls, durations, pages = [], [], []
+    observed = desk.pool.observed
+
+    def measured(agent_id, *args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return observed(agent_id, *args, **kwargs)
+        finally:
+            calls.append(agent_id)
+            durations.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(desk.pool, 'observed', measured)
+    for _ in range(11):
+        started = time.perf_counter()
+        assert desk.agents()[0]['proof']
+        pages.append(time.perf_counter() - started)
+    read_ms = sorted(durations[2:])
+    page_ms = sorted(pages[1:])
+    print(f'observed reads/page={len(calls) / len(pages):.1f}, '
+          f'observed median_ms={read_ms[len(read_ms) // 2] * 1000:.3f}, '
+          f'warm page median_ms={page_ms[len(page_ms) // 2] * 1000:.3f}')
+    assert calls == ['claude'] * 11

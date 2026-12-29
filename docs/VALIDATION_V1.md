@@ -96,6 +96,9 @@ Suite ciblée après reprise : **32 réussis** (`test_ressources.py`, `test_ress
 
 Suite ciblée de la reprise : **69 réussis en 12,11 s** (`test_agents.py`, `qualification/test_ressources.py`, Windows/Python 3.14, pytest 9.2.0); fournisseurs factices uniquement. Syntaxe PowerShell, Python embarqué et `py_compile` vérifiés. Aucun appel IA ni coût supplémentaire. Ces résultats ne valident pas Q-A à Q-I : le protocole exige une démonstration réelle reproductible, et l'usage automatique des agents découverts reste à intégrer dans le périmètre S2 autorisé.
 
+### Audit de simplification — observations et timeout
+`CoordinationService.agents()` partage maintenant le même snapshot `AgentPool.observed` entre l'affichage des modèles et la preuve : **2 à 1 lectures par agent**. Mesure avec agent factice, 11 lectures de page (la première exclue de la latence chaude) : médiane observée 1,046 ms avant et 0,870 ms après ; c'est un micro-mesurage local court, pas une promesse de gain utilisateur. La latence d'une lecture observée était 0,065 ms médiane dans les deux cas. Le timeout a été suivi dans l'orchestration : repli immédiat, une reprise automatique unique après une minute si elle est activée et qu'aucun remplaçant n'existe, puis décision utilisateur ; les trois reprises 1/2/4 min restent propres aux pannes temporaires. Test simulé, sans inférence ni dépense réelle.
+
 ## Lot 6 — Agents, coordination et pilote FICSIT AI
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|
