@@ -286,11 +286,11 @@ def test_lot1_autonomous_local_hooks(tmp_path):
 
 
 def test_night_mode_n1_n2_n3_autonomous_chaining(tmp_path):
-    from agents import ADVANCED, ECONOMY, AgentPool, AgentStatus, OllamaAgent
+    from agents import ADVANCED, ECONOMY, Agent, AgentPool, AgentStatus
     from coordinator import Store
     from orchestrator import Orchestrator, next_ready_queued_runs
 
-    class QuotaClaude(OllamaAgent):
+    class QuotaClaude(Agent):
         id = "claude"
         label = "Claude"
         local = False
@@ -298,14 +298,17 @@ def test_night_mode_n1_n2_n3_autonomous_chaining(tmp_path):
         def status(self):
             return AgentStatus("quota", "Forfait épuisé", "0%")
 
-    class ReadyLocal(OllamaAgent):
+    class ReadyLocal(Agent):
         id = "ollama"
         label = "Ollama"
         local = True
         subscription = False
+        models = ()
+        advanced = False
         def status(self):
             return AgentStatus("ready", "Prêt", "Sans quota")
 
+    (tmp_path / "settings.json").write_text('{"coordinator": "claude", "enabled": {"claude": true, "ollama": true}}', encoding="utf-8")
     pool = AgentPool(tmp_path / "settings.json", agents=[QuotaClaude(), ReadyLocal()])
     # Lot N2: fallback automatique vers Ollama local quand Claude est en quota
     choice, used_fb = pool.select_with_local_fallback(level=ADVANCED, write=True)
@@ -317,11 +320,54 @@ def test_night_mode_n1_n2_n3_autonomous_chaining(tmp_path):
     assert pool.cloud_quota_recovered() is False
 
     # Lot N1: enchainement de grappe dans Store/Orchestrator
-    store = Store(tmp_path / "runs.sqlite")
-    pid = store.add_project("Demo", str(tmp_path))
-    r1 = store.add_run(pid, "Mission 1", [], "branch-1", "abc", tools={})
-    r2 = store.add_run(pid, "Mission 2", [], "branch-2", "abc", tools={"apres": r1})
-    orch = Orchestrator(store, pool=pool, work=tmp_path / "work")
+    import subprocess
+    from orchestrator import RunStore
+
+    root = tmp_path / "demo_repo"
+    root.mkdir()
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(root),
+             "-c", "user.name=Test",
+             "-c", "user.email=test@example.invalid",
+             *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-b", "developpement")
+    (root / "demo.py").write_text("VALUE = 1", encoding="utf-8")
+    git("add", "demo.py")
+    git("commit", "-m", "Initial")
+
+    store = Store(tmp_path / "coordinator.sqlite")
+    runs = RunStore(tmp_path / "runs.sqlite")
+    pid = store.add_project("Demo", str(root))
+
+    orch = Orchestrator(
+        store, runs, pool, tmp_path / "work"
+    )
+
+    def prepare(title, tools=None):
+        payload = {field: [] for field in Store.FRAMING_FIELDS}
+        payload.update(
+            objective=title,
+            lots=["Modifier demo.py"],
+            acceptance=["Modification valide"],
+        )
+        fid = store.add_framing(pid, title, payload)
+        store.decide_framing(fid, "approved", "Test", "ok")
+        return orch.create(fid, root, tools=tools or {})
+
+    r1 = prepare("Mission 1")
+    r2 = prepare("Mission 2", {"apres": r1})
+
     assert next_ready_queued_runs(orch, pid) == [r1]
-    store.update_run(r1, state="delivered")
+
+    runs.update_run(r1, state="suspended")
+    assert next_ready_queued_runs(orch, pid) == []
+
+    runs.update_run(r1, state="delivered")
     assert next_ready_queued_runs(orch, pid) == [r2]
