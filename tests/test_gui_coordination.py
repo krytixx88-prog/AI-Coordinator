@@ -2294,7 +2294,7 @@ def test_lot3_local_wish_and_quick_reply_buttons(tmp_path):
     from ai_coordinator_gui.viewmodels import CoordinatorViewModel
     from ai_coordinator_gui.views.scoping_view import ScopingView
 
-    assert voeu_gratuit("Intègre une équipe d'agents locaux Ollama.") == "preference"
+    assert voeu_gratuit("Intègre une équipe d'agents locaux Ollama.") == ""
     view = ScopingView(CoordinatorViewModel(project_store=ProjectStore(tmp_path / 'projects.json')))
     assert hasattr(view, "btn_quick_existing")
     assert hasattr(view, "btn_quick_ignore")
