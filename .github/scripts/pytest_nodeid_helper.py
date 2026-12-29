@@ -79,9 +79,18 @@ class RunRecorder:
 
     def __init__(self) -> None:
         self.entries: dict[str, dict] = {}
-        self.call_counts: dict[str, int] = {}
+        self.start_counts: dict[str, int] = {}
         self.duplicate_nodeids: list[str] = []
         self.collection_errors: list[str] = []
+
+    def record_start(self, raw_nodeid: str) -> None:
+        # A collected item starts once; subtests can emit multiple call reports
+        # with the same nodeid without executing that item a second time.
+        nid = normalize_nodeid(raw_nodeid)
+        count = self.start_counts.get(nid, 0) + 1
+        self.start_counts[nid] = count
+        if count > 1:
+            self.duplicate_nodeids.append(nid)
 
     def record_report(self, raw_nodeid: str, when: str, outcome: str, duration_s: float) -> None:
         nid = normalize_nodeid(raw_nodeid)
@@ -94,10 +103,6 @@ class RunRecorder:
             elif outcome == 'skipped':
                 entry['outcome'] = merge_outcome(entry['outcome'], 'skipped')
         elif when == 'call':
-            count = self.call_counts.get(nid, 0) + 1
-            self.call_counts[nid] = count
-            if count > 1:
-                self.duplicate_nodeids.append(nid)
             mapped = 'failed' if outcome == 'failed' else ('skipped' if outcome == 'skipped' else 'passed')
             entry['outcome'] = merge_outcome(entry['outcome'], mapped)
         elif when == 'teardown':
@@ -177,6 +182,9 @@ def _run_tests(args: argparse.Namespace) -> int:
     recorder = RunRecorder()
 
     class _Plugin:
+        def pytest_runtest_logstart(self, nodeid, location) -> None:
+            recorder.record_start(nodeid)
+
         def pytest_runtest_logreport(self, report) -> None:
             recorder.record_report(report.nodeid, report.when, report.outcome, getattr(report, 'duration', 0.0))
 
