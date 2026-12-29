@@ -312,7 +312,13 @@ Branche locale `lot/autonomie-adaptative`, à partir de la 1.2.0rc2 et du [progr
 
 Essais avec IA simulées : 340 réussis avant ces deux ajouts ; ensuite moteur, agents, sélection, fiabilité, contrôle final et interface : 264 réussis et 2 échecs dus à une erreur d’affichage d’Agents IA, corrigée ; 76 réussis sur le fichier concerné. Suite complète non lancée. Aucun essai réel.
 
-**Restent.** Replanification par une IA des tâches restantes ; file de missions et enchaînement ; sélection selon résultats vérifiés par rôle et difficulté ; effort et prévision ; cadrage en gratuit exclusivement d’une demande courante.
+**Restent.** Replanification par une IA des tâches restantes ; file de missions et enchaînement ; sélection selon résultats vérifiés par rôle et difficulté ; effort et prévision ; cadrage gratuit réel pour les demandes courantes non structurées. Une voie locale est maintenant couverte en simulation pour une demande ordinaire explicitement décomposée, sans qualifier les demandes libres ou sensibles au niveau standard.
+
+**Preuve du cadrage adaptatif — branche dédiée issue de rc8.** Cause reproduite avant correction : une longue liste explicite de demandes ordinaires était classée avancée, ce qui excluait l’unique IA économique pourtant admissible au niveau courant sur la preuve de compétence simulée fournie au sélecteur. `reflection.py` reconnaît désormais uniquement les listes explicites dont chaque élément passe le classifieur de demande ordinaire et est distinct ; il conserve le niveau avancé pour les demandes libres, mal formées, dupliquées ou sensibles. Seuils et règles de preuve de `AgentPool` inchangés.
+
+- Parcours vérifié avec `reflection.reflect`, `framing.analyze` et `framed_plan` : 40 éléments couverts par 40 étapes bornées ; aucune mission créée avant confirmation ; une invocation du fournisseur factice au modèle économique ; retour d’avancement local affiché. La preuve de compétence 8/10 et le fournisseur sont simulés, pas une qualification réelle.
+- Tests ciblés : `test_cadrage_adaptatif.py`, `test_selection.py::test_the_needed_level_comes_from_facts` et `test_orchestrator.py::test_the_framing_is_the_plan_when_it_says_enough_and_only_then` — 25 réussis. Refus vérifiés sans appel quand la compétence n’est pas prouvée ou que la demande est sensible/non décomposable ; aucune IA réelle appelée et aucune dépense. Tests de l’interface Qt non exécutés : PySide6 absent, sans installation.
+- Limite : la couverture prouve le chemin local et les garde-fous sur agents simulés seulement ; le cadrage en réel, notamment avec fournisseurs gratuits réels, reste à établir. `git diff --check` réussi.
 
 ## G1 et G2 — candidate 1.3.0rc1 (28 décembre 2026)
 
