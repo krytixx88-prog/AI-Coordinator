@@ -700,9 +700,22 @@ class RunStore:
 
     def create(self, run, steps):
         with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing = db.execute('SELECT id FROM runs WHERE framing_id=?', (run['framing_id'],)).fetchone()
+            if existing:
+                return existing['id']
+            if run['state'] == 'queued':
+                prior = db.execute("""SELECT id,title FROM runs WHERE project_id=? AND
+                    (state='running' OR (state='queued' AND coalesce(json_extract(tools,'$.apres'),'') != ''))
+                    ORDER BY rowid DESC LIMIT 1""", (run['project_id'],)).fetchone()
+                if prior:
+                    tools = json.loads(run.get('tools') or '{}')
+                    run = {**run, 'tools': json.dumps({**tools, 'apres': prior['id']}, ensure_ascii=False),
+                           'message': f'En file : démarrera seule après « {prior["title"]} ».'}
             db.execute(f"INSERT INTO runs({','.join(run)}) VALUES({','.join('?' * len(run))})",
                        tuple(run.values()))
             self._insert_steps(db, run['id'], steps)
+        return run['id']
 
     @staticmethod
     def _insert_steps(db, run_id, steps):
@@ -788,21 +801,33 @@ class RunStore:
     def recover(self):
         """Suspend runs whose process disappeared; the OS lock proves it is gone."""
         recovered = []
+        closed = "L'application a été fermée pendant la mission."
         for run in self.runs():
-            if run['state'] == 'delivered' and any(s['state'] == 'running' for s in self.steps(run['id'])):
-                self.close_steps(run['id'], 'completed')   # a second reading was cut short: the first one stands
-            closed = "L'application a été fermée pendant la mission."
-            waits = (run.get('tools') or {}).get('apres')      # already decoded by runs()
-            if waits and run['state'] == 'suspended' and run['message'] == closed \
-                    and not run['active_s'] and not run['resumes']:
-                # Mise en pause à tort par une version précédente : jamais démarrée, elle reprend sa place dans la file.
-                self.update_run(run['id'], state='queued', message='En file : démarrera seule à son tour.')
-                self.event(run['id'], 'Mission remise dans la file.')
+            state = run['state']
+            if state == 'delivered' and not any(s['state'] == 'running' for s in self.steps(run['id'])):
                 continue
-            if run['state'] not in ('queued', 'running') or (waits and run['state'] == 'queued'):
-                continue      # une mission en file attend son tour : rien n'a été interrompu
+            if state == 'queued' and (run.get('tools') or {}).get('apres'):
+                continue
+            if state == 'suspended' and run['message'] != closed:
+                continue
+            if state not in ('running', 'queued', 'delivered', 'suspended'):
+                continue
             try:
                 with self.lock(run['id']):
+                    run = self.run(run['id'])
+                    if run['state'] != state:
+                        continue
+                    if state == 'delivered':
+                        self.close_steps(run['id'], 'completed')
+                        continue
+                    waits = (run.get('tools') or {}).get('apres')
+                    if state == 'suspended':
+                        if waits and run['message'] == closed and not run['active_s'] and not run['resumes']:
+                            self.update_run(run['id'], state='queued', message='En file : démarrera seule à son tour.')
+                            self.event(run['id'], 'Mission remise dans la file.')
+                        continue
+                    if state == 'queued' and waits:
+                        continue
                     self.close_steps(run['id'], 'pending')
                     self.update_run(run['id'], state='suspended', running_since=None, message=closed)
                     self.event(run['id'], 'Mission interrompue, prête à reprendre.')
@@ -1595,7 +1620,7 @@ def _decide(project, changed, renamed=(), jalon=False, unknown=False):
     if unknown:
         return whole('la liste des fichiers modifiés est inconnue ou contient un chemin hors du projet')
     if not changed:
-        return {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
+        return whole('aucun fichier prévu, impact inconnu')
     users = {f: set() for f in files}
     changed_stems = {PurePosixPath(rel).stem for rel in changed}
     for f in sorted(files):
@@ -1745,6 +1770,8 @@ def _diff_choice(folder, raw):
     """Read git diff --name-status -z -M. Even a deletion followed by a recreation must count."""
     if not isinstance(raw, str) or (raw and not raw.endswith('\0')) or '\ufffd' in raw:
         return choisir_tests(folder, None)
+    if not raw:
+        return {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
     fields = deque(raw.split('\0')[:-1])
     files = []
     while fields:
@@ -2217,13 +2244,6 @@ class Orchestrator:
         sha = head(root)
         self.store.create_framing_missions(framing_id)
         run_id = str(uuid4())
-        devant = [r for r in self.runs.runs(states=('running', 'queued')) if r['project_id'] == framing['project_id']
-                  and (r['state'] == 'running' or (r['tools'] or {}).get('apres'))]
-        attente = ''
-        if devant:      # one mission at a time per project: this one queues
-            devant = max(devant, key=lambda r: r['created_at'])
-            tools = {**(tools or {}), 'apres': devant['id']}
-            attente = f'En file : démarrera seule après « {devant["title"]} ».'
         author = self.runs.author(framing_id) or {'agent': '', 'duration_s': 0}
         steps = [dict(kind='framing', title='Cadrage et réflexion', state='completed',
                       agent=author['agent'], duration_s=author['duration_s']),
@@ -2236,14 +2256,13 @@ class Orchestrator:
                   dict(kind='delivery', title='Documentation et livraison')]
         for position, step in enumerate(steps):
             step['position'] = position
-        self.runs.create(dict(
+        return self.runs.create(dict(
             id=run_id, project_id=framing['project_id'], framing_id=framing_id,
             title=lot_title(framing['payload']['objective']), root=str(root), state='queued',
-            message=attente or 'Prête à démarrer.', base_branch=git(root, 'branch', '--show-current'),
+            message='Prête à démarrer.', base_branch=git(root, 'branch', '--show-current'),
             base_sha=sha, head_sha=sha, branch='ai-coordinator/' + run_id[:8],
             commands=json.dumps(commands), tools=json.dumps(tools or {}, ensure_ascii=False),
             created_at=time.time()), steps)
-        return run_id
 
     def _framing(self, framing_id):
         with self.store.transaction() as db:
@@ -2509,7 +2528,7 @@ class Orchestrator:
 
     def _test_diff(self, repo, before, after):
         try:
-            return self._git(repo, 'diff', '--name-status', '-z', '-M', before, after, '--')
+            return self._git(repo, 'diff', '--name-status', '-z', '-M', '--ignore-submodules=none', '--no-ext-diff', before, after, '--')
         except (RuntimeError, OSError, subprocess.SubprocessError):
             return None       # unknown, never an empty change
 
@@ -3855,10 +3874,14 @@ class Orchestrator:
     def _test(self, run_id, control):
         run = self.runs.run(run_id)
         step = self._step(run_id, 'tests')
-        if run['tests'] is not None and run['tests'].get('commit') == run['head_sha'] and not run['tests'].get('reprise'):
+        recorded = run['tests'] or {}
+        same_measure = recorded.get('commit') == run['head_sha'] and bool(recorded)
+        recheck = same_measure and recorded.get('reprise')
+        if same_measure and not recheck:
             moved = self._moved(run)        # same version: kept only when measured in this same environment
             if not moved:
                 return
+            recheck = True
             self.runs.event(run_id, f'Vérifications relancées sur la même version : {moved}.')
 
         def record(results, skipped=''):
@@ -3870,10 +3893,17 @@ class Orchestrator:
         if not run['commands'] and not self._checks(run) and not self._asked(run, []):
             record([], 'Aucune commande de vérification autorisée, résultat non testé.')
             return
-        unchanged = run['head_sha'] == run['base_sha']
+        unchanged = bool(run['head_sha']) and run['head_sha'] == run['base_sha']
         if not unchanged and _provenance(run) != 'inconnue':
-            unchanged = self._test_diff(self._repo(run_id), run['base_sha'], run['head_sha']) == ''
-        if unchanged:
+            repo = self._repo(run_id)
+            changes = self._test_diff(repo, run['base_sha'], run['head_sha'])
+            unchanged = changes == ''
+            if changes is None and _automatic(run):
+                tools = dict(run['tools'] or {})
+                tools['selection'] = _wider(tools.get('selection'), choisir_tests(repo, None))
+                self.runs.update_run(run_id, tools=tools)
+                run = {**run, 'tools': tools}
+        if unchanged and not recheck:
             record([r for r in run['baseline'] or [] if r['status'] != 'ready'],
                    'Aucun fichier modifié, tests non relancés.')
             return

@@ -302,3 +302,38 @@ def test_resuming_without_any_available_agent_is_not_an_attempt(world):
     chain.execute(run_id)
     chain.execute(run_id)
     assert tries() == 1 and dev.calls.count('write') == 1
+
+
+def test_concurrent_queue_appends_form_one_chain(world, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    chain, first = world(Scripted('dev'))
+    world.runs.update_run(first, state='running')
+    payload = world.store.framings(world.project)[0]['payload']
+    framings = [world.store.add_framing(world.project, title, payload) for title in ('Suite A', 'Suite B')]
+    for framing in framings:
+        world.store.decide_framing(framing, 'approved', 'Moi', 'ok')
+    ready, create = Barrier(2), world.runs.create
+
+    def simultaneous(*args):
+        ready.wait(timeout=10)
+        return create(*args)
+
+    monkeypatch.setattr(world.runs, 'create', simultaneous)
+    with ThreadPoolExecutor(2) as workers:
+        ids = list(workers.map(lambda framing: chain.create(framing, world.root), framings))
+    parents = {key: world.runs.run(key)['tools']['apres'] for key in ids}
+    assert list(parents.values()).count(first) == 1
+    assert next(value for value in parents.values() if value != first) in ids
+    assert all(chain.held_by(world.runs.run(key))['id'] == parent for key, parent in parents.items())
+
+
+def test_recovery_rechecks_state_under_lock(world, monkeypatch):
+    _, key = world(Scripted('dev'))
+    world.runs.update_run(key, state='running')
+    snapshot = world.runs.runs()
+    world.runs.update_run(key, state='delivered')
+    monkeypatch.setattr(world.runs, 'runs', lambda: snapshot)
+    assert world.runs.recover() == []
+    assert world.runs.run(key)['state'] == 'delivered'
