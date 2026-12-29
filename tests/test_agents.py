@@ -65,7 +65,9 @@ def test_children_never_receive_billing_keys(monkeypatch):
                  'CLAUDE_CODE_SESSION_ID', 'ANTHROPIC_BASE_URL'):
         monkeypatch.setenv(name, 'x')
     env = child_env()
-    assert not [k for k in env if k.startswith(('ANTHROPIC', 'OPENAI', 'CODEX', 'CLAUDE', 'GITHUB_T'))]
+    # GITHUB_TRIGGERING_ACTOR is runner metadata, not a credential.
+    assert not [k for k in env if k.startswith(('ANTHROPIC', 'OPENAI', 'CODEX', 'CLAUDE'))
+                or k == 'GITHUB_TOKEN']
     assert 'PATH' in {k.upper() for k in env}
 
 

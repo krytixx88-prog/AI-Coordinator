@@ -1,5 +1,7 @@
 """Non-régression du rangement : ressources, modules, scripts et périmètre de tests."""
 import importlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -42,3 +44,19 @@ def test_windows_packaging_and_local_launcher_use_moved_sources():
     assert 'activate(racine)' in spec
     assert 'src\\coordinator' in (ROOT / 'Lancer AI Coordinator.cmd').read_text()
     assert 'src\\coordinator' in (ROOT / 'installer.ps1').read_text()
+
+
+def test_direct_tool_entrypoints_without_installed_pythonpath(tmp_path):
+    env = {**os.environ}
+    env.pop('PYTHONPATH', None)
+    from orchestrator import RunStore
+    RunStore(tmp_path / 'missions.db')
+    commands = [('src/coordinator/ressources.py',),
+                ('src/audit/veille.py', '--help'),
+                ('src/core/telemetrie.py', str(tmp_path))]
+    if sys.platform == 'win32':
+        commands.append(('src/security/health.py', '--help'))
+    for args in commands:
+        result = subprocess.run([sys.executable, *args], cwd=ROOT, env=env,
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, (args, result.stderr)

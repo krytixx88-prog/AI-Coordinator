@@ -17,6 +17,7 @@ import enclosure
 import mxc
 import relay
 from agents import READ, WRITE, Agent, AgentError
+from ai_coordinator_paths import runtime_paths, ROOT
 
 try:
     ENGINE = os.name == 'nt' and bool(mxc.engine())
@@ -306,7 +307,7 @@ def test_a_killed_application_leaves_no_enclosed_program_and_its_folder_goes_at_
     sign.write_text('JETON-TEMOIN')
     loop = "import os,time\nprint(open(%r).read())\nwhile 1:\n open('vie.txt','a').write('x'); time.sleep(.1)" % str(sign)
     app = f"""import sys
-sys.path[:0] = [{str(Path(mxc.__file__).parent)!r}]
+sys.path[:0] = {list(map(str, (*runtime_paths(), ROOT / "tests")))!r}
 from pathlib import Path
 import mxc, test_mxc
 mxc.HOME = Path({str(mxc.HOME)!r})

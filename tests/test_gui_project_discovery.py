@@ -85,10 +85,10 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn(etiquette, found.tags)
         self.assertTrue(found.git_branch)
         self.assertEqual(found.git_commit, _git(repo, "rev-parse", "HEAD").decode().strip())
-        self.assertIn(str(repo / "executor.toml"), found.config_candidates)
+        self.assertIn(str((repo / "executor.toml").resolve()), found.config_candidates)
         # pyproject.toml est une configuration du projet, jamais de l'exécuteur.
-        self.assertIn(str(repo / "pyproject.toml"), found.project_configs)
-        self.assertNotIn(str(repo / "pyproject.toml"), found.config_candidates)
+        self.assertIn(str((repo / "pyproject.toml").resolve()), found.project_configs)
+        self.assertNotIn(str((repo / "pyproject.toml").resolve()), found.config_candidates)
         self.assertGreater(found.source_count, 0)
         self.assertEqual(avant, _instantane(repo))      # aucun fichier créé ou modifié
 
@@ -98,7 +98,7 @@ class DiscoveryTests(unittest.TestCase):
         (dossier / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
         found = discover_project(dossier)
         self.assertEqual(found.config_candidates, ())
-        self.assertIn(str(dossier / "pyproject.toml"), found.project_configs)
+        self.assertIn(str((dossier / "pyproject.toml").resolve()), found.project_configs)
         store = ProjectStore(self.tmp / "projects.json")
         vm = CoordinatorViewModel(project_store=store)
         rec = vm.add_project(name=found.name, root_path=found.root_path,

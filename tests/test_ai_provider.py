@@ -53,7 +53,9 @@ def test_successful_call_returns_json_and_sends_bounded_request():
     assert body['messages'][0]['role'] == 'system'
 
 
-def test_native_ollama_request_disables_reasoning_and_records_usage():
+def test_native_ollama_request_disables_reasoning_and_records_usage(monkeypatch):
+    # The runner can have fewer than eight cores; keep the request fixture deterministic.
+    monkeypatch.setattr("ai_provider.os.cpu_count", lambda: 8)
     seen = {}
 
     def opener(request, timeout=None):

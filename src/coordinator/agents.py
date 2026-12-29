@@ -1631,7 +1631,8 @@ class OllamaAgent(Agent):
         try:
             done = subprocess.run(
                 ['nvidia-smi', '--query-gpu=memory.total,memory.free', '--format=csv,noheader,nounits'],
-                capture_output=True, text=True, timeout=5)
+                capture_output=True, text=True, timeout=5,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             if done.returncode == 0:
                 totals, frees = [], []
                 for line in done.stdout.splitlines():

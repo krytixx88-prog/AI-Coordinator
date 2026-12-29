@@ -22,6 +22,13 @@ import sys
 import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urlsplit
+from pathlib import Path
+
+# Exécution directe depuis les sources, sans dépendre d'un .pth installé.
+if __name__ == '__main__' and not getattr(sys, 'frozen', False):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from ai_coordinator_paths import activate
+    activate()
 
 from catalogue import Catalogue, maintenant, url_canonique
 

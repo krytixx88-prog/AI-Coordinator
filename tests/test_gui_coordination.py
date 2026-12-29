@@ -1518,7 +1518,7 @@ class CoordinationGuiTests(unittest.TestCase):
         for source in (*RACINE.glob("*.py"), *(RACINE / "src").rglob("*.py"), *(RACINE / "executor" / "src").rglob("*.py")):
             if source.name.startswith("test_"):
                 continue
-            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8-sig"))):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                         and node.func.attr in ("run", "Popen", "check_output", "call")
                         and getattr(node.func.value, "id", "") == "subprocess"):
