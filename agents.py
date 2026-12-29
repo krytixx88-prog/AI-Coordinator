@@ -1467,6 +1467,55 @@ class OpenCodeAgent(Agent):
         _, out, _ = run_process([self.executable, 'models'], timeout=60)
         return [name for name in out.split() if name.endswith('-free')]
 
+    def discover_agents(self):
+        """Inventory configured OpenCode agents and declared permissions, never model outputs."""
+        code, out, _ = run_process([self.executable, 'debug', 'agents'], timeout=30)
+        if code:
+            raise AgentError('unavailable', 'OpenCode ne peut pas énumérer ses agents configurés.')
+        try:
+            rows = json.loads(out)
+        except (TypeError, json.JSONDecodeError):
+            raise AgentError('failed', 'OpenCode a renvoyé une liste d’agents illisible.') from None
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise AgentError('failed', 'OpenCode a renvoyé un inventaire d’agents invalide.')
+
+        agents_found = []
+        for row in rows:
+            ident = row.get('id')
+            if not isinstance(ident, str) or not ident.strip():
+                raise AgentError('failed', 'OpenCode a renvoyé un agent sans identifiant.')
+            permissions = row.get('permissions', [])
+            if not isinstance(permissions, list) or any(not isinstance(rule, dict) for rule in permissions):
+                raise AgentError('failed', 'OpenCode a renvoyé des permissions d’agent illisibles.')
+            actions = {rule.get('action', '').casefold() for rule in permissions
+                       if rule.get('effect') == 'allow' and isinstance(rule.get('action'), str)}
+            capabilities = set()
+            if actions & {'read', 'glob', 'grep', 'list'}:
+                capabilities.add('lecture')
+            if actions & {'edit', 'write'}:
+                capabilities.add('écriture')
+            if actions & {'bash', 'terminal'}:
+                capabilities.add('exécution de commande')
+            if actions & {'task', 'delegate'}:
+                capabilities.add('délégation')
+            model = row.get('model')
+            if isinstance(model, dict):
+                provider = model.get('providerID')
+                name = model.get('model') or model.get('id')
+                model = f'{provider}/{name}' if isinstance(provider, str) and isinstance(name, str) else None
+            if not isinstance(model, str):
+                model = None
+            agents_found.append({
+                'id': ident,
+                'mode': row.get('mode') if isinstance(row.get('mode'), str) else None,
+                'model': model,
+                'declared_capabilities': sorted(capabilities),
+                'capability_evidence': 'permissions OpenCode déclarées, non qualifiées',
+                'qualified_for': [],
+            })
+
+        return sorted(agents_found, key=lambda row: row['id'])
+
     @staticmethod
     def describe(event):
         part = event.get('part') or {}
@@ -1851,6 +1900,14 @@ class AgentPool:
             known = self._cache.get(agent_id)
         if known and not refresh and now < known[1]:
             return self._au_seuil(agent_id, known[0])
+        shared = self._quota_peers(agent_id)
+        for peer in (agent_id, *shared):
+            detail, until = self._refusals().get(peer) or ('', 0)
+            if until > now:
+                state = AgentStatus('quota', detail or f'{self.agents[agent_id].label} : quota partagé.', reset_at=until)
+                with self._lock:
+                    self._cache[agent_id] = (state, until)
+                return self._au_seuil(agent_id, state)
         state = self.agents[agent_id].status()
         if state.ready and getattr(self.agents[agent_id], 'blind', False):
             detail, until = self._refusals().get(agent_id) or ('', 0)
@@ -1869,6 +1926,18 @@ class AgentPool:
         """{agent: [message, return date]}: kept on disk, a restart must not make a spent agent look available."""
         raw = load_kept(self.path.with_name('refus-quota.json')) or {}
         return {k: v for k, v in raw.items() if isinstance(v, list) and len(v) == 2 and isinstance(v[1], (int, float))}
+
+    def _quota_peers(self, agent_id):
+        """Other access/agent ids in the same verified shared quota pool."""
+        peers = set()
+        try:
+            for ids in ressources.groupes_quota().values():
+                if agent_id in ids:
+                    peers.update(ids)
+        except (OSError, ValueError, KeyError):
+            return ()
+        peers.discard(agent_id)
+        return tuple(sorted(peers))
 
     def report_failure(self, agent_id, error):
         """Remember a refusal observed during a call, so another agent is chosen."""
@@ -1896,6 +1965,22 @@ class AgentPool:
             self._cache[agent_id] = (
                 AgentStatus(state, detail, reset_at=error.reset_at,
                             retry_at=error.retry_at), until)
+        if state == 'quota':
+            peers = self._quota_peers(agent_id)
+            deadline = error.reset_at or error.retry_at or until
+            for peer in peers:
+                if peer not in self.agents:
+                    continue
+                with self._lock:
+                    self._cache[peer] = (
+                        AgentStatus('quota', detail, reset_at=error.reset_at,
+                                    retry_at=error.retry_at), max(now, deadline))
+                if deadline > now:
+                    try:
+                        keep_one(self.path.with_name('refus-quota.json'), peer,
+                                 [detail, deadline])
+                    except OSError:
+                        pass
 
     def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit=''):
         """Allowed agents able to do this, available or not. Nobody is probed here.

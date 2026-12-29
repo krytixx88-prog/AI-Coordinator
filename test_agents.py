@@ -73,6 +73,73 @@ def test_only_free_opencode_models():
         OpenCodeAgent('x', model='opencode/claude-opus')
 
 
+def test_opencode_rediscovers_a_model_after_it_returns(monkeypatch):
+    offers = iter(['opencode/paid', OpenCodeAgent.models[0].name])
+    monkeypatch.setattr(agents, 'run_process', lambda *args, **kwargs: (0, next(offers), ''))
+    agent = OpenCodeAgent('opencode')
+
+    assert agent.status().state == 'unavailable'
+    assert agent.status().ready
+    assert agent.withdrawn == {model.name for model in agent.models[1:]}
+
+
+def test_opencode_discovery_exposes_only_safe_declared_metadata(monkeypatch):
+    configured = [model.name for model in OpenCodeAgent.models]
+    listed = [
+        {
+            'id': 'reviewer',
+            'mode': 'subagent',
+            'model': {'providerID': 'opencode', 'model': 'free-reviewer-free'},
+            'permissions': [
+                {'action': 'read', 'resource': '*', 'effect': 'allow'},
+                {'action': 'edit', 'resource': '*', 'effect': 'allow'},
+                {'action': 'bash', 'resource': '*', 'effect': 'deny'},
+                {'action': 'task', 'resource': '*', 'effect': 'allow'},
+            ],
+            'system': 'private instructions',
+            'request': {'headers': {'authorization': 'sensitive'}},
+        }
+    ]
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv[1:])
+        if argv[1:] == ['models']:
+            return 0, '\n'.join([*configured, 'opencode/new-free', 'opencode/paid']), ''
+        if argv[1:] == ['debug', 'agents']:
+            return 0, json.dumps(listed), ''
+        raise AssertionError(argv)
+
+    monkeypatch.setattr(agents, 'run_process', run)
+    agent = OpenCodeAgent('opencode')
+    models = agent.offers()
+    result = agent.discover_agents()
+
+    assert sorted(set(models)) == sorted([*configured, 'opencode/new-free'])
+    assert result == [{
+        'id': 'reviewer',
+        'mode': 'subagent',
+        'model': 'opencode/free-reviewer-free',
+        'declared_capabilities': ['délégation', 'lecture', 'écriture'],
+        'capability_evidence': 'permissions OpenCode déclarées, non qualifiées',
+        'qualified_for': [],
+    }]
+    assert calls == [['models'], ['debug', 'agents']]
+    assert 'private instructions' not in repr(result)
+    assert 'sensitive' not in repr(result)
+
+
+@pytest.mark.parametrize(
+    'code,output,kind',
+    [(1, '', 'unavailable'), (0, '{', 'failed'), (0, '{}', 'failed'), (0, '[{}]', 'failed')],
+)
+def test_opencode_discovery_fails_closed_on_missing_or_invalid_agent_inventory(monkeypatch, code, output, kind):
+    monkeypatch.setattr(agents, 'run_process', lambda *args, **kwargs: (code, output, ''))
+    with pytest.raises(AgentError) as caught:
+        OpenCodeAgent('opencode').discover_agents()
+    assert caught.value.kind == kind
+
+
 def opencode(monkeypatch, *events, code=0):
     text = '\n'.join(json.dumps(e) for e in events)
     monkeypatch.setattr(agents, 'run_process', lambda *a, **k: (code, text, ''))
@@ -300,6 +367,23 @@ def test_authorization_changes_refresh_a_cached_failure(tmp_path):
     pool.set_enabled('a', False)
     pool.set_enabled('a', True)
     assert pool.status('a').ready and len(probes) == 2
+
+
+def test_shared_quota_blocks_each_peer_without_probing(tmp_path, monkeypatch):
+    first, second = Scripted('a'), Scripted('b')
+    peer_status = second.status
+    probes = []
+    second.status = lambda: (probes.append(1), peer_status())[1]
+    monkeypatch.setattr(agents.ressources, 'groupes_quota',
+                        lambda data=None: {'shared': ['a', 'b']})
+    pool = AgentPool(tmp_path / 'a.json', [first, second])
+    assert pool.status('a').ready
+    reset_at = time.time() + 60
+    pool.report_failure('a', AgentError('quota', 'Quota partagé', reset_at=reset_at))
+    state = pool.status('b')
+    assert state.state == 'quota'
+    assert state.reset_at == reset_at
+    assert not probes
 
 
 def test_temporary_failure_cache_honors_provider_retry_after(tmp_path):

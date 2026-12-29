@@ -1,4 +1,17 @@
 # Suivi
+## Audit de simplification — branche `feature/universal-ia-antigravity`
+Premier lot local : l'écran Agents IA lisait deux fois les mêmes observations par agent pour afficher les modèles puis leur preuve. Le snapshot est désormais partagé ; le test mesure une réduction de 2 à 1 lecture par agent, sans changement de statut ni de preuve. Mesure locale avec agent factice : médiane de la page chaude 1,046 ms avant / 0,870 ms après (un échantillon court, non généralisable). Aucun appel IA, dépense ou changement d'arbitrage. Le paragraphe sur les timeouts dans `docs/COORDINATION.md` est aligné sur le comportement existant et couvert en reprise simulée. Audit général non exhaustif : toute autre simplification exige un bénéfice démontré.
+
+## Finalisation opérationnelle — ressources universelles
+Qualification réelle OpenCode sous MXC le 29 décembre : lecture, cadrage, écriture, correction et contrôle validés sur fixture borné; coût transmis comme `0.0` pour chaque étape. Durées locales : 13,76 s; 12,65 s; 10,24 s; 6,06 s; 8,18 s. 117 tests cibles réussis dans le même passage. Ollama est installé mais arrêté; Antigravity est trouvé avec le quota gratuit épuisé jusqu'au 04/01/2027; OpenCode est absent du PATH mais trouvé via son exécutable Desktop, et sa découverte JSON est active.
+
+Corrections : coût de qualification remonté du détail réel au contrat par nature; passerelle vérifie refus payant, risque inconnu, plafond explicite et coût transmis; plusieurs modèles sont enregistrés séparément et activés explicitement dans les paramètres du pool; la mission complète simulée sans Claude/Codex est testée. Aucun rattachement automatique implicite ou dépense. Mission réelle sans Claude/Codex toujours à faire avec un objectif réel.
+
+## Qualification opérationnelle des ressources IA — branche `feature/universal-ia-antigravity`
+La pointe publiée de `developpement` a été intégrée sans conflit; les critères Q-A à Q-I sont ceux de `docs/ROADMAP.md`. Dans le périmètre autorisé, l'inventaire OpenCode des agents/permissions déclarées et la qualification séparée par nature de tâche sont préparés et testés avec des fournisseurs factices. Le retour d'une offre OpenCode est réessayé par le mécanisme d'état existant; aucun arbitrage S2 ni code de passerelle n'a été modifié.
+
+Reste non prouvé : compatibilité avec une installation OpenCode réelle, qualification réelle sous MXC, emploi automatique des agents découverts et mission complète sans Claude/Codex. Aucun appel d'inférence ni coût n'a été engagé. La sélection des ressources découvertes attend le lot d'intégration autorisé; les simulations ne comptent pas comme qualification.
+
 ## Prochains travaux : plan de compréhension et de coordination, 23 décembre 2026
 [Plan en neuf lots](docs/PLAN_COORDINATION.md) : **référence courante de l'avancement et des preuves par lot**. Le constat suivant est historique (avant démarrage du plan), et non un état actuel. Référentiel indépendant de FICSIT AI établi au commit `efe570b` : 106 éléments, citations vérifiées. La reprise faite par Claude avant R1 à R4 retrouve 9 chantiers sur 20 : cibles R6 non atteintes. Trois défauts reproduits dans la reprise et le classement des pannes (A1 à A3), à corriger au lot 1. FICSIT AI n'a été que lu ; aucun appel à une IA depuis l'application.
 
@@ -13,6 +26,13 @@ Erreurs fournisseur distinguées (quota, limite de sortie, indisponibilité, aut
 Suite ciblée Windows/Python 3.12.13, agents factices : 117 réussis en 127,13 s. Le test GUI a aussi révélé qu'un sélecteur incorrect pouvait renvoyer le même coordinateur après échec ; `_call` arrête maintenant ce doublon, et `test_echec_conserve_la_demande` vérifie un unique appel et la conservation de la demande.
 
 Après fusion sans conflit des derniers commits disponibles de `developpement` (`06d62e7`, `f360e7e`, `a626109`), suite complète Windows/Python 3.12.13, PySide6 6.12.1, pytest 9.2.0 : 390 réussis, 1 ignoré, 9 sous-tests réussis en 280,20 s. `py_compile` et `git diff --check` réussis. Les essais utilisent des fournisseurs factices : aucun appel d'inférence ni coût supplémentaire ; intégration aux fournisseurs réels et qualité IA non validées. Mesures locales : cadrage stub 1,478/1,409/1,401 s (médiane 1,409 s) ; dispatch de repli sur 101 sélections 0,113 ms médian, 0,151 ms au 95e percentile. Aucun changement de FICSIT AI.
+
+## Exploitation universelle des ressources IA, reprise du 29 décembre 2026
+La branche `feature/qualify-antigravity` et ses acquis publiés ont été fusionnés sans conflit dans une branche isolée dérivée du rc5 de `developpement`. Acquis confirmés : inventaire 46 accès/39 fournisseurs/46 agents/13 modèles, passerelle OpenAI-compatible pure stdlib, déduplication des modèles, limites locale/gratuite/HTTPS, registre des capacités et des quotas partagés, pont préparé pour `AgentPool`, relevé des modèles proposés.
+
+Développements indépendants ajoutés sur cette branche : échéances `Retry-After` et reset conservées par la passerelle ; nouveaux modèles distingués des offres déjà connues ; quota partagé propagé aux accès du même groupe avant tout nouveau sondage ; pont raccordable explicitement à un `AgentPool` uniquement pour les modèles locaux, gratuits vérifiés ou explicitement plafonnés ; erreurs passerelle convertibles en erreurs typées pour le basculement.
+
+Validation locale ciblée : 32 tests réussis sur les référentiels, passerelles, pont, quotas et cache. Aucun appel IA réel, aucune clé ni dépense supplémentaire. Restent non démontrés : qualification réelle MXC Windows d'Antigravity/OpenCode/Ollama, mission complète sans Claude/Codex, délégation MCP/A2A reliée à la planification, sondage périodique des passerelles, compteur cumulé des futurs crédits explicitement plafonnés.
 
 Lot 1 : persistance projets/missions, transitions atomiques et récupération explicite implémentées. Six tests présents ; exécution à vérifier, aucun résultat attesté pour ce lot. Restent migrations, journal des transitions, validation Python 3.12/Windows et orchestration de l'arrêt des workers. Lots 2–7 à faire. Aucun agent connecté.
 

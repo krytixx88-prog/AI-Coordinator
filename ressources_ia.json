@@ -36,7 +36,13 @@
   "ohf": "Open Home Foundation",
   "docling": "Docling",
   "elevenlabs": "ElevenLabs",
-  "deepl": "DeepL"
+  "deepl": "DeepL",
+  "litellm": "BerriAI (LiteLLM)",
+  "vllm": "vLLM Project",
+  "sglang": "LMSYS / SGLang Project",
+  "jan": "Menlo Research (Jan)",
+  "mcp": "Model Context Protocol (Linux Foundation / community)",
+  "a2a": "Agentic AI Foundation (Linux Foundation)"
  },
  "modeles": {
   "claude-haiku": {
@@ -423,6 +429,41 @@
    "nom": "Gemini Notebook (ex-NotebookLM)",
    "fournisseur": "google",
    "genre": "IA spécialisée"
+  },
+  "litellm": {
+   "nom": "LiteLLM Proxy",
+   "fournisseur": "litellm",
+   "genre": "passerelle LLM multi-fournisseurs"
+  },
+  "llama-server": {
+   "nom": "llama.cpp (llama-server)",
+   "fournisseur": "ggml",
+   "genre": "moteur d’inférence local"
+  },
+  "vllm": {
+   "nom": "vLLM",
+   "fournisseur": "vllm",
+   "genre": "moteur d’inférence haute performance"
+  },
+  "sglang": {
+   "nom": "SGLang",
+   "fournisseur": "sglang",
+   "genre": "moteur d’inférence LLM/VLM"
+  },
+  "jan": {
+   "nom": "Jan",
+   "fournisseur": "jan",
+   "genre": "serveur local et application bureau"
+  },
+  "mcp-tools": {
+   "nom": "Serveurs MCP",
+   "fournisseur": "mcp",
+   "genre": "protocole d’outils"
+  },
+  "a2a-bridge": {
+   "nom": "Protocole A2A",
+   "fournisseur": "a2a",
+   "genre": "protocole de délégation inter-agents"
   }
  },
  "acces": [
@@ -479,7 +520,18 @@
     "connexion": "claude auth login",
     "source": "https://code.claude.com/docs/en/setup",
     "condition": "Votre abonnement Claude suffit."
-   }
+   },
+   "quota_partage": "anthropic-claude",
+   "capacites": [
+    "cadrage",
+    "lecture",
+    "planification",
+    "developpement",
+    "correction",
+    "controle",
+    "outils",
+    "delegation"
+   ]
   },
   {
    "id": "codex",
@@ -527,7 +579,18 @@
     "connexion": "codex login",
     "source": "https://github.com/openai/codex",
     "condition": "Votre abonnement ChatGPT suffit."
-   }
+   },
+   "quota_partage": "openai-chatgpt",
+   "capacites": [
+    "cadrage",
+    "lecture",
+    "planification",
+    "developpement",
+    "correction",
+    "controle",
+    "outils",
+    "delegation"
+   ]
   },
   {
    "id": "antigravity",
@@ -577,7 +640,11 @@
     "connexion": "agy login",
     "source": "https://antigravity.google/docs/getting-started/",
     "condition": "Un compte Google personnel gratuit suffit."
-   }
+   },
+   "capacites": [
+    "lecture",
+    "controle"
+   ]
   },
   {
    "id": "opencode",
@@ -625,7 +692,13 @@
     "connexion": "",
     "source": "https://opencode.ai/docs/",
     "condition": "Aucun abonnement nécessaire pour ses modèles gratuits."
-   }
+   },
+   "capacites": [
+    "lecture",
+    "controle",
+    "outils",
+    "delegation"
+   ]
   },
   {
    "id": "ollama",
@@ -667,7 +740,10 @@
     "connexion": "",
     "source": "https://ollama.com/download/windows",
     "condition": "Gratuit ; le modèle se télécharge ensuite, plusieurs Go."
-   }
+   },
+   "capacites": [
+    "lecture"
+   ]
   },
   {
    "id": "chatgpt",
@@ -687,7 +763,8 @@
    ],
    "verifie": "2026-12-24",
    "mode": "abonnement",
-   "programme": ""
+   "programme": "",
+   "quota_partage": "openai-chatgpt"
   },
   {
    "id": "claude-app",
@@ -707,7 +784,8 @@
    ],
    "verifie": "2026-12-24",
    "mode": "abonnement",
-   "programme": ""
+   "programme": "",
+   "quota_partage": "anthropic-claude"
   },
   {
    "id": "gemini-cli",
@@ -887,11 +965,16 @@
    "usage": "Pourrait faire écrire un modèle local",
    "priorite": 3,
    "sources": [
-    "https://github.com/block/goose"
+    "https://github.com/aaif-goose/goose",
+    "https://goose-docs.ai/docs/guides/context-engineering/subagents/"
    ],
-   "verifie": "2026-12-24",
+   "verifie": "2026-12-28",
    "mode": "local",
-   "programme": "goose"
+   "programme": "goose",
+   "capacites": [
+    "outils",
+    "delegation"
+   ]
   },
   {
    "id": "aider",
@@ -1040,7 +1123,7 @@
    "etat": "raccordable",
    "raison": "Modèles « :free » avec clé.",
    "cout": "gratuit limité, puis à l’usage",
-   "quota": "20 par minute, 50 par jour",
+   "quota": "20 req/min, 50 req/j (< 10 $ crédits), 1 000 req/j (>= 10 $ crédits)",
    "donnees": "inconnu",
    "windows": true,
    "automatisation": "API",
@@ -1049,7 +1132,7 @@
    "sources": [
     "https://openrouter.ai/docs/api/reference/limits"
    ],
-   "verifie": "2026-12-24",
+   "verifie": "2026-12-28",
    "mode": "gratuit",
    "programme": ""
   },
@@ -1080,7 +1163,7 @@
    "etat": "raccordable",
    "raison": "Offre gratuite avec compte et jeton.",
    "cout": "gratuit limité, puis à l’usage",
-   "quota": "10 000 neurones par jour, erreur au-delà",
+   "quota": "10 000 neurons/jour gratuits (reset 00:00 UTC) ; certains modèles payants uniquement",
    "donnees": "inconnu",
    "windows": true,
    "automatisation": "API",
@@ -1089,7 +1172,7 @@
    "sources": [
     "https://developers.cloudflare.com/workers-ai/platform/pricing/"
    ],
-   "verifie": "2026-12-24",
+   "verifie": "2026-12-28",
    "mode": "gratuit",
    "programme": ""
   },
@@ -1352,6 +1435,176 @@
    "verifie": "2026-12-24",
    "mode": "inconnu",
    "programme": ""
+  },
+  {
+   "id": "litellm",
+   "agent": "litellm",
+   "interface": "gateway",
+   "etat": "etude",
+   "mode": "inconnu",
+   "programme": "litellm",
+   "priorite": null,
+   "raison": "Logiciel MIT gratuit (cœur) unifiant 100+ fournisseurs + MCP derrière une API OpenAI ; les API sous-jacentes restent facturées selon leur fournisseur.",
+   "cout": "logiciel gratuit (MIT) ; fournisseurs facturés séparément (entreprise commercial)",
+   "quota": "selon les fournisseurs configurés",
+   "donnees": "auto-hébergé en local ; transit vers les fournisseurs configurés",
+   "windows": true,
+   "automatisation": "Passerelle HTTP OpenAI-compatible + clés virtuelles",
+   "usage": "Mutualisation si > 3 fournisseurs cloud/locaux à unifier",
+   "capacites": [
+    "outils"
+   ],
+   "sources": [
+    "https://docs.litellm.ai/docs/",
+    "https://docs.litellm.ai/docs/simple_proxy"
+   ],
+   "verifie": "2026-12-28"
+  },
+  {
+   "id": "llama-server",
+   "agent": "llama-server",
+   "interface": "local",
+   "etat": "raccordable",
+   "mode": "local",
+   "programme": "llama-server",
+   "priorite": 3,
+   "raison": "Moteur C/C++ MIT avec serveur REST OpenAI-compatible (GGUF CPU/GPU, JSON structuré). Alternative locale légère à Ollama.",
+   "cout": "gratuit (MIT, matériel local uniquement)",
+   "quota": "sans quota",
+   "donnees": "reste sur l’ordinateur",
+   "windows": true,
+   "automatisation": "API HTTP loopback OpenAI-compatible (/v1/models, /v1/chat/completions)",
+   "usage": "Inférence locale fine et hors ligne",
+   "capacites": [
+    "lecture"
+   ],
+   "sources": [
+    "https://github.com/ggml-org/llama.cpp",
+    "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"
+   ],
+   "verifie": "2026-12-28"
+  },
+  {
+   "id": "vllm",
+   "agent": "vllm",
+   "interface": "local",
+   "etat": "etude",
+   "mode": "local",
+   "programme": "vllm",
+   "priorite": null,
+   "raison": "Serveur d’inférence Apache-2.0 compatible OpenAI et Anthropic Messages ; pensé pour GPU dédiés (Linux/Docker principalement).",
+   "cout": "logiciel gratuit (Apache-2.0) ; coût matériel GPU",
+   "quota": "sans quota",
+   "donnees": "reste sur la machine hôte",
+   "windows": false,
+   "automatisation": "API HTTP OpenAI/Anthropic-compatible",
+   "usage": "Serveur local/LAN à haut débit si GPU dédié disponible",
+   "capacites": [
+    "lecture"
+   ],
+   "sources": [
+    "https://docs.vllm.ai/",
+    "https://github.com/vllm-project/vllm"
+   ],
+   "verifie": "2026-12-28"
+  },
+  {
+   "id": "sglang",
+   "agent": "sglang",
+   "interface": "local",
+   "etat": "etude",
+   "mode": "local",
+   "programme": "sglang",
+   "priorite": null,
+   "raison": "Moteur d’inférence LLM/VLM open source avec API OpenAI-compatible ; orienté GPU Linux/serveur.",
+   "cout": "logiciel gratuit ; coût matériel GPU",
+   "quota": "sans quota",
+   "donnees": "reste sur la machine hôte",
+   "windows": false,
+   "automatisation": "API HTTP OpenAI-compatible",
+   "usage": "Inférence multimodale/structurée si serveur GPU disponible",
+   "capacites": [
+    "lecture",
+    "multimodal"
+   ],
+   "sources": [
+    "https://github.com/sgl-project/sglang",
+    "https://sgl-project.github.io/"
+   ],
+   "verifie": "2026-12-28"
+  },
+  {
+   "id": "jan",
+   "agent": "jan",
+   "interface": "local",
+   "etat": "etude",
+   "mode": "local",
+   "programme": "jan",
+   "priorite": null,
+   "raison": "Application open source embarquant llama.cpp, serveur local OpenAI-compatible (127.0.0.1:1337/v1, jeton Bearer) et connecteurs MCP.",
+   "cout": "gratuit en local (API cloud optionnelles facturées séparément)",
+   "quota": "sans quota en local",
+   "donnees": "reste sur l’ordinateur en mode local",
+   "windows": true,
+   "automatisation": "API HTTP loopback OpenAI-compatible + MCP",
+   "usage": "Alternative locale à Ollama/LM Studio",
+   "capacites": [
+    "lecture",
+    "outils"
+   ],
+   "sources": [
+    "https://github.com/janhq/jan",
+    "https://docs.jan.ai/"
+   ],
+   "verifie": "2026-12-28"
+  },
+  {
+   "id": "mcp-tools",
+   "agent": "mcp-tools",
+   "interface": "mcp",
+   "etat": "etude",
+   "mode": "local",
+   "programme": "",
+   "priorite": null,
+   "raison": "Standard ouvert d’exposition d’outils et sources de données aux agents sans connecteur ad hoc (spécification 2026).",
+   "cout": "protocole gratuit ; coût selon le serveur MCP connecté",
+   "quota": "selon l’outil exposé",
+   "donnees": "local par défaut si serveur stdio local",
+   "windows": true,
+   "automatisation": "Protocole JSON-RPC MCP (stdio ou HTTP sécurisé)",
+   "usage": "Mutualisation des outils déterministes locaux et connecteurs projet",
+   "capacites": [
+    "outils"
+   ],
+   "sources": [
+    "https://github.com/modelcontextprotocol/modelcontextprotocol",
+    "https://github.com/modelcontextprotocol/python-sdk"
+   ],
+   "verifie": "2026-12-28"
+  },
+  {
+   "id": "a2a-bridge",
+   "agent": "a2a-bridge",
+   "interface": "a2a",
+   "etat": "etude",
+   "mode": "inconnu",
+   "programme": "",
+   "priorite": null,
+   "raison": "Standard ouvert Linux Foundation (AAIF, v1.0 mars 2026) permettant découverte et délégation entre agents hétérogènes.",
+   "cout": "protocole gratuit ; coût selon les agents distants",
+   "quota": "selon les agents cibles",
+   "donnees": "dépend des agents pairs autorisés",
+   "windows": true,
+   "automatisation": "Cartes d’agents et délégation HTTP sécurisée",
+   "usage": "Collaboration inter-agents découplée (cible future)",
+   "capacites": [
+    "delegation"
+   ],
+   "sources": [
+    "https://a2a-protocol.org/latest/",
+    "https://github.com/a2aproject/a2a"
+   ],
+   "verifie": "2026-12-28"
   }
  ]
 }

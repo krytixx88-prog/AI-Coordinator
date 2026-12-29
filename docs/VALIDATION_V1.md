@@ -71,6 +71,41 @@ Une ligne « Testé » n'est pas une validation réelle.
 
 **Failover cadrage/orchestration — testé** : les agents factices couvrent la sélection autorisée et compétente, la reprise après délai fournisseur, l'absence de double appel, la conservation du plan, du contexte et de la demande, la suspension et l'absence de brouillon partiel. Après fusion sans conflit des changements disponibles sur `developpement` (`06d62e7`, `f360e7e`, `a626109`), suite complète Windows/Python 3.12.13, PySide6 6.12.1, pytest 9.2.0 : **390 réussis, 1 ignoré, 9 sous-tests réussis en 280,20 s**. Aucun appel d'inférence n'a été exécuté ; ces tests ne prouvent ni l'interopérabilité réelle des fournisseurs ni la qualité/latence d'une IA.
 
+## Ressources universelles IA — reprise Antigravity, 29 décembre 2026
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Inventaire fournisseurs/modèles/agents/interfaces | Testé | Référentiel étendu : 46 accès, 39 fournisseurs, 46 agents, 13 modèles ; `ressources.verifier()` | `ressources_ia.json`, `ressources.py` | Preuves individuelles toujours datées |
+| Découverte/déduplication dynamique | Testé | `discover_models`, déduplication endpoint/modèle, relevé des nouvelles offres | `openai_gateway.py`, `ressources.py` | Sondage périodique non relié à une mission |
+| Capacités et délégation qualifiées | Codé/Testé | Déclarations de capacités, quota partagé, pont conservant capacités/délégation | `ressources.py`, `gateway_agent_bridge.py` | Activation individuelle par capacité et MCP/A2A non éprouvées |
+| Gratuité et maîtrise des coûts | Testé | Boucle loopback, HTTPS distant, :free OpenRouter, refus payant, plafond explicite | `openai_gateway.py`, `gateway_agent_bridge.py` | Compteur global/cumul réel hors preuve |
+| Quotas partagés propagés | Testé | `test_shared_quota_blocks_each_peer_without_probing` | `agents.py` | Quotas découverts automatiquement non reliés |
+| Raccordement AgentPool | Testé | `attach_gateways()` avec modèle dédupliqué, status and run read-only | `gateway_agent_bridge.py` | Enregistrement opt-in ; pas d'enregistrement automatique implicite |
+| MXC Windows Antigravity/OpenCode/Ollama | Non prouvé | Script local préparé ; aucun essai réel | `scripts/qualifier-agents.ps1` | Essai Windows autorisé à effectuer |
+| Mission utile sans Claude/Codex | Non prouvé | Exécution locale simulée uniquement | `orchestrator.py`, passerelle | Besoin d'une IA gratuite qualifiée réellement |
+
+Suite ciblée après reprise : **32 réussis** (`test_ressources.py`, `test_ressources_universelles.py`, `test_quota_failover.py`, tests ciblés AgentPool). Aucun appel d'inférence, aucune dépense. Voir [ARCHITECTURE_RESSOURCES_UNIVERSELLE.md](ARCHITECTURE_RESSOURCES_UNIVERSELLE.md).
+
+### Qualification opérationnelle Q-A–Q-I — état de la branche isolée
+
+| Exigence | État | Preuves | Fichiers | Reste ou blocage |
+|---|---|---|---|---|
+| Inventaire OpenCode des offres gratuites et agents configurés | Codé/Testé | `opencode models` reste la source des modèles proposés; `opencode debug agents` fournit un inventaire JSON. Seuls identifiant, mode, modèle et capacités déduites des permissions `allow` sont conservés; instructions, descriptions libres et requêtes sont exclus. | `agents.py`, `test_agents.py`, `scripts/qualifier-agents.ps1` | Binaire OpenCode absent ici; compatibilité de la version réellement installée non éprouvée. Les permissions décrivent une configuration, pas une compétence prouvée. |
+| Qualification par nature de tâche | Codé/Testé simulé | Relevé séparé lecture, cadrage, écriture, correction et contrôle; validation structurée, vérification exacte du fichier et analyse AST sans exécuter le code généré. Un résultat ne qualifie que si l'essai est réel, MXC disponible/activée, contrôle réussi et coût explicitement égal à zéro. | `qualification/ressources.py`, `qualification/test_ressources.py`, `scripts/qualifier-agents.ps1` | Pas de résultat réel; les essais de qualification restent facultatifs (`-RunLive`) et n'ont pas été lancés. |
+| Retour d'une ressource OpenCode indisponible | Testé simulé | `test_opencode_rediscovers_a_model_after_it_returns`; `AgentPool` expire l'état après 120 s au plus, ou à l'échéance annoncée. | `agents.py`, `test_agents.py` | Fenêtre maximale de re-détection selon le cache; retour fournisseur non observé dans cette session. |
+| Exécution bornée et contrôle du résultat | Codé/Testé simulé | Épreuves préparées dans un projet temporaire; chaque appel a un délai de 120 s; vérification de contenu, schéma ou AST avant de marquer une nature qualifiée. | `scripts/qualifier-agents.ps1`, `qualification/ressources.py` | Aucun modèle n'a été appelé. La qualification individuelle n'est pas raccordée à l'arbitrage S2, qui reste inchangé. |
+
+Suite ciblée de la reprise : **69 réussis en 12,11 s** (`test_agents.py`, `qualification/test_ressources.py`, Windows/Python 3.14, pytest 9.2.0); fournisseurs factices uniquement. Syntaxe PowerShell, Python embarqué et `py_compile` vérifiés. Aucun appel IA ni coût supplémentaire. Ces résultats ne valident pas Q-A à Q-I : le protocole exige une démonstration réelle reproductible, et l'usage automatique des agents découverts reste à intégrer dans le périmètre S2 autorisé.
+
+### Audit de simplification — observations et timeout
+`CoordinationService.agents()` partage maintenant le même snapshot `AgentPool.observed` entre l'affichage des modèles et la preuve : **2 à 1 lectures par agent**. Mesure avec agent factice, 11 lectures de page (la première exclue de la latence chaude) : médiane observée 1,046 ms avant et 0,870 ms après ; c'est un micro-mesurage local court, pas une promesse de gain utilisateur. La latence d'une lecture observée était 0,065 ms médiane dans les deux cas. Le timeout a été suivi dans l'orchestration : repli immédiat, une reprise automatique unique après une minute si elle est activée et qu'aucun remplaçant n'existe, puis décision utilisateur ; les trois reprises 1/2/4 min restent propres aux pannes temporaires. Test simulé, sans inférence ni dépense réelle.
+
+### Finalisation universelle — OpenCode réel sous MXC
+Le 29 décembre 2026, `scripts/qualifier-agents.ps1 -Agents opencode -RunLive -RunTests` a réalisé cinq tâches bornées sous MXC : lecture (13,76 s), cadrage structuré (12,65 s), contrôle (10,24 s), petite écriture (6,06 s) et correction AST contrôlée (8,18 s). Toutes ont réussi; chaque `cost` rapporté est `0.0`, transmis au contrat de qualification par nature. `-RunTests` a exécuté 117 tests ciblés Windows/Python 3.14 avec succès. Résultat réel de ressource alternative; aucun coût payant.
+
+Le pont `gateway_agent_bridge.py` refuse les hôtes distants inconnus, les modes payants sans plafond explicite et les plafonds sans autorisation d'appel; les modèles gratuits vérifiés/locaux transmettent un coût nul. L'attachement aux modèles d'une passerelle donne un identifiant distinct par modèle, active explicitement l'accès dans `AgentPool` et conserve les gardes de gratuité. `test_a_complete_mission_can_run_with_only_a_free_alternative` vérifie qu'une mission peut être livrée avec une seule alternative libre; c'est une mission simulée, pas une validation Q-E réelle.
+
+Inventaire réel sans appel IA : Ollama est installé mais son serveur n'est pas démarré; Antigravity est installé mais le quota gratuit est épuisé jusqu'au 04/01/2027; OpenCode est installé via son exécutable Desktop, expose plusieurs modèles gratuits, sept agents déclarés et ses capacités. Claude/Codex n'ont pas été appelés pour cette qualification. Une mission utilisateur réelle sans eux reste nécessaire pour Q-E.
+
 ## Lot 6 — Agents, coordination et pilote FICSIT AI
 | Exigence | État | Preuves | Fichiers | Reste ou blocage |
 |---|---|---|---|---|

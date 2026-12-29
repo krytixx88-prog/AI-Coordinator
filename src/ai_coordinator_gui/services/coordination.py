@@ -107,16 +107,17 @@ class CoordinationService:
         def lire(agent) -> dict:
             try:
                 state = self.pool.status(agent.id, refresh=refresh)
+                observed = self.pool.observed(agent.id)
                 row = {
                     "id": agent.id, "label": agent.label, "provider": agent.provider,
                     "access": agent.access, "note": agent.note, "advanced": agent.advanced,
                     "enabled": settings["enabled"][agent.id],
                     "coordinator": settings["coordinator"] == agent.id,
                     "state": state.state, "detail": state.detail, "quota": state.quota,
-                    "models": self._models(agent), "mode": "", "facts": [], "action": None}
+                    "models": self._models(agent, observed), "mode": "", "facts": [], "action": None}
                 if agent.id in known:
                     sheet = acces(agent.id)
-                    proof, seen = self._proof(agent, sheet)
+                    proof, seen = self._proof(agent, sheet, observed)
                     row.update(mode=MODES[sheet["mode"]], proof=proof,
                                facts=self._facts(sheet, agent if state.ready else None, refresh),
                                action=self._next_action(agent, sheet, state, settings["enabled"][agent.id], seen))
@@ -134,11 +135,11 @@ class CoordinationService:
         with ThreadPoolExecutor(max_workers=len(agents)) as executor:
             return list(executor.map(lire, agents))
 
-    def _proof(self, agent, sheet: dict) -> tuple[str, bool]:
+    def _proof(self, agent, sheet: dict, observed=None) -> tuple[str, bool]:
         """Meilleure preuve disponible : missions réelles, puis vérification, puis essai de mise au point."""
         from method import plural
 
-        seen = self.pool.observed(agent.id).values()
+        seen = (self.pool.observed(agent.id) if observed is None else observed).values()
         ok, count = sum(s[0] for s in seen), sum(s[1] for s in seen)
         if ok:
             return f"Prouvé ici, missions et vérifications : {plural(ok, 'réussite')} sur {count} depuis {self.pool.FRESH_DAYS} jours.", True
@@ -250,12 +251,12 @@ class CoordinationService:
             lines.append(f"Fiche lue le {sheet['verifie']} : à relire dans ses sources officielles.")
         return lines
 
-    def _models(self, agent) -> list[str]:
+    def _models(self, agent, observed=None) -> list[str]:
         """Une ligne par modèle : son rôle annoncé par le fournisseur, puis ce qui a été observé ici."""
         from agents import LEVELS, Model
         from method import plural
 
-        seen, lines = self.pool.observed(agent.id), []
+        seen, lines = self.pool.observed(agent.id) if observed is None else observed, []
         for model in agent.models or (Model("", agent.levels()[0], "", "", "", ""),):
             ok, count, median = seen.get(agent.using(model.name).key.partition("/")[2], (0, 0, 0))
             facts = (f"{plural(ok, 'réussite')} sur {plural(count, 'essai')}" + (f", {median:.0f} s en médiane" if median else "")
