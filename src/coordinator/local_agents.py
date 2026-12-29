@@ -1,29 +1,45 @@
 """Local and desktop IDE agent adapters: OllamaAgent and AntigravityAgent (extracted from agents.py)."""
-from __future__ import annotations
-
-import copy
-import json
-
-import os
-import re
-import shutil
-
-import subprocess
-import sys
-import tempfile
+from __future__ import annotations
 
 
+import copy
+
+import json
+
+
+import os
+
+import re
+
+import shutil
+
+
+import subprocess
+
+import sys
+
+import tempfile
 
 
 
 
-from pathlib import Path
-import mxc  # noqa: E402
 
-from ai_coordinator.executor.report import redact_secrets  # noqa: E402
+
+
+from pathlib import Path
+
+import mxc  # noqa: E402
+
+
+from ai_coordinator.executor.report import redact_secrets  # noqa: E402
+
 
 
 from agents import (
+    _AUTH,
+    _when,
+    extract_object,
+    json_lines,
     ECONOMY,
     READ,
     STANDARD,
@@ -38,518 +54,1032 @@ from agents import (
 )
 
 
-class OllamaAgent(Agent):
-    id = 'ollama'
-    label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
-    can_write = True
-    local = True
-    hosts = ('ollama.local',)
-    routes = {'ollama.local': ('127.0.0.1', 11434)}
-
-    def __init__(self, model=None):
-        self.model = model or os.environ.get('AI_COORDINATOR_MODEL') or self.models[0].name
-        if self.model not in [m.name for m in self.models]:
-            self.models = ()   # the user's own model: no sheet, so nothing is claimed about it
-
-    CONTEXT_STEPS = (4096, 6144, 8192, 12288, 16384)
-    SAFETY_MARGIN_TOKENS = 384
-
-    @staticmethod
-    def _hardware_profile():
-        cpu = os.cpu_count() or 1
-        threads = min(8, cpu)
-        ram_gb = 16.0
-        ram_free_gb = None
-        try:
-            if os.name == 'nt':
-                import ctypes
-                class Memory(ctypes.Structure):
-                    _fields_ = [('length', ctypes.c_ulong),
-                                ('memory_load', ctypes.c_ulong),
-                                ('total_physical', ctypes.c_ulonglong),
-                                ('available_physical', ctypes.c_ulonglong),
-                                ('total_page', ctypes.c_ulonglong),
-                                ('available_page', ctypes.c_ulonglong),
-                                ('total_virtual', ctypes.c_ulonglong),
-                                ('available_virtual', ctypes.c_ulonglong),
-                                ('available_extended', ctypes.c_ulonglong),
-                                ('unknown', ctypes.c_ulonglong)]
-                info = Memory()
-                info.length = ctypes.sizeof(info)
-                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
-                    ram_gb = info.total_physical / (1024 ** 3)
-                    ram_free_gb = info.available_physical / (1024 ** 3)
-        except (OSError, AttributeError):
-            pass
-        gpu_vram_gb = None
-        gpu_vram_free_gb = None
-        try:
-            done = subprocess.run(
-                ['nvidia-smi', '--query-gpu=memory.total,memory.free', '--format=csv,noheader,nounits'],
-                capture_output=True, text=True, timeout=5,
-                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            if done.returncode == 0:
-                totals, frees = [], []
-                for line in done.stdout.splitlines():
-                    parts = [item.strip() for item in line.split(',') if item.strip()]
-                    if parts:
-                        totals.append(float(parts[0]))
-                    if len(parts) >= 2:
-                        frees.append(float(parts[1]))
-                if totals:
-                    gpu_vram_gb = min(totals) / 1024
-                if frees:
-                    gpu_vram_free_gb = min(frees) / 1024
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-        profile = {'cpu_threads': threads, 'ram_gb': round(ram_gb, 1),
-                   'gpu_vram_gb': round(gpu_vram_gb, 1) if gpu_vram_gb else None}
-        if ram_free_gb is not None:
-            profile['ram_free_gb'] = round(ram_free_gb, 1)
-        if gpu_vram_free_gb is not None:
-            profile['gpu_vram_free_gb'] = round(gpu_vram_free_gb, 1)
-        return profile
-
-    @classmethod
-    def _model_context_caps(cls, model_name, hardware):
-        """Conservative (base_ctx, max_ctx) for local Ollama models on this hardware.
-
-        Prevents KV-cache overflow/OOM on 8 GB VRAM + 16 GB RAM laptops (e.g. RTX 4060):
-        9B/8B models stay bounded to 4096-6144, 7B/coder to 6144-8192, <=4B to 8192-12288.
-        """
-        name = str(model_name or '').lower()
-        vram = hardware.get('gpu_vram_gb')
-        ram = hardware.get('ram_gb') or 16.0
-        vram_free = hardware.get('gpu_vram_free_gb')
-        is_small = any(mark in name for mark in ('1.7b', '3b', '4b', '4-b'))
-        is_7b = any(mark in name for mark in ('7b', 'coder'))
-        is_8b_9b = any(mark in name for mark in ('8b', '9b'))
-        if vram is not None and vram <= 8.5:
-            if is_small:
-                base_ctx, max_ctx = 8192, (12288 if ram >= 15.5 else 8192)
-            elif is_7b:
-                base_ctx, max_ctx = 6144, 8192
-            elif name in ('qwen3.5:9b', 'qwen3.5:9b:latest') and ram >= 15.5:
-                base_ctx, max_ctx = 4096, 16384
-            elif is_8b_9b:
-                base_ctx, max_ctx = 4096, 6144
-            else:
-                base_ctx, max_ctx = 4096, 6144
-            if vram_free is not None and vram_free < 1.0:
-                base_ctx = min(base_ctx, 4096)
-                max_ctx = min(max_ctx, 6144 if is_small else 4096)
-            return base_ctx, max_ctx
-        if vram is not None and vram >= 12.0:
-            if is_small:
-                return 8192, 16384
-            return 8192, (12288 if is_8b_9b else 16384)
-        # Unknown GPU (CPU/iGPU fallback): stay conservative based on RAM.
-        if is_small:
-            return 6144, (8192 if ram >= 15.5 else 6144)
-        return 4096, (6144 if ram >= 15.5 else 4096)
-
-    @classmethod
-    def _context_plan(cls, model_name, hardware, mode, *, prompt_tokens=0, schema_tokens=0,
-                      requested_ctx=None):
-        """Select adaptive (num_ctx, num_predict, max_input_tokens) without exceeding VRAM cap."""
-        base_ctx, max_ctx = cls._model_context_caps(model_name, hardware)
-        steps = [step for step in cls.CONTEXT_STEPS if step <= max_ctx] or [max_ctx]
-        if max_ctx not in steps:
-            steps.append(max_ctx)
-        steps = sorted(set(steps))
-        target_predict = 6000 if mode == WRITE else 1600
-        if requested_ctx is not None:
-            num_ctx = min(max_ctx, max(steps[0], int(requested_ctx)))
-        else:
-            needed = prompt_tokens + schema_tokens + target_predict + cls.SAFETY_MARGIN_TOKENS
-            num_ctx = next((step for step in steps if step >= max(base_ctx, needed)), steps[-1])
-        # Always reserve room for the input prompt inside num_ctx.
-        max_predict_for_ctx = max(512, num_ctx // 3) if mode != WRITE else max(1024, num_ctx // 2)
-        num_predict = min(target_predict, max_predict_for_ctx)
-        max_input_tokens = max(512, num_ctx - num_predict - schema_tokens - cls.SAFETY_MARGIN_TOKENS)
-        return {
-            'num_ctx': num_ctx,
-            'base_num_ctx': base_ctx,
-            'max_num_ctx': max_ctx,
-            'steps': steps,
-            'num_predict': num_predict,
-            'safety_margin_tokens': cls.SAFETY_MARGIN_TOKENS,
-            'max_input_tokens': max_input_tokens,
-            'max_input_chars': int(max_input_tokens * 3.0),
-        }
-
-    def context_budget(self, mode=READ):
-        """Expose the safe context envelope for upstream selection/chunking."""
-        hardware = self._hardware_profile()
-        plan = self._context_plan(self.model, hardware, mode)
-        plan['model'] = self.model
-        plan['hardware'] = hardware
-        return plan
-
-    @staticmethod
-    def _level_for_name(name):
-        low = str(name).lower()
-        if any(mark in low for mark in ('1.7b', '3b', '4b', '4-b')):
-            return ECONOMY
-        if any(mark in low for mark in ('7b', '8b', '9b', 'coder')):
-            return STANDARD
-        return ECONOMY
-
-    def _with_dynamic(self, name, level):
-        same = copy.copy(self)
-        same.model = name
-        same.effort = 'moyen'
-        same.write_effort = 'moyen'
-        return level, same
-
-    def levels(self):
-        try:
-            names = self.offers()
-        except (OSError, ValueError, json.JSONDecodeError):
-            names = ()
-        found = {self._level_for_name(name) for name in names}
-        return sorted(found or super().levels())
-
-    def variants(self, level):
-        try:
-            names = self.offers()
-        except (OSError, ValueError, json.JSONDecodeError):
-            names = ()
-        rows = []
-        for name in names:
-            got = self._level_for_name(name)
-            if got >= level:
-                rows.append(self._with_dynamic(name, got))
-        return sorted(rows, key=lambda row: (row[0], row[1].model))
-
-    def using(self, name):
-        got = self._level_for_name(name)
-        return self._with_dynamic(name, got)[1]
-
-    def fitted(self, level):
-        for got, agent in self.variants(level):
-            if got == level:
-                return agent
-        return next(iter(self.variants(level)), (level, self))[1]
-
-    @staticmethod
-    def installed():
-        place = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')
-        return bool(shutil.which('ollama') or os.path.isfile(place))
-
-    def offers(self):
-        import urllib.request
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
-            return sorted({m.get('name') for m in json.load(answer).get('models', [])
-                           if m.get('name')})
-
-    def status(self):
-        try:
-            names = self.offers()
-        except (OSError, ValueError):
-            return AgentStatus('unavailable', 'Ollama n’est pas démarré.')
-        if self.model not in names:
-            return AgentStatus('unavailable', f'Modèle {self.model} non installé.')
-        return AgentStatus('ready', f'{self.model} prêt.', 'Sans quota')
-
-    @staticmethod
-    def _bounded_context(cwd, prompt, limit_chars=8000):
-        root = Path(cwd).resolve()
-        if not root.is_dir():
-            return ''
-        forbidden = {'.git', '.env', '.venv', 'node_modules', 'vendor', 'dist', 'build',
-                     '__pycache__', 'secrets', 'quarantaine'}
-        suffixes = {'.py', '.md', '.txt', '.json', '.toml', '.yaml', '.yml', '.ini',
-                    '.ps1', '.js', '.ts', '.tsx', '.jsx', '.rs', '.go', '.java',
-                    '.c', '.cc', '.cpp', '.h', '.hpp'}
-        mentioned = set(re.findall(r'(?<![\w.-])(?:[\w.-]+/)*[\w.-]+\.(?:py|md|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx|rs|go|java|c|cc|cpp|h|hpp)(?![\w.-])',
-                                   prompt, re.I))
-        candidates = []
-        for raw in mentioned:
-            path = (root / raw).resolve()
-            if path.is_relative_to(root):
-                candidates.append(path)
-        if not candidates:
-            for name in ('AGENTS.md', 'TASKS.md', 'README.md', 'docs/CAHIER_DES_CHARGES.md',
-                         'docs/ROADMAP.md', 'docs/ARCHITECTURE.md'):
-                path = (root / name).resolve()
-                if path.is_relative_to(root):
-                    candidates.append(path)
-        blocks, used = [], 0
-        for path in dict.fromkeys(candidates):
-            try:
-                if (not path.is_file() or path.is_symlink() or path.suffix.lower() not in suffixes
-                        or any(part.lower() in forbidden for part in path.relative_to(root).parts)):
-                    continue
-                if path.name.lower().startswith('.env') or path.name.lower().endswith(('.pem', '.key', '.secret')):
-                    continue
-                text = redact_secrets(path.read_text(encoding='utf-8', errors='replace'))
-                text = text[:3000]
-                block = f'### {path.relative_to(root).as_posix()}\n{text}'
-                if used + len(block) > limit_chars:
-                    block = block[:max(0, limit_chars - used)]
-                if block:
-                    blocks.append(block)
-                    used += len(block)
-                if len(blocks) >= 3:
-                    break
-            except (OSError, UnicodeDecodeError):
-                continue
-        if not blocks:
-            return ''
-        return '\n\n[Fichiers locaux autorisés transmis comme contexte :]\n' + '\n\n'.join(blocks)
-
-    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
-        from ai_provider import OpenAICompatibleProvider, ProviderError, estimate_tokens, is_context_limit_error
-        if cancel is not None and cancel.is_set():
-            raise AgentError('cancelled', 'Arrêt demandé.')
-        hardware = self._hardware_profile()
-        system_rules = 'Réponds en JSON.'
-        schema_tokens = estimate_tokens(json.dumps(schema, ensure_ascii=False)) if schema else 0
-        base_prompt = prompt
-        base_tokens = estimate_tokens(system_rules) + estimate_tokens(base_prompt)
-        plan = self._context_plan(self.model, hardware, mode,
-                                  prompt_tokens=base_tokens, schema_tokens=schema_tokens)
-        # Never duplicate local files already embedded by framing/reflection.
-        already_embedded = ('--- DONNÉES ---' in base_prompt
-                            or '[Fichiers locaux autorisés transmis comme contexte :]' in base_prompt)
-        context_trimmed = False
-        if already_embedded:
-            effective_prompt = base_prompt
-        else:
-            remaining_chars = max(0, plan['max_input_chars'] - len(base_prompt) - len(system_rules))
-            limit_chars = min(8000, remaining_chars)
-            extra = self._bounded_context(cwd, base_prompt, limit_chars=limit_chars) if limit_chars >= 200 else ''
-            context_trimmed = bool(limit_chars < 8000 and extra)
-            effective_prompt = base_prompt + extra
-        prompt_tokens = estimate_tokens(system_rules) + estimate_tokens(effective_prompt)
-        plan = self._context_plan(self.model, hardware, mode,
-                                  prompt_tokens=prompt_tokens, schema_tokens=schema_tokens)
-        num_ctx_initial = plan['num_ctx']
-        num_ctx = num_ctx_initial
-        num_predict = plan['num_predict']
-        attempts = 0
-        recovery = 'none'
-
-        def _next_ctx(current):
-            for step in plan['steps']:
-                if step > current:
-                    return step
-            return None
-
-        while True:
-            attempts += 1
-            if mxc.enabled():
-                helper = (
-                    "import json,sys,urllib.error,urllib.request\n"
-                    "p=json.load(sys.stdin)\n"
-                    "body={'model':p['model'],'messages':[{'role':'system','content':p['rules']},"
-                    "{'role':'user','content':p['prompt']}],'stream':False,'think':False,"
-                    "'options':{'temperature':0,'num_ctx':p['num_ctx'],'num_predict':p['num_predict'],"
-                    "'num_thread':p['num_thread']},"
-                    "'format':p['schema'] if p['schema'] else 'json'}\n"
-                    "req=urllib.request.Request('http://ollama.local:443/api/chat',"
-                    "data=json.dumps(body,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'},method='POST')\n"
-                    "try:\n"
-                    " with urllib.request.urlopen(req,timeout=p['timeout']) as answer:\n"
-                    "  raw=answer.read()\n"
-                    " parsed=json.loads(raw)\n"
-                    " message=parsed.get('message') or {}\n"
-                    " print(json.dumps({'text':message.get('content',''),'model':parsed.get('model') or p['model'],"
-                    "'usage':{'input_tokens':parsed.get('prompt_eval_count'),"
-                    "'output_tokens':parsed.get('eval_count'),"
-                    "'duration_ms':round((parsed.get('total_duration') or 0)/1000000,3),"
-                    "'load_duration_ms':round((parsed.get('load_duration') or 0)/1000000,3),"
-                    "'prompt_eval_duration_ms':round((parsed.get('prompt_eval_duration') or 0)/1000000,3),"
-                    "'eval_duration_ms':round((parsed.get('eval_duration') or 0)/1000000,3),"
-                    "'done_reason':parsed.get('done_reason'),"
-                    "'truncated':parsed.get('done_reason')=='length'},"
-                    "'ok':True},ensure_ascii=False))\n"
-                    "except urllib.error.HTTPError as exc:\n"
-                    " detail=exc.read(500).decode('utf-8','replace')\n"
-                    " print(json.dumps({'ok':False,'status':exc.code,'error':'HTTP '+str(exc.code)+':'+detail[:300]},ensure_ascii=False))\n"
-                    "except Exception as exc:\n"
-                    " print(json.dumps({'ok':False,'error':type(exc).__name__+':'+str(exc)},ensure_ascii=False))\n"
-                )
-                payload = json.dumps({
-                    'model': self.model, 'rules': system_rules,
-                    'prompt': effective_prompt, 'timeout': min(timeout, 300),
-                    'num_ctx': num_ctx, 'num_predict': num_predict,
-                    'num_thread': hardware['cpu_threads'], 'schema': schema,
-                }, ensure_ascii=False)
-                code, out, err = self._process(
-                    [str(Path(sys.base_prefix) / 'python.exe') if os.name == 'nt' else sys.executable,
-                     '-X', 'utf8', '-c', helper], stdin=payload, cwd=cwd,
-                    write=mode == WRITE, timeout=timeout, cancel=cancel)
-                if code:
-                    raise AgentError('walls', 'L’enceinte a refusé l’appel Ollama local : '
-                                             + (err or 'aucune sortie').strip().splitlines()[-1][:300])
-                try:
-                    result = json.loads(out)
-                except (TypeError, json.JSONDecodeError):
-                    raise AgentError('failed', 'Ollama sous MXC a renvoyé une réponse illisible.') from None
-                if not result.get('ok'):
-                    raw_message = str(result.get('error') or 'Appel Ollama refusé.')
-                    status = result.get('status')
-                    safe_message = redact_secrets(' '.join(raw_message.split()))[:300]
-                    is_ctx = status == 413 or is_context_limit_error(raw_message)
-                    if is_ctx:
-                        nxt = _next_ctx(num_ctx)
-                        if nxt is not None and attempts < 2:
-                            num_ctx = nxt
-                            num_predict = self._context_plan(
-                                self.model, hardware, mode, requested_ctx=num_ctx)['num_predict']
-                            recovery = 'num_ctx_up'
-                            continue
-                        raise AgentError('context_limit',
-                                         f'Contexte Ollama insuffisant (num_ctx={num_ctx}, ~{prompt_tokens + schema_tokens} tokens estimés).')
-                    if 'timed out' in raw_message.lower():
-                        raise AgentError('timeout', safe_message)
-                    if status in (404, 410) or status is None:
-                        raise AgentError('unavailable', safe_message)
-                    raise _failure(safe_message, 'Ollama a échoué.')
-                text = str(result.get('text') or '')
-                if not text.strip():
-                    raise AgentError('invalid', 'Ollama sous MXC a retourné une réponse vide.')
-                usage = dict(result.get('usage') or {})
-                usage.update({
-                    'model': result.get('model') or self.model,
-                    'num_ctx': num_ctx,
-                    'num_ctx_initial': num_ctx_initial,
-                    'num_predict': num_predict,
-                    'prompt_tokens_estimated': prompt_tokens + schema_tokens,
-                    'attempts': attempts,
-                    'recovery': recovery,
-                    'context_trimmed': context_trimmed,
-                    'hardware': hardware,
-                    'mxc': True,
-                })
-                return text, None, 0.0, usage
-
-            provider = OpenAICompatibleProvider(
-                base_url='http://127.0.0.1:11434/v1', model=self.model, api_key='',
-                timeout_s=min(timeout, 300), max_output_tokens=num_predict,
-                num_ctx=num_ctx, num_predict=num_predict,
-                num_thread=hardware['cpu_threads'], reasoning_effort='none', think=False)
-            try:
-                text = (provider.structured(system_rules, effective_prompt, schema) if schema
-                        else provider(system_rules, effective_prompt))
-            except ProviderError as exc:
-                message = str(exc)
-                is_ctx = bool(getattr(exc, 'context_limit', False)) or is_context_limit_error(message)
-                if is_ctx:
-                    nxt = _next_ctx(num_ctx)
-                    if nxt is not None and attempts < 2:
-                        num_ctx = nxt
-                        num_predict = self._context_plan(
-                            self.model, hardware, mode, requested_ctx=num_ctx)['num_predict']
-                        recovery = 'num_ctx_up'
-                        continue
-                    raise AgentError('context_limit',
-                                     f'Contexte Ollama insuffisant (num_ctx={num_ctx}, ~{prompt_tokens + schema_tokens} tokens estimés).') from None
-                if 'timed out' in message.lower():
-                    raise AgentError('timeout', message) from None
-                error = _failure(message, 'Ollama a échoué.')
-                retry_at = _deadline(
-                    exc.retry_after, relative=bool(exc.retry_after and
-                                                    re.fullmatch(r'\d+(?:\.\d+)?', str(exc.retry_after))))
-                reset_at = _deadline(exc.reset_at) if exc.reset_at else None
-                if error.kind == 'quota':
-                    error.reset_at = error.reset_at or reset_at or retry_at
-                else:
-                    error.retry_at = error.retry_at or retry_at or reset_at
-                raise error from None
-            usage = dict(getattr(provider, 'last_usage', {}) or {})
-            usage.update({
-                'model': usage.get('model') or self.model,
-                'num_ctx': num_ctx,
-                'num_ctx_initial': num_ctx_initial,
-                'num_predict': num_predict,
-                'prompt_tokens_estimated': prompt_tokens + schema_tokens,
-                'attempts': attempts,
-                'recovery': recovery,
-                'context_trimmed': context_trimmed,
-                'hardware': hardware,
-            })
-            return text, None, 0.0, usage
-
-
-class AntigravityAgent(Agent):
-    """Google's official tool. Its rules allow another program to call it, never as a bare model proxy."""
-    id = 'antigravity'
-    label, provider, access, note, can_write, subscription, models, advanced = described('antigravity')
-
-    unproven = 'Antigravity n’est pas encore éprouvé dans l’enceinte à l’essai : non utilisé.'
-
-    def __init__(self, executable=None):
-        self.executable = executable or self.find()
-        self.model = self.models[0].name
-
-    @staticmethod
-    def find():
-        path = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe')
-        return path if os.path.isfile(path) else shutil.which('agy')
-
-    def status(self):
-        if not self.executable:
-            return AgentStatus('absent', 'Antigravity CLI introuvable.')
-        if out := self.kept_out():
-            return out
-        try:
-            _, out, err = run_process([self.executable, 'usage', '--json'], timeout=30)
-            answer = extract_object(out or err)
-        except AgentError as exc:
-            return AgentStatus('unknown', str(exc))
-        return self.read_limits(answer)
-
-    @staticmethod
-    def read_limits(answer):
-        if answer.get('status') != 'SUCCESS':
-            text = str(answer.get('error') or 'État non communiqué.')
-            return AgentStatus('signed_out' if _AUTH.search(text) else 'unknown', redact_secrets(text)[:200])
-        groups = ((answer.get('command') or {}).get('data') or {}).get('groups') or []
-        # Claude and others have their own group on paid plans: only Google's models are used here.
-        buckets = [b for g in groups if 'gemini' in str(g.get('name', '')).lower() for b in g.get('buckets') or []
-                   if isinstance(b.get('remaining_fraction'), (int, float))]
-        if not buckets:
-            return AgentStatus('unknown', 'Quota Antigravity non communiqué.')
-        worst = min(buckets, key=lambda b: b['remaining_fraction'])
-        used = 1 - worst['remaining_fraction']
-        reset = _deadline(worst['reset_time']) if worst.get('reset_time') else None
-        quota = f'{100 * used:.0f} % utilisé'
-        if used >= 1:
-            return AgentStatus('quota', 'Quota gratuit épuisé.' + (f' Disponible le {_when(reset)}.' if reset else ''),
-                               quota, reset)
-        return AgentStatus('ready', 'Connecté avec votre compte Google.', quota, reset, used=used)
-
-    def offers(self):
-        _, out, _ = run_process([self.executable, 'models'], timeout=60)
-        return [line.split('\t')[0].strip() for line in out.splitlines() if '\t' in line]
-
-    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
-        state = self.status()
-        if not state.ready:
-            kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable'}
-            raise AgentError(kinds.get(state.state, 'failed'), state.detail, reset_at=state.reset_at)
-        argv = [self.executable, '--model', self.model, '--mode', 'plan', '--sandbox',
-                '--input-format', 'stream-json', '--output-format', 'stream-json']
-        with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
-            if schema is not None:
-                path = Path(folder) / 'schema.json'
-                path.write_text(json.dumps(schema), encoding='utf-8')
-                argv += ['--json-schema', str(path)]
-            line = json.dumps({'event': 'user', 'message': {'content': prompt}}, ensure_ascii=False) + '\n'
-            code, out, err = self._process(argv, stdin=line, cwd=cwd, shared=(folder,), timeout=timeout, cancel=cancel)
-        result = next((e.get('result') or {} for e in json_lines(out) if e.get('event') == 'result'), {})
-        if code or result.get('status') != 'SUCCESS':
-            error = _failure(result.get('error') or err, 'Antigravity a échoué.')
-            if error.kind == 'quota' and not error.reset_at:
-                error.reset_at = self.status().reset_at
-            raise error
-        data = result.get('structured_output')
-        spent = result.get('usage') or {}
-        # The free plan has no paid credits; on a paid one nothing here proves the extra cost.
-        return (str(result.get('response') or ''), data if isinstance(data, dict) else None, None,
-                {'input_tokens': spent.get('input_tokens'), 'output_tokens': spent.get('output_tokens'),
+class OllamaAgent(Agent):
+
+    id = 'ollama'
+
+    label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
+
+    can_write = True
+
+    local = True
+
+    hosts = ('ollama.local',)
+
+    routes = {'ollama.local': ('127.0.0.1', 11434)}
+
+
+
+    def __init__(self, model=None):
+
+        self.model = model or os.environ.get('AI_COORDINATOR_MODEL') or self.models[0].name
+
+        if self.model not in [m.name for m in self.models]:
+
+            self.models = ()   # the user's own model: no sheet, so nothing is claimed about it
+
+
+
+    CONTEXT_STEPS = (4096, 6144, 8192, 12288, 16384)
+
+    SAFETY_MARGIN_TOKENS = 384
+
+
+
+    @staticmethod
+
+    def _hardware_profile():
+
+        cpu = os.cpu_count() or 1
+
+        threads = min(8, cpu)
+
+        ram_gb = 16.0
+
+        ram_free_gb = None
+
+        try:
+
+            if os.name == 'nt':
+
+                import ctypes
+
+                class Memory(ctypes.Structure):
+
+                    _fields_ = [('length', ctypes.c_ulong),
+
+                                ('memory_load', ctypes.c_ulong),
+
+                                ('total_physical', ctypes.c_ulonglong),
+
+                                ('available_physical', ctypes.c_ulonglong),
+
+                                ('total_page', ctypes.c_ulonglong),
+
+                                ('available_page', ctypes.c_ulonglong),
+
+                                ('total_virtual', ctypes.c_ulonglong),
+
+                                ('available_virtual', ctypes.c_ulonglong),
+
+                                ('available_extended', ctypes.c_ulonglong),
+
+                                ('unknown', ctypes.c_ulonglong)]
+
+                info = Memory()
+
+                info.length = ctypes.sizeof(info)
+
+                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
+
+                    ram_gb = info.total_physical / (1024 ** 3)
+
+                    ram_free_gb = info.available_physical / (1024 ** 3)
+
+        except (OSError, AttributeError):
+
+            pass
+
+        gpu_vram_gb = None
+
+        gpu_vram_free_gb = None
+
+        try:
+
+            done = subprocess.run(
+
+                ['nvidia-smi', '--query-gpu=memory.total,memory.free', '--format=csv,noheader,nounits'],
+
+                capture_output=True, text=True, timeout=5,
+
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+            if done.returncode == 0:
+
+                totals, frees = [], []
+
+                for line in done.stdout.splitlines():
+
+                    parts = [item.strip() for item in line.split(',') if item.strip()]
+
+                    if parts:
+
+                        totals.append(float(parts[0]))
+
+                    if len(parts) >= 2:
+
+                        frees.append(float(parts[1]))
+
+                if totals:
+
+                    gpu_vram_gb = min(totals) / 1024
+
+                if frees:
+
+                    gpu_vram_free_gb = min(frees) / 1024
+
+        except (OSError, ValueError, subprocess.SubprocessError):
+
+            pass
+
+        profile = {'cpu_threads': threads, 'ram_gb': round(ram_gb, 1),
+
+                   'gpu_vram_gb': round(gpu_vram_gb, 1) if gpu_vram_gb else None}
+
+        if ram_free_gb is not None:
+
+            profile['ram_free_gb'] = round(ram_free_gb, 1)
+
+        if gpu_vram_free_gb is not None:
+
+            profile['gpu_vram_free_gb'] = round(gpu_vram_free_gb, 1)
+
+        return profile
+
+
+
+    @classmethod
+
+    def _model_context_caps(cls, model_name, hardware):
+
+        """Conservative (base_ctx, max_ctx) for local Ollama models on this hardware.
+
+
+
+        Prevents KV-cache overflow/OOM on 8 GB VRAM + 16 GB RAM laptops (e.g. RTX 4060):
+
+        9B/8B models stay bounded to 4096-6144, 7B/coder to 6144-8192, <=4B to 8192-12288.
+
+        """
+
+        name = str(model_name or '').lower()
+
+        vram = hardware.get('gpu_vram_gb')
+
+        ram = hardware.get('ram_gb') or 16.0
+
+        vram_free = hardware.get('gpu_vram_free_gb')
+
+        is_small = any(mark in name for mark in ('1.7b', '3b', '4b', '4-b'))
+
+        is_7b = any(mark in name for mark in ('7b', 'coder'))
+
+        is_8b_9b = any(mark in name for mark in ('8b', '9b'))
+
+        if vram is not None and vram <= 8.5:
+
+            if is_small:
+
+                base_ctx, max_ctx = 8192, (12288 if ram >= 15.5 else 8192)
+
+            elif is_7b:
+
+                base_ctx, max_ctx = 6144, 8192
+
+            elif name in ('qwen3.5:9b', 'qwen3.5:9b:latest') and ram >= 15.5:
+
+                base_ctx, max_ctx = 4096, 16384
+
+            elif is_8b_9b:
+
+                base_ctx, max_ctx = 4096, 6144
+
+            else:
+
+                base_ctx, max_ctx = 4096, 6144
+
+            if vram_free is not None and vram_free < 1.0:
+
+                base_ctx = min(base_ctx, 4096)
+
+                max_ctx = min(max_ctx, 6144 if is_small else 4096)
+
+            return base_ctx, max_ctx
+
+        if vram is not None and vram >= 12.0:
+
+            if is_small:
+
+                return 8192, 16384
+
+            return 8192, (12288 if is_8b_9b else 16384)
+
+        # Unknown GPU (CPU/iGPU fallback): stay conservative based on RAM.
+
+        if is_small:
+
+            return 6144, (8192 if ram >= 15.5 else 6144)
+
+        return 4096, (6144 if ram >= 15.5 else 4096)
+
+
+
+    @classmethod
+
+    def _context_plan(cls, model_name, hardware, mode, *, prompt_tokens=0, schema_tokens=0,
+
+                      requested_ctx=None):
+
+        """Select adaptive (num_ctx, num_predict, max_input_tokens) without exceeding VRAM cap."""
+
+        base_ctx, max_ctx = cls._model_context_caps(model_name, hardware)
+
+        steps = [step for step in cls.CONTEXT_STEPS if step <= max_ctx] or [max_ctx]
+
+        if max_ctx not in steps:
+
+            steps.append(max_ctx)
+
+        steps = sorted(set(steps))
+
+        target_predict = 6000 if mode == WRITE else 1600
+
+        if requested_ctx is not None:
+
+            num_ctx = min(max_ctx, max(steps[0], int(requested_ctx)))
+
+        else:
+
+            needed = prompt_tokens + schema_tokens + target_predict + cls.SAFETY_MARGIN_TOKENS
+
+            num_ctx = next((step for step in steps if step >= max(base_ctx, needed)), steps[-1])
+
+        # Always reserve room for the input prompt inside num_ctx.
+
+        max_predict_for_ctx = max(512, num_ctx // 3) if mode != WRITE else max(1024, num_ctx // 2)
+
+        num_predict = min(target_predict, max_predict_for_ctx)
+
+        max_input_tokens = max(512, num_ctx - num_predict - schema_tokens - cls.SAFETY_MARGIN_TOKENS)
+
+        return {
+
+            'num_ctx': num_ctx,
+
+            'base_num_ctx': base_ctx,
+
+            'max_num_ctx': max_ctx,
+
+            'steps': steps,
+
+            'num_predict': num_predict,
+
+            'safety_margin_tokens': cls.SAFETY_MARGIN_TOKENS,
+
+            'max_input_tokens': max_input_tokens,
+
+            'max_input_chars': int(max_input_tokens * 3.0),
+
+        }
+
+
+
+    def context_budget(self, mode=READ):
+
+        """Expose the safe context envelope for upstream selection/chunking."""
+
+        hardware = self._hardware_profile()
+
+        plan = self._context_plan(self.model, hardware, mode)
+
+        plan['model'] = self.model
+
+        plan['hardware'] = hardware
+
+        return plan
+
+
+
+    @staticmethod
+
+    def _level_for_name(name):
+
+        low = str(name).lower()
+
+        if any(mark in low for mark in ('1.7b', '3b', '4b', '4-b')):
+
+            return ECONOMY
+
+        if any(mark in low for mark in ('7b', '8b', '9b', 'coder')):
+
+            return STANDARD
+
+        return ECONOMY
+
+
+
+    def _with_dynamic(self, name, level):
+
+        same = copy.copy(self)
+
+        same.model = name
+
+        same.effort = 'moyen'
+
+        same.write_effort = 'moyen'
+
+        return level, same
+
+
+
+    def levels(self):
+
+        try:
+
+            names = self.offers()
+
+        except (OSError, ValueError, json.JSONDecodeError):
+
+            names = ()
+
+        found = {self._level_for_name(name) for name in names}
+
+        return sorted(found or super().levels())
+
+
+
+    def variants(self, level):
+
+        try:
+
+            names = self.offers()
+
+        except (OSError, ValueError, json.JSONDecodeError):
+
+            names = ()
+
+        rows = []
+
+        for name in names:
+
+            got = self._level_for_name(name)
+
+            if got >= level:
+
+                rows.append(self._with_dynamic(name, got))
+
+        return sorted(rows, key=lambda row: (row[0], row[1].model))
+
+
+
+    def using(self, name):
+
+        got = self._level_for_name(name)
+
+        return self._with_dynamic(name, got)[1]
+
+
+
+    def fitted(self, level):
+
+        for got, agent in self.variants(level):
+
+            if got == level:
+
+                return agent
+
+        return next(iter(self.variants(level)), (level, self))[1]
+
+
+
+    @staticmethod
+
+    def installed():
+
+        place = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')
+
+        return bool(shutil.which('ollama') or os.path.isfile(place))
+
+
+
+    def offers(self):
+
+        import urllib.request
+
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
+
+            return sorted({m.get('name') for m in json.load(answer).get('models', [])
+
+                           if m.get('name')})
+
+
+
+    def status(self):
+
+        try:
+
+            names = self.offers()
+
+        except (OSError, ValueError):
+
+            return AgentStatus('unavailable', 'Ollama n’est pas démarré.')
+
+        if self.model not in names:
+
+            return AgentStatus('unavailable', f'Modèle {self.model} non installé.')
+
+        return AgentStatus('ready', f'{self.model} prêt.', 'Sans quota')
+
+
+
+    @staticmethod
+
+    def _bounded_context(cwd, prompt, limit_chars=8000):
+
+        root = Path(cwd).resolve()
+
+        if not root.is_dir():
+
+            return ''
+
+        forbidden = {'.git', '.env', '.venv', 'node_modules', 'vendor', 'dist', 'build',
+
+                     '__pycache__', 'secrets', 'quarantaine'}
+
+        suffixes = {'.py', '.md', '.txt', '.json', '.toml', '.yaml', '.yml', '.ini',
+
+                    '.ps1', '.js', '.ts', '.tsx', '.jsx', '.rs', '.go', '.java',
+
+                    '.c', '.cc', '.cpp', '.h', '.hpp'}
+
+        mentioned = set(re.findall(r'(?<![\w.-])(?:[\w.-]+/)*[\w.-]+\.(?:py|md|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx|rs|go|java|c|cc|cpp|h|hpp)(?![\w.-])',
+
+                                   prompt, re.I))
+
+        candidates = []
+
+        for raw in mentioned:
+
+            path = (root / raw).resolve()
+
+            if path.is_relative_to(root):
+
+                candidates.append(path)
+
+        if not candidates:
+
+            for name in ('AGENTS.md', 'TASKS.md', 'README.md', 'docs/CAHIER_DES_CHARGES.md',
+
+                         'docs/ROADMAP.md', 'docs/ARCHITECTURE.md'):
+
+                path = (root / name).resolve()
+
+                if path.is_relative_to(root):
+
+                    candidates.append(path)
+
+        blocks, used = [], 0
+
+        for path in dict.fromkeys(candidates):
+
+            try:
+
+                if (not path.is_file() or path.is_symlink() or path.suffix.lower() not in suffixes
+
+                        or any(part.lower() in forbidden for part in path.relative_to(root).parts)):
+
+                    continue
+
+                if path.name.lower().startswith('.env') or path.name.lower().endswith(('.pem', '.key', '.secret')):
+
+                    continue
+
+                text = redact_secrets(path.read_text(encoding='utf-8', errors='replace'))
+
+                text = text[:3000]
+
+                block = f'### {path.relative_to(root).as_posix()}\n{text}'
+
+                if used + len(block) > limit_chars:
+
+                    block = block[:max(0, limit_chars - used)]
+
+                if block:
+
+                    blocks.append(block)
+
+                    used += len(block)
+
+                if len(blocks) >= 3:
+
+                    break
+
+            except (OSError, UnicodeDecodeError):
+
+                continue
+
+        if not blocks:
+
+            return ''
+
+        return '\n\n[Fichiers locaux autorisés transmis comme contexte :]\n' + '\n\n'.join(blocks)
+
+
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+
+        from ai_provider import OpenAICompatibleProvider, ProviderError, estimate_tokens, is_context_limit_error
+
+        if cancel is not None and cancel.is_set():
+
+            raise AgentError('cancelled', 'Arrêt demandé.')
+
+        hardware = self._hardware_profile()
+
+        system_rules = 'Réponds en JSON.'
+
+        schema_tokens = estimate_tokens(json.dumps(schema, ensure_ascii=False)) if schema else 0
+
+        base_prompt = prompt
+
+        base_tokens = estimate_tokens(system_rules) + estimate_tokens(base_prompt)
+
+        plan = self._context_plan(self.model, hardware, mode,
+
+                                  prompt_tokens=base_tokens, schema_tokens=schema_tokens)
+
+        # Never duplicate local files already embedded by framing/reflection.
+
+        already_embedded = ('--- DONNÉES ---' in base_prompt
+
+                            or '[Fichiers locaux autorisés transmis comme contexte :]' in base_prompt)
+
+        context_trimmed = False
+
+        if already_embedded:
+
+            effective_prompt = base_prompt
+
+        else:
+
+            remaining_chars = max(0, plan['max_input_chars'] - len(base_prompt) - len(system_rules))
+
+            limit_chars = min(8000, remaining_chars)
+
+            extra = self._bounded_context(cwd, base_prompt, limit_chars=limit_chars) if limit_chars >= 200 else ''
+
+            context_trimmed = bool(limit_chars < 8000 and extra)
+
+            effective_prompt = base_prompt + extra
+
+        prompt_tokens = estimate_tokens(system_rules) + estimate_tokens(effective_prompt)
+
+        plan = self._context_plan(self.model, hardware, mode,
+
+                                  prompt_tokens=prompt_tokens, schema_tokens=schema_tokens)
+
+        num_ctx_initial = plan['num_ctx']
+
+        num_ctx = num_ctx_initial
+
+        num_predict = plan['num_predict']
+
+        attempts = 0
+
+        recovery = 'none'
+
+
+
+        def _next_ctx(current):
+
+            for step in plan['steps']:
+
+                if step > current:
+
+                    return step
+
+            return None
+
+
+
+        while True:
+
+            attempts += 1
+
+            if mxc.enabled():
+
+                helper = (
+
+                    "import json,sys,urllib.error,urllib.request\n"
+
+                    "p=json.load(sys.stdin)\n"
+
+                    "body={'model':p['model'],'messages':[{'role':'system','content':p['rules']},"
+
+                    "{'role':'user','content':p['prompt']}],'stream':False,'think':False,"
+
+                    "'options':{'temperature':0,'num_ctx':p['num_ctx'],'num_predict':p['num_predict'],"
+
+                    "'num_thread':p['num_thread']},"
+
+                    "'format':p['schema'] if p['schema'] else 'json'}\n"
+
+                    "req=urllib.request.Request('http://ollama.local:443/api/chat',"
+
+                    "data=json.dumps(body,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'},method='POST')\n"
+
+                    "try:\n"
+
+                    " with urllib.request.urlopen(req,timeout=p['timeout']) as answer:\n"
+
+                    "  raw=answer.read()\n"
+
+                    " parsed=json.loads(raw)\n"
+
+                    " message=parsed.get('message') or {}\n"
+
+                    " print(json.dumps({'text':message.get('content',''),'model':parsed.get('model') or p['model'],"
+
+                    "'usage':{'input_tokens':parsed.get('prompt_eval_count'),"
+
+                    "'output_tokens':parsed.get('eval_count'),"
+
+                    "'duration_ms':round((parsed.get('total_duration') or 0)/1000000,3),"
+
+                    "'load_duration_ms':round((parsed.get('load_duration') or 0)/1000000,3),"
+
+                    "'prompt_eval_duration_ms':round((parsed.get('prompt_eval_duration') or 0)/1000000,3),"
+
+                    "'eval_duration_ms':round((parsed.get('eval_duration') or 0)/1000000,3),"
+
+                    "'done_reason':parsed.get('done_reason'),"
+
+                    "'truncated':parsed.get('done_reason')=='length'},"
+
+                    "'ok':True},ensure_ascii=False))\n"
+
+                    "except urllib.error.HTTPError as exc:\n"
+
+                    " detail=exc.read(500).decode('utf-8','replace')\n"
+
+                    " print(json.dumps({'ok':False,'status':exc.code,'error':'HTTP '+str(exc.code)+':'+detail[:300]},ensure_ascii=False))\n"
+
+                    "except Exception as exc:\n"
+
+                    " print(json.dumps({'ok':False,'error':type(exc).__name__+':'+str(exc)},ensure_ascii=False))\n"
+
+                )
+
+                payload = json.dumps({
+
+                    'model': self.model, 'rules': system_rules,
+
+                    'prompt': effective_prompt, 'timeout': min(timeout, 300),
+
+                    'num_ctx': num_ctx, 'num_predict': num_predict,
+
+                    'num_thread': hardware['cpu_threads'], 'schema': schema,
+
+                }, ensure_ascii=False)
+
+                code, out, err = self._process(
+
+                    [str(Path(sys.base_prefix) / 'python.exe') if os.name == 'nt' else sys.executable,
+
+                     '-X', 'utf8', '-c', helper], stdin=payload, cwd=cwd,
+
+                    write=mode == WRITE, timeout=timeout, cancel=cancel)
+
+                if code:
+
+                    raise AgentError('walls', 'L’enceinte a refusé l’appel Ollama local : '
+
+                                             + (err or 'aucune sortie').strip().splitlines()[-1][:300])
+
+                try:
+
+                    result = json.loads(out)
+
+                except (TypeError, json.JSONDecodeError):
+
+                    raise AgentError('failed', 'Ollama sous MXC a renvoyé une réponse illisible.') from None
+
+                if not result.get('ok'):
+
+                    raw_message = str(result.get('error') or 'Appel Ollama refusé.')
+
+                    status = result.get('status')
+
+                    safe_message = redact_secrets(' '.join(raw_message.split()))[:300]
+
+                    is_ctx = status == 413 or is_context_limit_error(raw_message)
+
+                    if is_ctx:
+
+                        nxt = _next_ctx(num_ctx)
+
+                        if nxt is not None and attempts < 2:
+
+                            num_ctx = nxt
+
+                            num_predict = self._context_plan(
+
+                                self.model, hardware, mode, requested_ctx=num_ctx)['num_predict']
+
+                            recovery = 'num_ctx_up'
+
+                            continue
+
+                        raise AgentError('context_limit',
+
+                                         f'Contexte Ollama insuffisant (num_ctx={num_ctx}, ~{prompt_tokens + schema_tokens} tokens estimés).')
+
+                    if 'timed out' in raw_message.lower():
+
+                        raise AgentError('timeout', safe_message)
+
+                    if status in (404, 410) or status is None:
+
+                        raise AgentError('unavailable', safe_message)
+
+                    raise _failure(safe_message, 'Ollama a échoué.')
+
+                text = str(result.get('text') or '')
+
+                if not text.strip():
+
+                    raise AgentError('invalid', 'Ollama sous MXC a retourné une réponse vide.')
+
+                usage = dict(result.get('usage') or {})
+
+                usage.update({
+
+                    'model': result.get('model') or self.model,
+
+                    'num_ctx': num_ctx,
+
+                    'num_ctx_initial': num_ctx_initial,
+
+                    'num_predict': num_predict,
+
+                    'prompt_tokens_estimated': prompt_tokens + schema_tokens,
+
+                    'attempts': attempts,
+
+                    'recovery': recovery,
+
+                    'context_trimmed': context_trimmed,
+
+                    'hardware': hardware,
+
+                    'mxc': True,
+
+                })
+
+                return text, None, 0.0, usage
+
+
+
+            provider = OpenAICompatibleProvider(
+
+                base_url='http://127.0.0.1:11434/v1', model=self.model, api_key='',
+
+                timeout_s=min(timeout, 300), max_output_tokens=num_predict,
+
+                num_ctx=num_ctx, num_predict=num_predict,
+
+                num_thread=hardware['cpu_threads'], reasoning_effort='none', think=False)
+
+            try:
+
+                text = (provider.structured(system_rules, effective_prompt, schema) if schema
+
+                        else provider(system_rules, effective_prompt))
+
+            except ProviderError as exc:
+
+                message = str(exc)
+
+                is_ctx = bool(getattr(exc, 'context_limit', False)) or is_context_limit_error(message)
+
+                if is_ctx:
+
+                    nxt = _next_ctx(num_ctx)
+
+                    if nxt is not None and attempts < 2:
+
+                        num_ctx = nxt
+
+                        num_predict = self._context_plan(
+
+                            self.model, hardware, mode, requested_ctx=num_ctx)['num_predict']
+
+                        recovery = 'num_ctx_up'
+
+                        continue
+
+                    raise AgentError('context_limit',
+
+                                     f'Contexte Ollama insuffisant (num_ctx={num_ctx}, ~{prompt_tokens + schema_tokens} tokens estimés).') from None
+
+                if 'timed out' in message.lower():
+
+                    raise AgentError('timeout', message) from None
+
+                error = _failure(message, 'Ollama a échoué.')
+
+                retry_at = _deadline(
+
+                    exc.retry_after, relative=bool(exc.retry_after and
+
+                                                    re.fullmatch(r'\d+(?:\.\d+)?', str(exc.retry_after))))
+
+                reset_at = _deadline(exc.reset_at) if exc.reset_at else None
+
+                if error.kind == 'quota':
+
+                    error.reset_at = error.reset_at or reset_at or retry_at
+
+                else:
+
+                    error.retry_at = error.retry_at or retry_at or reset_at
+
+                raise error from None
+
+            usage = dict(getattr(provider, 'last_usage', {}) or {})
+
+            usage.update({
+
+                'model': usage.get('model') or self.model,
+
+                'num_ctx': num_ctx,
+
+                'num_ctx_initial': num_ctx_initial,
+
+                'num_predict': num_predict,
+
+                'prompt_tokens_estimated': prompt_tokens + schema_tokens,
+
+                'attempts': attempts,
+
+                'recovery': recovery,
+
+                'context_trimmed': context_trimmed,
+
+                'hardware': hardware,
+
+            })
+
+            return text, None, 0.0, usage
+
+
+
+
+
+class AntigravityAgent(Agent):
+
+    """Google's official tool. Its rules allow another program to call it, never as a bare model proxy."""
+
+    id = 'antigravity'
+
+    label, provider, access, note, can_write, subscription, models, advanced = described('antigravity')
+
+
+
+    unproven = 'Antigravity n’est pas encore éprouvé dans l’enceinte à l’essai : non utilisé.'
+
+
+
+    def __init__(self, executable=None):
+
+        self.executable = executable or self.find()
+
+        self.model = self.models[0].name
+
+
+
+    @staticmethod
+
+    def find():
+
+        path = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe')
+
+        return path if os.path.isfile(path) else shutil.which('agy')
+
+
+
+    def status(self):
+
+        if not self.executable:
+
+            return AgentStatus('absent', 'Antigravity CLI introuvable.')
+
+        if out := self.kept_out():
+
+            return out
+
+        try:
+
+            _, out, err = run_process([self.executable, 'usage', '--json'], timeout=30)
+
+            answer = extract_object(out or err)
+
+        except AgentError as exc:
+
+            return AgentStatus('unknown', str(exc))
+
+        return self.read_limits(answer)
+
+
+
+    @staticmethod
+
+    def read_limits(answer):
+
+        if answer.get('status') != 'SUCCESS':
+
+            text = str(answer.get('error') or 'État non communiqué.')
+
+            return AgentStatus('signed_out' if _AUTH.search(text) else 'unknown', redact_secrets(text)[:200])
+
+        groups = ((answer.get('command') or {}).get('data') or {}).get('groups') or []
+
+        # Claude and others have their own group on paid plans: only Google's models are used here.
+
+        buckets = [b for g in groups if 'gemini' in str(g.get('name', '')).lower() for b in g.get('buckets') or []
+
+                   if isinstance(b.get('remaining_fraction'), (int, float))]
+
+        if not buckets:
+
+            return AgentStatus('unknown', 'Quota Antigravity non communiqué.')
+
+        worst = min(buckets, key=lambda b: b['remaining_fraction'])
+
+        used = 1 - worst['remaining_fraction']
+
+        reset = _deadline(worst['reset_time']) if worst.get('reset_time') else None
+
+        quota = f'{100 * used:.0f} % utilisé'
+
+        if used >= 1:
+
+            return AgentStatus('quota', 'Quota gratuit épuisé.' + (f' Disponible le {_when(reset)}.' if reset else ''),
+
+                               quota, reset)
+
+        return AgentStatus('ready', 'Connecté avec votre compte Google.', quota, reset, used=used)
+
+
+
+    def offers(self):
+
+        _, out, _ = run_process([self.executable, 'models'], timeout=60)
+
+        return [line.split('\t')[0].strip() for line in out.splitlines() if '\t' in line]
+
+
+
+    def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+
+        state = self.status()
+
+        if not state.ready:
+
+            kinds = {'quota': 'quota', 'signed_out': 'auth', 'absent': 'unavailable'}
+
+            raise AgentError(kinds.get(state.state, 'failed'), state.detail, reset_at=state.reset_at)
+
+        argv = [self.executable, '--model', self.model, '--mode', 'plan', '--sandbox',
+
+                '--input-format', 'stream-json', '--output-format', 'stream-json']
+
+        with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as folder:
+
+            if schema is not None:
+
+                path = Path(folder) / 'schema.json'
+
+                path.write_text(json.dumps(schema), encoding='utf-8')
+
+                argv += ['--json-schema', str(path)]
+
+            line = json.dumps({'event': 'user', 'message': {'content': prompt}}, ensure_ascii=False) + '\n'
+
+            code, out, err = self._process(argv, stdin=line, cwd=cwd, shared=(folder,), timeout=timeout, cancel=cancel)
+
+        result = next((e.get('result') or {} for e in json_lines(out) if e.get('event') == 'result'), {})
+
+        if code or result.get('status') != 'SUCCESS':
+
+            error = _failure(result.get('error') or err, 'Antigravity a échoué.')
+
+            if error.kind == 'quota' and not error.reset_at:
+
+                error.reset_at = self.status().reset_at
+
+            raise error
+
+        data = result.get('structured_output')
+
+        spent = result.get('usage') or {}
+
+        # The free plan has no paid credits; on a paid one nothing here proves the extra cost.
+
+        return (str(result.get('response') or ''), data if isinstance(data, dict) else None, None,
+
+                {'input_tokens': spent.get('input_tokens'), 'output_tokens': spent.get('output_tokens'),
+
                  'model': self.model})
