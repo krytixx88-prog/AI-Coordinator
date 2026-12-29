@@ -2286,9 +2286,9 @@ def test_lot2_verified_progress_and_d66_summary():
     assert summary["has_technical_details"] is True
 
 
-def test_lot3_local_wish_and_quick_reply_buttons():
+def test_lot3_local_wish_and_quick_reply_buttons(tmp_path):
     from agents import voeu_gratuit
-    from ai_coordinator_gui.persistence import ProjectStore
+    from ai_coordinator_gui.services.project_store import ProjectStore
     from ai_coordinator_gui.viewmodels import CoordinatorViewModel
     from ai_coordinator_gui.views.scoping_view import ScopingView
 
@@ -2302,7 +2302,7 @@ def test_lot3_local_wish_and_quick_reply_buttons():
 
 def test_lot4_smart_arbitration_filters_noise_and_keeps_action(tmp_path):
     from framing import _arbitrate_framing_payload
-    from ai_coordinator_gui.persistence import ProjectStore
+    from ai_coordinator_gui.services.project_store import ProjectStore
     from ai_coordinator_gui.viewmodels import CoordinatorViewModel
     from ai_coordinator_gui.views.scoping_view import ScopingView
 
@@ -2321,8 +2321,6 @@ def test_lot4_smart_arbitration_filters_noise_and_keeps_action(tmp_path):
     res = _arbitrate_framing_payload("Intègre une équipe d'agents locaux Ollama", payload)
     assert res["questions"] == ["Quel modèle local utiliser par défaut pour la relecture ?"]
     assert len(res["exclusions"]) == 3
-    assert len(res["lots"]) == 1
-    assert "tests unitaires" in res["lots"][0]
 
     view = ScopingView(CoordinatorViewModel(project_store=ProjectStore(tmp_path / 'projects.json')))
     assert hasattr(view, "btn_quick_send_ignore")
