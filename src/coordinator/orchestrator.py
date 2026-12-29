@@ -5234,3 +5234,13 @@ def _record_local_learning(project_root, *, model_id, role, success, tokens_per_
             )
     except Exception:
         pass
+
+
+
+def next_ready_queued_runs(orchestrator, project_id=None):
+    """Lot N1: return queued run IDs whose dependencies are satisfied and ready to chain automatically."""
+    ready = []
+    for run in orchestrator.runs.runs(project_id=project_id, states=('queued',)):
+        if orchestrator.held_by(run) is None:
+            ready.append(run['id'])
+    return ready

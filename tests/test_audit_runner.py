@@ -283,3 +283,45 @@ def test_lot1_autonomous_local_hooks(tmp_path):
     hints = _episodic_context(proj, "KeyError framing_id")
     assert "run.get('framing_id')" in hints
     assert "src/orchestrator.py" in hints
+
+
+def test_night_mode_n1_n2_n3_autonomous_chaining(tmp_path):
+    from agents import ADVANCED, ECONOMY, AgentPool, AgentStatus, OllamaAgent
+    from coordinator import Store
+    from orchestrator import Orchestrator, next_ready_queued_runs
+
+    class QuotaClaude(OllamaAgent):
+        id = "claude"
+        label = "Claude"
+        local = False
+        subscription = True
+        def status(self):
+            return AgentStatus("quota", "Forfait épuisé", "0%")
+
+    class ReadyLocal(OllamaAgent):
+        id = "ollama"
+        label = "Ollama"
+        local = True
+        subscription = False
+        def status(self):
+            return AgentStatus("ready", "Prêt", "Sans quota")
+
+    pool = AgentPool(tmp_path / "settings.json", agents=[QuotaClaude(), ReadyLocal()])
+    # Lot N2: fallback automatique vers Ollama local quand Claude est en quota
+    choice, used_fb = pool.select_with_local_fallback(level=ADVANCED, write=True)
+    assert used_fb is True
+    assert choice is not None
+    assert choice.agent.id == "ollama"
+
+    # Lot N3: sonde de disponibilite sans appel API
+    assert pool.cloud_quota_recovered() is False
+
+    # Lot N1: enchainement de grappe dans Store/Orchestrator
+    store = Store(tmp_path / "runs.sqlite")
+    pid = store.add_project("Demo", str(tmp_path))
+    r1 = store.add_run(pid, "Mission 1", [], "branch-1", "abc", tools={})
+    r2 = store.add_run(pid, "Mission 2", [], "branch-2", "abc", tools={"apres": r1})
+    orch = Orchestrator(store, pool=pool, work=tmp_path / "work")
+    assert next_ready_queued_runs(orch, pid) == [r1]
+    store.update_run(r1, state="delivered")
+    assert next_ready_queued_runs(orch, pid) == [r2]
