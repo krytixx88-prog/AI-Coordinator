@@ -190,3 +190,22 @@ def fiche(value: str, *, tag: str = "", tone: str = "accent", source: str = "", 
         column.addWidget(link, 0, Qt.AlignmentFlag.AlignLeft)
         column.addWidget(body)
     return card
+
+
+def aide_pedagogique(titre: str, explication: str) -> QFrame:
+    """Discreet, informative cyan pedagogical tip (UX/UI master spec: help only, never status/risk)."""
+    box = QFrame()
+    box.setStyleSheet(
+        "QFrame { background-color: #1E2A32; border: 1px solid #355263; border-radius: 8px; }"
+    )
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(12, 8, 12, 8)
+    lay.setSpacing(4)
+    hdr = QLabel(f"??  {titre}")
+    hdr.setStyleSheet("color: #89C8E6; font-size: 12px; font-weight: 600; border: none; background: transparent;")
+    body = QLabel(explication)
+    body.setWordWrap(True)
+    body.setStyleSheet("color: #B8C7D4; font-size: 12px; border: none; background: transparent;")
+    lay.addWidget(hdr)
+    lay.addWidget(body)
+    return box

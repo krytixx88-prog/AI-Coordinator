@@ -31,7 +31,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
 from ..widgets.flow import FlowLayout
-from ..widgets.facts import Synthese, constat, fiche, longueur, pastille, poser_etat, text as fait
+from ..widgets.facts import aide_pedagogique, Synthese, constat, fiche, longueur, pastille, poser_etat, text as fait
 from ..widgets.icons import icon
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -574,6 +574,12 @@ class ScopingView(QWidget):
         dedans.addWidget(_text("\n".join(f"{n}.  {sans_balises(v)}" if n <= min(4, len(titles)) else f"•  {sans_balises(v)}"
                                          for n, v in enumerate(travail(payload, titles), 1))))
         column.addWidget(prevu)
+        column.addWidget(
+            aide_pedagogique(
+                "Ex?cution isol?e et r?versible",
+                "Le coordinateur a analys? le projet en lecture seule. Au lancement, une branche d?di?e est cr??e : vos fichiers actuels et la branche principale restent intacts.",
+            )
+        )
         risks = payload.get("risks") or []
         if risks and lots:
             cadre_rk, dedans_rk = self._cadre("warning")
