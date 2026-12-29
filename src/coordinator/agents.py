@@ -2106,6 +2106,27 @@ ADAPTERS = {'claude': ClaudeAgent, 'codex': CodexAgent, 'antigravity': Antigravi
             'opencode': OpenCodeAgent, 'ollama': OllamaAgent}
 
 
+
+    def cloud_quota_recovered(self, now: float | None = None) -> bool:
+        """Return True without any paid API call when Claude or Codex has recovered from quota."""
+        for agent_id in ("claude", "codex"):
+            if agent_id in self.agents and self.status(agent_id).ready:
+                return True
+        return False
+
+    def select_with_local_fallback(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer="", gratuit=""):
+        """Primary selection; if cloud agents are out of quota, fall back to bounded local/free execution (Lot N2)."""
+        primary = self.select(level=level, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit=gratuit)
+        if primary is not None:
+            return primary, False
+        if level > ECONOMY:
+            fallback = self.select(
+                level=ECONOMY, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit="preference"
+            )
+            if fallback is not None:
+                return fallback, True
+        return None, False
+
 def default_agents():
     return [ADAPTERS[sheet['adaptateur']]() for sheet in ressources.raccordes()]
 
