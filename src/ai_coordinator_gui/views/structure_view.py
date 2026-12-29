@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE, TONS, presentation
 from ..widgets.action_card import ActionCard
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import chiffres, poser_etat, vider
+from ..widgets.facts import aide_pedagogique, chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
 from ..workers import TaskWorker
 from .dashboard_view import label, link, manques_texte
@@ -439,6 +439,12 @@ class StructureView(QWidget):
         self.detail.setMinimumWidth(232)
         columns.addWidget(self.detail, 3)
         content.addLayout(columns, 1)
+        layout.addWidget(
+            aide_pedagogique(
+                "Comment lire la structure",
+                "Distingue ce qui est simplement d?clar? dans vos documents de ce qui est r?ellement prouv? par des tests. S?lectionnez un ?l?ment ? gauche pour inspecter ses preuves.",
+            )
+        )
         layout.addWidget(self.content, 1)
         self._bottom = QWidget()
         layout.addWidget(self._bottom, 1)
