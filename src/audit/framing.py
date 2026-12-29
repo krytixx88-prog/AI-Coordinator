@@ -716,32 +716,29 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
 
 
 _INFRA_NOISE = re.compile(
-    r"github\s*actions|installateur|documentation\s+canonique|validation\s+windows|essai\s+r[ée]el\s+[àa]\s+confirmer",
-    re.I,
-)
-_ACTION_VERB = re.compile(
-    r"\b(?:int[èe]gre|impl[ée]mente|ajoute|corrige|cr[ée]e|modifie|optimise|d[ée]veloppe|r[ée]alise|compl[èe]te)\b",
+    r"github\s*actions|installateur|documentation\s+canonique|validation\s+windows|essai\s+r[ée]el\s+[àa]\s+confirmer"
+    r"|appcontainer|winerror|restent\s+[àa]\s+[ée]tablir|non\s+mesur[ée]",
     re.I,
 )
 
 
 def _arbitrate_framing_payload(idea: str, payload: dict) -> dict:
-    """Filter out spurious doc-noise questions and prevent empty lots on actionable requests."""
+    """Filter non-interrogative doc statements into assumptions while preserving real requirement/risk decisions."""
     idea_low = (idea or "").lower()
     kept_q, moved_excl = [], list(payload.get("exclusions") or [])
+    assumptions = list(payload.get("assumptions") or [])
     for q in payload.get("questions") or []:
-        m = _INFRA_NOISE.search(q)
+        q_clean = str(q).strip()
+        if not q_clean:
+            continue
+        m = _INFRA_NOISE.search(q_clean)
         if m and m.group(0).lower() not in idea_low:
-            moved_excl.append(f"Hors périmètre (suivi interne) : {q}")
+            moved_excl.append(f"Hors périmètre (suivi interne) : {q_clean}")
+        elif "?" not in q_clean:
+            assumptions.append(f"Constat documentaire classé en hypothèse : {q_clean}")
         else:
-            kept_q.append(q)
+            kept_q.append(q_clean)
     payload["questions"] = kept_q
     payload["exclusions"] = list(dict.fromkeys(moved_excl))
-
-    if "lots" in payload and not payload.get("lots") and _ACTION_VERB.search(idea or ""):
-        obj = (payload.get("objective") or idea or "").strip()
-        first_sentence = re.split(r"[.!?\n]+", obj)[0].strip() or "Réalisation demandée"
-        payload["lots"] = [f"{first_sentence.rstrip('.')}. Implémenter la modification ciblée et ajouter les tests unitaires associés."]
-        if "etapes" in payload and not payload.get("etapes"):
-            payload["etapes"] = ["1 | standard | - | -"]
+    payload["assumptions"] = list(dict.fromkeys(assumptions))
     return payload

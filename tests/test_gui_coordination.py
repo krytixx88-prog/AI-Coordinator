@@ -2286,7 +2286,7 @@ def test_lot2_verified_progress_and_d66_summary():
     assert summary["has_technical_details"] is True
 
 
-def test_lot3_local_wish_and_quick_reply_buttons(tmp_path):
+def test_lot3_local_wish_and_quick_reply_buttons(app, tmp_path):
     from agents import voeu_gratuit
     from ai_coordinator_gui.services.project_store import ProjectStore
     from ai_coordinator_gui.viewmodels import CoordinatorViewModel
@@ -2300,7 +2300,7 @@ def test_lot3_local_wish_and_quick_reply_buttons(tmp_path):
     assert "Appliquer les règles" in view.idee_edit.toPlainText()
 
 
-def test_lot4_smart_arbitration_filters_noise_and_keeps_action(tmp_path):
+def test_lot4_smart_arbitration_filters_noise_and_keeps_action(app, tmp_path):
     from framing import _arbitrate_framing_payload
     from ai_coordinator_gui.services.project_store import ProjectStore
     from ai_coordinator_gui.viewmodels import CoordinatorViewModel
