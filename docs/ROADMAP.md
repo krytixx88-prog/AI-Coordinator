@@ -178,6 +178,10 @@ Non démontrée. Constats : la file ne démarrait pas après une mission close (
 | Ruff en échec (160 remarques) | 138 outils de test réimportés, 22 imports ou variables inutiles | zéro remarque, suite complète réussie |
 | Rapport de mission peu lisible (D66) | détails techniques mêlés au résumé | résumé compréhensible, anomalies explicites, détails dépliables |
 
+### Déploiement autonome d'AI Coordinator — décision du 29 décembre 2026
+
+Planifié après les deux démonstrations Q-A à Q-I, dans M4 existant : [cycle de vie autonome et déploiement maîtrisé](MAINTENANCE_INTELLIGENTE.md#m4--cycle-de-vie-autonome-et-déploiement-maîtrisé-décision-utilisateur-29-décembre-2026). Audit et réutilisation de l'installation existante, artefacts vérifiés, politique explicite révocable, sauvegarde, installation en fenêtre sûre, redémarrage, reprise et restauration automatique. Aucun changement de priorité ni autorisation immédiate de déploiement. La politique M4, une fois explicitement activée, constitue l'exception bornée à l'approbation individuelle d'installation décrite dans les référentiels historiques ; toutes les autres protections restent applicables.
+
 ## Trois priorités après la qualification V1
 **Décision de l'utilisateur, 27 décembre 2026 : planifié, non démarré.** **Complété le même jour : TESTS, avec l'intelligence de validation, est P0**, à la demande de l'utilisateur ; IA reste majeure. Aucun effet sur la qualification. **Détail et séquence : [programme d'excellence](EXCELLENCE_POST_V1.md).** Ces priorités précisent les [lots A à F existants](INTELLIGENCE_ADAPTATIVE_POST_V1.md#ordre-proposé-après-v1), sans les remplacer : pour éviter la confusion des lettres, elles s'appellent ici DOC, TESTS et IA.
 
