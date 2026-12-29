@@ -250,7 +250,7 @@ l’utilisateur ne le lève pas ; un changement de langage, de version ou de lic
 Un outil autorisé n’est lancé que si la mission modifie des fichiers qu’il sait contrôler, et seuls ses nouveaux constats bloquent.
 « Intégrer au projet » prépare une demande qui suit le parcours normal : cadrage, confirmation, mission.
 
-**C6, règles.** [telemetrie.py](../telemetrie.py) lit missions, étapes, appels et messages dans `missions.db` et n’ajoute qu’un journal local de 3 fichiers
+**C6, règles.** [telemetrie.py](../src/core/telemetrie.py) lit missions, étapes, appels et messages dans `missions.db` et n’ajoute qu’un journal local de 3 fichiers
 de 1 Mo au plus : démarrages, pages, actions lentes ou échouées, interface figée, changements d’état des agents, erreurs. Écriture dans un fil séparé,
 file de 500 lignes qui abandonne plutôt que d’attendre ; noter prend 1 à 2 µs. Ni demande, ni réponse, ni code, ni secret, ni nom de projet dans le journal ;
 les messages de mission, masqués, figurent dans les rapports. Un rapport est créé seul après un arrêt anormal (20 gardés), sans IA ni envoi.
@@ -291,7 +291,7 @@ et la nature du projet le justifient. L'écran se relit seul quand Git change ou
 | Autonomie | 75 min d'attente de l'utilisateur pour les deux tests instables | Corrigé dès la rc4, à constater sur une nouvelle mission |
 | Intégration | Avance rapide possible, projet intact | Conseil : trancher les quatre contradictions avant d'intégrer |
 
-**Fiabilité du rapport.** [fiabilite.py](../fiabilite.py), appelé par le contrôle final existant : le rapport est confronté aux différences Git, aux tests, aux appels et aux
+**Fiabilité du rapport.** [fiabilite.py](../src/security/fiabilite.py), appelé par le contrôle final existant : le rapport est confronté aux différences Git, aux tests, aux appels et aux
 critères, sans IA ni note chiffrée. Un défaut critique bloque l'intégration. Sur la mission réelle : aucune contradiction critique, 3 confirmations, 9 points à lire.
 
 **C12, Structure.** Un élément lu dans un document s'affiche « Repris de vos documents », jamais « Validé par vous ». Une rubrique remplie est « renseignée », pas réalisée.

@@ -1,21 +1,22 @@
 # AI Coordinator
 
 Application Windows qui transforme une demande libre en travail réalisé, testé et contrôlé par plusieurs
-agents IA, avec vos abonnements existants et sans dépense supplémentaire.
+agents IA, selon votre politique de coût : ressources locales ou gratuites, abonnements autorisés, aucune dépense non autorisée.
+
+**État et limites de qualification :** [feuille de route](docs/ROADMAP.md). La présence d'une fonction dans le code ou la livraison d'un installateur ne vaut pas validation réelle.
 
 ## Démarrer
 1. Lancez l'installateur `AI-Coordinator-…-Installation.exe`, puis ouvrez **AI Coordinator** depuis le Bureau.
    Git doit être installé. Pour le développement : `Lancer AI Coordinator.cmd` ou `installer.ps1`.
-2. Dans **Agents IA**, vérifiez qu'un agent avancé est disponible. Claude : `claude auth login`.
+2. Dans **Agents IA**, vérifiez les ressources autorisées disponibles (Ollama local, agents gratuits ou abonnements selon votre politique). Claude : `claude auth login`.
    Codex : connexion dans l'application Codex.
 3. Dans **Projet**, cliquez sur **Ajouter** : importez un dossier existant, avec ou sans Git, ou créez un projet.
-4. Décrivez ce que vous voulez, ou choisissez une des huit actions, puis envoyez. Répondez aux questions et
-   confirmez : rien ne commence avant.
+4. Décrivez ce que vous voulez, ou choisissez une des huit actions, puis envoyez. Répondez uniquement aux arbitrages indispensables et confirmez le périmètre lorsque requis ; l'autonomie de ce parcours reste à qualifier.
    Pour faire contrôler puis livrer un travail déjà fait dans une branche Git, écrivez « Reprends la branche … ».
 5. Suivez la mission et récupérez le résultat dans **Missions** ; l'avancement prouvé est dans **Structure**.
    **Outils** réunit les outils du projet et la veille.
 
-Votre projet ne change pas avant la livraison : le résultat arrive dans une branche séparée, ou reste en
+Les changements sont préparés dans l'espace autorisé avant intégration : le résultat arrive dans une branche séparée, ou reste en
 attente de votre accord si le projet n'utilise pas Git.
 
 ## Documentation
