@@ -62,10 +62,12 @@ def test_codex_quota_and_paid_credits():
 
 def test_children_never_receive_billing_keys(monkeypatch):
     for name in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GITHUB_TOKEN',
-                 'CLAUDE_CODE_SESSION_ID', 'ANTHROPIC_BASE_URL'):
+                 'CLAUDE_CODE_SESSION_ID', 'ANTHROPIC_BASE_URL', 'GITHUB_TEST_TOKEN'):
         monkeypatch.setenv(name, 'x')
+    monkeypatch.setenv('GITHUB_TRIGGERING_ACTOR', 'ci-actor')
     env = child_env()
-    assert not [k for k in env if k.startswith(('ANTHROPIC', 'OPENAI', 'CODEX', 'CLAUDE', 'GITHUB_T'))]
+    assert not [k for k in env if k.upper().startswith(('ANTHROPIC', 'OPENAI', 'CODEX', 'CLAUDE'))
+                or k.upper().endswith(('_TOKEN', '_API_KEY', '_SECRET'))]
     assert 'PATH' in {k.upper() for k in env}
 
 
