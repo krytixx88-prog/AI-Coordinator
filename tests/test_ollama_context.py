@@ -10,7 +10,7 @@ import pytest
 import agents
 import ai_provider
 import mxc
-from agents import READ, WRITE, AgentError, AgentPool, AgentResult, OllamaAgent
+from agents import READ, WRITE, AgentError, AgentPool, OllamaAgent
 from coordinator import Store
 from framing import analyze
 from framing_sources import selectionner_sources, utile_a

@@ -223,7 +223,7 @@ def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_pa
     assert world.store.missions(world.project) == []
 
 
-def test_une_preuve_sensible_hors_releve_interdit_la_consolidation_economique(tmp_path, world):
+def test_une_preuve_sensible_hors_releve_interdit_la_consolidation_economique(tmp_path):
     from workspace import RESUME, request
 
     demande = request(RESUME)
