@@ -16,7 +16,6 @@ import os
 import re
 import shutil
 import sqlite3
-import stat
 import statistics
 import subprocess
 import sys
@@ -793,7 +792,7 @@ class RunStore:
             if run['state'] == 'delivered' and any(s['state'] == 'running' for s in self.steps(run['id'])):
                 self.close_steps(run['id'], 'completed')   # a second reading was cut short: the first one stands
             closed = "L'application a été fermée pendant la mission."
-            waits = json.loads(run.get('tools') or '{}').get('apres')
+            waits = (run.get('tools') or {}).get('apres')      # already decoded by runs()
             if waits and run['state'] == 'suspended' and run['message'] == closed \
                     and not run['active_s'] and not run['resumes']:
                 # Mise en pause à tort par une version précédente : jamais démarrée, elle reprend sa place dans la file.
@@ -3107,7 +3106,6 @@ class Orchestrator:
                                                  control, False) for s in group}
         failure = None
         for lot, future in futures.items():
-            step = self._step(run_id, lot=lot)
             error = future.exception()
             if error is not None:
                 failure = failure or error
@@ -3665,14 +3663,17 @@ class Orchestrator:
             alone = {**alone, 'essais': ['Groupes parallèles — ' + outcome_text([result]), *alone.get('essais', [])]}
         return alone
 
+    def _others(self, run):
+        """The other missions of this project, the latest first. Unknown: none, their records are only a help."""
+        try:
+            return sorted((r for r in self.runs.runs(run['project_id']) if r.get('id') != run.get('id')),
+                          key=lambda r: -(r.get('created_at') or 0)) if run.get('project_id') else []
+        except (sqlite3.Error, AttributeError, TypeError, KeyError):
+            return []
+
     def _group_history(self, run):
         """{test file: seconds} at the last grouped run of this project, this mission first. Unknown: {}."""
-        try:
-            others = sorted((r for r in self.runs.runs(run['project_id']) if r.get('id') != run.get('id')),
-                            key=lambda r: -(r.get('created_at') or 0)) if run.get('project_id') else []
-        except (sqlite3.Error, AttributeError, TypeError, KeyError):
-            others = []      # durations are a help to share the files, never a condition
-        for row in [run, *others]:
+        for row in [run, *self._others(run)]:
             for result in [*((row.get('tests') or {}).get('results') or []), *(row.get('baseline') or [])]:
                 grouped = result.get('groupes') if isinstance(result, dict) else None
                 durations = grouped.get('durees') if isinstance(grouped, dict) else None
@@ -3784,8 +3785,9 @@ class Orchestrator:
         fingerprint are the same. A measure of more files already answers for these ones: it is not run again either."""
         words = [*head_, '-q', SAME_ROOT, *present]
         key = {'base': run['base_sha'], 'words': ' '.join(map(str, words)), 'cadre': _print(words)}
-        measured = [o for r in (run['tests'] or {}).get('results', []) if isinstance(r, dict)
-                    and isinstance(o := r.get('origine_tests'), dict)]
+        # Also measured by an earlier mission: the same original version, words and environment give the same answer.
+        measured = [o for row in [run, *self._others(run)] for r in (row.get('tests') or {}).get('results') or []
+                    if isinstance(r, dict) and isinstance(o := r.get('origine_tests'), dict)]
         first = next((o for o in measured if {k: o.get(k) for k in key} == key), None)
         if first is None:
             wider = next((o for o in measured if o.get('base') == key['base'] and o.get('cadre') == key['cadre']
@@ -3799,6 +3801,9 @@ class Orchestrator:
         again = first is not None
         if not again and any(o.get('base') == key['base'] and o.get('words') == key['words'] for o in measured):
             result.setdefault('comparaisons', []).append('Version d’origine mesurée à nouveau : environnement des tests différent.')
+        if not again:
+            self.runs.event(run['id'], f'{len(failed)} essai(s) en échec : {len(present)} fichier(s) relancés sur la version '
+                                       'd’origine pour distinguer les défauts nouveaux.')
         first = first or run_commands(folder, [(words, None)], control.event, watch)[0]
         said = first.get('texte') or outcome_text([first])
         result.setdefault('comparaisons', []).append(f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said)

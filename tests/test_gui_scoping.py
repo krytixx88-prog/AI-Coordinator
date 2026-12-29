@@ -95,7 +95,7 @@ class ScopingTests(unittest.TestCase):
 
     def test_generation_persiste_sans_mission(self) -> None:
         fournisseur = Fournisseur()
-        identifiant = self._generer(fournisseur)
+        self._generer(fournisseur)
         self.assertEqual(fournisseur.appels, 1)
         rec = self.vm.get_active_project()
         self.assertTrue(rec.coordination_id)

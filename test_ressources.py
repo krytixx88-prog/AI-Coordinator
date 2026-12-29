@@ -11,8 +11,7 @@ import agents
 import ressources
 from agents import AgentError, AgentPool, AgentStatus, AntigravityAgent, ClaudeAgent, Model, OllamaAgent, OpenCodeAgent
 from ai_coordinator_gui.services.coordination import CoordinationService
-from test_agents import agent_workspace  # noqa: F401
-from test_orchestrator import Scripted, world  # noqa: F401
+from test_orchestrator import Scripted  # noqa: F401
 
 
 def test_the_referential_is_sourced_and_broken_ones_are_refused():

@@ -4,13 +4,12 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
 
 import orchestrator
-from agents import READ, WRITE, Agent, AgentError, AgentPool, AgentStatus
+from agents import WRITE, Agent, AgentError, AgentPool, AgentStatus
 from coordinator import Store
 from orchestrator import Control, Orchestrator, RunStore, estimate, levels, progress
 from reflection import git, reflect, second_opinion
@@ -347,7 +346,7 @@ def test_conflicting_parallel_lots_are_redone_in_sequence(world):
 
 def test_reopening_keeps_a_waiting_mission_in_line(world):
     chain, run_id = world(Scripted('dev', build=good), Scripted('autre'))
-    world.runs.update_run(run_id, state='queued', tools=json.dumps({'apres': 'precedente'}))
+    world.runs.update_run(run_id, state='queued', tools={'apres': 'precedente'})
     assert world.runs.recover() == []
     assert world.runs.run(run_id)['state'] == 'queued'
     # Mise en pause à tort par une version précédente : remise en file, sans rien relancer.
@@ -423,7 +422,9 @@ def test_a_test_that_fails_only_in_series_is_named_not_corrected(world):
     assert 'réussissent seuls' in run['message']
 
 
-def test_a_command_that_never_worked_is_replaced_by_the_one_of_the_project(world):
+def test_a_command_that_never_worked_is_replaced_by_the_one_of_the_project(world, monkeypatch):
+    # Whatever this computer has installed: the interpreter running the tests, never one that happens to hold pytest too.
+    monkeypatch.setattr(orchestrator, 'pythons', lambda root: [sys.executable])
     dev = Scripted('dev', build=good)
     chain, run_id = world(dev, Scripted('relecteur'), commands=([sys.executable, '-m', 'outil_absent'],))
     world.runs.update_run(run_id, tools={**(world.runs.run(run_id)['tools'] or {}), 'commandes_personnelles': False})
@@ -1188,6 +1189,20 @@ def test_a_wider_original_measure_answers_for_fewer_files_without_running_again(
     assert len(seen) == 2 and seen[1]['argv'][-1] == 'test_a.py::x'      # the original version was not run again
     assert 'mesure déjà faite' in second['comparaisons'][0] and second['nouveaux'] == ['test_a.py::x']
     assert second['origine_tests']['fichiers'] == ['test_a.py'] and second['origine_tests']['status'] == 'passed'
+
+
+def test_an_original_measure_of_an_earlier_mission_is_not_run_again(tmp_path, monkeypatch):
+    (tmp_path / 'test_a.py').write_text('def test_x():\n    pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    failed = ['test_a.py::x']
+    supplied_commands(monkeypatch, {'status': 'failed', 'failed': failed}, {'status': 'failed', 'failed': failed})
+    first, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
+    earlier = {'id': 'precedente', 'tests': json.loads(json.dumps({'results': [first]}))}
+    monkeypatch.setattr(engine, '_others', lambda run: [earlier])
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': failed})
+    second, = engine._verify_in(None, grouped_run(), tmp_path, [APP], [], Control(), None)
+    assert len(seen) == 1 and second['deja_avant'] == failed
+    assert 'mesure déjà faite' in second['comparaisons'][0]
 
 
 def test_the_start_measure_shows_which_tests_the_original_version_did_not_load(tmp_path, monkeypatch):

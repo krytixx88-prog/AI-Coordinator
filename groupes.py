@@ -157,8 +157,6 @@ def run_groups(box, argv, stop_event, limit, watch=None, cores=None, history=Non
     def spent():
         return time.monotonic() - start
     cores = (os.cpu_count() or 1) if cores is None else cores
-    if getattr(box, 'mxc', False):
-        return None, 'mode MXC, où un dossier temporaire propre à chaque groupe n’est pas encore éprouvé', 0.0
     if cores < 2:
         return None, 'moins de 2 cœurs', 0.0
     argv = [str(word) for word in argv]
