@@ -489,10 +489,12 @@ def test_d66_a_situation_takes_its_colour_from_its_facts(now, sens):
 
 
 def test_d66_one_icon_per_meaning_and_no_orange_state():
-    from ai_coordinator_gui.theme import SENS, TONS
+    from ai_coordinator_gui.theme import PALETTE, SENS, TONS
     assert len({icone for _, icone, _ in SENS.values()}) == len(SENS)
     assert {famille for *_, famille in SENS.values()} == {'neutral', 'running', 'success', 'warning', 'danger'}
-    assert 'status_fix' not in {teinte for teinte, *_ in SENS.values()} and set(TONS.values()) <= set(SENS)
+    assert {teinte for teinte, *_ in SENS.values()} == {'text_secondary', 'accent', 'status_ok', 'status_wait', 'status_alert'}
+    assert {'status_fix', 'status_hold'}.isdisjoint(PALETTE)
+    assert set(TONS.values()) <= set(SENS)
     assert {'set', 'fix'}.isdisjoint(TONS) and {t for _, t in method.ITEM_STATES.values()} <= set(TONS)
 
 
