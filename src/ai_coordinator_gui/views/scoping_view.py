@@ -548,12 +548,18 @@ class ScopingView(QWidget):
             column.addWidget(synthese)
         else:
             column.addWidget(_text(sans_balises(payload["objective"])))
+        # Demande d'origine consultable en un clic sans alourdir l'écran (contrat UX/UI)
+        orig_row = DisclosureRow("Demande d'origine", meta="cliquer pour relire", meta_color=PALETTE["text_muted"])
+        orig_row.body_layout.addWidget(_text(cadrage["idea"]))
+        column.addWidget(orig_row)
         for problem, values in (("Informations indispensables manquantes", payload["missing_sources"]),
                                 ("Critères de réussite absents", [] if payload["acceptance"] else
                                  ["Demandez-les dans votre réponse : sans eux, rien ne peut être confirmé."])):
             if values:
-                column.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
-                column.addWidget(_text("\n".join(f"•  {v}" for v in values)))
+                cadre_pb, dedans_pb = self._cadre("warning")
+                dedans_pb.addWidget(_text(problem, role="sectionTitle", style=f"color: {PALETTE['status_wait']};"))
+                dedans_pb.addWidget(_text("\n".join(f"•  {v}" for v in values)))
+                column.addWidget(cadre_pb)
         self._decisions(column, cadrage, service)
         if a_voir:
             cadre, dedans = self._cadre("warning")
@@ -564,27 +570,45 @@ class ScopingView(QWidget):
             column.addWidget(cadre)
         prevu, dedans = self._cadre()
         dedans.addWidget(_text("Travail proposé", role="sectionTitle"))
-        column.addWidget(prevu)
         titles = [re.sub(r"^\s*(?:étape\s+)?\d+\s*[.):]\s*", "", service.lot_title(v) if service else v, flags=re.I) for v in lots]
         dedans.addWidget(_text("\n".join(f"{n}.  {sans_balises(v)}" if n <= min(4, len(titles)) else f"•  {sans_balises(v)}"
                                          for n, v in enumerate(travail(payload, titles), 1))))
+        column.addWidget(prevu)
         risks = payload.get("risks") or []
         if risks and lots:
-            column.addWidget(_text("Risques", role="sectionTitle"))
+            cadre_rk, dedans_rk = self._cadre("warning")
+            dedans_rk.addWidget(_text("Points de vigilance", role="sectionTitle"))
             for value in risks[:3]:
-                column.addWidget(constat(phrase(value), "status_wait"))
-        # Le reste est annoncé avec son nombre, et s'ouvre d'un geste : rien d'important n'est caché sans le dire.
-        for name, values, note, tone in (
+                dedans_rk.addWidget(constat(phrase(value), "status_wait"))
+            column.addWidget(cadre_rk)
+        # Regroupement aéré des sections secondaires (contrat UX1/UX5 : densité maîtrisée)
+        grouped_notes = [
+            (name, values, note, tone)
+            for name, values, note, tone in (
                 ("Autres risques", risks[3:], "à lire avant de confirmer", "status_wait"),
                 ("Vérifiable pendant la mission", doutes.get("mission"), "sans intervention de votre part", ""),
                 ("Non vérifié", doutes.get(""), "à corriger si c'est faux", "status_wait"),
                 ("Choisi pour vous", doutes.get("choix"), "modifiable dans votre réponse", ""),
                 ("Hors du périmètre", payload.get("exclusions") or [], "", ""),
-                ("Vérifications prévues", payload["acceptance"], "", "")):
-            if values and lots:
-                row = DisclosureRow(name, meta=f"{len(values)} {note}".strip(), meta_color=PALETTE[tone or "text_muted"])
-                row.body_layout.addWidget(_text("\n".join(f"•  {sans_balises(en_mots(v))}" for v in values)))
-                column.addWidget(row)
+                ("Vérifications prévues", payload["acceptance"], "", ""),
+            )
+            if values and lots
+        ]
+        if grouped_notes:
+            total_items = sum(len(v) for _, v, _, _ in grouped_notes)
+            has_warn = any(t == "status_wait" for _, _, _, t in grouped_notes)
+            group_row = DisclosureRow(
+                "Périmètre, hypothèses et vérifications",
+                meta=f"{total_items} élément(s)",
+                meta_color=PALETTE["status_wait" if has_warn else "text_muted"],
+            )
+            for name, values, note, tone in grouped_notes:
+                sub_title = f"{name} ({note})" if note else name
+                group_row.body_layout.addWidget(
+                    _text(sub_title, role="sectionTitle", style=f"color: {PALETTE[tone or 'text_secondary']};")
+                )
+                group_row.body_layout.addWidget(_text("\n".join(f"•  {sans_balises(en_mots(v))}" for v in values)))
+            column.addWidget(group_row)
         if payload.get("method") and service and self._projet.coordination_id:
             self._fondations(column, cadrage, service)
         from workspace import action_of
@@ -624,8 +648,8 @@ class ScopingView(QWidget):
         if etat:
             poser_etat(frame, etat)
         inner = QVBoxLayout(frame)
-        inner.setContentsMargins(14, 12, 14, 12)
-        inner.setSpacing(8)
+        inner.setContentsMargins(16, 16, 16, 16)
+        inner.setSpacing(12)
         return frame, inner
 
     def _fondations(self, column: QVBoxLayout, cadrage: dict, service) -> None:
