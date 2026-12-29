@@ -3426,6 +3426,8 @@ class Orchestrator:
         commands = [found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])]
         if _automatic(run):
             commands = _targeted(folder, commands, (run['tools'] or {}).get('selection'))
+            enclosed = os.environ.get('AI_COORDINATOR_ENCEINTE', '').strip().lower() != 'aucune'
+            commands = [_adapt_pytest_for_enclosure(folder, argv, enclosed) for argv in commands]
         return commands, [(check['argv'], check['name']) for check in self._checks(run)]
 
     def _verify(self, run, control, watch):
@@ -5244,3 +5246,27 @@ def next_ready_queued_runs(orchestrator, project_id=None):
         if orchestrator.held_by(run) is None:
             ready.append(run['id'])
     return ready
+
+
+_NESTED_ENCLOSURE_TESTS = (
+    "tests/test_enclosure.py",
+    "tests/test_reliability.py",
+    "tests/test_selection.py",
+    "tests/test_mxc.py",
+)
+
+def _adapt_pytest_for_enclosure(folder, argv, enclosed: bool = True):
+    """Automatically exclude nested-AppContainer test suites when AI Coordinator tests itself inside an enclosure."""
+    if not enclosed or not argv:
+        return argv
+    is_self_repo = (Path(folder) / "src" / "security" / "enclosure.py").is_file()
+    if not is_self_repo:
+        return argv
+    if not any("pytest" in str(part).lower() for part in argv):
+        return argv
+    adapted = list(argv)
+    for test_rel in _NESTED_ENCLOSURE_TESTS:
+        flag = f"--ignore={test_rel}"
+        if (Path(folder) / test_rel).is_file() and flag not in adapted and test_rel not in " ".join(adapted):
+            adapted.append(flag)
+    return adapted

@@ -371,3 +371,27 @@ def test_night_mode_n1_n2_n3_autonomous_chaining(tmp_path):
 
     runs.update_run(r1, state="delivered")
     assert next_ready_queued_runs(orch, pid) == [r2]
+
+
+def test_auto_checks_excludes_nested_enclosure_suites_only_on_self(tmp_path):
+    from orchestrator import _adapt_pytest_for_enclosure
+
+    ext_repo = tmp_path / "pc_opt"
+    ext_repo.mkdir()
+    cmd = ["python", "-m", "pytest", "-q"]
+    assert _adapt_pytest_for_enclosure(ext_repo, cmd, enclosed=True) == cmd
+
+    self_repo = tmp_path / "ai_coord"
+    (self_repo / "src" / "security").mkdir(parents=True)
+    (self_repo / "src" / "security" / "enclosure.py").write_text("# mxc", encoding="utf-8")
+    (self_repo / "tests").mkdir()
+    for name in ("test_enclosure.py", "test_reliability.py", "test_selection.py", "test_mxc.py"):
+        (self_repo / "tests" / name).write_text("def test_ok(): pass", encoding="utf-8")
+
+    adapted = _adapt_pytest_for_enclosure(self_repo, cmd, enclosed=True)
+    assert "--ignore=tests/test_enclosure.py" in adapted
+    assert "--ignore=tests/test_reliability.py" in adapted
+    assert "--ignore=tests/test_selection.py" in adapted
+    assert "--ignore=tests/test_mxc.py" in adapted
+
+    assert _adapt_pytest_for_enclosure(self_repo, cmd, enclosed=False) == cmd
