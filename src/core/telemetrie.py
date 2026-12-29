@@ -151,7 +151,12 @@ def _open(path):
 
 def _load(db, run_id):
     run = _rows(db, 'SELECT * FROM runs WHERE id=?', run_id)[0]
-    return (run, *(_rows(db, f'SELECT * FROM {table} WHERE run_id=? ORDER BY id', run_id) for table in ('steps', 'calls', 'events')))
+    return (
+        run,
+        _rows(db, 'SELECT * FROM steps WHERE run_id=? ORDER BY id', run_id),
+        _rows(db, 'SELECT * FROM calls WHERE run_id=? ORDER BY id', run_id),
+        _rows(db, 'SELECT * FROM events WHERE run_id=? ORDER BY id', run_id),
+    )
 
 
 def version_at(rows, when):

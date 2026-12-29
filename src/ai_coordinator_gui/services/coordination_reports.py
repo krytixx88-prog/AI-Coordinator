@@ -19,6 +19,7 @@ import time
 class CoordinationReportsMixin:
     """Mixin grouping run reports, summaries, explanations and user decision cards."""
 
+    @staticmethod
     def _a_recontroler(run: dict) -> bool:
 
         """Vrai quand le résultat a changé depuis le dernier contrôle : ses constats ne décrivent plus l'état présent."""
