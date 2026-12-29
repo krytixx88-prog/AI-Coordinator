@@ -6,7 +6,7 @@ import pytest
 import orchestrator
 from agents import ECONOMY, NO_TERMINAL, AgentError, AgentPool, AgentStatus, CodexAgent
 from orchestrator import NEW_APPROACH
-from test_orchestrator import Scripted, bad, good, sh, step, verdict, world  # noqa: F401
+from test_orchestrator import Scripted, bad, good, sh, step, verdict  # noqa: F401
 
 
 def _lot(prompt):

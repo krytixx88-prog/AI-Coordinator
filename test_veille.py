@@ -6,7 +6,7 @@ import pytest
 
 from catalogue import Catalogue
 from veille import (
-    ClientGitHub, QuotaEpuise, VeilleErreur, collecter, depot_github,
+    ClientGitHub, QuotaEpuise, collecter, depot_github,
 )
 
 DEPOT = 'https://api.github.com/repos/o/t'

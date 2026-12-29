@@ -5,8 +5,7 @@ import pytest
 
 import orchestrator
 from agents import ADVANCED, ECONOMY, STANDARD, AgentError, AgentPool, AgentStatus, ClaudeAgent, CodexAgent, Model
-from test_agents import agent_workspace  # noqa: F401
-from test_orchestrator import FIX, Scripted, good, step, world  # noqa: F401
+from test_orchestrator import FIX, Scripted, good, step  # noqa: F401
 from test_reliability import raising, service
 
 

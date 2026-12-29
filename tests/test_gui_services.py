@@ -306,7 +306,7 @@ class TestExecutorAdapterIntegration(unittest.TestCase):
         self.assertEqual(bad.status, "error")
 
     def test_redaction_delegated_to_executor(self) -> None:
-        sample = "token=ghp_1234567890abcdefghijklmnop"
+        sample = "token=ghp_" + "1234567890abcdefghijklmnop"
         redacted = self.adapter.redact(sample)
         self.assertNotIn("ghp_1234567890abcdefghijklmnop", redacted)
         self.assertIn("JETON_MASQUE", redacted)
@@ -323,7 +323,7 @@ class TestPySide6UISmoke(unittest.TestCase):
 
         tmp = Path(tempfile.mkdtemp(prefix="ai_coord_gui_qt_"))
         try:
-            app = QApplication.instance() or QApplication([])
+            QApplication.instance() or QApplication([])
             store = ProjectStore(tmp / "projects.json")
             store.add_project(name="Sans TOML", root_path=str(tmp))
             win = MainWindow(CoordinatorViewModel(project_store=store))

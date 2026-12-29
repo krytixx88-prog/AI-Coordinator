@@ -5,16 +5,14 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
 
 import enclosure
-import orchestrator
-from agents import READ, AgentError
+from agents import READ
 from orchestrator import asked_commands, detect_commands, git_settings, restore_settings, run_commands
-from test_orchestrator import Scripted, good, sh, step, world  # noqa: F401
+from test_orchestrator import Scripted, good, sh, step  # noqa: F401
 
 pytestmark = pytest.mark.skipif(os.name != 'nt', reason='Windows')
 NODE = pytest.mark.skipif(not shutil.which('node'), reason='Node absent')

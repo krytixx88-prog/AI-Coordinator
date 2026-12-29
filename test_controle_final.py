@@ -9,7 +9,7 @@ import orchestrator
 import toolbox
 from agents import AgentStatus
 from reflection import git
-from test_orchestrator import Scripted, bad, good, remote, sh, verdict, world  # noqa: F401
+from test_orchestrator import Scripted, bad, good, remote, sh, verdict  # noqa: F401
 
 
 def in_turn(*builds):

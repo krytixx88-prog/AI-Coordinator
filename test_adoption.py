@@ -2,7 +2,7 @@
 import pytest
 
 from orchestrator import adoption
-from test_orchestrator import Scripted, bad, good, sh, verdict, world  # noqa: F401
+from test_orchestrator import Scripted, bad, good, sh, verdict  # noqa: F401
 from test_reliability import service
 
 

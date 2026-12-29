@@ -12,10 +12,9 @@ import orchestrator
 import reflection
 from agents import AgentError, AgentPool, AgentStatus, _failure
 from ai_coordinator_gui.services.coordination import CoordinationService
-from catalogue import Catalogue
 from coordinator import Store
 from reflection import reflect
-from test_orchestrator import Scripted, TEST, bad, good, sh, step, verdict, world  # noqa: F401
+from test_orchestrator import Scripted, TEST, bad, good, sh, step, verdict  # noqa: F401
 
 
 @pytest.mark.parametrize('text, kind', [

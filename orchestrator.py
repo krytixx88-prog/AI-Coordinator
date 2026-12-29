@@ -16,7 +16,6 @@ import os
 import re
 import shutil
 import sqlite3
-import stat
 import statistics
 import subprocess
 import sys
@@ -3107,7 +3106,6 @@ class Orchestrator:
                                                  control, False) for s in group}
         failure = None
         for lot, future in futures.items():
-            step = self._step(run_id, lot=lot)
             error = future.exception()
             if error is not None:
                 failure = failure or error

@@ -801,7 +801,6 @@ class ScopingView(QWidget):
         """Dit avant l'envoi ce qui sera fait d'une IA gratuite demandée. À chaque frappe, seule la lecture des mots
         tourne ; l'état des IA n'est relu que si le souhait lu, le niveau qu'il demande ou le projet change."""
         from reflection import niveau_voeu
-        from agents import appliquer_voeu
 
         texte = self.idee_edit.toPlainText()
         service = self._vm.coordination

@@ -11,7 +11,7 @@ import pytest
 import fiabilite
 import orchestrator
 from orchestrator import MAX_CORRECTIONS
-from test_orchestrator import Scripted, bad, sh, world  # noqa: F401
+from test_orchestrator import Scripted, bad, sh  # noqa: F401
 
 
 def mission(world, *agents):
