@@ -20,6 +20,35 @@ def _mend():
         return call
     for word in ("CreateNamedPipe", "CreateFile", "WaitNamedPipe"):
         setattr(_winapi, word, wrap(getattr(_winapi, word)))
+    import builtins, io, tempfile, uuid
+    def _is_nul(path):
+        if isinstance(path, bytes):
+            path = path.decode("utf-8", "ignore")
+        if not isinstance(path, str):
+            return False
+        norm = path.rstrip("/\\").lower()
+        return norm in ("nul", "\\.\\nul", "\\?\\nul") or norm.endswith("\\nul")
+    def _nul_sink():
+        base = os.environ.get("TEMP") or tempfile.gettempdir()
+        return os.path.join(base, f"aic-nul-{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
+    _orig_open = builtins.open
+    def _safe_open(file, *args, **kwargs):
+        if _is_nul(file):
+            try:
+                return _orig_open(file, *args, **kwargs)
+            except PermissionError:
+                return _orig_open(_nul_sink(), *args, **kwargs)
+        return _orig_open(file, *args, **kwargs)
+    builtins.open = _safe_open
+    io.open = _safe_open
+    _orig_os_open = os.open
+    def _safe_os_open(path, flags, *args, **kwargs):
+        if _is_nul(path):
+            try:
+                return _orig_os_open(path, flags, *args, **kwargs)
+            except PermissionError:
+                return _orig_os_open(_nul_sink(), flags | os.O_CREAT, *args, **kwargs)
+        return _orig_os_open(path, flags, *args, **kwargs)
 if sys.platform == "win32":
     _mend()
 '''
