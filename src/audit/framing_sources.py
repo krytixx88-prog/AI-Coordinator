@@ -416,10 +416,12 @@ def texte_releve(elements):
     """The survey as sent to the coordinator, grouped by document."""
     lignes, courant = [], None
     for ident, e in elements.items():
-        if e['source'] != courant:
-            courant = e['source']
+        src = e.get('source') or e.get('chemin') or e.get('document') or e.get('path') or 'document'
+        if src != courant:
+            courant = src
             lignes.append(f'== {courant}')
-        lignes.append(f"{ident} {'#' * e['niveau'] + ' ' if e['niveau'] else ''}{e['texte']}")
+        niv = e.get('niveau', 0)
+        lignes.append(f"{ident} {'#' * niv + ' ' if niv else ''}{e.get('texte', '')}")
     return '\n'.join(lignes)
 
 

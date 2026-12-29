@@ -1,11 +1,11 @@
-"""Niveau de cadrage selon la demande, et qualification progressive des IA gratuites."""
+﻿"""Niveau de cadrage selon la demande, et qualification progressive des IA gratuites."""
 import json
 import re
 
 import pytest
 
 from agents import ADVANCED, ECONOMY, STANDARD, Agent, AgentError, AgentPool, AgentStatus, Model, appliquer_voeu
-from test_orchestrator import sh, world  # noqa: F811
+from test_orchestrator import sh
 import reflection
 from reflection import niveau_cadrage, niveau_voeu
 
