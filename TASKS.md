@@ -355,3 +355,7 @@ Branche `convergence/g1-g2` : G1, G2 (`b594affa`) et la documentation de `develo
 Mission `aab34d61`, après l’inventaire (`5035b243`), le rapprochement des preuves (`67ce02fc`) et le registre G3 (`18d8d6ef`).
 Le lot 4 relie les exigences aux éléments de Structure. Le lot 5 ajoute les scénarios de correction, de rejeu et de réouverture.
 [Corpus, preuves disponibles et limites](docs/EXCELLENCE_POST_V1.md#suivi-de-g3-trace-01). Qualification G5 ouverte.
+
+## Consolidation rc8 vers developpement — 29 décembre 2026
+
+Base vérifiée : `developpement` est un ancêtre de `livraison/autonomie-rc8`; rc8 ajoute 17 commits, dont les ressources universelles et leurs correctifs déjà intégrés. Les correctifs d'audit d'orchestration (`audit/orchestration`) ont été testés sur cette base : `test_audit_analysis.py`, `test_audit_checkpoint.py`, `test_audit_plan.py`, `test_audit_runner.py` — 28 réussis et 9 sous-tests réussis. Validation ciblée seulement; suite complète et intégration finale restent à vérifier.
