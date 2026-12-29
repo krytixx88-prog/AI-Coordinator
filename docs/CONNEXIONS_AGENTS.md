@@ -48,7 +48,7 @@ Sources : [Claude Code sans interface](https://code.claude.com/docs/en/headless)
 La liste des fournisseurs, modèles, agents et accès est tenue uniquement dans [ressources_ia.json](../ressources_ia.json) :
 capacités, coût, quota, conditions, sources officielles, date de lecture, preuve obtenue ici. Le tableau ci-dessus est un relevé historique du 23/12.
 
-- `python ressources.py` liste les fiches de plus de 90 jours, à relire dans leurs sources.
+- `python src/coordinator/ressources.py` liste les fiches de plus de 90 jours, à relire dans leurs sources.
 - Une API payante à l’usage peut être décrite, jamais raccordée : le programme refuse un tel référentiel.
 - Un nouvel accès demande une fiche, un adaptateur dans `agents.py` et un essai réel. Il reste désactivé tant que l’utilisateur ne l’autorise pas.
 - Antigravity : quota lu sans coût ; épuisé jusqu’au 28/12 à 21 h 08, aucune réponse obtenue à ce jour.

@@ -26,7 +26,7 @@ def _load_coordination_service(monkeypatch):
         ws.action_of = lambda idea: _Action('reprise') if str(idea).startswith('Reprendre') else None
         monkeypatch.setitem(sys.modules, 'workspace', ws)
 
-    src_dir = str(Path(__file__).resolve().parent / 'src')
+    src_dir = str(Path(__file__).resolve().parents[1] / 'src')
     if src_dir not in sys.path:
         monkeypatch.syspath_prepend(src_dir)
     from ai_coordinator_gui.services.coordination import CoordinationService

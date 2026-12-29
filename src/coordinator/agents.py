@@ -35,7 +35,7 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-_EXECUTOR = Path(__file__).resolve().parent / 'executor' / 'src'
+_EXECUTOR = Path(__file__).resolve().parents[2] / 'executor' / 'src'
 if _EXECUTOR.is_dir() and str(_EXECUTOR) not in sys.path:
     sys.path.append(str(_EXECUTOR))
 

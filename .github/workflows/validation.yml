@@ -13,6 +13,14 @@ on:
         required: false
         type: string
         default: '4'
+      windows_image:
+        description: 'Image Windows pour la validation (mêmes tests et protections)'
+        required: false
+        type: choice
+        default: windows-2022
+        options:
+          - windows-2022
+          - windows-2025
   push:
     branches:
       - developpement
@@ -53,13 +61,16 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Verify S4 CI tools
+        run: python .github/scripts/test_ci_s4.py
+
       - name: Restore measured durations cache
         uses: actions/cache/restore@v4
         with:
           path: .ci-cache/ci-durations.json
-          key: ci-durations-windows-py312-${{ github.run_id }}
+          key: ci-durations-${{ inputs.windows_image || 'windows-2022' }}-py312-${{ github.run_id }}
           restore-keys: |
-            ci-durations-windows-py312-
+            ci-durations-${{ inputs.windows_image || 'windows-2022' }}-py312-
 
       - name: Plan deterministic test groups (4 total runners by default)
         id: plan
@@ -83,14 +94,13 @@ jobs:
   tests:
     needs: plan
     if: github.event.repository.private == false
-    runs-on: windows-latest
+    runs-on: ${{ inputs.windows_image || 'windows-2022' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     env:
       QT_QPA_PLATFORM: offscreen
-      PYTHONPATH: src;executor/src;qualification;.
       GROUP_NAME: ${{ matrix.group }}
       GROUP_FILES: ${{ matrix.files }}
       COLLECT_REFERENCE: ${{ matrix.collect_reference }}
@@ -138,6 +148,12 @@ jobs:
           "DIAG_S=$([Math]::Round($t1 - $t0, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PREP_TOTAL_S=$([Math]::Round($t1 - [double]$env:JOB_START_EPOCH, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           exit $code
+
+      - name: Source launcher smoke (no user data)
+        if: matrix.collect_reference == 'true'
+        shell: pwsh
+        working-directory: src
+        run: python -m ai_coordinator_gui --help
 
       - name: Reference full collection (nodeid baseline)
         if: matrix.collect_reference == 'true'
@@ -255,7 +271,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .ci-cache/ci-durations.json
-          key: ci-durations-windows-py312-${{ github.run_id }}
+          key: ci-durations-${{ inputs.windows_image || 'windows-2022' }}-py312-${{ github.run_id }}
 
       - name: Upload consolidated report
         if: always()

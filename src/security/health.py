@@ -4,7 +4,7 @@ Nothing here writes, moves, compresses or deletes, and no AI takes part. What ma
 judged by cleanup.py, which also keeps the only quarantine; tracked files come from project_audit.py.
 This module measures, cross-checks and says how sure it is. Not connected to the application yet.
 
-    python health.py <folder> [--quick] [--json report.json]
+    python src/security/health.py <folder> [--quick] [--json report.json]
 """
 from __future__ import annotations
 
@@ -21,6 +21,12 @@ import zlib
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
+
+# Exécution directe depuis les sources, sans dépendre d'un .pth installé.
+if __name__ == '__main__' and not getattr(sys, 'frozen', False):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from ai_coordinator_paths import activate
+    activate()
 
 from cleanup import CHECK, KNOWN, PROTECTED, REBUILD, SECRET, WORTHWHILE, _opened, classify, measure, scan
 from local_history import prefix

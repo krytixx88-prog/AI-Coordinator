@@ -25,7 +25,9 @@ from datetime import datetime
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(RACINE / 'src'), str(RACINE / 'executor/src'), str(RACINE)]
+sys.path.insert(0, str(RACINE / "src"))
+from ai_coordinator_paths import activate  # noqa: E402
+activate(RACINE)
 import groupes  # noqa: E402
 import mxc  # noqa: E402
 from enclosure import Enclosure, remove_tree  # noqa: E402
@@ -42,11 +44,11 @@ SORTIE_MAX = 1500           # fin de sortie gardée par passage dans le résumé
 DEFAUTS = (
     {'nom': 'nom JUnit d’un essai', 'fichier': 'groupes.py',
      'avant': "names[0].replace('/', '.')", 'apres': "names[0].replace('/', '_')",
-     'essais': ['test_groupes.py::test_the_junit_name_of_a_test_follows_pytest']},
-    {'nom': 'dossier temporaire de l’enceinte', 'fichier': 'enclosure.py',
+     'essais': ['tests/test_groupes.py::test_the_junit_name_of_a_test_follows_pytest']},
+    {'nom': 'dossier temporaire de l’enceinte', 'fichier': 'src/security/enclosure.py',
      'avant': "os.path.normcase(os.path.abspath(self.own / 'temp')) + os.sep)",
      'apres': "os.path.normcase(os.path.abspath(self.own / 'temp')))",
-     'essais': ['test_groupes.py::test_a_command_temp_folder_stays_inside_the_enclosure']},
+     'essais': ['tests/test_groupes.py::test_a_command_temp_folder_stays_inside_the_enclosure']},
     {'nom': 'répartition de la qualification', 'fichier': 'qualification/suite.py',
      'avant': 'group = loads.index(min(loads))', 'apres': 'group = loads.index(max(loads))',
      'essais': ['qualification/test_suite.py::test_order_independent_of_wall_clock']},

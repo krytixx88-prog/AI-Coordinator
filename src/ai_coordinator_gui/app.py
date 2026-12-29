@@ -9,12 +9,10 @@ import sys
 import traceback
 from typing import Sequence
 
-# Lancement depuis les sources : les moteurs sont à la racine du dépôt.
-_ROOT = Path(__file__).resolve().parents[2]
-if (_ROOT / "coordinator.py").is_file():
-    for _path in (_ROOT, _ROOT / "executor" / "src"):
-        if str(_path) not in sys.path:
-            sys.path.append(str(_path))
+# En développement, restaurer la priorité des modules déplacés dans src/.
+from ai_coordinator_paths import activate
+if not getattr(sys, "frozen", False):
+    activate()
 
 from .services.executor_adapter import ExecutorAdapter
 from .services.module_registry import ModuleRegistry

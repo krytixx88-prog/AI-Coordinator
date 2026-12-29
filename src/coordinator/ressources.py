@@ -6,7 +6,7 @@ that the orchestrator drives read their models, rights and access here (``raccor
 is no second list. What this computer really observes stays in the user's data: results per
 model (``AgentPool``) and the offers last read (``Releve``).
 
-``python ressources.py`` lists the sheets whose official sources are due for another reading.
+``python src/coordinator/ressources.py`` lists the sheets whose official sources are due for another reading.
 """
 from __future__ import annotations
 

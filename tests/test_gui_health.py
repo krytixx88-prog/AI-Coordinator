@@ -1,5 +1,6 @@
 """Rubrique « Santé du projet » : prête, non raccordée."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from health import report
+from ai_coordinator_paths import pythonpath
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,5 +63,5 @@ def test_une_analyse_en_cours_s_arrete_et_garde_le_rapport_precedent(row, tmp_pa
 def test_rien_n_est_raccorde_avant_la_qualification():
     code = "import sys; import ai_coordinator_gui.main_window; print([m for m in sys.modules if m == 'health' or m.endswith('health_row')])"
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True,
-                          env={**__import__("os").environ, "PYTHONPATH": f"{ROOT};{ROOT / 'src'};{ROOT / 'executor/src'}"})
+                          env={**os.environ, "PYTHONPATH": pythonpath(ROOT)})
     assert done.stdout.strip() == "[]", done.stderr

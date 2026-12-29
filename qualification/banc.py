@@ -24,8 +24,11 @@ from datetime import datetime
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(RACINE / 'src'), str(RACINE / 'executor/src'), str(RACINE), str(Path(__file__).parent)]
-import projets as P  # noqa: E402
+sys.path.insert(0, str(RACINE / "src"))
+from ai_coordinator_paths import activate  # noqa: E402
+activate(RACINE)
+sys.path.append(str(RACINE / "tests"))  # fixtures de simulation, jamais les agents réels
+from qualification import projets as P  # noqa: E402
 from agents import WRITE, AgentError, AgentPool, default_agents  # noqa: E402
 
 PYTEST = [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']

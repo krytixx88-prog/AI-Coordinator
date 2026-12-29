@@ -17,6 +17,7 @@ import enclosure
 import mxc
 import relay
 from agents import READ, WRITE, Agent, AgentError
+from ai_coordinator_paths import runtime_paths, ROOT
 
 try:
     ENGINE = os.name == 'nt' and bool(mxc.engine())

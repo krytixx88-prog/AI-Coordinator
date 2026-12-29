@@ -5,7 +5,7 @@ not copied. The journal adds only what no database holds: starts, pages, slow or
 actions, frozen interface, agents that change state, unexpected errors. No request, answer, code or
 project name is written. A report is made for a mission that shows an anomaly, without any AI.
 
-    python telemetrie.py <data folder> [mission id]
+    python src/core/telemetrie.py <data folder> [mission id]
 """
 import difflib
 import json
@@ -23,6 +23,12 @@ from datetime import datetime
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+
+# Exécution directe depuis les sources, sans dépendre d'un .pth installé.
+if __name__ == '__main__' and not getattr(sys, 'frozen', False):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from ai_coordinator_paths import activate
+    activate()
 
 from ai_coordinator.executor.report import redact_secrets
 

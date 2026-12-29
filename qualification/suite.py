@@ -10,6 +10,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 # Deadlines must be exercised at idle, unchanged, before starting parallel work.
 SERIAL = ('test_a_stop_ends_every_process', 'test_graceful_stop_kills_tree',
           'test_fermer_pendant', 'test_les_tests_lances_a_la_main_s_arretent',
@@ -25,7 +27,7 @@ def weight(key, history):
     return {'test_reliability.py': 18, 'test_orchestrator.py': 20, 'test_controle_final.py': 24,
             'test_adoption.py': 18, 'test_fiabilite.py': 14, 'test_decision.py': 12,
             'test_gui_coordination.py': 5, 'test_enclosure.py': 7, 'test_qualification.py': 10,
-            'test_mxc.py': 4, 'test_selection.py': 8}.get(key.split('::')[0], 1)
+            'test_mxc.py': 4, 'test_selection.py': 8}.get(Path(key.split('::')[0]).name, 1)
 
 
 def usable_times(summary):
@@ -64,7 +66,7 @@ def identity(item):
 
 class Group:
     def __init__(self, args):
-        from mesures import Measures
+        from qualification.mesures import Measures
         self.args = args
         self.metrics = Measures()
         self.rows = {}
@@ -105,7 +107,7 @@ class Group:
 
 def worker(a):
     import pytest
-    files = a.tests or [*sorted(p.name for p in ROOT.glob('test_*.py')), 'executor/tests', 'tests']
+    files = a.tests or ['tests', 'executor/tests', 'qualification']
     return pytest.main(['-q', '--rootdir=.', '-p', 'no:cacheprovider', '--durations=10', '-rs', *files], plugins=[Group(a)])
 
 
@@ -148,9 +150,10 @@ def main():
     if a.worker is not None:
         return worker(a)
     a.out.mkdir(parents=True, exist_ok=False)
-    env = dict(os.environ, PYTHONPATH='src;executor/src;.;tests', PYTHONDONTWRITEBYTECODE='1',
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
                QT_QPA_PLATFORM='offscreen', PYTHONIOENCODING='utf8')
     env.pop('PYTEST_ADDOPTS', None)
+    env.pop('PYTHONPATH', None)
     if a.native_git and os.name == 'nt':
         # Use the same installation. Bypass only Git for Windows' cmd trampoline.
         git = Path(shutil.which('git') or '')

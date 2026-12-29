@@ -107,6 +107,10 @@ class PlanTests(unittest.TestCase):
         collectors = [g['name'] for g in plan['groups'] if g['collect_reference']]
         self.assertEqual(len(collectors), 1)
         self.assertEqual(collectors[0], 'isolated')
+        isolated = next(g for g in plan['groups'] if g['name'] == 'isolated')
+        self.assertEqual(set(isolated['files']), set(plan_ci_groups.ISOLATED_FILES))
+        self.assertIn('qualification/test_ressources.py', plan_ci_groups.discover_test_files(REPO_ROOT))
+        self.assertIn('tests/test_ressources.py', plan_ci_groups.discover_test_files(REPO_ROOT))
 
     def test_rejects_runner_count_breaking_isolation(self):
         for bad in (1, 2):
@@ -117,11 +121,11 @@ class PlanTests(unittest.TestCase):
                 plan_ci_groups.parse_runners(raw)
 
     def test_targeted_mode_uses_single_runner_and_rejects_invalid_inputs(self):
-        plan = plan_ci_groups.build_plan(REPO_ROOT, test_files_raw='test_groupes.py test_framing.py')
+        plan = plan_ci_groups.build_plan(REPO_ROOT, test_files_raw='tests/test_groupes.py tests/test_framing.py')
         self.assertEqual(plan['mode'], 'targeted')
         self.assertEqual(plan['total_runners_planned'], 1)
         self.assertTrue(plan['groups'][0]['collect_reference'])
-        self.assertEqual(plan['groups'][0]['files'], ['test_groupes.py', 'test_framing.py'])
+        self.assertEqual(plan['groups'][0]['files'], ['tests/test_groupes.py', 'tests/test_framing.py'])
         for bad in ('../secret.py', 'test_a.py;whoami', r'tests\test_gui_v0_3.py', 'test_missing_xyz.py', 'agents.py'):
             with self.assertRaises(ValueError, msg=bad):
                 plan_ci_groups.validate_targeted_files(bad, REPO_ROOT)
@@ -433,7 +437,11 @@ class WorkflowInvariantsTests(unittest.TestCase):
         self.assertIn('permissions:\n  contents: read', text)
         self.assertIn('cancel-in-progress: false', text)
         self.assertIn('QT_QPA_PLATFORM: offscreen', text)
-        self.assertIn('PYTHONPATH: src;executor/src;qualification;.', text)
+        self.assertNotIn('PYTHONPATH:', text)
+        self.assertIn('Verify S4 CI tools', text)
+        self.assertIn('python -m ai_coordinator_gui --help', text)
+        self.assertIn("runs-on: ${{ inputs.windows_image || 'windows-2022' }}", text)
+        self.assertIn("ci-durations-${{ inputs.windows_image || 'windows-2022' }}-py312-", text)
         self.assertIn("cache: 'pip'", text)
         self.assertIn('DEVNULL', text)
         self.assertIn('actions/cache/restore@v4', text)
@@ -442,7 +450,7 @@ class WorkflowInvariantsTests(unittest.TestCase):
         self.assertEqual(text.count('persist-credentials: false'), 3)
         # Ensure PowerShell regex has no embedded newline and is anchored with $
         self.assertNotIn("test_[A-Za-z0-9_]+\\.py\n", text)
-        self.assertIn("^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py$", text)
+        self.assertIn(r"^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py$", text)
         # Ensure no double-escaped backslashes leaked into YAML
         self.assertNotIn(r'\\s+', text)
         self.assertNotIn(r'\\.py$', text)
