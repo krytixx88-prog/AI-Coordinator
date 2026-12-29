@@ -50,6 +50,7 @@ def _mend():
         if _is_nul(path):
             try:
                 return _orig_os_open(path, flags, *args, **kwargs)
+    os.open = _safe_os_open
             except PermissionError:
                 return _orig_os_open(_nul_sink(), flags | os.O_CREAT, *args, **kwargs)
         return _orig_os_open(path, flags, *args, **kwargs)

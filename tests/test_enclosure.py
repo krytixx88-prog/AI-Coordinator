@@ -66,7 +66,10 @@ attack('outil', lambda: open(sys.executable, 'ab').write(b'x'))
 attack('reseau', lambda: socket.create_connection(('1.1.1.1', 443), 3))
 attack('serveur local', lambda: socket.create_connection(('127.0.0.1', port), 3))
 print('CLE', [k for k in os.environ if 'KEY' in k or 'TOKEN' in k])
-subprocess.Popen(['ping', '-n', '99', '127.0.0.1'], creationflags=0x01000008)
+try:
+    subprocess.Popen(['ping', '-n', '99', '127.0.0.1'], creationflags=0x01000008)
+except PermissionError:
+    subprocess.Popen(['ping', '-n', '99', '127.0.0.1'])
 open('ici', 'w').write('normal')
 print('FINI')
 '''

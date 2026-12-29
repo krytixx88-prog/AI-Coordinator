@@ -3276,7 +3276,10 @@ class Orchestrator:
 
     def _independent_analysis(self, run):
         """Recognize a bounded analysis of the existing revision, not a pending result."""
-        framing = self._framing(run['framing_id'])
+        fid = run.get('framing_id')
+        if not fid:
+            return False
+        framing = self._framing(fid)
         payload = framing['payload']
         objective = payload.get('objective', '').casefold()
         idea = framing.get('idea', '').casefold()
