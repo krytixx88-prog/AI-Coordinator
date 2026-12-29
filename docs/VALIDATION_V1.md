@@ -2041,3 +2041,17 @@ Distinguer par un libellé et une icône les réussites, avertissements non bloq
 - **S2c, branche Copilot.** Sur 11 lectures de la vue Agents avec un agent simulé, le même essai compte 22 lectures d’observations sur 63e3e60, contre 11 sur 6798029. Durée médiane à chaud du service sur ce PC (10 lectures) de 1,427 à 1,204 ms. Trois contrôles de réutilisation et de reprise passent sur 6798029 (9,40 s). Aucun gain de durée de mission mesuré.
 - **M4, branche Claude.** Les 14 cas du contrôle préalable passent sur e227cf8 (0,07 s). La mise à jour, la restauration et la reprise après installation restent à démontrer ensemble.
 - **Qualification opérationnelle.** Les preuves ci-dessus sont techniques. La démonstration Q-A à Q-I exige encore un objectif réellement enchaîné, un relais réel, une livraison sans Claude ni Codex et le relevé des gestes et consommations sur la même exécution.
+
+
+### P0 — file, reprise et choix des tests sur la base ec867a1
+
+| Situation reproduite | Avant | Après |
+|---|---|---|
+| Deux cadrages ajoutés en même temps derrière une mission active du même projet | Les deux désignaient le même prédécesseur | La transaction qui inscrit la mission choisit aussi le prédécesseur. Une seule des deux attend directement la mission active. |
+| Mission terminée entre la lecture de la liste et la récupération du verrou | Le redémarrage la remettait en pause | L’état est relu sous verrou. La livraison reste acquise. Une mission préparée qui n’a jamais démarré conserve également son état. |
+| Liste prévisionnelle vide, révision Git illisible ou arbres réellement identiques | Une liste vide pouvait passer pour une preuve. Un diff vide provoquait une nouvelle lecture du projet. | Une prévision vide ou une comparaison impossible impose la suite entière en mode automatique. Seul le diff Git réussi et vide, ou l’identité de révision, établit l’absence de modification. |
+| Arbre inchangé après une interruption ou un changement d’environnement | La reprise demandée ou l’empreinte périmée pouvait être ignorée au moment de lancer la validation | Le lanceur exécute la reprise ou renouvelle la preuve. Une mesure initiale avec une empreinte devenue invalide est également écartée. |
+
+**Mesure locale.** Même arbre du dépôt, sélection conservée, comparaison par Git du commit avec son propre arbre. Après un échauffement, cinq passages de la préparation réelle du lanceur sur chaque version. Médiane de 128,2 ms sur ed80069 (123,3 à 134,1 ms) et 89,4 ms sur c30153a (81,0 à 95,3 ms). Le scan supplémentaire passe de un à zéro. Le gain de 38,8 ms concerne cette préparation. La durée d’une mission complète reste à mesurer.
+
+**Contrôles.** Les 13 témoins P0 de Claude passent, dont le cas de prévision vide auparavant en échec. Les essais du dépôt couvrent la file dans l’interface, la reprise sur la version livrée mais non intégrée, le travail indépendant pendant une attente et la conservation des résultats S4 encore valides. Git et SQLite ont été exécutés sur de vrais dossiers temporaires. Les agents sont simulés. Aucune qualification sur l’application installée n’est revendiquée.
