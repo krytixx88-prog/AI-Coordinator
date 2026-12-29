@@ -1,4 +1,4 @@
-"""Automatic delivery of an approved framing: plan, build, test, review, correct, deliver.
+﻿"""Automatic delivery of an approved framing: plan, build, test, review, correct, deliver.
 
 All work happens in a private clone. The project receives one new branch at the end and
 nothing else: its files, current branch and remotes are untouched, and a stopped or
@@ -5262,5 +5262,5 @@ from orchestrator_local import (
     _adapt_pytest_for_enclosure,
     _apply_local_search_replace,
     _compact_prompt_for_local,
-    next_ready_queued_runs,
+    next_ready_queued_runs,  # noqa: F401
 )
