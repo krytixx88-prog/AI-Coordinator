@@ -1,8 +1,6 @@
 """The qualification bench must be able to say no: a lost requirement, a blind review or a leak is a failure."""
 import json
 import re
-import sys
-from pathlib import Path
 
 import pytest
 

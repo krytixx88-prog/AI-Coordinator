@@ -286,7 +286,7 @@ def test_lot1_autonomous_local_hooks(tmp_path):
 
 
 def test_night_mode_n1_n2_n3_autonomous_chaining(tmp_path):
-    from agents import ADVANCED, ECONOMY, Agent, AgentPool, AgentStatus
+    from agents import ADVANCED, Agent, AgentPool, AgentStatus
     from coordinator import Store
     from orchestrator import Orchestrator, next_ready_queued_runs
 

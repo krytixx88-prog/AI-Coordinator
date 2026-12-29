@@ -5,7 +5,7 @@ import re
 import pytest
 
 from agents import ADVANCED, ECONOMY, STANDARD, Agent, AgentError, AgentPool, AgentStatus, Model, appliquer_voeu
-from test_orchestrator import sh, world
+from test_orchestrator import sh, world  # noqa: F811
 import reflection
 from reflection import niveau_cadrage, niveau_voeu
 
@@ -223,7 +223,7 @@ def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_pa
     assert world.store.missions(world.project) == []
 
 
-def test_une_preuve_sensible_hors_releve_interdit_la_consolidation_economique(tmp_path):
+def test_une_preuve_sensible_hors_releve_interdit_la_consolidation_economique(tmp_path, world):
     from workspace import RESUME, request
 
     demande = request(RESUME)
