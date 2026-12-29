@@ -53,7 +53,9 @@ def test_successful_call_returns_json_and_sends_bounded_request():
     assert body['messages'][0]['role'] == 'system'
 
 
-def test_native_ollama_request_disables_reasoning_and_records_usage():
+def test_native_ollama_request_disables_reasoning_and_records_usage(monkeypatch):
+    import ai_provider
+    monkeypatch.setattr(ai_provider.os, 'cpu_count', lambda: 8)
     seen = {}
 
     def opener(request, timeout=None):
@@ -78,6 +80,17 @@ def test_native_ollama_request_disables_reasoning_and_records_usage():
     assert body['options']['num_thread'] == 8
     assert provider.last_usage['input_tokens'] == 34
     assert provider.last_usage['output_tokens'] == 6
+
+
+def test_native_ollama_thread_limit_respects_small_hosts(monkeypatch):
+    import ai_provider
+    monkeypatch.setattr(ai_provider.os, 'cpu_count', lambda: 2)
+    with pytest.raises(ValueError, match='num_thread'):
+        OpenAICompatibleProvider(model='qwen3.5:4b', base_url='http://127.0.0.1:11434/v1',
+                                 native_ollama=True, num_thread=8)
+    provider = OpenAICompatibleProvider(model='qwen3.5:4b', base_url='http://127.0.0.1:11434/v1',
+                                        native_ollama=True, num_thread=2)
+    assert provider.num_thread == 2
 
 
 def test_no_authorization_header_without_key():
