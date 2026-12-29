@@ -203,3 +203,60 @@ def test_run_contract_heal_protects_mxc_and_heals(tmp_path):
     assert res["verified"] is True
     assert res["attempts"] == 2
     assert "return a + b" in app_file.read_text(encoding="utf-8")
+
+
+def test_episodic_learning_and_ucb1_routing(tmp_path):
+    import json
+    from local_history import EpisodeStore
+    from ressources import ModelBanditRouter
+    from audit_runner import run_contract_heal
+
+    episodes = EpisodeStore(tmp_path / "episodes.sqlite")
+    router = ModelBanditRouter(tmp_path / "bandit.sqlite")
+
+    router.record_outcome("qwen3.5:4b", "correction", success=False)
+    router.record_outcome("qwen3.5:4b", "correction", success=False)
+    router.record_outcome("qwen2.5-coder:7b", "correction", success=True, tokens_per_sec=57.0)
+    router.record_outcome("qwen3.5:9b", "correction", success=True, tokens_per_sec=43.0)
+
+    ranked = router.rank_models("correction", ["qwen3.5:4b", "qwen2.5-coder:7b", "qwen3.5:9b"])
+    assert ranked[0] in ("qwen2.5-coder:7b", "qwen3.5:9b")
+    assert ranked[-1] == "qwen3.5:4b"
+
+    nl = chr(10)
+    app_file = tmp_path / "math_ops.py"
+    app_file.write_text(f"def divide(a, b):{nl}    return a / b{nl}", encoding="utf-8")
+
+    prompts_seen = []
+    class FakeProvider:
+        model = "qwen2.5-coder:7b"
+        def __call__(self, rules, data):
+            prompts_seen.append(data)
+            if len(prompts_seen) == 1:
+                patch = f"<<<<<<< SEARCH{nl}    return a / b{nl}======={nl}    return a // b{nl}>>>>>>> REPLACE"
+            else:
+                patch = f"<<<<<<< SEARCH{nl}    return a // b{nl}======={nl}    return 0 if b == 0 else a / b{nl}>>>>>>> REPLACE"
+            return json.dumps({"patch": patch})
+
+    def verify_fn(path):
+        ns = {}
+        exec(path.read_text(encoding="utf-8"), ns)
+        try:
+            if ns["divide"](10, 0) == 0 and ns["divide"](10, 2) == 5:
+                return True, "OK"
+            return False, "AssertionError: mauvais resultat"
+        except ZeroDivisionError:
+            return False, "ZeroDivisionError: division by zero"
+
+    res = run_contract_heal(
+        tmp_path, "math_ops.py", FakeProvider(),
+        contract_prompt="Gere la division par zero",
+        verify_fn=verify_fn,
+        episode_store=episodes,
+        bandit_router=router,
+        role="correction",
+    )
+    assert res["verified"] is True
+    recalled = episodes.recall_similar_fixes("ZeroDivisionError divide")
+    assert len(recalled) == 1
+    assert "0 if b == 0" in recalled[0]["validated_fix"]

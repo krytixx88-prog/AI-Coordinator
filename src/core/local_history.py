@@ -273,3 +273,42 @@ def merge(root, branch):
         raise ValueError(('Vos changements récents touchent les mêmes lignes que la mission. ' if started else
                           'Le résultat n’a pas pu être ajouté. ')
                          + 'Rien n’a été modifié.') from None
+
+
+class EpisodeStore:
+    def __init__(self, db_path):
+        import sqlite3
+        self.path = Path(db_path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.path, timeout=10) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE IF NOT EXISTS validated_episodes (id INTEGER PRIMARY KEY AUTOINCREMENT, target_relpath TEXT NOT NULL, error_signature TEXT NOT NULL, anti_pattern TEXT NOT NULL, validated_fix TEXT NOT NULL, model_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(target_relpath, error_signature, anti_pattern, validated_fix, content='validated_episodes', content_rowid='id')")
+            db.execute("CREATE TRIGGER IF NOT EXISTS episodes_ai AFTER INSERT ON validated_episodes BEGIN INSERT INTO episodes_fts(rowid, target_relpath, error_signature, anti_pattern, validated_fix) VALUES (new.id, new.target_relpath, new.error_signature, new.anti_pattern, new.validated_fix); END")
+
+    def record_validated_fix(self, target_relpath, error_signature, anti_pattern, validated_fix, model_id):
+        import sqlite3
+        with sqlite3.connect(self.path, timeout=10) as db:
+            cur = db.execute("INSERT INTO validated_episodes(target_relpath, error_signature, anti_pattern, validated_fix, model_id) VALUES (?, ?, ?, ?, ?)", (str(target_relpath), str(error_signature)[:500], str(anti_pattern)[:2000], str(validated_fix)[:2000], str(model_id)))
+            return cur.lastrowid
+
+    def recall_similar_fixes(self, query_text, *, limit=2):
+        import sqlite3
+        tokens = [w for w in re.findall(r'[A-Za-z0-9_]{3,}', str(query_text or ''))][:12]
+        if not tokens:
+            return []
+        fts_query = ' OR '.join(dict.fromkeys(tokens))
+        with sqlite3.connect(self.path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("SELECT e.target_relpath, e.error_signature, e.anti_pattern, e.validated_fix, e.model_id FROM episodes_fts f JOIN validated_episodes e ON e.id = f.rowid WHERE episodes_fts MATCH ? ORDER BY bm25(episodes_fts) LIMIT ?", (fts_query, int(limit))).fetchall()
+            return [dict(r) for r in rows]
+
+    def format_prompt_hints(self, query_text, *, limit=2):
+        episodes = self.recall_similar_fixes(query_text, limit=limit)
+        if not episodes:
+            return ''
+        nl = chr(10)
+        blocks = ["Retours d'experience valides sur ce projet (a respecter) :"]
+        for ep in episodes:
+            blocks.append(f"- Fichier {ep['target_relpath']} | Erreur : {ep['error_signature']}{nl}  A EVITER :{nl}{ep['anti_pattern'][:500]}{nl}  CORRECTION VALIDEE :{nl}{ep['validated_fix'][:500]}")
+        return nl.join(blocks)

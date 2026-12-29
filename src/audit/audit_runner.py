@@ -139,7 +139,7 @@ def _apply_search_replace_blocks(source_text, response_text):
 
 def run_contract_heal(workspace_copy, target_relpath, provider, *,
                       contract_prompt, verify_fn, max_attempts=3,
-                      protected_names=DEFAULT_PROTECTED_FILES):
+                      protected_names=DEFAULT_PROTECTED_FILES, episode_store=None, bandit_router=None, role='correction'):
     import ast
     import json
     from hashlib import sha256
@@ -156,13 +156,16 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
     original = target.read_text(encoding='utf-8')
     seen_digests = {sha256(original.encode('utf-8')).hexdigest()}
     feedback = ''
+    last_failed_code = ''
+    last_error_sig = ''
+    hints = episode_store.format_prompt_hints(f'{target_relpath} {contract_prompt}') if episode_store else ''
     nl = chr(10)
 
     for attempt in range(1, max_attempts + 1):
         current_text = target.read_text(encoding='utf-8')
         user_payload = (
             f'Fichier cible : {target_relpath}{nl}{nl}'
-            f'Code actuel :{nl}```python{nl}{current_text}{nl}```{nl}'
+            f'Code actuel :{nl}```python{nl}{current_text}{nl}```{nl}' + (f'{nl}{hints}{nl}' if hints else '')
             + (f'{nl}Erreur objective precedente (a corriger) :{nl}{feedback}{nl}' if feedback else '')
         )
         raw_reply = provider(contract_prompt, user_payload)
@@ -188,9 +191,18 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
         target.write_text(candidate, encoding='utf-8')
         ok, proof_output = verify_fn(target)
         if ok:
+            model_name = getattr(provider, 'model', 'unknown')
+            if episode_store is not None and last_error_sig:
+                episode_store.record_validated_fix(target_relpath, last_error_sig, last_failed_code or original, candidate, model_name)
+            if bandit_router is not None:
+                bandit_router.record_outcome(model_name, role, success=True)
             return {'status': 'verified', 'attempts': attempt, 'verified': True}
         tail = nl.join(str(proof_output).splitlines()[-20:])
+        last_failed_code = candidate
+        last_error_sig = tail.splitlines()[-1] if tail.strip() else 'AssertionError'
         feedback = f'Echec de la preuve objective :{nl}{tail}'
 
+    if bandit_router is not None:
+        bandit_router.record_outcome(getattr(provider, 'model', 'unknown'), role, success=False)
     target.write_text(original, encoding='utf-8')
     return {'status': 'exhausted', 'attempts': max_attempts, 'verified': False}

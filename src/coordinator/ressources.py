@@ -205,3 +205,46 @@ if __name__ == '__main__':
     print(f'{len(referentiel()["acces"])} accès, {len(dues)} à relire.')
     for fiche in dues:
         print(f'- {fiche["id"]} (lu le {fiche["verifie"]}) : ' + ', '.join(fiche['sources']))
+
+
+class ModelBanditRouter:
+    DEFAULT_LOCAL_MODELS = ('qwen3.5:4b', 'qwen2.5-coder:7b', 'qwen3.5:9b')
+
+    def __init__(self, db_path=None):
+        import sqlite3
+        self.path = Path(db_path) if db_path is not None else (Path.home() / '.ai-coordinator' / 'model_bandit.sqlite')
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.path, timeout=10) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE IF NOT EXISTS model_outcomes (model_id TEXT NOT NULL, role TEXT NOT NULL, trials INTEGER NOT NULL DEFAULT 0, successes REAL NOT NULL DEFAULT 0.0, avg_tps REAL NOT NULL DEFAULT 0.0, PRIMARY KEY (model_id, role))")
+
+    def record_outcome(self, model_id, role, *, success, tokens_per_sec=0.0):
+        import sqlite3
+        reward = 1.0 if success else 0.0
+        with sqlite3.connect(self.path, timeout=10) as db:
+            row = db.execute("SELECT trials, successes, avg_tps FROM model_outcomes WHERE model_id=? AND role=?", (model_id, role)).fetchone()
+            if row is None:
+                db.execute("INSERT INTO model_outcomes(model_id, role, trials, successes, avg_tps) VALUES (?, ?, 1, ?, ?)", (model_id, role, reward, float(tokens_per_sec)))
+            else:
+                trials, successes, avg_tps = row[0] + 1, row[1] + reward, row[2]
+                new_tps = ((avg_tps * row[0]) + float(tokens_per_sec)) / trials if tokens_per_sec > 0 else avg_tps
+                db.execute("UPDATE model_outcomes SET trials=?, successes=?, avg_tps=? WHERE model_id=? AND role=?", (trials, successes, new_tps, model_id, role))
+
+    def rank_models(self, role, candidates=DEFAULT_LOCAL_MODELS):
+        import math, sqlite3
+        candidates = list(dict.fromkeys(candidates))
+        if not candidates:
+            return []
+        with sqlite3.connect(self.path, timeout=10) as db:
+            rows = {r[0]: (r[1], r[2], r[3]) for r in db.execute("SELECT model_id, trials, successes, avg_tps FROM model_outcomes WHERE role=?", (role,))}
+        total_trials = sum(v[0] for v in rows.values())
+        scored = []
+        for idx, m in enumerate(candidates):
+            if m not in rows or rows[m][0] == 0:
+                score = float('inf') - idx
+            else:
+                trials, successes, _ = rows[m]
+                score = (successes / trials) + math.sqrt((2.0 * math.log(max(2, total_trials))) / trials)
+            scored.append((score, m))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [m for _, m in scored]
