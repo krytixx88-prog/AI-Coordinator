@@ -30,7 +30,11 @@ def _mend():
         return norm in ("nul", "\\.\\nul", "\\?\\nul") or norm.endswith("\\nul")
     def _nul_sink():
         base = os.environ.get("TEMP") or tempfile.gettempdir()
-        return os.path.join(base, f"aic-nul-{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
+        os.makedirs(base, exist_ok=True)
+        sink = os.path.join(base, f"aic-nul-{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
+        with _orig_open(sink, "ab"):
+            pass
+        return sink
     _orig_open = builtins.open
     def _safe_open(file, *args, **kwargs):
         if _is_nul(file):
