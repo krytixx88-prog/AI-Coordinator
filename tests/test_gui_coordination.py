@@ -2255,3 +2255,32 @@ class RapprochementTextesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_lot2_verified_progress_and_d66_summary():
+    from ai_coordinator_gui.services.coordination import project_verified_progress
+    from ai_coordinator_gui.views.missions_view import concise_mission_summary
+
+    runs = [
+        {"state": "delivered", "message": "Livrée et vérifiée."},
+        {"state": "delivered", "message": "Livrée avec réserve : tests non lancés."},
+        {"state": "running", "message": "En cours"},
+        {"state": "suspended", "message": "En attente de votre accord"},
+    ]
+    prog = project_verified_progress(runs)
+    assert prog["total"] == 4
+    assert prog["verified"] == 1
+    assert prog["with_reserves"] == 1
+    assert prog["verified_pct"] == 38
+    assert "1/4 prouvée(s)" in prog["label"]
+    assert "1 avec réserve" in prog["label"]
+
+    summary = concise_mission_summary({
+        "title": "**Finaliser M6**",
+        "state": "attention",
+        "message": "Votre décision est attendue.\nÉchec : Ruff signale 2 imports inutiles.\nTrace interne...",
+    })
+    assert summary["title"] == "Finaliser M6"
+    assert summary["headline"] == "Votre décision est attendue."
+    assert len(summary["anomalies"]) == 1
+    assert summary["has_technical_details"] is True

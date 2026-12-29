@@ -1035,3 +1035,21 @@ class MissionsView(QWidget):
     def _rapport(self) -> None:
         run = self._vm.coordination.runs.run(self._run_id)
         QDesktopServices.openUrl(QUrl.fromLocalFile(run["report"]))
+
+
+def concise_mission_summary(run: dict, overview: dict | None = None) -> dict:
+    """D66 human-readable summary: separates clear outcome and proofs from collapsible technical logs."""
+    title = sans_balises(str(run.get("title") or "Mission")).strip()
+    state = run.get("state", "")
+    raw_msg = sans_balises(str(run.get("message") or "")).strip()
+    lines = [ln.strip() for ln in raw_msg.splitlines() if ln.strip()]
+    headline = lines[0] if lines else RUN_STATES.get(state, state)
+    anomalies = [ln for ln in lines[1:] if any(k in ln.lower() for k in ("échec", "echec", "refus", "réserve", "reserve", "blocage", "erreur"))]
+    details = "\n".join(lines[1:]) if len(lines) > 1 else ""
+    return {
+        "title": title,
+        "headline": headline,
+        "anomalies": anomalies[:5],
+        "has_technical_details": bool(details),
+        "technical_details": details,
+    }
