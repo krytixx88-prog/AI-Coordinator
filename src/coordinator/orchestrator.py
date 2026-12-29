@@ -2513,7 +2513,8 @@ class Orchestrator:
                                                          exclude=(*out, *away), gratuit=voeu)
                     choice = (ask(*kept) if kept else None) or ask()      # the last judge writes only if nobody else can
             except AgentError as exc:
-                if level > ECONOMY and voeu != 'exigence' and not kept and exc.kind in ('quota', 'unavailable'):
+                allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
+                if allow_local_fb and level > ECONOMY and voeu != 'exigence' and not kept and exc.kind in ('quota', 'unavailable'):
                     choice, _ = self.pool.select_with_local_fallback(
                         level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
                     )
@@ -2522,7 +2523,8 @@ class Orchestrator:
                 if choice is None:
                     raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
                                     waiting={'level': level, 'write': mode == WRITE, **wanted}) from None
-            if choice is None and level > ECONOMY and not kept and ('quota' in kinds or 'unavailable' in kinds) and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
+            allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
+            if allow_local_fb and choice is None and level > ECONOMY and not kept and ('quota' in kinds or 'unavailable' in kinds) and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
                 fb_choice, used_local_fb = self.pool.select_with_local_fallback(
                     level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
                 )

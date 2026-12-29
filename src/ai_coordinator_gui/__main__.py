@@ -1,3 +1,5 @@
+﻿import os
+os.environ.setdefault('AI_COORDINATOR_LOCAL_FALLBACK', '1')
 """Permet l'execution via python -m ai_coordinator_gui."""
 
 from __future__ import annotations

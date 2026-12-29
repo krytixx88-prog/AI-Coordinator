@@ -1,3 +1,4 @@
+import ast
 """Local execution helpers: enclosure pytest adaptation, VRAM prompt compaction, deterministic SEARCH/REPLACE & JSON patch application, and continuous queue chaining."""
 import json
 import re
@@ -72,7 +73,13 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
             continue
         content = target.read_text(encoding="utf-8")
         if search_blk in content:
-            target.write_text(content.replace(search_blk, replace_blk, 1), encoding="utf-8")
+            updated = content.replace(search_blk, replace_blk, 1)
+            if target.suffix == ".py":
+                try:
+                    ast.parse(updated)
+                except SyntaxError:
+                    continue
+            target.write_text(updated, encoding="utf-8")
             if rel not in touched:
                 touched.append(rel)
     return touched
