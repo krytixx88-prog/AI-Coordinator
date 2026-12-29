@@ -195,9 +195,7 @@ def fiche(value: str, *, tag: str = "", tone: str = "accent", source: str = "", 
 def aide_pedagogique(titre: str, explication: str) -> QFrame:
     """Discreet, informative cyan pedagogical tip (UX/UI master spec: help only, never status/risk)."""
     box = QFrame()
-    box.setStyleSheet(
-        "QFrame { background-color: #1E2A32; border: 1px solid #355263; border-radius: 8px; }"
-    )
+    box.setStyleSheet("QFrame { background-color: #1E2A32; border: 1px solid #355263; border-radius: 8px; }")
     lay = QVBoxLayout(box)
     lay.setContentsMargins(12, 8, 12, 8)
     lay.setSpacing(4)
