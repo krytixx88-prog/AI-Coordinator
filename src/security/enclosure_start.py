@@ -53,6 +53,7 @@ def _mend():
             except PermissionError:
                 return _orig_os_open(_nul_sink(), flags | os.O_CREAT, *args, **kwargs)
         return _orig_os_open(path, flags, *args, **kwargs)
+    os.open = _safe_os_open
 if sys.platform == "win32":
     _mend()
 '''
