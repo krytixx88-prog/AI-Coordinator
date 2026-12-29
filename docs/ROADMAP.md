@@ -32,16 +32,7 @@
 
 ### Cible visuelle et ergonomique (D66/QF9/G4, sans refonte)
 
-| Écran | Résultat attendu |
-|---|---|
-| Projet / Demande | Objectif libre, contexte du bon projet, proposition actionnable et courte, un accord initial lorsque requis ; zéro pseudo-question. Pas de changement silencieux de gratuité stricte. |
-| Arbitrage | Afficher uniquement le vrai blocage, impact et raison ; choix recommandés spécifiques à la décision, conséquences/coûts, réponse libre et possibilité de différer la partie bloquée. Les décisions autonomes restent dans le journal repliable. |
-| Structure | Sources et état automatiquement actualisés ; distinguo prévu / en cours / testé / validé en réel / bloqué ; liens vers preuves. Aucun pourcentage global trompeur. |
-| Missions | Étape réellement active, IA/modèle, durée et prochaine étape connue ; dépendances et blocages localisés, reprise, contrôle, résultat « En attente d'intégration » après livraison avant accord d'intégration. |
-| Agents IA / Outils | Disponibilité, compétences par opération, preuve récente, quotas/renouvellements, politique de coût, état GPU local ; alternatives utiles sans détails techniques envahissants. |
-| Rapports / Paramètres | Résumé, résultat, réserves, corrigé pendant la mission, preuves, détails dépliables ; autorisations et politiques explicites et révocables, paramètres courants simples. |
-
-Préserver graphite, gris neutre, bleu actif, vert réussite confirmée, jaune vigilance localisée, rouge échec ; pas de vert sur une promesse. Contrôler contraste, clavier/focus, tailles de fenêtre et DPI Windows, absence de texte tronqué, navigation et fidélité aux [références visuelles](design/reference/README.md). Captures rc3/rc6 historiques ; refaire des captures de la version candidate et vérifier le parcours réel. La capture actuelle de l'utilisateur montre le problème à résoudre, pas une preuve de correction.
+Le [référentiel maître UX/UI](UX_UI_V1.md) rassemble les maquettes, règles, composants, états, interactions, parcours, limites et matrice de qualification. Les anciennes prescriptions indépendantes de FONDEMENTS_IHM et UX_CADRAGE redirigent désormais vers ce document. Priorité et preuves restent dans le présent plan et VALIDATION_V1 : **consolidation documentaire publiée sur branche d'audit, conformité Windows actuelle non déclarée**.
 
 ### Séquence de finalisation (travaux existants, pas de nouveau moteur)
 
@@ -257,7 +248,7 @@ Seuils proposés, à confirmer par l'utilisateur après la première mesure ; il
 ### Réalisation
 - **Par AI Coordinator lui-même**, en missions isolées sur son propre dépôt, avec contrôle caché écrit avant et contrôle par une IA qui n'a rien écrit lorsqu'elle est disponible. Intégration sur accord de l'utilisateur.
 - **En parallèle** : les trois audits de départ, en lecture seule et indépendants. Ensuite, une mission par groupe de fichiers : DOC sur `docs/`, TESTS sur les fichiers de test, IA sur la sélection. IA livre avec ses propres tests ; TESTS ne touche pas ceux d'un module en cours de modification.
-- **Ergonomie, après la V1** : [aide pédagogique cyan](FONDEMENTS_IHM.md#aide-pédagogique-cyan) sur tous les écrans et [page Paramètres](FONDEMENTS_IHM.md#page-paramètres) en trois catégories, avec les tableaux Agents IA et Outils du lot IA, pour ne pas reprendre deux fois les mêmes pages.
+- **Ergonomie, après la V1** : [aide pédagogique cyan](UX_UI_V1.md#aide-pédagogique-cyan) sur tous les écrans et [page Paramètres](UX_UI_V1.md#page-paramètres) en trois catégories, avec les tableaux Agents IA et Outils du lot IA, pour ne pas reprendre deux fois les mêmes pages.
 - **Exécution, après la V1** : [exploitation intelligente de Git](INTELLIGENCE_ADAPTATIVE_POST_V1.md#exploitation-intelligente-de-git-27-décembre-2026), rattachée aux lots A, B, D et F. Elle sert les trois priorités ci-dessus : IA pour choisir qui écrit et qui relit, TESTS pour ne pas rejouer inutilement.
 - **Ordre en cas de concurrence** (quota, PC occupé, mêmes fichiers) : TESTS (P0) d'abord, puis IA. Missions : D67 (faite), puis D66, puis D65, ordre confirmé par l'utilisateur le 27/12 ; D65 comprend D68 (analyses volumineuses fractionnées, réponses incomplètes récupérées) ; chaque départ demande son accord. Jamais deux suites lourdes ensemble.
 - **Limite connue** : dans l'enceinte, 212 tests d'AI Coordinator échouent déjà avant toute modification. TESTS devra traiter ce point, sinon ces missions ne valent que par comparaison.
