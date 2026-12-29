@@ -583,12 +583,28 @@ class CoordinationService:
                 self.runs.set_author(framing_id, lecture["agent"], time.time() - start)
                 self.runs.add_framing_calls(framing_id, mesures)
                 return framing_id
+        niveau_operation = None
+        if reprise and lecture:
+            from exigences import SURETE
+
+            entrees = set(lecture.get("entrees_lues", ()))
+            releve = methode.get("releve") or {}
+            sensible = SURETE.search(idea + " " + methode.get("text", "")) or any(
+                SURETE.search(str(e.get("section", "")) + " " + e.get("texte", ""))
+                for e in releve.values())
+            complete = bool(entrees) and entrees <= set(lecture["registre"])
+            if (complete and releve and not methode.get("releve_incomplet") and not sensible
+                    and not lecture["a_classer"] and not lecture["contradictions"]):
+                from agents import STANDARD
+
+                niveau_operation = STANDARD
         manifeste_sortie: dict = {}
         framing_id, agent = reflect(
             self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
             cancel=self._reflection, tools=tools, facts=facts,
             method=methode, precedents=precedents,
-            manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion)
+            manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
+            niveau_operation=niveau_operation)
         if manifeste_sortie.get("sources") and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
                                    manifeste_sortie.get("inventaire"), framing_id, empreintes)
@@ -623,7 +639,7 @@ class CoordinationService:
         if lignes:
             methode["text"] += "\n[déjà proposés par la lecture des documents fondateurs, à ne pas répéter]\n" + "\n".join(
                 ligne.rsplit(" [", 1)[0] for ligne in lignes)
-        return lecture | {"agent": agent}
+        return lecture | {"agent": agent, "entrees_lues": tuple(e["cle"] for e in restants)}
 
     def _garder_exigences(self, project_id: str, framing_id: str, lecture: dict) -> None:
         from agents import keep

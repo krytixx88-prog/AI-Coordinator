@@ -361,3 +361,11 @@ Branche `convergence/g1-g2` : G1, G2 (`b594affa`) et la documentation de `develo
 Mission `aab34d61`, après l’inventaire (`5035b243`), le rapprochement des preuves (`67ce02fc`) et le registre G3 (`18d8d6ef`).
 Le lot 4 relie les exigences aux éléments de Structure. Le lot 5 ajoute les scénarios de correction, de rejeu et de réouverture.
 [Corpus, preuves disponibles et limites](docs/EXCELLENCE_POST_V1.md#suivi-de-g3-trace-01). Qualification G5 ouverte.
+
+## Suite du lot 1 — reprise documentaire libre
+
+Sur `krytixx88-prog-simplification-decisionnelle-lot-1`, après `1c1f926eff739a765d58898cddfed10000ee967d`, le test de reprise libre reproduisait le refus au sélecteur avancé après le relevé local. La consolidation est désormais sélectionnée au niveau standard seulement lorsque les entrées lues sont couvertes, le relevé complet et sans éléments non classés, contradictions ni marqueur sensible. Les documents transmis hors relevé font aussi l’objet du garde-fou sensible. Le niveau global de la demande, le seuil de qualification des agents, les permissions et la gratuité stricte restent inchangés.
+
+- Simulation de reprise sur quatre documents : cinq énoncés attendus, couverture vérifiée dans le contexte réellement transmis et dans le cadrage consolidé ; les trois exigences fondatrices restent reliées au registre ; aucune mission créée. Le seul agent est un fournisseur factice économique, qualifié en lecture à 8/10 ; deux appels simulés.
+- Refus simulés : document sensible et source sensible hors relevé ne sont pas consolidés par l’agent économique ; une demande non décomposable sans compétence avancée reste en attente. Aucun appel IA réel, coût, installation ou accès à FICSIT AI.
+- Vérification ciblée Windows : `test_exigences.py test_cadrage_adaptatif.py test_framing.py test_framing_sources.py` — 89 réussis en 24,77 s ; `py_compile` et `git diff --check` réussis. Ce n’est pas une validation IA réelle ni un essai d’interface Qt.

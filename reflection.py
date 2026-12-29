@@ -334,7 +334,8 @@ def _call(pool, agent, work, cancel=None, *, select, refus=None):
 
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
-            facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None):
+            facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None,
+            niveau_operation=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id).
 
     ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
@@ -343,12 +344,25 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     A free agent wished in the user's own messages chooses who frames (``cadreur``), relays included.
     """
     voeu, niveau = voeu_cadrage(store, project_id, idea, parent_id, choix_gratuit)     # undecided: refused before anything else
+    niveau_selection = niveau
+    if niveau_operation is not None:
+        if (niveau_operation != STANDARD or niveau != ADVANCED or not method
+                or not method.get('releve') or method.get('releve_incomplet')):
+            raise ValueError('Le niveau d’une opération ne peut être abaissé sans décomposition documentaire complète.')
+        from exigences import SURETE
+        if SURETE.search(idea + ' ' + method.get('text', '')) or any(
+                SURETE.search(str(e.get('section', '')) + ' ' + e.get('texte', ''))
+                for e in method['releve'].values()):
+            raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
+        niveau_selection = niveau_operation
     revision = head(root)
-    choix = cadreur(pool, voeu, niveau)
+    choix = cadreur(pool, voeu, niveau_selection)
     parties = decomposition_locale(idea)
-    if watch is not None and parties:
+    if watch is not None and niveau_operation is not None:
+        watch(f'Reprise documentaire : {len(method["releve"])} énoncés relevés localement ; consolidation au niveau {LEVELS[niveau_selection]} confiée à {choix.agent.label}')
+    elif watch is not None and parties:
         watch(f'Décomposition locale : {len(parties)} points explicitement listés ; cadrage au niveau {LEVELS[niveau]} confié à {choix.agent.label}')
-    elif watch is not None and niveau < ADVANCED:
+    elif watch is not None and niveau_selection < ADVANCED:
         watch(f'Cadrage de niveau {LEVELS[niveau]} confié à {choix.agent.label}')
     if watch is not None and choix.reason.startswith(PREFERENCE_NON):
         watch(choix.reason[0].upper() + choix.reason[1:])
@@ -365,6 +379,10 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut
     sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(idea, texte)
                for nom, texte in donnees['sources'].items()}
+    if niveau_operation is not None:
+        from exigences import SURETE
+        if any(SURETE.search(reference + ' ' + texte) for reference, texte in sources.items()):
+            raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
     absent = donnees['missing']
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
@@ -377,8 +395,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                 _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu),
                 parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
-            cancel, select=lambda excluded: cadreur(pool, voeu, niveau, excluded).agent,
-            refus=_refus(pool, voeu, level=niveau))
+            cancel, select=lambda excluded: cadreur(pool, voeu, niveau_selection, excluded).agent,
+            refus=_refus(pool, voeu, level=niveau_selection))
     if manifest is not None:
         courants = donnees['etat']['courants']
         lus = {chemin: courants.get(chemin) for chemin in
