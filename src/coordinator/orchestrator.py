@@ -5207,3 +5207,30 @@ class Orchestrator:
         lines += ['', '<details>', '<summary>Étapes, fichiers et résumés des agents</summary>', '', *details,
                   '', '</details>']
         return redact_secrets('\n'.join(lines)) + '\n'
+
+
+def _episodic_context(project_root, objective_text):
+    """Retrieve up to 2 validated episodic fixes for this project to enrich prompts."""
+    try:
+        from local_history import EpisodeStore, folder
+        db_path = folder(project_root) / 'episodes.sqlite'
+        if not db_path.is_file():
+            return ''
+        return EpisodeStore(db_path).format_prompt_hints(objective_text, limit=2)
+    except Exception:
+        return ''
+
+
+def _record_local_learning(project_root, *, model_id, role, success, tokens_per_sec=0.0,
+                           target_relpath='', error_sig='', anti_pattern='', validated_fix=''):
+    """Update UCB1 model bandit and persist validated episodic fix on verified success."""
+    try:
+        from ressources import ModelBanditRouter
+        ModelBanditRouter().record_outcome(model_id, role, success=success, tokens_per_sec=tokens_per_sec)
+        if success and error_sig and validated_fix:
+            from local_history import EpisodeStore, folder
+            EpisodeStore(folder(project_root) / 'episodes.sqlite').record_validated_fix(
+                target_relpath, error_sig, anti_pattern, validated_fix, model_id
+            )
+    except Exception:
+        pass

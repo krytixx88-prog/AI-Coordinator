@@ -265,7 +265,13 @@ class Enclosure:
                 raise NoWalls(f'outil introuvable : {argv[0]}')
             exe = Path(found)
             if exe.parent.name == 'WindowsApps' and re.fullmatch(r'python[\d.]*', exe.stem.lower()):
-                exe = _base(exe) / 'python.exe'      # Windows' shortcut to it cannot start in a container
+                alt = next((Path(p) for p in os.environ.get('PATH', '').split(os.pathsep)
+                            if p and 'WindowsApps' not in p and (Path(p) / 'python.exe').is_file()), None)
+                if alt is None:
+                    local_py = Path(os.environ.get('LOCALAPPDATA', '')) / 'Python'
+                    alt = next((d for d in sorted(local_py.glob('pythoncore-*'), reverse=True)
+                                if (d / 'python.exe').is_file()), None) if local_py.is_dir() else None
+                exe = (alt / 'python.exe') if alt else (_base(exe) / 'python.exe')
             argv[0] = str(exe)
             place = exe.parent.parent if (exe.parent.parent / 'pyvenv.cfg').is_file() else exe.parent
             lend(place)

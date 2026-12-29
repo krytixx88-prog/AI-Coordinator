@@ -2571,7 +2571,8 @@ class AgentPool:
             options = [(agent.levels()[0], agent)]
             if agent.models:
                 # A coordinator chosen below the level keeps its own best model.
-                options = agent.variants(level) or (not write and self.proven(agent, level)) or (
+                local_capable = getattr(agent, 'local', False) and level <= STANDARD
+                options = agent.variants(level) or ((not write or local_capable) and self.proven(agent, level)) or (
                     agent.variants(max(agent.levels())) if max(agent.levels()) < level else [])
                 options = [o for o in options if o[1].key not in exclude]
                 if not options:

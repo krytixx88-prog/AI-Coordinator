@@ -260,3 +260,26 @@ def test_episodic_learning_and_ucb1_routing(tmp_path):
     recalled = episodes.recall_similar_fixes("ZeroDivisionError divide")
     assert len(recalled) == 1
     assert "0 if b == 0" in recalled[0]["validated_fix"]
+
+
+def test_lot1_autonomous_local_hooks(tmp_path):
+    from orchestrator import _episodic_context, _record_local_learning
+
+    proj = tmp_path / "demo_proj"
+    proj.mkdir()
+    assert _episodic_context(proj, "KeyError framing_id") == ""
+
+    _record_local_learning(
+        proj,
+        model_id="qwen2.5-coder:7b",
+        role="developpement",
+        success=True,
+        tokens_per_sec=57.0,
+        target_relpath="src/orchestrator.py",
+        error_sig="KeyError: 'framing_id'",
+        anti_pattern="run['framing_id']",
+        validated_fix="run.get('framing_id')",
+    )
+    hints = _episodic_context(proj, "KeyError framing_id")
+    assert "run.get('framing_id')" in hints
+    assert "src/orchestrator.py" in hints
