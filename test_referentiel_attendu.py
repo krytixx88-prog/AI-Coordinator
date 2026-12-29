@@ -10,7 +10,7 @@ import pytest
 import method
 from agents import AgentError
 from ai_coordinator_gui.services.coordination import CoordinationService
-from test_orchestrator import Scripted, good, sh, world  # noqa: F401
+from test_orchestrator import Scripted, good, sh  # noqa: F401
 
 OLD, NEW = 'Plusieurs solutions : raffinage non couvert [docs/R.md]', 'Plusieurs solutions : raffinage couvert, codé et testé [docs/R.md]'
 

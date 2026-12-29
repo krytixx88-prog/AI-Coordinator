@@ -4,13 +4,12 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
 
 import orchestrator
-from agents import READ, WRITE, Agent, AgentError, AgentPool, AgentStatus
+from agents import WRITE, Agent, AgentError, AgentPool, AgentStatus
 from coordinator import Store
 from orchestrator import Control, Orchestrator, RunStore, estimate, levels, progress
 from reflection import git, reflect, second_opinion

@@ -1,5 +1,4 @@
 """Un échec de lecture ou une fermeture n'efface jamais ce qui était enregistré."""
-import json
 
 import pytest
 

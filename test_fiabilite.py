@@ -8,7 +8,7 @@ import pytest
 import fiabilite
 from agents import AgentError, AgentStatus
 from orchestrator import Orchestrator, RunStore, clip, clip_title, tally
-from test_orchestrator import REAL, Scripted, good, sh, verdict, world  # noqa: F401 (fixture)
+from test_orchestrator import REAL, Scripted, good, sh, verdict  # noqa: F401 (fixture)
 
 HEAD, BASE = 'b' * 40, 'a' * 40
 

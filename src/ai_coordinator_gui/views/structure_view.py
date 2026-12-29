@@ -110,7 +110,7 @@ class ReferenceTree(QTreeWidget):
             if self.hasFocus():
                 painter.setPen(QPen(QColor(PALETTE["accent"]), 1))
             painter.drawRoundedRect(rect.adjusted(3.5, 3.5, -3.5, -3.5), 7, 7)
-        left, middle = rect.left() + 10 + 24 * depth, rect.center().y()
+        left = rect.left() + 10 + 24 * depth
         value = node.get("value")
         line = QRectF(rect.left(), rect.top(), rect.width(), rect.height() - (10 if value is not None else 0))
         mark, color = teinte_de(node)
@@ -457,7 +457,7 @@ class StructureView(QWidget):
                          "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
             return
         av = data.get("avancement") or {}
-        projet, missions = av.get("projet_pct"), av.get("missions_pct")
+        projet = av.get("projet_pct")
         # Le pourcentage n'existe que sur un périmètre explicite : les étapes
         # feuilles du référentiel, acquis historiques justifiés compris. Les
         # missions AI Coordinator restent un compteur séparé.
