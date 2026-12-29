@@ -1,9 +1,9 @@
-"""Interface graphique native Windows (PySide6) V0.3 d'AI Coordinator.
+﻿"""Interface graphique native Windows (PySide6) V0.3 d'AI Coordinator.
 
-Préserve intégralement les acquis fonctionnels V0.1/V0.2 avec l'identité
-graphite mate validée, la divulgation progressive et la séparation stricte
-entre interface et logique métier.
+PrÃ©serve intÃ©gralement les acquis fonctionnels V0.1/V0.2 avec l'identitÃ©
+graphite mate validÃ©e, la divulgation progressive et la sÃ©paration stricte
+entre interface et logique mÃ©tier.
 """
 
-__version__ = "1.3.0rc8"
+__version__ = "1.3.0rc9"
 __all__ = ["__version__"]
