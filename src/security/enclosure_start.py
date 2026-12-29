@@ -21,13 +21,14 @@ def _mend():
     for word in ("CreateNamedPipe", "CreateFile", "WaitNamedPipe"):
         setattr(_winapi, word, wrap(getattr(_winapi, word)))
     import builtins, io, tempfile, uuid
+    bs = chr(92)
     def _is_nul(path):
         if isinstance(path, bytes):
             path = path.decode("utf-8", "ignore")
         if not isinstance(path, str):
             return False
-        norm = path.rstrip("/\\").lower()
-        return norm in ("nul", "\\.\\nul", "\\?\\nul") or norm.endswith("\\nul")
+        norm = path.rstrip("/" + bs).lower()
+        return norm in ("nul", bs + bs + "." + bs + "nul", bs + bs + "?" + bs + "nul") or norm.endswith(bs + "nul")
     def _nul_sink():
         base = os.environ.get("TEMP") or tempfile.gettempdir()
         os.makedirs(base, exist_ok=True)
@@ -50,10 +51,10 @@ def _mend():
         if _is_nul(path):
             try:
                 return _orig_os_open(path, flags, *args, **kwargs)
-    os.open = _safe_os_open
             except PermissionError:
                 return _orig_os_open(_nul_sink(), flags | os.O_CREAT, *args, **kwargs)
         return _orig_os_open(path, flags, *args, **kwargs)
+    os.open = _safe_os_open
 if sys.platform == "win32":
     _mend()
 '''
