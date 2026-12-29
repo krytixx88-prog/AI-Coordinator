@@ -210,8 +210,8 @@ class StepRow(QWidget):
         self.said.setVisible(bool(explication))
         self.mark.show_state(live and step["state"] == "running", color, mark)
         self.status.setText(text)
-        plain = color in ("status_ok", "text_secondary", "text_muted")
-        self.status.setStyleSheet(f"color: {PALETTE['text_secondary' if plain else color]};")
+        # D66 : gris pour un état neutre ou sans suite, vert pour une réussite confirmée (« Terminé »).
+        self.status.setStyleSheet(f"color: {PALETTE[color]};")
         self.title.setText(step["title"])
         who = agent if step["agent"] or step["state"] != "skipped" else ""
         self.agent.setText(" · ".join(filter(None, (

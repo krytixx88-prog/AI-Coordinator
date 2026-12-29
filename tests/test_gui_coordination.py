@@ -97,6 +97,17 @@ class CoordinationGuiTests(unittest.TestCase):
             row.update_step({**step, "detail": detail}, "AI Coordinator", 1)
             self.assertEqual(row.status.text(), expected)
 
+    def test_d66_une_etape_terminee_est_verte_et_sans_sens_reste_grise(self) -> None:
+        from ai_coordinator_gui.theme import PALETTE
+        from ai_coordinator_gui.views.missions_view import StepRow
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        base = {"title": "Tests", "agent": "local", "attempts": 1, "detail": None}
+        for state, shown, teinte in (("completed", "Terminé", "status_ok"), ("pending", "À venir", "text_secondary"),
+                                     ("skipped", "Non nécessaire", "text_muted"), ("running", "En cours", "text_secondary")):
+            row.update_step({**base, "state": state}, "AI Coordinator", 1, live=False)
+            self.assertEqual((row.status.text(), row.status.styleSheet()), (shown, f"color: {PALETTE[teinte]};"), state)
+
     def test_une_etape_interrompue_n_est_pas_a_venir(self) -> None:
         from ai_coordinator_gui.views.missions_view import StepRow
         row = StepRow()
