@@ -7,3 +7,10 @@ __pycache__/
 .env
 build/
 dist/
+.local/
+.kilo/
+*.log
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
