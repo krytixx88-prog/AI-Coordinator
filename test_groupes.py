@@ -173,7 +173,7 @@ def test_what_cannot_be_grouped_is_said_and_left_to_one_process(tmp_path):
     assert groupes.run_groups(box, APP, threading.Event(), 600, cores=1)[:2] == (None, 'moins de 2 cœurs')
     mxc_box = Box(root, tmp_path / 'autre', mxc=True)
     result, why, _ = groupes.run_groups(mxc_box, APP, threading.Event(), 600, cores=4)
-    assert result is None and 'MXC' in why and not mxc_box.seen
+    assert result['status'] == 'passed' and mxc_box.seen      # MXC groups too, each with its own temporary folder
     lone, lone_box = project(tmp_path / 'seul', {'calc.py': PROJECT['calc.py'], 'test_a.py': PROJECT['test_a.py']})
     assert groupes.run_groups(lone_box, APP, threading.Event(), 600, cores=4)[:2] == (None, 'un seul fichier d’essais')
     broken, broken_box = project(tmp_path / 'casse', {**PROJECT, 'test_e.py': 'import introuvable_xyz\n'})

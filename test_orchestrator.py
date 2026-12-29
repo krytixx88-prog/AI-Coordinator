@@ -1188,6 +1188,20 @@ def test_a_wider_original_measure_answers_for_fewer_files_without_running_again(
     assert second['origine_tests']['fichiers'] == ['test_a.py'] and second['origine_tests']['status'] == 'passed'
 
 
+def test_an_original_measure_of_an_earlier_mission_is_not_run_again(tmp_path, monkeypatch):
+    (tmp_path / 'test_a.py').write_text('def test_x():\n    pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    failed = ['test_a.py::x']
+    supplied_commands(monkeypatch, {'status': 'failed', 'failed': failed}, {'status': 'failed', 'failed': failed})
+    first, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
+    earlier = {'id': 'precedente', 'tests': json.loads(json.dumps({'results': [first]}))}
+    monkeypatch.setattr(engine, '_others', lambda run: [earlier])
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': failed})
+    second, = engine._verify_in(None, grouped_run(), tmp_path, [APP], [], Control(), None)
+    assert len(seen) == 1 and second['deja_avant'] == failed
+    assert 'mesure déjà faite' in second['comparaisons'][0]
+
+
 def test_the_start_measure_shows_which_tests_the_original_version_did_not_load(tmp_path, monkeypatch):
     (tmp_path / 'test_a.py').write_text('def test_old():\n    pass\n', encoding='utf-8')
     listed = 'test_a.py::test_old\ntest_b.py::test_t\n\n2 tests collected in 0.01s\n'
