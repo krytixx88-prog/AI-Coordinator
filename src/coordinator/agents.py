@@ -1589,6 +1589,7 @@ class OpenCodeAgent(Agent):
 class OllamaAgent(Agent):
     id = 'ollama'
     label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
+    can_write = True
     local = True
     hosts = ('ollama.local',)
     routes = {'ollama.local': ('127.0.0.1', 11434)}

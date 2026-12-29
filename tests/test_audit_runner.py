@@ -395,3 +395,26 @@ def test_auto_checks_excludes_nested_enclosure_suites_only_on_self(tmp_path):
     assert "--ignore=tests/test_mxc.py" in adapted
 
     assert _adapt_pytest_for_enclosure(self_repo, cmd, enclosed=False) == cmd
+
+
+def test_local_ollama_search_replace_writer(tmp_path):
+    from agents import OllamaAgent
+    from orchestrator import _apply_local_search_replace
+
+    assert OllamaAgent.can_write is True
+    target = tmp_path / "src" / "demo.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("def compute(x):\n    return x + 1\n", encoding="utf-8")
+
+    reply = (
+        "Voici la correction :\n"
+        "Fichier: src/demo.py\n"
+        "<<<<<<< SEARCH\n"
+        "    return x + 1\n"
+        "=======\n"
+        "    return x * 2\n"
+        ">>>>>>> REPLACE\n"
+    )
+    patched = _apply_local_search_replace(tmp_path, reply)
+    assert patched == ["src/demo.py"]
+    assert "return x * 2" in target.read_text(encoding="utf-8")

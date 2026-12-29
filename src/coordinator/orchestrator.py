@@ -2830,15 +2830,15 @@ class Orchestrator:
                 if choice is None:
                     raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
                                     waiting={'level': level, 'write': mode == WRITE, **wanted}) from None
-            if choice is None and level > ECONOMY and kinds <= {'quota', 'unavailable'}:
+            if choice is None and level > ECONOMY and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
                 fb_choice, used_local_fb = self.pool.select_with_local_fallback(
                     level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
                 )
                 if used_local_fb and fb_choice is not None:
                     choice = fb_choice
                     prompt = (
-                        "Mode relais local autonome (quota cloud atteint) : traite ce lot de manière bornée, "
-                        "fichier par fichier, en vérifiant chaque modification par les tests locaux.\n\n" + prompt
+                        "Mode relais local autonome (quota cloud atteint) : traite ce lot de mani?re born?e, "
+                        "fichier par fichier, en v?rifiant chaque modification par les tests locaux.\n\n" + prompt
                     )
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
@@ -2901,6 +2901,9 @@ class Orchestrator:
                                     f'en {result.duration_s:.0f} s.')
                 if restore_settings(cwd, settings):
                     raise AgentError('invalid', 'Réglages Git de la copie modifiés : travail refusé, réglages remis.')
+                if mode == WRITE and getattr(agent, 'local', False):
+                    if patched := _apply_local_search_replace(cwd, result.text):
+                        self.runs.event(run_id, f'Patch local appliqué par {name} sur : {", ".join(patched)[:300]}')
                 if mode == WRITE and (gone := remove_asked(cwd, result.text)):
                     self.runs.event(run_id, f'Supprimés de la copie à la demande de {name} : {", ".join(gone)[:300]}')
                 if check is not None:
@@ -5287,3 +5290,28 @@ def _adapt_pytest_for_enclosure(folder, argv, enclosed: bool = True):
         if (Path(folder) / test_rel).is_file() and flag not in adapted and test_rel not in " ".join(adapted):
             adapted.append(flag)
     return adapted
+
+
+_SR_BLOCK = re.compile(
+    r"(?:Fichier|File)\s*:\s*`?([^\r\n`]+)`?\s*\r?\n+"
+    r"<<<<<<< SEARCH\r?\n([\s\S]*?)\r?\n=======\r?\n([\s\S]*?)\r?\n>>>>>>> REPLACE",
+    re.M,
+)
+
+def _apply_local_search_replace(cwd, text: str) -> list[str]:
+    """Deterministically apply SEARCH/REPLACE blocks returned by a local text-only model inside cwd."""
+    if not text or "<<<<<<< SEARCH" not in text:
+        return []
+    root = Path(cwd).resolve()
+    touched = []
+    for rel_raw, search_blk, replace_blk in _SR_BLOCK.findall(text):
+        rel = rel_raw.strip().lstrip("./\\")
+        target = (root / rel).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            continue
+        content = target.read_text(encoding="utf-8")
+        if search_blk in content:
+            target.write_text(content.replace(search_blk, replace_blk, 1), encoding="utf-8")
+            if rel not in touched:
+                touched.append(rel)
+    return touched
