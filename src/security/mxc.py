@@ -23,6 +23,9 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+_COORD_DIR = str(Path(__file__).resolve().parents[1] / 'coordinator')
+if _COORD_DIR not in sys.path:
+    sys.path.insert(0, _COORD_DIR)
 import relay
 
 VERSION = '1.3.0'

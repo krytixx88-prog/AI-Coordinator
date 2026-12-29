@@ -72,7 +72,7 @@ def _instantane(dossier: Path) -> tuple[list[str], dict[str, bytes]]:
 
 class DiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="ai_coord_disc_"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="ai_coord_disc_")).resolve()
         self.addCleanup(remove_tree, self.tmp)
 
     def test_git_project_discovery_is_read_only(self) -> None:

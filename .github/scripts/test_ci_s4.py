@@ -179,16 +179,20 @@ class NodeidHelperTests(unittest.TestCase):
     def test_run_recorder_preserves_failure_and_detects_teardown_error_and_duplicates(self):
         rec = pytest_nodeid_helper.RunRecorder()
         # Normal pass
+        rec.record_start('test_a.py::test_ok')
         rec.record_report('test_a.py::test_ok', 'setup', 'passed', 0.1)
         rec.record_report('test_a.py::test_ok', 'call', 'passed', 0.4)
         rec.record_report('test_a.py::test_ok', 'teardown', 'passed', 0.1)
         # Teardown error upgrades passed -> error
+        rec.record_start('test_a.py::test_td')
         rec.record_report('test_a.py::test_td', 'setup', 'passed', 0.1)
         rec.record_report('test_a.py::test_td', 'call', 'passed', 0.2)
         rec.record_report('test_a.py::test_td', 'teardown', 'failed', 0.1)
         # Setup skip
+        rec.record_start('test_a.py::test_skip')
         rec.record_report('test_a.py::test_skip', 'setup', 'skipped', 0.05)
-        # Duplicate call phase
+        # A second execution of the same item, not a subtest.
+        rec.record_start('test_a.py::test_ok')
         rec.record_report('test_a.py::test_ok', 'call', 'passed', 0.2)
 
         payload = rec.build_payload(group='shard-1', exit_code=1, pytest_s=2.0)
@@ -198,6 +202,31 @@ class NodeidHelperTests(unittest.TestCase):
         self.assertEqual(payload['nodeids']['test_a.py::test_skip']['outcome'], 'skipped')
         self.assertEqual(payload['duplicate_nodeids'], ['test_a.py::test_ok'])
         self.assertEqual(payload['outcomes'], {'passed': 1, 'failed': 0, 'errors': 1, 'skipped': 1})
+
+
+    def test_subtest_reports_do_not_count_as_duplicate_execution(self):
+        rec = pytest_nodeid_helper.RunRecorder()
+        nid = 'test_a.py::TestCases::test_subtests'
+        rec.record_start(nid)
+        rec.record_report(nid, 'setup', 'passed', 0.1)
+        for outcome in ('passed', 'failed', 'passed'):
+            rec.record_report(nid, 'call', outcome, 0.1)
+        rec.record_report(nid, 'teardown', 'passed', 0.1)
+        payload = rec.build_payload(group='shard-1', exit_code=1, pytest_s=1.0)
+        self.assertEqual(payload['unique_nodeid_count'], 1)
+        self.assertEqual(payload['nodeid_count'], 1)
+        self.assertEqual(payload['duplicate_nodeids'], [])
+        self.assertEqual(payload['nodeids'][nid]['outcome'], 'failed')
+
+    def test_duplicate_setup_skip_is_detected(self):
+        rec = pytest_nodeid_helper.RunRecorder()
+        nid = 'test_a.py::test_skip'
+        for _ in range(2):
+            rec.record_start(nid)
+            rec.record_report(nid, 'setup', 'skipped', 0.1)
+        payload = rec.build_payload(group='shard-1', exit_code=0, pytest_s=1.0)
+        self.assertEqual(payload['duplicate_nodeids'], [nid])
+        self.assertEqual(payload['nodeid_count'], 2)
 
 
 class MergeJunitTests(unittest.TestCase):
@@ -362,6 +391,37 @@ class MergeJunitTests(unittest.TestCase):
             self.assertTrue(summary['complete_coverage'])
             self.assertIn('shard-1', summary['failed_groups'])
             self.assertTrue(hist.is_file())
+            self.assertEqual(summary['failed_nodeids'], ['tests/test_s1.py::test_a[1.2]'])
+            self.assertTrue(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], ['tests/test_s1.py'])
+            self.assertEqual(summary['nodeid_results']['tests/test_s1.py::test_b'],
+                             [{'group': 'shard-1', 'outcome': 'passed'}])
+
+    def test_inconsistent_outcomes_are_not_accepted_for_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', 'failed'),
+                ('tests.test_s1', 'test_b', 'passed'),
+            ])
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+            self.assertTrue(any('junit_outcome_mismatch' in issue for issue in summary['incomplete_reports']))
+
+    def test_unexplained_nonzero_exit_is_not_a_test_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=2)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertTrue(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
 
 
 class WorkflowInvariantsTests(unittest.TestCase):

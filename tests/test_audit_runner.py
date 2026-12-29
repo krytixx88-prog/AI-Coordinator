@@ -166,3 +166,40 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(first['run_id'],last['run_id'])
             self.assertEqual((root/'README.md').read_bytes(),b'a'*100)
 
+
+
+def test_run_contract_heal_protects_mxc_and_heals(tmp_path):
+    import json
+    import pytest
+    from audit_runner import run_contract_heal
+
+    mxc_file = tmp_path / "mxc.py"
+    mxc_file.write_text("VERSION = '1.3.0'\n", encoding="utf-8")
+    with pytest.raises(PermissionError):
+        run_contract_heal(tmp_path, "mxc.py", lambda r, d: "{}",
+                          contract_prompt="Fix", verify_fn=lambda p: (True, ""))
+
+    app_file = tmp_path / "calc.py"
+    app_file.write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+
+    calls = []
+    def fake_provider(rules, data):
+        calls.append(data)
+        if len(calls) == 1:
+            patch = "<<<<<<< SEARCH\n    return a - b\n=======\n    return a * b\n>>>>>>> REPLACE"
+        else:
+            patch = "<<<<<<< SEARCH\n    return a * b\n=======\n    return a + b\n>>>>>>> REPLACE"
+        return json.dumps({"patch": patch})
+
+    def verify_fn(path):
+        ns = {}
+        exec(path.read_text(encoding="utf-8"), ns)
+        if ns["add"](2, 3) == 5:
+            return True, "OK"
+        return False, "AssertionError: 2 + 3 != 5"
+
+    res = run_contract_heal(tmp_path, "calc.py", fake_provider,
+                            contract_prompt="Corrige add", verify_fn=verify_fn, max_attempts=3)
+    assert res["verified"] is True
+    assert res["attempts"] == 2
+    assert "return a + b" in app_file.read_text(encoding="utf-8")

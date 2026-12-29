@@ -167,6 +167,7 @@ def merge_reports(
 
     observed_nodeids: set[str] = set()
     observed_counts: dict[str, int] = {}
+    nodeid_results: dict[str, list[dict]] = {}
     duplicate_nodeids: set[str] = set()
     file_durations: dict[str, float] = {}
     observed_files: set[str] = set()
@@ -241,10 +242,18 @@ def merge_reports(
             nodeids_map = {}
 
         group_files_seen: set[str] = set()
+        group_outcomes = dict.fromkeys(('passed', 'failed', 'error', 'skipped'), 0)
         for nid, meta in nodeids_map.items():
             if not isinstance(nid, str) or not isinstance(meta, dict):
                 group_issues.append('invalid_nodeid_entry')
                 continue
+            outcome = meta.get('outcome')
+            if not isinstance(outcome, str) or outcome not in group_outcomes:
+                group_issues.append('invalid_nodeid_outcome:' + nid)
+                outcome = 'unknown'
+            else:
+                group_outcomes[outcome] += 1
+            nodeid_results.setdefault(nid, []).append({'group': name, 'outcome': outcome})
             observed_counts[nid] = observed_counts.get(nid, 0) + 1
             if observed_counts[nid] > 1:
                 duplicate_nodeids.add(nid)
@@ -252,6 +261,8 @@ def merge_reports(
             rel_file = _nodeid_to_file(nid)
             observed_files.add(rel_file)
             group_files_seen.add(rel_file)
+            if rel_file not in assigned_files:
+                group_issues.append('unassigned_test_file:' + rel_file)
             try:
                 dur = max(0.0, float(meta.get('duration_s') or 0.0))
             except (TypeError, ValueError):
@@ -265,6 +276,10 @@ def merge_reports(
         total_executed_unique += len(nodeids_map)
         if junit_counts['tests'] != len(nodeids_map):
             group_issues.append(f"junit_count_mismatch:junit={junit_counts['tests']},executed={len(nodeids_map)}")
+        for outcome, junit_key in (('passed', 'passed'), ('failed', 'failed'),
+                                   ('error', 'errors'), ('skipped', 'skipped')):
+            if group_outcomes[outcome] != junit_counts[junit_key]:
+                group_issues.append(f'junit_outcome_mismatch:{outcome}')
         if assigned_files and len(nodeids_map) == 0:
             group_issues.append('empty_group_report')
         if executed.get('collection_errors'):
@@ -371,7 +386,25 @@ def merge_reports(
         and int(merged.get('errors') or 0) == 0
     )
 
+    failed_nodeids = sorted(
+        nid for nid, results in nodeid_results.items()
+        if any(result['outcome'] in ('failed', 'error') for result in results)
+    )
+    failure_groups = {
+        result['group'] for results in nodeid_results.values() for result in results
+        if result['outcome'] in ('failed', 'error')
+    }
+    # Candidate files are a diagnostic aid, not a sufficient validation plan.
+    # No targeted retry recommendation can be trusted after a coverage failure,
+    # an unexplained nonzero exit, or an unexpected file.
+    retry_candidates_reliable = complete_coverage and set(failed_groups) == failure_groups
+    retry_candidate_files = sorted({_nodeid_to_file(nid) for nid in failed_nodeids}) if retry_candidates_reliable else []
+
     summary = {
+        'nodeid_results': dict(sorted(nodeid_results.items())),
+        'failed_nodeids': failed_nodeids,
+        'retry_candidates_reliable': retry_candidates_reliable,
+        'retry_candidate_files': retry_candidate_files,
         'ok': ok,
         'mode': manifest['mode'],
         'total_runners_planned': manifest.get('total_runners_planned', len(planned_groups)),
@@ -390,11 +423,11 @@ def merge_reports(
         'unexpected_reports': unexpected_reports,
         'unreadable_reports': unreadable_reports,
         'incomplete_reports': incomplete_reports,
-        'missing_nodeids': missing_nodeids[:100],
+        'missing_nodeids': missing_nodeids,
         'missing_nodeids_total': len(missing_nodeids),
-        'unexpected_nodeids': unexpected_nodeids[:100],
+        'unexpected_nodeids': unexpected_nodeids,
         'unexpected_nodeids_total': len(unexpected_nodeids),
-        'duplicate_nodeids': sorted(duplicate_nodeids)[:100],
+        'duplicate_nodeids': sorted(duplicate_nodeids),
         'duplicate_nodeids_total': len(duplicate_nodeids),
         'missing_files': missing_files,
         'failed_groups': failed_groups,

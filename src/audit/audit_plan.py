@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from project_audit import inventory
 from audit_priority import prioritize, RankedSource
-from audit_segments import segment_source
+from audit_segments import segment_source, segment_python_ast
 
 INITIAL_ROLES = frozenset({'governance', 'contract', 'documentation'})
 
@@ -33,7 +33,7 @@ def build_plan(root, *, roles=INITIAL_ROLES):
             deferred.append(item)
     return AuditPlan(revision, tuple(selected), tuple(deferred), tuple(excluded))
 
-def iter_batches(root, plan, *, max_bytes=24000):
+def iter_batches(root, plan, *, max_bytes=24000, ast_aware=False):
     """Yield one bounded batch at a time; errors propagate, never disappear.
 
     Budget counts source bytes only, not serialized prompts or model tokens.
@@ -42,7 +42,8 @@ def iter_batches(root, plan, *, max_bytes=24000):
         raise ValueError('Invalid batch budget')
     current, used = [], 0
     for item in plan.selected:
-        for segment in segment_source(root, item.source, max_bytes=max_bytes):
+        segmenter = segment_python_ast if ast_aware else segment_source
+        for segment in segmenter(root, item.source, max_bytes=max_bytes):
             size = segment.end - segment.start
             if current and used + size > max_bytes:
                 yield tuple(current)

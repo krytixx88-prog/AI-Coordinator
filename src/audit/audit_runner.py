@@ -98,3 +98,99 @@ def _run_audit(root, checkpoint, provider, model_id, max_calls, max_bytes):
     return dict(run_id=run_id, revision=plan.revision, status=status,
                 calls=calls, completed=len(ids) - len(pending), total=len(ids),
                 deferred=len(plan.deferred), excluded=len(plan.excluded))
+
+
+DEFAULT_PROTECTED_FILES = frozenset({
+    'mxc.py', 'enclosure.py', 'enclosure_start.py', 'fiabilite.py', 'health.py'
+})
+
+
+def _apply_search_replace_blocks(source_text, response_text):
+    lines = response_text.splitlines()
+    blocks = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == '<<<<<<< SEARCH':
+            i += 1
+            search_lines = []
+            while i < len(lines) and lines[i].strip() != '=======':
+                search_lines.append(lines[i])
+                i += 1
+            if i >= len(lines):
+                break
+            i += 1
+            replace_lines = []
+            while i < len(lines) and lines[i].strip() != '>>>>>>> REPLACE':
+                replace_lines.append(lines[i])
+                i += 1
+            if i < len(lines) and lines[i].strip() == '>>>>>>> REPLACE':
+                blocks.append((chr(10).join(search_lines), chr(10).join(replace_lines)))
+        i += 1
+    if not blocks:
+        raise ValueError('Aucun bloc SEARCH/REPLACE valide detecte')
+    eol = chr(13) + chr(10) if chr(13) + chr(10) in source_text else chr(10)
+    updated = source_text.replace(chr(13) + chr(10), chr(10))
+    for search_block, replace_block in blocks:
+        if search_block not in updated:
+            raise ValueError('Bloc SEARCH introuvable dans le fichier cible')
+        updated = updated.replace(search_block, replace_block, 1)
+    return updated.replace(chr(10), eol)
+
+
+def run_contract_heal(workspace_copy, target_relpath, provider, *,
+                      contract_prompt, verify_fn, max_attempts=3,
+                      protected_names=DEFAULT_PROTECTED_FILES):
+    import ast
+    import json
+    from hashlib import sha256
+
+    if type(max_attempts) is not int or not 1 <= max_attempts <= 10:
+        raise ValueError('Invalid attempt budget')
+    root = Path(workspace_copy).resolve()
+    target = (root / target_relpath).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        raise ValueError('Cible hors de l espace de travail isole')
+    if target.name in protected_names:
+        raise PermissionError(f'Fichier protege MXC/Security non modifiable automatiquement : {target.name}')
+
+    original = target.read_text(encoding='utf-8')
+    seen_digests = {sha256(original.encode('utf-8')).hexdigest()}
+    feedback = ''
+    nl = chr(10)
+
+    for attempt in range(1, max_attempts + 1):
+        current_text = target.read_text(encoding='utf-8')
+        user_payload = (
+            f'Fichier cible : {target_relpath}{nl}{nl}'
+            f'Code actuel :{nl}```python{nl}{current_text}{nl}```{nl}'
+            + (f'{nl}Erreur objective precedente (a corriger) :{nl}{feedback}{nl}' if feedback else '')
+        )
+        raw_reply = provider(contract_prompt, user_payload)
+        try:
+            parsed = json.loads(raw_reply)
+            patch_text = parsed.get('patch') or parsed.get('content') or raw_reply
+        except Exception:
+            patch_text = raw_reply
+
+        try:
+            candidate = _apply_search_replace_blocks(current_text, patch_text)
+            if target.suffix.lower() == '.py':
+                ast.parse(candidate, filename=target.name)
+        except (ValueError, SyntaxError) as exc:
+            feedback = f'Echec validation statique : {type(exc).__name__}: {exc}'
+            continue
+
+        digest = sha256(candidate.encode('utf-8')).hexdigest()
+        if digest in seen_digests:
+            return {'status': 'oscillation_stopped', 'attempts': attempt, 'verified': False}
+        seen_digests.add(digest)
+
+        target.write_text(candidate, encoding='utf-8')
+        ok, proof_output = verify_fn(target)
+        if ok:
+            return {'status': 'verified', 'attempts': attempt, 'verified': True}
+        tail = nl.join(str(proof_output).splitlines()[-20:])
+        feedback = f'Echec de la preuve objective :{nl}{tail}'
+
+    target.write_text(original, encoding='utf-8')
+    return {'status': 'exhausted', 'attempts': max_attempts, 'verified': False}

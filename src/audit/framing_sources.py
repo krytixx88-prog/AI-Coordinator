@@ -1,4 +1,4 @@
-"""Read project evidence from committed Git objects, never execute project code.
+﻿"""Read project evidence from committed Git objects, never execute project code.
 
 Nothing here is specific to one project layout: candidate documents are found
 by their tracked name and ordered by generic role (route and priorities first,
@@ -460,6 +460,35 @@ PART_UTILE = 3000        # au-delà, ce qui touche à la demande, et la liste de
 def _mots(texte):
     plat = unicodedata.normalize('NFKD', texte.lower()).encode('ascii', 'ignore').decode()
     return {m[:7] for m in re.findall(r'[a-z0-9_]{4,}', plat)}
+
+
+def _compacter_python_ast(demande, texte, max_chars):
+    import ast
+    try:
+        tree = ast.parse(texte)
+    except SyntaxError:
+        return None
+    mots = _mots(demande)
+    lignes = texte.splitlines()
+    sortie = []
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            sortie.append('\n'.join(lignes[node.lineno - 1 : node.end_lineno]))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bloc = '\n'.join(lignes[node.lineno - 1 : node.end_lineno])
+            pertinent = bool(mots & _mots(node.name + ' ' + bloc[:600]))
+            if pertinent:
+                sortie.append(bloc)
+            else:
+                doc = ast.get_docstring(node)
+                sortie.append(lignes[node.lineno - 1])
+                if doc:
+                    sortie.append(f'    """{doc.splitlines()[0]}"""')
+                sortie.append('    ...')
+    compact = '\n'.join(sortie)
+    if len(compact) <= max_chars:
+        return compact + '\n[Extrait AST Python : symboles cibles complets, autres signatures conservees.]'
+    return None
 
 
 def utile_a(demande, texte, *, texte_entier=TEXTE_ENTIER, part_utile=PART_UTILE, max_titres=1200):

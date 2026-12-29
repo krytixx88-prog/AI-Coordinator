@@ -14,3 +14,13 @@ dist/
 !.env.example
 *.sqlite
 *.sqlite3
+
+# Résidus d'agents IA et bases locales
+.aider*
+*.sqlite
+*.db
+__pycache__/
+.pytest_cache/
+*.tmp
+*.bak
+data/

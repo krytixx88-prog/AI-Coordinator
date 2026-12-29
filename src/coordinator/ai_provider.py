@@ -1,4 +1,4 @@
-"""Real AI provider for framing: official OpenAI-compatible HTTP API, stdlib only.
+﻿"""Real AI provider for framing: official OpenAI-compatible HTTP API, stdlib only.
 
 The provider is a callable ``(rules, data) -> JSON text`` compatible with
 ``framing.analyze``. It performs exactly one bounded HTTP request and never
@@ -145,6 +145,7 @@ class OpenAICompatibleProvider:
         self._opener = opener or urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _NoRedirect()).open
         self.native_ollama = (opener is None if native_ollama is None else bool(native_ollama))
+        self._explicit_num_ctx = num_ctx is not None
         self.num_ctx = _bounded(
             num_ctx if num_ctx is not None else 4096, 512, 262144, 'num_ctx', True)
         self.num_predict = _bounded(
@@ -168,6 +169,33 @@ class OpenAICompatibleProvider:
 
     def structured(self, rules, data, schema):
         return self._complete(rules, data, schema)
+
+    def _effective_num_ctx(self, rules, data, schema=None):
+        """Compute minimal power-of-2 context window covering prompt + output without RAM spillover."""
+        if getattr(self, '_explicit_num_ctx', False):
+            return self.num_ctx
+        schema_text = json.dumps(schema, ensure_ascii=False) if schema is not None else ''
+        needed = estimate_tokens(rules) + estimate_tokens(data) + estimate_tokens(schema_text) + self.num_predict + 256
+        ctx = 2048
+        while ctx < needed and ctx < 262144:
+            ctx *= 2
+        return min(262144, max(2048, ctx))
+
+    def ollama_ps(self):
+        """Inspect loaded Ollama models via /api/ps to detect RAM spillover (size_vram < size)."""
+        native = self.base_url[:-3] if self.base_url.endswith('/v1') else self.base_url
+        req = urllib.request.Request(native + '/api/ps', method='GET')
+        try:
+            with self._opener(req, timeout=min(5.0, self.timeout_s)) as resp:
+                payload = json.loads(resp.read(65536).decode('utf-8'))
+        except Exception:
+            return {'available': False, 'models': [], 'vram_spillover': False}
+        models = payload.get('models') if isinstance(payload.get('models'), list) else []
+        spillover = any(
+            isinstance(m, dict) and (m.get('size_vram') or 0) < (m.get('size') or 0)
+            for m in models
+        )
+        return {'available': True, 'models': models, 'vram_spillover': spillover}
 
     def _complete(self, rules, data, schema=None):
         if (not isinstance(rules, str) or not isinstance(data, str)
@@ -260,7 +288,7 @@ class OpenAICompatibleProvider:
             'think': self.think,
             'options': {
                 'temperature': 0,
-                'num_ctx': self.num_ctx,
+                'num_ctx': self._effective_num_ctx(rules, data, schema),
                 'num_predict': self.num_predict,
                 **({'num_thread': self.num_thread} if self.num_thread is not None else {}),
             },
@@ -330,7 +358,7 @@ class OpenAICompatibleProvider:
             'input_tokens': envelope.get('prompt_eval_count'),
             'output_tokens': envelope.get('eval_count'),
             'prompt_tokens_estimated': estimate_tokens(rules) + estimate_tokens(data) + estimate_tokens(schema_text),
-            'num_ctx': self.num_ctx,
+            'num_ctx': body['options']['num_ctx'],
             'num_predict': self.num_predict,
             'model': envelope.get('model') or self.model,
             'duration_ms': round((envelope.get('total_duration') or 0) / 1_000_000, 3),

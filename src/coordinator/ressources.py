@@ -1,4 +1,4 @@
-"""The one referential of AI resources, shared by every project.
+﻿"""The one referential of AI resources, shared by every project.
 
 ``ressources_ia.json`` holds sourced, dated facts and nothing measured: suppliers, models,
 agents and ways to reach them are four separate lists that point to each other. The agents
@@ -17,7 +17,8 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-FICHIER = Path(__file__).resolve().parent / 'ressources_ia.json'
+_HERE = Path(__file__).resolve().parent
+FICHIER = _HERE / 'ressources_ia.json' if (_HERE / 'ressources_ia.json').exists() else _HERE.parents[1] / 'ressources_ia.json'
 ETATS = {'raccordee': 'Raccordées', 'raccordable': 'Raccordables avec votre accord',
          'etude': 'À étudier', 'incompatible': 'Incompatibles ou en double'}
 MODES = {'abonnement': 'Abonnement existant', 'gratuit': 'Gratuit, quota renouvelable', 'local': 'Sur ce PC, sans quota',

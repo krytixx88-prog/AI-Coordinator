@@ -79,3 +79,33 @@ class SegmentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     segment_source('.', source)
             git.assert_not_called()
+
+
+def test_segment_python_ast_keeps_target_and_skeleton(monkeypatch):
+    from types import SimpleNamespace
+    import audit_segments
+
+    sample = (
+        "import os\n\n"
+        "def helper_unused(x):\n"
+        "    '''Docstring helper.'''\n"
+        "    return x * 2\n\n"
+        "def target_worker(a, b):\n"
+        "    return a + b\n"
+    ).encode("utf-8")
+    oid = "a" * 40
+
+    def fake_git(root, *args):
+        if args[:2] == ("cat-file", "-s"):
+            return str(len(sample)).encode("ascii")
+        if args[:2] == ("cat-file", "blob"):
+            return sample
+        raise AssertionError(f"Unexpected git call: {args}")
+
+    monkeypatch.setattr(audit_segments, "_git", fake_git)
+    src = SimpleNamespace(path="src/demo.py", oid=oid, size=len(sample), exclusion=None)
+    segs = audit_segments.segment_python_ast(".", src, target_symbols={"target_worker"})
+    assert len(segs) == 1
+    assert "return a + b" in segs[0].text
+    assert "def helper_unused(x):" in segs[0].text
+    assert "return x * 2" not in segs[0].text

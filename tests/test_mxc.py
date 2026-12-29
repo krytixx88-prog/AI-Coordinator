@@ -306,7 +306,7 @@ def test_a_killed_application_leaves_no_enclosed_program_and_its_folder_goes_at_
     sign.write_text('JETON-TEMOIN')
     loop = "import os,time\nprint(open(%r).read())\nwhile 1:\n open('vie.txt','a').write('x'); time.sleep(.1)" % str(sign)
     app = f"""import sys
-sys.path[:0] = [{str(Path(mxc.__file__).parent)!r}]
+sys.path[:0] = {sys.path!r}
 from pathlib import Path
 import mxc, test_mxc
 mxc.HOME = Path({str(mxc.HOME)!r})

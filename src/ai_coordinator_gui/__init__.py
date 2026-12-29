@@ -1,4 +1,4 @@
-﻿"""Interface graphique native Windows (PySide6) V0.3 d'AI Coordinator.
+"""Interface graphique native Windows (PySide6) V0.3 d'AI Coordinator.
 
 PrÃ©serve intÃ©gralement les acquis fonctionnels V0.1/V0.2 avec l'identitÃ©
 graphite mate validÃ©e, la divulgation progressive et la sÃ©paration stricte

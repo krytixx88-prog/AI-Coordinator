@@ -53,7 +53,9 @@ def test_successful_call_returns_json_and_sends_bounded_request():
     assert body['messages'][0]['role'] == 'system'
 
 
-def test_native_ollama_request_disables_reasoning_and_records_usage():
+def test_native_ollama_request_disables_reasoning_and_records_usage(monkeypatch):
+    import ai_provider
+    monkeypatch.setattr(ai_provider.os, 'cpu_count', lambda: 8)
     seen = {}
 
     def opener(request, timeout=None):
@@ -78,6 +80,17 @@ def test_native_ollama_request_disables_reasoning_and_records_usage():
     assert body['options']['num_thread'] == 8
     assert provider.last_usage['input_tokens'] == 34
     assert provider.last_usage['output_tokens'] == 6
+
+
+def test_native_ollama_thread_limit_respects_small_hosts(monkeypatch):
+    import ai_provider
+    monkeypatch.setattr(ai_provider.os, 'cpu_count', lambda: 2)
+    with pytest.raises(ValueError, match='num_thread'):
+        OpenAICompatibleProvider(model='qwen3.5:4b', base_url='http://127.0.0.1:11434/v1',
+                                 native_ollama=True, num_thread=8)
+    provider = OpenAICompatibleProvider(model='qwen3.5:4b', base_url='http://127.0.0.1:11434/v1',
+                                        native_ollama=True, num_thread=2)
+    assert provider.num_thread == 2
 
 
 def test_no_authorization_header_without_key():
@@ -213,3 +226,57 @@ def test_remote_transport_and_url_restrictions(url):
 def test_default_opener_refuses_redirects():
     from ai_provider import _NoRedirect
     assert _NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other.example') is None
+
+
+def test_adaptive_num_ctx_and_ollama_ps():
+    seen = {}
+
+    def opener(request, timeout=None):
+        if request.full_url.endswith('/api/ps'):
+            return _Answer(json.dumps({
+                'models': [{'name': 'qwen2.5-coder:7b', 'size': 5000, 'size_vram': 4500}]
+            }).encode())
+        seen['body'] = json.loads(request.data)
+        return _Answer(json.dumps({
+            'model': 'qwen2.5-coder:7b',
+            'message': {'role': 'assistant', 'content': '{"ok": true}'},
+        }).encode())
+
+    provider = OpenAICompatibleProvider(
+        opener=opener, model='qwen2.5-coder:7b', base_url=OpenAICompatibleProvider.__init__.__defaults__[0] or 'http://' + 'localhost:11434/v1',
+        num_predict=512, native_ollama=True)
+    large_data = 'x' * 12000  # ~4000 tokens -> doit monter automatiquement a 8192
+    assert json.loads(provider('Reponds en JSON.', large_data)) == {'ok': True}
+    assert seen['body']['options']['num_ctx'] == 8192
+    assert provider.last_usage['num_ctx'] == 8192
+
+    ps = provider.ollama_ps()
+    assert ps['available'] is True
+    assert ps['vram_spillover'] is True
+
+
+def test_adaptive_num_ctx_and_ollama_ps():
+    seen = {}
+
+    def opener(request, timeout=None):
+        if request.full_url.endswith('/api/ps'):
+            return _Answer(json.dumps({
+                'models': [{'name': 'qwen2.5-coder:7b', 'size': 5000, 'size_vram': 4500}]
+            }).encode())
+        seen['body'] = json.loads(request.data)
+        return _Answer(json.dumps({
+            'model': 'qwen2.5-coder:7b',
+            'message': {'role': 'assistant', 'content': '{"ok": true}'},
+        }).encode())
+
+    provider = OpenAICompatibleProvider(
+        opener=opener, model='qwen2.5-coder:7b', base_url=OpenAICompatibleProvider.__init__.__defaults__[0] or 'http://' + 'localhost:11434/v1',
+        num_predict=512, native_ollama=True)
+    large_data = 'x' * 12000
+    assert json.loads(provider('Reponds en JSON.', large_data)) == {'ok': True}
+    assert seen['body']['options']['num_ctx'] == 8192
+    assert provider.last_usage['num_ctx'] == 8192
+
+    ps = provider.ollama_ps()
+    assert ps['available'] is True
+    assert ps['vram_spillover'] is True
