@@ -24,7 +24,7 @@ jobs:
 
     env:
       QT_QPA_PLATFORM: offscreen
-      PYTHONPATH: src;executor/src;.
+      PYTHONPATH: src;executor/src;qualification;.
 
     steps:
       - uses: actions/checkout@v4
@@ -40,3 +40,4 @@ jobs:
 
       - name: Tests
         run: python -m pytest --import-mode=importlib -q --tb=short
+
