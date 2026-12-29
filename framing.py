@@ -302,7 +302,18 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             except Exception:
                 pass
 
+    from agents import verifier_cout
+    from reflection import _AgentProvider, voeu_cadrage
+
+    # Adapter-backed reflection already resolved the clicked choice and checks the final relay.
+    direct = not isinstance(provider, _AgentProvider)
+    if direct:
+        inherited, _ = voeu_cadrage(store, project_id, idea, parent_id)
+        gratuit = 'exigence' if 'exigence' in (inherited, gratuit) else inherited or gratuit or ''
+
     def request(rules):
+        if direct:
+            verifier_cout(provider, gratuit)
         structured = getattr(provider, 'structured', None)
         raw = structured(rules, data, schema) if callable(structured) else provider(rules, data)
         if not isinstance(raw, str):

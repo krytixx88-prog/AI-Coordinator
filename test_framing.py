@@ -167,3 +167,30 @@ def test_walls_met_while_framing_are_blamed_on_nobody(world):  # noqa: F811
         reflect(world.store, world.project, world.root, 'Ma demande', pool)
     assert cut.value.kind == 'walls' and set(seen) == {'coord'} and pool.status('coord').ready
     assert world.store.framings(world.project) == []
+
+
+def test_direct_provider_checks_saved_cost_on_each_attempt(project):
+    store, project_id = project
+    class Provider:
+        subscription = False
+        calls = 0
+
+        def structured(self, *_):
+            self.calls += 1
+            self.subscription = True
+            return '{}'
+
+    provider = Provider()
+    with pytest.raises(AgentError, match='IA gratuite'):
+        analyze(store, project_id, 'Uniquement des IA gratuites.', {}, [], provider, repair=True)
+    assert provider.calls == 1
+    assert not store.framings(project_id)
+
+
+def test_unknown_direct_provider_cannot_spend_after_restart(project):
+    store, project_id = project
+    key = store.add_framing(project_id, 'Objectif', json.loads(response()), gratuit='exigence')
+    store.decide_framing(key, 'correction', 'Utilisateur', 'Continue.')
+    with pytest.raises(AgentError, match='IA gratuite'):
+        analyze(Store(store.path), project_id, 'Continue.', {}, [], lambda *_: pytest.fail('appel'),
+                parent_id=key, gratuit='')

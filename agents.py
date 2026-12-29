@@ -848,10 +848,14 @@ def appliquer_voeu(precedent, message, choix=None):
     return '' if lecture == 'leve' else lecture or precedent
 
 
-def appel_autorise(agent, gratuit, *args, **kwargs):
+def verifier_cout(agent, gratuit):
     """Last check on the actual adapter, including relays, before it can spend anything."""
     if gratuit_strict(gratuit) == 'exigence' and getattr(agent, 'subscription', None) is not False:
         raise AgentError('unavailable', EXIGENCE + 'en attente d’une IA gratuite autorisée.')
+
+
+def appel_autorise(agent, gratuit, *args, **kwargs):
+    verifier_cout(agent, gratuit)
     return agent.run(*args, **kwargs)
 
 

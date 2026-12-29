@@ -2034,6 +2034,15 @@ Distinguer par un libellé et une icône les réussites, avertissements non bloq
 **Cas à rejouer localement sans IA.** Les captures montrent d’abord 26 tests détectés, puis 37 tests fonctionnels et 2 tests d’interface ciblés réussis. La compilation réussit. L’exécution complète de `test_method.py` et Ruff échouent. Une remarque Ruff est signalée comme préexistante. L’origine des autres échecs reste à établir. Vérifier que la synthèse distingue détection et exécution, conserve les résultats mixtes et n’annonce ni correction ni blocage sans preuve. Vérifier aussi les transitions vers une correction automatique, une poursuite avec avertissement et une décision requise.
 
 
+### Consolidation sur le témoin 40c2928
+
+- **Q-I, cadrage direct.** Deux régressions reproduites sur le témoin avec des fournisseurs simulés. Le fournisseur dont le coût changeait recevait la tentative de réparation. Après réouverture de la base, un fournisseur sans coût connu recevait la demande malgré l’interdiction enregistrée. Sur 08a298e, les deux appels sont refusés avant envoi et les 19 essais de cadrage passent (4,42 s).
+- **Q-C/F/G, essais techniques.** Six cas ciblés passent (15,24 s) pour les lots indépendants, la réouverture, l’attente dans la file et le rapport de mission sans commande. Le rapport Markdown garde le verdict visible et regroupe les étapes, fichiers et résumés dans une section dépliable. Le clic dans la version installée reste à qualifier.
+- **S2c, branche Copilot.** Sur 11 lectures de la vue Agents avec un agent simulé, le même essai compte 22 lectures d’observations sur 63e3e60, contre 11 sur 6798029. Durée médiane à chaud du service sur ce PC (10 lectures) de 1,427 à 1,204 ms. Trois contrôles de réutilisation et de reprise passent sur 6798029 (9,40 s). Aucun gain de durée de mission mesuré.
+- **M4, branche Claude.** Les 14 cas du contrôle préalable passent sur e227cf8 (0,07 s). La mise à jour, la restauration et la reprise après installation restent à démontrer ensemble.
+- **Qualification opérationnelle.** Les preuves ci-dessus sont techniques. La démonstration Q-A à Q-I exige encore un objectif réellement enchaîné, un relais réel, une livraison sans Claude ni Codex et le relevé des gestes et consommations sur la même exécution.
+
+
 ### P0 — file, reprise et choix des tests sur la base ec867a1
 
 | Situation reproduite | Avant | Après |
