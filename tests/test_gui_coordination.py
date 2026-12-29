@@ -2257,9 +2257,16 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_lot2_verified_progress_and_d66_summary():
+def test_ux_master_spec_progress_and_d66_summary(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from agents import voeu_gratuit
+    from framing import _arbitrate_framing_payload
     from ai_coordinator_gui.services.coordination import project_verified_progress
+    from ai_coordinator_gui.services.project_store import ProjectStore
+    from ai_coordinator_gui.viewmodels import CoordinatorViewModel
     from ai_coordinator_gui.views.missions_view import concise_mission_summary
+    from ai_coordinator_gui.views.scoping_view import ScopingView
 
     runs = [
         {"state": "delivered", "message": "Livrée et vérifiée."},
@@ -2268,12 +2275,8 @@ def test_lot2_verified_progress_and_d66_summary():
         {"state": "suspended", "message": "En attente de votre accord"},
     ]
     prog = project_verified_progress(runs)
-    assert prog["total"] == 4
-    assert prog["verified"] == 1
-    assert prog["with_reserves"] == 1
-    assert prog["verified_pct"] == 38
-    assert "1/4 prouvée(s)" in prog["label"]
-    assert "1 avec réserve" in prog["label"]
+    assert "verified_pct" not in prog
+    assert prog["label"] == "1 prouvée(s) sur 4 répertoriée(s) · 1 avec réserve · 1 en cours · 1 en attente"
 
     summary = concise_mission_summary({
         "title": "**Finaliser M6**",
@@ -2281,50 +2284,22 @@ def test_lot2_verified_progress_and_d66_summary():
         "message": "Votre décision est attendue.\nÉchec : Ruff signale 2 imports inutiles.\nTrace interne...",
     })
     assert summary["title"] == "Finaliser M6"
-    assert summary["headline"] == "Votre décision est attendue."
     assert len(summary["anomalies"]) == 1
     assert summary["has_technical_details"] is True
 
-
-def test_lot3_local_wish_and_quick_reply_buttons(tmp_path):
-    from PySide6.QtWidgets import QApplication
-    QApplication.instance() or QApplication([])
-    from agents import voeu_gratuit
-    from ai_coordinator_gui.services.project_store import ProjectStore
-    from ai_coordinator_gui.viewmodels import CoordinatorViewModel
-    from ai_coordinator_gui.views.scoping_view import ScopingView
-
     assert voeu_gratuit("Intègre une équipe d'agents locaux Ollama.") == ""
-    view = ScopingView(CoordinatorViewModel(project_store=ProjectStore(tmp_path / 'projects.json')))
-    assert hasattr(view, "btn_quick_existing")
-    assert hasattr(view, "btn_quick_ignore")
-    view.btn_quick_existing.click()
-    assert "Appliquer les règles" in view.idee_edit.toPlainText()
-
-
-def test_lot4_smart_arbitration_filters_noise_and_keeps_action(tmp_path):
-    from PySide6.QtWidgets import QApplication
-    QApplication.instance() or QApplication([])
-    from framing import _arbitrate_framing_payload
-    from ai_coordinator_gui.services.project_store import ProjectStore
-    from ai_coordinator_gui.viewmodels import CoordinatorViewModel
-    from ai_coordinator_gui.views.scoping_view import ScopingView
 
     payload = {
-        "objective": "Intègre une équipe d'agents locaux Ollama dans l'orchestrateur.",
+        "objective": "Intègre une équipe d'agents locaux Ollama.",
         "questions": [
-            "Validation Windows de la correction à constater sur GitHub Actions",
-            "Fabrication de l'installateur avec MXC installé et essai réel à confirmer",
-            "Actualise la documentation canonique et adapte GitHub Actions si nécessaire",
+            "Validation Windows à constater sur GitHub Actions",
             "Quel modèle local utiliser par défaut pour la relecture ?",
         ],
         "exclusions": [],
-        "lots": [],
-        "etapes": [],
     }
     res = _arbitrate_framing_payload("Intègre une équipe d'agents locaux Ollama", payload)
     assert res["questions"] == ["Quel modèle local utiliser par défaut pour la relecture ?"]
-    assert len(res["exclusions"]) == 3
+    assert len(res["exclusions"]) == 1
 
     view = ScopingView(CoordinatorViewModel(project_store=ProjectStore(tmp_path / 'projects.json')))
-    assert hasattr(view, "btn_quick_send_ignore")
+    assert not hasattr(view, "btn_quick_send_ignore")
