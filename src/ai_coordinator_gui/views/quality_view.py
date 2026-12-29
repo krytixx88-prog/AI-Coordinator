@@ -33,6 +33,7 @@ from ..widgets.status_badge import StatusBadge
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 from .missions_view import duration_text, live_text
+from .scoping_view import sans_balises
 
 
 class QualityView(QWidget):
@@ -546,11 +547,11 @@ class QualityView(QWidget):
         if errors:
             note_lines.append("Points d'erreur :")
             for err in errors:
-                note_lines.append(f"  · {err}")
+                note_lines.append(f"  · {sans_balises(str(err))}")
         if warnings:
             note_lines.append("Avertissements :")
             for warn in warnings:
-                note_lines.append(f"  · {warn}")
+                note_lines.append(f"  · {sans_balises(str(warn))}")
         if note_lines:
             self.summary_notes.setText("\n".join(note_lines))
             self.summary_notes.setVisible(True)

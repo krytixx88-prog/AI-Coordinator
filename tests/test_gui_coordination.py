@@ -158,6 +158,25 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(any(t.endswith("Aucune décision supplémentaire.") for t in textes))
         self.view._afficher()
 
+    def test_d66_les_textes_ia_s_affichent_sans_marques_markdown(self) -> None:
+        from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        self.questions = []
+        self.envoyer("Rends add plus claire")
+        payload = self.view._dernier["payload"]
+        payload["objective"] = "## Objectif\n**Clarifier** `add`"
+        payload["proposal"] = ["- Réécrire **add**", "1. Vérifier [la doc](https://exemple.test)"]
+        page = QWidget()
+        self.addCleanup(page.deleteLater)
+        self.view._proposition(QVBoxLayout(page), self.view._dernier, self.vm.coordination)
+        textes = [w.text() for w in page.findChildren(QLabel)]
+        self.assertTrue(any("Objectif\nClarifier add" in t for t in textes), textes)
+        self.assertTrue(any("• Réécrire add" in t for t in textes), textes)
+        self.assertTrue(any("Vérifier la doc" in t for t in textes), textes)
+        for t in textes:
+            self.assertNotIn("**", t)
+            self.assertNotIn("`", t)
+            self.assertNotIn("](https://", t)
+
     def test_la_page_garde_les_memes_reperes_de_la_saisie_a_la_reponse(self) -> None:
         view, etat = self.view, lambda: next((r.text() for r in self.view._reperes if "border" in r.styleSheet()), "")
         self.assertEqual((etat(), view.saisie_titre.text()), ("1. Votre demande", "Votre demande"))

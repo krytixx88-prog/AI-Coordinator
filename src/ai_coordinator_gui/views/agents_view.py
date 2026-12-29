@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .scoping_view import sans_balises
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
@@ -30,7 +31,7 @@ STATES = {"ready": ("Disponible", "status_ok"), "quota": ("Quota épuisé", "sta
 
 
 def _texte(value: str, role: str = "") -> QLabel:
-    label = QLabel(value)
+    label = QLabel(sans_balises(value))
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     if role:
@@ -238,7 +239,7 @@ class AgentsView(QWidget):
             def done(result: object) -> None:
                 self._agents = []
                 self.recharger()
-                self.message.setText(f"{agent['label']} : {result['text']}")
+                self.message.setText(f"{agent['label']} : {sans_balises(str(result['text']))}")
             self._runner.start(lambda: service.verify_agent(agent["id"]), done, self._echec)
             return
         if QMessageBox.question(

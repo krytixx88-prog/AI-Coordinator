@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .politique_ia import PolitiqueIA
+from .scoping_view import sans_balises
 from ..models import ProjectHomeSummary
 from ..theme import PALETTE, presentation, sens_situation
 from ..widgets.action_card import ActionCard, CardGrid
@@ -457,7 +458,7 @@ class DashboardView(QWidget):
                 widget.hide()
             return
         tree, runs = data["structure"], data["runs"]
-        self.objective.setText(tree["vision"] or self._description
+        self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
                                    "Objectif non défini : il s'établit avec les fondations du projet."))
         self.next_label.show()
@@ -539,7 +540,7 @@ class DashboardView(QWidget):
             path = self.hero_subtitle.text().split("  ·  ")[-1]
             self.hero_subtitle.setText(f"{base['branch']}  ·  {path}")
             self.branch_mark.show()
-        full = tree["vision"] or project
+        full = sans_balises(tree["vision"] or project or "")
         self.objective.setText(short(full, 120) if full else self.objective.text())
         said, seen = [("Objectif", tree["vision_full"] or project), ("Nature", base["nature"]),
                       ("Présentation du README", base["readme"])], set()
@@ -565,7 +566,7 @@ class DashboardView(QWidget):
             inside.setSpacing(12)
             title = label(name, "muted", wrap=False)
             title.setFixedWidth(150)
-            said = label(("Manque : " if state == "manque" else "À voir : " if state == "ecart" else "") + text, "subtitle")
+            said = label(("Manque : " if state == "manque" else "À voir : " if state == "ecart" else "") + sans_balises(text), "subtitle")
             if state in self.TONES:
                 said.setStyleSheet(f"color: {PALETTE[self.TONES[state]]};")
             said.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

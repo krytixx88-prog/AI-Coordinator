@@ -18,6 +18,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import chiffres, vider
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
+from .scoping_view import sans_balises
 from .workspace_dialogs import DATA, _label, _tree
 
 DECISIONS = {"valide": "Autorisé", "rejete": "Refusé", "candidat": "À décider", "evalue": "À décider"}
@@ -230,10 +231,10 @@ class CatalogView(QWidget):
             row = QTreeWidgetItem([
                 tool["nom"], place(tool),
                 DECISIONS[tool["decision_utilisateur"]] + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
-                presence(tool), tool["usage"] or ""])
+                presence(tool), sans_balises(tool["usage"] or "")])
             row.setData(0, DATA, tool)
-            row.setToolTip(1, tool["analyse"])
-            row.setToolTip(4, tool["usage"] or "")
+            row.setToolTip(1, sans_balises(tool["analyse"] or ""))
+            row.setToolTip(4, sans_balises(tool["usage"] or ""))
             for column, tone in ((1, PERTINENCE.get(tool["pertinence"])), (3, "status_ok" if tool["present"] else "text_muted")):
                 row.setForeground(column, QColor(PALETTE[tone or "text_muted"]))
             self.tree.addTopLevelItem(row)
@@ -307,13 +308,13 @@ class CatalogView(QWidget):
             self.details.setText("")
             self.advice.setText("")
             return
-        self.advice.setText(f"{tool['nom']} · {conseil(tool)}")
-        seen, lines = tool["veille"], [f"{place(tool)}. {tool['analyse']}", *([] if tool.get("automatique") else [f"Efficacité : {efficacite(tool)}."])]
+        self.advice.setText(f"{tool['nom']} · {sans_balises(conseil(tool))}")
+        seen, lines = tool["veille"], [f"{place(tool)}. {sans_balises(tool['analyse'] or '')}", *([] if tool.get("automatique") else [f"Efficacité : {efficacite(tool)}."])]
         if study:
-            lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", study["texte"]]
-            lines += [f"{CRITERIA.get(key, key)} : {value['justification']}" for key, value in study["criteres"].items()]
+            lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", sans_balises(study["texte"] or "")]
+            lines += [f"{CRITERIA.get(key, key)} : {sans_balises(value['justification'] or '')}" for key, value in study["criteres"].items()]
         if tool["change"]:
-            lines += ["", "Depuis votre décision : " + " ; ".join(tool["change"]) + "."]
+            lines += ["", "Depuis votre décision : " + sans_balises(" ; ".join(tool["change"])) + "."]
         lines += ["", f"Votre décision : {DECISIONS[decision].lower()}" + (f" ({tool['raison']})" if decision in ("valide", "rejete") and tool["raison"] else ""),
                   f"Sur ce PC : {'présent' if tool['present'] else 'absent'}" + (f", version {tool['version_installee']}" if tool["version_installee"] else "")
                   + (f" · version publiée : {seen['version_observee']}" if seen.get("version_observee") else ""),
