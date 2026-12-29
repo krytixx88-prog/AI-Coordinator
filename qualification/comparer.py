@@ -42,7 +42,7 @@ SORTIE_MAX = 1500           # fin de sortie gardée par passage dans le résumé
 
 # Défauts semés dans le clone de ce dépôt : un remplacement unique chacun, et les essais connus qui doivent échouer.
 DEFAUTS = (
-    {'nom': 'nom JUnit d’un essai', 'fichier': 'groupes.py',
+    {'nom': 'nom JUnit d’un essai', 'fichier': 'src/security/groupes.py',
      'avant': "names[0].replace('/', '.')", 'apres': "names[0].replace('/', '_')",
      'essais': ['tests/test_groupes.py::test_the_junit_name_of_a_test_follows_pytest']},
     {'nom': 'dossier temporaire de l’enceinte', 'fichier': 'src/security/enclosure.py',
