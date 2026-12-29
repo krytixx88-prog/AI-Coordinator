@@ -537,7 +537,8 @@ def test_a_documentation_counts_only_through_the_code_that_reads_it(tmp_path):
     assert unused['portee'] == 'liees' and unused['tests'] == [] and 'documentation' in unused['raison']
     assert orchestrator.choisir_tests(root, ['guide.md'])['tests'] == ['test_lecteur.py']
     assert orchestrator.choisir_tests(root, ['calc.py', 'notes.md'])['tests'] == ['test_calc.py', 'test_other.py']
-    assert orchestrator.choisir_tests(root, []) == {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
+    assert orchestrator.choisir_tests(root, [])['portee'] == 'entiere'
+    assert orchestrator._diff_choice(root, '') == {'portee': 'liees', 'tests': [], 'raison': 'Aucun fichier modifié : aucun test à lancer.'}
 
 
 def test_documentation_counts_only_for_the_path_actually_named(tmp_path):
@@ -1509,3 +1510,51 @@ def test_a_personal_command_is_kept_and_never_hides_the_tests_of_the_change(tmp_
     results = verify(engine, run, root)
     assert [argv for _, argv in seen] == [command, *([[*SUGGEREE, '--rootdir=.', *added]] if added else [])]
     assert run['commands'] == [command] and len(results) == len(seen)
+
+
+def test_launcher_compares_real_git_trees_before_reusing_a_selection(tmp_path, monkeypatch):
+    from test_orchestrator import sh
+
+    root = tree(tmp_path, PROJET)
+    sh(root, 'init')
+    sh(root, 'add', '.')
+    sh(root, 'commit', '-m', 'base')
+    base = sh(root, 'rev-parse', 'HEAD')
+    sh(root, 'commit', '--allow-empty', '-m', 'identique')
+    engine, run = selection_engine(root)
+    del engine._git  # use Git in the private repository
+    run.update(head_sha=sh(root, 'rev-parse', 'HEAD'), base_sha=base)
+    scans = []
+    read = orchestrator._read_project
+    monkeypatch.setattr(orchestrator, '_read_project', lambda *args: scans.append(1) or read(*args))
+    engine._start_selection(run, PREVISION, root)
+    assert run['tools']['selection']['portee'] != 'entiere'
+    assert len(scans) == 1  # forecast only, an empty Git diff needs no second scan
+    run['base_sha'] = 'missing-revision'
+    engine._start_selection(run, PREVISION, root)
+    assert run['tools']['selection']['portee'] == 'entiere'
+
+
+@pytest.mark.parametrize('retry', [True, False], ids=['interrupted', 'environment-changed'])
+def test_verified_empty_diff_cannot_cancel_a_required_recheck(world, monkeypatch, retry):
+    chain, key = world(Writer())
+    run = world.runs.run(key)
+    world.runs.update_run(key, tests={'commit': run['head_sha'], 'results': [], 'reprise': retry})
+    monkeypatch.setattr(chain, '_moved', lambda run: '' if retry else 'environnement changé')
+    launches = []
+    monkeypatch.setattr(chain, '_verify', lambda run, *_: launches.append(run['id']) or [])
+    chain._test(key, orchestrator.Control())
+    assert launches == [key]
+
+
+def test_final_launcher_widens_if_git_evidence_disappears(world, monkeypatch):
+    chain, key = world(Writer())
+    tools = {'commandes_personnelles': False, 'selection': {
+        'portee': 'liees', 'raison': 'Prévision du lot', 'tests': ['test_calc.py']}}
+    world.runs.update_run(key, tools=tools, head_sha='missing-revision')
+    monkeypatch.setattr(chain, '_repo', lambda _: world.root)
+    launches = []
+    monkeypatch.setattr(chain, '_verify', lambda run, *_: launches.append(run['tools']['selection']['portee']) or [])
+    chain._test(key, orchestrator.Control())
+    assert launches == ['entiere']
+    assert world.runs.run(key)['tools']['selection']['portee'] == 'entiere'
