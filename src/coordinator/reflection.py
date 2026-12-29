@@ -405,7 +405,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     else:
         sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(idea, texte)
                    for nom, texte in donnees['sources'].items()}
-    if niveau_operation is not None and not surveyed:
+    if niveau_operation is not None and niveau_operation < ADVANCED:
         from exigences import SURETE
         if any(SURETE.search(reference + ' ' + texte) for reference, texte in sources.items()):
             raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
