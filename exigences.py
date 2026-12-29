@@ -266,10 +266,12 @@ def inventaire(root, *, attendus=(), cadrages=()):
 
 
 def lots(elements, limite=LOT_MAX):
-    """Whole sections together as far as they fit, in document order."""
+    """Whole sections together as far as they fit, in document order and at one sensitivity level."""
     groupes, sortie, place = [], [], 0
     for e in elements:
-        if groupes and groupes[-1][0]['source'] == e['source'] and groupes[-1][0]['section'] == e['section']:
+        sensible = bool(SURETE.search(e['section'] + ' ' + e['texte']))
+        if (groupes and groupes[-1][0]['source'] == e['source'] and groupes[-1][0]['section'] == e['section']
+                and bool(SURETE.search(groupes[-1][-1]['section'] + ' ' + groupes[-1][-1]['texte'])) == sensible):
             groupes[-1].append(e)
         else:
             groupes.append([e])
@@ -479,7 +481,7 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
         nonlocal appels
         reference = '\n'.join([*(f'{k} {t[:240]}' for k, t in connus.items()), *(f'{k} {n["texte"]}' for k, n in nouveaux.items())])
         donnees = json.dumps({'reference': reference, 'enonces': texte_lot(lot, numeros), **plus}, ensure_ascii=False)
-        empreinte = hashlib.sha256((regles + donnees).encode()).hexdigest()
+        empreinte = hashlib.sha256((regles + '\0' + str(fort) + '\0' + donnees).encode()).hexdigest()
         if empreinte not in memoire:
             memoire[empreinte] = demander(regles, donnees, SCHEMA, fort)
             appels += 1
@@ -487,7 +489,8 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
                 keep(path, memoire)
         return appliquer(memoire[empreinte], lot, numeros, registre, nouveaux, connus)
     for lot in lots(elements):
-        contradictions += poser(REGLES, lot, False)
+        sensible = any(SURETE.search(e['section'] + ' ' + e['texte']) for e in lot)
+        contradictions += poser(REGLES, lot, sensible)
     textes = {**connus, **{k: n['texte'] for k, n in nouveaux.items()}, **{e['cle']: e['texte'] for e in elements}}
     premier = doutes(elements, registre, textes)
     a_revoir = [e for e in elements if e['cle'] in premier]

@@ -359,3 +359,5 @@ Le lot 4 relie les exigences aux éléments de Structure. Le lot 5 ajoute les sc
 ## Consolidation rc8 vers developpement — 29 décembre 2026
 
 Base vérifiée : `developpement` est un ancêtre de `livraison/autonomie-rc8`; rc8 ajoute 17 commits, dont les ressources universelles et leurs correctifs déjà intégrés. Les correctifs d'audit d'orchestration (`audit/orchestration`) ont été testés sur cette base : `test_audit_analysis.py`, `test_audit_checkpoint.py`, `test_audit_plan.py`, `test_audit_runner.py` — 28 réussis et 9 sous-tests réussis. Validation ciblée seulement; suite complète et intégration finale restent à vérifier.
+
+Le lot de cadrage adaptatif de `krytixx88-prog-simplification-decisionnelle-lot-1` est intégré après le scénario de reprise documentaire libre, avec agents économiques simulés, refus sensible et couverture suivie. Après intégration sur rc8 : `test_exigences.py`, `test_cadrage_adaptatif.py`, `test_framing.py`, `test_framing_sources.py` — 77 réussis. Aucun appel IA réel ni dépense; suite complète et qualification réelle non effectuées.

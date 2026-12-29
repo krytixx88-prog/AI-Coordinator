@@ -58,11 +58,11 @@ def test_a_dropped_protection_is_questioned_then_kept(tmp_path):
 
     def demander(regles, donnees, schema, fort):
         demandes.append((fort, json.loads(donnees)))
-        if not fort:        # excludes the protection as history, forgets the detour
+        if len(demandes) == 1:  # excludes the protection as history, forgets the detour
             return rep(elements=[('@x1', 'livraison', 'Contrat', 'R4')], exclues=[('histoire', 'R1, R3', 'ancien', '')])
         return rep(exclues=[('remplacee', 'R1', 'ancienne application', '')])      # still names nothing
     lecture = x.lire(trouves, [], demander, tmp_path / 'l.json')
-    assert [f for f, _ in demandes] == [False, True] and set(demandes[1][1]['doutes']) == {'R1', 'R2'}
+    assert [f for f, _ in demandes] == [True, True] and set(demandes[1][1]['doutes']) == {'R1', 'R2'}
     etats = {d['texte'][:6]: d for d in lecture['registre'].values()}
     assert etats['La pas']['etat'] == etats['Détour']['etat'] == 'reprise' and etats['Essai ']['motif'] == 'histoire'
     assert lecture['a_classer'] == 2 and all(d.get('etat') for d in lecture['registre'].values())
