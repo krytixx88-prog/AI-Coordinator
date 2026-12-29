@@ -792,7 +792,7 @@ class RunStore:
             if run['state'] == 'delivered' and any(s['state'] == 'running' for s in self.steps(run['id'])):
                 self.close_steps(run['id'], 'completed')   # a second reading was cut short: the first one stands
             closed = "L'application a été fermée pendant la mission."
-            waits = json.loads(run.get('tools') or '{}').get('apres')
+            waits = (run.get('tools') or {}).get('apres')      # already decoded by runs()
             if waits and run['state'] == 'suspended' and run['message'] == closed \
                     and not run['active_s'] and not run['resumes']:
                 # Mise en pause à tort par une version précédente : jamais démarrée, elle reprend sa place dans la file.

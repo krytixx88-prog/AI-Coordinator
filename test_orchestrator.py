@@ -346,7 +346,7 @@ def test_conflicting_parallel_lots_are_redone_in_sequence(world):
 
 def test_reopening_keeps_a_waiting_mission_in_line(world):
     chain, run_id = world(Scripted('dev', build=good), Scripted('autre'))
-    world.runs.update_run(run_id, state='queued', tools=json.dumps({'apres': 'precedente'}))
+    world.runs.update_run(run_id, state='queued', tools={'apres': 'precedente'})
     assert world.runs.recover() == []
     assert world.runs.run(run_id)['state'] == 'queued'
     # Mise en pause à tort par une version précédente : remise en file, sans rien relancer.
