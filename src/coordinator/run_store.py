@@ -5,7 +5,7 @@ import sqlite3
 import time
 
 from audit_checkpoint import CheckpointLock
-from core import redact_secrets
+from ai_coordinator.executor.report import redact_secrets
 
 INTEGRATED = ('R?sultat ajout?', 'Int?gr? dans')
 MEASURED = {'implementation': 'lot'}
