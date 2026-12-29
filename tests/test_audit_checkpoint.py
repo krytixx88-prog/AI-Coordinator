@@ -1,6 +1,8 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from ai_coordinator_paths import pythonpath
 from audit_checkpoint import AuditCheckpoint, batch_id
 from audit_segments import Segment
 
@@ -124,7 +126,8 @@ class CheckpointTests(unittest.TestCase):
                 "print('pret', flush=True)\n"
                 "time.sleep(30)\n")
         child = subprocess.Popen([sys.executable, '-c', code],
-                                 cwd=str(Path(__file__).resolve().parent),
+                                 cwd=str(Path(__file__).resolve().parents[1]),
+                                 env={**os.environ, 'PYTHONPATH': pythonpath()},
                                  stdout=subprocess.PIPE, text=True)
         try:
             self.assertEqual(child.stdout.readline().strip(), 'pret')

@@ -26,6 +26,6 @@ attente de votre accord si le projet n'utilise pas Git.
 
 ## Tests
 ```powershell
-$env:PYTHONPATH = "src;executor\src;."; $env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_PLATFORM = "offscreen"
 python -m pytest -q
 ```

@@ -328,7 +328,7 @@ def test_an_unread_document_is_not_fine(root):
 
 def test_structure_and_quality_come_from_the_application(tmp_path, root):
     """The real service gives what is shown; nothing is measured again here."""
-    sys.path.insert(0, str(Path(__file__).parent / 'src'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
     from ai_coordinator_gui.services.coordination import CoordinationService
 
     from coordinator import Store

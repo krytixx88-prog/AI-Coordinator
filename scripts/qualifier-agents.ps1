@@ -81,7 +81,8 @@ Write-Host "Mode   : $(if ($RunLive) { 'verification + essais reels (-RunLive)' 
 $env:AI_COORD_QUAL_AGENTS = ($Agents -join ',')
 $env:AI_COORD_QUAL_LIVE = $(if ($RunLive) { '1' } else { '0' })
 $env:AI_COORD_QUAL_OUT = $OutputPath
-$env:PYTHONPATH = $RepoRoot
+$env:AI_COORD_REPO_ROOT = $RepoRoot
+$env:PYTHONPATH = (Join-Path $RepoRoot "src")
 # Les IA ne sont essayees que dans l'enceinte : sans elle elles tourneraient avec tous les droits Windows.
 $env:AI_COORDINATOR_ENCEINTE = 'mxc'
 
@@ -93,8 +94,9 @@ import tempfile
 import time
 from pathlib import Path
 
-root = Path(os.environ["PYTHONPATH"])
-sys.path.insert(0, str(root))
+root = Path(os.environ["AI_COORD_REPO_ROOT"])
+from ai_coordinator_paths import activate
+activate(root)
 
 import agents
 import mxc
@@ -389,10 +391,10 @@ try {
 
 if ($RunTests) {
     Write-Host "`nExecution des tests cibles Windows..."
-    $testArgs = @('-m', 'pytest', 'test_agents.py', 'test_mxc.py', 'test_ressources.py', '-q')
+    $testArgs = @('-m', 'pytest', 'tests/test_agents.py', 'tests/test_mxc.py', 'tests/test_ressources.py', '-q')
     Push-Location $RepoRoot
     try {
-        $env:PYTHONPATH = $RepoRoot + ';' + (Join-Path $RepoRoot 'src')
+        $env:PYTHONPATH = (Join-Path $RepoRoot 'src')
         if ($PyExec -match ' -3\.12$') {
             $exe = $PyExec -replace ' -3\.12$', ''
             & $exe -3.12 @testArgs

@@ -9,7 +9,9 @@ import time
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(RACINE), str(RACINE / 'src'), str(RACINE / 'executor/src')]
+sys.path.insert(0, str(RACINE / "src"))
+from ai_coordinator_paths import activate  # noqa: E402
+activate(RACINE)
 
 
 def main(projet, sortie):

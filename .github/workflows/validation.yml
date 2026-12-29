@@ -53,6 +53,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Verify S4 CI tools
+        run: python .github/scripts/test_ci_s4.py
+
       - name: Restore measured durations cache
         uses: actions/cache/restore@v4
         with:
@@ -90,7 +93,6 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     env:
       QT_QPA_PLATFORM: offscreen
-      PYTHONPATH: src;executor/src;qualification;.
       GROUP_NAME: ${{ matrix.group }}
       GROUP_FILES: ${{ matrix.files }}
       COLLECT_REFERENCE: ${{ matrix.collect_reference }}
@@ -138,6 +140,12 @@ jobs:
           "DIAG_S=$([Math]::Round($t1 - $t0, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PREP_TOTAL_S=$([Math]::Round($t1 - [double]$env:JOB_START_EPOCH, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           exit $code
+
+      - name: Source launcher smoke (no user data)
+        if: matrix.collect_reference == 'true'
+        shell: pwsh
+        working-directory: src
+        run: python -m ai_coordinator_gui --help
 
       - name: Reference full collection (nodeid baseline)
         if: matrix.collect_reference == 'true'

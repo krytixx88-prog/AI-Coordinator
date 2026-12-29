@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 # Le paquet PyPI « packaging », déjà chargé par pytest, masquerait le dossier packaging/ du dépôt.
-CHEMIN = Path(__file__).resolve().parent / 'packaging' / 'rotation_sauvegardes.py'
+CHEMIN = Path(__file__).resolve().parents[1] / 'packaging' / 'rotation_sauvegardes.py'
 _spec = importlib.util.spec_from_file_location('rotation_sauvegardes', CHEMIN)
 rot = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rot)

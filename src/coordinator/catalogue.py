@@ -23,7 +23,9 @@ STATUTS = ('candidat', 'evalue', 'valide', 'rejete')
 CHAMPS = ('nom', 'url', 'categorie', 'usage', 'licence', 'version_observee',
           'version_installee', 'date_verification', 'activite',
           'compatible_windows', 'couts', 'statut', 'justification')
-DOCUMENTE = Path(__file__).resolve().parent / 'docs' / 'VEILLE_OUTILS.md'
+from ai_coordinator_paths import resource_root
+
+DOCUMENTE = resource_root() / 'docs' / 'VEILLE_OUTILS.md'
 
 
 def maintenant() -> str:

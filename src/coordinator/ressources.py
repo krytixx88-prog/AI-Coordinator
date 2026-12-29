@@ -17,7 +17,9 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-FICHIER = Path(__file__).resolve().parent / 'ressources_ia.json'
+from ai_coordinator_paths import resource_root
+
+FICHIER = resource_root() / 'ressources_ia.json'
 ETATS = {'raccordee': 'Raccordées', 'raccordable': 'Raccordables avec votre accord',
          'etude': 'À étudier', 'incompatible': 'Incompatibles ou en double'}
 MODES = {'abonnement': 'Abonnement existant', 'gratuit': 'Gratuit, quota renouvelable', 'local': 'Sur ce PC, sans quota',

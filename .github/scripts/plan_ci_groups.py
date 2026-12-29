@@ -28,11 +28,11 @@ EXCLUDED_DIRS = {'.git', '.github', '__pycache__', 'node_modules', 'dist', 'buil
 GUI_PREFIX = 'tests/test_gui_'
 ISOLATED_FILES = (
     'executor/tests/test_executor.py',
-    'test_agents.py',
-    'test_enclosure.py',
-    'test_mxc.py',
-    'test_quota_failover.py',
-    'test_ressources_universelles.py',
+    'tests/test_agents.py',
+    'tests/test_enclosure.py',
+    'tests/test_mxc.py',
+    'tests/test_quota_failover.py',
+    'tests/test_ressources_universelles.py',
 )
 
 DEFAULT_TOTAL_RUNNERS = 4

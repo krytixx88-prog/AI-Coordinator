@@ -1,4 +1,13 @@
 # Suivi
+## Restauration après rangement — 29 décembre 2026
+Périmètre : `developpement` à partir de `6afe96dc`, sans modification de `main`.
+
+- Comparaison intégrale des arbres Git : `93d3efa6` (272 fichiers) → `6afe96dc` (280) ; 191 fichiers inchangés au même chemin, 76 déplacements au contenu identique, 5 fichiers modifiés et 8 ajouts. Aucun fichier de la base sans correspondant.
+- Correction des chemins/imports, lancement, installateur/PyInstaller, ressources, tests et qualification. Récupération des corrections de rapport S4 de la PR #4 fermée non fusionnée (`23004a19`), adaptées à la nouvelle structure : états individuels, identifiants complets, sous-tests et refus des relances ciblées non justifiées.
+- Collecte locale sur Linux isolé (Python 3.12, PySide6, pytest ; sentinelle d'import pour les deux API de canaux nommés Windows, aucun canal simulé ni appel IA) : 1 639 identifiants uniques, 55 fichiers, 0 erreur, 0 doublon ; plan CI = périmètre collecté. 71 tests ciblés réussis (5 désélectionnés), autre passage 69 réussis et 1 ignoré ; 18 essais unitaires CI réussis. Les deux passages ciblés se recoupent, ne pas les additionner. Ce n'est pas une validation Windows/MXC.
+- CI Windows : lancement source sans données utilisateur, tests S4 des outils avant planification et collecte/répartition exacte sur quatre runners. Validation Windows de cette correction à constater sur GitHub Actions ; fabrication de l'installateur avec MXC installé et essai réel à confirmer.
+- Références historiques : les branches distantes sont désormais seulement `main` et `developpement`. PR #2 non fusionnée, pointe `7d610dd93755a25e28313104f3d947117ed54a6a` toujours lisible via GitHub ; ne pas intégrer hors périmètre. Aucun `refs/archive/` n'est visible côté distant ; les sauvegardes locales mentionnées ci-dessous et les pointes des autres anciennes branches ne sont pas vérifiables ici. Ne pas conclure à l'absence de perte de travaux locaux/non publiés sans vérifier ces archives.
+
 ## Correction Ollama réelle sous MXC — 29 décembre 2026
 La branche `lot/qualification-ia-locale` est synchronisée avec `developpement` au commit `e9dfe7e`.
 

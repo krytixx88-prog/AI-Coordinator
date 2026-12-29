@@ -852,8 +852,8 @@ def test_a_mission_stopped_for_good_keeps_its_work_not_the_copy_its_tests_used(w
 def test_a_call_of_an_agent_leaves_a_name_the_sweep_knows():
     import re
     from pathlib import Path
-    here = Path(__file__).parent
-    for name in ('agents.py', 'reflection.py', 'orchestrator.py', 'src/ai_coordinator_gui/services/coordination.py'):
+    here = Path(__file__).resolve().parents[1]
+    for name in ('src/coordinator/agents.py', 'src/coordinator/reflection.py', 'src/coordinator/orchestrator.py', 'src/ai_coordinator_gui/services/coordination.py'):
         for made in re.findall(r'(?:TemporaryDirectory|mkdtemp)\((.*)', (here / name).read_text(encoding='utf-8')):
             assert re.match(r"""prefix=['"]aic-(?:appel|lecture|codex)-""", made), (name, made)
 

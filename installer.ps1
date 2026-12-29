@@ -16,20 +16,20 @@ if ($LASTEXITCODE -ne 0) { throw 'Installation des dependances impossible.' }
 $sitePackages = Join-Path $venv 'Lib\site-packages'
 $pthFile = Join-Path $sitePackages 'ai_coordinator_paths.pth'
 $paths = @(
-    $PSScriptRoot
-    (Join-Path $PSScriptRoot 'src')
     (Join-Path $PSScriptRoot 'src\coordinator')
     (Join-Path $PSScriptRoot 'src\audit')
     (Join-Path $PSScriptRoot 'src\security')
     (Join-Path $PSScriptRoot 'src\core')
+    (Join-Path $PSScriptRoot 'src')
     (Join-Path $PSScriptRoot 'executor\src')
+    $PSScriptRoot
 )
-Set-Content -Path $pthFile -Value $paths -Encoding UTF8
+[System.IO.File]::WriteAllLines($pthFile, [string[]]$paths, [System.Text.UTF8Encoding]::new($false))
 
 # Optimisation automatique d'Ollama pour RTX 4060 (8 Go VRAM) si present
 if (Get-Command ollama -ErrorAction SilentlyContinue) {
     [System.Environment]::SetEnvironmentVariable('OLLAMA_FLASH_ATTENTION', '1', 'User')
-    [System-Environment]::SetEnvironmentVariable('OLLAMA_KV_CACHE_TYPE', 'q8_0', 'User')
+    [System.Environment]::SetEnvironmentVariable('OLLAMA_KV_CACHE_TYPE', 'q8_0', 'User')
     [System.Environment]::SetEnvironmentVariable('OLLAMA_MAX_LOADED_MODELS', '1', 'User')
     [System.Environment]::SetEnvironmentVariable('OLLAMA_KEEP_ALIVE', '3m', 'User')
 }
