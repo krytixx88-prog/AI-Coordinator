@@ -831,6 +831,12 @@ class CoordinationService(CoordinationReportsMixin):
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
+        active_runs = [
+            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
+            if r["id"] != framing_id
+        ]
+        if active_runs and "apres" not in tools:
+            tools["apres"] = active_runs[-1]["id"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":

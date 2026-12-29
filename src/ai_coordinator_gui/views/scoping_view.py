@@ -941,7 +941,13 @@ class ScopingView(QWidget):
         # Un référentiel seul se valide : il n'y a alors aucune mission à lancer.
         self._seul = payload is not None and not payload["lots"] and bool(payload.get("method"))
         self.confirmation.setVisible(ready and not busy and (open_draft or pending and bool(payload["lots"])))
-        self.confirmer_btn.setText("Valider les fondations" if self._seul else "Confirmer et lancer")
+        has_active = bool(
+            ready and service.runs.runs(project_id=self._projet.coordination_id, states=("running", "queued"))
+        )
+        self.confirmer_btn.setText(
+            "Valider les fondations" if self._seul
+            else ("Confirmer et mettre en file" if has_active else "Confirmer et lancer")
+        )
         said = service.prevision(payload) if ready and payload is not None and not self.confirmation.isHidden() else ""
         self.prevision.setText(said)
         self.prevision.setVisible(bool(said))
