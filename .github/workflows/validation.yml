@@ -1,6 +1,13 @@
 name: Validation Windows
 
 on:
+  workflow_dispatch:
+    inputs:
+      test_files:
+        description: 'Fichiers pytest séparés par des espaces (vide = suite complète)'
+        required: false
+        type: string
+        default: ''
   push:
     branches: [developpement]
     paths-ignore:
@@ -14,7 +21,7 @@ permissions:
 
 concurrency:
   group: validation-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   tests:
@@ -48,5 +55,29 @@ jobs:
           python -c "import os, subprocess; print('CPU:', os.cpu_count()); print('DEVNULL:', os.devnull); subprocess.run(['git', '--version'], stdout=subprocess.DEVNULL, check=True)"
 
       - name: Tests
-        run: python -m pytest --import-mode=importlib -q --tb=short
+        env:
+          TEST_FILES: ${{ inputs.test_files }}
+        run: |
+          $files = @()
+          if ($env:TEST_FILES) {
+            $files = @($env:TEST_FILES.Trim() -split '\s+')
+            foreach ($file in $files) {
+              if ($file -notmatch '^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py
+
+ -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                throw "Invalid test file: $file"
+              }
+            }
+          }
+          python -m pytest --import-mode=importlib -q --tb=short --durations=25 --junitxml=validation-results.xml @files
+          exit $LASTEXITCODE
+
+      - name: Test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: validation-results.xml
+          if-no-files-found: warn
+          retention-days: 7
 
