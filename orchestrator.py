@@ -2284,7 +2284,14 @@ class Orchestrator:
                 if prior is not None:
                     self.runs.update_run(run_id, message=f'En file : démarrera seule après « {prior["title"]} ».')
                     return 'queued'
-                run = self._chain(run)
+                if self._independent_analysis(run):
+                    tools = dict(run['tools'] or {})
+                    tools.pop('apres', None)
+                    self.runs.update_run(run_id, tools=tools)
+                    self.runs.event(run_id, 'Analyse indépendante : lecture de la révision initiale, sans reprendre les travaux précédents.')
+                    run = self.runs.run(run_id)
+                else:
+                    run = self._chain(run)
             # A verification alone interrupted before its results: still the verification alone, still without any AI.
             # The mark alone decides: a changed environment runs everything again (_again), still without any AI.
             only = bool((run['tests'] or {}).get('reprise')) and (run['tests'] or {}).get('commit') == run['head_sha']
@@ -3260,12 +3267,22 @@ class Orchestrator:
             pass      # nobody can plan it: the mechanical cut remains
         return None
 
+    def _independent_analysis(self, run):
+        """Only an approved, explicitly independent analysis of the existing revision may bypass the queue."""
+        payload = self._framing(run['framing_id'])['payload']
+        plan = framed_plan(payload)
+        objective = payload.get('objective', '').casefold()
+        return bool(plan and all(not step['changes_files'] for step in plan)
+                    and not adopted(payload)
+                    and 'sans modifier aucun fichier' in objective
+                    and 'indépendamment des missions précédentes' in objective)
+
     def held_by(self, run):
         """The previous mission a queued one still waits for, else None: the only rule of the queue, asked by execute and
         by the interface. Delivered or closed (stopped by the user, or closed by settle on a proven presence) frees it;
         anything else holds it, never a supposition. ValueError when the previous mission cannot be read."""
         after = (run.get('tools') or {}).get('apres') if run.get('state') == 'queued' else None
-        if not after:
+        if not after or self._independent_analysis(run):
             return None
         prior = self.runs.run(after)
         return None if prior['state'] in RELEASING else prior
