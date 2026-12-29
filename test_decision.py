@@ -1558,3 +1558,14 @@ def test_final_launcher_widens_if_git_evidence_disappears(world, monkeypatch):
     chain._test(key, orchestrator.Control())
     assert launches == ['entiere']
     assert world.runs.run(key)['tools']['selection']['portee'] == 'entiere'
+
+
+def test_unchanged_tree_cannot_reuse_baseline_from_a_previous_environment(world, monkeypatch):
+    chain, key = world(Writer())
+    old = {'command': 'python -m pytest', 'argv': ['python', '-m', 'pytest'],
+           'status': 'passed', 'empreinte': ['ancien environnement']}
+    world.runs.update_run(key, baseline=[old])
+    launches = []
+    monkeypatch.setattr(chain, '_verify', lambda run, *_: launches.append(run['id']) or [])
+    chain._test(key, orchestrator.Control())
+    assert launches == [key] and world.runs.run(key)['tests']['results'] == []

@@ -2032,3 +2032,17 @@ Retour QF9 du 27 décembre 2026, mission D60 sur rc17. Pour chaque étape concer
 Distinguer par un libellé et une icône les réussites, avertissements non bloquants, blocages, contrôles en cours et contrôles non effectués. Ne pas déduire la gravité de l’ancienneté. Afficher séparément « Voir les anomalies » et « Journaux techniques » dans des volets repliés par défaut. Conserver les commandes, résultats et codes de sortie accessibles. Appliquer ce principe à toutes les étapes sans modifier les règles de validation.
 
 **Cas à rejouer localement sans IA.** Les captures montrent d’abord 26 tests détectés, puis 37 tests fonctionnels et 2 tests d’interface ciblés réussis. La compilation réussit. L’exécution complète de `test_method.py` et Ruff échouent. Une remarque Ruff est signalée comme préexistante. L’origine des autres échecs reste à établir. Vérifier que la synthèse distingue détection et exécution, conserve les résultats mixtes et n’annonce ni correction ni blocage sans preuve. Vérifier aussi les transitions vers une correction automatique, une poursuite avec avertissement et une décision requise.
+
+
+### P0 — file, reprise et choix des tests sur la base ec867a1
+
+| Situation reproduite | Avant | Après |
+|---|---|---|
+| Deux cadrages ajoutés en même temps derrière une mission active du même projet | Les deux désignaient le même prédécesseur | La transaction qui inscrit la mission choisit aussi le prédécesseur. Une seule des deux attend directement la mission active. |
+| Mission terminée entre la lecture de la liste et la récupération du verrou | Le redémarrage la remettait en pause | L’état est relu sous verrou. La livraison reste acquise. Une mission préparée qui n’a jamais démarré conserve également son état. |
+| Liste prévisionnelle vide, révision Git illisible ou arbres réellement identiques | Une liste vide pouvait passer pour une preuve. Un diff vide provoquait une nouvelle lecture du projet. | Une prévision vide ou une comparaison impossible impose la suite entière en mode automatique. Seul le diff Git réussi et vide, ou l’identité de révision, établit l’absence de modification. |
+| Arbre inchangé après une interruption ou un changement d’environnement | La reprise demandée ou l’empreinte périmée pouvait être ignorée au moment de lancer la validation | Le lanceur exécute la reprise ou renouvelle la preuve. Une mesure initiale avec une empreinte devenue invalide est également écartée. |
+
+**Mesure locale.** Même arbre du dépôt, sélection conservée, comparaison par Git du commit avec son propre arbre. Après un échauffement, cinq passages de la préparation réelle du lanceur sur chaque version. Médiane de 128,2 ms sur ed80069 (123,3 à 134,1 ms) et 89,4 ms sur c30153a (81,0 à 95,3 ms). Le scan supplémentaire passe de un à zéro. Le gain de 38,8 ms concerne cette préparation. La durée d’une mission complète reste à mesurer.
+
+**Contrôles.** Les 13 témoins P0 de Claude passent, dont le cas de prévision vide auparavant en échec. Les essais du dépôt couvrent la file dans l’interface, la reprise sur la version livrée mais non intégrée, le travail indépendant pendant une attente et la conservation des résultats S4 encore valides. Git et SQLite ont été exécutés sur de vrais dossiers temporaires. Les agents sont simulés. Aucune qualification sur l’application installée n’est revendiquée.

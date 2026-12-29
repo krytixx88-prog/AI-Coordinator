@@ -806,11 +806,9 @@ class RunStore:
             state = run['state']
             if state == 'delivered' and not any(s['state'] == 'running' for s in self.steps(run['id'])):
                 continue
-            if state == 'queued' and (run.get('tools') or {}).get('apres'):
-                continue
             if state == 'suspended' and run['message'] != closed:
                 continue
-            if state not in ('running', 'queued', 'delivered', 'suspended'):
+            if state not in ('running', 'delivered', 'suspended'):  # queued work has not started
                 continue
             try:
                 with self.lock(run['id']):
@@ -825,8 +823,6 @@ class RunStore:
                         if waits and run['message'] == closed and not run['active_s'] and not run['resumes']:
                             self.update_run(run['id'], state='queued', message='En file : démarrera seule à son tour.')
                             self.event(run['id'], 'Mission remise dans la file.')
-                        continue
-                    if state == 'queued' and waits:
                         continue
                     self.close_steps(run['id'], 'pending')
                     self.update_run(run['id'], state='suspended', running_since=None, message=closed)
@@ -3493,7 +3489,11 @@ class Orchestrator:
     def _moved(run):
         """Why the recorded results no longer stand for this environment, or ''. A pytest result recorded before fingerprints
         existed has none to compare: it keeps the rule it was recorded under (version and command)."""
-        for r in (run['tests'] or {}).get('results') or []:
+        return Orchestrator._environment_change((run['tests'] or {}).get('results') or [])
+
+    @staticmethod
+    def _environment_change(results):
+        for r in results:
             then = r.get('empreinte') if isinstance(r, dict) else None
             words = r.get('argv') or r.get('mots') if isinstance(r, dict) else None      # « mots »: nothing run, all kept
             if then is None or not isinstance(words, list):
@@ -3904,9 +3904,12 @@ class Orchestrator:
                 self.runs.update_run(run_id, tools=tools)
                 run = {**run, 'tools': tools}
         if unchanged and not recheck:
-            record([r for r in run['baseline'] or [] if r['status'] != 'ready'],
-                   'Aucun fichier modifié, tests non relancés.')
-            return
+            moved = self._environment_change(run['baseline'] or [])
+            if not moved:
+                record([r for r in run['baseline'] or [] if r['status'] != 'ready'],
+                       'Aucun fichier modifié, tests non relancés.')
+                return
+            self.runs.event(run_id, f'Mesure initiale à refaire : {moved}.')
         with self._running(step):
             self.runs.update_step(step['id'], agent='local')
             record(self._verify(run, control, self._watch(step['id'])))
