@@ -462,12 +462,12 @@ def _mots(texte):
     return {m[:7] for m in re.findall(r'[a-z0-9_]{4,}', plat)}
 
 
-def utile_a(demande, texte):
+def utile_a(demande, texte, *, texte_entier=TEXTE_ENTIER, part_utile=PART_UTILE, max_titres=1200):
     """Les passages d'un long document qui touchent à la demande, dans leur ordre, et les titres des autres.
 
     Rien n'est écarté en silence : l'IA dispose du dossier et peut ouvrir ce qui n'est pas montré.
     """
-    if len(texte) <= TEXTE_ENTIER:
+    if len(texte) <= texte_entier:
         return texte
     blocs, titre = [], ''
     for ligne in texte.splitlines():
@@ -478,24 +478,89 @@ def utile_a(demande, texte):
             blocs.append([titre, ligne])
         else:
             blocs[-1][1] += '\n' + ligne
+    if not blocs:
+        return texte[:part_utile]
     mots, contenu = _mots(demande), [_mots(t + ' ' + c) for t, c in blocs]
     present = {m: sum(m in c for c in contenu) for m in mots}
     note = [sum(1 / present[m] for m in mots & c) for c in contenu]      # un mot rare désigne mieux qu'un mot partout
-    gardes, place = {0}, PART_UTILE - len(blocs[0][1])
+    gardes = {0}
+    has_matches = any(note[n] for n in range(1, len(blocs)))
+    # Under a tight local budget, cap an oversized intro block so scored matches are never starved.
+    intro_cap = max(120, part_utile // 3) if (has_matches and len(blocs[0][1]) > max(120, part_utile // 2)) else len(blocs[0][1])
+    place = part_utile - min(len(blocs[0][1]), intro_cap)
     for n in sorted(range(1, len(blocs)), key=lambda n: -note[n]):
-        if note[n] and len(blocs[n][1]) <= place:
+        if note[n] and (len(blocs[n][1]) <= place or (len(gardes) == 1 and place > 40)):
             gardes.add(n)
-            place -= len(blocs[n][1])
+            place -= min(len(blocs[n][1]), max(0, place))
     lignes, dernier = [], None
     for n in sorted(gardes):
         titre, corps = blocs[n]
+        if n == 0 and len(corps) > intro_cap:
+            corps = corps[:intro_cap]
         lignes += [titre] * (titre != dernier) + [corps.strip('\n')]
         dernier = titre
     montres = {blocs[n][0] for n in gardes}
     autres = list(dict.fromkeys(t[:90] for t, _ in blocs if t and t not in montres))
-    return '\n'.join(l for l in lignes if l) + (
+    extrait = '\n'.join(l for l in lignes if l)
+    if len(extrait) > max(part_utile, 400):
+        extrait = extrait[:max(part_utile, 400)]
+    return extrait + (
         f'\n[Extrait : {len(gardes)} passages sur {len(blocs)}, choisis pour cette demande. Ouvre le fichier si une décision en dépend.'
-        + (' Titres non montrés : ' + ' ; '.join(autres)[:1200] if autres else '') + ']')
+        + (' Titres non montrés : ' + ' ; '.join(autres)[:max_titres] if autres and max_titres > 0 else '') + ']')
+
+
+def selectionner_sources(demande, sources, *, max_chars, regles=('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')):
+    """Select and order sources by deterministic relevance within ``max_chars``.
+
+    Returns ``(retenues, omises)`` so nothing is ever dropped silently.
+    """
+    if not isinstance(max_chars, int) or max_chars < 0:
+        raise ValueError('Invalid source budget')
+    if not sources:
+        return {}, []
+    mots = _mots(demande)
+    chemins_mentions = {
+        m.lower() for m in re.findall(
+            r'[\w./-]+\.(?:py|md|rst|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx)',
+            demande or '', re.I)
+    }
+
+    def score(item):
+        nom, texte = item
+        base = nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1]
+        bas = nom.lower()
+        mention = 1 if any(m in bas for m in chemins_mentions) else 0
+        est_regle = 1 if base in regles else 0
+        texte_mots = _mots(nom + ' ' + texte[:4000])
+        recoup = len(mots & texte_mots)
+        return (mention, est_regle, recoup, -_score(nom.split(':', 1)[-1]))
+
+    classees = sorted(sources.items(), key=score, reverse=True)
+    retenues, omises, reste = {}, [], max_chars
+    part_max = max(600, int(max_chars * PART_FIRST)) if max_chars >= 1200 else max_chars
+    for nom, texte in classees:
+        if reste < MIN_EXTRAIT and len(texte) > reste:
+            omises.append(f'{nom}: différé (budget contexte local épuisé)')
+            continue
+        cible = min(len(texte), part_max, reste)
+        if cible <= 0:
+            omises.append(f'{nom}: différé (budget contexte local épuisé)')
+            continue
+        if len(texte) <= cible:
+            retenues[nom] = texte
+            reste -= len(texte)
+        else:
+            compact = utile_a(demande, texte, texte_entier=cible,
+                              part_utile=max(400, cible - 180), max_titres=min(180, max(0, cible // 8)))
+            if len(compact) > cible:
+                compact = compact[:cible]
+            if not compact.strip():
+                omises.append(f'{nom}: différé (budget contexte local épuisé)')
+                continue
+            retenues[nom] = compact
+            reste -= len(compact)
+            omises.append(f'{nom}: partiel ({len(compact)} sur {len(texte)} car. retenus pour budget contexte local)')
+    return retenues, omises
 
 
 def collect_project(root, *, max_chars=30000, paths=None, precedents=None):

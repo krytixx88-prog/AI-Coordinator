@@ -17,7 +17,9 @@ Configuration comes from the environment only (never from source):
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import socket
 import urllib.error
 import urllib.parse
@@ -30,15 +32,42 @@ DEFAULT_MAX_OUTPUT_TOKENS = 2000
 MAX_OUTPUT_TOKENS = 16000
 DEFAULT_MAX_RESPONSE_CHARS = 24000
 MAX_INPUT_CHARS = 200000
+CHARS_PER_TOKEN_ESTIMATE = 3.0   # conservative for French prose + JSON + code
+ERROR_BODY_PEEK_BYTES = 1024
+
+_CONTEXT_OVERFLOW_RE = re.compile(
+    r'context\s*(?:length|size|window|limit)|exceeds?\s+the\s+available\s+context'
+    r'|prompt\s+(?:is\s+)?too\s+(?:long|large)|too\s+many\s+(?:input\s+)?tokens'
+    r'|maximum\s+context|input\s+(?:length|is\s+too\s+(?:long|large))'
+    r'|num_ctx|token\s+limit\s+exceeded',
+    re.I,
+)
+
+
+def estimate_tokens(text):
+    """Conservative local token approximation (never claimed as exact provider count)."""
+    if not text:
+        return 0
+    if not isinstance(text, str):
+        text = str(text)
+    return max(1, math.ceil(len(text) / CHARS_PER_TOKEN_ESTIMATE))
+
+
+def is_context_limit_error(text):
+    """Whether a sanitized provider message signals an input/context window overflow."""
+    return bool(text and _CONTEXT_OVERFLOW_RE.search(str(text)))
 
 
 class ProviderError(RuntimeError):
     """Provider failure; the message never contains a secret or raw response."""
 
-    def __init__(self, message, *, retry_after=None, reset_at=None):
+    def __init__(self, message, *, retry_after=None, reset_at=None,
+                 status_code=None, context_limit=False):
         super().__init__(message)
         self.retry_after = retry_after
         self.reset_at = reset_at
+        self.status_code = status_code
+        self.context_limit = bool(context_limit)
 
 
 def _env_number(name, default, minimum, maximum):
@@ -256,10 +285,21 @@ class OpenAICompatibleProvider:
             retry_after = exc.headers.get('Retry-After') if exc.headers else None
             reset_at = (exc.headers.get('X-RateLimit-Reset')
                         or exc.headers.get('RateLimit-Reset')) if exc.headers else None
+            context_limit = code == 413
             if exc.fp is not None:
-                exc.close()
-            raise ProviderError(f'AI provider refused the request (HTTP {code})',
-                                retry_after=retry_after, reset_at=reset_at) from None
+                try:
+                    # Peek solely to classify context overflow; never echo body or secrets.
+                    if code in (400, 413):
+                        peek = exc.read(ERROR_BODY_PEEK_BYTES).decode('utf-8', 'replace')
+                        context_limit = context_limit or is_context_limit_error(peek)
+                except OSError:
+                    pass
+                finally:
+                    exc.close()
+            detail = (f'AI provider refused the request (HTTP {code}): context length exceeded'
+                      if context_limit else f'AI provider refused the request (HTTP {code})')
+            raise ProviderError(detail, retry_after=retry_after, reset_at=reset_at,
+                                status_code=code, context_limit=context_limit) from None
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, (TimeoutError, socket.timeout)):
                 raise ProviderError('AI provider timed out') from None
@@ -284,12 +324,21 @@ class OpenAICompatibleProvider:
             raise ProviderError('AI provider content is not JSON') from None
         if not isinstance(payload, dict):
             raise ProviderError('AI provider content is not a JSON object')
+        schema_text = json.dumps(schema, ensure_ascii=False) if schema is not None else ''
+        done_reason = envelope.get('done_reason')
         self.last_usage = {
             'input_tokens': envelope.get('prompt_eval_count'),
             'output_tokens': envelope.get('eval_count'),
+            'prompt_tokens_estimated': estimate_tokens(rules) + estimate_tokens(data) + estimate_tokens(schema_text),
+            'num_ctx': self.num_ctx,
+            'num_predict': self.num_predict,
             'model': envelope.get('model') or self.model,
             'duration_ms': round((envelope.get('total_duration') or 0) / 1_000_000, 3),
             'load_duration_ms': round((envelope.get('load_duration') or 0) / 1_000_000, 3),
+            'prompt_eval_duration_ms': round((envelope.get('prompt_eval_duration') or 0) / 1_000_000, 3),
+            'eval_duration_ms': round((envelope.get('eval_duration') or 0) / 1_000_000, 3),
+            'done_reason': done_reason,
+            'truncated': done_reason == 'length',
             'memory': envelope.get('memory'),
         }
         return json.dumps(payload, ensure_ascii=False)

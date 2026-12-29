@@ -1,0 +1,350 @@
+"""Targeted tests for adaptive Ollama context sizing, chunking, consolidation, and recovery."""
+from __future__ import annotations
+
+import io
+import json
+import urllib.error
+
+import pytest
+
+import agents
+import ai_provider
+import mxc
+from agents import READ, WRITE, AgentError, AgentPool, AgentResult, OllamaAgent
+from coordinator import Store
+from framing import analyze
+from framing_sources import selectionner_sources, utile_a
+
+
+class _Answer:
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def read(self, n=-1):
+        return self.body if n == -1 else self.body[:n]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _http_error(code: int, body: bytes, headers=None):
+    return urllib.error.HTTPError(
+        'http://127.0.0.1:11434/api/chat', code, 'bad request',
+        headers or {}, io.BytesIO(body))
+
+
+def _framing_response(**overrides):
+    data = {field: [] for field in Store.FRAMING_FIELDS}
+    data['objective'] = 'Synthèse valide'
+    data.update(overrides)
+    return json.dumps(data, ensure_ascii=False)
+
+
+def test_hardware_model_context_caps_for_rtx4060_8gb():
+    hw = {'cpu_threads': 8, 'ram_gb': 16.0, 'gpu_vram_gb': 8.0}
+    p_9b = OllamaAgent._context_plan('qwen3.5:9b', hw, READ, prompt_tokens=1000)
+    p_8b = OllamaAgent._context_plan('qwen3:8b', hw, READ, prompt_tokens=1000)
+    p_7b = OllamaAgent._context_plan('qwen2.5-coder:7b', hw, READ, prompt_tokens=1000)
+    p_4b = OllamaAgent._context_plan('qwen3.5:4b', hw, READ, prompt_tokens=1000)
+
+    assert p_9b['max_num_ctx'] == 16384
+    assert OllamaAgent._context_plan('qwen3.5:9b', hw, READ, prompt_tokens=12000)['num_ctx'] == 16384
+    assert p_8b['max_num_ctx'] <= 6144
+    assert p_7b['max_num_ctx'] <= 8192
+    assert p_4b['max_num_ctx'] <= 12288
+    for plan in (p_9b, p_8b, p_7b, p_4b):
+        assert plan['num_predict'] < plan['num_ctx']
+        assert plan['max_input_tokens'] >= 512
+        assert plan['num_ctx'] <= plan['max_num_ctx']
+
+    # High prompt forces adaptive step-up within cap, never beyond.
+    up_7b = OllamaAgent._context_plan('qwen2.5-coder:7b', hw, READ, prompt_tokens=5000)
+    assert up_7b['num_ctx'] == 8192
+    # Low free VRAM reduces ceiling defensively.
+    tight_hw = {**hw, 'gpu_vram_free_gb': 0.5}
+    tight = OllamaAgent._context_plan('qwen3:8b', tight_hw, READ, prompt_tokens=3000)
+    assert tight['max_num_ctx'] == 4096
+    # Write mode still reserves input space.
+    w_plan = OllamaAgent._context_plan('qwen3:8b', hw, WRITE, prompt_tokens=1000)
+    assert w_plan['num_predict'] + w_plan['max_input_tokens'] < w_plan['num_ctx']
+
+
+def test_ollama_http_400_context_overflow_classified_without_leaking_body():
+    secret = 'sk-should-never-leak'
+
+    def opener(request, timeout=None):
+        raise _http_error(
+            400,
+            json.dumps({'error': f'prompt exceeds the available context size {secret}'}).encode(),
+        )
+
+    provider = ai_provider.OpenAICompatibleProvider(
+        opener=opener, model='qwen3:8b', base_url='http://127.0.0.1:11434/v1',
+        native_ollama=True, num_ctx=4096, num_predict=512)
+    with pytest.raises(ai_provider.ProviderError) as caught:
+        provider('Réponds en JSON.', 'data')
+    assert caught.value.context_limit is True
+    assert caught.value.status_code == 400
+    assert 'context length exceeded' in str(caught.value)
+    assert secret not in str(caught.value)
+
+
+def test_ollama_records_local_usage_metrics():
+    def opener(request, timeout=None):
+        return _Answer(json.dumps({
+            'model': 'qwen3.5:4b',
+            'message': {'role': 'assistant', 'content': '{"ok": true}'},
+            'prompt_eval_count': 420,
+            'eval_count': 88,
+            'total_duration': 1_500_000_000,
+            'load_duration': 200_000_000,
+            'prompt_eval_duration': 500_000_000,
+            'eval_duration': 700_000_000,
+            'done_reason': 'length',
+        }).encode())
+
+    provider = ai_provider.OpenAICompatibleProvider(
+        opener=opener, model='qwen3.5:4b', base_url='http://127.0.0.1:11434/v1',
+        native_ollama=True, num_ctx=6144, num_predict=512)
+    assert json.loads(provider('Réponds en JSON.', 'ping')) == {'ok': True}
+    u = provider.last_usage
+    assert u['input_tokens'] == 420
+    assert u['output_tokens'] == 88
+    assert u['num_ctx'] == 6144
+    assert u['num_predict'] == 512
+    assert u['prompt_tokens_estimated'] > 0
+    assert u['prompt_eval_duration_ms'] == 500.0
+    assert u['eval_duration_ms'] == 700.0
+    assert u['done_reason'] == 'length'
+    assert u['truncated'] is True
+
+
+def test_ollama_skips_duplicate_bounded_context_on_framing_prompt(monkeypatch, tmp_path):
+    (tmp_path / 'AGENTS.md').write_text('Règle projet ' * 200, encoding='utf-8')
+    seen_prompts = []
+
+    class FakeProvider:
+        def __init__(self, **kw):
+            self.last_usage = {'model': kw['model'], 'input_tokens': 10, 'output_tokens': 5}
+
+        def __call__(self, rules, data):
+            seen_prompts.append(data)
+            return '{"ok": true}'
+
+        def structured(self, rules, data, schema):
+            seen_prompts.append(data)
+            return '{"ok": true}'
+
+    monkeypatch.setattr(ai_provider, 'OpenAICompatibleProvider', FakeProvider)
+    agent = OllamaAgent('qwen3:8b')
+    monkeypatch.setattr(agent, '_hardware_profile', lambda: {'cpu_threads': 8, 'ram_gb': 16.0, 'gpu_vram_gb': 8.0})
+    prompt = 'Règles\n\n--- DONNÉES ---\n{"idea": "test"}'
+    agent._run(prompt, str(tmp_path), READ, None, 10, None)
+    assert seen_prompts == [prompt]
+
+
+def test_ollama_retries_with_higher_num_ctx_then_raises_context_limit_without_blacklisting(monkeypatch, tmp_path):
+    calls = []
+
+    class GrowingProvider:
+        def __init__(self, **kw):
+            self.num_ctx = kw['num_ctx']
+            self.last_usage = {'model': kw['model'], 'input_tokens': 500, 'output_tokens': 50}
+
+        def __call__(self, rules, data):
+            calls.append(self.num_ctx)
+            if len(calls) == 1:
+                raise ai_provider.ProviderError(
+                    'AI provider refused the request (HTTP 400): context length exceeded',
+                    status_code=400, context_limit=True)
+            return '{"ok": true}'
+
+        def structured(self, rules, data, schema):
+            return self(rules, data)
+
+    monkeypatch.setattr(ai_provider, 'OpenAICompatibleProvider', GrowingProvider)
+    agent = OllamaAgent('qwen3:8b')
+    monkeypatch.setattr(agent, '_hardware_profile', lambda: {'cpu_threads': 8, 'ram_gb': 16.0, 'gpu_vram_gb': 8.0})
+    text, _, cost, usage = agent._run('rules\n\n--- DONNÉES ---\n{}', '.', READ, None, 10, None)
+    assert json.loads(text) == {'ok': True}
+    assert cost == 0.0
+    assert calls == [4096, 6144]
+    assert usage['recovery'] == 'num_ctx_up'
+    assert usage['attempts'] == 2
+    assert usage['num_ctx_initial'] == 4096
+    assert usage['num_ctx'] == 6144
+
+    # Context limit is NOT cached as unavailable in AgentPool.
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    monkeypatch.setattr(agent, 'status', lambda: agents.AgentStatus('ready', 'prêt'))
+    pool.report_failure(agent.id, AgentError('context_limit', 'trop grand'))
+    assert pool.status(agent.id).ready is True
+
+
+def test_ollama_mxc_context_limit_retries_and_stays_loopback(monkeypatch):
+    monkeypatch.setattr(mxc, 'enabled', lambda: True)
+    agent = OllamaAgent('qwen3:8b')
+    monkeypatch.setattr(agent, '_hardware_profile', lambda: {'cpu_threads': 8, 'ram_gb': 16.0, 'gpu_vram_gb': 8.0})
+    ctxs = []
+
+    def process(argv, **options):
+        sent = json.loads(options['stdin'])
+        ctxs.append(sent['num_ctx'])
+        assert 'http://ollama.local:443/api/chat' in argv[-1]
+        if len(ctxs) == 1:
+            return 0, json.dumps({
+                'ok': False, 'status': 400,
+                'error': 'HTTP 400:prompt exceeds the available context size',
+            }), ''
+        return 0, json.dumps({
+            'ok': True, 'text': '{"ok": true}', 'model': 'qwen3:8b',
+            'usage': {'input_tokens': 300, 'output_tokens': 20},
+        }), ''
+
+    monkeypatch.setattr(agent, '_process', process)
+    text, _, cost, usage = agent._run('rules\n\n--- DONNÉES ---\n{}', '.', READ, None, 10, None)
+    assert json.loads(text) == {'ok': True}
+    assert cost == 0.0
+    assert ctxs == [4096, 6144]
+    assert usage['mxc'] is True
+    assert usage['recovery'] == 'num_ctx_up'
+    assert agent.hosts == ('ollama.local',)
+    assert agent.routes['ollama.local'] == ('127.0.0.1', 11434)
+
+
+def test_selectionner_sources_prioritizes_relevance_and_reports_omissions():
+    sources = {
+        'rev:AGENTS.md': 'Règle sécurité obligatoire. ' * 20,
+        'rev:docs/AUTRE.md': 'Texte sans rapport sur les icônes. ' * 120,
+        'rev:ai_provider.py': 'def ollama_complete(): num_ctx context limit. ' * 20,
+    }
+    kept, omitted = selectionner_sources('Corrige le contexte Ollama dans ai_provider.py', sources, max_chars=1400)
+    assert 'rev:ai_provider.py' in kept
+    assert 'rev:AGENTS.md' in kept
+    assert omitted  # nothing dropped silently
+    compact = utile_a('num_ctx', '# A\n' + 'x ' * 300 + '\n# B\nnum_ctx important\n' + 'y ' * 300,
+                      texte_entier=200, part_utile=400, max_titres=100)
+    assert 'num_ctx' in compact
+    assert len(compact) <= 750
+
+
+def test_analyze_chunks_consolidates_and_preserves_free_policy(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    pid = store.add_project('AIC', 'owner/aic')
+    calls = []
+
+    class LocalProvider:
+        subscription = False
+        context_budget = {'max_input_chars': 2200}
+
+        def structured(self, rules, data, schema):
+            calls.append((rules, json.loads(data), schema))
+            if 'chunk' in json.loads(data):
+                chunk_sources = json.loads(data)['sources']
+                s_id = next(iter(chunk_sources))
+                return json.dumps({
+                    'sources': [s_id, 'S999'],  # S999 must be stripped safely
+                    'requirements': [f'Exigence issue de {s_id}'],
+                    'assumptions': ['Hypothèse vérifiée'],
+                    'exclusions': [],
+                    'risks': ['Risque contexte local'],
+                    'dependencies': [],
+                    'questions': [],
+                    'missing_sources': [],
+                }, ensure_ascii=False)
+            idx = json.loads(data)['sources_index']
+            return _framing_response(
+                sources=list(idx),
+                requirements=json.loads(data)['extracted']['requirements'],
+                assumptions=json.loads(data)['extracted']['assumptions'],
+            )
+
+    sources = {
+        'rev:AGENTS.md': 'Règle confidentialité locale.\n' * 60,
+        'rev:TASKS.md': 'Exigence contexte Ollama adaptatif.\n' * 60,
+        'rev:docs/ROADMAP.md': 'Politique de gratuité stricte.\n' * 60,
+    }
+    fid = analyze(store, pid, 'Rendre Ollama compatible cadrage (uniquement gratuit)', sources, [], LocalProvider())
+    row = store.framings(pid)[0]
+    assert row['id'] == fid
+    assert len(calls) >= 3  # >=2 chunk calls + 1 consolidation call
+    assert set(row['payload']['sources']).issubset(set(sources))
+    assert any('lots bornés' in a for a in row['payload']['assumptions'])
+    assert store.missions(pid) == []
+
+
+def test_analyze_deterministic_fallback_when_synthesis_overflows(tmp_path):
+    store = Store(tmp_path / 'state.db')
+    pid = store.add_project('AIC', 'owner/aic')
+
+    class OverflowAtSynth:
+        subscription = False
+        context_budget = {'max_input_chars': 1800}
+
+        def structured(self, rules, data, schema):
+            parsed = json.loads(data)
+            if 'chunk' in parsed:
+                s_id = next(iter(parsed['sources']))
+                return json.dumps({
+                    'sources': [s_id],
+                    'requirements': [f'Préserver MXC ({s_id})'],
+                    'assumptions': [], 'exclusions': [], 'risks': [],
+                    'dependencies': [], 'questions': [], 'missing_sources': [],
+                }, ensure_ascii=False)
+            raise AgentError('context_limit', 'synthèse trop volumineuse')
+
+    sources = {'rev:a.md': 'ligne A\n' * 150, 'rev:b.md': 'ligne B\n' * 150}
+    analyze(store, pid, 'Test fallback', sources, [], OverflowAtSynth())
+    payload = store.framings(pid)[0]['payload']
+    assert payload['requirements']
+    assert any('déterministe' in a for a in payload['assumptions'])
+    assert set(payload['sources']).issubset(set(sources))
+
+
+def test_classer_splits_large_batch_for_local_agent(tmp_path, monkeypatch):
+    import reflection
+
+    class LocalBatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def __init__(self):
+            self.calls = []
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 900, 'num_ctx': 4096, 'num_predict': 1024}
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            self.calls.append(1)
+            data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+            lines = [ln for ln in data['enonces'].splitlines() if ln.strip()]
+            payload = {
+                'elements': [{'ref': f'@x{len(self.calls)}_{i}', 'phase': 'exigences', 'texte': ln, 'ids': ln.split()[0]}
+                             for i, ln in enumerate(lines, 1)],
+                'rattachees': [], 'exclues': [], 'contradictions': [],
+            }
+            return json.dumps(payload, ensure_ascii=False), payload, 0.0, {'model': 'qwen3:8b'}
+
+    agent = LocalBatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    schema = {
+        'type': 'object', 'additionalProperties': False,
+        'required': ['elements', 'rattachees', 'exclues', 'contradictions'],
+        'properties': {k: {'type': 'array'} for k in ('elements', 'rattachees', 'exclues', 'contradictions')},
+    }
+    enonces = '\n'.join(f'R{i} Exigence numéro {i} avec texte suffisant pour dépasser le lot.' for i in range(1, 30))
+    demander = reflection.classer(pool, gratuit='exigence')
+    out = demander('Classe les énoncés.', json.dumps({'enonces': enonces}, ensure_ascii=False), schema, False)
+    assert len(agent.calls) > 1
+    assert len(out['elements']) == 29

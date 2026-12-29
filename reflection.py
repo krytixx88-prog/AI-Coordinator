@@ -19,7 +19,7 @@ from pathlib import Path
 import mxc
 from agents import ADVANCED, ECONOMY, LEVELS, PREFERENCE_NON, READ, STANDARD, AgentError, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
 from framing import analyze
-from framing_sources import utile_a, collect_project, inventaire, selection
+from framing_sources import selectionner_sources, utile_a, collect_project, inventaire, selection
 from local_history import prefix
 
 OPINION_SCHEMA = {
@@ -274,12 +274,25 @@ def cadreur(pool, voeu='', niveau=ADVANCED, exclude=()):
     return pool.lead(exclude=exclude, gratuit=voeu, level=niveau)
 
 
+def _local_context_budget(agent):
+    """Return an agent's safe local context envelope when it exposes one, else None."""
+    if not getattr(agent, 'local', False):
+        return None
+    fn = getattr(agent, 'context_budget', None)
+    if not callable(fn):
+        return None
+    budget = fn(READ)
+    return budget if isinstance(budget, dict) and budget.get('max_input_chars') else None
+
+
 class _AgentProvider:
     """Adapts an agent to the provider contract of ``framing.analyze``."""
 
     def __init__(self, agent, cwd, cancel, measures=None, watch=None, gratuit=''):
         self.gratuit = gratuit
         self.agent, self.cwd, self.cancel, self.measures, self.watch = agent, cwd, cancel, measures, watch
+        self.context_budget = _local_context_budget(agent)
+        self.compact_rules = bool(self.context_budget)
 
     def structured(self, rules, data, schema):
         sent = rules + '\n\n--- DONNÉES ---\n' + data
@@ -367,26 +380,39 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     if watch is not None and choix.reason.startswith(PREFERENCE_NON):
         watch(choix.reason[0].upper() + choix.reason[1:])
     agent = choix.agent
+    local_budget = _local_context_budget(agent)
     surveyed = bool((method or {}).get('releve'))
     light = surveyed or simple_request(idea, parent_id)
+    if local_budget is not None:
+        # Reserve room for compact rules, idea, schema and local inventory inside the local model window.
+        cap_ratio = 0.40 if surveyed else 0.55
+        source_budget = max(500, min(30000 if not surveyed else 6000,
+                                     int(local_budget['max_input_chars'] * cap_ratio)))
+    else:
+        source_budget = 6000 if surveyed else 30000
     if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
         deja = set(method.get('releve_documents', ()))
         autres = [c for c in selection(inventaire(root)[1]) if c not in deja]
-        donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=6000)
+        donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=source_budget)
         donnees['manifeste'] = donnees['etat']['courants']
     else:
-        donnees = collect_project(root, precedents=precedents)
-    regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut
-    sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(idea, texte)
-               for nom, texte in donnees['sources'].items()}
+        donnees = collect_project(root, precedents=precedents, max_chars=source_budget)
+    regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut on full-context agents
+    absent = list(donnees['missing'])
+    if local_budget is not None:
+        sources, omises = selectionner_sources(idea, donnees['sources'], max_chars=source_budget, regles=regles)
+        absent.extend(omises)
+    else:
+        sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(idea, texte)
+                   for nom, texte in donnees['sources'].items()}
     if niveau_operation is not None:
         from exigences import SURETE
         if any(SURETE.search(reference + ' ' + texte) for reference, texte in sources.items()):
             raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
-    absent = donnees['missing']
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
-    sources['inventaire local en lecture seule'] = local_state(root)
+    sources['inventaire local en lecture seule'] = (
+        local_state(root, limit=15, seconds=10) if local_budget is not None else local_state(root))
     sources.update(facts or {})
     with snapshot(root, revision) as (folder, files):
         framing_id, agent = _call(
@@ -420,11 +446,64 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
         demande = niveau if gratuit else ADVANCED
         premier = cadreur(pool, gratuit, demande).agent      # refused before anything is made
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
+            def _merge_batch(parts):
+                merged = {k: [] for k in schema['required']}
+                for part in parts:
+                    if not isinstance(part, dict):
+                        continue
+                    for key in merged:
+                        val = part.get(key)
+                        if isinstance(val, list):
+                            merged[key].extend(val)
+                        elif val is not None and not merged[key]:
+                            merged[key] = val
+                return merged
+
+            def _split_batch_data(raw_data, limit_chars):
+                try:
+                    parsed = json.loads(raw_data)
+                except (TypeError, ValueError):
+                    return [raw_data]
+                enonces = parsed.get('enonces')
+                if not isinstance(enonces, str):
+                    return [raw_data]
+                lines = [ln for ln in enonces.splitlines() if ln.strip()]
+                if len(lines) <= 1:
+                    return [raw_data]
+                groups, current = [], []
+                for line in lines:
+                    trial = json.dumps({**parsed, 'enonces': '\n'.join([*current, line])}, ensure_ascii=False)
+                    if current and len(trial) > limit_chars:
+                        groups.append(json.dumps({**parsed, 'enonces': '\n'.join(current)}, ensure_ascii=False))
+                        current = [line]
+                    else:
+                        current.append(line)
+                if current:
+                    groups.append(json.dumps({**parsed, 'enonces': '\n'.join(current)}, ensure_ascii=False))
+                return groups or [raw_data]
+
+            def _ask_batch(selected_agent, batch_data, depth=0):
+                envoye = regles + '\n\n--- DONNÉES ---\n' + batch_data
+                try:
+                    result = appel_autorise(selected_agent, gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
+                    measured(measures, envoye, result)
+                    return result.data
+                except AgentError as exc:
+                    if exc.kind == 'context_limit' and depth < 5:
+                        halved = _split_batch_data(batch_data, max(400, len(batch_data) // 2))
+                        if len(halved) > 1:
+                            return _merge_batch([_ask_batch(selected_agent, item, depth + 1) for item in halved])
+                    raise
+
             def pose(a):
-                envoye = regles + '\n\n--- DONNÉES ---\n' + donnees
-                result = appel_autorise(a.written_once() if fort else a.lighter(), gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
-                measured(measures, envoye, result)
-                return result.data
+                selected = a.written_once() if fort else a.lighter()
+                budget = _local_context_budget(selected)
+                if budget is not None:
+                    limit_chars = max(500, budget['max_input_chars'] - len(regles) - 64)
+                    parts = _split_batch_data(donnees, limit_chars)
+                    if len(parts) > 1:
+                        return _merge_batch([_ask_batch(selected, part) for part in parts])
+                return _ask_batch(selected, donnees)
             data, _ = _call(pool, premier, pose, cancel,
                             select=lambda exclus: cadreur(pool, gratuit, demande, exclus).agent,
                             refus=_refus(pool, gratuit, level=niveau))
