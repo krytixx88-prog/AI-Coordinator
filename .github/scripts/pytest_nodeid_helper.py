@@ -1,0 +1,232 @@
+"""Collect and record canonical pytest nodeids alongside JUnit XML reports (S4).
+
+Runs only from GitHub Actions without modifying any business code or existing tests.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+OUTCOME_PRIORITY = {
+    'passed': 1,
+    'skipped': 2,
+    'failed': 3,
+    'error': 4,
+}
+
+
+def normalize_nodeid(nodeid: str) -> str:
+    """Canonicalize path separators while preserving pytest parametrization verbatim."""
+    if '::' in nodeid:
+        path_part, rest = nodeid.split('::', 1)
+        clean_path = path_part.replace('\\', '/').removeprefix('./')
+        return f'{clean_path}::{rest}'
+    return nodeid.replace('\\', '/').removeprefix('./')
+
+
+def nodeid_to_file(nodeid: str) -> str:
+    return normalize_nodeid(nodeid).split('::', 1)[0]
+
+
+def merge_outcome(previous: str | None, current: str) -> str:
+    """Never downgrade a failure/error to passed/skipped during teardown."""
+    if previous is None:
+        return current
+    return current if OUTCOME_PRIORITY.get(current, 0) >= OUTCOME_PRIORITY.get(previous, 0) else previous
+
+
+class CollectRecorder:
+    """Pure-Python collector state (unit-testable without pytest installed)."""
+
+    def __init__(self) -> None:
+        self.nodeids: list[str] = []
+        self.seen: set[str] = set()
+        self.duplicates: list[str] = []
+        self.collection_errors: list[str] = []
+
+    def record_collected(self, raw_nodeids: list[str]) -> None:
+        for raw in raw_nodeids:
+            nid = normalize_nodeid(raw)
+            if nid in self.seen:
+                self.duplicates.append(nid)
+            else:
+                self.seen.add(nid)
+            self.nodeids.append(nid)
+
+    def record_collection_error(self, nodeid: str) -> None:
+        self.collection_errors.append(normalize_nodeid(nodeid))
+
+    def build_payload(self, *, mode: str, collector_group: str, exit_code: int, collect_s: float) -> dict:
+        return {
+            'schema_version': 1,
+            'mode': mode,
+            'collector_group': collector_group,
+            'nodeid_count': len(self.nodeids),
+            'unique_nodeid_count': len(self.seen),
+            'nodeids': sorted(self.seen),
+            'duplicates': sorted(set(self.duplicates)),
+            'collection_errors': sorted(set(self.collection_errors)),
+            'exit_code': int(exit_code),
+            'collect_s': round(max(0.0, collect_s), 3),
+        }
+
+
+class RunRecorder:
+    """Pure-Python execution recorder (unit-testable without pytest installed)."""
+
+    def __init__(self) -> None:
+        self.entries: dict[str, dict] = {}
+        self.call_counts: dict[str, int] = {}
+        self.duplicate_nodeids: list[str] = []
+        self.collection_errors: list[str] = []
+
+    def record_report(self, raw_nodeid: str, when: str, outcome: str, duration_s: float) -> None:
+        nid = normalize_nodeid(raw_nodeid)
+        entry = self.entries.setdefault(nid, {'outcome': None, 'duration_s': 0.0})
+        entry['duration_s'] = round(entry['duration_s'] + max(0.0, float(duration_s or 0.0)), 6)
+
+        if when == 'setup':
+            if outcome == 'failed':
+                entry['outcome'] = merge_outcome(entry['outcome'], 'error')
+            elif outcome == 'skipped':
+                entry['outcome'] = merge_outcome(entry['outcome'], 'skipped')
+        elif when == 'call':
+            count = self.call_counts.get(nid, 0) + 1
+            self.call_counts[nid] = count
+            if count > 1:
+                self.duplicate_nodeids.append(nid)
+            mapped = 'failed' if outcome == 'failed' else ('skipped' if outcome == 'skipped' else 'passed')
+            entry['outcome'] = merge_outcome(entry['outcome'], mapped)
+        elif when == 'teardown':
+            if outcome == 'failed':
+                entry['outcome'] = merge_outcome(entry['outcome'], 'error')
+            elif outcome == 'skipped' and entry['outcome'] is None:
+                entry['outcome'] = 'skipped'
+
+    def record_collection_error(self, nodeid: str) -> None:
+        self.collection_errors.append(normalize_nodeid(nodeid))
+
+    def build_payload(self, *, group: str, exit_code: int, pytest_s: float) -> dict:
+        outcomes = {'passed': 0, 'failed': 0, 'errors': 0, 'skipped': 0}
+        clean_entries: dict[str, dict] = {}
+        for nid in sorted(self.entries):
+            raw_outcome = self.entries[nid]['outcome'] or 'passed'
+            if raw_outcome == 'error':
+                outcomes['errors'] += 1
+            elif raw_outcome == 'failed':
+                outcomes['failed'] += 1
+            elif raw_outcome == 'skipped':
+                outcomes['skipped'] += 1
+            else:
+                outcomes['passed'] += 1
+            clean_entries[nid] = {
+                'outcome': raw_outcome,
+                'duration_s': round(self.entries[nid]['duration_s'], 6),
+            }
+        total = len(clean_entries)
+        return {
+            'schema_version': 1,
+            'group': group,
+            'nodeid_count': total + len(self.duplicate_nodeids),
+            'unique_nodeid_count': total,
+            'outcomes': outcomes,
+            'nodeids': clean_entries,
+            'duplicate_nodeids': sorted(set(self.duplicate_nodeids)),
+            'collection_errors': sorted(set(self.collection_errors)),
+            'exit_code': int(exit_code),
+            'pytest_s': round(max(0.0, pytest_s), 3),
+        }
+
+
+def _run_collect(args: argparse.Namespace) -> int:
+    import pytest  # imported only on CI runners
+
+    recorder = CollectRecorder()
+
+    class _Plugin:
+        def pytest_collection_finish(self, session) -> None:
+            recorder.record_collected([item.nodeid for item in session.items])
+
+        def pytest_collectreport(self, report) -> None:
+            if report.failed:
+                recorder.record_collection_error(report.nodeid)
+
+    pytest_args = ['--rootdir=.', '--import-mode=importlib', '--collect-only', '-q', *args.files]
+    t0 = time.monotonic()
+    exit_code = int(pytest.main(pytest_args, plugins=[_Plugin()]))
+    collect_s = time.monotonic() - t0
+    payload = recorder.build_payload(
+        mode=args.mode,
+        collector_group=args.collector_group,
+        exit_code=exit_code,
+        collect_s=collect_s,
+    )
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f"[collect] mode={args.mode} nodeids={payload['unique_nodeid_count']} duplicates={len(payload['duplicates'])} errors={len(payload['collection_errors'])} exit={exit_code} time={payload['collect_s']}s")
+    return exit_code
+
+
+def _run_tests(args: argparse.Namespace) -> int:
+    import pytest  # imported only on CI runners
+
+    recorder = RunRecorder()
+
+    class _Plugin:
+        def pytest_runtest_logreport(self, report) -> None:
+            recorder.record_report(report.nodeid, report.when, report.outcome, getattr(report, 'duration', 0.0))
+
+        def pytest_collectreport(self, report) -> None:
+            if report.failed:
+                recorder.record_collection_error(report.nodeid)
+
+    pytest_args = [
+        '--rootdir=.',
+        '--import-mode=importlib',
+        '-q',
+        '--tb=short',
+        '--durations=25',
+        f'--junitxml={args.junitxml}',
+        *args.files,
+    ]
+    t0 = time.monotonic()
+    exit_code = int(pytest.main(pytest_args, plugins=[_Plugin()]))
+    pytest_s = time.monotonic() - t0
+    payload = recorder.build_payload(group=args.group, exit_code=exit_code, pytest_s=pytest_s)
+    out_path = Path(args.executed_json)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f"[run] group={args.group} nodeids={payload['unique_nodeid_count']} duplicates={len(payload['duplicate_nodeids'])} errors={len(payload['collection_errors'])} exit={exit_code} time={payload['pytest_s']}s")
+    return exit_code
+
+
+def main() -> int:
+    # Match python -m pytest: repository modules must precede qualification aliases.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    parser = argparse.ArgumentParser(description='Pytest nodeid collection and execution helper.')
+    sub = parser.add_subparsers(dest='command', required=True)
+
+    p_collect = sub.add_parser('collect', help='Run reference --collect-only and save canonical nodeids.')
+    p_collect.add_argument('--output', required=True)
+    p_collect.add_argument('--mode', default='full')
+    p_collect.add_argument('--collector-group', required=True)
+    p_collect.add_argument('files', nargs='*')
+    p_collect.set_defaults(func=_run_collect)
+
+    p_run = sub.add_parser('run', help='Run pytest with JUnit XML and canonical nodeid recording.')
+    p_run.add_argument('--group', required=True)
+    p_run.add_argument('--junitxml', required=True)
+    p_run.add_argument('--executed-json', required=True)
+    p_run.add_argument('files', nargs='*')
+    p_run.set_defaults(func=_run_tests)
+
+    args = parser.parse_args()
+    return int(args.func(args))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

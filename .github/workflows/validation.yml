@@ -8,8 +8,15 @@ on:
         required: false
         type: string
         default: ''
+      runners:
+        description: 'Nombre total de runners Windows (groupes spécialisés compris, 3 à 8 en suite complète)'
+        required: false
+        type: string
+        default: '4'
   push:
-    branches: [developpement]
+    branches:
+      - developpement
+      - 'ci/s4-*'
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -24,15 +31,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tests:
+  plan:
     if: github.event.repository.private == false
-    runs-on: windows-latest
-    timeout-minutes: 45
-
-    env:
-      QT_QPA_PLATFORM: offscreen
-      PYTHONPATH: src;executor/src;qualification;.
-
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      mode: ${{ steps.plan.outputs.mode }}
+      total_files: ${{ steps.plan.outputs.total_files }}
+      group_count: ${{ steps.plan.outputs.group_count }}
+      reference_collector_group: ${{ steps.plan.outputs.reference_collector_group }}
+      plan_start_epoch: ${{ steps.plan.outputs.plan_start_epoch }}
+      plan_end_epoch: ${{ steps.plan.outputs.plan_end_epoch }}
+      timing_source: ${{ steps.plan.outputs.timing_source }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,42 +53,218 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Restore measured durations cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci-cache/ci-durations.json
+          key: ci-durations-windows-py312-${{ github.run_id }}
+          restore-keys: |
+            ci-durations-windows-py312-
+
+      - name: Plan deterministic test groups (4 total runners by default)
+        id: plan
+        env:
+          TEST_FILES: ${{ inputs.test_files }}
+          TOTAL_RUNNERS: ${{ inputs.runners }}
+        run: |
+          python .github/scripts/plan_ci_groups.py \
+            --root . \
+            --history .ci-cache/ci-durations.json \
+            --manifest plan-manifest.json
+
+      - name: Upload plan manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-plan-manifest
+          path: plan-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  tests:
+    needs: plan
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONPATH: src;executor/src;qualification;.
+      GROUP_NAME: ${{ matrix.group }}
+      GROUP_FILES: ${{ matrix.files }}
+      COLLECT_REFERENCE: ${{ matrix.collect_reference }}
+      PLAN_MODE: ${{ needs.plan.outputs.mode }}
+    steps:
+      - name: Mark runner start
+        shell: pwsh
+        run: |
+          $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          "JOB_START_EPOCH=$now" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements-gui.txt
+
       - name: Configure Git for temporary test repositories
+        shell: pwsh
         run: |
           git config --global user.name "AI Coordinator CI"
           git config --global user.email "ci@example.invalid"
 
       - name: Dependencies
-        run: python -m pip install -r requirements-gui.txt pytest
+        shell: pwsh
+        run: |
+          $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          python -m pip install -r requirements-gui.txt pytest
+          $code = $LASTEXITCODE
+          $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          "DEPS_S=$([Math]::Round($t1 - $t0, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          exit $code
 
       - name: Windows diagnostic
+        shell: pwsh
         run: |
+          $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
           python -c "import os, subprocess; print('CPU:', os.cpu_count()); print('DEVNULL:', os.devnull); subprocess.run(['git', '--version'], stdout=subprocess.DEVNULL, check=True)"
+          $code = $LASTEXITCODE
+          $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          "DIAG_S=$([Math]::Round($t1 - $t0, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PREP_TOTAL_S=$([Math]::Round($t1 - [double]$env:JOB_START_EPOCH, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          exit $code
 
-      - name: Tests
-        env:
-          TEST_FILES: ${{ inputs.test_files }}
+      - name: Reference full collection (nodeid baseline)
+        if: matrix.collect_reference == 'true'
+        shell: pwsh
         run: |
-          $files = @()
-          if ($env:TEST_FILES) {
-            $files = @($env:TEST_FILES.Trim() -split '\s+')
-            foreach ($file in $files) {
-              if ($file -notmatch '^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py
-
- -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+          $collectFiles = @()
+          if ($env:PLAN_MODE -eq 'targeted' -and $env:GROUP_FILES) {
+            $collectFiles = @($env:GROUP_FILES.Trim() -split '\s+')
+            foreach ($file in $collectFiles) {
+              if ($file -notmatch '^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py$' -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
                 throw "Invalid test file: $file"
               }
             }
           }
-          python -m pytest --import-mode=importlib -q --tb=short --durations=25 --junitxml=validation-results.xml @files
-          exit $LASTEXITCODE
+          $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          python .github/scripts/pytest_nodeid_helper.py collect --output expected-nodeids.json --mode $env:PLAN_MODE --collector-group $env:GROUP_NAME @collectFiles
+          $code = $LASTEXITCODE
+          $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          "COLLECT_S=$([Math]::Round($t1 - $t0, 3))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          exit $code
 
-      - name: Test report
+      - name: Tests (${{ matrix.group }})
+        id: run_tests
+        shell: pwsh
+        run: |
+          $files = @()
+          if ($env:GROUP_FILES) {
+            $files = @($env:GROUP_FILES.Trim() -split '\s+')
+            foreach ($file in $files) {
+              if ($file -notmatch '^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py$' -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                throw "Invalid test file: $file"
+              }
+            }
+          }
+          $junitPath = "junit-$env:GROUP_NAME.xml"
+          $executedPath = "executed-$env:GROUP_NAME.json"
+          $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          python .github/scripts/pytest_nodeid_helper.py run --group $env:GROUP_NAME --junitxml $junitPath --executed-json $executedPath @files
+          $exitCode = $LASTEXITCODE
+          $t1 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+          $pytestS = [Math]::Round($t1 - $t0, 3)
+          $jobTotalS = [Math]::Round($t1 - [double]$env:JOB_START_EPOCH, 3)
+          $timing = @{
+            group = $env:GROUP_NAME
+            file_count = $files.Count
+            job_start_epoch = [double]$env:JOB_START_EPOCH
+            job_end_epoch = $t1
+            prep_total_s = if ($env:PREP_TOTAL_S) { [double]$env:PREP_TOTAL_S } else { 0.0 }
+            deps_s = if ($env:DEPS_S) { [double]$env:DEPS_S } else { 0.0 }
+            diagnostic_s = if ($env:DIAG_S) { [double]$env:DIAG_S } else { 0.0 }
+            collect_s = if ($env:COLLECT_S) { [double]$env:COLLECT_S } else { 0.0 }
+            pytest_s = $pytestS
+            job_total_s = $jobTotalS
+            pytest_exit_code = $exitCode
+          }
+          $timing | ConvertTo-Json -Depth 3 | Out-File -FilePath "timing-$env:GROUP_NAME.json" -Encoding utf8
+          exit $exitCode
+
+      - name: Upload group report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-junit-${{ matrix.group }}
+          path: |
+            junit-${{ matrix.group }}.xml
+            executed-${{ matrix.group }}.json
+            timing-${{ matrix.group }}.json
+            expected-nodeids.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  report:
+    needs: [plan, tests]
+    if: always() && needs.plan.result == 'success' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mark report start
+        run: |
+          python3 -c "import time; print(f'REPORT_START_EPOCH={time.time():.3f}')" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download plan manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-plan-manifest
+          path: artifacts/plan
+
+      - name: Download all group JUnit reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: windows-junit-*
+          path: artifacts/results
+          merge-multiple: false
+
+      - name: Merge JUnit reports and verify exact nodeid coverage
+        id: merge
+        run: |
+          python .github/scripts/merge_junit.py \
+            --manifest artifacts/plan/plan-manifest.json \
+            --results-dir artifacts/results \
+            --output-xml validation-results.xml \
+            --summary-json validation-summary.json \
+            --history-out .ci-cache/ci-durations.json
+
+      - name: Save measured durations cache (developpement push only)
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/developpement' && hashFiles('.ci-cache/ci-durations.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .ci-cache/ci-durations.json
+          key: ci-durations-windows-py312-${{ github.run_id }}
+
+      - name: Upload consolidated report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-test-results
-          path: validation-results.xml
+          path: |
+            validation-results.xml
+            validation-summary.json
+            artifacts/plan/plan-manifest.json
           if-no-files-found: warn
           retention-days: 7
-
