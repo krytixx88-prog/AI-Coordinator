@@ -572,7 +572,7 @@ class CoordinationReportsMixin:
             from .coordination import CoordinationService
         rapproche = (getattr(self, 'rapprochement', None) or (lambda r: CoordinationService.rapprochement(self, r)))(run)
 
-            if dit := self.dit_rapprochement(rapproche):
+            if dit := getattr(self, 'dit_rapprochement', CoordinationService.dit_rapprochement)(rapproche):
 
                 # Le même calcul que _restes et Structure ; l'affichage ne modifie rien. Seul resume_due la clôt (settle), et
 
@@ -854,7 +854,8 @@ class CoordinationReportsMixin:
 
         # plus un point à reprendre ; le contrôle d'origine, lui, reste tel quel.
 
-        rapproche = self.rapprochement(run)
+        from .coordination import CoordinationService
+        rapproche = (getattr(self, 'rapprochement', None) or (lambda r: CoordinationService.rapprochement(self, r)))(run)
 
         etabli = bool(getattr(self, "dit_rapprochement", CoordinationService.dit_rapprochement)(rapproche)) and not rapproche.get("erreur")
 
