@@ -436,7 +436,7 @@ class StructureView(QWidget):
         self.detail.setWidgetResizable(True)
         self.detail.setFrameShape(QFrame.Shape.NoFrame)
         self.detail.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.detail.setMinimumWidth(232)
+        self.detail.setMinimumWidth(288)
         columns.addWidget(self.detail, 3)
         content.addLayout(columns, 1)
         layout.addWidget(
@@ -734,7 +734,7 @@ class StructureView(QWidget):
         body.setObjectName("OutlineCard")
         column = QVBoxLayout(body)
         column.setContentsMargins(12, 12, 12, 12)
-        column.setSpacing(4)
+        column.setSpacing(8)
         if item is not None:
             node = self._node(item)
             column.addWidget(label("DÉTAIL", "eyebrow"))
