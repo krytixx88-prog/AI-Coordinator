@@ -1580,11 +1580,98 @@ class OllamaAgent(Agent):
     id = 'ollama'
     label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
     local = True
+    hosts = ('ollama.local',)
+    routes = {'ollama.local': ('127.0.0.1', 11434)}
 
     def __init__(self, model=None):
         self.model = model or os.environ.get('AI_COORDINATOR_MODEL') or self.models[0].name
         if self.model not in [m.name for m in self.models]:
             self.models = ()   # the user's own model: no sheet, so nothing is claimed about it
+
+    @staticmethod
+    def _hardware_profile():
+        cpu = os.cpu_count() or 1
+        threads = min(8, cpu)
+        ram_gb = 16.0
+        try:
+            if os.name == 'nt':
+                import ctypes
+                class Memory(ctypes.Structure):
+                    _fields_ = [('length', ctypes.c_ulong),
+                                ('memory_load', ctypes.c_ulong),
+                                ('total_physical', ctypes.c_ulonglong),
+                                ('available_physical', ctypes.c_ulonglong),
+                                ('total_page', ctypes.c_ulonglong),
+                                ('available_page', ctypes.c_ulonglong),
+                                ('total_virtual', ctypes.c_ulonglong),
+                                ('available_virtual', ctypes.c_ulonglong),
+                                ('available_extended', ctypes.c_ulonglong),
+                                ('unknown', ctypes.c_ulonglong)]
+                info = Memory()
+                info.length = ctypes.sizeof(info)
+                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
+                    ram_gb = info.total_physical / (1024 ** 3)
+        except (OSError, AttributeError):
+            pass
+        gpu_vram_gb = None
+        try:
+            done = subprocess.run(
+                ['nvidia-smi', '--query-gpu=memory.total', '--format=csv,noheader,nounits'],
+                capture_output=True, text=True, timeout=5)
+            if done.returncode == 0:
+                values = [float(v.strip()) for v in done.stdout.splitlines() if v.strip()]
+                if values:
+                    gpu_vram_gb = min(values) / 1024
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return {'cpu_threads': threads, 'ram_gb': round(ram_gb, 1),
+                'gpu_vram_gb': round(gpu_vram_gb, 1) if gpu_vram_gb else None}
+
+    @staticmethod
+    def _level_for_name(name):
+        low = str(name).lower()
+        if any(mark in low for mark in ('1.7b', '3b', '4b', '4-b')):
+            return ECONOMY
+        if any(mark in low for mark in ('7b', '8b', '9b', 'coder')):
+            return STANDARD
+        return ECONOMY
+
+    def _with_dynamic(self, name, level):
+        same = copy.copy(self)
+        same.model = name
+        same.effort = 'moyen'
+        same.write_effort = 'moyen'
+        return level, same
+
+    def levels(self):
+        try:
+            names = self.offers()
+        except (OSError, ValueError, json.JSONDecodeError):
+            names = ()
+        found = {self._level_for_name(name) for name in names}
+        return sorted(found or super().levels())
+
+    def variants(self, level):
+        try:
+            names = self.offers()
+        except (OSError, ValueError, json.JSONDecodeError):
+            names = ()
+        rows = []
+        for name in names:
+            got = self._level_for_name(name)
+            if got >= level:
+                rows.append(self._with_dynamic(name, got))
+        return sorted(rows, key=lambda row: (row[0], row[1].model))
+
+    def using(self, name):
+        got = self._level_for_name(name)
+        return self._with_dynamic(name, got)[1]
+
+    def fitted(self, level):
+        for got, agent in self.variants(level):
+            if got == level:
+                return agent
+        return next(iter(self.variants(level)), (level, self))[1]
 
     @staticmethod
     def installed():
@@ -1595,7 +1682,8 @@ class OllamaAgent(Agent):
         import urllib.request
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
-            return [m.get('name') for m in json.load(answer).get('models', [])]
+            return sorted({m.get('name') for m in json.load(answer).get('models', [])
+                           if m.get('name')})
 
     def status(self):
         try:
@@ -1606,11 +1694,129 @@ class OllamaAgent(Agent):
             return AgentStatus('unavailable', f'Modèle {self.model} non installé.')
         return AgentStatus('ready', f'{self.model} prêt.', 'Sans quota')
 
+    @staticmethod
+    def _bounded_context(cwd, prompt, limit_chars=8000):
+        root = Path(cwd).resolve()
+        if not root.is_dir():
+            return ''
+        forbidden = {'.git', '.env', '.venv', 'node_modules', 'vendor', 'dist', 'build',
+                     '__pycache__', 'secrets', 'quarantaine'}
+        suffixes = {'.py', '.md', '.txt', '.json', '.toml', '.yaml', '.yml', '.ini',
+                    '.ps1', '.js', '.ts', '.tsx', '.jsx', '.rs', '.go', '.java',
+                    '.c', '.cc', '.cpp', '.h', '.hpp'}
+        mentioned = set(re.findall(r'(?<![\w.-])(?:[\w.-]+/)*[\w.-]+\.(?:py|md|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx|rs|go|java|c|cc|cpp|h|hpp)(?![\w.-])',
+                                   prompt, re.I))
+        candidates = []
+        for raw in mentioned:
+            path = (root / raw).resolve()
+            if path.is_relative_to(root):
+                candidates.append(path)
+        if not candidates:
+            for name in ('AGENTS.md', 'TASKS.md', 'README.md', 'docs/CAHIER_DES_CHARGES.md',
+                         'docs/ROADMAP.md', 'docs/ARCHITECTURE.md'):
+                path = (root / name).resolve()
+                if path.is_relative_to(root):
+                    candidates.append(path)
+        blocks, used = [], 0
+        for path in dict.fromkeys(candidates):
+            try:
+                if (not path.is_file() or path.is_symlink() or path.suffix.lower() not in suffixes
+                        or any(part.lower() in forbidden for part in path.relative_to(root).parts)):
+                    continue
+                if path.name.lower().startswith('.env') or path.name.lower().endswith(('.pem', '.key', '.secret')):
+                    continue
+                text = redact_secrets(path.read_text(encoding='utf-8', errors='replace'))
+                text = text[:3000]
+                block = f'### {path.relative_to(root).as_posix()}\n{text}'
+                if used + len(block) > limit_chars:
+                    block = block[:max(0, limit_chars - used)]
+                if block:
+                    blocks.append(block)
+                    used += len(block)
+                if len(blocks) >= 3:
+                    break
+            except (OSError, UnicodeDecodeError):
+                continue
+        if not blocks:
+            return ''
+        return '\n\n[Fichiers locaux autorisés transmis comme contexte :]\n' + '\n\n'.join(blocks)
+
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
         from ai_provider import OpenAICompatibleProvider, ProviderError
+        if cancel is not None and cancel.is_set():
+            raise AgentError('cancelled', 'Arrêt demandé.')
+        hardware = self._hardware_profile()
+        name = str(self.model).lower()
+        num_ctx = 8192 if any(mark in name for mark in ('1.7b', '4b', '3b')) else 4096
+        if hardware['gpu_vram_gb'] is not None and hardware['gpu_vram_gb'] <= 8:
+            num_ctx = min(num_ctx, 4096)
+        num_predict = 6000 if mode == WRITE else 2000
+        prompt = prompt + self._bounded_context(cwd, prompt)
+        if mxc.enabled():
+            helper = (
+                "import json,sys,urllib.error,urllib.request\n"
+                "p=json.load(sys.stdin)\n"
+                "body={'model':p['model'],'messages':[{'role':'system','content':p['rules']},"
+                "{'role':'user','content':p['prompt']}],'stream':False,'think':False,"
+                "'options':{'temperature':0,'num_ctx':p['num_ctx'],'num_predict':p['num_predict'],"
+                "'num_thread':p['num_thread']},"
+                "'format':p['schema'] if p['schema'] else 'json'}\n"
+                "req=urllib.request.Request('http://ollama.local:443/api/chat',"
+                "data=json.dumps(body,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'},method='POST')\n"
+                "try:\n"
+                " with urllib.request.urlopen(req,timeout=p['timeout']) as answer:\n"
+                "  raw=answer.read()\n"
+                " parsed=json.loads(raw)\n"
+                " message=parsed.get('message') or {}\n"
+                " print(json.dumps({'text':message.get('content',''),'model':parsed.get('model') or p['model'],"
+                "'usage':{'input_tokens':parsed.get('prompt_eval_count'),"
+                "'output_tokens':parsed.get('eval_count'),"
+                "'duration_ms':round((parsed.get('total_duration') or 0)/1000000,3)},"
+                "'ok':True},ensure_ascii=False))\n"
+                "except urllib.error.HTTPError as exc:\n"
+                " detail=exc.read(500).decode('utf-8','replace')\n"
+                " print(json.dumps({'ok':False,'error':'HTTP '+str(exc.code)+':'+detail[:300]},ensure_ascii=False))\n"
+                "except Exception as exc:\n"
+                " print(json.dumps({'ok':False,'error':type(exc).__name__+':'+str(exc)},ensure_ascii=False))\n"
+            )
+            payload = json.dumps({
+                'model': self.model, 'rules': 'Réponds en JSON.',
+                'prompt': prompt, 'timeout': min(timeout, 300),
+                'num_ctx': num_ctx, 'num_predict': num_predict,
+                'num_thread': hardware['cpu_threads'], 'schema': schema,
+            }, ensure_ascii=False)
+            code, out, err = self._process(
+                [sys.executable, '-c', helper], stdin=payload, cwd=cwd,
+                write=mode == WRITE, timeout=timeout, cancel=cancel)
+            if code:
+                raise AgentError('walls', 'L’enceinte a refusé l’appel Ollama local : '
+                                         + (err or 'aucune sortie').strip().splitlines()[-1][:300])
+            try:
+                result = json.loads(out)
+            except (TypeError, json.JSONDecodeError):
+                raise AgentError('failed', 'Ollama sous MXC a renvoyé une réponse illisible.') from None
+            if not result.get('ok'):
+                message = str(result.get('error') or 'Appel Ollama refusé.')
+                if 'timed out' in message.lower():
+                    raise AgentError('timeout', message)
+                raise AgentError('unavailable', message)
+            text = str(result.get('text') or '')
+            if not text.strip():
+                raise AgentError('invalid', 'Ollama sous MXC a retourné une réponse vide.')
+            usage = dict(result.get('usage') or {})
+            usage.update({
+                'model': result.get('model') or self.model,
+                'num_ctx': num_ctx,
+                'num_predict': num_predict,
+                'hardware': hardware,
+                'mxc': True,
+            })
+            return text, None, 0.0, usage
         provider = OpenAICompatibleProvider(
             base_url='http://127.0.0.1:11434/v1', model=self.model, api_key='',
-            timeout_s=min(timeout, 300), max_output_tokens=6000)
+            timeout_s=min(timeout, 300), max_output_tokens=num_predict,
+            num_ctx=num_ctx, num_predict=num_predict,
+            num_thread=hardware['cpu_threads'], reasoning_effort='none', think=False)
         try:
             text = (provider.structured('Réponds en JSON.', prompt, schema) if schema
                     else provider('Réponds en JSON.', prompt))
@@ -1628,7 +1834,14 @@ class OllamaAgent(Agent):
             else:
                 error.retry_at = error.retry_at or retry_at or reset_at
             raise error from None
-        return text, None, 0.0, {}
+        usage = dict(provider.last_usage)
+        usage.update({
+            'model': provider.last_usage.get('model') or self.model,
+            'num_ctx': num_ctx,
+            'num_predict': num_predict,
+            'hardware': hardware,
+        })
+        return text, None, 0.0, usage
 
 
 class AntigravityAgent(Agent):

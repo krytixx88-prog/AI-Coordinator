@@ -88,7 +88,9 @@ class OpenAICompatibleProvider:
     """
 
     def __init__(self, base_url=None, model=None, api_key=None, timeout_s=None,
-                 max_output_tokens=None, max_response_chars=None, opener=None):
+                 max_output_tokens=None, max_response_chars=None, opener=None,
+                 num_ctx=None, num_predict=None, num_thread=None, reasoning_effort='none',
+                 think=False, native_ollama=None):
         self.base_url = _clean_url(
             base_url or os.environ.get('AI_COORDINATOR_BASE_URL') or DEFAULT_BASE_URL)
         self.model = model or os.environ.get('AI_COORDINATOR_MODEL')
@@ -113,6 +115,19 @@ class OpenAICompatibleProvider:
         self.max_response_chars = _bounded(self.max_response_chars, 1, DEFAULT_MAX_RESPONSE_CHARS, 'response chars', True)
         self._opener = opener or urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _NoRedirect()).open
+        self.native_ollama = (opener is None if native_ollama is None else bool(native_ollama))
+        self.num_ctx = _bounded(
+            num_ctx if num_ctx is not None else 4096, 512, 262144, 'num_ctx', True)
+        self.num_predict = _bounded(
+            num_predict if num_predict is not None else self.max_output_tokens,
+            1, MAX_OUTPUT_TOKENS, 'num_predict', True)
+        self.num_thread = (None if num_thread is None else
+                           _bounded(num_thread, 1, os.cpu_count() or 1, 'num_thread', True))
+        if reasoning_effort not in ('none', 'low', 'medium', 'high'):
+            raise ValueError('reasoning_effort must be none, low, medium or high')
+        self.reasoning_effort = reasoning_effort
+        self.think = bool(think)
+        self.last_usage = {}
 
     def __repr__(self):
         return (f'OpenAICompatibleProvider(model={self.model!r}, '
@@ -131,6 +146,10 @@ class OpenAICompatibleProvider:
             raise ValueError('rules and data must be non-empty strings')
         if len(rules) + len(data) > MAX_INPUT_CHARS:
             raise ProviderError('input too large for the AI provider')
+        parts = urllib.parse.urlsplit(self.base_url)
+        if (self.native_ollama and parts.scheme == 'http'
+                and parts.hostname in ('localhost', '127.0.0.1', '::1')):
+            return self._ollama_complete(rules, data, schema)
         body = {
             'model': self.model,
             'messages': [{'role': 'system', 'content': rules},
@@ -190,6 +209,89 @@ class OpenAICompatibleProvider:
             raise ProviderError('AI provider content is not JSON') from None
         if not isinstance(payload, dict):
             raise ProviderError('AI provider content is not a JSON object')
+        usage = envelope.get('usage') if isinstance(envelope.get('usage'), dict) else {}
+        self.last_usage = {
+            'input_tokens': usage.get('prompt_tokens'),
+            'output_tokens': usage.get('completion_tokens'),
+            'model': envelope.get('model') or self.model,
+        }
+        return json.dumps(payload, ensure_ascii=False)
+
+    def _ollama_complete(self, rules, data, schema=None):
+        native = self.base_url
+        if native.endswith('/v1'):
+            native = native[:-3]
+        body = {
+            'model': self.model,
+            'messages': [
+                {'role': 'system', 'content': rules},
+                {'role': 'user', 'content': data},
+            ],
+            'stream': False,
+            'think': self.think,
+            'options': {
+                'temperature': 0,
+                'num_ctx': self.num_ctx,
+                'num_predict': self.num_predict,
+                **({'num_thread': self.num_thread} if self.num_thread is not None else {}),
+            },
+        }
+        if schema is not None:
+            body['format'] = schema
+        elif isinstance(rules, str) and 'JSON' in rules.upper():
+            body['format'] = 'json'
+        request = urllib.request.Request(
+            native + '/api/chat',
+            data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
+            headers={'Content-Type': 'application/json'}, method='POST')
+        if self._api_key:
+            request.add_header('Authorization', 'Bearer ' + self._api_key)
+        try:
+            with self._opener(request, timeout=self.timeout_s) as answer:
+                raw = answer.read(self.max_response_chars * 4 + 1024)
+        except (TimeoutError, socket.timeout):
+            raise ProviderError('AI provider timed out') from None
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            retry_after = exc.headers.get('Retry-After') if exc.headers else None
+            reset_at = (exc.headers.get('X-RateLimit-Reset')
+                        or exc.headers.get('RateLimit-Reset')) if exc.headers else None
+            if exc.fp is not None:
+                exc.close()
+            raise ProviderError(f'AI provider refused the request (HTTP {code})',
+                                retry_after=retry_after, reset_at=reset_at) from None
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                raise ProviderError('AI provider timed out') from None
+            raise ProviderError('AI provider unreachable') from None
+        except OSError:
+            raise ProviderError('AI provider exchange interrupted') from None
+        if len(raw) > self.max_response_chars * 4:
+            raise ProviderError('AI provider response too large')
+        try:
+            envelope = json.loads(raw.decode('utf-8'))
+            message = envelope['message']
+            content = message['content']
+        except (UnicodeDecodeError, KeyError, TypeError, ValueError):
+            raise ProviderError('AI provider response is not readable JSON') from None
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderError('AI provider response is empty')
+        if len(content) > self.max_response_chars:
+            raise ProviderError('AI provider response too large')
+        try:
+            payload = json.loads(content)
+        except ValueError:
+            raise ProviderError('AI provider content is not JSON') from None
+        if not isinstance(payload, dict):
+            raise ProviderError('AI provider content is not a JSON object')
+        self.last_usage = {
+            'input_tokens': envelope.get('prompt_eval_count'),
+            'output_tokens': envelope.get('eval_count'),
+            'model': envelope.get('model') or self.model,
+            'duration_ms': round((envelope.get('total_duration') or 0) / 1_000_000, 3),
+            'load_duration_ms': round((envelope.get('load_duration') or 0) / 1_000_000, 3),
+            'memory': envelope.get('memory'),
+        }
         return json.dumps(payload, ensure_ascii=False)
 
 

@@ -213,6 +213,7 @@ class GatewayConfig:
     timeout_s: int = 60
     max_input_chars: int = 120_000
     max_output_bytes: int = 1_000_000
+    native_ollama: bool = False
 
 
 class OpenAICompatibleAdapter:
@@ -272,6 +273,29 @@ class OpenAICompatibleAdapter:
 
     def discover_models(self) -> list[str]:
         """List models offered by the gateway (zero inference cost)."""
+        if self.config.native_ollama:
+            native = self.base_url[:-3] if self.base_url.endswith('/v1') else self.base_url
+            url = native + '/api/tags'
+            req = urllib.request.Request(url, headers=self._headers(), method='GET')
+            try:
+                with self._opener.open(req, timeout=self.config.timeout_s) as resp:
+                    raw = resp.read(self.config.max_output_bytes + 1)
+                    if len(raw) > self.config.max_output_bytes:
+                        raise GatewayError('output_limit', 'Réponse de découverte trop volumineuse.')
+                    parsed = json.loads(raw.decode('utf-8', errors='replace'))
+            except urllib.error.HTTPError as exc:
+                reset_at, retry_at = _deadline(exc.headers)
+                raise GatewayError('transient', f'Ollama inaccessible : HTTP {exc.code}.',
+                                   reset_at=reset_at, retry_at=retry_at) from exc
+            except urllib.error.URLError as exc:
+                raise GatewayError('transport', f'Ollama inaccessible : {exc.reason}') from exc
+            except json.JSONDecodeError as exc:
+                raise GatewayError('invalid', 'Ollama a renvoyé une liste illisible.') from exc
+            items = parsed.get('models') if isinstance(parsed, dict) else None
+            if not isinstance(items, list):
+                return []
+            return sorted({str(item['name']).strip() for item in items
+                           if isinstance(item, dict) and item.get('name')})
         parsed = self._request('GET', '/models')
         items = parsed.get('data')
         if not isinstance(items, list):
@@ -293,6 +317,53 @@ class OpenAICompatibleAdapter:
         if system:
             messages.append({'role': 'system', 'content': system})
         messages.append({'role': 'user', 'content': user})
+        if self.config.native_ollama:
+            native = self.base_url[:-3] if self.base_url.endswith('/v1') else self.base_url
+            payload = {
+                'model': chosen,
+                'messages': messages,
+                'stream': False,
+                'think': False,
+                'options': {'temperature': 0, 'num_ctx': 4096, 'num_predict': 2000},
+            }
+            if json_object:
+                payload['format'] = 'json'
+            url = native + '/api/chat'
+            req = urllib.request.Request(
+                url, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                headers=self._headers(), method='POST')
+            try:
+                with self._opener.open(req, timeout=self.config.timeout_s) as resp:
+                    raw = resp.read(self.config.max_output_bytes + 1)
+                    if len(raw) > self.config.max_output_bytes:
+                        raise GatewayError('output_limit', 'Réponse Ollama trop volumineuse.')
+                    parsed = json.loads(raw.decode('utf-8', errors='replace'))
+            except urllib.error.HTTPError as exc:
+                reset_at, retry_at = _deadline(exc.headers)
+                kind = ('quota' if exc.code == 429 else 'auth' if exc.code in (401, 403)
+                        else 'transient' if exc.code in (502, 503, 504) else 'http')
+                raise GatewayError(kind, f'Ollama : erreur HTTP {exc.code}.',
+                                   reset_at=reset_at, retry_at=retry_at) from exc
+            except urllib.error.URLError as exc:
+                kind = 'timeout' if 'timed out' in str(exc.reason).lower() else 'transport'
+                raise GatewayError(kind, f'Ollama inaccessible : {exc.reason}') from exc
+            except TimeoutError as exc:
+                raise GatewayError('timeout', 'Ollama : délai dépassé.') from exc
+            except json.JSONDecodeError as exc:
+                raise GatewayError('invalid', 'Ollama : JSON invalide.') from exc
+            message = parsed.get('message') if isinstance(parsed, dict) else None
+            content = message.get('content') if isinstance(message, dict) else ''
+            if not isinstance(content, str) or not content.strip():
+                raise GatewayError('invalid', 'Ollama : aucune réponse.')
+            usage = {
+                'input_tokens': parsed.get('prompt_eval_count'),
+                'output_tokens': parsed.get('eval_count'),
+            }
+            return {
+                'text': content,
+                'model': str(parsed.get('model') or chosen),
+                'usage': usage,
+            }
         payload: dict = {'model': chosen, 'messages': messages, 'stream': False}
         if json_object:
             payload['response_format'] = {'type': 'json_object'}
@@ -330,4 +401,6 @@ def from_sheet(sheet: dict, *, base_url: str, model: str, api_key_env: str = '',
         api_key_env=api_key_env,
         allow_remote=allow_remote,
         free_only=free_only,
+        native_ollama=str(sheet.get('id') or '').lower() == 'ollama'
+        and _is_loopback(urllib.parse.urlparse(base_url).hostname or ''),
     ))

@@ -11,7 +11,8 @@ import pytest
 
 import agents
 import ai_provider
-from agents import (AgentError, AgentPool, AgentStatus, ClaudeAgent, CodexAgent, OllamaAgent, OpenCodeAgent,
+import mxc
+from agents import (ECONOMY, AgentError, AgentPool, AgentStatus, ClaudeAgent, CodexAgent, OllamaAgent, OpenCodeAgent,
                     check_schema, child_env, extract_object, run_process)
 from test_orchestrator import Scripted
 
@@ -280,6 +281,42 @@ def test_process_output_limit_is_typed_even_when_the_child_exits_quickly():
     with pytest.raises(AgentError) as caught:
         run_process([sys.executable, '-c', code], timeout=10)
     assert caught.value.kind == 'output_limit'
+
+
+def test_ollama_mxc_uses_only_the_bounded_loopback_route(monkeypatch):
+    monkeypatch.setattr(mxc, 'enabled', lambda: True)
+    agent = OllamaAgent('qwen3.5:4b')
+    seen = {}
+
+    def process(argv, **options):
+        seen['argv'] = argv
+        seen['options'] = options
+        return 0, json.dumps({
+            'ok': True, 'text': '{"ok": true}',
+            'model': 'qwen3.5:4b',
+            'usage': {'input_tokens': 34, 'output_tokens': 6},
+        }), ''
+
+    monkeypatch.setattr(agent, '_process', process)
+    text, data, cost, usage = agent._run('prompt', '.', 'read', None, 10, None)
+    assert json.loads(text) == {'ok': True}
+    assert cost == 0.0
+    assert usage['mxc'] is True
+    assert agent.hosts == ('ollama.local',)
+    assert agent.routes['ollama.local'] == ('127.0.0.1', 11434)
+
+
+def test_ollama_discovers_models_and_transmits_bounded_local_context(monkeypatch, tmp_path):
+    (tmp_path / 'sample.py').write_text('def double(x):\n    return x * 2\n', encoding='utf-8')
+    (tmp_path / '.env').write_text('PASSWORD=SECRET\n', encoding='utf-8')
+    agent = OllamaAgent('qwen2.5-coder:7b')
+    monkeypatch.setattr(agent, 'offers', lambda: [
+        'qwen3:1.7b', 'qwen3.5:4b', 'qwen2.5-coder:7b', 'qwen3:8b'])
+    assert agent.variants(ECONOMY) and {a.model for _, a in agent.variants(ECONOMY)}
+    context = agent._bounded_context(str(tmp_path), 'Lis sample.py et corrige double.')
+    assert 'sample.py' in context
+    assert 'return x * 2' in context
+    assert '.env' not in context
 
 
 @pytest.mark.parametrize('message,headers,kind', [

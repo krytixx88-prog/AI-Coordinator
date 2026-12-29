@@ -53,6 +53,33 @@ def test_successful_call_returns_json_and_sends_bounded_request():
     assert body['messages'][0]['role'] == 'system'
 
 
+def test_native_ollama_request_disables_reasoning_and_records_usage():
+    seen = {}
+
+    def opener(request, timeout=None):
+        seen['request'], seen['timeout'] = request, timeout
+        return _Answer(json.dumps({
+            'model': 'qwen3.5:4b',
+            'message': {'role': 'assistant', 'content': '{"ok": true}'},
+            'prompt_eval_count': 34,
+            'eval_count': 6,
+        }).encode())
+
+    provider = OpenAICompatibleProvider(
+        opener=opener, model='qwen3.5:4b', base_url='http://127.0.0.1:11434/v1',
+        timeout_s=5, num_ctx=4096, num_predict=128, num_thread=8,
+        reasoning_effort='none', think=False, native_ollama=True)
+    assert json.loads(provider('Réponds en JSON.', 'ping')) == {'ok': True}
+    body = json.loads(seen['request'].data)
+    assert seen['request'].full_url.endswith('/api/chat')
+    assert body['think'] is False
+    assert body['options']['num_ctx'] == 4096
+    assert body['options']['num_predict'] == 128
+    assert body['options']['num_thread'] == 8
+    assert provider.last_usage['input_tokens'] == 34
+    assert provider.last_usage['output_tokens'] == 6
+
+
 def test_no_authorization_header_without_key():
     def opener(request, timeout=None):
         assert request.get_header('Authorization') is None

@@ -17,6 +17,16 @@ class _MockGatewayHandler(BaseHTTPRequestHandler):
         return
 
     def do_GET(self):
+        if self.path == '/api/tags':
+            body = json.dumps({'models': [
+                {'name': 'qwen3.5:4b'},
+                {'name': 'qwen2.5-coder:7b'},
+            ]}).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == '/v1/models':
             body = json.dumps({'data': [{'id': 'model-b'}, {'id': 'model-a'}, {'id': 'model-a'}]}).encode('utf-8')
             self.send_response(200)
@@ -34,6 +44,20 @@ class _MockGatewayHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if self.path == '/api/chat':
+            length = int(self.headers.get('Content-Length', '0'))
+            req = json.loads(self.rfile.read(length).decode('utf-8'))
+            body = json.dumps({
+                'model': req['model'],
+                'message': {'role': 'assistant', 'content': '{"ok":true}'},
+                'prompt_eval_count': 12,
+                'eval_count': 4,
+            }).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == '/v1/chat/completions':
             length = int(self.headers.get('Content-Length', '0'))
             req = json.loads(self.rfile.read(length).decode('utf-8'))
@@ -136,6 +160,17 @@ def test_gateway_discovers_models_and_chats_from_new_sheet(mock_gateway_url):
     reply = adapter.chat('Be concise', 'ping')
     assert reply['text'] == 'OK:ping'
     assert reply['model'] == 'model-a'
+    assert reply['usage'] == {'input_tokens': 12, 'output_tokens': 4}
+
+
+def test_native_ollama_gateway_discovers_and_chat(monkeypatch, mock_gateway_url):
+    sheet = {'id': 'ollama', 'interface': 'local', 'mode': 'local'}
+    adapter = openai_gateway.from_sheet(sheet, base_url=mock_gateway_url,
+                                         model='qwen3.5:4b')
+    assert adapter.config.native_ollama is True
+    assert adapter.discover_models() == ['qwen2.5-coder:7b', 'qwen3.5:4b']
+    reply = adapter.chat('', 'ping', json_object=True)
+    assert json.loads(reply['text']) == {'ok': True}
     assert reply['usage'] == {'input_tokens': 12, 'output_tokens': 4}
 
 

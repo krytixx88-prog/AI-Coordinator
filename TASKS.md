@@ -1,4 +1,14 @@
 # Suivi
+## Correction Ollama réelle sous MXC — 29 décembre 2026
+La branche `lot/qualification-ia-locale` est synchronisée avec `developpement` au commit `e9dfe7e`.
+
+- Ajout d’un routage Ollama borné dans MXC vers `ollama.local:443`, routé uniquement vers `127.0.0.1:11434`; aucun accès réseau général ni écriture directe du modèle.
+- Ajout de la découverte native des modèles, du contexte local borné à 8 000 caractères et de 3 fichiers, du contexte num_ctx adapté à la mémoire, de `think=false`, des compteurs de tokens et du modèle réel répondu.
+- GPT/Claude/Codex ne sont pas utilisés pour cette qualification.
+- Essais réels sous MXC sur RTX 4060 Laptop 8 Go, i9-13980HX, 16 Go RAM : lecture `qwen3.5:9b` validée en 3,479 s; développement `qwen2.5-coder:7b` validé en 8,522 s; correction `qwen2.5-coder:7b` validée en 1,451 s; contrôle `qwen3.5:9b` validé en 11,137 s. Coût 0 pour chaque appel, contexte num_ctx 4096.
+- `qwen3.5:4b` n’a pas identifié le défaut du premier fixture réel; il n’est pas qualifié pour la lecture sur cette preuve.
+- La mémoire Ollama finale charge `qwen3.5:9b` à 5 571 933 632 octets environ 7 467 Mo GPU; les mesures sont locales et ne constituent pas une qualification générale des capacités.
+- Résultat local détaillé : `.local/qualification-ollama-20261229.json` (non suivi). Tests ciblés attendus après ajout des preuves.
 ## Consolidation finale du dépôt — 29 décembre 2026
 État vérifié depuis `developpement` au commit `6fc670e`, dans une worktree isolée `consolidation/final-20261229`.
 Références locales, distantes et worktrees sauvegardés sous `refs/archive/pre-consolidation-20261229-final/`.

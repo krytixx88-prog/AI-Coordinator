@@ -1,5 +1,17 @@
 # Matrice de conformité V1
 
+## Qualification Ollama réelle du 29 décembre 2026
+
+| Capacité | Modèle | Résultat | Preuve |
+|---|---|---|---|
+| Lecture | `qwen3.5:9b` | Réel, validé sous MXC | Défaut identifié sur fixture: soustraction au lieu d'addition; 3,479 s; 93 tokens lus, 83 produits |
+| Développement | `qwen2.5-coder:7b` | Réel, validé sous MXC | Patch proposé `return a + b`; 8,522 s; coût 0 |
+| Correction | `qwen2.5-coder:7b` | Réel, validé sous MXC | Correction proposée exacte; 1,451 s; coût 0 |
+| Contrôle | `qwen3.5:9b` | Réel, validé sous MXC | Verdict approved, aucune issue; 11,137 s; coût 0 |
+| Lecture économique | `qwen3.5:4b` | Réel, non qualifié | Défaut non identifié sur le premier fixture; aucune conclusion générale |
+
+Configuration testée : RTX 4060 Laptop 8 Go, i9-13980HX, 16 Go RAM, Ollama 0.40.26, contexte 4096, num_predict borné. Le trafic Ollama passe par MXC avec une route loopback unique. Aucun Claude, Codex, appel facturé ou changement FICSIT AI. Mesures détaillées : `.local/qualification-ollama-20261229.json`.
+
 **Référence actuelle : [qualification finale](#qualification-finale-du-produit)**, 25 décembre 2026, mise à jour le 26, version 1.1.0rc15. Suite : [programme de clôture](#essais-de-lutilisateur-pour-la-v1).
 
 ## Consolidation du 29 décembre 2026
