@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N15 : D68, limiter la synthèse aux sources effectivement prouvées
+
+- Quatre cas reproduits : une réponse non fractionnée rejetée pour identifiant source inconnu n'était pas comptée comme rejetée ; une synthèse avec snapshot pouvait ajouter un S-ID inexistant, un fichier pourtant absent des lots lus ou un S-ID d'un lot sans preuve pertinente, et produire un plan exécutable.
+- Restreindre l'index de synthèse aux S-ID réellement cités et validés dans les extraits. Refuser toute introduction d'une source hors de cet index : conserver les notes vérifiées, mais aucun plan issu de cette synthèse. Réutiliser le registre de rejet pour la réponse simple à source invalide. Le parcours de lecture directe du snapshot garde sa règle historique (chemins vérifiés, références inconnues signalées à part), distincte d'une synthèse censée n'utiliser que ses preuves structurées.
+- Comparaison **126 identifiants** (122 réussis + 4 échecs avant ; **126/126 après**), aucune autre divergence. Agents factices, aucun coût ni appel réel. Les tests de source réelle et le contexte fournisseur restent nécessaires.
+
 ## Nuit 31 décembre — lot P0-N14 : contrôler la provenance exacte des constats
 
 - Quatre cas reproduits : un fichier seulement mentionné dans le diff, un fichier local non suivi, un chemin relatif qui sort du projet et un fichier absolu extérieur étaient acceptés comme preuve d'un défaut bloquant et déclenchaient potentiellement une correction payante.

@@ -1018,3 +1018,46 @@ def test_d68_resume_context_split_never_retries_known_parent_or_valid_leaf(tmp_p
     assert calls == ([['S2'], ['S3']] if interruption == 'cancelled' else [['S2']])
     assert not payload['missing_sources']
     assert set(payload['requirements']) == {'Exigence de S1', 'Exigence de S2', 'Exigence de S3'}
+
+
+def test_d68_unverified_unchunked_answer_is_counted_as_rejected(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    events = []
+    def provider(*_):
+        fields = {f: [] for f in coordinator.Store.FRAMING_FIELDS}
+        return json.dumps(fields | {'objective': 'Cadrage', 'sources': ['S999']})
+    with pytest.raises(ValueError, match='Unverified source reference'):
+        framing.analyze(store, pid, 'Demande', {'rev:a.md': 'texte'}, [], provider,
+                        on_rejected=events.append)
+    assert store.framings(pid) == []
+    assert len(events) == 1 and events[0]['reason'] == 'invalid_source_references'
+    assert events[0]['length'] > 0
+
+
+@pytest.mark.parametrize('bad_reference', ['S999', 'extra.py', 'S3'])
+def test_d68_snapshot_synthesis_rejects_references_not_verified_in_chunks(tmp_path, bad_reference):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    events, synths = [], []
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    snapshot = {'revision': 'rev', 'files': {'a.md': 'a', 'b.md': 'b', 'c.md': 'c', 'extra.py': 'x'},
+                'absent': []}
+    def provider(rules, data):
+        req = json.loads(data)
+        if 'chunk' in req:
+            cited = [sid for sid in req['sources'] if sid != 'S3']
+            data = {field: [] for field in framing.CHUNK_SCHEMA['required']}
+            data.update(sources=cited, requirements=[f'Exigence de {sid}' for sid in cited])
+            return json.dumps(data)
+        synths.append(req)
+        final = {field: [] for field in req['fields']}
+        final.update(req['extracted'])
+        final.update(objective='Plan', sources=[*req['extracted']['sources'], bad_reference], lots=['Plan.'])
+        return json.dumps(final)
+    fid = framing.analyze(store, pid, 'Cadrage', sources, [], provider, snapshot=snapshot,
+                          max_input_chars=4500, chunk_sources=True, on_rejected=events.append)
+    payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert synths and set(payload['sources']) == {'rev:a.md', 'rev:b.md'}
+    assert set(payload['requirements']) == {'Exigence de S1', 'Exigence de S2'}
+    assert not payload['lots'] and len(events) == 1 and events[0]['reason'] == 'incomplete_synthesis_notes'

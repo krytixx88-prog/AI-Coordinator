@@ -883,7 +883,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         synth_request = {
             'project': project,
             'idea': idea,
-            'sources_index': {k: refs[k] for k in deduped['sources'] or list(refs)[:30]},
+            'sources_index': {k: refs[k] for k in deduped['sources']},
             'extracted': deduped,
             'missing_sources': _dedupe_lines([*missing, *deduped['missing_sources']]),
             'fields': sorted(fields),
@@ -925,7 +925,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             unique = _dedupe_lines(lines)
             if not set(expected).issubset(unique) or len(unique) != len(lines):
                 gaps.append(field)
-        if snapshot is None and any(ref not in refs for ref in final_payload['sources']):
+        if any(ref not in synth_request['sources_index'] for ref in final_payload['sources']):
             gaps.append('sources')
         if gaps:
             _notify_rejected('incomplete_synthesis_notes', last_raw)
@@ -994,6 +994,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
     ):
+        if not used_chunking:
+            _notify_rejected('invalid_source_references', last_raw)
         raise ValueError('Unverified source reference')
     payload['sources'] = list(dict.fromkeys(refs[key] for key in payload['sources']))
     if not isinstance(payload['missing_sources'], list) or any(
