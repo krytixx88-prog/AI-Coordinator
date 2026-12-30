@@ -1044,7 +1044,9 @@ def _arbitrate_framing_payload(idea: str, payload: dict) -> dict:
     idea_low = (idea or "").lower()
     kept_q, moved_excl = [], list(payload.get("exclusions") or [])
     assumptions = list(payload.get("assumptions") or [])
-    for q in payload.get("questions") or []:
+    original_questions = payload.get("questions") or []
+    renumbered = {}
+    for previous_number, q in enumerate(original_questions, 1):
         q_clean = str(q).strip()
         if not q_clean:
             continue
@@ -1055,6 +1057,20 @@ def _arbitrate_framing_payload(idea: str, payload: dict) -> dict:
             assumptions.append(f"Constat documentaire classé en hypothèse : {q_clean}")
         else:
             kept_q.append(q_clean)
+            renumbered[previous_number] = len(kept_q)
+    if "choices" in payload:
+        from decisions import settle
+        # The options were parsed against the original question numbers.
+        # Removing a question must remove its choices, never reassign them to
+        # a different decision or lose the choices of surviving questions.
+        choices, _ = settle(payload.get("choices") or [], original_questions)
+        mapped = []
+        for line in choices:
+            label, rest = line.split(' | ', 1)
+            number = renumbered.get(int(label[1:]))
+            if number is not None:
+                mapped.append(f'Q{number} | {rest}')
+        payload["choices"] = mapped
     payload["questions"] = kept_q
     payload["exclusions"] = list(dict.fromkeys(moved_excl))
     payload["assumptions"] = list(dict.fromkeys(assumptions))

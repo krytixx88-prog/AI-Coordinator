@@ -255,3 +255,53 @@ def test_identical_requirement_coverage_duplicates_do_not_create_more_work():
     payload = {'requirements': ['Exporter CSV', 'Préserver chaque accent'], 'lots': ['A', 'B']}
     lines, notes = suivre(payload, ['1 | lot 1,2', '1 | lot 1, 2', '2 | suite | Accents'])
     assert lines == ['route | ajouter | - | Reste à faire : Accents'] and not notes
+
+
+@pytest.mark.parametrize('excluded', [
+    'Faut-il lancer GitHub Actions ?',
+    'La documentation indique un état à contrôler.',
+])
+def test_filtered_question_does_not_transfer_its_choices_to_another_question(excluded):
+    from framing import _arbitrate_framing_payload
+    from decisions import options, state
+    payload = {'questions': [excluded, 'Quel format retenir ?'],
+               'choices': ['Q1 | recommander | Oui | Lancer', 'Q1 | alternative | Non | Attendre',
+                           'Q2 | recommander | CSV | Simple', 'Q2 | alternative | JSON | Structuré'],
+               'assumptions': [], 'exclusions': []}
+    result = _arbitrate_framing_payload('Préparer un export', payload)
+    assert result['questions'] == ['Quel format retenir ?']
+    assert options(result)[1]['options'] == [('recommander', 'CSV', 'Simple'), ('alternative', 'JSON', 'Structuré')]
+    assert all(line.startswith('Q1 |') and 'Oui' not in line for line in result['choices'])
+    assert state(result, {1: 'CSV'}) == ([], False)
+    assert state(result, {1: 'JSON'}) == ([], True)
+    assert state(result, {1: 'Oui'}) == ([1], False)
+
+
+def test_removing_middle_question_preserves_both_remaining_choice_identities():
+    from framing import _arbitrate_framing_payload
+    from decisions import options
+    payload = {'questions': ['Quel nom ?', 'Faut-il lancer la validation Windows ?', 'Quel format ?'],
+               'choices': [f'Q{i} | {kind} | {label} | raison' for i, labels in enumerate(
+                   [('A', 'B'), ('Oui', 'Non'), ('CSV', 'JSON')], 1)
+                           for kind, label in zip(('recommander', 'alternative'), labels)]}
+    result = _arbitrate_framing_payload('Préparer un export', payload)
+    assert result['questions'] == ['Quel nom ?', 'Quel format ?']
+    assert [label for _, label, _ in options(result)[1]['options']] == ['A', 'B']
+    assert [label for _, label, _ in options(result)[2]['options']] == ['CSV', 'JSON']
+
+
+def test_all_filtered_questions_have_no_leftover_options():
+    from framing import _arbitrate_framing_payload
+    result = _arbitrate_framing_payload('Exporter', {'questions': ['Faut-il une validation Windows ?'],
+        'choices': ['Q1 | recommander | Oui | raison', 'Q1 | alternative | Non | raison']})
+    assert result['questions'] == result['choices'] == []
+
+
+def test_relevant_infrastructure_question_keeps_its_identity_and_choices():
+    from framing import _arbitrate_framing_payload
+    from decisions import options
+    payload = {'questions': ['Faut-il lancer la validation Windows ?'],
+               'choices': ['Q1 | recommander | Oui | preuve', 'Q1 | alternative | Non | différer']}
+    result = _arbitrate_framing_payload('Préparer la validation Windows', payload)
+    assert result['questions'] == ['Faut-il lancer la validation Windows ?']
+    assert [label for _, label, _ in options(result)[1]['options']] == ['Oui', 'Non']

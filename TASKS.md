@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N17 : S3 / G1, préserver l'identité des choix après arbitrage
+
+- Quatre cas reproduits : le tri du cadrage supprimait une question documentaire ou interne, mais conservait les anciens numéros des options. L'IHM pouvait ainsi rattacher les réponses d'une question supprimée à une décision différente, présenter une recommandation erronée ou perdre les véritables alternatives.
+- Réutiliser le validateur de choix existant sur la liste originale, conserver une correspondance des anciens numéros vers les questions retenues, retirer uniquement les options des questions effectivement écartées et renuméroter celles qui restent. Ni nouvelle question, ni choix automatique, ni appel IA supplémentaire ; l'alternative conserve son obligation de demander une révision.
+- Comparaison **138 identifiants** (134 réussis + 4 échecs avant ; **138/138 après**) : suppression première, intermédiaire ou totale, état d'une sélection recommandée/alternative/étrangère vérifié, témoin positif d'une question d'infrastructure demandée par l'utilisateur. Qualification fournisseur et interface en usage réel distinctes.
+
 ## Nuit 31 décembre — lot P0-N16 : D65/S5, couverture des exigences non ambiguë
 
 - Cinq contre-exemples : un préfixe de lot, règle ou suite invalide, une partie de lot n°0, ainsi qu'une couverture contradictoire (« entièrement traité » et « reste partiel ») pouvaient masquer une exigence entière ou ne garder qu'un fragment.
