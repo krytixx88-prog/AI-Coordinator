@@ -6,7 +6,7 @@ La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots
 
 | Proposition | Point de départ sur 09406bd | Preuve à obtenir dans le lot existant |
 |---|---|---|
-| Mémoire collective | G3, EpisodeStore et rappel local par projet | Dans coordinator et core, aucun appel direct trouvé à la fonction _record_local_learning. Tracer une correction contrôlée jusqu’à sa relecture par un autre agent. Écarter les doublons de reprise et les preuves périmées. |
+| Mémoire collective | G3, EpisodeStore et rappel local par projet | Enregistrement automatique à la livraison et relecture testés en simulation. Vérifier la réutilisation par un autre agent en usage réel. |
 | Décomposition adaptative | G1/S2c, _split du moteur | Retirer une ressource en cours de lot. Replanifier le reste et vérifier la couverture des exigences après réunion. |
 | Laboratoire autonome | S4, I5–I7 et qualification/comparer.py pour les tests | Transposer la comparaison à deux corrections en copies isolées, mêmes entrées et contrôles cachés. Conserver la référence si le gain est incertain. |
 | Anticipation | G3, analyse d’impact du [plan adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md) | Rejouer les alertes sur des versions antérieures et compter défauts manqués et fausses alertes avant tout effet sur le choix des tests. |
@@ -14,11 +14,17 @@ La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots
 | Autoévaluation | G2/G3, telemetrie.compare et S2a | Comparer à difficulté et qualité égales temps total, gestes humains, appels et régressions. Conserver les mesures inconnues et retirer une méthode qui régresse. |
 | Jumeau numérique | G3-TRACE-01, Structure, exigences et manifestes | Relier exigence, composant, dépendance et test sur un même instantané. Modifier une dépendance et vérifier que les preuves touchées sont invalidées, les autres conservées. |
 
+### Alimentation automatique à la livraison
+
+Le moteur principal enregistre la dernière correction après livraison normale, avec contrôle indépendant favorable et résultat pytest positif sur la même révision. La preuve repose sur un défaut bloquant du contrôle précédent lié au fichier ou une commande en échec sur le code puis réussie avec une seule cible hors tests. Les livraisons forcées suivent une autre voie. Les cas ambigus restent hors mémoire. Le parcours d’audit conserve son écriture explicite.
+
+La base locale conserve la cible, la nature du défaut ou une empreinte des tests, les références Git avant/après et le modèle ou l’agent. Aucun code ni journal brut ajouté par ce parcours. Les variantes automatiques distinguent les révisions Git, même si deux solutions sont équivalentes. Une base indisponible entraîne un signalement sans bloquer la livraison. Aucun rejeu automatique de l’historique, aucune injection supplémentaire dans les consignes ni changement de notation des IA.
+
 ### Diagnostic local de récurrence
 
 Depuis les sources, lancer `python src/core/local_history.py "chemin du projet"`. La commande lit les épisodes du seul projet. Un historique absent ou illisible produit une erreur. Zéro épisode indique un manque de données. Le rapport affiche le total et les signatures présentes sur plusieurs chemins, par identifiant du premier épisode, sans texte de correction. Plusieurs variantes appellent une comparaison. Une valeur potentiellement tronquée exige un retour à la source. Une variante unique reste à tester en isolation. Deux chemins ne prouvent ni deux missions indépendantes ni la validité d’une solution. Aucun script généré, exécuté ou partagé.
 
-Preuve sur branche dédiée, base 09406bd, Linux Python 3.12 en environnement isolé avec le module et son test seuls. `QT_QPA_PLATFORM=offscreen PYTHONPATH=src/core python -m pytest -q tests/test_episode_candidates.py` couvre cinq cas réussis sur SQLite temporaire. Windows, MXC, historique utilisateur et gain réel restent à vérifier.
+Validation ciblée sur Linux Python 3.12, base 09406bd, avec les deux imports de canaux Windows remplacés par des sentinelles qui refusent tout appel. 51 cas réussis via pytest (test_episode_candidates, test_correction_memory, test_audit_runner, test_ollama_context et trois contrôles de reprise et de preuves de test_orchestrator). Git et SQLite réels, agents et résultats de vérification simulés pour la chaîne de livraison. Windows, MXC, gain de temps et données utilisateur restent à vérifier. La dernière [CI de la base](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52724061477) était en échec.
 
 ## Lots de finalisation (23 décembre 2026)
 | Lot | État |

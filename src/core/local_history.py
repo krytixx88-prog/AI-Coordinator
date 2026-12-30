@@ -276,19 +276,28 @@ def merge(root, branch):
 
 
 class EpisodeStore:
-    def __init__(self, db_path):
+    def __init__(self, db_path, *, timeout=10):
+        self.timeout = timeout
         import sqlite3
         self.path = Path(db_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.path, timeout=10) as db:
+        with sqlite3.connect(self.path, timeout=self.timeout) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS validated_episodes (id INTEGER PRIMARY KEY AUTOINCREMENT, target_relpath TEXT NOT NULL, error_signature TEXT NOT NULL, anti_pattern TEXT NOT NULL, validated_fix TEXT NOT NULL, model_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(target_relpath, error_signature, anti_pattern, validated_fix, content='validated_episodes', content_rowid='id')")
             db.execute("CREATE TRIGGER IF NOT EXISTS episodes_ai AFTER INSERT ON validated_episodes BEGIN INSERT INTO episodes_fts(rowid, target_relpath, error_signature, anti_pattern, validated_fix) VALUES (new.id, new.target_relpath, new.error_signature, new.anti_pattern, new.validated_fix); END")
 
-    def record_validated_fix(self, target_relpath, error_signature, anti_pattern, validated_fix, model_id):
+    def record_validated_fix(self, target_relpath, error_signature, anti_pattern, validated_fix, model_id, *, once=False):
         import sqlite3
-        with sqlite3.connect(self.path, timeout=10) as db:
+        with sqlite3.connect(self.path, timeout=self.timeout) as db:
+            if once:
+                # The commit pair identifies a delivery, even if a resume changed the model label.
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT id FROM validated_episodes "
+                                 "WHERE target_relpath=? AND anti_pattern=? AND validated_fix=? LIMIT 1",
+                                 (target_relpath, anti_pattern, validated_fix)).fetchone()
+                if row:
+                    return row[0]
             cur = db.execute("INSERT INTO validated_episodes(target_relpath, error_signature, anti_pattern, validated_fix, model_id) VALUES (?, ?, ?, ?, ?)", (str(target_relpath), str(error_signature)[:500], str(anti_pattern)[:2000], str(validated_fix)[:2000], str(model_id)))
             return cur.lastrowid
 

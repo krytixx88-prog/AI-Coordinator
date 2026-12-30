@@ -2043,11 +2043,27 @@ class Orchestrator:
                         'delivered': 'completed', 'cancelled': 'cancelled',
                         'suspended': 'suspended'}.get(state))
             if state == 'delivered':
+                if run.get('corrections'):
+                    self._remember_correction(run_id)
                 try:
                     remove_tree(self._dir(run_id))
                 except OSError:
                     self.runs.event(run_id, 'Espace de travail temporaire à nettoyer plus tard.')
             return state
+
+    def _remember_correction(self, run_id):
+        """Post-delivery only. A missing or busy optional store cannot undo a delivery."""
+        try:
+            run = self.runs.run(run_id)
+            step = self._step(run_id, 'correction')
+            if adopted(self._framing(run['framing_id'])['payload']):
+                return
+            return _record_verified_episode(run, step)
+        except Exception as exc:
+            try:
+                self.runs.event(run_id, 'Mémoire des corrections indisponible : ' + type(exc).__name__)
+            except Exception:
+                pass  # Both independent journals unavailable. Delivery is already durable.
 
     def _progress(self, run_id):
         """Finished lots: they will never be done again."""
@@ -4947,6 +4963,69 @@ def _episodic_context(project_root, objective_text):
         return ''
 
 
+def _record_verified_episode(run, step):
+    """Use existing revision evidence. Never persist prompts, diffs, logs or agent prose."""
+    from local_history import EpisodeStore, folder
+
+    head = run.get('head_sha')
+    tests, review = run.get('tests') or {}, run.get('review') or {}
+    if (run.get('state') != 'delivered' or not step or step.get('state') != 'completed'
+            or not head or head == run.get('base_sha') or tests.get('commit') != head
+            or review.get('commit') != head or review.get('verdict') != 'approved'
+            or review.get('independent') is not True or not review.get('agent')
+            or not step.get('agent') or step['agent'] == review['agent']
+            or any(c.get('status') != 'met' for c in review.get('criteria', []))
+            or any(i.get('severity') == 'blocking' for i in review.get('issues', []))):
+        return
+    history = (step.get('detail') or {}).get('defauts') or []
+    if not history or history[-1].get('apres') != head:
+        return
+    last = history[-1]
+    before = last.get('avant')
+    if not before or before == head or not all(re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', x)
+                                               for x in (before, head)):
+        return
+    results = tests.get('results') or []
+    if any(r.get('status') != 'passed' or not launched(r) or r.get('failed')
+           or r.get('instables') or r.get('non_verifies') or r.get('nouveaux') for r in results):
+        return
+    passed = {actual_command(r) for r in results if not r.get('tool') and not r.get('asked')
+              and (r.get('argv') or r.get('command')) and not r.get('partial')
+              and (counts := TOTAL.findall(r.get('output', '')))
+              and re.fullmatch(r'[1-9]\d* passed', counts[-1])}
+    if not passed:
+        return
+    # A successful command is evidence about the command, not each individual test.
+    recovered = sorted({name for r in last.get('resultats', [])
+                        if r.get('nature') == 'code' and not r.get('tool') and r.get('status') == 'failed'
+                        and r.get('command') in passed
+                        for name in (r.get('nouveaux') or r.get('failed') or [])})
+    # Never label every changed file with the same failure or copy parametrized test data.
+    targets = [p for p in dict.fromkeys(last.get('fichiers', [])) if not _is_test(p)]
+    regression = ''
+    if recovered and len(targets) == 1:
+        digest = hashlib.sha256(json.dumps(recovered).encode()).hexdigest()
+        regression = 'Régression pytest ' + digest
+    issues = [i for control in run.get('controls') or [] if control.get('commit') == before
+              for i in control.get('constats', []) if i.get('severity') == 'blocking']
+    entries = []
+    for path in targets:
+        if not path or path.startswith('/') or protected(path) or '..' in path.split('/') or not re.fullmatch(r'[\w./ -]{1,250}', path):
+            continue
+        kinds = sorted({i['nature'] for i in issues if i.get('file', '').split(':')[0] == path
+                        and re.fullmatch(r'[a-z_]{1,60}', i.get('nature', ''))})
+        if not kinds and not regression:
+            continue
+        signature = ' '.join(kinds) if kinds else regression
+        entries.append((path, signature))
+    if not entries:
+        return
+    store = EpisodeStore(folder(run['root']) / 'episodes.sqlite', timeout=0.1)
+    for path, signature in entries:
+        store.record_validated_fix(path, signature, 'Avant ' + before, 'Correction Git ' + head,
+                                   step.get('model') or step['agent'], once=True)
+
+
 def _record_local_learning(project_root, *, model_id, role, success, tokens_per_sec=0.0,
                            target_relpath='', error_sig='', anti_pattern='', validated_fix=''):
     """Update UCB1 model bandit and persist validated episodic fix on verified success."""
@@ -4960,6 +5039,8 @@ def _record_local_learning(project_root, *, model_id, role, success, tokens_per_
             )
     except Exception:
         pass
+
+
 from orchestrator_local import (
     _adapt_pytest_for_enclosure,
     _apply_local_search_replace,
