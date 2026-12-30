@@ -1,5 +1,12 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N13 : contrôle exhaustif des critères approuvés
+
+- L'exactitude du contrôle était déduite du nombre de critères renvoyés, et les absents rapprochés par sous-chaîne insensible à la casse. Huit contre-exemples : critère répété, inventé, inversé (autoriser/ne pas autoriser), nom sensible à la casse, correction hors cadrage, doublon contradictoire, texte restitué différent et preuve manquante masquée dans le message de livraison.
+- Réconcilier la liste du contrôle avec les critères exacts du cadrage (seuls espaces extérieurs ignorés). Un absent est non vérifié, jamais réussi. Un doublon contradictoire conserve le constat le plus restrictif, un critère inventé ne commande pas une correction ; conserver les autres réponses dans le diagnostic et le rapport. Les défauts réels signalés dans issues gardent leurs propres contrôles. La politique de livraison des critères non vérifiables n'est pas modifiée : avertissement explicite dans le contrôle, la livraison et le rapport, sans correction futile.
+- **8/8** contre-exemples ciblés corrigés ; comparaison exacte des **312 identifiants** (220 réussis, 83 échecs, 2 erreurs, 7 ignorés avant ; 228 réussis, 75 échecs, 2 erreurs, 7 ignorés après). Seules les huit régressions changent d'état ; les autres défauts Linux ne sont pas déclarés validés. Fixture positif historique de revue : « add » remplacé par le véritable critère « add fonctionne » dans les deux copies, sans changer l'assertion de mémoire de correction. Git, SQLite et revue factice sur mini-projet, pas d'appel IA réel, aucune modification du chantier G3 ni des protections. Qualification Windows de ce lot à effectuer.
+- [Windows nº111](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52862083489) sur b287cf8 : **122/122**, couverture par identifiant exacte, zéro erreur/ignoré. N1–N12 ont passé leurs jalons ciblés Windows.
+
 ## Nuit 31 décembre — lot P0-N12 : D68, reprendre les sous-lots sans rappeler le parent refusé
 
 - Un lot refusé pour limite de contexte était découpé, mais à la reprise identique le parent et les sous-parents refusés étaient envoyés à nouveau avant de retrouver les résultats déjà conservés. Trois contre-exemples reproduits (réponse invalide, interruption et ancien checkpoint de sous-lots).

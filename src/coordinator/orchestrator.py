@@ -204,7 +204,8 @@ fix : true seulement pour un défaut prouvé, introduit ou déplacé par ce trav
 correction est locale, sans risque et dans le périmètre ; il sera corrigé une fois avant livraison.
 resumes : comptes rendus des agents. Reprends dans issues chaque défaut ou contradiction qu'ils
 signalent sans l'avoir réglé, avec les passages et la preuve qui les départage si elle existe.
-criteria : reprends chaque critère ; `unverified` si seule une exécution réelle
+criteria : reprends le texte exact de chaque critère du cadrage, une fois chacun, sans en ajouter ;
+`unverified` si seule une exécution réelle
 pourrait le prouver et que les tests fournis ne la montrent pas ; `contradictory` si la valeur ou l'exemple
 écrit dans le critère est faux ou contredit une exigence validée que le travail respecte : refais le calcul
 et donne-le dans evidence ; ce n'est pas un défaut du travail. referentiel : décisions durables
@@ -3844,7 +3845,9 @@ class Orchestrator:
                     {k: clip(str(i[k]), 500) for k in ('severity', 'nature', 'file', 'description') if i.get(k)} for i in review['issues']]
                 + [{'severity': 'blocking', 'file': '', 'description': clip('Critère non atteint : ' + c['criterion'], 500)}
                    for c in review['criteria'] if c['status'] == 'unmet']}])
-            lines = [review['summary']]
+            unverified = sum(c['status'] != 'met' for c in review['criteria'])
+            lines = ([f'{unverified} critère(s) sans validation.', review['summary']]
+                     if unverified else [review['summary']])
             if not review['independent'] and review['other_model']:
                 lines.append(f'Relecture par un autre modèle du même fournisseur ({agent.model or "par défaut"}) : regard '
                              'différent, mais pas indépendant.')
@@ -3887,15 +3890,37 @@ class Orchestrator:
                          'description': issue['description'] + ' (sans effet démontré dans l’usage demandé)'}
                 self.runs.event(run_id, f'Point gardé comme remarque, sans effet démontré dans l’usage demandé : {issue["file"]}.')
             issues.append(issue)
-        criteria = [{**c, 'status': 'unverified'} if c['status'] in ('met', 'contradictory') and not c['evidence'].strip() else c
-                    for c in review['criteria']]
-        if len(criteria) < len(payload['acceptance']):
-            seen = [' '.join(c['criterion'].lower().split()) for c in criteria]
-            for wanted in payload['acceptance']:
-                low = ' '.join(wanted.lower().split())
-                if not any(low in s or (s and s in low) for s in seen):
-                    criteria.append({'criterion': wanted, 'status': 'unverified',
-                                     'evidence': 'Non examiné par le contrôle.'})
+        # A reviewer may repeat one criterion or introduce another. Neither
+        # proves that the approved acceptance list was covered. Match exact
+        # text (only surrounding whitespace ignored), not substrings or case.
+        expected = {wanted.strip(): wanted for wanted in payload['acceptance']}
+        grouped = {key: [] for key in expected}
+        unmatched = []
+        for c in review['criteria']:
+            key = c['criterion'].strip()
+            if key not in grouped:
+                unmatched.append(c)
+                continue
+            checked = {**c, 'criterion': expected[key]}
+            if c['status'] in ('met', 'contradictory') and not c['evidence'].strip():
+                checked['status'] = 'unverified'
+            grouped[key].append(checked)
+        criteria, duplicates = [], []
+        priority = {'unmet': 0, 'contradictory': 1, 'unverified': 2, 'met': 3}
+        for key, wanted in expected.items():
+            responses = grouped[key]
+            if not responses:
+                criteria.append({'criterion': wanted, 'status': 'unverified',
+                                 'evidence': 'Non examiné par le contrôle.'})
+                continue
+            # A duplicate cannot turn an explicit unmet or uncertain criterion
+            # into a pass. Keep the other reports for diagnosis.
+            chosen = min(responses, key=lambda c: (priority[c['status']], not bool(c['evidence'].strip())))
+            criteria.append(chosen)
+            duplicates.extend(c for c in responses if c is not chosen)
+        if unmatched or duplicates:
+            self.runs.event(run_id, f'Contrôle des critères : {len(unmatched)} hors cadrage et '
+                            f'{len(duplicates)} doublon(s), conservés en diagnostic sans valider un critère supplémentaire.')
         if any(c['status'] in ('unmet', 'unverified') for c in criteria):
             run = self.runs.run(run_id)
             unprovable = [c for c in criteria if c['status'] in ('unmet', 'unverified') and self._unprovable(run, c)]
@@ -3907,6 +3932,8 @@ class Orchestrator:
         blocked = any(i['severity'] == 'blocking' for i in issues) or any(
             c['status'] == 'unmet' for c in criteria)
         return {**review, 'issues': issues, 'criteria': criteria,
+                **({'criteria_unmatched': unmatched} if unmatched else {}),
+                **({'criteria_duplicates': duplicates} if duplicates else {}),
                 'verdict': 'changes' if blocked else 'approved'}
 
     @staticmethod
@@ -4447,8 +4474,11 @@ class Orchestrator:
                 names = [n for r in (run['tests'] or {}).get('results', []) for n in r.get(key, ())]
                 if names:
                     where += f' {words} : {len(names)} (détail dans le rapport), sans lien démontré avec ce travail.'
+            unverified = sum(c['status'] != 'met' for c in (run['review'] or {}).get('criteria', []))
             message = (where
                        if changed else 'Analyse terminée. Aucun fichier modifié.')
+            if unverified:
+                message += f' Attention : {unverified} critère(s) sans validation (détails dans le rapport).'
             self.runs.update_step(step['id'], detail={'text': message})
         return 'delivered', message
 
@@ -4971,6 +5001,11 @@ class Orchestrator:
         if review.get('criteria'):
             lines += ['', '### Critères', ''] + [f'- {c["criterion"]} : **{states[c["status"]]}**. {c["evidence"]}'
                                                  for c in sorted(review['criteria'], key=lambda c: c['status'] == 'met')]
+        if review.get('criteria_unmatched') or review.get('criteria_duplicates'):
+            lines += ['', '### Diagnostic des critères écartés', ''] + [
+                f'- {c["criterion"]} ({label}, {states[c["status"]]} dans la réponse) : {c["evidence"]}'
+                for key, label in (('criteria_unmatched', 'hors cadrage'), ('criteria_duplicates', 'doublon'))
+                for c in review.get(key, [])]
         lines += ['', '## Tests', '']
         checks = {s['kind']: s['detail'] or {} for s in steps if s['kind'] in ('baseline', 'tests')}
         if run['baseline'] is not None:

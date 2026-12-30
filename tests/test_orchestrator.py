@@ -65,7 +65,7 @@ REAL = {'nature': 'resultat_faux', 'usage': True, 'reproduction': 'add(2, 3) ren
 def verdict(*blocking):
     return {'verdict': 'changes' if blocking else 'approved', 'summary': 'Relu',
             'issues': [{'severity': 'blocking', 'file': 'calc.py', 'description': b, 'evidence': 'add()', **REAL} for b in blocking],
-            'criteria': [{'criterion': 'add', 'status': 'met', 'evidence': 'test'}]}
+            'criteria': [{'criterion': 'add fonctionne', 'status': 'met', 'evidence': 'test'}]}
 
 
 def good(cwd, prompt):
