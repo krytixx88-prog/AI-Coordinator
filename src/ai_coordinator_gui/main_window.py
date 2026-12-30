@@ -224,8 +224,11 @@ class MainWindow(QMainWindow):
         self.scoping_view.preparer_texte(text)
 
     def _prepare_action(self, action_id: str, idea: str = "") -> None:
+        choix = self.dashboard_view.politique.choix()
         self.navigate_to("scoping")
         self.scoping_view.preparer(action_id, idea)
+        if choix is not None and hasattr(self.scoping_view, "politique"):
+            self.scoping_view.politique.choisir(choix)
 
     def _add_project(self, mode: str = "") -> None:
         dialog = AddProjectDialog(self._vm, mode, self)
