@@ -468,6 +468,10 @@ class DashboardView(QWidget):
             for widget in (self.next_label, self.next_btn, self.mission_box, self.progress_box):
                 widget.hide()
             return
+        if isinstance(data.get("root"), str) and data["root"]:
+            self._health_root = data["root"]
+        elif getattr(self, "_project_root", ""):
+            self._health_root = self._project_root
         tree, runs = data["structure"], data["runs"]
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
@@ -619,8 +623,13 @@ class DashboardView(QWidget):
         import threading
         from health import report
 
-        path_text = self.hero_subtitle.text().split("  ·  ")[-1].strip()
-        if not path_text or not Path(path_text).is_dir() or self._health_runner.busy():
+        candidates = [
+            getattr(self, "_project_root", ""),
+            getattr(self, "_health_root", ""),
+            self.hero_subtitle.text().split("·")[-1].strip(),
+        ]
+        path_text = next((c for c in candidates if c and Path(c).is_dir()), "")
+        if not path_text or self._health_runner.busy():
             return
         self._health_root = path_text
         stop_ev = threading.Event()
