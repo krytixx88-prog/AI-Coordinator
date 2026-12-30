@@ -130,6 +130,7 @@ class MainWindow(QMainWindow):
             view.add_requested.connect(self._add_project)
         self.projects_view.project_opened.connect(self._open_project)
         self.catalog_view.request_prepared.connect(self._prepare_text)
+        self.dashboard_view.action_prepared.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
         for view in (self.dashboard_view, self.structure_view):
             view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
             view.mission_requested.connect(self._open_mission)
@@ -225,9 +226,10 @@ class MainWindow(QMainWindow):
 
     def _prepare_action(self, action_id: str, idea: str = "", *, auto_launch: bool = False) -> None:
         choix = self.dashboard_view.politique.choix()
-        if not auto_launch:
+        # Recherche externe : conserver la confirmation explicite existante.
+        if not auto_launch or action_id == "outils":
             self.navigate_to("scoping")
-            self.scoping_view.preparer(action_id, idea, auto_launch=False, politique=choix)
+            self.scoping_view.preparer(action_id, idea, auto_launch=auto_launch, politique=choix)
             return
         project = self._vm.get_active_project()
         service = self._vm.coordination
@@ -249,6 +251,8 @@ class MainWindow(QMainWindow):
             self.statusBar().clearMessage()
             kind, ident = outcome if isinstance(outcome, tuple) else ("", "")
             self._update_workspace(reread=False)
+            if self._vm.active_project_id != project.project_id:
+                return   # le résultat appartient au projet où le clic a eu lieu
             if kind == "cadrage":
                 self.navigate_to("scoping")
                 self.scoping_view.recharger()
@@ -510,7 +514,10 @@ class MainWindow(QMainWindow):
         self._watch_timer.stop()
         self._beat_timer.stop()   # attendre une activité à la fermeture n'est pas une lenteur de l'écran
         began = time.monotonic()
-        stopped = [self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
+        direct = getattr(self, "_direct_runner", None)
+        if direct is not None and direct.busy() and self._vm.coordination is not None:
+            self._vm.coordination.cancel_reflection()
+        stopped = [direct.shutdown() if direct is not None else True, self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
                    self.missions_view.shutdown(),
                    self.catalog_view.shutdown()]
         if self._vm.coordination is not None:

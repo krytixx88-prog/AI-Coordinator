@@ -371,3 +371,11 @@ def test_s1_independent_analysis_queue(world, monkeypatch, independent, analysis
     else:
         assert chain.execute(second) == 'queued'
     assert world.runs.run(first) == before
+
+def test_a_queued_first_run_is_a_predecessor_before_it_starts(world):
+    chain, first = world(Scripted('dev'))
+    assert world.runs.run(first)['state'] == 'queued'
+    _, second = world(Scripted('dev'))
+    assert world.runs.run(second)['tools']['apres'] == first
+    assert chain.held_by(world.runs.run(second))['id'] == first
+    assert world.runs.run(first)['state'] == 'queued'

@@ -1047,8 +1047,7 @@ class ScopingView(QWidget):
         self.idee_edit.setPlainText(full_text)
         if action_id in ("tests", "outils") and not self._suivi_possible():
             return
-        if auto_launch and action_id not in ("fondations", "reprise"):
-            self._auto_confirm_action = action_id
+        self._auto_confirm_action = action_id if auto_launch and action_id not in ("fondations", "reprise") else ""
         if action_id == "tests":
             self._mesurer(auto_send=auto_launch)
         elif action_id == "outils":
@@ -1111,10 +1110,11 @@ class ScopingView(QWidget):
         service, root = self._vm.coordination, self._projet.root_path
         project = self._vm.coordination_project_id(self._projet.project_id)
         words = "\n".join(f"• {q}" for q in service.tool_searches(root).values())
-        if not auto_send and QMessageBox.question(
+        if QMessageBox.question(
                 self, "Rechercher sur GitHub", "Seuls ces mots généraux seront envoyés à GitHub, "
                 f"gratuitement et sans IA :\n\n{words}\n\nLancer la recherche ?"
         ) != QMessageBox.StandardButton.Yes:
+            self._auto_confirm_action = ""
             self._pret("Recherche non lancée.")
             return
 

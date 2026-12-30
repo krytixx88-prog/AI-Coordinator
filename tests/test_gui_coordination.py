@@ -1291,12 +1291,49 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
         commande = f'"{sys.executable}" -c "print(42)"'
         self.vm.coordination.save_checks(self.vm.coordination_project_id(self.vm.active_project_id), commande)
-        self.win.dashboard_view.action_buttons["tests"].click()   # aucune commande demandée
+        self.win.dashboard_view.action_prepared.emit("tests", "")  # préparation modifiable, sans IA
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("1 commande(s) réussie(s) sur 1", self.view.activite_label.text())
         self.view.envoyer_btn.click()
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("42", self.prompts[0])
+
+    def test_action_directe_tests_mesure_avant_cadrage_et_garde_les_questions(self) -> None:
+        service = self.vm.coordination
+        service.essai_avant = False
+        command = f'"{sys.executable}" -c "print(42)"'
+        cid = self.vm.coordination_project_id(self.vm.active_project_id)
+        service.save_checks(cid, command)
+        argv = service.parse_commands(command)[0]
+        commit = self.sh(self.root, "rev-parse", "HEAD").strip()
+        measure = {"commit": commit, "at": time.time(), "results": [
+            {"argv": argv, "command": command, "status": "passed", "duration_s": 0.1, "output": "42"}]}
+        with patch.object(service.engine, "measure", return_value=measure) as measured:
+            self.win.dashboard_view.action_buttons["tests"].click()
+            self.attendre(lambda: not self.win._direct_runner.busy())
+            measured.assert_called_once()
+        self.assertIn("42", self.prompts[0])
+        self.assertEqual(service.last_measure(cid, str(self.root)), measure)
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertEqual(service.runs.runs(cid), [])  # questions : aucune confirmation implicite
+
+    def test_action_directe_fermeture_attend_le_worker(self) -> None:
+        service = self.vm.coordination
+        entered, stop = threading.Event(), threading.Event()
+
+        def work(*args):
+            entered.set()
+            stop.wait(10)
+            return ("cadrage", "fake")
+
+        with patch.object(service, "lancer_action_directe", side_effect=work), \
+                patch.object(service, "cancel_reflection", side_effect=stop.set):
+            self.win.dashboard_view.action_buttons["code"].click()
+            self.attendre(entered.is_set)
+            self.win.close()
+            self.app.processEvents()
+            self.assertTrue(stop.is_set())
+            self.assertFalse(self.win._direct_runner.busy())
 
     def test_recherche_refusee_n_envoie_rien(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -1427,7 +1464,8 @@ class CoordinationGuiTests(unittest.TestCase):
         for action, button in self.win.dashboard_view.action_buttons.items():
             self.win.navigate_to("dashboard")
             with patch(scoping + "QMessageBox.question", return_value=QMessageBox.StandardButton.No):
-                button.click()
+                prepare = next(a for a in button.actions() if a.text() == "Préparer sans lancer")
+                prepare.trigger()
             self.attendre(lambda: not self.view._runner.busy())
             self.assertIs(self.win.stack.currentWidget(), self.view, action)
             self.assertTrue(self.view.idee_edit.toPlainText().strip(), action)

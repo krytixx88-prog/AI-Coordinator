@@ -361,6 +361,10 @@ def _call(pool, agent, work, cancel=None, *, select, refus=None):
                      + details, reset_at=last_error.reset_at, retry_at=last_error.retry_at)
 
 
+class SensitiveDocument(ValueError):
+    """A newly read sensitive source requires the advanced level."""
+
+
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
             facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None,
             niveau_operation=None):
@@ -381,7 +385,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         if SURETE.search(idea + ' ' + method.get('text', '')) or any(
                 SURETE.search(str(e.get('section', '')) + ' ' + e.get('texte', ''))
                 for e in method['releve'].values()):
-            raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
+            raise SensitiveDocument('Une opération documentaire sensible exige le niveau avancé.')
         niveau_selection = niveau_operation
     revision = head(root)
     choix = cadreur(pool, voeu, niveau_selection)
@@ -423,7 +427,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     if niveau_operation is not None and niveau_operation < ADVANCED:
         from exigences import SURETE
         if any(SURETE.search(reference + ' ' + texte) for reference, texte in sources.items()):
-            raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
+            raise SensitiveDocument('Une opération documentaire sensible exige le niveau avancé.')
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
     sources['inventaire local en lecture seule'] = (

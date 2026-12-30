@@ -180,6 +180,20 @@ class NodeidHelperTests(unittest.TestCase):
         self.assertEqual(payload['duplicates'], ['tests/test_a.py::test_1[p.1]'])
         self.assertEqual(payload['collection_errors'], ['test_bad.py'])
 
+    def test_reference_full_collection_covers_all_three_test_roots(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        captured = []
+        fake = SimpleNamespace(main=lambda args, plugins: captured.append(args) or 0)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {'pytest': fake}):
+            for mode, files in [('full', []), ('targeted', ['tests/test_one.py'])]:
+                args = SimpleNamespace(mode=mode, collector_group='isolated', files=files,
+                                       output=str(Path(tmp) / 'reference.json'))
+                self.assertEqual(pytest_nodeid_helper._run_collect(args), 0)
+        self.assertEqual(captured[0][-3:], ['tests', 'executor/tests', 'qualification'])
+        self.assertEqual(captured[1][-1:], ['tests/test_one.py'])
+        self.assertNotIn('executor/tests', captured[1])
+
     def test_run_recorder_preserves_failure_and_detects_teardown_error_and_duplicates(self):
         rec = pytest_nodeid_helper.RunRecorder()
         # Normal pass

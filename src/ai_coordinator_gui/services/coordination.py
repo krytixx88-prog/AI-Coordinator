@@ -532,7 +532,7 @@ class CoordinationService(CoordinationReportsMixin):
         return False
 
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
-        from reflection import reflect, voeu_cadrage
+        from reflection import SensitiveDocument, reflect, voeu_cadrage
 
         self._reflection.clear()
         # Vos seuls messages ; une demande encore ambiguë sur la gratuité est refusée ici, avant tout essai ou appel.
@@ -602,12 +602,22 @@ class CoordinationService(CoordinationReportsMixin):
 
                 niveau_operation = STANDARD
         manifeste_sortie: dict = {}
-        framing_id, agent = reflect(
-            self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
-            cancel=self._reflection, tools=tools, facts=facts,
-            method=methode, precedents=precedents,
-            manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
-            niveau_operation=niveau_operation)
+        def cadrer(niveau):
+            return reflect(
+                self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
+                cancel=self._reflection, tools=tools, facts=facts,
+                method=methode, precedents=precedents,
+                manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
+                niveau_operation=niveau)
+
+        try:
+            framing_id, agent = cadrer(niveau_operation)
+        except SensitiveDocument:
+            # Newly read source requires the original advanced level before any model call.
+            # Do not retry arbitrary ValueErrors or a request already at its proper level.
+            if niveau_operation is None:
+                raise
+            framing_id, agent = cadrer(None)
         if manifeste_sortie.get("sources") and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
                                    manifeste_sortie.get("inventaire"), framing_id, empreintes)
@@ -812,6 +822,17 @@ class CoordinationService(CoordinationReportsMixin):
         action = next(a for a in PREPARED if a.id == action_id)
         message = request(action) + idea
         opts = {"choix_gratuit": choix_gratuit} if choix_gratuit is not None else {}
+        if action_id == "tests":
+            from reflection import voeu_cadrage
+            # Refuse an ambiguous policy before running even a local preparation.
+            voeu_cadrage(self.store, project_id, message, None, choix_gratuit)
+            commands = self.commands(project_id, root)
+            if commands != "auto":
+                parsed = self.parse_commands(commands)
+                measured = self.last_measure(project_id, root)
+                if not measured or [r.get("argv") for r in measured["results"]] != parsed:
+                    self._dire_reflexion("Mesure des tests sur une copie avant le cadrage")
+                    self.measure_tests(project_id, root, commands)
         framing_id = self.reflect(project_id, root, message, None, **opts)
         rows = {f["id"]: f for f in self.store.framings(project_id)}
         payload = (rows.get(framing_id) or {}).get("payload") or {}
@@ -823,7 +844,8 @@ class CoordinationService(CoordinationReportsMixin):
         )
         if not ready:
             return ("cadrage", framing_id)
-        run_id = self.confirm(framing_id, project_id, root, "auto")
+        suggestion = self.suggestion(project_id, root)
+        run_id = self.confirm(framing_id, project_id, root, suggestion[0], suggestion)
         return ("mission", run_id)
 
     def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
@@ -854,18 +876,6 @@ class CoordinationService(CoordinationReportsMixin):
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
-        active_runs = [
-            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
-            if r["id"] != framing_id
-        ]
-        if active_runs and "apres" not in tools:
-            tools["apres"] = active_runs[-1]["id"]
-        active_runs = [
-            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
-            if r["id"] != framing_id
-        ]
-        if active_runs and "apres" not in tools:
-            tools["apres"] = active_runs[-1]["id"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":

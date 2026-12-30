@@ -1569,3 +1569,20 @@ def test_unchanged_tree_cannot_reuse_baseline_from_a_previous_environment(world,
     monkeypatch.setattr(chain, '_verify', lambda run, *_: launches.append(run['id']) or [])
     chain._test(key, orchestrator.Control())
     assert launches == [key] and world.runs.run(key)['tests']['results'] == []
+
+def test_direct_action_uses_saved_personal_command(tmp_path, monkeypatch):
+    service, made = coordination(tmp_path, monkeypatch)
+    root = str(tmp_path)
+    personal = 'python -m pytest -q -k rapide'
+    service.confirm('f', 'p', root, personal)
+    service.reflect = lambda *a, **kw: 'f'
+    service.store.framings = lambda _: [{'id': 'f', 'payload': {
+        'lots': ['x'], 'acceptance': ['a'], 'questions': [], 'missing_sources': []}, 'decision': 'approved'}]
+    assert service.lancer_action_directe('p', root, 'code') == ('mission', 'r')
+    assert made[-1][0] == [SUGGEREE + ['-k', 'rapide']]
+    assert made[-1][1]['commandes_personnelles'] is True
+    # A proof still matching the current command is reused instead of rerunning tests.
+    service.last_measure = lambda *_: {'results': [{'argv': SUGGEREE + ['-k', 'rapide']}]}
+    service.measure_tests = lambda *a: pytest.fail('valid proof rerun')
+    assert service.lancer_action_directe('p', root, 'tests') == ('mission', 'r')
+    assert made[-1][0] == [SUGGEREE + ['-k', 'rapide']]

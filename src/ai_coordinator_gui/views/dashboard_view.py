@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -141,6 +142,7 @@ class DashboardView(QWidget):
     request_submitted = Signal(str)
     draft_changed = Signal(str, str)
     action_requested = Signal(str, str)
+    action_prepared = Signal(str, str)
     mission_requested = Signal(str)
     tools_requested = Signal()
     cleanup_requested = Signal()
@@ -308,7 +310,12 @@ class DashboardView(QWidget):
         self.action_buttons: dict[str, ActionCard] = {}
         for action in ACTIONS:
             button = ActionCard("recherche" if action.id == "outils" else action.id, action.label, HINTS[action.id])
-            button.setToolTip("Prépare une demande que vous pouvez modifier avant de l'envoyer.")
+            button.setToolTip("Lance l’action ; clic droit pour préparer et modifier la demande avant l’envoi.")
+            prepare = QAction("Préparer sans lancer", button)
+            prepare.triggered.connect(lambda _checked=False, key=action.id: self.action_prepared.emit(
+                key, getattr(self, "_cursors", {}).get(key, {}).get("context", "")))
+            button.addAction(prepare)
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
             button.clicked.connect(lambda _checked=False, key=action.id: self._trigger_smart_action(key))
             self.action_buttons[action.id] = button
         self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)))
@@ -664,7 +671,7 @@ class DashboardView(QWidget):
         elif action == "structure":
             self.navigate_requested.emit("structure")
         else:
-            self.action_requested.emit(action)
+            self.action_requested.emit(action, "")
 
     def _trigger_smart_action(self, key: str) -> None:
         info = getattr(self, "_cursors", {}).get(key, {})
