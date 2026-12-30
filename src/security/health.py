@@ -946,7 +946,7 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
         st_warn = sg >= 20 * 1024 * 1024 or st_row.get("etat") in ("conseil", "a_voir", "critique", ADVICE, STALE, CRITICAL)
         c["nettoyage"] = {
             "state": "warning" if st_warn else "ok",
-            "detail": f"{size_text(sg)} récupérables sans risque" if sg >= 1024 * 1024 else "Sain (aucun résidu lourd)",
+            "detail": (st_row.get("texte") or f"{size_text(sg)} récupérables sans risque") if st_warn else "Sain (aucun résidu lourd)",
             "direct_cleanup": True,
             "context": "",
         }
@@ -958,7 +958,7 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
             elif st in ("conseil", "a_voir", ADVICE, STALE):
                 c["depot"] = {"state": "warning", "detail": "Branches ou fichiers à consolider", "direct_cleanup": False,
                               "context": f"\nConstat Git : {gr.get('texte', '')}"}
-            elif st == "ok":
+            elif str(st).lower() == "ok":
                 c["depot"] = {"state": "ok", "detail": "Propre et à jour", "direct_cleanup": False, "context": ""}
         if (dr := by.get("Documentation")):
             st = dr.get("etat")
@@ -978,7 +978,7 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
                              "context": f"\nConstat Qualité : {qr.get('texte', '')}"}
                 c["tests"] = {"state": "alert", "detail": "Tests ou contrôles en échec", "direct_cleanup": False,
                               "context": f"\nConstat Qualité : {qr.get('texte', '')}"}
-            elif st == "ok":
+            elif str(st).lower() == "ok":
                 c["code"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
                 c["tests"] = {"state": "ok", "detail": "100 % vérifiés", "direct_cleanup": False, "context": ""}
     return c
