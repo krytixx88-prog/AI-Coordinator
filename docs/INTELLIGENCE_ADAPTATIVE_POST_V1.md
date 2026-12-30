@@ -975,3 +975,28 @@ L’enceinte, ses droits et ses interdictions sont inchangés : la protection ne
 **Applicable dès maintenant :** faire partir une mission d’une base qui contient les lots finis ; dire au cadrage ce qui est reporté ; ne contrôler que sur un événement nouveau (résultat, échec, intégration, quota).
 
 **Convergence G1, G2, G3 :** `convergence/g1-g2` réunit G1, G2 et cette documentation. G3 doit partir de cette base ; s’il part de `developpement`, `src/ai_coordinator_gui/services/coordination.py` est le point de contact à relire. Ensuite : essais des fichiers touchés par la réunion, une seule suite complète au jalon, puis intégration sur accord.
+
+
+### Autocorrection opérationnelle immédiate — décision du 30 décembre 2026
+
+**Priorité P0 dans les mécanismes existants G1/G3 et validation intelligente (S4)** : rendre la prochaine livraison utilisable sur des missions réelles avec les IA locales, sans attendre la totalité du programme post-V1. Ne pas interrompre les travaux actifs, ni créer un orchestrateur, registre, écran ou chantier parallèle. Auditer uniquement les écarts de couverture du code courant avant modification ; conserver les capacités et protections acquises.
+
+**Boucle unique, événementielle :** observer → détecter → qualifier la cause → choisir le remède autorisé le moins coûteux → appliquer en isolation → vérifier sur preuve indépendante → reprendre au dernier acquis valide. Réutiliser les événements, états, journal, télémétrie, sélection, décomposition, reprise et validation existants. Précontrôles déterministes CPU avant appels IA ; aucune sollicitation IA en situation stable. Fonctionnement local et gratuit, sans API payante ni nouvelle dépendance imposée.
+
+| Signal | Réponse attendue |
+|---|---|
+| Analyse incomplète, contradictoire, hors objectif ou sans preuve | Comparer au référentiel, identifier les informations manquantes, relire les sources pertinentes, décomposer ou faire contrôler le point précis ; ne pas assimiler une réponse plausible à une preuve |
+| Contexte saturé, sortie tronquée, format invalide | Réduire et structurer le contexte sans perdre les exigences, récupérer les acquis, relancer uniquement le fragment manquant |
+| Absence de progrès, répétition, oscillation | Distinguer travail lent, veille et blocage réel ; identifier la signature de l'échec, changer de stratégie ou de modèle autorisé, ne pas répéter une tentative identique sans fait nouveau |
+| Outil, modèle, environnement ou dépendance indisponible | Vérifier les capacités réelles, chemins, permissions et prérequis ; employer une alternative autorisée, sans contourner les protections |
+| Pression RAM/VRAM, délai, quota | Adapter contexte, concurrence et modèle aux mesures ; préserver les résultats partiels ; ne pas confondre indisponibilité et incompétence |
+| Compilation, tests, CI ou contrôle en échec | Distinguer défaut nouveau, antérieur, environnemental et non vérifiable ; regrouper par cause, corriger sur branche isolée, relancer les contrôles impactés puis les contrôles globaux justifiés |
+| Mission interrompue, dépendance bloquée | Reprendre au point durable, exploiter les acquis vérifiés et poursuivre les tâches indépendantes ; ne pas déclarer une dépendance satisfaite sans preuve |
+
+**Convergence et sécurité.** Identifiant stable par incident, preuve, cause confirmée ou hypothétique, tentatives et résultat. Dédupliquer les événements ; limiter les tentatives et le temps selon le risque et les ressources, sans plafond arbitraire empêchant une stratégie réellement nouvelle. En cas d'échec, restaurer uniquement les modifications de la tentative isolée ; ne jamais effacer les acquis ni les travaux concurrents. Aucun changement automatique des protections, critères de réussite, autorisations, tests de référence pour masquer un défaut, dépenses, intégration ou publication non autorisée. Un refus de sécurité reste un refus. Les corrections du moteur lui-même passent par le processus de développement existant, jamais par modification de son exécutable en cours d'exécution. Escalader seulement les arbitrages indispensables ou l'épuisement démontré des alternatives ; expliquer la cause, les essais et l'action nécessaire.
+
+**Livraison opérationnelle en un lot cohérent.** Couvrir d'abord les causes fréquentes et les blocages d'analyse, puis compléter les écarts réellement observés. Pas de refonte globale ni de nouvelle interface : afficher dans le suivi existant le blocage, l'action réelle et le résultat. Capitaliser seulement les remèdes vérifiés, avec contexte de validité et retrait possible.
+
+**Critères de sortie :** rejouer les incidents historiques pertinents ; injecter sur une copie des défauts de contexte, réponse incohérente, outil absent, stagnation, échec de test et interruption ; vérifier détection, correction, reprise sans intervention pour les cas résolubles, absence de boucle et préservation des protections. Exécuter ensuite une mission réelle avec IA locales autorisées, comparer à une référence sans autocorrection (temps total, taux de résolution autonome, faux diagnostics, appels IA, interventions, couverture des tests, régressions). Exiger une amélioration mesurée sans perte de fiabilité ; distinguer simulations, intégration et usage réel. Conserver les preuves dans le suivi existant. Ne pas promettre la résolution de tous les blocages : ceux non résolubles doivent être identifiés et isolés sans arrêter les travaux indépendants.
+
+**État : exigence validée par l'utilisateur, implémentation et qualification non démontrées par cette mise à jour documentaire.**
