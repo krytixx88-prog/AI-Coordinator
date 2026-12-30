@@ -44,6 +44,30 @@ _SR_BLOCK = re.compile(
     re.M,
 )
 
+
+_PREFIX_LINENO = re.compile(r"^\s*\d+:\s?")
+
+def _normalized_line_replace(content: str, search_blk: str, replace_blk: str) -> str | None:
+    """Fallback when a local model adds trailing spaces, CRLF or line-number prefixes; requires a unique match."""
+    s_lines = [_PREFIX_LINENO.sub("", ln).rstrip() for ln in search_blk.splitlines()]
+    while s_lines and not s_lines[0]:
+        s_lines.pop(0)
+    while s_lines and not s_lines[-1]:
+        s_lines.pop()
+    if not s_lines:
+        return None
+    r_lines = [_PREFIX_LINENO.sub("", ln) for ln in replace_blk.splitlines()]
+    orig_lines = content.splitlines()
+    norm_orig = [ln.rstrip() for ln in orig_lines]
+    n = len(s_lines)
+    hits = [i for i in range(len(norm_orig) - n + 1) if norm_orig[i:i + n] == s_lines]
+    if len(hits) != 1:
+        return None
+    idx = hits[0]
+    merged = orig_lines[:idx] + r_lines + orig_lines[idx + n:]
+    suffix = "\n" if content.endswith("\n") else ""
+    return "\n".join(merged) + suffix
+
 def _apply_local_search_replace(cwd, text: str) -> list[str]:
     """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
     if not text:
@@ -72,8 +96,8 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
         if not target.is_relative_to(root) or not target.is_file():
             continue
         content = target.read_text(encoding="utf-8")
-        if search_blk in content:
-            updated = content.replace(search_blk, replace_blk, 1)
+        updated = content.replace(search_blk, replace_blk, 1) if search_blk in content else _normalized_line_replace(content, search_blk, replace_blk)
+        if updated is not None and updated != content:
             if target.suffix == ".py":
                 try:
                     ast.parse(updated)
