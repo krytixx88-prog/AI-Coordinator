@@ -246,7 +246,7 @@ def test_analyze_chunks_consolidates_and_preserves_free_policy(tmp_path):
                 chunk_sources = json.loads(data)['sources']
                 s_id = next(iter(chunk_sources))
                 return json.dumps({
-                    'sources': [s_id, 'S999'],  # S999 must be stripped safely
+                    'sources': [s_id],  # only verified notes can be consolidated
                     'requirements': [f'Exigence issue de {s_id}'],
                     'assumptions': ['Hypothèse vérifiée'],
                     'exclusions': [],

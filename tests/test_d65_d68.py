@@ -780,3 +780,99 @@ def test_d68_consumption_counts_real_framing_parent_and_child_once(world, monkey
                for line in lines)
     assert lines[-1] == 'Euros constatés au total : 0,10 €'
     assert world.store.framing_parents(world.project) == {parent: None, child: parent}
+
+
+@pytest.mark.parametrize('bad_sources', [['S999'], ['S2', 'S1'], []])
+def test_d68_chunk_unverified_notes_are_rejected_and_only_bad_lot_retried(tmp_path, bad_sources):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    calls, events = [], []
+    def incomplete(rules, data):
+        request = json.loads(data)
+        if 'chunk' not in request:
+            # Synthesis must not establish a mission from an unverified lot.
+            final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+            final.update(objective='Plan', **request['extracted'])
+            return json.dumps(final)
+        sid = next(iter(request['sources']))
+        calls.append(sid)
+        return (_chunk_reply(sid, sources=bad_sources, requirements=['Exigence non prouvée'])
+                if sid == 'S2' else _chunk_reply(sid))
+    fid = framing.analyze(store, pid, 'Identique', sources, [], incomplete,
+                          max_input_chars=2800, chunk_sources=True, on_rejected=events.append)
+    partial = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert 'Exigence non prouvée' not in partial['requirements']
+    assert {'Exigence de S1', 'Exigence de S3'} <= set(partial['requirements'])
+    assert any('rev:b.md' in m for m in partial['missing_sources'])
+    assert events and all(e['reason'] == 'invalid_chunk_references' for e in events)
+    calls.clear()
+    def complete(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            calls.append(sid)
+            return _chunk_reply(sid)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(objective='Plan complet', **request['extracted'])
+        return json.dumps(final)
+    fid = framing.analyze(coordinator.Store(store.path), pid, 'Identique', sources, [], complete,
+                          max_input_chars=2800, chunk_sources=True)
+    full = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert set(calls) == {'S2'}
+    assert not full['missing_sources'] and 'Exigence de S2' in full['requirements']
+
+
+def test_d68_old_checkpoint_with_foreign_reference_is_not_a_valid_proof(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    def interrupted(rules, data):
+        request = json.loads(data)
+        sid = next(iter(request['sources']))
+        return '{}' if sid == 'S2' else _chunk_reply(sid)
+    framing.analyze(store, pid, 'Identique', sources, [], interrupted,
+                    max_input_chars=2800, chunk_sources=True)
+    checkpoint, = (tmp_path / 'reprises' / pid).glob('cadrage-lots-*.json')
+    cached = json.loads(checkpoint.read_text(encoding='utf-8'))
+    for chunk in cached['chunks'].values():
+        if chunk['sources'] == ['S1']:
+            chunk['sources'] = ['S999']
+            chunk['requirements'] = ['Preuve invalide dans ancien cache']
+    checkpoint.write_text(json.dumps(cached), encoding='utf-8')
+    calls = []
+    def complete(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            calls.append(sid)
+            return _chunk_reply(sid)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(objective='Plan complet', **request['extracted'])
+        return json.dumps(final)
+    fid = framing.analyze(coordinator.Store(store.path), pid, 'Identique', sources, [], complete,
+                          max_input_chars=2800, chunk_sources=True)
+    payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert set(calls) == {'S1', 'S2'}
+    assert 'Preuve invalide dans ancien cache' not in payload['requirements']
+    assert set(payload['requirements']) == {'Exigence de S1', 'Exigence de S2', 'Exigence de S3'}
+
+
+def test_d68_irrelevant_chunk_without_citations_is_allowed_when_it_has_no_notes(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    def provider(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            if sid == 'S2':
+                return json.dumps({field: [] for field in framing.CHUNK_SCHEMA['required']})
+            return _chunk_reply(sid)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(objective='Plan complet', **request['extracted'])
+        return json.dumps(final)
+    fid = framing.analyze(store, pid, 'Identique', {f'rev:{c}.md': c * 1500 for c in 'abc'}, [],
+                          provider, max_input_chars=2800, chunk_sources=True)
+    payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert not payload['missing_sources']
+    assert set(payload['requirements']) == {'Exigence de S1', 'Exigence de S3'}

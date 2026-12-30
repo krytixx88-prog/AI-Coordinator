@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N10 : D68, preuve des sources avant mise en mémoire
+
+- Quatre contre-exemples : un lot avec une référence inexistante, une référence d'un autre lot mêlée à une valide, ou des exigences sans aucune citation, était synthétisé et conservé comme achevé ; un ancien point de reprise avec citation invalide était réutilisé sans contrôle.
+- Contrôler les S-ID dans le lot avant toute consolidation et avant toute réutilisation. Refuser les notes sans preuve, signaler le lot incomplet, comptabiliser uniquement la nouvelle réponse rejetée dans le registre existant, préserver les autres lots et relancer seulement ceux qui sont invalides. Un lot sans contenu pertinent ni citation reste valide. La validation ne prétend pas établir le bien-fondé sémantique du texte.
+- Preuves : 4/4 contre-exemples échouaient avant, réussissent après ; un témoin positif ajouté ; **116/116** des suites D65/D68, cadrage, sources et Ollama contexte. Le fixture positif Ollama citait volontairement S999 en plus de la source correcte dans l'ancienne règle qui écartait cette citation mais conservait les notes : adapté à une réponse entièrement valide, mêmes assertions de consolidation ; les cas d'invalidation de S999 et de reprise sont maintenant explicitement contrôlés. Aucun appel IA externe. N10 à inclure dans le prochain jalon Windows avec N8–N9.
+
 ## Nuit 31 décembre — lot P0-N9 : S4, comparaison de toutes les commandes du plan
 
 - Le plan réel de ce dépôt comporte deux commandes pytest en raison des homonymes `qualification/test_ressources.py` et `tests/test_ressources.py`. Le comparateur omettait la seconde et pouvait annoncer la réussite de la comparaison avec une partie de la suite non mesurée.

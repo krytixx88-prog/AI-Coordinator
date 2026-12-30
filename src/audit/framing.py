@@ -650,7 +650,6 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             missing.extend(f'{refs[k]}: non analysé (limite locale de {MAX_CHUNKS} lots)' for k in omitted_keys if k in refs)
             chunks = kept
         extracted = {k: [] for k in CHUNK_SCHEMA['required']}
-        unknown_cited = []
         failed_chunks = []
         # Use the same atomic local persistence as the existing requirements reader.
         # This is not a cache of raw/rejected model replies. The request fingerprint
@@ -682,6 +681,14 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             failed_chunks.append(label)
             missing.extend(f'{refs[k]} : lot {label} non analysé ({reason})' for k in chunk_evidence)
 
+        def valid_chunk_references(parsed, chunk_evidence):
+            # A lot may be irrelevant (no notes and no citations), or report
+            # missing evidence. Actual extracted notes require an in-lot source.
+            cited = parsed['sources']
+            needs_source = any(parsed[k] for k in CHUNK_SCHEMA['required']
+                               if k not in ('sources', 'missing_sources'))
+            return all(ref in chunk_evidence for ref in cited) and (bool(cited) or not needs_source)
+
         def run_chunk(chunk_evidence, idx_label, depth=0):
             nonlocal disk_problem
             body = json.dumps({
@@ -694,7 +701,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             key = hashlib.sha256(body.encode()).hexdigest()
             cached = memo.get(key)
             reuse = (cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
-                     and not cached['missing_sources'])
+                     and not cached['missing_sources'] and valid_chunk_references(cached, chunk_evidence))
+            if not reuse:
+                memo.pop(key, None)  # invalidate older checkpoints with unchecked reference claims
             try:
                 parsed = cached if reuse else _send(CHUNK_RULES, body, CHUNK_SCHEMA)
             except _RejectedAnswer:
@@ -734,7 +743,11 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 _notify_rejected('invalid_chunk_fields', last_raw)
                 note_missing(chunk_evidence, idx_label, 'champs de réponse incomplets ou invalides')
                 return
-            # Only schema-valid notes, with the application's existing secret
+            if not valid_chunk_references(parsed, chunk_evidence):
+                _notify_rejected('invalid_chunk_references', last_raw)
+                note_missing(chunk_evidence, idx_label, 'références absentes ou hors du lot')
+                return
+            # Only schema-valid and source-checked notes, with the application's existing secret
             # masking, are retained. The malformed/raw reply is never in the checkpoint.
             parsed = {k: [_redact_text(v) for v in values] for k, values in parsed.items()}
             # A syntactically valid reply can still report incomplete evidence.
@@ -750,14 +763,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 values = parsed.get(k)
                 if not isinstance(values, list):
                     continue
-                if k == 'sources':
-                    for ref in values:
-                        if isinstance(ref, str) and ref in chunk_evidence:
-                            extracted['sources'].append(ref)
-                        elif isinstance(ref, str) and ref.strip():
-                            unknown_cited.append(ref.strip())
-                else:
-                    extracted[k].extend(v for v in values if isinstance(v, str) and v.strip())
+                extracted[k].extend(v for v in values if isinstance(v, str) and v.strip())
 
         for idx, chunk in enumerate(chunks, 1):
             run_chunk(chunk, f'{idx}/{len(chunks)}')
@@ -768,8 +774,6 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         required_notes = {k: list(v) for k, v in deduped.items()}
         disk_note = 'Point de reprise sur disque indisponible : la conservation après fermeture n’est pas garantie.'
         local_notes = [disk_note] if disk_problem else []
-        if unknown_cited:
-            local_notes.extend(f'Source citée hors lot, écartée : {u}' for u in _dedupe_lines(unknown_cited)[:10])
         deduped['assumptions'].extend(local_notes)
         if incomplete or failed_chunks or deduped['missing_sources']:
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
