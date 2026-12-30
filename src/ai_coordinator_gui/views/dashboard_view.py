@@ -641,7 +641,7 @@ class DashboardView(QWidget):
         self.health_row.set_running(True)
 
         def work():
-            return report(path_text, stop=stop_ev.is_set)
+            return report(path_text, stop=stop_ev)
 
         def done(found: object) -> None:
             if isinstance(found, dict):
