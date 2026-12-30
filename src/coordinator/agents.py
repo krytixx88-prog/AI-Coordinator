@@ -1018,8 +1018,18 @@ class Agent:
             prompt = prompt.replace(NO_TERMINAL, self.reading)
         text, data, cost, usage = self._run(prompt, str(cwd), mode, schema, timeout, cancel)
         if schema is not None:
-            data = data if data is not None else extract_object(text)
-            check_schema(data, schema)
+            try:
+                data = data if data is not None else extract_object(text)
+                check_schema(data, schema)
+            except AgentError as exc:
+                if exc.kind == 'invalid':
+                    # No body/JSON is attached to the exception. The framing adapter
+                    # can account for the response that actually failed the schema.
+                    exc.answer_measure = {'agent': self.id, 'model': str((usage or {}).get('model') or ''),
+                                          'duration_s': time.monotonic() - start,
+                                          'usage': usage or {}, 'cost': cost}
+                    exc.answer_length = len(text) if isinstance(text, str) else None
+                raise
         return AgentResult(self.id, text, data, time.monotonic() - start, cost, usage,
                            str(usage.get('model') or ''))
 

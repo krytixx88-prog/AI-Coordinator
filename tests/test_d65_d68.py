@@ -143,3 +143,281 @@ def test_two_invalid_field_replies_count_twice(tmp_path):
                         on_rejected=events.append)
     assert [event['reason'] for event in events] == ['invalid_fields', 'invalid_fields']
     assert all(event['length'] == 2 for event in events)
+
+
+def _chunk_reply(sid, **extra):
+    data = {field: [] for field in framing.CHUNK_SCHEMA['required']}
+    data.update(sources=[sid], requirements=[f'Exigence de {sid}'])
+    data.update(extra)
+    return json.dumps(data, ensure_ascii=False)
+
+
+def test_d68_no_silent_trimming_when_consolidation_exceeds_budget(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    notes = [f'Risque distinct {i}: ' + 'détail non abrégé ' * 14 for i in range(12)]
+    seen = []
+
+    def provider(rules, data):
+        request = json.loads(data)
+        seen.append(request)
+        if 'chunk' in request:
+            return _chunk_reply(next(iter(request['sources'])), risks=notes)
+        pytest.fail('Les notes ne doivent pas être tronquées pour appeler la synthèse')
+
+    fid = framing.analyze(store, pid, 'Demande', {'rev:doc.md': 'texte pertinent\n' * 180}, [],
+                          provider, max_input_chars=2100, chunk_sources=True)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert len(seen) > 1
+    assert set(result['risks']) == {' '.join(n.split()) for n in notes}
+    assert not result['lots']
+
+
+@pytest.mark.parametrize('bad_synthesis', ['{incomplete', '{}', 'x' * 25001])
+def test_d68_rejected_synthesis_keeps_all_valid_chunks_not_paid_twice(tmp_path, bad_synthesis):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    calls, events = [], []
+    def provider(rules, data):
+        request = json.loads(data)
+        calls.append(request)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            return _chunk_reply(sid)
+        return bad_synthesis
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1500, 'rev:b.md': 'b' * 1500}, [],
+                          provider, max_input_chars=3600, chunk_sources=True, repair=True,
+                          on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert set(result['requirements']) == {'Exigence de S1', 'Exigence de S2'}
+    assert len([r for r in calls if 'chunk' not in r]) == 1
+    assert len(events) == 1
+    assert not result['lots'] and any('locale déterministe' in a for a in result['assumptions'])
+
+
+def test_d68_invalid_chunk_cannot_disappear_or_trigger_replay(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    calls, events = [], []
+    def provider(rules, data):
+        request = json.loads(data)
+        calls.append(request)
+        if 'chunk' not in request:
+            pytest.fail('Ne pas produire un plan à partir de lots incomplets')
+        sid = next(iter(request['sources']))
+        return '{}' if sid == 'S2' else _chunk_reply(sid)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {f'rev:{c}.md': c * 1500 for c in 'abc'}, [],
+                          provider, max_input_chars=2800, chunk_sources=True,
+                          on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert set(result['requirements']) == {'Exigence de S1', 'Exigence de S3'}
+    assert any('rev:b.md' in m for m in result['missing_sources'])
+    assert events and all(e['reason'] == 'invalid_chunk_fields' for e in events)
+    assert not result['lots']
+    assert all(c.get('chunk') for c in calls)
+    assert len({c['chunk'] for c in calls}) == len(calls)
+    assert store.missions(pid) == []
+    with pytest.raises(ValueError, match='missing sources'):
+        store.decide_framing(fid, 'approved', 'user', 'ok')
+
+
+def test_d65_incomplete_reprise_is_not_reused_as_unchanged(monkeypatch):
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    import framing_sources
+    monkeypatch.setattr(framing_sources, 'etat_sources', lambda *_: {'inchange': True})
+    row = {'id': 'draft', 'payload': {'missing_sources': ['rev:b.md : lot 2 non analysé']}}
+    service._reprise = lambda *_: ({'inventaire': {'a.md': 'oid'}}, row)
+    assert service.reprise_inchangee('p', 'repo') is None
+    row['payload']['missing_sources'] = []
+    assert service.reprise_inchangee('p', 'repo') is row
+
+
+def test_d68_restarts_exact_partial_request_reusing_only_valid_chunks(tmp_path):
+    database = tmp_path / 'test.db'
+    store = coordinator.Store(database)
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    calls = []
+    def interrupted(rules, data):
+        request = json.loads(data)
+        sid = next(iter(request['sources']))
+        calls.append(sid)
+        return '{cut' if sid == 'S2' else _chunk_reply(sid, assumptions=['token=NOT_A_PUBLIC_VALUE'])
+    framing.analyze(store, pid, 'Identique', sources, [], interrupted,
+                    max_input_chars=2800, chunk_sources=True)
+    assert {'S1', 'S2', 'S3'} == set(calls)
+    saved = list((tmp_path / 'reprises' / pid).glob('cadrage-lots-*.json'))
+    assert len(saved) == 1
+    assert 'NOT_A_PUBLIC_VALUE' not in saved[0].read_text(encoding='utf-8')
+    assert '{cut' not in saved[0].read_text(encoding='utf-8')
+    resumed = []
+    def complete(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            resumed.append(sid)
+            return _chunk_reply(sid)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final['objective'] = 'Cadrage complet'
+        final['requirements'] = request['extracted']['requirements']
+        final['sources'] = request['extracted']['sources']
+        return json.dumps(final, ensure_ascii=False)
+    reopened = coordinator.Store(database)
+    fid = framing.analyze(reopened, pid, 'Identique', sources, [], complete,
+                          max_input_chars=2800, chunk_sources=True)
+    result = next(row['payload'] for row in reopened.framings(pid) if row['id'] == fid)
+    assert resumed and set(resumed) == {'S2'}
+    assert set(result['requirements']) == {'Exigence de S1', 'Exigence de S2', 'Exigence de S3'}
+    assert not result['missing_sources']
+    assert not saved[0].exists()
+
+
+def test_d68_changed_request_cannot_reuse_old_chunk_proof(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {'rev:a.md': 'texte ' * 500, 'rev:b.md': 'autre ' * 400}
+    seen = []
+    def provider(rules, data):
+        request = json.loads(data)
+        if 'chunk' not in request:
+            return '{bad-synthesis'
+        sid = next(iter(request['sources']))
+        seen.append((request['idea'], sid))
+        return _chunk_reply(sid)
+    for idea in ('Première demande', 'Nouvelle demande'):
+        framing.analyze(store, pid, idea, sources, [], provider,
+                        max_input_chars=2800, chunk_sources=True)
+    assert {sid for idea, sid in seen if idea == 'Première demande'} == {'S1','S2'}
+    assert {sid for idea, sid in seen if idea == 'Nouvelle demande'} == {'S1','S2'}
+
+
+def test_d68_cancel_before_draft_preserves_complete_chunks_for_restart(tmp_path):
+    from agents import AgentError
+    database = tmp_path / 'test.db'
+    store = coordinator.Store(database)
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {'rev:a.md': 'a' * 1500, 'rev:b.md': 'b' * 1500}
+    first = []
+    def interrupted(rules, data):
+        request = json.loads(data)
+        sid = next(iter(request['sources']))
+        first.append(sid)
+        if sid == 'S2':
+            raise AgentError('cancelled', 'Interrompu')
+        return _chunk_reply(sid)
+    with pytest.raises(AgentError) as caught:
+        framing.analyze(store, pid, 'Identique', sources, [], interrupted,
+                        max_input_chars=2800, chunk_sources=True)
+    assert caught.value.kind == 'cancelled'
+    assert store.framings(pid) == []
+    second = []
+    def complete(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            second.append(sid)
+            return _chunk_reply(sid)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(objective='Terminé', requirements=request['extracted']['requirements'], sources=request['extracted']['sources'])
+        return json.dumps(final)
+    reopened = coordinator.Store(database)
+    framing.analyze(reopened, pid, 'Identique', sources, [], complete,
+                    max_input_chars=2800, chunk_sources=True)
+    assert 'S1' in first and 'S2' in first
+    assert second and set(second) == {'S2'}
+
+
+def test_d68_context_split_preserves_all_short_sources(tmp_path):
+    from agents import AgentError
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    seen = []
+    def provider(rules, data):
+        request = json.loads(data)
+        if 'chunk' not in request:
+            payload = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+            payload.update(objective='Terminé', requirements=request['extracted']['requirements'], sources=request['extracted']['sources'])
+            return json.dumps(payload)
+        sids = list(request['sources'])
+        seen.append(sids)
+        if len(sids) > 1:
+            raise AgentError('context_limit', 'contexte insuffisant')
+        return _chunk_reply(sids[0])
+    framing.analyze(store, pid, 'Analyse courte', {'rev:a.md':'a', 'rev:b.md':'b', 'rev:c.md':'c'}, [],
+                    provider, max_input_chars=1000, chunk_sources=True)
+    result = store.framings(pid)[0]['payload']
+    assert any(len(sids) > 1 for sids in seen)
+    assert set(result['requirements']) == {'Exigence de S1','Exigence de S2','Exigence de S3'}
+    assert not result['missing_sources']
+
+
+def test_d68_changed_source_invalidates_old_chunk_proof(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    seen = []
+    def provider(rules, data):
+        request = json.loads(data)
+        if 'chunk' not in request:
+            return '{}'
+        sid = next(iter(request['sources']))
+        seen.append(sid)
+        return _chunk_reply(sid)
+    sources = {'rev:a.md': 'texte ' * 500, 'rev:b.md': 'autre ' * 400}
+    framing.analyze(store, pid, 'Identique', sources, [], provider,
+                    max_input_chars=2800, chunk_sources=True)
+    seen.clear()
+    sources['rev:a.md'] += 'modification'
+    framing.analyze(store, pid, 'Identique', sources, [], provider,
+                    max_input_chars=2800, chunk_sources=True)
+    assert set(seen) == {'S1','S2'}
+
+
+def test_d68_adapter_rejected_schema_keeps_its_own_measure_not_previous_chunk(tmp_path):
+    from agents import Agent, AgentError
+    from reflection import _AgentProvider
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    measures, events = [], []
+    class Local(Agent):
+        id, label, subscription, local = 'local-test', 'Local test', False, True
+        def context_budget(self, mode):
+            return {'max_input_chars': 2800}
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            request = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+            sid = next(iter(request['sources']))
+            if sid == 'S2':
+                return 'unknown_secret_body', {}, 0.0, {'input_tokens': 222, 'output_tokens': 44, 'model': 'demo'}
+            reply = _chunk_reply(sid)
+            return reply, json.loads(reply), None, {'input_tokens': 111, 'output_tokens': 22, 'model': 'demo'}
+    prov = _AgentProvider(Local(), tmp_path, None, measures, gratuit='exigence')
+    framing.analyze(store, pid, 'Test', {'rev:a.md': 'a' * 1500, 'rev:b.md': 'b' * 1500}, [], prov,
+                    on_rejected=events.append)
+    assert events and all(e['reason'] == 'provider_invalid' for e in events)
+    assert all(e['raw'] is None for e in events)
+    assert all(e['measure']['usage']['input_tokens'] == 222 and e['measure']['cost'] == 0.0 for e in events)
+    assert all(e['length'] == len('unknown_secret_body') for e in events)
+    event = events[0]
+    recorded = framing.archive_rejected(tmp_path, pid, event['reason'], event['raw'], metadata_only=True,
+                                        measure=event['measure'], response_length=event['length'])
+    archive = json.loads(recorded.read_text(encoding='utf-8'))
+    assert archive['length'] == len('unknown_secret_body')
+    assert archive['measure']['tokens_in'] == 222 and archive['measure']['cost'] == 0.0
+    assert 'unknown_secret_body' not in recorded.read_text(encoding='utf-8')
+    assert any(m['usage']['input_tokens'] == 111 for m in measures)
+    assert sum(m['usage']['input_tokens'] == 222 for m in measures) == len(events)
+    stored = store.framings(pid)[0]['payload']
+    assert stored['requirements'] == ['Exigence de S1'] and stored['missing_sources']
+
+
+def test_d68_rejection_journal_distinguishes_calls_with_same_clock_tick(tmp_path, monkeypatch):
+    import time
+    monkeypatch.setattr(time, 'monotonic_ns', lambda: 123)
+    monkeypatch.setattr(time, 'strftime', lambda *_: 'same-tick')
+    first = framing.archive_rejected(tmp_path, 'p', 'first', 'x', metadata_only=True)
+    second = framing.archive_rejected(tmp_path, 'p', 'second', 'y', metadata_only=True)
+    assert first != second
+    assert json.loads(first.read_text(encoding='utf-8'))['reason'] == 'first'
+    assert json.loads(second.read_text(encoding='utf-8'))['reason'] == 'second'
+    assert framing.rejected_costs(tmp_path, 'p')['appels'] == 2

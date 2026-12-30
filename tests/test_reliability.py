@@ -306,7 +306,9 @@ def test_catalogue_tools_really_run_and_refused_ones_are_corrected(world):
         good(cwd, prompt)
         (cwd / 'requirements.txt').write_text('leftpad==1\n' if len(writes) == 1 else 'autre==1\n',
                                               encoding='utf-8')
-    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'))
+    # This case prepares its own framing below. Do not leave an unused queued
+    # fixture mission in front of it now that creation enforces the project queue.
+    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'), prepare=False)
     payload = {f: [] for f in Store.FRAMING_FIELDS} | {
         'objective': 'x', 'lots': ['A'], 'acceptance': ['add'], 'tools': ['Contrôle | utiliser | utile']}
     framing = world.store.add_framing(world.project, 'idée', payload)
@@ -330,7 +332,9 @@ def test_a_tool_runs_only_when_concerned_and_only_its_new_findings_block(world):
         writes.append(prompt)
         good(cwd, prompt)
         (cwd / 'extra.py').write_text('BAD = 1\n' if len(writes) == 1 else 'ok = 1\n', encoding='utf-8')
-    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'))
+    # This case prepares its own framing below. Do not leave an unused queued
+    # fixture mission in front of it now that creation enforces the project queue.
+    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'), prepare=False)
     count = ('import pathlib, sys; n = 5 + sum("BAD" in p.read_text() for p in pathlib.Path(".").glob("*.py")); '
              'print(f"Found {n} errors."); sys.exit(1)')
     framing = world.store.add_framing(world.project, 'idée', {f: [] for f in Store.FRAMING_FIELDS} | {

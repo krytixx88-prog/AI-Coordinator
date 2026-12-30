@@ -353,7 +353,11 @@ class CoordinationService(CoordinationReportsMixin):
         from framing_sources import etat_sources
 
         reprise = self._reprise(project_id)
-        if reprise is None or not etat_sources(root, reprise[0]["inventaire"])["inchange"]:
+        if reprise is None or reprise[1]["payload"].get("missing_sources"):
+            # Unchanged bytes do not prove an incomplete reading was completed.
+            # In particular, a partial D68 draft must remain a draft, not a cache hit.
+            return None
+        if not etat_sources(root, reprise[0]["inventaire"])["inchange"]:
             return None
         return reprise[1]
 

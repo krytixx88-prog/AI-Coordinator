@@ -315,7 +315,19 @@ class _AgentProvider:
         if self.watch is not None:
             self.watch(f'Consigne envoyée à {agent.label}, première réponse attendue')
             agent = agent.watched(self.watch)
-        result = appel_autorise(agent, self.gratuit, sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
+        start = time.monotonic()
+        try:
+            result = appel_autorise(agent, self.gratuit, sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
+        except AgentError as exc:
+            if exc.kind in ('invalid', 'output_limit'):
+                # Adapter-side rejection happens before framing receives any raw JSON.
+                # Do not attribute the previous successful chunk's cost to this call.
+                measure = {'agent': agent.id, 'model': '', 'duration_s': time.monotonic() - start,
+                           'usage': {}, 'cost': None, **getattr(exc, 'answer_measure', {}), 'sent_chars': len(sent)}
+                exc.framing_measure = measure
+                if self.measures is not None:
+                    self.measures.append(measure)
+            raise
         measured(self.measures, sent, result)
         return json.dumps(result.data, ensure_ascii=False)
 
@@ -444,7 +456,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         try:
             archive_rejected(Path(store.path).parent, project_id, event['reason'].split(':')[0],
                              event['raw'], max_answer=event['max_answer'], metadata_only=True,
-                             measure=measures[-1] if measures else None)
+                             measure=event['measure'] if 'measure' in event else measures[-1] if measures else None,
+                             response_length=event.get('length'))
         except OSError:
             if watch:
                 watch("Diagnostic du rejet non enregistré sur ce PC.")
