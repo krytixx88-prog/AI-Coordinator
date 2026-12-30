@@ -663,6 +663,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         checkpoint = (Path(store.path).parent / 'reprises' / str(project_id) / f'cadrage-lots-{scope}.json'
                       if re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)) else None)
         memo = {}
+        splits = set()
+        top_charged = False
         cursor = 0
         first_deferred = None
         disk_problem = False
@@ -675,6 +677,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 if saved is None or saved and (saved.get('scope') != scope or not isinstance(saved.get('chunks'), dict)):
                     raise OSError('point de reprise inutilisable')
                 memo = saved.get('chunks', {})
+                recorded_splits = saved.get('splits', [])
+                if isinstance(recorded_splits, list):
+                    splits = {key for key in recorded_splits if isinstance(key, str)
+                              and re.fullmatch(r'[0-9a-f]{64}', key)}
                 recorded_cursor = saved.get('next_top_level', 0)
                 if type(recorded_cursor) is int and 0 <= recorded_cursor < len(chunks):
                     cursor = recorded_cursor
@@ -697,43 +703,113 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                                if k not in ('sources', 'missing_sources'))
             return all(ref in chunk_evidence for ref in cited) and (bool(cited) or not needs_source)
 
-        def run_chunk(chunk_evidence, idx_label, depth=0, legacy_label=None):
-            nonlocal disk_problem, new_top_level, first_deferred
-            body = json.dumps({
+        def persist(next_index):
+            nonlocal disk_problem
+            if checkpoint is not None:
+                try:
+                    keep(checkpoint, {'scope': scope, 'chunks': memo,
+                                      'splits': sorted(splits), 'next_top_level': next_index})
+                except OSError:
+                    disk_problem = True
+
+        def chunk_body(chunk_evidence, idx_label):
+            return json.dumps({
                 'project': project,
                 'idea': idea[:2000],
                 'chunk': idx_label,
                 'sources': chunk_evidence,
                 'missing_sources': chunk_missing,
             }, ensure_ascii=False)
+
+        def chunk_keys(body, legacy_label):
             key = hashlib.sha256(body.encode()).hexdigest()
-            def reusable(cached):
-                return (cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
-                        and not cached['missing_sources'] and valid_chunk_references(cached, chunk_evidence))
-            cached = memo.get(key)
-            reuse = reusable(cached)
-            if not reuse and legacy_label is not None:
+            legacy_key = None
+            if legacy_label is not None:
                 legacy_body = json.loads(body)
                 legacy_body.update(chunk=legacy_label, missing_sources=legacy_missing)
                 legacy_key = hashlib.sha256(json.dumps(legacy_body, ensure_ascii=False).encode()).hexdigest()
+            return key, legacy_key
+
+        def reusable(cached, chunk_evidence):
+            return (cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
+                    and not cached['missing_sources'] and valid_chunk_references(cached, chunk_evidence))
+
+        def children(chunk_evidence, depth):
+            if depth >= MAX_CHUNK_DEPTH:
+                return []
+            entries = list(chunk_evidence.items())
+            if len(entries) > 1:
+                mid = len(entries) // 2
+                return [dict(entries[:mid]), dict(entries[mid:])]
+            only_key, only_entry = entries[0]
+            text = only_entry['text']
+            if len(text) <= 200:
+                return []
+            mid = len(text) // 2
+            return [
+                {only_key: {'reference': only_entry['reference'], 'text': text[:mid]}},
+                {only_key: {'reference': only_entry['reference'], 'text': text[mid:]}},
+            ]
+
+        def prior_child_proof(chunk_evidence, label, depth, legacy_label):
+            # Old checkpoints did not record a split marker. A verified descendant
+            # with the exact derived envelope proves this branch was already split.
+            for i, sub in enumerate(children(chunk_evidence, depth), 1):
+                child_label = f'{label}.{i}'
+                old_label = f'{legacy_label}.{i}' if legacy_label is not None else None
+                keys = chunk_keys(chunk_body(sub, child_label), old_label)
+                if any(k is not None and (reusable(memo.get(k), sub) or k in splits) for k in keys):
+                    return True
+                if prior_child_proof(sub, child_label, depth + 1, old_label):
+                    return True
+            return False
+
+        def run_chunk(chunk_evidence, idx_label, depth=0, legacy_label=None):
+            nonlocal new_top_level, first_deferred, top_charged
+            body = chunk_body(chunk_evidence, idx_label)
+            key, legacy_key = chunk_keys(body, legacy_label)
+            cached = memo.get(key)
+            reuse = reusable(cached, chunk_evidence)
+            if not reuse and legacy_key is not None:
                 old = memo.get(legacy_key)
-                if reusable(old):
+                if reusable(old, chunk_evidence):
                     cached, reuse = old, True
                     memo[key] = old
                     memo.pop(legacy_key, None)
+
+            def follow_split(sub_chunks):
+                # Record only local structural information, never the rejected
+                # body or an unverified assertion. Recover it after interruption.
+                changed_split = key not in splits or legacy_key in splits
+                splits.add(key)
+                if legacy_key is not None:
+                    splits.discard(legacy_key)
+                if changed_split:
+                    persist(cursor)
+                for sub_i, sub in enumerate(sub_chunks, 1):
+                    run_chunk(sub, f'{idx_label}.{sub_i}', depth + 1,
+                              f'{legacy_label}.{sub_i}' if legacy_label is not None else None)
+
             if not reuse:
-                memo.pop(key, None)  # invalidate older checkpoints with unchecked reference claims
-                if depth == 0:
+                memo.pop(key, None)
+                sub_chunks = children(chunk_evidence, depth)
+                if sub_chunks and (key in splits or legacy_key in splits
+                                   or prior_child_proof(chunk_evidence, idx_label, depth, legacy_label)):
+                    follow_split(sub_chunks)
+                    return
+                # Count a top-level lot only when a new provider call is actually
+                # needed, including a resumed, incomplete descendant of a split.
+                if not top_charged:
                     if new_top_level >= MAX_CHUNKS:
                         if first_deferred is None:
                             first_deferred = int(idx_label.split('/')[0]) - 1
                         note_missing(chunk_evidence, idx_label, 'budget de nouveaux lots atteint, à reprendre')
                         return
                     new_top_level += 1
+                    top_charged = True
             try:
                 parsed = cached if reuse else _send(CHUNK_RULES, body, CHUNK_SCHEMA)
             except _RejectedAnswer:
-                # Previous and subsequent independent chunks are not paid again.
                 note_missing(chunk_evidence, idx_label, 'réponse inutilisable')
                 return
             except Exception as exc:
@@ -742,29 +818,12 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     return
                 if not _is_context_error(exc):
                     raise  # quota, cancellation, permissions and transport remain handled by the existing relay
-                if depth < MAX_CHUNK_DEPTH:
-                    entries = list(chunk_evidence.items())
-                    if len(entries) > 1:
-                        # Split the whole mapping, including short entries. Taking only the first
-                        # entry when a minimum budget was reached used to lose other sources.
-                        mid = len(entries) // 2
-                        sub_chunks = [dict(entries[:mid]), dict(entries[mid:])]
-                    else:
-                        only_key, only_entry = entries[0]
-                        text = only_entry['text']
-                        if len(text) <= 200:
-                            note_missing(chunk_evidence, idx_label, 'contexte insuffisant pour le lot minimal')
-                            return
-                        mid = len(text) // 2
-                        sub_chunks = [
-                            {only_key: {'reference': only_entry['reference'], 'text': text[:mid]}},
-                            {only_key: {'reference': only_entry['reference'], 'text': text[mid:]}},
-                        ]
-                    for sub_i, sub in enumerate(sub_chunks, 1):
-                        run_chunk(sub, f'{idx_label}.{sub_i}', depth + 1,
-                                  f'{legacy_label}.{sub_i}' if legacy_label is not None else None)
+                sub_chunks = children(chunk_evidence, depth)
+                if sub_chunks:
+                    follow_split(sub_chunks)
                     return
-                note_missing(chunk_evidence, idx_label, 'limite de découpage atteinte')
+                note_missing(chunk_evidence, idx_label, 'limite de découpage atteinte' if depth >= MAX_CHUNK_DEPTH
+                             else 'contexte insuffisant pour le lot minimal')
                 return
             if invalid_fields(parsed, CHUNK_SCHEMA['required']):
                 _notify_rejected('invalid_chunk_fields', last_raw)
@@ -781,11 +840,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             # Keep its notes in the current draft, never as completed work.
             if not reuse and not parsed['missing_sources']:
                 memo[key] = parsed
-                if checkpoint is not None:
-                    try:
-                        keep(checkpoint, {'scope': scope, 'chunks': memo, 'next_top_level': cursor})
-                    except OSError:
-                        disk_problem = True  # complete in-memory notes can still be used now
+                persist(cursor)
             for k in extracted:
                 values = parsed.get(k)
                 if not isinstance(values, list):
@@ -799,6 +854,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         for index in (*range(cursor, len(chunks)), *range(0, cursor)):
             idx = index + 1
             extracted = {k: [] for k in CHUNK_SCHEMA['required']}
+            top_charged = False
             run_chunk(chunks[index], f'{idx}/{len(chunks)}', legacy_label=(
                 f'{idx}/{MAX_CHUNKS}' if legacy_missing is not None and idx <= MAX_CHUNKS else None))
             notes_by_idx[index] = extracted
@@ -807,11 +863,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             for k, values in notes_by_idx[index].items():
                 extracted[k].extend(values)
         if checkpoint is not None and (new_top_level or first_deferred is not None or cursor):
-            try:
-                keep(checkpoint, {'scope': scope, 'chunks': memo,
-                                  'next_top_level': first_deferred if first_deferred is not None else 0})
-            except OSError:
-                disk_problem = True
+            persist(first_deferred if first_deferred is not None else 0)
 
         deduped = {k: _dedupe_lines(v) for k, v in extracted.items()}
         deduped['sources'] = [k for k in deduped['sources'] if k in refs]

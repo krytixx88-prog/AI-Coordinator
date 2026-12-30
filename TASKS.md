@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N12 : D68, reprendre les sous-lots sans rappeler le parent refusé
+
+- Un lot refusé pour limite de contexte était découpé, mais à la reprise identique le parent et les sous-parents refusés étaient envoyés à nouveau avant de retrouver les résultats déjà conservés. Trois contre-exemples reproduits (réponse invalide, interruption et ancien checkpoint de sous-lots).
+- Enregistrer uniquement le marqueur local du découpage par empreinte exacte, avant les sous-appels. Retrouver aussi les anciens découpages à partir des descendants valides et de leurs enveloppes exactes. Rejouer uniquement les feuilles manquantes, compter un nouveau lot de premier niveau seulement quand un appel est réellement nécessaire ; profondeur, budget et contrôle des références inchangés. Aucun corps de réponse rejetée enregistré.
+- Comparaison **122 identifiants** (119 réussis + 3 échecs avant ; **122/122 après**). Les deux parents refusés ne sont plus rappelés, les feuilles valides non plus ; après interruption ou reprise de l'ancien checkpoint, seuls les sous-lots non vérifiés sont envoyés. 5 suites cadrage, sources et Ollama contexte, agents factices, aucun coût ni appel externe. N11–N12 à contrôler ensemble sur Windows.
+
 ## Nuit 31 décembre — lot P0-N11 : D68, reprise effective au-delà du budget de lots
 
 - La limite de 12 lots tronquait définitivement la liste à analyser. Une reprise identique pouvait faire zéro appel et laisser les mêmes sources non lues indéfiniment, même avec les premiers lots déjà conservés. Si ceux-ci étaient toujours en échec, ils pouvaient aussi monopoliser les tentatives.

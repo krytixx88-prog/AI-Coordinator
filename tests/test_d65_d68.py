@@ -965,3 +965,56 @@ def test_d68_cap_resume_reuses_old_checkpoint_without_repaying_valid_lots(tmp_pa
     assert [next(iter(r['sources'])) for r in requests] == ['S3']
     payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
     assert not payload['missing_sources'] and len(payload['requirements']) == 3
+
+
+@pytest.mark.parametrize('interruption', ['invalid', 'cancelled', 'legacy'])
+def test_d68_resume_context_split_never_retries_known_parent_or_valid_leaf(tmp_path, interruption):
+    from agents import AgentError
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {'rev:a.md': 'a', 'rev:b.md': 'b', 'rev:c.md': 'c'}
+    calls = []
+    def initial(rules, data):
+        request = json.loads(data)
+        assert 'chunk' in request
+        ids = list(request['sources'])
+        calls.append(ids)
+        if len(ids) > 1:
+            raise AgentError('context_limit', 'Réduire le lot')
+        if ids == ['S2']:
+            if interruption == 'cancelled':
+                raise AgentError('cancelled', 'Interrompu')
+            return '{}'
+        return _chunk_reply(ids[0])
+    if interruption == 'cancelled':
+        with pytest.raises(AgentError) as caught:
+            framing.analyze(store, pid, 'Identique', sources, [], initial,
+                            max_input_chars=1000, chunk_sources=True)
+        assert caught.value.kind == 'cancelled'
+    else:
+        framing.analyze(store, pid, 'Identique', sources, [], initial,
+                        max_input_chars=1000, chunk_sources=True)
+    assert any(len(ids) > 1 for ids in calls) and ['S1'] in calls
+    if interruption == 'legacy':
+        checkpoint, = (tmp_path / 'reprises' / pid).glob('cadrage-lots-*.json')
+        saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+        saved.pop('splits', None)
+        checkpoint.write_text(json.dumps(saved), encoding='utf-8')
+    calls.clear()
+    def resumed(rules, data):
+        request = json.loads(data)
+        if 'chunk' not in request:
+            final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+            final.update(objective='Terminé', **request['extracted'])
+            return json.dumps(final)
+        ids = list(request['sources'])
+        calls.append(ids)
+        if len(ids) > 1:
+            raise AgentError('context_limit', 'Réduire le lot')
+        return _chunk_reply(ids[0])
+    fid = framing.analyze(coordinator.Store(store.path), pid, 'Identique', sources, [], resumed,
+                          max_input_chars=1000, chunk_sources=True)
+    payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert calls == ([['S2'], ['S3']] if interruption == 'cancelled' else [['S2']])
+    assert not payload['missing_sources']
+    assert set(payload['requirements']) == {'Exigence de S1', 'Exigence de S2', 'Exigence de S3'}
