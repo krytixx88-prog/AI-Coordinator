@@ -812,7 +812,7 @@ class CoordinationService(CoordinationReportsMixin):
         action = next(a for a in PREPARED if a.id == action_id)
         message = request(action) + idea
         opts = {"choix_gratuit": choix_gratuit} if choix_gratuit is not None else {}
-        framing_id = self.reflect(project_id, message, None, **opts)
+        framing_id = self.reflect(project_id, root, message, None, **opts)
         rows = {f["id"]: f for f in self.store.framings(project_id)}
         payload = (rows.get(framing_id) or {}).get("payload") or {}
         ready = (
