@@ -803,6 +803,29 @@ class CoordinationService(CoordinationReportsMixin):
             result.append(list(lexer))
         return result
 
+
+    def lancer_action_directe(self, project_id: str, root: str, action_id: str, idea: str = "",
+                              choix_gratuit: str | None = None) -> tuple[str, str]:
+        """Exécute réflexion + lancement de mission en un seul appel, sans détour par l'écran Demande."""
+        from workspace import PREPARED, request
+
+        action = next(a for a in PREPARED if a.id == action_id)
+        message = request(action) + idea
+        opts = {"choix_gratuit": choix_gratuit} if choix_gratuit is not None else {}
+        framing_id = self.reflect(project_id, message, None, **opts)
+        rows = {f["id"]: f for f in self.store.framings(project_id)}
+        payload = (rows.get(framing_id) or {}).get("payload") or {}
+        ready = (
+            not payload.get("questions")
+            and not payload.get("missing_sources")
+            and bool(payload.get("acceptance"))
+            and bool(payload.get("lots"))
+        )
+        if not ready:
+            return ("cadrage", framing_id)
+        run_id = self.confirm(framing_id, project_id, root, "auto")
+        return ("mission", run_id)
+
     def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
                 suggestion: tuple[str, bool] | None = None) -> str:
         """Confirme le cadrage, prépare la mission et la démarre. ``suggestion`` : (texte, personnelle) préremplis à l'écran."""

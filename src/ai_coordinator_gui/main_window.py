@@ -225,8 +225,40 @@ class MainWindow(QMainWindow):
 
     def _prepare_action(self, action_id: str, idea: str = "", *, auto_launch: bool = False) -> None:
         choix = self.dashboard_view.politique.choix()
-        self.navigate_to("scoping")
-        self.scoping_view.preparer(action_id, idea, auto_launch=auto_launch, politique=choix)
+        if not auto_launch:
+            self.navigate_to("scoping")
+            self.scoping_view.preparer(action_id, idea, auto_launch=False, politique=choix)
+            return
+        project = self._vm.get_active_project()
+        service = self._vm.coordination
+        if project is None or service is None:
+            return
+        if not hasattr(self, "_direct_runner"):
+            self._direct_runner = TaskRunner(self)
+        if self._direct_runner.busy():
+            self.statusBar().showMessage("Une action est déjà en cours de lancement…")
+            return
+        self.statusBar().showMessage("Lancement direct de l'action en cours…")
+        cid = self._vm.coordination_project_id(project.project_id)
+        root = str(project.root_path or project.location or "")
+
+        def work():
+            return service.lancer_action_directe(cid, root, action_id, idea, choix)
+
+        def done(outcome: object) -> None:
+            self.statusBar().clearMessage()
+            kind, ident = outcome if isinstance(outcome, tuple) else ("", "")
+            self._update_workspace(reread=False)
+            if kind == "cadrage":
+                self.navigate_to("scoping")
+                self.scoping_view.recharger()
+            elif kind == "mission" and ident:
+                self.statusBar().showMessage("Mission démarrée directement.")
+
+        def fail(err: str) -> None:
+            self.statusBar().showMessage(f"Action interrompue : {err}")
+
+        self._direct_runner.start(work, done, fail)
 
     def _add_project(self, mode: str = "") -> None:
         dialog = AddProjectDialog(self._vm, mode, self)
