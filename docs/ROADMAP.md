@@ -1,4 +1,25 @@
 # Feuille de route
+
+## G3 et S4 — réutiliser les corrections vérifiées (30 décembre 2026)
+
+La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots existants après la démonstration, sans modifier ses critères. Le diagnostic facultatif reste hors du parcours des missions. L’autocorrection en cours de mission relève de la [PR 5](https://github.com/krytixx88-prog/AI-Coordinator/pull/5).
+
+| Proposition | Point de départ sur 09406bd | Preuve à obtenir dans le lot existant |
+|---|---|---|
+| Mémoire collective | G3, EpisodeStore et rappel local par projet | Dans coordinator et core, aucun appel direct trouvé à la fonction _record_local_learning. Tracer une correction contrôlée jusqu’à sa relecture par un autre agent. Écarter les doublons de reprise et les preuves périmées. |
+| Décomposition adaptative | G1/S2c, _split du moteur | Retirer une ressource en cours de lot. Replanifier le reste et vérifier la couverture des exigences après réunion. |
+| Laboratoire autonome | S4, I5–I7 et qualification/comparer.py pour les tests | Transposer la comparaison à deux corrections en copies isolées, mêmes entrées et contrôles cachés. Conserver la référence si le gain est incertain. |
+| Anticipation | G3, analyse d’impact du [plan adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md) | Rejouer les alertes sur des versions antérieures et compter défauts manqués et fausses alertes avant tout effet sur le choix des tests. |
+| Capitalisation des compétences | G3/S2d, diagnostic ci-dessous | Rattacher le cas à un outil existant ou proposer une procédure paramétrée. Vérifier préconditions, contre-exemples, version et retour arrière avant toute réutilisation autorisée. |
+| Autoévaluation | G2/G3, telemetrie.compare et S2a | Comparer à difficulté et qualité égales temps total, gestes humains, appels et régressions. Conserver les mesures inconnues et retirer une méthode qui régresse. |
+| Jumeau numérique | G3-TRACE-01, Structure, exigences et manifestes | Relier exigence, composant, dépendance et test sur un même instantané. Modifier une dépendance et vérifier que les preuves touchées sont invalidées, les autres conservées. |
+
+### Diagnostic local de récurrence
+
+Depuis les sources, lancer `python src/core/local_history.py "chemin du projet"`. La commande lit les épisodes du seul projet. Un historique absent ou illisible produit une erreur. Zéro épisode indique un manque de données. Le rapport affiche le total et les signatures présentes sur plusieurs chemins, par identifiant du premier épisode, sans texte de correction. Plusieurs variantes appellent une comparaison. Une valeur potentiellement tronquée exige un retour à la source. Une variante unique reste à tester en isolation. Deux chemins ne prouvent ni deux missions indépendantes ni la validité d’une solution. Aucun script généré, exécuté ou partagé.
+
+Preuve sur branche dédiée, base 09406bd, Linux Python 3.12 en environnement isolé avec le module et son test seuls. `QT_QPA_PLATFORM=offscreen PYTHONPATH=src/core python -m pytest -q tests/test_episode_candidates.py` couvre cinq cas réussis sur SQLite temporaire. Windows, MXC, historique utilisateur et gain réel restent à vérifier.
+
 ## Lots de finalisation (23 décembre 2026)
 | Lot | État |
 |---|---|

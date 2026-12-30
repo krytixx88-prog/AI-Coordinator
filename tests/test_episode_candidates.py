@@ -1,0 +1,69 @@
+import sqlite3
+
+import pytest
+
+from local_history import EpisodeStore, skill_report
+
+
+def skill_candidates(path):
+    return skill_report(path)["candidats"]
+
+
+def test_recurrences(tmp_path):
+    path = tmp_path / 'mémoire #1.sqlite'
+    store = EpisodeStore(path)
+    assert skill_report(path) == dict(episodes=0, candidats=[])
+    add = store.record_validated_fix
+    first = add('a', 'secret', '', 'solution', 'model')
+    add('a', 'secret', '', 'solution', 'model')
+    add('b', 'autre', '', 'solution', 'model')
+    assert skill_report(path) == dict(episodes=3, candidats=[])
+    add('b', 'secret', '', 'solution', 'second')
+    assert skill_candidates(path) == [
+        dict(episode=first, fichiers=2, variantes=1, action='tester_en_isolation')]
+    add('c', 'secret', '', 'alternative', 'model')
+    assert skill_candidates(path) == [
+        dict(episode=first, fichiers=3, variantes=2, action='comparer')]
+
+
+@pytest.mark.parametrize('error,fix', [('x' * 501, 'a'), ('x', 'a' * 2001)])
+def test_truncated(tmp_path, error, fix):
+    path = tmp_path / 'episodes.sqlite'
+    store = EpisodeStore(path)
+    for name in ('a', 'b'):
+        store.record_validated_fix(name, error, '', fix, 'm')
+        store.record_validated_fix(name, 'vide', '', ' ', 'm')
+    before = path.read_bytes()
+    assert [r['action'] for r in skill_candidates(path)] == ['verifier_source']
+    assert path.read_bytes() == before
+
+
+def test_missing(tmp_path):
+    path = tmp_path / 'absent'
+    with pytest.raises(sqlite3.OperationalError):
+        skill_candidates(path)
+    assert not path.exists()
+
+
+def test_cli(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    import local_history
+
+    monkeypatch.setattr(local_history, 'folder', lambda project: tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['diagnostic', str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        local_history._diagnostic()
+    assert exc.value.code == 1
+    path = tmp_path / 'episodes.sqlite'
+    assert not path.exists()
+    EpisodeStore(path)
+    local_history._diagnostic()
+    assert json.loads(capsys.readouterr().out) == dict(episodes=0, candidats=[])
+    monkeypatch.setattr(local_history, 'folder', lambda project: tmp_path / 'bad')
+    path = tmp_path / 'bad' / 'episodes.sqlite'
+    path.parent.mkdir()
+    path.write_bytes(b'broken')
+    with pytest.raises(SystemExit) as exc:
+        local_history._diagnostic()
+    assert exc.value.code == 1

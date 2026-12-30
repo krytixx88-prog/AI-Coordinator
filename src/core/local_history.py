@@ -312,3 +312,57 @@ class EpisodeStore:
         for ep in episodes:
             blocks.append(f"- Fichier {ep['target_relpath']} | Erreur : {ep['error_signature']}{nl}  A EVITER :{nl}{ep['anti_pattern'][:500]}{nl}  CORRECTION VALIDEE :{nl}{ep['validated_fix'][:500]}")
         return nl.join(blocks)
+
+
+def skill_report(db_path):
+    """Read project episodes without initializing the store or exposing free text."""
+    import sqlite3
+    from contextlib import closing
+
+    uri = Path(db_path).resolve().as_uri() + '?mode=ro'
+    # Stored fields can be truncated at 500/2000 characters. Never equate prefixes.
+    query = """
+        SELECT MIN(id), COUNT(DISTINCT target_relpath), COUNT(DISTINCT validated_fix),
+               MAX(length(validated_fix)), length(error_signature)
+        FROM validated_episodes
+        WHERE trim(error_signature) <> '' AND trim(target_relpath) <> ''
+          AND trim(validated_fix) <> ''
+        GROUP BY error_signature
+        HAVING COUNT(DISTINCT target_relpath) > 1
+        ORDER BY COUNT(DISTINCT target_relpath) DESC, MIN(id)
+    """
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        total = db.execute("SELECT COUNT(*) FROM validated_episodes").fetchone()[0]
+        rows = db.execute(query).fetchall()
+    candidates = [{'episode': first, 'fichiers': files, 'variantes': variants,
+             'action': ('verifier_source' if size >= 2000 or signature >= 500
+                        else 'comparer' if variants > 1 else 'tester_en_isolation')}
+            for first, files, variants, size, signature in rows]
+    return dict(episodes=total, candidats=candidates)
+
+
+def _diagnostic():
+    import argparse
+    import json
+    import sqlite3
+
+    parser = argparse.ArgumentParser(description="Repérer les corrections récurrentes du projet")
+    parser.add_argument('projet', type=Path)
+    project = parser.parse_args().projet
+    if not project.is_dir():
+        parser.error('Dossier projet introuvable')
+    path = folder(project) / 'episodes.sqlite'
+    if not path.is_file():
+        parser.exit(1, 'Historique des corrections absent ou inaccessible.\n')
+    try:
+        report = skill_report(path)
+    except sqlite3.Error:
+        parser.exit(1, 'Historique indisponible ou incompatible.\n')
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == '__main__':
+    _diagnostic()
