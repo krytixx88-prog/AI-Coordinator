@@ -153,7 +153,9 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
     if target.name in protected_names:
         raise PermissionError(f'Fichier protege MXC/Security non modifiable automatiquement : {target.name}')
 
-    original = target.read_text(encoding='utf-8')
+    baseline = target.read_bytes()
+    encoding = 'utf-8-sig' if baseline.startswith(bytes.fromhex('efbbbf')) else 'utf-8'
+    original = current_text = baseline.decode(encoding)
     seen_digests = {sha256(original.encode('utf-8')).hexdigest()}
     feedback = ''
     last_failed_code = ''
@@ -162,7 +164,9 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
     nl = chr(10)
 
     for attempt in range(1, max_attempts + 1):
-        current_text = target.read_text(encoding='utf-8')
+        conflict = {'status': 'target_changed', 'attempts': attempt, 'verified': False}
+        if target.read_bytes() != baseline:
+            return conflict
         user_payload = (
             f'Fichier cible : {target_relpath}{nl}{nl}'
             f'Code actuel :{nl}```python{nl}{current_text}{nl}```{nl}' + (f'{nl}{hints}{nl}' if hints else '')
@@ -171,11 +175,13 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
         raw_reply = provider(contract_prompt, user_payload)
         try:
             parsed = json.loads(raw_reply)
-            patch_text = parsed.get('patch') or parsed.get('content') or raw_reply
+            patch_text = parsed.get('patch', parsed.get('content')) if isinstance(parsed, dict) else None
         except Exception:
             patch_text = raw_reply
 
         try:
+            if not isinstance(patch_text, str):
+                raise ValueError('Patch texte requis')
             candidate = _apply_search_replace_blocks(current_text, patch_text)
             if target.suffix.lower() == '.py':
                 ast.parse(candidate, filename=target.name)
@@ -188,9 +194,21 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
             return {'status': 'oscillation_stopped', 'attempts': attempt, 'verified': False}
         seen_digests.add(digest)
 
-        target.write_text(candidate, encoding='utf-8')
-        ok, proof_output = verify_fn(target)
-        if ok:
+        if target.read_bytes() != baseline:
+            return conflict
+        proposed = candidate.encode(encoding)
+        target.write_bytes(proposed)
+        accepted = False
+        try:
+            ok, proof_output = verify_fn(target)
+            if target.read_bytes() != proposed:
+                return conflict
+            accepted = ok is True
+        finally:
+            # Keep failed candidates only in memory for the next prompt.
+            if not accepted and target.read_bytes() == proposed:
+                target.write_bytes(baseline)
+        if accepted:
             model_name = getattr(provider, 'model', 'unknown')
             if episode_store is not None and last_error_sig:
                 episode_store.record_validated_fix(target_relpath, last_error_sig, last_failed_code or original, candidate, model_name)
@@ -198,11 +216,10 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
                 bandit_router.record_outcome(model_name, role, success=True)
             return {'status': 'verified', 'attempts': attempt, 'verified': True}
         tail = nl.join(str(proof_output).splitlines()[-20:])
-        last_failed_code = candidate
+        current_text = last_failed_code = candidate
         last_error_sig = tail.splitlines()[-1] if tail.strip() else 'AssertionError'
         feedback = f'Echec de la preuve objective :{nl}{tail}'
 
     if bandit_router is not None:
         bandit_router.record_outcome(getattr(provider, 'model', 'unknown'), role, success=False)
-    target.write_text(original, encoding='utf-8')
     return {'status': 'exhausted', 'attempts': max_attempts, 'verified': False}

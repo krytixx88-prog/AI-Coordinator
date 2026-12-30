@@ -81,12 +81,15 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
             edits = data.get("edits") or data.get("corrections") or []
             if isinstance(edits, list):
                 for item in edits:
-                    if isinstance(item, dict):
-                        f = item.get("file") or item.get("fichier") or item.get("path") or ""
-                        s = item.get("search") or item.get("old") or ""
-                        r = item.get("replace") or item.get("new") or ""
-                        if f and s:
-                            pairs.append((str(f), str(s), str(r)))
+                    if not isinstance(item, dict):
+                        return []
+                    f = item.get("file") or item.get("fichier") or item.get("path")
+                    s = item.get("search", item.get("old"))
+                    # Deletion requires an explicit empty replacement string.
+                    r = item.get("replace", item.get("new"))
+                    if not all(isinstance(value, str) for value in (f, s, r)) or not f.strip() or not s:
+                        return []
+                    pairs.append((f, s, r))
         except Exception:
             pass
     touched = []

@@ -1,4 +1,7 @@
 # Suivi
+## P0 — Autocorrection en isolation, 30 décembre 2026
+Restauration à l’octet après preuve refusée ou interrompue, abandon si le contenu a changé, suppression JSON uniquement sur remplacement vide explicite. Tests locaux Linux hors ligne, imports IPC Windows simulés, sans qualification Windows/MXC. 63 tests réussis (test_p0_autocorrection, test_audit_runner, test_correction_memory, test_episode_candidates, test_ollama_context), dont 12 nouveaux. Aucune modification de G3.
+
 ## Restauration après rangement — 29 décembre 2026
 Périmètre : `developpement` à partir de `6afe96dc`, sans modification de `main`.
 
