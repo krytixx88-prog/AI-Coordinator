@@ -1188,11 +1188,19 @@ class ScopingView(QWidget):
         self.idee_edit.clear()
         self._vm.save_intent_draft(self._projet.project_id, "")
         self.commandes_edit.setModified(False)
-        self._projet = self._vm.get_active_project()
+        # Le résultat appartient au projet qui a envoyé la demande. Recharger
+        # normalement le nouveau projet (et son brouillon), sans lui transférer
+        # une éventuelle autorisation de lancement automatique.
+        active = self._vm.get_active_project()
+        if active is None or self._projet.project_id != active.project_id:
+            self.recharger()
+            return
+        self._projet = active
         self._afficher()
         payload = (self._dernier or {}).get("payload") or {}
         ready = (
             bool(auto_act)
+            and not self._annulee
             and (self._dernier or {}).get("decision") is None
             and not payload.get("questions")
             and not payload.get("missing_sources")
@@ -1266,8 +1274,14 @@ class ScopingView(QWidget):
             self._envoye = ""
             self._signaler(erreur=message)
             self._echec = "" if self._annulee else message
+            self._auto_confirm_action = ""
             # Une demande de correction peut déjà être enregistrée : relire l'état réel.
-            self._afficher()
+            # En cas d'annulation, aucun bandeau d'échec ne déclenchera le retour
+            # au projet actif depuis Projet : effectuer ce retour explicitement.
+            if self._annulee and self._projet.project_id != self._vm.active_project_id:
+                self.recharger()
+            else:
+                self._afficher()
             self.demande_changed.emit()
 
         if self._runner.start(fn, finished, failed):

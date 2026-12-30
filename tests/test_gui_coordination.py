@@ -1548,6 +1548,124 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(self.win.dashboard_view.request_card.isHidden())
         self.assertEqual(self.view._projet.project_id, second)  # pas de demande sur le mauvais projet
 
+    def test_une_lecture_ancienne_ne_remplace_pas_le_projet_actif(self) -> None:
+        # Le worker de lecture peut rapporter un inventaire antérieur à l'ajout
+        # d'un projet, même après un affichage plus récent.
+        first = self.vm.active_project_id
+        stale = self.vm.refresh_dashboard()
+        other = self.tmp / "autre"
+        other.mkdir()
+        self.gate.clear()
+        self.view.soumettre("Rends add plus claire")
+        second = self.vm.add_project(name="Autre", root_path=str(other)).project_id
+        self.win.refresh_all()
+        self.win._open_project(second)
+        self.assertNotEqual(first, second)
+        with patch.object(self.win, "_reread") as reread:
+            self.win.refresh_all(stale)
+            self.assertEqual(self.vm.active_project_id, second)
+            self.assertEqual(self.win.dashboard_view._project_id, second)
+            self.assertEqual(self.win.project_combo.currentData(), second)
+            self.assertIn("Projet", self.win.dashboard_view.request_box.detail.text())
+            reread.assert_called_once_with(quiet=True)
+        # Le registre de sélection est aussi protégé contre une lecture partielle
+        # directement au niveau du ViewModel.
+        self.vm.build_home_summary(stale)
+        self.assertEqual(self.vm.active_project_id, second)
+        self.gate.set()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.view._projet.project_id, second)
+
+    def test_annulation_apres_changement_revient_au_brouillon_du_projet_actif(self) -> None:
+        first = self.vm.active_project_id
+        folder = self.tmp / "autre"
+        folder.mkdir()
+        entered = threading.Event()
+        self.gate.clear()
+
+        def cancelled(*args, **kwargs):
+            entered.set()
+            self.gate.wait(20)
+            raise RuntimeError("Réflexion annulée")
+
+        with patch.object(self.vm, "poursuivre_cadrage", side_effect=cancelled):
+            self.view.soumettre("Demande du premier projet")
+            self.attendre(entered.is_set)
+            second = self.vm.add_project(name="Autre", root_path=str(folder)).project_id
+            self.vm.save_intent_draft(second, "Brouillon du second projet")
+            self.win.refresh_all()
+            self.win._open_project(second)
+            self.view.annuler_btn.click()
+            self.gate.set()
+            self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.vm.active_project_id, second)
+        self.assertEqual(self.view._projet.project_id, second)
+        self.assertEqual(self.view.idee_edit.toPlainText(), "Brouillon du second projet")
+        self.assertEqual(self.vm.project_store.get_intent_draft(first), "Demande du premier projet")
+        self.assertTrue(self.win.dashboard_view.request_card.isHidden())
+
+    def test_reflexion_terminee_apres_changement_preserve_le_brouillon_actif(self) -> None:
+        first = self.vm.active_project_id
+        folder = self.tmp / "autre"
+        folder.mkdir()
+        self.gate.clear()
+        self.view.soumettre("Demande du premier projet")
+        self.attendre(lambda: bool(self.prompts))
+        second = self.vm.add_project(name="Autre", root_path=str(folder)).project_id
+        self.vm.save_intent_draft(second, "Brouillon du second projet")
+        self.win.refresh_all()
+        self.win._open_project(second)
+        self.gate.set()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.view._projet.project_id, second)
+        self.assertEqual(self.view.idee_edit.toPlainText(), "Brouillon du second projet")
+        self.assertEqual(self.vm.project_store.get_intent_draft(second), "Brouillon du second projet")
+        self.assertEqual(self.vm.project_store.get_intent_draft(first), "")
+        self.assertTrue(self.vm.cadrages(first))
+        self.assertFalse(self.vm.cadrages(second))
+
+    def test_annulation_tardive_ne_confirme_pas_une_action_automatique(self) -> None:
+        self.questions = []
+        self.gate.clear()
+        self.view.preparer("code", auto_launch=True)
+        self.attendre(lambda: bool(self.prompts))
+        # Le fournisseur peut rendre un résultat juste après l'annulation.
+        with patch.object(self.vm.coordination, "cancel_reflection"), \
+                patch.object(self.view, "_confirmer") as confirm:
+            self.view.annuler_btn.click()
+            self.gate.set()
+            self.attendre(lambda: not self.view._runner.busy())
+            confirm.assert_not_called()
+        self.assertIsNone(self.view._dernier["decision"])
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+
+    def test_action_automatique_ne_peut_pas_confirmer_un_autre_projet(self) -> None:
+        first = self.vm.active_project_id
+        folder = self.tmp / "autre"
+        folder.mkdir()
+        self.sh(folder, "init", "-b", "developpement")
+        (folder / "calc.py").write_text("def add(a,b): return a+b\n", encoding="utf-8")
+        self.sh(folder, "add", "--", "calc.py")
+        self.sh(folder, "commit", "-m", "base")
+        second = self.vm.add_project(name="Autre", root_path=str(folder)).project_id
+        self.questions = []
+        other_framing = self.vm.poursuivre_cadrage(second, "Demande indépendante")
+        self.vm.set_active_project(first)
+        self.win.refresh_all()
+        before = len(self.prompts)
+        self.gate.clear()
+        self.view.preparer("code", auto_launch=True)
+        self.attendre(lambda: len(self.prompts) > before)
+        self.win._open_project(second)
+        with patch.object(self.view, "_confirmer") as confirm:
+            self.gate.set()
+            self.attendre(lambda: not self.view._runner.busy())
+            confirm.assert_not_called()
+        self.assertEqual(self.view._projet.project_id, second)
+        self.assertEqual(self.view._dernier["id"], other_framing)
+        self.assertIsNone(self.view._dernier["decision"])
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+
     def test_projet_actif_et_brouillon_communs_aux_ecrans(self) -> None:
         first = self.vm.active_project_id
         other = self.tmp / "autre"

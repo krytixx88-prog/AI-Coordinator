@@ -476,7 +476,7 @@ class MainWindow(QMainWindow):
                 return
             summary, data = result
             current = self._vm.get_active_project()
-            fresh = data is not None and current is not None and current.project_id == project.project_id
+            fresh = data is not None and current is not None and current == project
             if fresh:
                 self._workspace = (project.root_path, data)
                 self._read_stamp, self._read_at = stamp, time.monotonic()
@@ -499,6 +499,12 @@ class MainWindow(QMainWindow):
             self._read_again = True
 
     def refresh_all(self, summary: DashboardSummary | None = None, *, reread: bool = True) -> None:
+        # Un résultat asynchrone peut dater d'avant l'ajout, la modification ou
+        # la suppression d'un projet. L'inventaire actuel reste la référence.
+        if summary is not None and {s.project.project_id: s.project for s in summary.snapshots} != {
+                p.project_id: p for p in self._vm.list_projects()}:
+            self._reread(quiet=True)
+            return
         summary = summary or self._vm.refresh_dashboard()
         self._latest_summary = summary
         self._sync_project_combo()

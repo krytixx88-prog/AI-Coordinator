@@ -217,14 +217,13 @@ class CoordinatorViewModel:
         summary = dashboard if dashboard is not None else self.refresh_dashboard()
         active_id = self._active_project_id
         snap: ProjectLiveSnapshot | None = None
+        # L'inventaire lu peut être plus ancien que la sélection. Celle-ci
+        # appartient au registre des projets, pas à un résultat de lecture.
         if summary.snapshots:
             for item in summary.snapshots:
                 if item.project.project_id == active_id:
                     snap = item
                     break
-            if snap is None:
-                snap = summary.snapshots[0]
-                self._active_project_id = snap.project.project_id
         draft = self.project_store.get_intent_draft(snap.project.project_id if snap else None)
         return build_project_home_summary(
             snap,
