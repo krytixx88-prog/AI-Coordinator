@@ -124,7 +124,7 @@ def test_d66_orchestrator_accepts_a_primary_that_recovers_during_fallback(world,
 
 
 def test_d66_local_fallback_prompt_does_not_follow_the_next_cloud_agent(world, monkeypatch):
-    from agents import Choice, WRITE
+    from agents import Choice, WRITE, STANDARD
     from orchestrator import Control
     from test_orchestrator import Scripted, good
 
@@ -147,11 +147,12 @@ def test_d66_local_fallback_prompt_does_not_follow_the_next_cloud_agent(world, m
     chain, run_id = world(high, local, recovered)
     chain.pool.set_enabled(local.id, True)
     monkeypatch.setenv('AI_COORDINATOR_LOCAL_FALLBACK', '1')
-    choices = iter([Choice(high, ADVANCED, 'premier'), None, Choice(recovered, ADVANCED, 'ressource revenue')])
+    choices = iter([Choice(high, STANDARD, 'premier'), None, Choice(recovered, ADVANCED, 'ressource revenue')])
     monkeypatch.setattr(chain.pool, 'select', lambda **_: next(choices))
     monkeypatch.setattr(chain.pool, 'select_with_local_fallback', lambda **_: (Choice(local, ECONOMY, 'relais local'), True))
     step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'development')
-    agent, _ = chain._ask(run_id, step, 'Clarifier add', world.root, Control(), mode=WRITE, level=ADVANCED)
+    agent, _ = chain._ask(run_id, step, 'Clarifier add', world.root, Control(), mode=WRITE, level=STANDARD,
+                          local_files=('calc.py',), reset=lambda: None)
     assert agent is recovered and len(local_prompts) == len(recovered_prompts) == 1
     assert local_prompts[0].count('Mode relais local autonome') == 1
     assert 'Mode relais local autonome' not in recovered_prompts[0]

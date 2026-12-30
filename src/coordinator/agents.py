@@ -2074,12 +2074,13 @@ class AgentPool:
                 return True
         return False
 
-    def select_with_local_fallback(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer="", gratuit=""):
+    def select_with_local_fallback(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer="", gratuit="",
+                                   allow_lower=True):
         """Primary selection; if cloud agents are out of quota, fall back to bounded local/free execution (Lot N2)."""
         primary = self.select(level=level, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit=gratuit)
         if primary is not None:
             return primary, False
-        if write and level > ECONOMY:
+        if allow_lower and write and level > ECONOMY:
             # A bounded writing fallback is not a licence to choose a remote
             # subscription, relax a cost requirement, or lower a reviewer's level.
             outside = tuple(a.id for a in self.agents.values() if not a.local or not _free_agent(a))

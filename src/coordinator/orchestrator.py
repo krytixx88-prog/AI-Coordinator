@@ -1637,6 +1637,47 @@ def needed(spec, *, tested):
     return max(level, STANDARD) if spec['changes_files'] and not tested else level
 
 
+def bounded_local_files(spec, *, tested):
+    """The only scope eligible for a lower-level local write: tested, named and ordinary."""
+    try:
+        if not tested or not spec['changes_files'] or needed(spec, tested=True) != STANDARD:
+            return ()
+        files = spec['files']
+        if not isinstance(files, (list, tuple)) or not files:
+            return ()
+        names = []
+        for file in files:
+            if not isinstance(file, str) or not file.strip() or ':' in file:
+                return ()
+            rel = file.replace('\\', '/')
+            path = PurePosixPath(rel)
+            if (path.is_absolute() or '..' in path.parts or not path.parts or protected(rel)
+                    or PROTECTION.search(rel) or SENSITIVE.search(rel)):
+                return ()
+            names.append(path.as_posix())
+        return tuple(dict.fromkeys(names))
+    except (KeyError, TypeError, ValueError):
+        return ()
+
+
+def _plan_floor(run, *, tested):
+    try:
+        if not run.get('plan'):
+            return ADVANCED
+        return max((needed(s, tested=tested) for s in run['plan'] if s['changes_files']), default=ECONOMY)
+    except (KeyError, TypeError, ValueError):
+        return ADVANCED
+
+
+def review_level(run, makers):
+    """A weaker writer or a divided lot cannot lower the original control requirement."""
+    if not makers or not all(s.get('level') for s in makers):
+        return ADVANCED
+    floor = _plan_floor(run, tested=bool(run.get('commands')))
+    actual = max(s['level'] for s in makers)
+    return min(ADVANCED, max(actual, floor) + 1)
+
+
 DISK_FULL = ('Le disque est plein. Le travail terminé est conservé et votre projet est intact. '
              'Libérez de l’espace, puis cliquez sur « Reprendre ».')
 NO_BRANCH = ('Le projet n’était sur aucune branche au début de la mission : y intégrer le résultat pourrait le perdre. '
@@ -1796,7 +1837,7 @@ def light_review(run, makers):
     text = ' '.join(s['title'] + ' ' + s['instructions'] for s in run['plan'] or [])
     return bool(results and makers and all(s['level'] and s['level'] < ADVANCED for s in makers) and not run['corrections']
                 and all(r['status'] == 'passed' or 'nouveaux' in r and not r['nouveaux'] and not r.get('instables') for r in results)
-                and not SENSITIVE.search(text))
+                and not SENSITIVE.search(text) and _plan_floor(run, tested=True) < ADVANCED)
 
 
 def check_plan(plan, lots):
@@ -2502,7 +2543,8 @@ class Orchestrator:
     # -------------------------------------------------------------- agents
 
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
-             level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None, light=False):
+             level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None,
+             light=False, local_files=()):
         """Call each eligible agent, or lighter model, at most once; never wait on a failed provider.
 
         A plan, an account or an outage rules the whole agent out; unusable work only rules out
@@ -2511,7 +2553,14 @@ class Orchestrator:
         ``light`` asks for medium reflection; an answer with a schema is always written once, never drafted then copied.
         """
         failures, kinds, out = {}, set(), list(exclude)
-        voeu = self._voeu(self.runs.run(run_id))[0]
+        run = self.runs.run(run_id)
+        voeu = self._voeu(run)[0]
+        # Only _build or a proven bounded part may supply a lower-level write scope.
+        scope = bounded_local_files({'difficulty': 'standard', 'changes_files': True,
+                                     'title': step['title'], 'instructions': run.get('title', ''),
+                                     'files': local_files}, tested=bool(run['commands']))
+        allow_lower = bool(scope and reset is not None and mode == WRITE and level == STANDARD
+                           and step['kind'] == 'development' and not SENSITIVE.search(self._wish(run)))
         # Only a requirement narrows who may come back: a preference never makes a mission wait.
         wanted = {'gratuit': voeu} if voeu == 'exigence' else {}
         kept = self._spare(run_id) if mode == WRITE else ()
@@ -2533,8 +2582,11 @@ class Orchestrator:
                 allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
                 if allow_local_fb and level > ECONOMY and voeu != 'exigence' and not kept and exc.kind in ('quota', 'unavailable'):
                     choice, used_local_fb = self.pool.select_with_local_fallback(
-                        level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
+                        level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu,
+                        allow_lower=allow_lower
                     )
+                    if used_local_fb and not allow_lower:
+                        choice = None
                 else:
                     choice = None
                 if choice is None:
@@ -2543,9 +2595,10 @@ class Orchestrator:
             allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
             if allow_local_fb and choice is None and level > ECONOMY and not kept and ('quota' in kinds or 'unavailable' in kinds) and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
                 fb_choice, used_local_fb = self.pool.select_with_local_fallback(
-                    level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
+                    level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu,
+                    allow_lower=allow_lower
                 )
-                if fb_choice is not None:
+                if fb_choice is not None and (not used_local_fb or allow_lower):
                     choice = fb_choice  # primary may have recovered between the two selections
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
@@ -2628,6 +2681,11 @@ class Orchestrator:
                         self.runs.event(run_id, f'Patch local appliqué par {name} sur : {", ".join(patched)[:300]}')
                 if mode == WRITE and (gone := remove_asked(cwd, result.text)):
                     self.runs.event(run_id, f'Supprimés de la copie à la demande de {name} : {", ".join(gone)[:300]}')
+                if used_local_fb:
+                    outside_scope = {f.replace('\\', '/') for f in self._changes(cwd)} - set(scope)
+                    if outside_scope:
+                        raise AgentError('invalid', 'Relais local : modifications hors périmètre : '
+                                         + ', '.join(sorted(outside_scope)[:5]))
                 if check is not None:
                     check(result)
                 called('ok', result)
@@ -2943,7 +3001,8 @@ class Orchestrator:
                         run_id, step, prompt, folder, control, mode=WRITE, level=level,
                         partial=lambda: self._partial(folder),
                         check=lambda _: files.extend(self._changes(folder)),
-                        reset=lambda: self._reset(folder, base))
+                        reset=lambda: self._reset(folder, base),
+                        local_files=bounded_local_files(spec, tested=bool(run['commands'])))
                 except Suspended as exc:
                     agent, result = self._split(run_id, step, prompt, spec, folder, control, level, base, files, exc)
                 sha = self._commit(folder, files, f'{clip_title(spec["title"], 72)}\n\nRéalisé par {agent.label}, '
@@ -3004,7 +3063,9 @@ class Orchestrator:
                     f'{part["instructions"]}\nFichiers : {", ".join(part["files"])}', folder, control, mode=WRITE,
                     level=wanted, partial=lambda: self._partial(folder),
                     check=lambda _: changed.extend(self._changes(folder)),
-                    reset=lambda: self._reset(folder, start))
+                    reset=lambda: self._reset(folder, start),
+                    local_files=bounded_local_files({**spec, **part},
+                                                   tested=bool(self.runs.run(run_id)['commands'])))
                 if local_cut and not set(changed).issubset(part['files']):
                     raise Suspended('Découpage local annulé : modification hors du groupe prévu.')
                 self._commit(folder, changed, f'partie {number}', normalized=True)
@@ -3752,8 +3813,7 @@ class Orchestrator:
         makers = [s for s in steps if s['kind'] in ('development', 'correction') and s['agent']]
         builders = {s['agent'] for s in makers}
         # Whoever checks is a level above whoever wrote, up to the most advanced.
-        level = min(ADVANCED, max((s['level'] for s in makers), default=ADVANCED) + 1) if all(
-            s['level'] for s in makers) else ADVANCED
+        level = review_level(run, makers)
         voeu = self._voeu(run)[0]
         if (level == STANDARD and light_review(run, makers) and self.pool.select(level=level, gratuit=voeu) is None
                 and (voeu == 'exigence' or not self.pool.eligible(level=level, gratuit=voeu))):
