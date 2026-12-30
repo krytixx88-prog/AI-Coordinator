@@ -122,7 +122,10 @@ def test_children():
         # No repository read is needed for --version: distinguish native startup from
         # a failure of the Python child-process path. Do not mask the original failure.
         diagnostic = run(root, 'git', '--version')
-        pytest.fail(result['output'] + '\nGit direct (--version): ' + diagnostic['status'] + '\n' + diagnostic['output'])
+        native_nul = run(root, sys.executable, '-I', '-S', '-c',
+                         'import os; f=open(os.devnull, \"r+b\"); f.close(); print(\"NUL accessible\")')
+        pytest.fail(result['output'] + '\nGit direct (--version): ' + diagnostic['status'] + '\n' + diagnostic['output']
+                    + '\nNUL sans adaptation Python: ' + native_nul['status'] + '\n' + native_nul['output'])
 
 
 @NODE
@@ -131,24 +134,36 @@ def test_node_tests_without_package_json_are_found_and_run(tmp_path):
     secret.write_text('SECRET')
     root = project(tmp_path, cli_js="process.stdin.on('data', d => { console.log('recu ' + d); process.exit(3); })", **{'test__a.test_js': r'''
 const t = require('node:test'), A = require('assert'), cp = require('child_process'), fs = require('fs');
+// The runner can buffer all output until a hanging test completes. Keep a test-only marker
+// in the disposable repository (never in the real project) for the diagnostic below.
+const mark = s => fs.appendFileSync('aic-node-stage.log', s + '\n');
+mark('loaded: node=' + process.version + ' uv=' + process.versions.uv + ' options=' + process.env.NODE_OPTIONS);
 t('enfants', async () => {
-  console.error('DIAG Node: spawnSync with input');
+  mark('spawnSync with input');
   const r = cp.spawnSync(process.execPath, ['cli.js'], { input: 'été', encoding: 'utf8' });
   A.equal(r.stdout, 'recu été\n'); A.equal(r.status, 3);
+  mark('execFileSync');
   A.equal(cp.execFileSync(process.execPath, ['-e', 'console.log(1)']).toString(), '1\n');
+  mark('execSync shell');
   A.throws(() => cp.execSync('exit 2'), e => e.status === 2);
-  console.error('DIAG Node: spawn async');
+  mark('spawn async');
   const c = cp.spawn(process.execPath, ['-e', 'console.log(5);process.exit(4)']); let s = '';
   c.stdout.on('data', d => s += d); A.equal(await new Promise(f => c.on('close', f)), 4); A.equal(s, '5\n');
-  console.error('DIAG Node: exec with shell');
+  mark('exec with shell');
   A.equal((await require('util').promisify(cp.exec)('echo oui')).stdout.trim(), 'oui');
+  mark('children complete');
 });
-t('dehors', () => { A.throws(() => fs.readFileSync(SECRET)); A.notEqual(cp.spawnSync('cmd', ['/c', 'type', SECRET]).status, 0); });
+t('dehors', () => { mark('walls'); A.throws(() => fs.readFileSync(SECRET)); A.notEqual(cp.spawnSync('cmd', ['/c', 'type', SECRET]).status, 0); mark('walls complete'); });
 '''.replace('SECRET', json.dumps(str(secret)))})
     commands = detect_commands(root)
     assert commands == [['node', '--test']]
-    result = run(root, *commands[0])
-    assert result['status'] == 'passed', result['output']
+    with enclosure.Enclosure(root) as box:
+        result = run(root, *commands[0], box=box)
+        if result['status'] != 'passed':
+            marker = box.copy / 'aic-node-stage.log'
+            stages = marker.read_text(encoding='utf-8', errors='replace') if marker.is_file() else '(test file never loaded)'
+            version = run(root, 'node', '-p', 'JSON.stringify(process.versions)', box=box)
+            pytest.fail(result['output'] + '\nNode stages:\n' + stages + '\nNode versions: ' + version['output'])
 
 
 @NODE

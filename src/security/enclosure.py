@@ -65,13 +65,18 @@ def _grant(path, who, rights):
         raise NoWalls(f'droits refusés sur {path}')
 
 
-def _measure(folder):
+def _measure(folder, ignore=None):
     """Count, size and latest change of a tool's folder: enough to know that a mirror is out of date."""
     files = size = 0
     latest, waiting = 0.0, [str(folder)]
     while waiting:
-        with os.scandir(waiting.pop()) as entries:
+        place = waiting.pop()
+        with os.scandir(place) as scanned:
+            entries = list(scanned) if ignore else scanned
+            excluded = set(ignore(place, [e.name for e in entries])) if ignore else set()
             for entry in entries:
+                if entry.name in excluded:
+                    continue
                 if entry.is_dir(follow_symlinks=False):
                     if entry.name != '__pycache__' and not entry.is_junction():
                         waiting.append(entry.path)
@@ -89,15 +94,29 @@ def _open_to_boxes(folder):
     return any(p and Path(folder).is_relative_to(p) for p in places)
 
 
-def mirror(folder, finish=None, salt=''):
+def mirror(folder, finish=None, salt='', *, node_runtime=False):
     """Read-only copy of a tool, made once and again only when the tool changes. The original is not touched."""
     folder = Path(folder).resolve()
+    # A Node distribution already in Program Files may have inaccessible npm JS
+    # files. Mirror only its executable and bundled npm, not other installed tools
+    # or global packages. Never follow links out of that distribution.
+    def ignore(directory, names):
+        if not node_runtime:
+            return [n for n in names if os.path.isjunction(os.path.join(directory, n))]
+        relative = Path(directory).relative_to(folder).parts
+        allowed = ({'node.exe', 'npm', 'npm.cmd', 'npx', 'npx.cmd', 'node_modules'} if not relative else
+                   {'npm'} if relative == ('node_modules',) else None)
+        return [n for n in names if (allowed is not None and n.lower() not in allowed)
+                or os.path.islink(os.path.join(directory, n)) or os.path.isjunction(os.path.join(directory, n))]
+    if node_runtime:
+        salt = 'node-runtime-v1:' + salt
     with _lock:
         kept = _known.get((folder, salt))
         if kept and time.monotonic() - kept[0] < 300 and kept[1].is_dir():
             return kept[1]
-        name = hashlib.sha256(os.path.normcase(folder).encode()).hexdigest()[:10]
-        state = hashlib.sha256((_measure(folder) + PYTHON_START + salt).encode()).hexdigest()[:10]
+        name = hashlib.sha256((os.path.normcase(folder) + (':node-runtime' if node_runtime else '')).encode()).hexdigest()[:10]
+        measured = _measure(folder, ignore) if node_runtime else _measure(folder)
+        state = hashlib.sha256((measured + PYTHON_START + salt).encode()).hexdigest()[:10]
         target = MIRRORS / f'{name}-{state}'
         if not target.is_dir():
             MIRRORS.mkdir(parents=True, exist_ok=True)
@@ -106,8 +125,7 @@ def mirror(folder, finish=None, salt=''):
             making = MIRRORS / f'{name}-{uuid4().hex[:8]}.tmp'
             making.mkdir()
             _grant(making, EVERY_BOX, 'RX')
-            shutil.copytree(folder, making, dirs_exist_ok=True,
-                            ignore=lambda d, names: [n for n in names if os.path.isjunction(os.path.join(d, n))])
+            shutil.copytree(folder, making, dirs_exist_ok=True, ignore=ignore)
             if finish:
                 finish(making)
             try:
@@ -142,6 +160,17 @@ def sweep_mirrors():
                 mark.unlink()
         except (OSError, ValueError):
             continue        # still in use
+
+
+def _node_home(exe):
+    """Use the existing read-only mirror for a native Node distribution, including npm."""
+    exe = Path(exe)
+    if not (exe.parent / 'node.exe').is_file():
+        return None  # a standalone npm shim is not a Node distribution
+    made = mirror(exe.parent, node_runtime=True)
+    if not (made / 'node.exe').is_file():
+        raise NoWalls(f'Node absent du miroir : {made}')
+    return made
 
 
 def _start_file(made):
@@ -340,12 +369,17 @@ class Enclosure:
                'APPDATA': str(self.own / 'Roaming'), 'LOCALAPPDATA': str(self.own),
                **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self._temp(temp)))}
         tools = []
+        native = None
         if Path(argv[0]).is_absolute() or not ('/' in argv[0] or '\\' in argv[0]):   # else: inside the copy
             found = shutil.which(argv[0])
             if not found:
                 raise NoWalls(f'outil introuvable : {argv[0]}')
             exe = Path(found)
-            if re.fullmatch(r'python[\d.]*', exe.stem.lower()):
+            if exe.stem.lower() in ('node', 'npm', 'npx') and (native := _node_home(exe)) is not None:
+                argv[0] = str(native / exe.name)
+                if not Path(argv[0]).is_file():
+                    raise NoWalls(f'outil Node absent du miroir : {exe.name}')
+            elif re.fullmatch(r'python[\d.]*', exe.stem.lower()):
                 argv[0] = str(_python(exe))
             elif (exe.parent.parent / 'pyvenv.cfg').is_file():
                 python = _python(exe.parent / 'python.exe')
@@ -357,11 +391,13 @@ class Enclosure:
             tools.append(str(Path(argv[0]).parent))
         script = Path(argv[0]).parent / f'node_modules/npm/bin/{Path(argv[0]).stem.lower()}-cli.js'
         if Path(argv[0]).suffix.lower() in ('.cmd', '.bat'):
+            if native is not None and not script.is_file():
+                raise NoWalls(f'CLI Node absent du miroir : {script.name}')
             argv[:1] = [str(Path(argv[0]).parent / 'node.exe'), str(script)] if script.is_file() else [
                 windows + r'\System32\cmd.exe', '/d', '/c', argv[0]]
         node = tools[0] if tools and Path(argv[0]).stem.lower() in ('node', 'npm', 'npx') else None
         if node is None and (self.copy / 'package.json').is_file() and (seen := shutil.which('node')):
-            node = str(Path(seen).parent if _open_to_boxes(seen) else mirror(Path(seen).parent))
+            node = str(_node_home(Path(seen)) or (Path(seen).parent if _open_to_boxes(seen) else mirror(Path(seen).parent)))
         if node:
             tools.append(node)
             exe = Path(node) / 'node.exe'
