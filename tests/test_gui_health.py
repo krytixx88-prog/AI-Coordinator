@@ -60,8 +60,17 @@ def test_une_analyse_en_cours_s_arrete_et_garde_le_rapport_precedent(row, tmp_pa
     assert row.meta_label.text() != "analyse en cours…"
 
 
-def test_rien_n_est_raccorde_avant_la_qualification():
-    code = "import sys; import ai_coordinator_gui.main_window; print([m for m in sys.modules if m == 'health' or m.endswith('health_row')])"
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True,
-                          env={**os.environ, "PYTHONPATH": pythonpath(ROOT)})
-    assert done.stdout.strip() == "[]", done.stderr
+def test_health_row_est_raccorde_dans_dashboard_view():
+    from ai_coordinator_gui.views.dashboard_view import DashboardView
+    from ai_coordinator_gui.widgets.health_row import HealthRow
+
+    app = QApplication.instance() or QApplication([])
+    dash = DashboardView()
+    assert isinstance(dash.health_row, HealthRow)
+    assert "health_row" in dash.ORDERS["calme"]
+    called = []
+    dash.cleanup_requested.connect(lambda: called.append("cleanup"))
+    dash.health_row.action_requested.emit("nettoyage local")
+    assert called == ["cleanup"]
+    dash.deleteLater()
+    app.processEvents()

@@ -22,6 +22,8 @@ from ..models import ProjectHomeSummary
 from ..theme import PALETTE, presentation, sens_situation
 from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.health_row import HealthRow
+from ..workers.task_runner import TaskRunner
 from ..widgets.facts import TEINTES, longueur, poser_etat
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse
@@ -321,8 +323,16 @@ class DashboardView(QWidget):
         # Repliées : l'essentiel est au-dessus, le contenu des phases est dans Structure
         self.about_row = DisclosureRow("Description du projet")
         self.base_row = DisclosureRow("Fondations du projet", show_top_hairline=False)
+        self.health_row = HealthRow()
+        self._health_runner = TaskRunner(self)
+        self._health_stop = None
+        self._health_root = ""
+        self.health_row.analyse_requested.connect(self._run_health_analysis)
+        self.health_row.stop_requested.connect(self._stop_health_analysis)
+        self.health_row.action_requested.connect(self._on_health_action)
         body.addWidget(self.about_row)
         body.addWidget(self.base_row)
+        body.addWidget(self.health_row)
 
         self.related = QWidget()
         related = QHBoxLayout(self.related)
@@ -340,11 +350,11 @@ class DashboardView(QWidget):
     # Ce qui compte d'abord, selon la situation réelle ; les mêmes blocs, jamais de nouveaux.
     ORDERS = {
         "mission": ("request_card", "mission_box", "blockers_row", "point", "intent_card", "progress_box",
-                    "about_row", "base_row", "actions_box", "related"),
-        "nouveau": ("request_card", "blockers_row", "point", "intent_card", "about_row", "base_row",
+                    "about_row", "base_row", "health_row", "actions_box", "related"),
+        "nouveau": ("request_card", "blockers_row", "point", "intent_card", "about_row", "base_row", "health_row",
                     "actions_box", "progress_box", "mission_box", "related"),
         "calme": ("request_card", "blockers_row", "point", "intent_card", "progress_box", "actions_box",
-                  "about_row", "base_row", "mission_box", "related")}
+                  "about_row", "base_row", "health_row", "mission_box", "related")}
 
     def _arrange(self, situation: str) -> None:
         order = self.ORDERS[situation]
@@ -466,8 +476,10 @@ class DashboardView(QWidget):
         if data.get("partial"):
             self.about_row.hide()
             self.base_row.hide()
+            self.health_row.hide()
         else:
             self.base_row.show()
+            self.health_row.show()
             self._fondations(tree, base)
         # Même chiffre que Structure. Ce que disent les documents et ce qu'une mission a vérifié restent séparés.
         # Le pourcentage n'apparaît qu'une fois la couverture complète ; sinon les étapes répertoriées et les manques.
@@ -601,3 +613,39 @@ class DashboardView(QWidget):
         self.next_btn.setText(action)
         self.next_btn.setVisible(bool(action))
         self._next = handler
+
+    def _run_health_analysis(self) -> None:
+        import threading
+        from health import report
+
+        path_text = self.hero_subtitle.text().split("  ·  ")[-1].strip()
+        if not path_text or not Path(path_text).is_dir() or self._health_runner.busy():
+            return
+        self._health_root = path_text
+        stop_ev = threading.Event()
+        self._health_stop = stop_ev
+        self.health_row.set_running(True)
+
+        def work():
+            return report(path_text, stop=stop_ev.is_set)
+
+        def done(found: object) -> None:
+            if isinstance(found, dict):
+                self.health_row.show_report(found, path_text)
+            else:
+                self.health_row.set_running(False)
+
+        self._health_runner.start(work, done, lambda _err: self.health_row.set_running(False))
+
+    def _stop_health_analysis(self) -> None:
+        if self._health_stop is not None:
+            self._health_stop.set()
+        self.health_row.set_running(False)
+
+    def _on_health_action(self, action: str) -> None:
+        if action == "nettoyage local":
+            self.cleanup_requested.emit()
+        elif action == "structure":
+            self.navigate_requested.emit("structure")
+        else:
+            self.action_requested.emit(action)
