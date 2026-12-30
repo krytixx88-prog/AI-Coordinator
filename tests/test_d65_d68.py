@@ -633,3 +633,125 @@ def test_d68_local_chunk_notice_does_not_depend_on_model_echo(tmp_path):
     assert result['lots'] == ['Plan.']
     assert len([a for a in result['assumptions'] if 'lots bornés' in a]) == 1
     assert not events
+
+
+def test_d68_consumption_survives_interrupted_real_service_framing(world, monkeypatch):
+    from agents import AgentError
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from test_orchestrator import Scripted
+    import reflection
+
+    service = CoordinationService(world.store, world.tmp / 'night-consumption', [Scripted('local')])
+    service.essai_avant = False
+    project = world.project
+    first_measure = {'agent': 'local', 'model': 'mock', 'duration_s': 2.5, 'sent_chars': 80,
+                     'usage': {'input_tokens': 100, 'output_tokens': 22}, 'cost': 0.0}
+
+    def interrupted(*args, **kwargs):
+        kwargs['measures'].append(first_measure)
+        # Reopening during execution must already see the first measured call.
+        reopened = CoordinationService(world.store, service.data_dir, [Scripted('local')])
+        assert any('jetons lus : 100' in line and 'sans cadrage rattaché' in line
+                   for line in reopened.consommation(project))
+        raise AgentError('cancelled', 'Interrompu après le premier lot')
+
+    monkeypatch.setattr(reflection, 'reflect', interrupted)
+    with pytest.raises(AgentError, match='Interrompu'):
+        service.reflect(project, str(world.root), 'Clarifie add.')
+    assert world.store.framings(project) == []
+    assert any('jetons produits : 22' in line and 'euros : 0,00 €' in line
+               for line in service.consommation(project))
+
+    def complete(*args, **kwargs):
+        kwargs['measures'].append({'agent': 'local', 'model': 'mock', 'duration_s': 1.0, 'sent_chars': 42,
+                                  'usage': {}, 'cost': None})
+        payload = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        payload['objective'] = 'Cadrage réussi'
+        fid = world.store.add_framing(project, 'Clarifie add.', payload)
+        return fid, 'local'
+
+    monkeypatch.setattr(reflection, 'reflect', complete)
+    fid = service.reflect(project, str(world.root), 'Clarifie add.')
+    assert len(service.runs.framing_calls(fid)) == 1
+    assert service.runs.framing_calls(fid)[0]['tokens_in'] is None
+    assert service.runs.framing_calls(fid)[0]['cost'] is None
+    assert len(service.runs.pending_framing_calls(project)) == 1
+    assert service.runs.pending_framing_calls(project)[0]['tokens_in'] == 100
+
+
+def test_d68_framing_call_ledger_keeps_projects_rejections_and_unknowns_separate(tmp_path):
+    from run_store import RunStore
+    runs = RunStore(tmp_path / 'runs.db')
+    a = runs.begin_framing_calls('p1')
+    b = runs.begin_framing_calls('p2')
+    known = {'agent': 'local', 'model': 'mock', 'duration_s': 1, 'sent_chars': 20,
+             'usage': {'input_tokens': 11, 'output_tokens': 3}, 'cost': 0.0}
+    uncertain = {'agent': 'local', 'model': '', 'duration_s': 2, 'sent_chars': 30,
+                 'usage': {}, 'cost': None}
+    duplicate = dict(known)
+    a.append(known)
+    a.append(duplicate)
+    a.append(uncertain)
+    b.append(dict(known))
+    a.mark_rejected(duplicate)
+    reopened = RunStore(runs.path)
+    rows = reopened.pending_framing_calls('p1')
+    assert len(rows) == 3
+    assert [r['rejected'] for r in rows] == [0, 1, 0]
+    assert [r['tokens_in'] for r in rows] == [11, 11, None]
+    assert [r['cost'] for r in rows] == [0.0, 0.0, None]
+    assert len(reopened.pending_framing_calls('p2')) == 1
+    a.attach('f1')
+    a.attach('f1')  # idempotent, not a second insertion
+    assert not reopened.pending_framing_calls('p1')
+    assert len(reopened.framing_calls('f1')) == 3
+    assert len(reopened.pending_framing_calls('p2')) == 1
+
+
+def test_d68_framing_call_ledger_migrates_existing_rows_without_guessing(tmp_path):
+    import sqlite3
+    from run_store import RunStore
+    db = tmp_path / 'runs.db'
+    with sqlite3.connect(db) as old:
+        old.execute('''CREATE TABLE framing_calls(id INTEGER PRIMARY KEY, framing_id TEXT NOT NULL, at REAL NOT NULL,
+            agent TEXT NOT NULL, model TEXT NOT NULL, duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL,
+            tokens_in INTEGER, tokens_out INTEGER)''')
+        old.execute("INSERT INTO framing_calls VALUES (1,'legacy',1,'a','m',2,3,7,9)")
+    runs = RunStore(db)
+    legacy = runs.framing_calls('legacy')[0]
+    assert (legacy['tokens_in'], legacy['tokens_out'], legacy['cost']) == (7, 9, None)
+    assert runs.pending_framing_calls('p') == []
+
+
+def test_d68_successful_chunk_measure_is_durable_before_cancelled_second_chunk(tmp_path):
+    from agents import Agent, AgentError
+    from reflection import _AgentProvider
+    from run_store import RunStore
+    store = coordinator.Store(tmp_path / 'state.db')
+    pid = store.add_project('Test', str(tmp_path))
+    runs = RunStore(tmp_path / 'runs.db')
+    log = runs.begin_framing_calls(pid)
+    seen = []
+
+    class Local(Agent):
+        id, label, subscription, local = 'local-test', 'Local test', False, True
+        def context_budget(self, mode):
+            return {'max_input_chars': 2800}
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            request = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+            sid = next(iter(request['sources']))
+            seen.append(sid)
+            if sid == 'S2':
+                rows = RunStore(runs.path).pending_framing_calls(pid)
+                assert len(rows) == 1 and rows[0]['tokens_in'] == 111 and rows[0]['cost'] == 0.0
+                raise AgentError('cancelled', 'Interrompu')
+            reply = _chunk_reply(sid)
+            return reply, json.loads(reply), 0.0, {'input_tokens': 111, 'output_tokens': 22, 'model': 'demo'}
+
+    with pytest.raises(AgentError, match='Interrompu'):
+        framing.analyze(store, pid, 'Test', {'rev:a.md': 'a' * 1500, 'rev:b.md': 'b' * 1500}, [],
+                        _AgentProvider(Local(), tmp_path, None, log, gratuit='exigence'))
+    rows = RunStore(runs.path).pending_framing_calls(pid)
+    assert seen == ['S1', 'S2'] and len(rows) == 1
+    assert rows[0]['tokens_out'] == 22 and rows[0]['rejected'] == 0
+    assert not store.framings(pid)

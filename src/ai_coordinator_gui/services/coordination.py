@@ -570,7 +570,8 @@ class CoordinationService(CoordinationReportsMixin):
             # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
-        methode, empreintes, lecture, mesures = self._method_for(project_id, root, "" if reprise else idea), [], None, []
+        methode, empreintes, lecture = self._method_for(project_id, root, "" if reprise else idea), [], None
+        mesures = self.runs.begin_framing_calls(project_id)
         if reprise:
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
             from framing_sources import empreinte, relever
@@ -588,7 +589,7 @@ class CoordinationService(CoordinationReportsMixin):
                 manifeste = self._lire_manifeste(project_id) or {}
                 self._ecrire_manifeste(project_id, manifeste.get("sources", {}), manifeste.get("inventaire"), framing_id, empreintes)
                 self.runs.set_author(framing_id, lecture["agent"], time.time() - start)
-                self.runs.add_framing_calls(framing_id, mesures)
+                mesures.attach(framing_id)
                 return framing_id
         niveau_operation = None
         if reprise and lecture:
@@ -628,7 +629,7 @@ class CoordinationService(CoordinationReportsMixin):
         if lecture:
             self._garder_exigences(project_id, framing_id, lecture)
         self.runs.set_author(framing_id, agent, time.time() - start)
-        self.runs.add_framing_calls(framing_id, mesures)
+        mesures.attach(framing_id)
         if essai:
             self._dire_reflexion("Termine l'essai des tests du projet sur une copie")
             essai.join(60)                # presque toujours fini avant l'IA ; sinon la mission vérifiera elle-même
@@ -2384,25 +2385,37 @@ class CoordinationService(CoordinationReportsMixin):
         from framing import rejected_costs
 
         rejets = []
+
+        def ligne_mesures(found):
+            comptes, c, i = found['appels'], found['connus'], found['inconnus']
+            def mesure(key, format_value):
+                if i[key] == comptes:
+                    return "non communiqués"
+                value = format_value(c[key])
+                return f"{value} connus ({i[key]} inconnus)" if i[key] else value
+            return (f"durée : {mesure('duration_s', lambda x: f'{x:.0f} s')}, "
+                    f"jetons lus : {mesure('tokens_in', lambda x: str(int(x)))}, "
+                    f"jetons produits : {mesure('tokens_out', lambda x: str(int(x)))}, "
+                    f"euros : {mesure('cost', lambda x: f'{x:.2f} €'.replace('.', ','))}")
+
         try:
             found_rejets = rejected_costs(Path(self.store.path).parent, project_id)
-            comptes = found_rejets['appels']
-            if comptes:
-                c, i = found_rejets['connus'], found_rejets['inconnus']
-                def mesure(key, format_value):
-                    if i[key] == comptes:
-                        return "non communiqués"
-                    value = format_value(c[key])
-                    return f"{value} connus ({i[key]} inconnus)" if i[key] else value
-                rejets.append(f"Cadrages rejetés (suivi séparé, non additionnable) : {comptes} appel(s), "
-                              f"durée : {mesure('duration_s', lambda x: f'{x:.0f} s')}, "
-                              f"jetons lus : {mesure('tokens_in', lambda x: str(int(x)))}, "
-                              f"jetons produits : {mesure('tokens_out', lambda x: str(int(x)))}, "
-                              f"euros : {mesure('cost', lambda x: f'{x:.2f} €'.replace('.', ','))}")
+            if found_rejets['appels']:
+                rejets.append(f"Cadrages rejetés (suivi séparé, non additionnable) : {found_rejets['appels']} appel(s), "
+                              + ligne_mesures(found_rejets))
             if found_rejets['illisibles']:
                 rejets.append(f"{found_rejets['illisibles']} archive(s) de rejet illisible(s) : bilan incomplet.")
         except (OSError, ValueError, TypeError):
             rejets.append("Consommation des cadrages rejetés illisible ; total inconnu.")
+
+        try:
+            pending = self.runs.pending_framing_costs(project_id)
+            if pending['appels']:
+                rejets.append(f"Appels sans cadrage rattaché : {pending['appels']} appel(s), "
+                              f"dont {pending['rejetes']} rejeté(s) ; " + ligne_mesures(pending)
+                              + " (suivi séparé, non additionnable avec les rejets).")
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            rejets.append("Consommation des appels sans cadrage rattaché illisible ; total inconnu.")
 
         try:
             ids = [r["id"] for r in self.runs.runs(project_id, states=("delivered",)) if self._issue(r) in ("prouvé", ACCEPTE)]

@@ -7,6 +7,7 @@ sizes are listed, with branches and worktrees, so that a cleanup can be framed.
 from __future__ import annotations
 
 import json
+import sqlite3
 import os
 import re
 import subprocess
@@ -453,11 +454,18 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         from framing import archive_rejected
         if not re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)):
             return
+        measure = event['measure'] if 'measure' in event else measures[-1] if measures else None
+        mark = getattr(measures, 'mark_rejected', None)
+        if callable(mark) and measure is not None:
+            try:
+                mark(measure)
+            except (OSError, sqlite3.Error):
+                if watch:
+                    watch("Le rejet n’a pas pu être distingué dans les appels du cadrage.")
         try:
             archive_rejected(Path(store.path).parent, project_id, event['reason'].split(':')[0],
                              event['raw'], max_answer=event['max_answer'], metadata_only=True,
-                             measure=event['measure'] if 'measure' in event else measures[-1] if measures else None,
-                             response_length=event.get('length'))
+                             measure=measure, response_length=event.get('length'))
         except OSError:
             if watch:
                 watch("Diagnostic du rejet non enregistré sur ce PC.")

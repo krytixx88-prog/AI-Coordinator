@@ -210,3 +210,18 @@ def test_oversized_reflection_keeps_only_metadata_without_retry(world):
     assert data['reason'] == 'oversized' and data['length'] > data['max_answer']
     assert data['measure']['sent_chars'] > 0
     assert [a.calls for a in agents] == [['frame'], [], [], []]
+
+
+def test_d68_rejected_call_is_marked_in_the_same_pending_ledger(world):
+    from pathlib import Path
+    _, agents = framers('quota')
+    agents[0].frame = lambda *_: {**agents[-1].frame(world.root, ''), 'objective': 'PRIVATE' * 10000}
+    log = world.runs.begin_framing_calls(world.project)
+    with pytest.raises(ValueError, match='trop longue'):
+        reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents), measures=log)
+    rows = world.runs.pending_framing_calls(world.project)
+    assert len(rows) == 1 and rows[0]['rejected'] == 1 and rows[0]['sent_chars'] > 0
+    assert world.store.framings(world.project) == []
+    proofs = list((Path(world.store.path).parent / 'rejets-cadrage' / str(world.project)).glob('*.json'))
+    assert len(proofs) == 1 and 'PRIVATE' not in proofs[0].read_text(encoding='utf-8')
+    assert world.runs.pending_framing_costs(world.project)['rejetes'] == 1

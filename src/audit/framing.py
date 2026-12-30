@@ -279,9 +279,8 @@ def archive_rejected(directory, project_id, reason, raw, *, max_answer=None, met
 
 
 def _measured_number(value):
-    import math
-    return (type(value) is int and value >= 0 or
-            type(value) is float and math.isfinite(value) and value >= 0)
+    from run_store import measured_number
+    return measured_number(value)
 
 
 def rejected_costs(directory, project_id):
