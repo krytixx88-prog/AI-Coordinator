@@ -39,6 +39,8 @@ def latest(sha):
 def decide(run, sha, now, delay):
     if run.get('head_sha') != sha or run.get('path') != '.github/workflows/validation.yml':
         return 'revision_ou_workflow_incompatible'
+    if run.get('event') not in ('push', 'pull_request'):
+        return 'validation_non_relayable'
     status = run['status']
     if status == 'completed':
         return 'github_' + str(run.get('conclusion') or 'inconnu')
@@ -104,6 +106,34 @@ def guarded(clone, commands, state, home, interval=60):
     return results, reason[0] if reason else None
 
 
+def _proof_kind(fact):
+    """An internally consistent, measured local outcome, not a remote verdict."""
+    if not isinstance(fact, dict):
+        return None
+    counts = fact.get('comptes')
+    if not isinstance(counts, dict) or not counts or any(type(n) is not int or n < 0 for n in counts.values()):
+        return None
+    failures = counts.get('failed', 0) + counts.get('error', 0)
+    named = fact.get('echecs')
+    if fact.get('statut') == 'passed' and counts.get('passed', 0) and not failures and named == []:
+        return 'passed'
+    if (fact.get('statut') == 'failed' and failures and isinstance(named, list) and named
+            and all(isinstance(n, str) and n.strip() for n in named) and len(set(named)) == failures):
+        return 'failed'
+    return None
+
+
+def _cache_valid(report, key, sha, commands):
+    if not isinstance(report, dict) or report.get('cle') != key or report.get('commit') != sha:
+        return False
+    measures = report.get('mesures')
+    if not isinstance(measures, list) or len(measures) != len(commands):
+        return False
+    kinds = [_proof_kind(f) for f in measures]
+    if not kinds or None in kinds:
+        return False
+    return report.get('etat') == ('local_reussi' if all(k == 'passed' for k in kinds) else 'local_non_valide')
+
 def relay(engine, number, delay, read=read_run, sleep=time.sleep):
     """One invocation follows one run. Never dispatch, retry, cancel or approve it."""
     root, home = engine.RACINE, engine.SORTIE.parent
@@ -142,37 +172,65 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
             clone = Path(tmp) / 'projet'
             if engine.cloner(root, sha, clone) != sha:
                 raise RuntimeError('Révision locale divergente')
-            changed = engine.git(clone, 'diff-tree', '--root', '--no-commit-id', '-r',
-                                 '--name-only', '-z', sha).strip(chr(0)).split(chr(0))
+            # For a merge, the last change means its difference from the first
+            # parent; diff-tree on the merge alone lists nothing by default.
+            ancestry = engine.git(clone, 'rev-list', '--parents', '-n', '1', sha).split()
+            if not ancestry or ancestry[0] != sha:
+                raise RuntimeError('Filiation Git illisible')
+            revisions = [ancestry[1], sha] if len(ancestry) > 1 else ['--root', sha]
+            changed = [p for p in engine.git(clone, 'diff-tree', '--no-commit-id', '-r',
+                                             '--name-only', '-z', *revisions).split(chr(0)) if p]
             choice = choisir_tests(clone, changed)
             commands = _targeted(clone, detect_commands(clone), choice)
             if not commands or not all(pytest_head(c) for c in commands):
                 return dict(info, etat='aucun_pytest_compatible')
-            key = hashlib.sha256(canonical([sha, commands, [_print(c) for c in commands]]).encode()).hexdigest()
+            fingerprints = [_print(c) for c in commands]
+            key = hashlib.sha256(canonical(['s4-relais-v2', sha, commands, fingerprints]).encode()).hexdigest()
             path = dest / (key + '.json')
-            if path.exists():
-                old = json.loads(path.read_text(encoding='utf-8'))
-                if old.get('cle') == key and old.get('commit') == sha:
-                    return dict(info, etat='deja_mesure', preuve=str(path), resultat=old['etat'])
-            # Close the race during cloning, and keep later Windows results authoritative.
+            # Close the race during cloning BEFORE returning cached evidence, too.
             decision = state()
             if decision != 'local':
                 return dict(info, etat=decision)
             if engine.git(root, 'rev-parse', 'HEAD') != sha or not idle(home):
                 return dict(info, etat='pc_occupe_ou_revision_modifiee')
+            if path.exists():
+                try:
+                    old = json.loads(path.read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    old = None
+                if _cache_valid(old, key, sha, commands):
+                    return dict(info, etat='deja_mesure', preuve=str(path), resultat=old['etat'])
             start = time.monotonic()
             results, interrupted = guarded(clone, commands, state, home)
             if interrupted:
                 return dict(info, etat=interrupted, local_interrompu=True)
             facts = [engine.faits(r) for r in results]
-            ok = len(facts) == len(commands) and all(
-                f['statut'] == 'passed' and not f.get('incomplet') and (f['comptes'] or {}).get('passed')
-                and not r.get('enceinte') and not r.get('failed')
-                for r, f in zip(results, facts))
+            kinds = [_proof_kind(f) if not f.get('incomplet') and not r.get('enceinte')
+                     and (f['statut'] != 'passed' or not r.get('failed')) else None
+                     for r, f in zip(results, facts)]
+            reusable = len(kinds) == len(commands) and bool(kinds) and None not in kinds
+            ok = reusable and all(k == 'passed' for k in kinds)
             report = dict(info, cle=key, etat='local_reussi' if ok else 'local_non_valide',
                           portee=choice['portee'], duree_s=round(time.monotonic()-start, 3),
-                          mesures=[dict(statut=f['statut'], comptes=f['comptes']) for f in facts])
-            if ok or any(f['statut'] == 'failed' for f in facts):
+                          mesures=[dict(statut=f['statut'], comptes=f['comptes'], echecs=f['echecs']) for f in facts])
+            if not reusable:
+                report['raison'] = 'preuve_incomplete_ou_contradictoire'
+            stable = all(f is not None for f in fingerprints) and fingerprints == [_print(c) for c in commands]
+            if not stable:
+                report.update(etat='local_non_valide', raison='environnement_modifie')
+            elif reusable:
                 save(path, report)
                 report['preuve'] = str(path)
+            # The local command can finish before the next watcher tick. Preserve
+            # its isolated proof, but never let it supersede a later remote outcome.
+            try:
+                decision = state() if idle(home) else 'pc_occupe'
+            except (OSError, sqlite3.Error, ValueError, KeyError):
+                decision = 'etat_indisponible'
+            if decision != 'local':
+                return dict(report, etat=decision, resultat_local=report['etat'], local_termine=True,
+                            attempt=info['attempt'])
+            if engine.git(root, 'rev-parse', 'HEAD') != sha:
+                return dict(report, etat='pc_occupe_ou_revision_modifiee', resultat_local=report['etat'],
+                            local_termine=True)
             return report

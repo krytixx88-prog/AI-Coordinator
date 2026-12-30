@@ -23,7 +23,7 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(comparer, 'SORTIE', tmp_path / 'qualification')
     monkeypatch.setattr(relay, 'detect_commands', lambda _: [[sys.executable, '-m', 'pytest', '-q']])
     run = dict(id=9, head_sha=sha, path='.github/workflows/validation.yml',
-               status='queued', run_attempt=1, created_at='2026-01-01T10:00:00Z')
+               status='queued', run_attempt=1, event='push', created_at='2026-01-01T10:00:00Z')
     calls = []
     result = dict(status='passed', output='1 passed in 0.1s', duration_s=0.1)
 
@@ -125,3 +125,92 @@ def test_remote_report_required(case, monkeypatch, complete):
     monkeypatch.setattr(relay, '_get', lambda url: dict(total_count=3, jobs=jobs))
     assert check(case)['etat'] == ('github_success' if complete else 'github_rapport_non_confirme')
     assert not case.calls
+
+
+def test_remote_state_takes_priority_even_when_local_finishes_before_watcher(case, monkeypatch):
+    def launch(*args):
+        case.calls.append('local')
+        case.run.update(status='completed', conclusion='failure')
+        return [case.result]
+    monkeypatch.setattr(relay, 'run_commands', launch)
+    report = check(case)
+    assert report['etat'] == 'github_failure'
+    assert report['local_termine'] and report['resultat_local'] == 'local_reussi'
+    assert Path(report['preuve']).exists()  # isolated evidence survives, never becomes a remote verdict
+    assert check(case)['etat'] == 'github_failure' and len(case.calls) == 1
+
+
+def test_remote_state_is_rechecked_before_returning_cached_local_result(case):
+    assert check(case)['etat'] == 'local_reussi'
+    events = iter([case.run, dict(case.run, status='in_progress')])
+    report = relay.relay(comparer, 9, 300, read=lambda _: next(events))
+    assert report['etat'] == 'github_in_progress' and len(case.calls) == 1
+
+
+def test_explicit_manual_workflow_is_not_used_as_full_validation_relay(case):
+    case.run['event'] = 'workflow_dispatch'
+    assert check(case)['etat'] == 'validation_non_relayable'
+    assert not case.calls
+
+
+def test_merge_commit_uses_first_parent_diff_for_test_selection(case, monkeypatch):
+    root = comparer.RACINE
+    branch = sh(root, 'branch', '--show-current').strip()
+    sh(root, 'checkout', '-b', 'branche-test')
+    (root / 'test_example.py').write_text('def test_ok(): assert 1 == 1')
+    sh(root, 'add', '--', 'test_example.py')
+    sh(root, 'commit', '-m', 'change')
+    sh(root, 'checkout', branch)
+    sh(root, 'merge', '--no-ff', 'branche-test', '-m', 'merge')
+    case.run['head_sha'] = sh(root, 'rev-parse', 'HEAD')
+    seen = []
+    original = relay.choisir_tests
+    def choose(clone, changed):
+        seen.extend(changed)
+        return original(clone, changed)
+    monkeypatch.setattr(relay, 'choisir_tests', choose)
+    monkeypatch.setattr(relay, 'run_commands', lambda *args: [case.result])
+    assert check(case)['etat'] == 'local_reussi'
+    assert seen == ['test_example.py']
+
+
+def test_local_environment_change_during_run_invalidates_the_result(case, monkeypatch):
+    version = [1]
+    monkeypatch.setattr(relay, '_print', lambda _: list(version))
+    def launch(*args):
+        version[0] = 2
+        return [case.result]
+    monkeypatch.setattr(relay, 'run_commands', launch)
+    report = check(case)
+    assert report['etat'] == 'local_non_valide' and report['raison'] == 'environnement_modifie'
+    assert 'preuve' not in report
+
+
+def test_contradictory_pass_summary_is_not_a_local_proof(case):
+    case.result.update(output='1 failed, 1 passed in 0.1s', status='passed')
+    report = check(case)
+    assert report['etat'] == 'local_non_valide' and 'preuve' not in report
+
+
+def test_infrastructure_failure_does_not_prevent_later_valid_measurement(case):
+    case.result.update(status='failed', output='1 failed in 0.1s', enceinte=True, failed=['test_example.py::test_ok'])
+    first = check(case)
+    assert first['etat'] == 'local_non_valide' and 'preuve' not in first
+    case.result.update(status='passed', output='1 passed in 0.1s', enceinte=False, failed=[])
+    assert check(case)['etat'] == 'local_reussi' and len(case.calls) == 2
+
+
+def test_invalid_cached_report_is_never_reused(case):
+    import json
+    first = check(case)
+    proof = Path(first['preuve'])
+    data = json.loads(proof.read_text(encoding='utf-8'))
+    data['mesures'] = []
+    proof.write_text(json.dumps(data), encoding='utf-8')
+    assert check(case)['etat'] == 'local_reussi' and len(case.calls) == 2
+
+
+def test_failure_with_missing_names_is_not_reusable_proof(case):
+    case.result.update(status='failed', output='2 failed in 0.1s', failed=['test_example.py::test_ok'])
+    first = check(case)
+    assert first['etat'] == 'local_non_valide' and 'preuve' not in first
