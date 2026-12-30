@@ -84,3 +84,54 @@ def test_retry_keeps_bom_and_crlf(tmp_path):
     result = heal(path, [patch(0, 1), patch(1, 2)], lambda p: (p.read_bytes() == expected, "proof"))
     assert result["verified"]
     assert path.read_bytes() == expected
+
+
+@pytest.mark.parametrize("file,search,new", [
+    ("b.py", "x", "bad ("), ("b.py", "missing", "z"), ("../b.py", "x", "z"),
+    ("/b.py", "x", "z"), ("b.py", "1", "2"), (".git/config", "x", "z"),
+])
+def test_bad_second_edit_leaves_both_files_intact(tmp_path, file, search, new):
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"x = 1")
+    b.write_bytes(b"x = 1 + 1")
+    edits = [{"file": "a.py", "old": "x", "new": "y"}, {"file": file, "old": search, "new": new}]
+    assert not _apply_local_search_replace(tmp_path, json.dumps({"edits": edits}))
+    assert a.read_bytes() == b"x = 1" and b.read_bytes() == b"x = 1 + 1"
+
+
+def test_chained_edits_preserve_encoding(tmp_path):
+    a = tmp_path / "a.py"
+    a.write_bytes(b"\xef\xbb\xbfx = 1\r\n")
+    edits = [{"file": "a.py", "old": x, "new": y} for x, y in [("x", "y"), ("y", "z")]]
+    assert _apply_local_search_replace(tmp_path, json.dumps({"edits": edits})) == ["a.py"]
+    assert a.read_bytes() == b"\xef\xbb\xbfz = 1\r\n"
+
+
+def test_second_write_failure_restores_first(tmp_path, monkeypatch):
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"x")
+    b.write_bytes(b"x")
+    write = type(a).write_bytes
+
+    def fail(path, data):
+        if path == b:
+            raise OSError("locked")
+        return write(path, data)
+
+    monkeypatch.setattr(type(a), "write_bytes", fail)
+    edits = [{"file": f.name, "old": "x", "new": "y"} for f in (a, b)]
+    with pytest.raises(OSError):
+        _apply_local_search_replace(tmp_path, json.dumps({"edits": edits}))
+    assert a.read_bytes() == b.read_bytes() == b"x"
+
+
+@pytest.mark.parametrize("source,reply", [
+    ("x = 0\nx = 0", patch(0, 1)),
+    ("x = 0", patch(0, 1) + "\n<<<<<<< SEARCH\nx = 1\n=======\nx = 2"),
+    ("x = 0", patch(0, 1) + "\n<<<<<<< SEARCH\nx = 1"),
+])
+def test_ambiguous_or_incomplete_patch_never_reaches_verification(tmp_path, source, reply):
+    path = tmp_path / "demo.py"
+    path.write_bytes(source.encode())
+    result = heal(path, [reply, reply], lambda p: pytest.fail("invalid patch"))
+    assert not result["verified"] and path.read_bytes() == source.encode()

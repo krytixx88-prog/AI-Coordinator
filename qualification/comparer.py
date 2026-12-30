@@ -128,6 +128,7 @@ def passage(ouvrir, clone, argv, mode, arret, coeurs, historique=None):
 
     ``historique`` : durées par fichier du dernier passage groupé, reprises comme le fait l'application, puis mises à jour."""
     historique = {} if historique is None else historique
+    lancement = time.monotonic()
     with ouvrir(clone) as boite:
         debut = time.monotonic()
         if mode == 'serie':
@@ -142,7 +143,8 @@ def passage(ouvrir, clone, argv, mode, arret, coeurs, historique=None):
                 historique.clear()
                 historique.update(durees)
         murale = time.monotonic() - debut
-    return {'mode': mode, **faits(resultat, raison), 'duree_murale_s': round(murale, 3)}
+    return {'mode': mode, **faits(resultat, raison), 'duree_murale_s': round(murale, 3),
+            'duree_totale_s': round(time.monotonic() - lancement, 3)}
 
 
 def analyser(propres):
@@ -151,6 +153,9 @@ def analyser(propres):
     ref, differences, exploitables = (bons[0] if bons else None), [], {id(p) for p in bons}
     for p in propres:
         nom = f'{p["mode"]} {p["rang"]}'
+        if p.get('incomplet'):
+            differences.append(f'{nom} : vérification incomplète')
+            continue
         if id(p) not in exploitables:
             manque = ', dernière ligne de pytest absente' if p['statut'] in ('passed', 'failed') else ''
             differences.append(f'{nom} : {p["statut"]}' + (f' ({p["raison"]})' if p.get('raison') else '') + manque)
@@ -171,13 +176,13 @@ def analyser(propres):
 def detecter(defauts, serie, parallele):
     """{défaut: {mode: tous ses essais en échec nommé}} : un échec non nommé ne prouve rien."""
     def vu(p, d):
-        return bool(p and p['statut'] == 'failed' and p['echecs'] is not None and set(d['essais']) <= set(p['echecs']))
+        return bool(p and not p.get('incomplet') and d['essais'] and p['statut'] == 'failed' and p['echecs'] is not None and set(d['essais']) <= set(p['echecs']))
     return {d['nom']: {'serie': vu(serie, d), 'parallele': vu(parallele, d)} for d in defauts}
 
 
 def objectif(paralleles, fiable, passages=PASSAGES):
     """« atteint » seulement avec tous les passages parallèles mesurés, chacun sous 5 minutes, et la fiabilité intacte."""
-    durees = [p['duree_murale_s'] for p in paralleles if p['statut'] in ('passed', 'failed')]
+    durees = [p.get('duree_totale_s', p['duree_murale_s']) for p in paralleles if not p.get('incomplet') and p['statut'] in ('passed', 'failed')]
     if len(durees) < passages:
         return 'non mesuré'
     return 'atteint' if fiable and max(durees) <= OBJECTIF_S else 'non atteint'
@@ -244,7 +249,10 @@ def comparer(projet, sortie, commit='HEAD', defauts=DEFAUTS, argv=None, ouvrir=E
         comptes = vus['serie']['comptes']
         resume['defauts'].update(detectes=detail, tous_detectes=all(all(v.values()) for v in detail.values()),
                                  memes_comptes=comptes is not None and comptes == vus['parallele']['comptes'])
-        fiable = resume['propres']['identiques'] and resume['defauts']['tous_detectes']
+        differences_semees, _ = analyser(list(vus.values()))
+        resume['defauts']['differences'] = differences_semees
+        fiable = (resume['propres']['identiques'] and resume['defauts']['tous_detectes']
+                  and resume['defauts']['memes_comptes'] and not differences_semees)
         resume['fiabilite_intacte'] = fiable
         resume['objectif_5_min'] = objectif([p for p in propres if p['mode'] == 'parallele'], fiable, passages)
         resume['termine'] = True

@@ -194,3 +194,19 @@ def test_unknown_direct_provider_cannot_spend_after_restart(project):
     with pytest.raises(AgentError, match='IA gratuite'):
         analyze(Store(store.path), project_id, 'Continue.', {}, [], lambda *_: pytest.fail('appel'),
                 parent_id=key, gratuit='')
+
+
+def test_oversized_reflection_keeps_only_metadata_without_retry(world):
+    from pathlib import Path
+    _, agents = framers('quota')
+    agents[0].frame = lambda *_: {**agents[-1].frame(world.root, ''), 'objective': 'PRIVATE' * 10000}
+    with pytest.raises(ValueError, match='trop longue'):
+        reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents))
+    folder = Path(world.store.path).parent / 'rejets-cadrage' / str(world.project)
+    [proof] = folder.glob('*.json')
+    text = proof.read_text(encoding='utf-8')
+    data = json.loads(text)
+    assert 'PRIVATE' not in text and 'response' not in data
+    assert data['reason'] == 'oversized' and data['length'] > data['max_answer']
+    assert data['measure']['sent_chars'] > 0
+    assert [a.calls for a in agents] == [['frame'], [], [], []]

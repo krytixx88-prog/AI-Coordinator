@@ -2,7 +2,7 @@ import ast
 """Local execution helpers: enclosure pytest adaptation, VRAM prompt compaction, deterministic SEARCH/REPLACE & JSON patch application, and continuous queue chaining."""
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 def next_ready_queued_runs(orchestrator, project_id=None):
@@ -92,24 +92,59 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
                     pairs.append((f, s, r))
         except Exception:
             pass
-    touched = []
+    originals, pending, names = {}, {}, {}
+    if pairs and not text.lstrip().startswith("{") and text.count("<<<<<<< SEARCH") > len(pairs):
+        return []
     for rel_raw, search_blk, replace_blk in pairs:
-        rel = rel_raw.strip().lstrip("./\\")
-        target = (root / rel).resolve()
+        rel = rel_raw.strip()
+        path = PureWindowsPath(rel)
+        if path.anchor or ".." in path.parts or ".git" in path.as_posix().lower().split("/") or not search_blk.strip():
+            return []
+        target = (root / Path(*path.parts)).resolve()
         if not target.is_relative_to(root) or not target.is_file():
-            continue
-        content = target.read_text(encoding="utf-8")
-        updated = content.replace(search_blk, replace_blk, 1) if search_blk in content else _normalized_line_replace(content, search_blk, replace_blk)
-        if updated is not None and updated != content:
-            if target.suffix == ".py":
-                try:
-                    ast.parse(updated)
-                except SyntaxError:
-                    continue
-            target.write_text(updated, encoding="utf-8")
-            if rel not in touched:
-                touched.append(rel)
-    return touched
+            return []
+        if target not in originals:
+            originals[target] = target.read_bytes()
+            names[target] = rel
+            pending[target] = originals[target].decode("utf-8-sig").replace("\r\n", "\n")
+        content = pending[target]
+        search = search_blk.replace("\r\n", "\n")
+        replacement = replace_blk.replace("\r\n", "\n")
+        if content.count(search) > 1:
+            return []
+        updated = (content.replace(search, replacement, 1) if search in content
+                   else _normalized_line_replace(content, search, replacement))
+        if updated is None or updated == content:
+            return []
+        pending[target] = updated
+
+    # Validate the final state of every file before writing the first one.
+    changes = {}
+    for target, updated in pending.items():
+        if target.suffix.lower() == ".py":
+            try:
+                ast.parse(updated)
+            except SyntaxError:
+                return []
+        raw = originals[target]
+        if b"\r\n" in raw:
+            updated = updated.replace("\n", "\r\n")
+        data = updated.encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
+        if data != raw:
+            changes[target] = data
+    written = []
+    try:
+        for target, data in changes.items():
+            if target.read_bytes() != originals[target]:
+                raise OSError("Fichier modifié pendant la correction locale")
+            target.write_bytes(data)
+            written.append(target)
+    except OSError:
+        for target in reversed(written):
+            if target.read_bytes() == changes[target]:
+                target.write_bytes(originals[target])
+        raise
+    return [names[target] for target in written]
 
 
 _LINE_REF = re.compile(r"([\w./\\-]+\.py):(\d+)(?:-(\d+))?")

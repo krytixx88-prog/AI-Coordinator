@@ -1,4 +1,10 @@
 # Suivi
+## P0 — Suite sur fix/p0-autocorrection, 30 décembre 2026
+- Preuves et corrections locales. Refus des blocs ambigus ou tronqués, vérification du lot avant écriture, restauration des fichiers déjà écrits en cas d'erreur si leur contenu reste celui proposé.
+- S4. Le seuil de cinq minutes inclut désormais l'ouverture et la fermeture de l'enceinte par passage. Les mesures de commande restent disponibles. Un rapport incomplet ou des divergences de comptes ou d'échecs nommés sur défauts semés interdisent de conclure à fiabilité intacte. Reste à comparer tous les identifiants et états individuels, puis mesurer sur Windows/MXC.
+- D65. Tests existants de filiation et de cycles réussis, reprise documentaire réelle à qualifier. D68. Réponses rejetées tracées depuis reflect avec motif, taille, limite et mesures disponibles, sans conserver le corps. Comptabilisation globale des appels refusés à vérifier. D66. Rendu et usage réel à vérifier séparément.
+- Linux isolé, imports IPC Windows neutralisés, agents simulés, 126 tests réussis (test_p0_autocorrection, test_audit_runner, test_correction_memory, test_episode_candidates, test_ollama_context, qualification/test_comparer, qualification/test_suite, test_framing, test_d65_d68). Aucune validation Windows, qualification G3 ou intégration revendiquée.
+
 ## P0 — Autocorrection en isolation, 30 décembre 2026
 Restauration à l’octet après preuve refusée ou interrompue, abandon si le contenu a changé, suppression JSON uniquement sur remplacement vide explicite. Tests locaux Linux hors ligne, imports IPC Windows simulés, sans qualification Windows/MXC. 63 tests réussis (test_p0_autocorrection, test_audit_runner, test_correction_memory, test_episode_candidates, test_ollama_context), dont 12 nouveaux. Aucune modification de G3.
 

@@ -195,3 +195,27 @@ def test_the_defects_seeded_in_this_repository_still_apply_and_name_existing_tes
         for essai in d['essais']:
             fichier, nom = essai.split('::')
             assert f'def {nom}(' in (comparer.RACINE / fichier).read_text(encoding='utf-8'), essai
+
+
+def test_incomplete_proof_never_qualifies():
+    p = {**un('serie', 1, 'failed', ['a']), 'incomplet': True}
+    assert comparer.analyser([p])[0]
+    assert not comparer.detecter([{'nom': 'd', 'essais': ['a']}], p, p)['d']['serie']
+    assert comparer.objectif([p], True, 1) == 'non mesuré'
+
+
+def test_total_time_includes_setup():
+    p = {**un('parallele', 1), 'duree_totale_s': 305}
+    assert comparer.objectif([p], True, 1) == 'non atteint'
+
+
+@pytest.mark.parametrize('extra', [False, True])
+def test_seeded_disagreement_blocks_success(tmp_path, monkeypatch, extra):
+    names = [e for d in SEMES for e in d['essais']]
+    runs = iter([un('serie', 1), un('parallele', 1),
+                 un('serie', 2, 'failed', names + ['other']),
+                 un('parallele', 2, 'failed', names + (['different'] if extra else []))])
+    monkeypatch.setattr(comparer, 'passage', lambda *args: dict(next(runs), essais=9))
+    _, result, _ = lancer(tmp_path, coeurs=4, passages=1)
+    assert result['defauts']['tous_detectes'] and result['defauts']['differences']
+    assert not result['fiabilite_intacte']

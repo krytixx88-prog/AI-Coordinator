@@ -117,7 +117,7 @@ def _apply_search_replace_blocks(source_text, response_text):
                 search_lines.append(lines[i])
                 i += 1
             if i >= len(lines):
-                break
+                raise ValueError('Bloc SEARCH incomplet')
             i += 1
             replace_lines = []
             while i < len(lines) and lines[i].strip() != '>>>>>>> REPLACE':
@@ -125,12 +125,16 @@ def _apply_search_replace_blocks(source_text, response_text):
                 i += 1
             if i < len(lines) and lines[i].strip() == '>>>>>>> REPLACE':
                 blocks.append((chr(10).join(search_lines), chr(10).join(replace_lines)))
+            else:
+                raise ValueError('Bloc REPLACE incomplet')
         i += 1
     if not blocks:
         raise ValueError('Aucun bloc SEARCH/REPLACE valide detecte')
     eol = chr(13) + chr(10) if chr(13) + chr(10) in source_text else chr(10)
     updated = source_text.replace(chr(13) + chr(10), chr(10))
     for search_block, replace_block in blocks:
+        if not search_block.strip() or updated.count(search_block) > 1:
+            raise ValueError('Bloc SEARCH vide ou ambigu')
         if search_block not in updated:
             raise ValueError('Bloc SEARCH introuvable dans le fichier cible')
         updated = updated.replace(search_block, replace_block, 1)

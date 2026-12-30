@@ -414,12 +414,28 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     sources['inventaire local en lecture seule'] = (
         local_state(root, limit=15, seconds=10) if local_budget is not None else local_state(root))
     sources.update(facts or {})
+    # Keep rejection evidence outside the project, even without a framing id.
+    if measures is None:
+        measures = []
+
+    def rejected(event):
+        from framing import archive_rejected
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)):
+            return
+        try:
+            archive_rejected(Path(store.path).parent, project_id, event['reason'].split(':')[0],
+                             event['raw'], max_answer=event['max_answer'], metadata_only=True,
+                             measure=measures[-1] if measures else None)
+        except OSError:
+            if watch:
+                watch("Diagnostic du rejet non enregistré sur ce PC.")
+
     with snapshot(root, revision) as (folder, files):
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
                 store, project_id, idea, sources, [],
                 _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu),
-                parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method,
+                parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method, on_rejected=rejected,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
             cancel, select=lambda excluded: cadreur(pool, voeu, niveau_selection, excluded).agent,
             refus=_refus(pool, voeu, level=niveau_selection))

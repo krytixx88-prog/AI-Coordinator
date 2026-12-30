@@ -232,7 +232,7 @@ def _redact_text(text: str) -> str:
     return _FALLBACK_SECRET.sub(r'\1[masqué]', text)
 
 
-def archive_rejected(directory, project_id, reason, raw, *, max_answer=None):
+def archive_rejected(directory, project_id, reason, raw, *, max_answer=None, metadata_only=False, measure=None):
     """Persist a rejected framing response locally without secrets for D68 diagnosis/recovery."""
     import time
     from pathlib import Path
@@ -241,15 +241,19 @@ def archive_rejected(directory, project_id, reason, raw, *, max_answer=None):
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
     length = len(raw) if isinstance(raw, str) else None
-    safe_body = _redact_text(raw) if isinstance(raw, str) else f'<{type(raw).__name__}>'
+
     record = {
         'timestamp': stamp,
         'project_id': str(project_id),
         'reason': str(reason),
         'length': length,
         'max_answer': max_answer,
-        'response': safe_body,
     }
+    if metadata_only:
+        record['measure'] = {key: measure[key] for key in ('duration_s', 'sent_chars')
+                             if measure and type(measure.get(key)) in (int, float)}
+    else:
+        record['response'] = _redact_text(raw) if isinstance(raw, str) else f'<{type(raw).__name__}>'
     path = target_dir / f'{stamp}-{time.monotonic_ns()}.json'
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
     return path
