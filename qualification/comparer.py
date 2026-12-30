@@ -10,7 +10,8 @@ défauts semés dans le clone seul (3 au moins, dans 3 fichiers distincts) : cha
 couvrent, dans les deux modes. Le résumé JSON est écrit après chaque passage dans un dossier de sortie neuf, hors du
 projet. Le projet n'est que lu (rev-parse, clone). Outil de développement, absent de l'application.
 
-Le lanceur (orchestrator, groupes, enclosure) est celui de ce dossier ; les essais et le code essayé sont ceux du commit.
+Toutes les commandes détectées sont vérifiées dans chaque passage ; les fichiers de test séparés à cause de noms
+identiques restent séquentiels dans les deux modes. Le lanceur est celui de ce dossier ; le code essayé est celui du commit.
 """
 import argparse
 import json
@@ -32,7 +33,7 @@ import groupes  # noqa: E402
 import mxc  # noqa: E402
 from enclosure import Enclosure, remove_tree  # noqa: E402
 from local_history import SAFE_GIT  # noqa: E402
-from orchestrator import TEST_TIMEOUT_S, TOTAL, Stopped, _app_pytest, detect_commands, run_commands  # noqa: E402
+from orchestrator import TEST_TIMEOUT_S, TOTAL, Stopped, _app_pytest, detect_commands, pytest_head, run_commands  # noqa: E402
 
 SORTIE = Path.home() / '.ai-coordinator/qualification'
 OBJECTIF_S = 300            # 5 minutes, durée murale de chaque passage parallèle
@@ -129,47 +130,98 @@ def faits(resultat, raison=''):
             'sortie': sortie[-SORTIE_MAX:]}
 
 
-def passage(ouvrir, clone, argv, mode, arret, coeurs, historique=None):
-    """Un passage dans sa propre enceinte. La durée murale ne compte que la commande, pas la copie du projet.
+def _passage_commande(boite, clone, argv, mode, arret, coeurs, historique):
+    """Un résultat par commande, dans l'enceinte du passage."""
+    debut = time.monotonic()
+    if mode == 'serie':
+        # The same collector and JUnit mapping as the parallel path, with no second test execution.
+        place = Path(tempfile.mkdtemp(prefix='serie-', dir=Path(boite.own) / 'temp'))
+        try:
+            collecte = groupes._collect(boite, argv, place, arret, TEST_TIMEOUT_S, None)
+            ids = (groupes.collected_ids(groupes._text(collecte))
+                   if not isinstance(collecte, str) and collecte.status == 'passed' else None)
+            if not isinstance(collecte, str) and collecte.status == 'interrupted':
+                raise Stopped
+            left = TEST_TIMEOUT_S - (time.monotonic() - debut)
+            if not ids or left <= 0:
+                resultat, raison = None, 'collecte série incomplète'
+            else:
+                report = place / 'rapport.xml'
+                words = [*argv, *([] if groupes.SAME_ROOT in argv else [groupes.SAME_ROOT]),
+                         '-rfEX', f'--junitxml={report}']
+                resultat, raison = run_commands(clone, [(words, None)], arret, limit=left, box=boite)[0], ''
+                detail = {}
+                groupes.read_junit(report, proof=detail)
+                resultat['preuve_individuelle'] = groupes.individual_states(ids, detail, resultat.get('output', ''))
+        finally:
+            groupes._clean(place)
+    else:
+        resultat, raison, _ = groupes.run_groups(boite, argv, arret, TEST_TIMEOUT_S, cores=coeurs,
+                                                 history=dict(historique), proof=True)
+        if resultat is not None and resultat.get('status') == 'interrupted':
+            raise Stopped
+        durees = ((resultat or {}).get('groupes') or {}).get('durees')
+        if isinstance(durees, dict) and durees:
+            historique.clear()
+            historique.update(durees)
+    return {'mode': mode, 'commande': ' '.join(argv), **faits(resultat, raison),
+            'duree_murale_s': round(time.monotonic() - debut, 3)}
 
-    ``historique`` : durées par fichier du dernier passage groupé, reprises comme le fait l'application, puis mises à jour."""
+
+def _reunir_commandes(faits_commandes, mode):
+    """Réunir toutes les preuves sans additionner deux fois un même identifiant."""
+    if len(faits_commandes) == 1:
+        return {**faits_commandes[0], 'mode': mode}
+    invalides = [p for p in faits_commandes if p['statut'] not in ('passed', 'failed')]
+    statut = invalides[0]['statut'] if invalides else (
+        'failed' if any(p['statut'] == 'failed' for p in faits_commandes) else 'passed')
+    comptes, individus, doublons = {}, {}, set()
+    for p in faits_commandes:
+        for k, n in (p['comptes'] or {}).items():
+            comptes[k] = comptes.get(k, 0) + n
+        details = p.get('individus') or {}
+        doublons.update(individus.keys() & details.keys())
+        individus.update(details)
+    incomplet = bool(invalides or doublons or any(
+        p.get('incomplet') or p.get('individus') is None or p.get('comptes') is None
+        or p.get('echecs') is None for p in faits_commandes))
+    raisons = [p['raison'] for p in faits_commandes if p.get('raison')]
+    if doublons:
+        raisons.append('identifiants présents dans plusieurs commandes')
+    groupes_executes = [p for p in faits_commandes if p.get('groupes')]
+    return {'mode': mode, 'statut': statut, 'raison': '; '.join(raisons),
+            'comptes': None if any(p['comptes'] is None for p in faits_commandes) else comptes,
+            'essais': None if any(p['essais'] is None for p in faits_commandes)
+            else sum(p['essais'] for p in faits_commandes),
+            'echecs': None if any(p['echecs'] is None for p in faits_commandes)
+            else sorted({e for p in faits_commandes for e in p['echecs']}),
+            'individus': None if incomplet else individus,
+            'duree_s': round(sum(p.get('duree_s', 0) for p in faits_commandes), 3),
+            'sortie': '\n'.join(p.get('sortie', '') for p in faits_commandes)[-SORTIE_MAX:],
+            'commandes': faits_commandes,
+            **({'incomplet': True} if incomplet else {}),
+            **({'groupes': sum(p['groupes'] for p in groupes_executes),
+                'durees_groupes': [d for p in groupes_executes for d in (p.get('durees_groupes') or [])]}
+               if groupes_executes else {})}
+
+
+def passage(ouvrir, clone, argv, mode, arret, coeurs, historique=None):
+    """Un passage dans sa propre enceinte, toutes les commandes du plan incluses.
+
+    Le premier pytest peut être réparti ; les suivants, séparés intentionnellement
+    par detect_commands pour un conflit de noms, restent séquentiels dans les deux
+    modes. Leur durée et leur preuve sont comprises dans le résultat total.
+    """
     historique = {} if historique is None else historique
+    commandes = argv if argv and isinstance(argv[0], (list, tuple)) else [argv]
     lancement = time.monotonic()
     with ouvrir(clone) as boite:
         debut = time.monotonic()
-        if mode == 'serie':
-            # The same collector and JUnit mapping as the parallel path, with no second test execution.
-            place = Path(tempfile.mkdtemp(prefix='serie-', dir=Path(boite.own) / 'temp'))
-            try:
-                collecte = groupes._collect(boite, argv, place, arret, TEST_TIMEOUT_S, None)
-                ids = (groupes.collected_ids(groupes._text(collecte))
-                       if not isinstance(collecte, str) and collecte.status == 'passed' else None)
-                if not isinstance(collecte, str) and collecte.status == 'interrupted':
-                    raise Stopped
-                left = TEST_TIMEOUT_S - (time.monotonic() - debut)
-                if not ids or left <= 0:
-                    resultat, raison = None, 'collecte série incomplète'
-                else:
-                    report = place / 'rapport.xml'
-                    words = [*argv, *([] if groupes.SAME_ROOT in argv else [groupes.SAME_ROOT]),
-                             '-rfEX', f'--junitxml={report}']
-                    resultat, raison = run_commands(clone, [(words, None)], arret, limit=left, box=boite)[0], ''
-                    detail = {}
-                    groupes.read_junit(report, proof=detail)
-                    resultat['preuve_individuelle'] = groupes.individual_states(ids, detail, resultat.get('output', ''))
-            finally:
-                groupes._clean(place)
-        else:
-            resultat, raison, _ = groupes.run_groups(boite, argv, arret, TEST_TIMEOUT_S, cores=coeurs,
-                                                     history=dict(historique), proof=True)
-            if resultat is not None and resultat.get('status') == 'interrupted':
-                raise Stopped
-            durees = ((resultat or {}).get('groupes') or {}).get('durees')
-            if isinstance(durees, dict) and durees:
-                historique.clear()
-                historique.update(durees)
+        resultats = [_passage_commande(boite, clone, cmd, mode if i == 0 else 'serie',
+                                       arret, coeurs, historique)
+                     for i, cmd in enumerate(commandes)]
         murale = time.monotonic() - debut
-    return {'mode': mode, **faits(resultat, raison), 'duree_murale_s': round(murale, 3),
+    return {**_reunir_commandes(resultats, mode), 'duree_murale_s': round(murale, 3),
             'duree_totale_s': round(time.monotonic() - lancement, 3)}
 
 
@@ -271,7 +323,7 @@ def comparer(projet, sortie, commit='HEAD', defauts=DEFAUTS, argv=None, ouvrir=E
               'enceinte': 'mxc' if mxc.enabled() else 'appcontainer', 'coeurs': coeurs,
               'groupes_max': min(coeurs, groupes.MAX_GROUPS), 'limite_s': TEST_TIMEOUT_S, 'commande': None,
               'non_comparees': [], 'passages': [], 'propres': None, 'defauts': None,
-              'durees': {'serie': [], 'parallele': []}, 'objectif_5_min': 'non mesuré', 'termine': False, 'erreur': None}
+              'durees': {'serie': [], 'parallele': []}, 'durees_totales': {'serie': [], 'parallele': []}, 'objectif_5_min': 'non mesuré', 'termine': False, 'erreur': None}
     arret = threading.Event()
     dossier = Path(tempfile.mkdtemp(prefix='comparer-', dir=travail))
     clone = dossier / 'projet'
@@ -280,9 +332,20 @@ def comparer(projet, sortie, commit='HEAD', defauts=DEFAUTS, argv=None, ouvrir=E
         commandes = [argv] if argv else detect_commands(clone)
         if not commandes or not _app_pytest(commandes[0]):
             raise ValueError('aucune commande pytest de la forme proposée par l’application pour ce commit')
-        argv = [str(w) for w in commandes[0]]
-        resume['commande'] = ' '.join(argv)
-        resume['non_comparees'] = [' '.join(map(str, c)) for c in commandes[1:]]
+        commandes = [[str(w) for w in c] for c in commandes]
+        if len(commandes) > 1:
+            # detect_commands places each conflicting name in a separate command.
+            # Accept exactly that plan, not an arbitrary unverified trailing command.
+            prefix = [*pytest_head(commandes[0]), '-q']
+            apart = [c[-1] for c in commandes[1:] if c]
+            if (len(apart) != len(commandes) - 1 or len(set(apart)) != len(apart)
+                    or commandes[0] != [*prefix, *('--ignore=' + f for f in apart)]
+                    or any(c != [*prefix, f] or not f.endswith('.py') or f.startswith('-')
+                           for c, f in zip(commandes[1:], apart))):
+                raise ValueError('plan de commandes pytest séparées non comparable')
+        argv = commandes[0] if len(commandes) == 1 else commandes
+        resume['commande'] = ' '.join(commandes[0])
+        resume['commandes'] = [' '.join(c) for c in commandes]
         pourquoi = verifier_defauts(clone, defauts)
         if pourquoi:
             raise ValueError(pourquoi)
@@ -295,6 +358,7 @@ def comparer(projet, sortie, commit='HEAD', defauts=DEFAUTS, argv=None, ouvrir=E
                 propres.append(p)
                 resume['passages'].append(p)
                 resume['durees'][mode].append(p['duree_murale_s'])
+                resume['durees_totales'][mode].append(p.get('duree_totale_s', p['duree_murale_s']))
                 ecrire(sortie, resume)
                 suivre(f'  {p["statut"]}, {p["essais"]} essais, {p["duree_murale_s"]:.1f} s')
         differences, instables = analyser(propres)
@@ -363,7 +427,7 @@ def main():
         resume = comparer(a.projet, sortie, a.commit)
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
-    print(json.dumps({k: resume.get(k) for k in ('commit', 'enceinte', 'coeurs', 'durees', 'objectif_5_min',
+    print(json.dumps({k: resume.get(k) for k in ('commit', 'enceinte', 'coeurs', 'durees', 'durees_totales', 'objectif_5_min',
                                                  'fiabilite_intacte', 'erreur')}, ensure_ascii=False))
     print(f'Résumé : {Path(sortie).resolve() / "resume.json"}')
     return 0 if resume['termine'] and resume.get('fiabilite_intacte') else 1

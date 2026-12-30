@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N9 : S4, comparaison de toutes les commandes du plan
+
+- Le plan réel de ce dépôt comporte deux commandes pytest en raison des homonymes `qualification/test_ressources.py` et `tests/test_ressources.py`. Le comparateur omettait la seconde et pouvait annoncer la réussite de la comparaison avec une partie de la suite non mesurée.
+- Réutilisation du passage existant : toutes les commandes détectées dans la même enceinte par passage, première groupable, fichiers intentionnellement séparés exécutés en série dans les deux modes. Les états, identifiants, échecs et temps sont réunis sans accepter de preuve incomplète ou de doublons. Temps de commande et temps total (enceinte incluse) distincts ; seuil inchangé.
+- Deux reproductions réelles sur mini-projet Git à fichiers homonymes (témoin positif et échec du fichier séparé) : **24/26 avant**, **26/26 après**, puis **65/65** dans les suites comparaison/qualification/relais. Les sept identifiants de chaque passage concordent ; la comparaison de détection ne signifie pas que les tests eux-mêmes sont verts. Pas de modification des protections, aucun appel IA externe. N8–N9 à inclure au prochain jalon Windows ; durée réelle complète sous MXC encore à mesurer.
+
 ## Nuit 31 décembre — lot P0-N8 : S4, détection des défauts réellement nouveaux
 
 - Contre-exemples reproduits dans la comparaison existante : un témoin déjà en échec avant mutation faisait conclure à une détection valide ; une collecte tronquée, élargie ou dont un identifiant était remplacé après mutation pouvait être déclarée comparable si les deux modes divergeaient de la référence de la même façon.

@@ -292,3 +292,45 @@ def test_seeded_report_must_cover_same_identifiers(tmp_path, monkeypatch, change
     _, result, _ = lancer(tmp_path, coeurs=4, passages=1)
     assert result['propres']['identiques'] and result['defauts']['tous_detectes']
     assert result['defauts']['differences'] and not result['fiabilite_intacte']
+
+
+def test_complete_plan_includes_same_named_test_file_in_both_modes(tmp_path, monkeypatch):
+    # Like this repository's two test_ressources.py files, pytest needs
+    # a distinct command for the deeper test_calc.py.
+    monkeypatch.setitem(MINI, 'sub/test_calc.py',
+                        'def test_supplementaire():\n    assert True\n')
+    racine = projet(tmp_path)
+    avant = etat(racine)
+    ouvrir, ouvertes = ouvreur(tmp_path)
+    monkeypatch.setattr(comparer, 'detect_commands', lambda _: [
+        [*APP, '--ignore=sub/test_calc.py'], [*APP, 'sub/test_calc.py']])
+    result = comparer.comparer(racine, tmp_path / 'sortie', defauts=SEMES,
+                                ouvrir=ouvrir, coeurs=4, passages=1,
+                                suivre=lambda _: None)
+    assert etat(racine) == avant
+    assert len(ouvertes) == 4  # each whole pass uses one enclosure
+    assert result['fiabilite_intacte'], result
+    assert result['non_comparees'] == [] and len(result['commandes']) == 2
+    assert all(len(p['commandes']) == 2 and p['commandes'][1]['mode'] == 'serie'
+               and p['duree_totale_s'] >= p['duree_murale_s']
+               for p in result['passages'])
+    assert all(len(result['durees_totales'][mode]) == 1 for mode in ('serie', 'parallele'))
+    assert all(p['individus']['sub/test_calc.py::test_supplementaire'] == 'passed'
+               and len(p['individus']) == 7 for p in result['passages'])
+    assert all(p['comptes'] == {'passed': 6, 'skipped': 1}
+               for p in result['passages'][:2])
+
+
+def test_failure_in_separate_command_keeps_full_proof(tmp_path, monkeypatch):
+    monkeypatch.setitem(MINI, 'sub/test_calc.py',
+                        'def test_supplementaire():\n    assert False\n')
+    racine = projet(tmp_path)
+    monkeypatch.setattr(comparer, 'detect_commands', lambda _: [
+        [*APP, '--ignore=sub/test_calc.py'], [*APP, 'sub/test_calc.py']])
+    result = comparer.comparer(racine, tmp_path / 'sortie', defauts=SEMES,
+                                ouvrir=ouvreur(tmp_path)[0], coeurs=4, passages=1,
+                                suivre=lambda _: None)
+    assert all('sub/test_calc.py::test_supplementaire' in p['echecs']
+               for p in result['passages'])
+    assert all(p['statut'] == 'failed' for p in result['passages'])
+    assert result['fiabilite_intacte']  # equal detection is not a green test suite
