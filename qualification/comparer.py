@@ -205,11 +205,43 @@ def analyser(propres):
     return differences, instables
 
 
-def detecter(defauts, serie, parallele):
-    """{défaut: {mode: tous ses essais en échec nommé}} : un échec non nommé ne prouve rien."""
-    def vu(p, d):
-        return bool(p and not p.get('incomplet') and p.get('individus') is not None and d['essais'] and p['statut'] == 'failed' and p['echecs'] is not None and set(d['essais']) <= set(p['echecs']))
-    return {d['nom']: {'serie': vu(serie, d), 'parallele': vu(parallele, d)} for d in defauts}
+def detecter(defauts, serie, parallele, propres):
+    """Chaque témoin doit réussir sur toutes les références propres de son mode,
+    puis échouer sur le même identifiant après mutation. Un échec préexistant,
+    un témoin ignoré ou absent ne prouve aucune détection.
+    """
+    def vu(p, d, mode):
+        reference = [r for r in propres if r['mode'] == mode]
+        cases = set(d['essais'])
+        if not (p and not p.get('incomplet') and isinstance(p.get('individus'), dict)
+                and cases and p['statut'] == 'failed' and p['echecs'] is not None
+                and cases <= set(p['echecs']) and reference):
+            return False
+        return (all(p['individus'].get(nid) in ('failed', 'error') for nid in cases)
+                and all(not r.get('incomplet') and r['statut'] in ('passed', 'failed')
+                        and isinstance(r.get('individus'), dict)
+                        and all(r['individus'].get(nid) == 'passed' for nid in cases)
+                        for r in reference))
+    return {d['nom']: {'serie': vu(serie, d, 'serie'), 'parallele': vu(parallele, d, 'parallele')}
+            for d in defauts}
+
+
+def identifiants_semes(propres, vus):
+    """La mutation ne doit ni supprimer, ni remplacer, ni ajouter des identifiants."""
+    differences = []
+    for mode, passage_seme in vus.items():
+        individus = passage_seme.get('individus')
+        if not isinstance(individus, dict):
+            continue  # analyser() signale déjà la preuve manquante
+        for reference in propres:
+            if reference['mode'] != mode or not isinstance(reference.get('individus'), dict):
+                continue
+            avant, apres = set(reference['individus']), set(individus)
+            if avant != apres:
+                differences.append(f"{mode} défauts : identifiants différents de la référence "
+                                   f"{reference['rang']} ({len(avant - apres)} manquants, "
+                                   f"{len(apres - avant)} nouveaux)")
+    return differences
 
 
 def objectif(paralleles, fiable, passages=PASSAGES):
@@ -277,11 +309,12 @@ def comparer(projet, sortie, commit='HEAD', defauts=DEFAUTS, argv=None, ouvrir=E
             vus[mode] = {'rang': 'défauts', **passage(ouvrir, clone, argv, mode, arret, coeurs, dict(historique))}
             resume['passages'].append(vus[mode])
             ecrire(sortie, resume)
-        detail = detecter(defauts, vus['serie'], vus['parallele'])
+        detail = detecter(defauts, vus['serie'], vus['parallele'], propres)
         comptes = vus['serie']['comptes']
         resume['defauts'].update(detectes=detail, tous_detectes=all(all(v.values()) for v in detail.values()),
                                  memes_comptes=comptes is not None and comptes == vus['parallele']['comptes'])
         differences_semees, _ = analyser(list(vus.values()))
+        differences_semees.extend(identifiants_semes(propres, vus))
         resume['defauts']['differences'] = differences_semees
         fiable = (resume['propres']['identiques'] and resume['defauts']['tous_detectes']
                   and resume['defauts']['memes_comptes'] and not differences_semees)

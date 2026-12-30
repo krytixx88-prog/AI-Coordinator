@@ -181,9 +181,11 @@ def test_facts_of_a_result_follow_pytest_last_line_and_never_invent_names():
 
 def test_detection_needs_every_covering_test_named_in_each_mode_and_the_goal_needs_reliability():
     defauts = [{'nom': 'd', 'essais': ['t.py::a', 't.py::b']}]
+    propres = [dict(un(mode, 1), individus={'t.py::a': 'passed', 't.py::b': 'passed'})
+               for mode in ('serie', 'parallele')]
     assert comparer.detecter(defauts, un('serie', 0, 'failed', ['t.py::a', 't.py::b', 't.py::c']),
-                             un('parallele', 0, 'failed', ['t.py::a'])) == {'d': {'serie': True, 'parallele': False}}
-    assert comparer.detecter(defauts, un('serie', 0, 'failed', None), None) == {'d': {'serie': False, 'parallele': False}}
+                             un('parallele', 0, 'failed', ['t.py::a']), propres) == {'d': {'serie': True, 'parallele': False}}
+    assert comparer.detecter(defauts, un('serie', 0, 'failed', None), None, propres) == {'d': {'serie': False, 'parallele': False}}
     rapides, lent = [un('parallele', i) for i in (1, 2, 3)], {**un('parallele', 3), 'duree_murale_s': 301.0}
     assert comparer.objectif(rapides, True) == 'atteint'
     assert comparer.objectif(rapides, False) == 'non atteint'
@@ -203,7 +205,7 @@ def test_the_defects_seeded_in_this_repository_still_apply_and_name_existing_tes
 def test_incomplete_proof_never_qualifies():
     p = {**un('serie', 1, 'failed', ['a']), 'incomplet': True}
     assert comparer.analyser([p])[0]
-    assert not comparer.detecter([{'nom': 'd', 'essais': ['a']}], p, p)['d']['serie']
+    assert not comparer.detecter([{'nom': 'd', 'essais': ['a']}], p, p, [p])['d']['serie']
     assert comparer.objectif([p], True, 1) == 'non mesuré'
 
 
@@ -215,7 +217,8 @@ def test_total_time_includes_setup():
 @pytest.mark.parametrize('extra', [False, True])
 def test_seeded_disagreement_blocks_success(tmp_path, monkeypatch, extra):
     names = [e for d in SEMES for e in d['essais']]
-    runs = iter([un('serie', 1), un('parallele', 1),
+    clean = {e: 'passed' for e in names + ['other']}
+    runs = iter([dict(un('serie', 1), individus=clean), dict(un('parallele', 1), individus=clean),
                  un('serie', 2, 'failed', names + ['other']),
                  un('parallele', 2, 'failed', names + (['different'] if extra else []))])
     monkeypatch.setattr(comparer, 'passage', lambda *args: dict(next(runs), essais=9))
@@ -258,3 +261,34 @@ def test_named_failures_come_from_full_report_not_display_tail():
     result = {'status': 'failed', 'output': '1 failed, 1 passed in 0.1s',
               'preuve_individuelle': {'t.py::a': 'failed', 't.py::b': 'passed'}}
     assert comparer.faits(result)['echecs'] == ['t.py::a']
+
+
+def test_seeded_defect_requires_a_new_failure_from_clean_reference(tmp_path, monkeypatch):
+    # The addition witness already fails before the mutation: it cannot prove detection.
+    monkeypatch.setitem(MINI, 'test_calc.py', MINI['test_calc.py'].replace('== 5', '== 42'))
+    _, result, _ = lancer(tmp_path, coeurs=4, passages=1)
+    assert result['propres']['identiques']
+    assert result['defauts']['detectes']['addition'] == {'serie': False, 'parallele': False}
+    assert not result['fiabilite_intacte'] and result['objectif_5_min'] == 'non atteint'
+
+
+@pytest.mark.parametrize('change', ['missing', 'extra', 'replaced'])
+def test_seeded_report_must_cover_same_identifiers(tmp_path, monkeypatch, change):
+    names = {e for d in SEMES for e in d['essais']}
+    baseline = {**{e: 'passed' for e in names}, 't.py::other': 'passed'}
+    seeded = {e: 'failed' for e in names}
+    if change != 'missing':
+        seeded['t.py::different' if change == 'replaced' else 't.py::other'] = 'passed'
+    if change == 'extra':
+        seeded['t.py::different'] = 'passed'
+    def p(mode, states):
+        failed = sorted(k for k, v in states.items() if v == 'failed')
+        counts = {s: list(states.values()).count(s) for s in set(states.values())}
+        return {**un(mode, 1, 'failed' if failed else 'passed', failed, counts),
+                'individus': states, 'essais': len(states)}
+    runs = iter([p('serie', baseline), p('parallele', baseline),
+                 p('serie', seeded), p('parallele', seeded)])
+    monkeypatch.setattr(comparer, 'passage', lambda *args: next(runs))
+    _, result, _ = lancer(tmp_path, coeurs=4, passages=1)
+    assert result['propres']['identiques'] and result['defauts']['tous_detectes']
+    assert result['defauts']['differences'] and not result['fiabilite_intacte']
