@@ -942,32 +942,46 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
         by = {r["sujet"]: r for r in (found.get("constats") or [])}
         gn = found.get("gains") or {}
         sg = int(gn.get("caches", 0)) + int(gn.get("build", 0)) + int(gn.get("doublons", 0))
+        st_row = by.get("Stockage") or {}
+        st_warn = sg >= 20 * 1024 * 1024 or st_row.get("etat") in ("conseil", "a_voir", "critique", ADVICE, STALE, CRITICAL)
         c["nettoyage"] = {
-            "state": "warning" if sg >= 20 * 1024 * 1024 else "ok",
-            "detail": f"{size_text(sg)} récupérables sans risque" if sg >= 20 * 1024 * 1024 else "Sain (aucun résidu lourd)",
+            "state": "warning" if st_warn else "ok",
+            "detail": f"{size_text(sg)} récupérables sans risque" if sg >= 1024 * 1024 else "Sain (aucun résidu lourd)",
             "direct_cleanup": True,
             "context": "",
         }
         if (gr := by.get("Git")):
-            st = gr["etat"]
-            c["depot"] = {
-                "state": "alert" if st == CRITICAL else "warning" if st in (ADVICE, STALE) else "ok" if st == OK else "neutral",
-                "detail": "Conflit ou dépôt à réparer" if st == CRITICAL else "Branches ou fichiers à consolider" if st in (ADVICE, STALE) else "Propre et à jour",
-                "direct_cleanup": False,
-                "context": f"\nConstat Git : {gr.get('texte', '')}" if st in (CRITICAL, ADVICE, STALE) else "",
-            }
+            st = gr.get("etat")
+            if st in ("critique", CRITICAL):
+                c["depot"] = {"state": "alert", "detail": "Conflit ou dépôt à réparer", "direct_cleanup": False,
+                              "context": f"\nConstat Git : {gr.get('texte', '')}"}
+            elif st in ("conseil", "a_voir", ADVICE, STALE):
+                c["depot"] = {"state": "warning", "detail": "Branches ou fichiers à consolider", "direct_cleanup": False,
+                              "context": f"\nConstat Git : {gr.get('texte', '')}"}
+            elif st == "ok":
+                c["depot"] = {"state": "ok", "detail": "Propre et à jour", "direct_cleanup": False, "context": ""}
         if (dr := by.get("Documentation")):
-            st = dr["etat"]
-            if st == CRITICAL:
+            st = dr.get("etat")
+            if st in ("critique", CRITICAL):
                 c["documentation"] = {"state": "alert", "detail": "Liens cassés ou écarts critiques", "direct_cleanup": False,
                                       "context": f"\nConstat Documentation : {dr.get('texte', '')}"}
-            elif st in (ADVICE, STALE):
-                c["documentation"] = {"state": "warning", "detail": "Écarts ou docs modifiés", "direct_cleanup": False,
+            elif st in ("conseil", "a_voir", ADVICE, STALE):
+                c["documentation"] = {"state": "warning", "detail": dr.get("texte", "Écarts ou liens à vérifier"),
+                                      "direct_cleanup": False,
                                       "context": f"\nConstat Documentation : {dr.get('texte', '')}"}
-            elif st == OK and c["documentation"]["state"] == "neutral":
+            elif st == "ok" and c["documentation"]["state"] == "neutral":
                 c["documentation"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
+        if (qr := by.get("Qualité")):
+            st = qr.get("etat")
+            if st in ("critique", CRITICAL):
+                c["code"] = {"state": "alert", "detail": "Anomalies critiques détectées", "direct_cleanup": False,
+                             "context": f"\nConstat Qualité : {qr.get('texte', '')}"}
+                c["tests"] = {"state": "alert", "detail": "Tests ou contrôles en échec", "direct_cleanup": False,
+                              "context": f"\nConstat Qualité : {qr.get('texte', '')}"}
+            elif st == "ok":
+                c["code"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
+                c["tests"] = {"state": "ok", "detail": "100 % vérifiés", "direct_cleanup": False, "context": ""}
     return c
-
 
 def main(argv):
     import argparse
