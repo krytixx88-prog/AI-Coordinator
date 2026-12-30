@@ -1025,8 +1025,8 @@ class ScopingView(QWidget):
         self.idee_edit.setPlainText(text)
         self._pret()
 
-    def preparer(self, action_id: str, idea: str = "") -> None:
-        """Prépare la demande d'une action. Aucune IA n'est appelée avant « Envoyer »."""
+    def preparer(self, action_id: str, idea: str = "", *, auto_launch: bool = False, politique: str | None = None) -> None:
+        """Prépare la demande d'une action ; si auto_launch=True, lance directement jusqu'à la mission."""
         from workspace import PREPARED, action_of, request
 
         if self._projet is None or self._vm.coordination is None:
@@ -1041,13 +1041,19 @@ class ScopingView(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
         self._nouvelle_demande()
-        self.idee_edit.setPlainText(request(action) + idea)
+        if politique is not None and hasattr(self, "politique"):
+            self.politique.choisir(politique)
+        full_text = request(action) + idea
+        self.idee_edit.setPlainText(full_text)
         if action_id in ("tests", "outils") and not self._suivi_possible():
             return
         if action_id == "tests":
             self._mesurer()
         elif action_id == "outils":
             self._rechercher()
+        elif auto_launch and action_id not in ("fondations", "reprise"):
+            self._auto_confirm_action = action_id
+            self._envoyer(full_text)
         else:
             self._pret()
         if action_id == "fondations":  # l'utilisateur complète la phrase
@@ -1165,6 +1171,8 @@ class ScopingView(QWidget):
             self._envoye = ""
 
     def _reflexion_terminee(self, _framing_id: object) -> None:
+        auto_act = getattr(self, "_auto_confirm_action", "")
+        self._auto_confirm_action = ""
         self._nouvelle = False
         self.politique.oublier()
         self.idee_edit.clear()
@@ -1172,6 +1180,18 @@ class ScopingView(QWidget):
         self.commandes_edit.setModified(False)
         self._projet = self._vm.get_active_project()
         self._afficher()
+        payload = (self._dernier or {}).get("payload") or {}
+        ready = (
+            bool(auto_act)
+            and (self._dernier or {}).get("decision") is None
+            and not payload.get("questions")
+            and not payload.get("missing_sources")
+            and bool(payload.get("acceptance"))
+            and bool(payload.get("lots"))
+            and not self._seul
+        )
+        if ready:
+            self._confirmer()
 
     def _avis(self) -> None:
         framing, root = self._dernier, self._projet.root_path
