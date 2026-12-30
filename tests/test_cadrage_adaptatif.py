@@ -24,6 +24,8 @@ def test_une_reponse_ne_fait_que_relever_le_niveau():
     premiere = 'Ajoute la fonction tripler à calc.py.'
     assert niveau_cadrage('Oui, comme proposé.', premiere) == ECONOMY
     assert niveau_cadrage('Gère aussi le mot de passe.', premiere) == ADVANCED
+    assert niveau_cadrage('Ajoute aussi un écran de configuration.', premiere) == STANDARD
+    assert niveau_cadrage('OK', premiere) == ECONOMY
 
 
 def test_automatique_garde_une_preference_ecrite():
