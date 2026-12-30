@@ -1047,12 +1047,13 @@ class ScopingView(QWidget):
         self.idee_edit.setPlainText(full_text)
         if action_id in ("tests", "outils") and not self._suivi_possible():
             return
-        if action_id == "tests":
-            self._mesurer()
-        elif action_id == "outils":
-            self._rechercher()
-        elif auto_launch and action_id not in ("fondations", "reprise"):
+        if auto_launch and action_id not in ("fondations", "reprise"):
             self._auto_confirm_action = action_id
+        if action_id == "tests":
+            self._mesurer(auto_send=auto_launch)
+        elif action_id == "outils":
+            self._rechercher(auto_send=auto_launch)
+        elif auto_launch and action_id not in ("fondations", "reprise"):
             self._envoyer(full_text)
         else:
             self._pret()
@@ -1081,30 +1082,36 @@ class ScopingView(QWidget):
     def _pret(self, note: str = "") -> None:
         self._signaler(activite=note or "Demande préparée, pas encore envoyée.", suite="À vous : modifiez-la si besoin, puis envoyez-la.")
 
-    def _mesurer(self) -> None:
+    def _mesurer(self, *, auto_send: bool = False) -> None:
         service, root = self._vm.coordination, self._projet.root_path
         project = self._vm.coordination_project_id(self._projet.project_id)
         text = service.commands(project, root)
         if text == "auto":
-            self._pret("Aucun test reconnu : la demande portera sur les tests à créer.")
+            if auto_send:
+                self._envoyer(self.idee_edit.toPlainText().strip())
+            else:
+                self._pret("Aucun test reconnu : la demande portera sur les tests à créer.")
             return
 
         def done(measure: object) -> None:
             results = measure["results"]
             passed = sum(r["status"] == "passed" for r in results)
             self._boutons()
-            self._pret(f"Tests mesurés : {passed} commande(s) réussie(s) sur {len(results)}.")
+            if auto_send:
+                self._envoyer(self.idee_edit.toPlainText().strip())
+            else:
+                self._pret(f"Tests mesurés : {passed} commande(s) réussie(s) sur {len(results)}.")
 
         self._lancer("Tests en cours sur une copie", lambda: service.measure_tests(project, root, text),
                      done, suite="Ensuite : la demande, avec ces résultats, à relire avant l'envoi. Aucune IA n'est appelée.")
 
-    def _rechercher(self) -> None:
+    def _rechercher(self, *, auto_send: bool = False) -> None:
         from method import plural, short
 
         service, root = self._vm.coordination, self._projet.root_path
         project = self._vm.coordination_project_id(self._projet.project_id)
         words = "\n".join(f"• {q}" for q in service.tool_searches(root).values())
-        if QMessageBox.question(
+        if not auto_send and QMessageBox.question(
                 self, "Rechercher sur GitHub", "Seuls ces mots généraux seront envoyés à GitHub, "
                 f"gratuitement et sans IA :\n\n{words}\n\nLancer la recherche ?"
         ) != QMessageBox.StandardButton.Yes:
@@ -1114,6 +1121,9 @@ class ScopingView(QWidget):
         def done(report: object) -> None:
             self._boutons()
             found, partial = report["candidats"], f"\nRésultat partiel : {report['erreurs'][0]}." if report["erreurs"] else ""
+            if auto_send:
+                self._envoyer(self.idee_edit.toPlainText().strip())
+                return
             if not found:
                 self._signaler(activite="Aucun nouvel outil trouvé. Aucune IA n'a été appelée." + partial)
                 return
@@ -1187,8 +1197,7 @@ class ScopingView(QWidget):
             and not payload.get("questions")
             and not payload.get("missing_sources")
             and bool(payload.get("acceptance"))
-            and bool(payload.get("lots"))
-            and not self._seul
+            and (bool(payload.get("lots")) or self._seul)
         )
         if ready:
             self._confirmer()
