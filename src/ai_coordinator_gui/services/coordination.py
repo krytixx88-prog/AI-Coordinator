@@ -837,6 +837,12 @@ class CoordinationService(CoordinationReportsMixin):
         ]
         if active_runs and "apres" not in tools:
             tools["apres"] = active_runs[-1]["id"]
+        active_runs = [
+            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
+            if r["id"] != framing_id
+        ]
+        if active_runs and "apres" not in tools:
+            tools["apres"] = active_runs[-1]["id"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
