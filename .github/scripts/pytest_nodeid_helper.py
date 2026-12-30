@@ -159,7 +159,9 @@ def _run_collect(args: argparse.Namespace) -> int:
             if report.failed:
                 recorder.record_collection_error(report.nodeid)
 
-    pytest_args = ['--rootdir=.', '--import-mode=importlib', '--collect-only', '-q', *args.files]
+    # A full reference also covers the executor and the qualification tools.
+    files = args.files or ['tests', 'executor/tests', 'qualification']
+    pytest_args = ['--rootdir=.', '--import-mode=importlib', '--collect-only', '-q', *files]
     t0 = time.monotonic()
     exit_code = int(pytest.main(pytest_args, plugins=[_Plugin()]))
     collect_s = time.monotonic() - t0

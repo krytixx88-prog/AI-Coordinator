@@ -369,7 +369,7 @@ class RunStore:
 
                 prior = db.execute("""SELECT id,title FROM runs WHERE project_id=? AND
 
-                    (state='running' OR (state='queued' AND coalesce(json_extract(tools,'$.apres'),'') != ''))
+                    state IN ('running','queued')
 
                     ORDER BY rowid DESC LIMIT 1""", (run['project_id'],)).fetchone()
 

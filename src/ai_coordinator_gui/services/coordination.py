@@ -532,7 +532,7 @@ class CoordinationService(CoordinationReportsMixin):
         return False
 
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
-        from reflection import reflect, voeu_cadrage
+        from reflection import SensitiveDocument, reflect, voeu_cadrage
 
         self._reflection.clear()
         # Vos seuls messages ; une demande encore ambiguë sur la gratuité est refusée ici, avant tout essai ou appel.
@@ -602,12 +602,19 @@ class CoordinationService(CoordinationReportsMixin):
 
                 niveau_operation = STANDARD
         manifeste_sortie: dict = {}
-        framing_id, agent = reflect(
-            self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
-            cancel=self._reflection, tools=tools, facts=facts,
-            method=methode, precedents=precedents,
-            manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
-            niveau_operation=niveau_operation)
+        def cadrer(niveau):
+            return reflect(
+                self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
+                cancel=self._reflection, tools=tools, facts=facts,
+                method=methode, precedents=precedents,
+                manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
+                niveau_operation=niveau)
+
+        try:
+            framing_id, agent = cadrer(niveau_operation)
+        except SensitiveDocument:
+            # La lecture locale a découvert une source sensible avant tout appel au modèle.
+            framing_id, agent = cadrer(None)
         if manifeste_sortie.get("sources") and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
                                    manifeste_sortie.get("inventaire"), framing_id, empreintes)
@@ -831,18 +838,6 @@ class CoordinationService(CoordinationReportsMixin):
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
-        active_runs = [
-            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
-            if r["id"] != framing_id
-        ]
-        if active_runs and "apres" not in tools:
-            tools["apres"] = active_runs[-1]["id"]
-        active_runs = [
-            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
-            if r["id"] != framing_id
-        ]
-        if active_runs and "apres" not in tools:
-            tools["apres"] = active_runs[-1]["id"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
