@@ -264,6 +264,9 @@ QPushButton#ActionCard:hover {{
 QPushButton#ActionCard:focus {{
     border-color: {p['accent']};
 }}
+QPushButton#ActionCard[state="ok"] {{ background-color: {p['success_bg']}; border-color: {p['success_bd']}; }}
+QPushButton#ActionCard[state="warning"] {{ background-color: {p['warning_bg']}; border-color: {p['warning_bd']}; }}
+QPushButton#ActionCard[state="alert"] {{ background-color: {p['danger_bg']}; border-color: {p['danger_bd']}; }}
 
 QTreeWidget {{
     background-color: {p['bg_surface']};

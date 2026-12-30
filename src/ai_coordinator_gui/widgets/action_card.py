@@ -19,8 +19,9 @@ class ActionCard(QPushButton):
         column = QVBoxLayout(self)
         column.setContentsMargins(12, 12, 12, 12)
         column.setSpacing(4)
-        mark = QLabel()
-        mark.setPixmap(pixmap(icon, PALETTE["icon"], 20))
+        self._icon, self._st = icon, 'neutral'
+        self.mark = QLabel()
+        self.self.mark.setPixmap(pixmap(icon, PALETTE["icon"], 20))
         self.title = QLabel(title)
         self.title.setProperty("role", "cardTitle")
         self.detail = QLabel(detail)
@@ -31,7 +32,7 @@ class ActionCard(QPushButton):
             label.setWordWrap(True)
             column.addWidget(label)
         column.addStretch()
-        for label in (mark, self.title, self.detail):
+        for label in (self.mark, self.title, self.detail):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def sizeHint(self) -> QSize:  # type: ignore[override]
@@ -66,3 +67,11 @@ class CardGrid(QWidget):
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
         self._place(next((n for width, n in self._steps if self.width() >= width), self._steps[-1][1]))
+
+    def set_status(self, state: str, detail: str) -> None:
+        tone = state if state in ('ok', 'warning', 'alert') else 'neutral'
+        col = {'ok': PALETTE['status_ok'], 'warning': PALETTE['status_wait'], 'alert': PALETTE['status_alert']}.get(tone, PALETTE['icon'])
+        self.detail.setText(detail); self.setAccessibleDescription(detail)
+        if tone != self._st:
+            self._st = tone; self.mark.setPixmap(pixmap(self._icon, col, 20))
+            self.setProperty('state', tone); self.style().unpolish(self); self.style().polish(self)

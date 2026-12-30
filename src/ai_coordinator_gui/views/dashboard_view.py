@@ -309,7 +309,7 @@ class DashboardView(QWidget):
         for action in ACTIONS:
             button = ActionCard("recherche" if action.id == "outils" else action.id, action.label, HINTS[action.id])
             button.setToolTip("Prépare une demande que vous pouvez modifier avant de l'envoyer.")
-            button.clicked.connect(lambda _checked=False, key=action.id: self.action_requested.emit(key))
+            button.clicked.connect(lambda _checked=False, key=action.id: self._trigger_smart_action(key))
             self.action_buttons[action.id] = button
         self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)))
         actions.addWidget(self.actions_grid)
@@ -339,11 +339,9 @@ class DashboardView(QWidget):
         related = QHBoxLayout(self.related)
         related.setContentsMargins(0, 0, 0, 0)
         related.setSpacing(24)
-        self.tools_btn, self.cleanup_btn = link(), link()
+        self.tools_btn = link()
         self.tools_btn.clicked.connect(self.tools_requested)
-        self.cleanup_btn.clicked.connect(self.cleanup_requested)
         related.addWidget(self.tools_btn)
-        related.addWidget(self.cleanup_btn)
         related.addStretch()
         body.addWidget(self.related)
         self._body, self._order = body, ()
@@ -488,6 +486,8 @@ class DashboardView(QWidget):
             self.base_row.show()
             self.health_row.show()
             self._fondations(tree, base)
+            self._last_tree, self._last_base, self._last_tools_err = tree, base, data.get('tools_error') or ''
+            self._apply_cursors()
         # Même chiffre que Structure. Ce que disent les documents et ce qu'une mission a vérifié restent séparés.
         # Le pourcentage n'apparaît qu'une fois la couverture complète ; sinon les étapes répertoriées et les manques.
         self.progress_box.setVisible(av["projet_pct"] is not None)
@@ -545,8 +545,6 @@ class DashboardView(QWidget):
                                f"Outils du projet : {plural(used, 'actif')}")
         if data["tools_error"]:
             self.tools_btn.setToolTip(data["tools_error"])
-        held = len(data["held"])
-        self.cleanup_btn.setText(f"Nettoyage local : {held} en quarantaine" if held else "Nettoyage local")
 
     TONES = {"manque": "status_wait", "ecart": "status_alert"}
 
@@ -643,7 +641,9 @@ class DashboardView(QWidget):
 
         def done(found: object) -> None:
             if isinstance(found, dict):
+                self._health_found = found
                 self.health_row.show_report(found, path_text)
+                self._apply_cursors()
             else:
                 self.health_row.set_running(False)
 
@@ -661,3 +661,26 @@ class DashboardView(QWidget):
             self.navigate_requested.emit("structure")
         else:
             self.action_requested.emit(action)
+
+    def _trigger_smart_action(self, key: str) -> None:
+        if key == "nettoyage" and getattr(self, "_cursors", {}).get("nettoyage", {}).get("direct_cleanup"):
+            self.cleanup_requested.emit()
+            return
+        self.action_requested.emit(key)
+
+    def _apply_cursors(self) -> None:
+        from health import project_cursors
+        c = project_cursors(
+            getattr(self, "_health_found", None),
+            getattr(self, "_last_tree", None),
+            getattr(self, "_last_base", None),
+            getattr(self, "_last_tools_err", ""),
+        )
+        self._cursors = c
+        for k, b in self.action_buttons.items():
+            if k in c:
+                b.set_status(c[k]["state"], c[k]["detail"])
+        rank = {"alert": 0, "warning": 1, "neutral": 2, "ok": 3}
+        ordered = sorted(self.action_buttons.items(), key=lambda kv: rank.get(c.get(kv[0], {}).get("state", "neutral"), 2))
+        if hasattr(self.actions_grid, "set_cards"):
+            self.actions_grid.set_cards([btn for _, btn in ordered])

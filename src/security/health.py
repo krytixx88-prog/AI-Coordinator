@@ -900,6 +900,60 @@ def summary(found, root=None, known=None, old=None):
     return ', '.join(filter(None, said)) or 'conforme sur les contrôles effectués', tone, rows
 
 
+def project_cursors(found=None, tree=None, base=None, tools_err=""):
+    from workspace import size_text
+    c = {k: {"state": "neutral", "detail": d, "direct_cleanup": False} for k, d in (
+        ("code", "Qualité et sécurité"), ("tests", "Couverture et fiabilité"), ("depot", "Branches et intégration"),
+        ("documentation", "Conformité et actualité"), ("nettoyage", "Doublons et résidus"),
+        ("audit", "Architecture et cohérence"), ("optimiser", "Performances et structure"), ("outils", "Solutions pertinentes"))}
+    if tools_err:
+        c["outils"] = {"state": "warning", "detail": "Configuration à vérifier", "direct_cleanup": False}
+    if tree:
+        av = tree.get("avancement") or {}
+        u = int(av.get("sections_non_citees") or 0)
+        if tree.get("empty"):
+            c["documentation"] = {"state": "warning", "detail": "Fondations à établir", "direct_cleanup": False}
+        elif u > 0:
+            c["documentation"] = {"state": "warning", "detail": f"{u} section{'s' if u > 1 else ''} non reliée{'s' if u > 1 else ''}", "direct_cleanup": False}
+        elif tree.get("total", 0) > 0:
+            c["documentation"] = {"state": "ok", "detail": "100 % alignée", "direct_cleanup": False}
+        tot, ver = int(av.get("total") or 0), int(av.get("verifiees") or 0)
+        if tot > 0 and ver == tot and not tree.get("waiting"):
+            c["tests"] = {"state": "ok", "detail": "100 % vérifiés", "direct_cleanup": False}
+            c["code"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False}
+    if base:
+        g = [sum(s == k for _, s, _ in (base.get("rows") or [])) for k in ("manque", "ecart")]
+        if g[1]:
+            c["audit"] = {"state": "alert", "detail": f"{g[1]} rubrique{'s' if g[1] > 1 else ''} à consolider", "direct_cleanup": False}
+        elif g[0]:
+            c["audit"] = {"state": "warning", "detail": f"{g[0]} manque{'s' if g[0] > 1 else ''} dans les fondations", "direct_cleanup": False}
+    if found:
+        by = {r["sujet"]: r for r in (found.get("constats") or [])}
+        gn = found.get("gains") or {}
+        sg = int(gn.get("caches", 0)) + int(gn.get("build", 0)) + int(gn.get("doublons", 0))
+        c["nettoyage"] = {
+            "state": "warning" if sg >= 20 * 1024 * 1024 else "ok",
+            "detail": f"{size_text(sg)} récupérables sans risque" if sg >= 20 * 1024 * 1024 else "Sain (aucun résidu lourd)",
+            "direct_cleanup": True,
+        }
+        if (gr := by.get("Git")):
+            st = gr["etat"]
+            c["depot"] = {
+                "state": "alert" if st == CRITICAL else "warning" if st in (ADVICE, STALE) else "ok" if st == OK else "neutral",
+                "detail": "Conflit ou dépôt à réparer" if st == CRITICAL else "Branches ou fichiers à consolider" if st in (ADVICE, STALE) else "Propre et à jour",
+                "direct_cleanup": False,
+            }
+        if (dr := by.get("Documentation")):
+            st = dr["etat"]
+            if st == CRITICAL:
+                c["documentation"] = {"state": "alert", "detail": "Liens cassés ou écarts critiques", "direct_cleanup": False}
+            elif st in (ADVICE, STALE):
+                c["documentation"] = {"state": "warning", "detail": "Écarts ou docs modifiés", "direct_cleanup": False}
+            elif st == OK and c["documentation"]["state"] == "neutral":
+                c["documentation"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False}
+    return c
+
+
 def main(argv):
     import argparse
 
