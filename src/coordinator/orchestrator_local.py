@@ -45,43 +45,77 @@ _SR_BLOCK = re.compile(
 )
 
 def _apply_local_search_replace(cwd, text: str) -> list[str]:
-    """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
+    """Apply local edits only to safe relative paths; empty search creates a new file."""
+    from pathlib import PureWindowsPath
+    import os
     if not text:
         return []
     root = Path(cwd).resolve()
     pairs = list(_SR_BLOCK.findall(text))
     if not pairs and "{" in text:
         try:
-            raw_json = text[text.find("{"):text.rfind("}") + 1]
-            data = json.loads(raw_json)
-            edits = data.get("edits") or data.get("corrections") or []
-            if isinstance(edits, list):
-                for item in edits:
-                    if isinstance(item, dict):
-                        f = item.get("file") or item.get("fichier") or item.get("path") or ""
-                        s = item.get("search") or item.get("old") or ""
-                        r = item.get("replace") or item.get("new") or ""
-                        if f and s:
-                            pairs.append((str(f), str(s), str(r)))
-        except Exception:
-            pass
+            data = json.loads(text[text.find("{"):text.rfind("}") + 1])
+            edits = data.get("edits", data.get("corrections", []))
+            if not isinstance(edits, list) or (data.get("no_changes") is True and edits):
+                return []
+            for item in edits:
+                if not isinstance(item, dict):
+                    return []
+                f = item.get("file", item.get("fichier", item.get("path")))
+                s = item.get("search", item.get("old"))
+                r = item.get("replace", item.get("new"))
+                if not all(isinstance(v, str) for v in (f, s, r)) or not f:
+                    return []
+                pairs.append((f, s, r))
+        except (ValueError, AttributeError, TypeError):
+            return []
+    pending = {}
+    for raw, search, replacement in pairs:
+        rel = raw.strip().replace("\\", "/")
+        parts = rel.split("/")
+        low = [p.lower() for p in parts]
+        if (not rel or any(not p or p in (".", "..") or p.endswith((".", " "))
+                           or any(c in p for c in ':<>|?*"') or PureWindowsPath(p).is_reserved()
+                           for p in parts)
+                or '.git' in low or low[-1] in ('.gitmodules', '.gitattributes', '.env')
+                or low[-1].startswith('.env.') or low[:2] == ['.github', 'workflows']):
+            return []
+        target = root.joinpath(*parts)
+        if any(p.is_symlink() or getattr(os.path, 'isjunction', lambda _: False)(p)
+               for p in (target, *target.parents) if p != root and root in p.parents):
+            return []
+        if not target.resolve().is_relative_to(root):
+            return []
+        if target in pending:
+            content = pending[target][1]
+        elif target.is_file():
+            content = target.read_text(encoding='utf-8')
+        elif not target.exists():
+            content = None
+        else:
+            return []
+        if not search:
+            if content is not None or not replacement:
+                return []
+            updated = replacement
+        else:
+            if content is None or content.count(search) != 1:
+                return []
+            updated = content.replace(search, replacement, 1)
+        pending[target] = (rel, updated)
+    for target, (_, updated) in pending.items():
+        if target.suffix.lower() == '.py':
+            try:
+                ast.parse(updated)
+            except SyntaxError:
+                return []
     touched = []
-    for rel_raw, search_blk, replace_blk in pairs:
-        rel = rel_raw.strip().lstrip("./\\")
-        target = (root / rel).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
+    for target, (rel, updated) in pending.items():
+        if target.is_file() and target.read_text(encoding='utf-8') == updated:
             continue
-        content = target.read_text(encoding="utf-8")
-        if search_blk in content:
-            updated = content.replace(search_blk, replace_blk, 1)
-            if target.suffix == ".py":
-                try:
-                    ast.parse(updated)
-                except SyntaxError:
-                    continue
-            target.write_text(updated, encoding="utf-8")
-            if rel not in touched:
-                touched.append(rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(updated, encoding='utf-8')
+        touched.append(rel)
     return touched
 
 
