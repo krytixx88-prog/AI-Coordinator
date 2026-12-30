@@ -2520,6 +2520,7 @@ class Orchestrator:
         while True:
             if control.event.is_set():
                 raise Stopped
+            used_local_fb = False
             try:
                 if coordinator and not failures:
                     choice = (self.pool.lead(gratuit=voeu, level=level) if voeu else
@@ -2531,7 +2532,7 @@ class Orchestrator:
             except AgentError as exc:
                 allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
                 if allow_local_fb and level > ECONOMY and voeu != 'exigence' and not kept and exc.kind in ('quota', 'unavailable'):
-                    choice, _ = self.pool.select_with_local_fallback(
+                    choice, used_local_fb = self.pool.select_with_local_fallback(
                         level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
                     )
                 else:
@@ -2544,12 +2545,8 @@ class Orchestrator:
                 fb_choice, used_local_fb = self.pool.select_with_local_fallback(
                     level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
                 )
-                if used_local_fb and fb_choice is not None:
-                    choice = fb_choice
-                    prompt = (
-                        "Mode relais local autonome (quota cloud atteint) : traite ce lot de mani?re born?e, "
-                        "fichier par fichier, en v?rifiant chaque modification par les tests locaux.\n\n" + prompt
-                    )
+                if fb_choice is not None:
+                    choice = fb_choice  # primary may have recovered between the two selections
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
                 eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu)
@@ -2584,7 +2581,12 @@ class Orchestrator:
             if mode == WRITE and left:
                 left = {**left, 'manques': list(dict.fromkeys([*left.get('manques', []), *self._show_whole(run_id, left, cwd)]))}
             handed = self._handover(failures, left, mode == WRITE)
-            sent = prompt + handed
+            # A bounded local instruction belongs to this attempt only, never
+            # to a different agent that later recovers or to the base prompt.
+            local_intro = ("Mode relais local autonome (quota ou indisponibilité) : traite ce lot de manière bornée, "
+                           "fichier par fichier, en vérifiant chaque modification par les tests locaux.\n\n"
+                           if used_local_fb else '')
+            sent = local_intro + prompt + handed
             before = next(reversed(failures), '') or (left or {}).get('agent', '')
             if handed and before:
                 done = [s for s in self.runs.steps(run_id) if s['state'] == 'completed']

@@ -1,0 +1,157 @@
+"""D66: no cost permission or minimum competence is silently relaxed by a relay."""
+import json
+import pytest
+from agents import (ADVANCED, ECONOMY, Agent, AgentError, AgentPool, AgentStatus,
+                    appel_autorise, READ)
+
+
+class Candidate(Agent):
+    def __init__(self, ident, subscription, *, local=False, advanced=True, ready=True):
+        self.id = self.label = ident
+        self.subscription, self.local, self.advanced = subscription, local, advanced
+        self.state = AgentStatus('ready' if ready else 'quota', 'test')
+        self.called = 0
+
+    def status(self):
+        return self.state
+
+    def _run(self, *args):
+        self.called += 1
+        return 'test', None, 0.0, {}
+
+
+def pool(tmp_path, *candidates, chosen=None):
+    path = tmp_path / 'agents.json'
+    path.write_text(json.dumps({'coordinator': chosen, 'enabled': {a.id: True for a in candidates}}))
+    return AgentPool(path, list(candidates))
+
+
+@pytest.mark.parametrize('wish', ['exigence', 'ambigu', 'preference', ''])
+def test_d66_unknown_cost_is_not_an_admissible_agent(tmp_path, wish):
+    unknown = Candidate('inconnu', None)
+    free = Candidate('gratuit', False)
+    select = pool(tmp_path, unknown, free, chosen='inconnu')
+    assert unknown not in select.eligible(level=ADVANCED, gratuit=wish)
+    assert select.select(level=ADVANCED, gratuit=wish).agent is free
+    assert select.lead(level=ADVANCED, gratuit=wish).agent is free
+    assert 'inconnu' not in select.ligne_gratuites()
+    assert 'coût non établi' in select.motifs_gratuits(level=ADVANCED)
+
+
+@pytest.mark.parametrize('wish', ['exigence', 'ambigu', 'preference', ''])
+def test_d66_last_gate_refuses_unknown_cost_before_call(tmp_path, wish):
+    unknown = Candidate('inconnu', None)
+    with pytest.raises(AgentError, match='[Cc]oût non établi'):
+        appel_autorise(unknown, wish, 'test', cwd=tmp_path, mode=READ)
+    assert unknown.called == 0
+
+
+@pytest.mark.parametrize('wish', ['exigence', 'ambigu', 'preference', ''])
+def test_d66_local_fallback_does_not_select_paid_or_remote_agents(tmp_path, wish):
+    high = Candidate('cloud-en-quota', True, ready=False)
+    paid_low = Candidate('abonnement', True, advanced=False)
+    remote_free = Candidate('gratuit-distant', False, advanced=False)
+    unknown = Candidate('local-inconnu', None, local=True, advanced=False)
+    select = pool(tmp_path, high, paid_low, remote_free, unknown, chosen=high.id)
+    choice, used = select.select_with_local_fallback(level=ADVANCED, write=True, gratuit=wish)
+    assert choice is None and not used
+
+
+@pytest.mark.parametrize('wish', ['exigence', 'preference', ''])
+def test_d66_bounded_write_fallback_is_local_free_and_explains_lower_level(tmp_path, wish):
+    high = Candidate('cloud-en-quota', True, ready=False)
+    remote = Candidate('gratuit-distant', False, advanced=False)
+    local = Candidate('local-gratuit', False, local=True, advanced=False)
+    select = pool(tmp_path, high, remote, local, chosen=high.id)
+    choice, used = select.select_with_local_fallback(level=ADVANCED, write=True, gratuit=wish)
+    assert used and choice.agent is local and choice.level == ECONOMY
+    assert 'relais local' in choice.reason.lower() and 'niveau' in choice.reason.lower()
+    if wish != 'exigence':
+        assert 'exigée par vous' not in choice.reason
+
+
+def test_d66_read_control_never_drops_required_competence_in_fallback(tmp_path):
+    high = Candidate('cloud-en-quota', True, ready=False)
+    low = Candidate('local-gratuit', False, local=True, advanced=False)
+    select = pool(tmp_path, high, low, chosen=high.id)
+    assert select.select_with_local_fallback(level=ADVANCED, write=False) == (None, False)
+
+
+def test_d66_primary_competent_local_read_is_still_available(tmp_path):
+    high = Candidate('cloud-en-quota', True, ready=False)
+    local = Candidate('local-gratuit', False, local=True, advanced=True)
+    select = pool(tmp_path, high, local, chosen=high.id)
+    choice, used = select.select_with_local_fallback(level=ADVANCED, write=False, gratuit='exigence')
+    assert choice.agent is local and choice.level == ADVANCED and not used
+
+
+def test_d66_orchestrator_does_not_lower_control_after_provider_quota(world, monkeypatch):
+    from orchestrator import Control, Suspended
+    from test_orchestrator import Scripted
+
+    def exhausted(*args):
+        raise AgentError('quota', 'forfait épuisé')
+
+    high = Scripted('cloud', frame=exhausted)
+    low = Candidate('local-low', False, local=True, advanced=False)
+    chain, run_id = world(high, low)
+    chain.pool.set_enabled(low.id, True)
+    monkeypatch.setenv('AI_COORDINATOR_LOCAL_FALLBACK', '1')
+    review_step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'review')
+    with pytest.raises(Suspended):
+        chain._ask(run_id, review_step, 'Contrôle indépendant', world.root, Control(), mode=READ, level=ADVANCED)
+    assert high.calls == ['frame'] and low.called == 0
+
+
+def test_d66_orchestrator_accepts_a_primary_that_recovers_during_fallback(world, monkeypatch):
+    from agents import Choice, WRITE
+    from orchestrator import Control
+    from test_orchestrator import Scripted, good
+
+    def exhausted(*args):
+        raise AgentError('quota', 'forfait épuisé')
+
+    high = Scripted('cloud', build=exhausted)
+    recovered = Scripted('relève', build=good)
+    chain, run_id = world(high, recovered)
+    monkeypatch.setenv('AI_COORDINATOR_LOCAL_FALLBACK', '1')
+    choices = iter([Choice(high, ADVANCED, 'premier'), None])
+    monkeypatch.setattr(chain.pool, 'select', lambda **_: next(choices))
+    monkeypatch.setattr(chain.pool, 'select_with_local_fallback', lambda **_: (Choice(recovered, ADVANCED, 'ressource revenue'), False))
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'development')
+    agent, result = chain._ask(run_id, step, 'Clarifier add', world.root, Control(), mode=WRITE, level=ADVANCED)
+    assert agent is recovered and high.calls == ['write'] and recovered.calls == ['write']
+
+
+def test_d66_local_fallback_prompt_does_not_follow_the_next_cloud_agent(world, monkeypatch):
+    from agents import Choice, WRITE
+    from orchestrator import Control
+    from test_orchestrator import Scripted, good
+
+    def exhausted(*args):
+        raise AgentError('quota', 'forfait épuisé')
+
+    local_prompts, recovered_prompts = [], []
+    class Local(Candidate):
+        def _run(self, prompt, *args):
+            local_prompts.append(prompt)
+            raise AgentError('invalid', 'réponse locale invalide')
+
+    def repaired(cwd, prompt):
+        recovered_prompts.append(prompt)
+        return good(cwd, prompt)
+
+    high = Scripted('cloud', build=exhausted)
+    local = Local('local-gratuit', False, local=True, advanced=False)
+    recovered = Scripted('relève', build=repaired)
+    chain, run_id = world(high, local, recovered)
+    chain.pool.set_enabled(local.id, True)
+    monkeypatch.setenv('AI_COORDINATOR_LOCAL_FALLBACK', '1')
+    choices = iter([Choice(high, ADVANCED, 'premier'), None, Choice(recovered, ADVANCED, 'ressource revenue')])
+    monkeypatch.setattr(chain.pool, 'select', lambda **_: next(choices))
+    monkeypatch.setattr(chain.pool, 'select_with_local_fallback', lambda **_: (Choice(local, ECONOMY, 'relais local'), True))
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'development')
+    agent, _ = chain._ask(run_id, step, 'Clarifier add', world.root, Control(), mode=WRITE, level=ADVANCED)
+    assert agent is recovered and len(local_prompts) == len(recovered_prompts) == 1
+    assert local_prompts[0].count('Mode relais local autonome') == 1
+    assert 'Mode relais local autonome' not in recovered_prompts[0]
