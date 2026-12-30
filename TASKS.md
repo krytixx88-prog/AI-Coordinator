@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N19 : S3, refuser un choix ambigu sans inventer la décision
+
+- Quatre cas reproduits : deux recommandations incompatibles ou un bouton portant deux significations pouvaient être réduits silencieusement au premier choix ; une analyse sauvegardait alors un choix potentiellement différent du plan, ou des alternatives sans recommandation sous forme de boutons.
+- Réutiliser la validation existante : une question conflictuelle reste ouverte en réponse libre, ses options ne sont pas exécutables et les raisons écartées restent au diagnostic. Les autres questions restent utilisables. Une recommandation unique et une alternative réelle sont requises pour des options ; un doublon strictement identique ne crée pas d'ambiguïté. La réponse libre ne transmet jamais une sélection périmée ou inconnue comme décision utilisateur. Aucun appel IA ajouté.
+- Comparaison **156 identifiants** (152 réussis et 4 échecs avant ; **156/156 après**), plus témoin positif de doublon identique. Le fixture historique de filtrage des lignes invalides conserve ses assertions et les autres erreurs de forme ; les deux anciennes règles « garder la première recommandation/étiquette malgré conflit » sont remplacées par les contre-épreuves qui refusent une confirmation ambiguë. Aucun appel réel ni dépense ; prochain jalon Windows ciblé après nº113.
+
 ## Nuit 31 décembre — lot P0-N18 : D65/S5, ne pas effacer un reste à faire par ressemblance
 
 - Cinq contre-exemples : une exigence niée, restreinte, différente par la casse, modifiée dans le référentiel ou simplement citée dans le motif d'un retrait était jugée déjà présente par recherche de sous-chaîne et donc supprimée de la feuille de route proposée.
