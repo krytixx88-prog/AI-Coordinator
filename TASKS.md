@@ -1,5 +1,12 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N18 : D65/S5, ne pas effacer un reste à faire par ressemblance
+
+- Cinq contre-exemples : une exigence niée, restreinte, différente par la casse, modifiée dans le référentiel ou simplement citée dans le motif d'un retrait était jugée déjà présente par recherche de sous-chaîne et donc supprimée de la feuille de route proposée.
+- Dédupliquer seulement les textes identiques, en réutilisant l'extraction des références documentaires et la syntaxe des éléments. Tenir compte du texte réellement proposé après ajout/modification/retrait, séparer un motif et une exigence active. Conserver intégralement un reste distinct, y compris les identifiants sensibles à la casse. Les modifications restent des propositions soumises à l'accord normal ; aucune décision durable n'est appliquée d'office.
+- Comparaison **244 identifiants** (188 réussis, 47 échecs, 2 erreurs, 7 ignorés avant ; 193 réussis, 42 échecs, 2 erreurs, 7 ignorés après) : exactement cinq améliorations ; témoin positif de déduplication sur texte identique avec source. Les autres échecs Linux restent inchangés. Aucun appel IA réel.
+- [Windows nº112](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52862815902) sur 07dd5ec : **312/312**, zéro échec/erreur/ignoré et couverture par identifiant exacte. N1–N13 ont passé leurs jalons Windows ; N14–N18 à contrôler sur les suites concernées.
+
 ## Nuit 31 décembre — lot P0-N17 : S3 / G1, préserver l'identité des choix après arbitrage
 
 - Quatre cas reproduits : le tri du cadrage supprimait une question documentaire ou interne, mais conservait les anciens numéros des options. L'IHM pouvait ainsi rattacher les réponses d'une question supprimée à une décision différente, présenter une recommandation erronée ou perdre les véritables alternatives.

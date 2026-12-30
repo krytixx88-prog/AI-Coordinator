@@ -236,6 +236,36 @@ def suivre(payload, coverage):
     return [f'route | ajouter | - | Reste à faire : {s}' for s in suites], notes
 
 
+def _remaining_routes(suites, items, changes):
+    """Deduplicate only identical active requirements, not a substring or a
+    reason for a modification/removal. Keep negation, restrictions and case.
+    """
+    from method import cible, sources_de
+
+    def key(text):
+        wording, _ = sources_de(text.strip())
+        return ' '.join(wording.removeprefix('Reste à faire :').split())
+
+    active = {i['id']: key(i['text']) for i in items if i['state'] != 'retiré'}
+    additions = set()
+    for line in changes:
+        fields = [part.strip() for part in line.split('|', 3)]
+        if len(fields) != 4:
+            continue
+        _, action, target, text = fields
+        if action == 'ajouter':
+            additions.add(key(text))
+        elif action in ('modifier', 'retirer'):
+            ident = cible(target)['id'] or target
+            if ident in active:
+                if action == 'retirer':
+                    active.pop(ident)
+                else:
+                    active[ident] = key(text)
+    known = set(active.values()) | additions
+    return [line for line in suites if key(line.split('|', 3)[-1]) not in known]
+
+
 def names(paths, limit=60):
     """A long list of unread documents, bounded: their number matters, a thousand paths would push out what is read."""
     paths = list(dict.fromkeys(paths))
@@ -1005,8 +1035,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         payload['method'], refused = settle_method(payload['method'], method.get('items', []), releve=method.get('releve'))
         payload['method'] += method.get('lignes', [])       # requirements read statement by statement beforehand
         payload['assumptions'] = notes + payload['assumptions']
-        connus = [i['text'] for i in method.get('items', []) if i['state'] != 'retiré'] + payload['method']
-        payload['method'] += [s for s in suites if not any(s.split(' : ', 1)[1].lower() in c.lower() for c in connus)]
+        payload['method'] += _remaining_routes(suites, method.get('items', []), payload['method'])
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
         payload['assumptions'] += method.get('notes', [])
     payload['assumptions'] += constats

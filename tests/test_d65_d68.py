@@ -1061,3 +1061,44 @@ def test_d68_snapshot_synthesis_rejects_references_not_verified_in_chunks(tmp_pa
     assert synths and set(payload['sources']) == {'rev:a.md', 'rev:b.md'}
     assert set(payload['requirements']) == {'Exigence de S1', 'Exigence de S2'}
     assert not payload['lots'] and len(events) == 1 and events[0]['reason'] == 'incomplete_synthesis_notes'
+
+
+@pytest.mark.parametrize('existing,remaining,changes', [
+    ('Ne pas préserver le champ', 'préserver le champ', []),
+    ('Préserver Data.csv', 'Préserver data.csv', []),
+    ('Préserver data.csv uniquement pour les admins', 'Préserver data.csv', []),
+    ('Préserver data.csv', 'Préserver data.csv', ['exigences | modifier | M1 | Préserver Data.csv']),
+    ('Autre règle', 'Préserver data.csv', ['exigences | retirer | M1 | Motif : Préserver data.csv']),
+])
+def test_d65_does_not_discard_a_remaining_requirement_by_substring(tmp_path, existing, remaining, changes):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    method = {'text': 'Référentiel', 'items': [{'id': 'M1', 'state': 'ouvert',
+              'phase': 'exigences', 'text': existing}], 'lignes': [], 'notes': []}
+    fields = set(coordinator.Store.FRAMING_FIELDS) | {'proposal', 'critique', 'choices', 'coverage', 'etapes', 'method'}
+    def provider(*_):
+        payload = {field: [] for field in fields}
+        payload.update(objective='Plan', sources=['S1'], requirements=[remaining], lots=['Lot.'],
+                       acceptance=['Contrôler'], coverage=[f'1 | suite | {remaining}'], method=changes)
+        return json.dumps(payload)
+    fid = framing.analyze(store, pid, 'Demande', {'rev:doc.md': 'texte'}, [], provider,
+                          method=method, snapshot={'revision': 'rev', 'files': {}, 'absent': []})
+    result = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert f'route | ajouter | - | Reste à faire : {remaining}' in result['method']
+
+
+def test_d65_exact_existing_requirement_with_source_does_not_duplicate_route(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    method = {'text': 'Référentiel', 'items': [{'id': 'M1', 'state': 'ouvert',
+              'phase': 'exigences', 'text': 'Préserver data.csv [docs/spec.md]'}], 'lignes': [], 'notes': []}
+    fields = set(coordinator.Store.FRAMING_FIELDS) | {'proposal', 'critique', 'choices', 'coverage', 'etapes', 'method'}
+    def provider(*_):
+        payload = {field: [] for field in fields}
+        payload.update(objective='Plan', sources=['S1'], requirements=['Préserver data.csv'], lots=['Lot.'],
+                       acceptance=['Contrôler'], coverage=['1 | suite | Préserver data.csv'])
+        return json.dumps(payload)
+    fid = framing.analyze(store, pid, 'Demande', {'rev:doc.md': 'texte'}, [], provider,
+                          method=method, snapshot={'revision': 'rev', 'files': {}, 'absent': []})
+    result = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert not result['method']
