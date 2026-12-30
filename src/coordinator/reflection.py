@@ -206,7 +206,9 @@ def niveau_cadrage(idea, premiere=None):
     courant = _niveau(idea)
     if courant == ADVANCED:
         return ADVANCED
-    return max(_niveau(premiere), STANDARD if decomposition_locale(idea) else ECONOMY)
+    if re.fullmatch(r'\s*(?:oui|ok|d[’\x27]accord|validé|comme proposé|oui, comme proposé)[.!\s]*', idea, re.I):
+        return _niveau(premiere)
+    return max(_niveau(premiere), courant)
 
 
 def niveau_voeu(voeu, premiere):
