@@ -427,6 +427,7 @@ class DashboardView(QWidget):
         self.hero_title.setVisible(not present)
         if not present:
             self._project_id = None
+            self._project_root = str(getattr(project, 'root_path', '') or '')
             self.objective.setText("Ajoutez un projet pour commencer. Rien n'est modifié dans vos dossiers.")
             return
         project = snap.project
