@@ -427,7 +427,7 @@ class DashboardView(QWidget):
         self.hero_title.setVisible(not present)
         if not present:
             self._project_id = None
-            self._project_root = str(getattr(project, 'root_path', '') or '')
+            self._project_root = ''
             self.objective.setText("Ajoutez un projet pour commencer. Rien n'est modifié dans vos dossiers.")
             return
         project = snap.project
@@ -440,6 +440,7 @@ class DashboardView(QWidget):
             if self._draft_timer.isActive():
                 self.keep_draft()
             self._project_id = project.project_id
+            self._project_root = str(getattr(project, 'root_path', '') or '')
             self.politique.oublier()
             self.set_draft(home.saved_intent_draft)
             self._lire_politique()
