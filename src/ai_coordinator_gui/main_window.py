@@ -131,8 +131,11 @@ class MainWindow(QMainWindow):
         self.projects_view.project_opened.connect(self._open_project)
         self.catalog_view.request_prepared.connect(self._prepare_text)
         self.dashboard_view.action_prepared.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
+        # Le clic direct appartient aux huit compétences de Projet. Dans Structure,
+        # une action contextualisée (notamment la reprise) prépare une demande modifiable.
+        self.dashboard_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
+        self.structure_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
         for view in (self.dashboard_view, self.structure_view):
-            view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
             view.mission_requested.connect(self._open_mission)
         self.structure_view.reference_requested.connect(self._open_reference)
         self.structure_view.lecon_toggled.connect(self._toggle_lecon)

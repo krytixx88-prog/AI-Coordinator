@@ -1042,7 +1042,10 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_une_action_prepare_la_demande_sans_appeler_d_ia(self) -> None:
         home = self.win.dashboard_view
         self.assertEqual(len(home.action_buttons), 8)
-        home.action_buttons["code"].click()
+        # Le clic gauche lance directement ; le menu propose la préparation sans IA.
+        prepare = next(action for action in home.action_buttons["code"].actions()
+                       if action.text() == "Préparer sans lancer")
+        prepare.trigger()
         self.assertIs(self.win.stack.currentWidget(), self.view)
         self.assertTrue(self.view.idee_edit.toPlainText().startswith("Contrôler le code : "))
         self.assertEqual(self.prompts, [])
@@ -1113,6 +1116,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.agent.frame = lambda cwd, prompt: original(cwd, prompt) | {"lots": [], "method": foundations}
         structure.notice_btn.click()
         self.assertTrue(self.view.idee_edit.toPlainText().startswith("Reprendre l'existant"))
+        self.assertEqual(self.prompts, [])  # METHODE : rien n'est envoyé avant confirmation
         self.view.envoyer_btn.click()
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("éléments trouvés par leur nom", self.prompts[0])
