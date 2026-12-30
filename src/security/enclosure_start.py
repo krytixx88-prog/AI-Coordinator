@@ -66,6 +66,33 @@ const { Readable, Writable } = require("stream"), { promisify } = require("util"
 const real = { spawn: cp.spawn, spawnSync: cp.spawnSync, realpath: fs.realpathSync };
 let n = 0;
 const file = () => path.join(os.tmpdir(), "canal-" + process.pid + "-" + n++);
+// Windows libuv opens the native NUL device for ignored standard descriptors.
+// Use only fresh files in the enclosure's existing private temporary folder.
+const discard = (i, entries) => {
+  const name = file();
+  let fd = fs.openSync(name, "wx+");
+  try {
+    if (i === 0) {
+      fs.closeSync(fd); fd = undefined;
+      fd = fs.openSync(name, "r"); // empty input: immediate EOF
+    }
+    entries.push({name, fd});
+    return fd;
+  } catch (e) {
+    if (fd !== undefined) fs.closeSync(fd);
+    fs.rmSync(name, {force: true});
+    throw e;
+  }
+};
+const closeDiscarded = entries => {
+  for (const e of entries) if (e.fd !== undefined) {
+    fs.closeSync(e.fd); e.fd = undefined;
+  }
+};
+const removeDiscarded = entries => {
+  // A Windows descendant may briefly hold a file; the enclosure also cleans its temp folder.
+  for (const e of entries) try { fs.rmSync(e.name, {force: true}); } catch (_) {}
+};
 const rp = (p, o) => {
   try { return real.realpath(p, o); }
   catch (e) { if (e.code !== "EPERM" && e.code !== "EACCES") throw e; fs.accessSync(p); return path.resolve(String(p)); }
@@ -81,20 +108,34 @@ const wanted = (s) => {
 };
 cp.spawnSync = function (cmd, a, o) {
   let args; [args, o] = split(a, o);
-  const names = [], out = [null, null, null];
-  const stdio = wanted(o.stdio).map((x, i) => {
-    if (x !== "pipe") return x;
-    names[i] = file();
-    if (i === 0) fs.writeFileSync(names[i], o.input === undefined || o.input === null ? "" : o.input);
-    return fs.openSync(names[i], i === 0 ? "r" : "w+");
-  });
-  const r = real.spawnSync(cmd, args, { ...o, input: undefined, stdio });
-  names.forEach((f, i) => {
-    fs.closeSync(stdio[i]);
-    if (i) { const b = fs.readFileSync(f); out[i] = o.encoding && o.encoding !== "buffer" ? b.toString(o.encoding) : b; }
-    fs.rmSync(f, { force: true });
-  });
-  return { ...r, output: out, stdout: out[1], stderr: out[2] };
+  const names = [], out = [null, null, null], ignored = [], opened = [];
+  let r;
+  try {
+    const stdio = wanted(o.stdio).map((x, i) => {
+      if (x === "ignore" && i <= 2) return discard(i, ignored);
+      if (x !== "pipe") return x;
+      const name = file();
+      if (i === 0) {
+        fs.writeFileSync(name, o.input === undefined || o.input === null ? "" : o.input, {flag: "wx"});
+        names[i] = name;
+      }
+      const fd = fs.openSync(name, i === 0 ? "r" : "wx+");
+      names[i] = name;
+      opened[i] = fd; return fd;
+    });
+    r = real.spawnSync(cmd, args, { ...o, input: undefined, stdio });
+    opened.forEach(fd => fs.closeSync(fd));
+    opened.length = 0;
+    names.forEach((f, i) => {
+      if (i) { const b = fs.readFileSync(f); out[i] = o.encoding && o.encoding !== "buffer" ? b.toString(o.encoding) : b; }
+    });
+    return { ...r, output: out, stdout: out[1], stderr: out[2] };
+  } finally {
+    opened.forEach(fd => fs.closeSync(fd));
+    closeDiscarded(ignored);
+    removeDiscarded(ignored);
+    names.forEach(f => { try { fs.rmSync(f, { force: true }); } catch (_) {} });
+  }
 };
 const must = (r, cmd) => {
   if (r.error) throw Object.assign(r.error, r, { error: undefined });
@@ -107,16 +148,31 @@ cp.spawn = function (cmd, a, o) {
   let args; [args, o] = split(a, o);
   const kinds = wanted(o.stdio);
   if (kinds.includes("ipc")) throw new Error("Enceinte : canal entre processus Node (fork) non disponible.");
-  const names = [], streams = [];
-  const stdio = kinds.map((x, i) => {
-    if (x !== "pipe") return x;
-    if (i === 0) return "ignore";
-    names[i] = file(); return fs.openSync(names[i], "w+");
-  });
-  // Read through handles of our own: a shared one would move the place where the child writes.
-  const heard = names.map((f) => fs.openSync(f, "r"));
-  const child = real.spawn(cmd, args, { ...o, stdio });
-  names.forEach((f, i) => fs.closeSync(stdio[i]));
+  const names = [], streams = [], ignored = [], opened = [], heard = [];
+  let child;
+  try {
+    const stdio = kinds.map((x, i) => {
+      if (i <= 2 && (x === "ignore" || (i === 0 && x === "pipe"))) return discard(i, ignored);
+      if (x !== "pipe") return x;
+      const name = file();
+      const fd = fs.openSync(name, "wx+");
+      names[i] = name;
+      opened[i] = fd; return fd;
+    });
+    // Read through handles of our own: a shared one would move the place where the child writes.
+    names.forEach((f, i) => { heard[i] = fs.openSync(f, "r"); });
+    child = real.spawn(cmd, args, { ...o, stdio });
+  } catch (e) {
+    heard.forEach(fd => fs.closeSync(fd));
+    throw e;
+  } finally {
+    opened.forEach(fd => fs.closeSync(fd));
+    closeDiscarded(ignored);
+    if (!child) {
+      removeDiscarded(ignored);
+      names.forEach(f => { try { fs.rmSync(f, {force: true}); } catch (_) {} });
+    }
+  }
   let over = false;
   names.forEach((f, i) => {
     let at = 0, live = true;
@@ -141,6 +197,7 @@ cp.spawn = function (cmd, a, o) {
   child.emit = function (ev, ...r) {
     if (ev === "exit" || ev === "error") over = true;
     if (ev !== "close") return emit.call(child, ev, ...r);
+    removeDiscarded(ignored);
     const waited = streams.filter((x) => !x.readableEnded && x.readableFlowing !== null);
     let left = waited.length;
     if (!left) return emit.call(child, ev, ...r);

@@ -118,7 +118,11 @@ def test_children():
     assert subprocess.run(['git', 'log', '--oneline'], capture_output=True).stdout
 ''')
     result = run(root, sys.executable, '-m', 'pytest', '-q')
-    assert result['status'] == 'passed', result['output']
+    if result['status'] != 'passed':
+        # No repository read is needed for --version: distinguish native startup from
+        # a failure of the Python child-process path. Do not mask the original failure.
+        diagnostic = run(root, 'git', '--version')
+        pytest.fail(result['output'] + '\nGit direct (--version): ' + diagnostic['status'] + '\n' + diagnostic['output'])
 
 
 @NODE
@@ -128,12 +132,15 @@ def test_node_tests_without_package_json_are_found_and_run(tmp_path):
     root = project(tmp_path, cli_js="process.stdin.on('data', d => { console.log('recu ' + d); process.exit(3); })", **{'test__a.test_js': r'''
 const t = require('node:test'), A = require('assert'), cp = require('child_process'), fs = require('fs');
 t('enfants', async () => {
+  console.error('DIAG Node: spawnSync with input');
   const r = cp.spawnSync(process.execPath, ['cli.js'], { input: 'été', encoding: 'utf8' });
   A.equal(r.stdout, 'recu été\n'); A.equal(r.status, 3);
   A.equal(cp.execFileSync(process.execPath, ['-e', 'console.log(1)']).toString(), '1\n');
   A.throws(() => cp.execSync('exit 2'), e => e.status === 2);
+  console.error('DIAG Node: spawn async');
   const c = cp.spawn(process.execPath, ['-e', 'console.log(5);process.exit(4)']); let s = '';
   c.stdout.on('data', d => s += d); A.equal(await new Promise(f => c.on('close', f)), 4); A.equal(s, '5\n');
+  console.error('DIAG Node: exec with shell');
   A.equal((await require('util').promisify(cp.exec)('echo oui')).stdout.trim(), 'oui');
 });
 t('dehors', () => { A.throws(() => fs.readFileSync(SECRET)); A.notEqual(cp.spawnSync('cmd', ['/c', 'type', SECRET]).status, 0); });
@@ -159,9 +166,11 @@ def test_installed_packages_are_lent_read_only_and_a_build_comes_before_the_test
     commands = detect_commands(root)
     assert [c[1:] for c in commands] == [['run', 'build'], ['test']]
     results = run_commands(root, [(c, None) for c in commands], threading.Event(), limit=60)
-    assert [r['status'] for r in results] == ['passed', 'passed'], '\n'.join(
-        f"{r['command']}: {r['status']}\n{r['output']}" for r in results
-    )
+    if [r['status'] for r in results] != ['passed', 'passed']:
+        # Probe versions only on failure, using the same real enclosure.
+        diagnostic = [run(root, 'node', '--version'), run(root, commands[0][0], '--version')]
+        pytest.fail('\n'.join(f"{r['command']}: {r['status']}\n{r['output']}"
+                              for r in [*results, *diagnostic]))
     assert 'PERCEE' not in results[0]['output'] and package.read_text() == 'module.exports=7'
     kept = root / 'node_modules' if enclosure.mxc.enabled() else enclosure.mirror(root / 'node_modules')      # what was lent
     assert (kept / 'un-paquet/index.js').read_text() == 'module.exports=7'     # the link was removed, not followed
