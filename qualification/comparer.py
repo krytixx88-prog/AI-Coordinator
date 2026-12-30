@@ -270,7 +270,21 @@ def main():
     parser.add_argument('sortie', type=Path, nargs='?', help='dossier neuf, hors du projet')
     parser.add_argument('--projet', type=Path, default=RACINE)
     parser.add_argument('--commit', default='HEAD')
+    parser.add_argument('--relais-s4', nargs='?', const=0, type=int, help='Suivre une validation GitHub du HEAD de ce dépôt')
+    parser.add_argument('--attente-s', type=int, default=int(OBJECTIF_S), help='Délai de file avant relais')
     a = parser.parse_args()
+    if a.relais_s4 is not None:
+        import sqlite3
+        from s4_relais import relay
+        if a.sortie or a.projet != RACINE or a.commit != 'HEAD':
+            parser.error('Le relais utilise le HEAD local et son dossier de preuves dédié.')
+        try:
+            result = relay(sys.modules[__name__], a.relais_s4, a.attente_s)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError, KeyError) as exc:
+            print(f'Relais indisponible ({type(exc).__name__}). Aucun succès déduit.')
+            return 2
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result.get('resultat', result['etat']) in ('local_reussi', 'github_success') else 2
     sortie = a.sortie or SORTIE / f'comparaison-{datetime.now():%Y%m%d-%H%M%S}'
     try:
         resume = comparer(a.projet, sortie, a.commit)
