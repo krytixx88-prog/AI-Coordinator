@@ -6,7 +6,7 @@ La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots
 
 | Proposition | Point de départ sur 09406bd | Preuve à obtenir dans le lot existant |
 |---|---|---|
-| Mémoire collective | G3, EpisodeStore et rappel local par projet | Enregistrement automatique à la livraison et relecture testés en simulation. Vérifier la réutilisation par un autre agent en usage réel. |
+| Mémoire collective | G3, EpisodeStore et rappel local par projet | Enregistrement puis rappel automatique entre deux missions testés en simulation. Vérifier la réutilisation par un autre agent en usage réel. |
 | Décomposition adaptative | G1/S2c, _split du moteur | Retirer une ressource en cours de lot. Replanifier le reste et vérifier la couverture des exigences après réunion. |
 | Laboratoire autonome | S4, I5–I7 et qualification/comparer.py pour les tests | Transposer la comparaison à deux corrections en copies isolées, mêmes entrées et contrôles cachés. Conserver la référence si le gain est incertain. |
 | Anticipation | G3, analyse d’impact du [plan adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md) | Rejouer les alertes sur des versions antérieures et compter défauts manqués et fausses alertes avant tout effet sur le choix des tests. |
@@ -18,7 +18,13 @@ La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots
 
 Le moteur principal enregistre la dernière correction après livraison normale, avec contrôle indépendant favorable et résultat pytest positif sur la même révision. La preuve repose sur un défaut bloquant du contrôle précédent lié au fichier ou une commande en échec sur le code puis réussie avec une seule cible hors tests. Les livraisons forcées suivent une autre voie. Les cas ambigus restent hors mémoire. Le parcours d’audit conserve son écriture explicite.
 
-La base locale conserve la cible, la nature du défaut ou une empreinte des tests, les références Git avant/après et le modèle ou l’agent. Aucun code ni journal brut ajouté par ce parcours. Les variantes automatiques distinguent les révisions Git, même si deux solutions sont équivalentes. Une base indisponible entraîne un signalement sans bloquer la livraison. Aucun rejeu automatique de l’historique, aucune injection supplémentaire dans les consignes ni changement de notation des IA.
+La base locale conserve la cible, la nature du défaut ou une empreinte des tests, les références Git avant/après et le modèle ou l’agent. Aucun code ni journal brut ajouté par ce parcours. Les variantes automatiques distinguent les révisions Git, même si deux solutions sont équivalentes. Une base indisponible entraîne un signalement sans bloquer la livraison. Aucun rejeu de code ni changement de notation des IA.
+
+### Rappel automatique en développement
+
+Pour chaque lot en écriture, consulter la mémoire du projet en lecture seule sur les 32 premiers chemins distincts prévus. Examiner les 16 correspondances récentes, vérifier au plus trois fichiers dans Git et retenir au plus deux rappels. La dernière modification du fichier dans la branche de travail doit correspondre à la correction et à son parent. Une modification ultérieure invalide le rappel. La consigne reçoit seulement le chemin prévu, la révision courte et un conseil prédéfini. Les anciennes réponses et le code restent locaux. Le contrôle indépendant ne reçoit pas ce rappel. En cas de manque de place, de base absente ou d’erreur de lecture, la mission continue sans rappel. Aucun appel IA ajouté.
+
+Validation locale du rappel sur la base 865e8d4 dans les mêmes conditions que ci-dessous, 54 tests réussis. Deux missions avec Git et SQLite réels, agents et vérifications simulés. Rappel observé dans la demande au second développeur, puis invalidé après modification. Aucun gain de quota ou de durée mesuré.
 
 ### Diagnostic local de récurrence
 

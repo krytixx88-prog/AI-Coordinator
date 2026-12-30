@@ -2918,9 +2918,16 @@ class Orchestrator:
         notes = [{'lot': s['lot'], 'titre': s['title'], 'résultat': clip(
             (s['detail'] or {}).get('text', ''), 20000 if s['lot'] in base_lots else NOTE_CHARS)}
                  for s in done if 'avec' not in (s['detail'] or {})]
-        prompt = ((BUILD_RULES if spec['changes_files'] else ANALYSIS_RULES)
-                  # Its own lot is in ``etape``; of the others, the title says whose work it is.
-                  + self._brief(payload | {'lots': [lot_title(lot) for lot in payload['lots']]}, etape=spec, etapes_terminees=notes))
+        brief = payload | {'lots': [lot_title(lot) for lot in payload['lots']]}
+        rules = BUILD_RULES if spec['changes_files'] else ANALYSIS_RULES
+        prompt = rules + self._brief(brief, etape=spec, etapes_terminees=notes)
+        # Leave room for local formatting. A reminder must not displace task instructions.
+        if spec['changes_files'] and len(prompt) < 10500:
+            hints = _prior_fixes(run['root'], folder, spec['files'])
+            if hints:
+                enriched = rules + self._brief(brief, etape=spec, etapes_terminees=notes, **hints)
+                if len(enriched) <= 10500:
+                    prompt = enriched
         level = needed(spec, tested=bool(run['commands']))
         with self._running(step):
             self._mission(run, spec['lot'], 'running')
@@ -4949,6 +4956,60 @@ class Orchestrator:
         lines += ['', '<details>', '<summary>Étapes, fichiers et résumés des agents</summary>', '', *details,
                   '', '</details>']
         return redact_secrets('\n'.join(lines)) + '\n'
+
+
+def _prior_fixes(root, cwd, files):
+    """Match only the last committed change to an explicitly planned file."""
+    from contextlib import closing
+    from local_history import folder
+
+    try:
+        path = folder(root) / 'episodes.sqlite'
+        if not path.is_file():
+            return {}
+        targets = list(dict.fromkeys(f.replace('\\', '/') for f in files))[:32]
+        targets = [f for f in targets if re.fullmatch(r'[\w./ -]{1,160}', f)
+                   and not f.startswith('/') and '..' not in f.split('/') and not protected(f)]
+        if not targets:
+            return {}
+        marks = ','.join('?' for _ in targets)
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.05)) as db:
+            db.execute('PRAGMA trusted_schema=OFF')
+            rows = db.execute(
+                'SELECT target_relpath, error_signature, anti_pattern, validated_fix '
+                'FROM validated_episodes WHERE target_relpath IN (' + marks + ') '
+                "AND validated_fix LIKE 'Correction Git %' ORDER BY id DESC LIMIT 16", targets).fetchall()
+        advice = {'securite': 'revérifier les protections', 'perte': 'vérifier la conservation des données',
+                  'resultat_faux': 'vérifier le résultat sur un cas limite',
+                  'demande_non_tenue': 'recontrôler les critères demandés',
+                  'regression': 'préserver le comportement corrigé', 'autre': 'vérifier la correction antérieure'}
+        hints, seen = [], set()
+        for name, signature, before, after in rows:
+            if name in seen:
+                continue
+            if re.fullmatch(r'Régression pytest [0-9a-f]{64}', signature):
+                check = 'préserver le correctif et vérifier les tests pytest liés'
+            else:
+                check = next((advice[k] for k in signature.split() if k in advice), None)
+            if not check or not re.fullmatch(r'Correction Git [0-9a-f]{40}(?:[0-9a-f]{24})?', after):
+                continue
+            if len(seen) >= 3:
+                break
+            seen.add(name)
+            # A different branch, subsequent edit or revert invalidates the hint.
+            log = subprocess.run(
+                ['git', *prefix(cwd), '--literal-pathspecs', 'log', '-1', '--format=%H %P',
+                 '--no-show-signature', '--', name], capture_output=True, timeout=0.5,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            pair = log.stdout.decode('ascii').split()
+            if log.returncode or len(pair) != 2 or after != 'Correction Git ' + pair[0] or before != 'Avant ' + pair[1]:
+                continue
+            hints.append({'fichier': name, 'revision': pair[0][:12], 'point_de_vigilance': check})
+            if len(hints) == 2:
+                break
+        return {'rappels_a_verifier': hints} if hints else {}
+    except (OSError, sqlite3.Error, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        return {}
 
 
 def _episodic_context(project_root, objective_text):

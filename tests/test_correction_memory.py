@@ -112,3 +112,82 @@ def test_atomic_replay(evidence):
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(lambda _: orchestrator._record_verified_episode(run, step), range(2)))
     assert local_history.skill_report(path)['episodes'] == 1
+
+
+def test_reuse_on_next_mission(world, monkeypatch):
+    import json
+
+    monkeypatch.setattr(local_history, 'HOME', world.tmp / 'memoire')
+    builds = iter([bad, good])
+    first, key = world(Scripted('dev', build=lambda c, p: next(builds)(c, p)), Scripted('reviewer'))
+
+    def checks(chain):
+        def verify(run, *args):
+            ok = 'a + b' in (chain._repo(run['id']) / 'calc.py').read_text()
+            names = [] if ok else ['test_calc.py::test_add']
+            return [dict(command='pytest', status='passed' if ok else 'failed',
+                         output='1 passed in 0.02s' if ok else '1 failed in 0.02s',
+                         failed=names, nouveaux=names, duration_s=0.02)]
+        monkeypatch.setattr(chain, '_readiness', lambda *args: [])
+        monkeypatch.setattr(chain, '_verify', verify)
+
+    checks(first)
+    assert first.execute(key) == 'delivered', world.runs.run(key)['message']
+    root = world.root
+    assert not orchestrator._prior_fixes(root, root, ['calc.py'])
+    first.integrate(key)
+    assert not orchestrator._prior_fixes(root, root, ['other.py'])
+    assert not orchestrator._prior_fixes(world.tmp, root, ['calc.py'])
+    seen = []
+
+    def build(cwd, prompt):
+        seen.append(json.loads(prompt.split('--- DONNÉES ---\n')[1]))
+        (cwd / 'calc.py').write_text('def add(a, b):\n    return (a + b)\n')
+
+    dev = Scripted('other', build=build)
+    second, next_key = world(dev, Scripted('reviewer'))
+    checks(second)
+    assert second.execute(next_key) == 'delivered', world.runs.run(next_key)['message']
+    assert dev.calls.count('write') == 1
+    hints = seen[0]['rappels_a_verifier']
+    assert len(hints) == 1 and hints[0]['revision'] == world.runs.run(key)['head_sha'][:12]
+    assert 'pytest' in hints[0]['point_de_vigilance']
+    second.integrate(next_key)
+    assert not orchestrator._prior_fixes(root, root, ['calc.py'])
+
+
+def test_memory_unavailable_or_legacy(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_history, 'HOME', tmp_path / 'memoire')
+    path = local_history.folder(tmp_path) / 'episodes.sqlite'
+    assert not orchestrator._prior_fixes(tmp_path, tmp_path, ['calc.py'])
+    assert not path.exists()
+    local_history.EpisodeStore(path).record_validated_fix('calc.py', 'secret', '', 'legacy', 'model')
+    assert not orchestrator._prior_fixes(tmp_path, tmp_path, ['calc.py'])
+    broken = local_history.folder(tmp_path / 'other') / 'episodes.sqlite'
+    broken.parent.mkdir()
+    broken.write_bytes(b'bad')
+    assert not orchestrator._prior_fixes(tmp_path / 'other', tmp_path, ['calc.py'])
+
+
+def test_recall_limit_and_no_raw_content(tmp_path, monkeypatch):
+    from test_orchestrator import sh
+
+    monkeypatch.setattr(local_history, 'HOME', tmp_path / 'history')
+    root = tmp_path / 'repo'
+    root.mkdir()
+    sh(root, 'init')
+    sh(root, 'commit', '--allow-empty', '-m', 'base')
+    base = sh(root, 'rev-parse', 'HEAD')
+    files = ['a.py', 'b.py', 'c.py']
+    for name in files:
+        (root / name).write_text('pass')
+    sh(root, 'add', '--', *files)
+    sh(root, 'commit', '-m', 'fix')
+    head = sh(root, 'rev-parse', 'HEAD')
+    store = local_history.EpisodeStore(local_history.folder(root) / 'episodes.sqlite')
+    for name in files:
+        store.record_validated_fix(name, 'resultat_faux SECRET', 'Avant ' + base, 'Correction Git ' + head, 'SECRET')
+    hints = orchestrator._prior_fixes(root, root, files)['rappels_a_verifier']
+    assert len(hints) == 2 and 'SECRET' not in str(hints)
+    assert all('limite' in h['point_de_vigilance'] for h in hints)
+    assert not orchestrator._prior_fixes(root, root, ['../a.py', '.env', '*'])
