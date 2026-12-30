@@ -3868,15 +3868,26 @@ class Orchestrator:
     def _sound(self, run_id, review, payload):
         """Keep only demonstrated defects; never let an unread criterion pass as met."""
         repo, issues = self._repo(run_id), []
-        difference = None
+        tracked = removed = None
         for issue in review['issues']:
-            path = issue['file'].strip().replace('\\', '/').split(':')[0]
-            known = bool(path) and (repo / path).exists()
-            if path and not known:
-                # Only this review of this revision. Never reuse across a correction.
-                if difference is None:
-                    difference = self._diff(self.runs.run(run_id))
-                known = path in difference
+            # A file reference is proof of provenance only if it names an exact
+            # path in this revision (or an actual removal from its base). Never
+            # use filesystem existence outside the project or a substring of a
+            # diff as evidence for a paid correction.
+            raw_path = issue['file'].strip().replace('\\', '/')
+            path = _relative(repo, re.sub(r':\d+(?::\d+)?$', '', raw_path))
+            known = False
+            if path:
+                if tracked is None:
+                    run = self.runs.run(run_id)
+                    tracked = set(self._git(repo, 'ls-tree', '-r', '--name-only', '-z',
+                                            run['head_sha']).split('\0')) - {''}
+                known = path in tracked
+                if not known:
+                    if removed is None:
+                        removed = set(self._git(repo, 'diff', '--name-only', '-z', '--no-renames',
+                                                '--diff-filter=D', run['base_sha'], run['head_sha'], '--').split('\0')) - {''}
+                    known = path in removed
             proven = known and bool(issue['evidence'].strip())
             # Worth paying for only when somebody can do it again, in an ordinary use, and it costs the user something.
             real = issue['usage'] and all(issue[k].strip() for k in ('reproduction', 'consequence'))

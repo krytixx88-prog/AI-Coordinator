@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N14 : contrôler la provenance exacte des constats
+
+- Quatre cas reproduits : un fichier seulement mentionné dans le diff, un fichier local non suivi, un chemin relatif qui sort du projet et un fichier absolu extérieur étaient acceptés comme preuve d'un défaut bloquant et déclenchaient potentiellement une correction payante.
+- Réutiliser Git en lecture : nom exact dans l'arbre de la révision contrôlée ou fichier effectivement supprimé depuis la base. Normaliser seulement le chemin interne et le suffixe de ligne ; ne pas consulter un fichier extérieur ni prendre une mention textuelle pour une preuve. Les constats non démontrés restent des remarques non corrigeables, les défauts établis et les protections gardent leurs règles. Deux témoins positifs : fichier supprimé/présent et chemin absolu interne correctement ramené au projet.
+- Comparaison **318 identifiants** (230 réussis, 79 échecs, 2 erreurs, 7 ignorés avant ; 234 réussis, 75 échecs, 2 erreurs, 7 ignorés après) : exactement quatre améliorations, aucune autre divergence. 6/6 contrôles spécifiques, mini-dépôts Git réels ; les échecs Windows natifs non testables sous Linux ne sont pas déclarés validés. Pas d'appel IA réel, aucune modification de l'enceinte/du chantier G3. N13 Windows en cours, N14 à vérifier au prochain jalon ciblé.
+
 ## Nuit 31 décembre — lot P0-N13 : contrôle exhaustif des critères approuvés
 
 - L'exactitude du contrôle était déduite du nombre de critères renvoyés, et les absents rapprochés par sous-chaîne insensible à la casse. Huit contre-exemples : critère répété, inventé, inversé (autoriser/ne pas autoriser), nom sensible à la casse, correction hors cadrage, doublon contradictoire, texte restitué différent et preuve manquante masquée dans le message de livraison.
