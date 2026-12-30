@@ -136,3 +136,14 @@ _LOCAL_EDITS_SCHEMA = {
         "no_changes": {"type": "boolean"},
     },
 }
+
+
+def _is_local_no_changes(text: str) -> bool:
+    """Return True when a local model explicitly confirms via JSON schema that no edits are needed."""
+    if not text or "{" not in text:
+        return False
+    try:
+        data = json.loads(text[text.find("{"):text.rfind("}") + 1])
+        return isinstance(data, dict) and data.get("no_changes") is True and not (data.get("edits") or [])
+    except Exception:
+        return False
