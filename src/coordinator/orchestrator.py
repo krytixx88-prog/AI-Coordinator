@@ -2973,7 +2973,15 @@ class Orchestrator:
         if not (refused.spoilt and len(planned) > 1 or absent):      # one file cannot be cut: asked once, never more
             raise refused
         self._reset(folder, base)
-        parts = self._replan(run_id, step, spec, folder, control, planned)
+        parts = None
+        if refused.spoilt and not absent and not SENSITIVE.search(spec['title'] + ' ' + spec['instructions']):
+            writers = self.pool.eligible(write=True, level=level, gratuit=self._voeu(self.runs.run(run_id))[0])
+            if writers and all(getattr(agent, 'local', False) for agent in writers):
+                parts = _local_parts(folder, planned)
+                if parts:
+                    self.runs.event(run_id, 'Découpage local selon les imports du lot, sans appel au planificateur.')
+        local_cut = bool(parts)
+        parts = parts or self._replan(run_id, step, spec, folder, control, planned)
         if absent:
             tested = bool(self.runs.run(run_id)['commands'])
             if not parts or any(needed(p, tested=tested) >= level for p in parts):
@@ -2995,6 +3003,8 @@ class Orchestrator:
                     level=wanted, partial=lambda: self._partial(folder),
                     check=lambda _: changed.extend(self._changes(folder)),
                     reset=lambda: self._reset(folder, start))
+                if local_cut and not set(changed).issubset(part['files']):
+                    raise Suspended('Découpage local annulé : modification hors du groupe prévu.')
                 self._commit(folder, changed, f'partie {number}', normalized=True)
                 files.extend(f for f in changed if f not in files)
                 texts.append(result.text)
@@ -4958,6 +4968,52 @@ class Orchestrator:
         return redact_secrets('\n'.join(lines)) + '\n'
 
 
+def _lot_users(cwd, names):
+    """Bounded, advisory graph of imports within the lot only. No project execution."""
+    files = set(names)
+    if not 2 <= len(files) <= 32 or len(files) != len(names):
+        return {}
+    users = {name: set() for name in names}
+    remaining = READ_LIMIT
+    try:
+        for name in names:
+            if (not re.fullmatch(r'[\w./ -]+\.py', name) or name.startswith('/')
+                    or '..' in name.split('/') or protected(name) or through_link(cwd, name)):
+                return {}
+            path = Path(cwd) / name
+            if not path.is_file() or path.stat().st_size > remaining:
+                return {}
+            with path.open('rb') as source:
+                data = source.read(remaining + 1)
+            remaining -= len(data)
+            if remaining < 0:
+                return {}
+            for dep in _targets(files, name, _imports(data.decode('utf-8-sig'))):
+                users[dep].add(name)
+    except (OSError, ValueError, RecursionError, RuntimeError):
+        return {}
+    return users
+
+
+def _local_parts(cwd, planned):
+    """Keep connected files together, including cycles. Preserve the plan's order."""
+    graph = _lot_users(cwd, planned)
+    if not graph:
+        return None
+    for name, users in graph.items():
+        for user in users:
+            graph[user].add(name)
+    covered, parts = set(), []
+    for name in planned:
+        if name in covered:
+            continue
+        component = _reach(graph, [name])
+        covered.update(component)
+        parts.append({'files': [f for f in planned if f in component],
+                      'instructions': 'Traite uniquement ce groupe. Préserve les interfaces avec les autres fichiers.'})
+    return parts if 2 <= len(parts) <= MAX_PIECES else None
+
+
 def _prior_fixes(root, cwd, files):
     """Match only the last committed change to an explicitly planned file."""
     from contextlib import closing
@@ -4998,16 +5054,33 @@ def _prior_fixes(root, cwd, files):
             seen.add(name)
             # A different branch, subsequent edit or revert invalidates the hint.
             log = subprocess.run(
-                ['git', *prefix(cwd), '--literal-pathspecs', 'log', '-1', '--format=%H %P',
+                ['git', *prefix(cwd), '--literal-pathspecs', 'log', '-2', '--format=%H %P',
                  '--no-show-signature', '--', name], capture_output=True, timeout=0.5,
+                env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_TERMINAL_PROMPT': '0'},
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            pair = log.stdout.decode('ascii').split()
+            revisions = log.stdout.decode('ascii').splitlines()
+            pair = revisions[0].split() if revisions else []
             if log.returncode or len(pair) != 2 or after != 'Correction Git ' + pair[0] or before != 'Avant ' + pair[1]:
                 continue
             hints.append({'fichier': name, 'revision': pair[0][:12], 'point_de_vigilance': check})
+            # Require two different, consecutive changes with matching evidence.
+            previous = revisions[1].split() if len(revisions) > 1 else []
+            if (len(previous) == 2 and previous[0] != pair[0] and
+                    (name, signature, 'Avant ' + previous[1], 'Correction Git ' + previous[0]) in rows):
+                hints[-1]['procedure'] = [
+                    'Reproduire le défaut récurrent sur un cas minimal avant modification.',
+                    check.capitalize() + '.',
+                    'Rejouer le cas et contrôler les appelants avant livraison.']
             if len(hints) == 2:
                 break
-        return {'rappels_a_verifier': hints} if hints else {}
+        if hints:
+            users = _lot_users(cwd, targets)
+            for hint in hints:
+                affected = list(_reach(users, [hint['fichier']]))[1:]
+                if affected:
+                    hint['impact_possible_dans_le_lot'] = affected[:4]
+            return {'rappels_a_verifier': hints}
+        return {}
     except (OSError, sqlite3.Error, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
         return {}
 

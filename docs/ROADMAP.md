@@ -26,6 +26,13 @@ Pour chaque lot en écriture, consulter la mémoire du projet en lecture seule s
 
 Validation locale du rappel sur la base 865e8d4 dans les mêmes conditions que ci-dessous, 54 tests réussis. Deux missions avec Git et SQLite réels, agents et vérifications simulés. Rappel observé dans la demande au second développeur, puis invalidé après modification. Aucun gain de quota ou de durée mesuré.
 
+### G3, S2c et S4 — adaptation locale
+
+- Deux corrections successives de même signature sur un chemin, chacune reliée à sa révision Git et à son parent, ajoutent une procédure de vérification au rappel existant. Les répétitions d’une même livraison ne comptent pas. Il s’agit d’une consigne, sans exécution de script issu de la mémoire.
+- Le graphe des imports Python du lot signale jusqu’à quatre appelants directs ou indirects par rappel. Les imports dynamiques et les fichiers hors lot peuvent échapper à cette analyse. Aucun test retiré sur cette base.
+- Après une tentative inutilisable, si tous les auteurs admissibles sont locaux, le moteur peut éviter un appel au planificateur en regroupant les fichiers Python liés, cycles compris. Deux à quatre groupes, même niveau requis, contrôle du périmètre et retour en arrière en cas de sortie du groupe. Les lots sensibles ou incertains suivent le parcours existant. Le graphe est borné à 32 fichiers et au budget de lecture existant.
+- Base 505c861, Linux Python 3.12, mêmes limites que le contrôle précédent. 58 tests ciblés réussis dont quatre cas dans test_g3_adaptation.py avec Git et SQLite réels et appels simulés. Gain réel et qualification Windows/MXC à confirmer.
+
 ### Diagnostic local de récurrence
 
 Depuis les sources, lancer `python src/core/local_history.py "chemin du projet"`. La commande lit les épisodes du seul projet. Un historique absent ou illisible produit une erreur. Zéro épisode indique un manque de données. Le rapport affiche le total et les signatures présentes sur plusieurs chemins, par identifiant du premier épisode, sans texte de correction. Plusieurs variantes appellent une comparaison. Une valeur potentiellement tronquée exige un retour à la source. Une variante unique reste à tester en isolation. Deux chemins ne prouvent ni deux missions indépendantes ni la validité d’une solution. Aucun script généré, exécuté ou partagé.
