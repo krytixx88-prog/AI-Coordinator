@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N16 : D65/S5, couverture des exigences non ambiguë
+
+- Cinq contre-exemples : un préfixe de lot, règle ou suite invalide, une partie de lot n°0, ainsi qu'une couverture contradictoire (« entièrement traité » et « reste partiel ») pouvaient masquer une exigence entière ou ne garder qu'un fragment.
+- Contrôler exactement la syntaxe et les identifiants de lot existants ; les lignes ambiguës ne prouvent pas la couverture. Les doublons identiques se résolvent sans travail supplémentaire ; en cas de contradiction, conserver l'exigence entière pour la suite avec une remarque explicite. Une couverture absente de bout en bout garde l'avertissement historique, sans prétendre qu'elle est démontrée.
+- Comparaison **133 identifiants**, 128 réussis + 5 échecs avant ; **133/133 après**. Sept cas nouveaux (dont deux témoins positifs inchangés), suites cadrage/fondations/Ollama contexte. Aucun appel IA externe. N16 et N15 à regrouper avec N14 lors du prochain jalon Windows ciblé.
+
 ## Nuit 31 décembre — lot P0-N15 : D68, limiter la synthèse aux sources effectivement prouvées
 
 - Quatre cas reproduits : une réponse non fractionnée rejetée pour identifiant source inconnu n'était pas comptée comme rejetée ; une synthèse avec snapshot pouvait ajouter un S-ID inexistant, un fichier pourtant absent des lots lus ou un S-ID d'un lot sans preuve pertinente, et produire un plan exécutable.

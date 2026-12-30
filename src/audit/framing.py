@@ -193,24 +193,43 @@ def suivre(payload, coverage):
     demandes, etapes = payload['requirements'], len(payload['lots'])
     if not demandes or not etapes:
         return [], []
-    vus, suites, notes = set(), [], []
+    decisions, suites, notes = {}, [], []
     for line in coverage:
         parts = [p.strip() for p in line.split('|', 2)]
         numero = re.fullmatch(r'(?:E|R)?(\d+)', parts[0], re.I)
         if numero is None or len(parts) < 2 or not 1 <= int(numero[1]) <= len(demandes):
             continue
         n, genre = int(numero[1]), parts[1].lower()
-        cites = [int(x) for x in re.findall(r'\d+', genre)]
         reste = parts[2].replace('|', '/') if len(parts) == 3 else ''
-        if genre.startswith('suite') or genre.startswith('partie') and cites and max(cites) <= etapes:
-            vus.add(n)
-            suites.append(reste or demandes[n - 1])
-        elif genre.startswith(('règle', 'regle')) or genre.startswith('lot') and cites and 1 <= min(cites) and max(cites) <= etapes:
-            vus.add(n)
-    if not vus:
+        decision = None
+        if genre == 'suite':
+            decision = ('suite', (), reste or demandes[n - 1])
+        elif genre in ('règle', 'regle') and not reste:
+            decision = ('règle', (), '')
+        elif lots := re.fullmatch(r'lot\s+(\d+(?:\s*,\s*\d+)*)', genre):
+            cites = tuple(sorted(set(int(x) for x in re.findall(r'\d+', lots[1]))))
+            if 1 <= min(cites) and max(cites) <= etapes and not reste:
+                decision = ('lot', cites, '')
+        elif partie := re.fullmatch(r'partie\s+(\d+)', genre):
+            cite = int(partie[1])
+            if 1 <= cite <= etapes:
+                decision = ('partie', (cite,), reste or demandes[n - 1])
+        if decision is not None:
+            decisions.setdefault(n, set()).add(decision)
+    if not decisions:
         return [], ['L’IA n’a pas dit quelle étape répond à chaque exigence : à vérifier avant de valider.']
+    # Preserve the established ordering for the route, but do not infer full
+    # coverage from a malformed row or two inconsistent decisions.
+    for n, alternatives in decisions.items():
+        if len(alternatives) != 1:
+            suites.append(demandes[n - 1])
+            notes.append(f'Couverture contradictoire, exigence à vérifier et conservée : {demandes[n - 1][:160]}')
+            continue
+        genre, _, reste = next(iter(alternatives))
+        if genre in ('partie', 'suite'):
+            suites.append(reste)
     for n, texte in enumerate(demandes, 1):
-        if n not in vus:
+        if n not in decisions:
             suites.append(texte)
             notes.append(f'Exigence sans étape, gardée pour une mission suivante : {texte[:160]}')
     suites = list(dict.fromkeys(' '.join(s.replace('|', '/').split()) for s in suites))

@@ -225,3 +225,33 @@ def test_d68_rejected_call_is_marked_in_the_same_pending_ledger(world):
     proofs = list((Path(world.store.path).parent / 'rejets-cadrage' / str(world.project)).glob('*.json'))
     assert len(proofs) == 1 and 'PRIVATE' not in proofs[0].read_text(encoding='utf-8')
     assert world.runs.pending_framing_costs(world.project)['rejetes'] == 1
+
+
+@pytest.mark.parametrize('bad', [
+    '2 | lot 1 sans preuve',
+    '2 | règle inventée',
+    '2 | partie 0 | Fragment non justifié',
+    '2 | partie 1 et 99 | Fragment non justifié',
+    '2 | suite inventée | Fragment non justifié',
+])
+def test_malformed_requirement_coverage_does_not_hide_uncovered_requirement(bad):
+    from framing import suivre
+    payload = {'requirements': ['Exporter CSV', 'Préserver chaque accent'], 'lots': ['A']}
+    lines, notes = suivre(payload, ['1 | lot 1', bad])
+    assert lines == ['route | ajouter | - | Reste à faire : Préserver chaque accent']
+    assert len(notes) == 1 and 'Préserver chaque accent' in notes[0]
+
+
+def test_conflicting_requirement_coverage_keeps_entire_requirement_for_review():
+    from framing import suivre
+    payload = {'requirements': ['Exporter CSV', 'Préserver chaque accent'], 'lots': ['A']}
+    lines, notes = suivre(payload, ['1 | lot 1', '2 | lot 1', '2 | suite | Un accent rare'])
+    assert lines == ['route | ajouter | - | Reste à faire : Préserver chaque accent']
+    assert len(notes) == 1 and 'contradictoire' in notes[0] and 'Préserver chaque accent' in notes[0]
+
+
+def test_identical_requirement_coverage_duplicates_do_not_create_more_work():
+    from framing import suivre
+    payload = {'requirements': ['Exporter CSV', 'Préserver chaque accent'], 'lots': ['A', 'B']}
+    lines, notes = suivre(payload, ['1 | lot 1,2', '1 | lot 1, 2', '2 | suite | Accents'])
+    assert lines == ['route | ajouter | - | Reste à faire : Accents'] and not notes
