@@ -1,8 +1,5 @@
 """Rubrique « Santé du projet » : prête, non raccordée."""
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -11,7 +8,6 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from health import report
-from ai_coordinator_paths import pythonpath
 
 ROOT = Path(__file__).resolve().parents[1]
 

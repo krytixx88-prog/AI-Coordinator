@@ -23,7 +23,8 @@ from ..theme import PALETTE, presentation, sens_situation
 from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.health_row import HealthRow
-from ..workers.task_runner import TaskRunner
+from pathlib import Path
+from ..workers import TaskRunner
 from ..widgets.facts import TEINTES, longueur, poser_etat
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse
