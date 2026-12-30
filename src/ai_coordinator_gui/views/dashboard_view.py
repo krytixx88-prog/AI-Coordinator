@@ -431,8 +431,9 @@ class DashboardView(QWidget):
         project = snap.project
         self._description = project.description
         branch = project.git_branch or snap.validation.branch
+        self._project_root = str(project.root_path or project.location or "")
         self.hero_subtitle.setText("  ·  ".join(filter(None, (
-            branch, project.root_path or project.location))))
+            branch, self._project_root))))
         self.branch_mark.setVisible(bool(branch))
         if project.project_id != self._project_id:
             if self._draft_timer.isActive():
@@ -629,7 +630,10 @@ class DashboardView(QWidget):
             self.hero_subtitle.text().split("·")[-1].strip(),
         ]
         path_text = next((c for c in candidates if c and Path(c).is_dir()), "")
-        if not path_text or self._health_runner.busy():
+        if self._health_runner.busy():
+            return
+        if not path_text:
+            self.health_row.set_title("Santé du projet", meta="dossier du projet introuvable", meta_color=PALETTE["status_alert"])
             return
         self._health_root = path_text
         stop_ev = threading.Event()
@@ -647,7 +651,7 @@ class DashboardView(QWidget):
             else:
                 self.health_row.set_running(False)
 
-        self._health_runner.start(work, done, lambda _err: self.health_row.set_running(False))
+        self._health_runner.start(work, done, lambda err: (self.health_row.set_running(False), self.health_row.set_title("Santé du projet", meta=f"erreur : {err}", meta_color=PALETTE["status_alert"])))
 
     def _stop_health_analysis(self) -> None:
         if self._health_stop is not None:
