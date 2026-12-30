@@ -140,7 +140,7 @@ class DashboardView(QWidget):
     suggestion_triggered = Signal(str, str)
     request_submitted = Signal(str)
     draft_changed = Signal(str, str)
-    action_requested = Signal(str)
+    action_requested = Signal(str, str)
     mission_requested = Signal(str)
     tools_requested = Signal()
     cleanup_requested = Signal()
@@ -508,10 +508,10 @@ class DashboardView(QWidget):
             self._point("Lecture du projet…", "", lambda: None)
         elif tree["empty"] and tree["found"]:
             self._point("Des fondations existent dans les fichiers du projet : il reste à les reprendre et à les confirmer.",
-                        "Reprendre l'existant", lambda: self.action_requested.emit("reprise"))
+                        "Reprendre l'existant", lambda: self.action_requested.emit("reprise", ""))
         elif tree["empty"]:
             self._point("Le référentiel du projet reste à établir.", "Établir les fondations",
-                        lambda: self.action_requested.emit("fondations"))
+                        lambda: self.action_requested.emit("fondations", ""))
         elif tree["next"]:
             self._point(f"Prochaine étape : {tree['next']}", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
@@ -663,10 +663,11 @@ class DashboardView(QWidget):
             self.action_requested.emit(action)
 
     def _trigger_smart_action(self, key: str) -> None:
-        if key == "nettoyage" and getattr(self, "_cursors", {}).get("nettoyage", {}).get("direct_cleanup"):
+        info = getattr(self, "_cursors", {}).get(key, {})
+        if key == "nettoyage" and info.get("direct_cleanup"):
             self.cleanup_requested.emit()
             return
-        self.action_requested.emit(key)
+        self.action_requested.emit(key, info.get("context", ""))
 
     def _apply_cursors(self) -> None:
         from health import project_cursors

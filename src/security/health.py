@@ -902,31 +902,42 @@ def summary(found, root=None, known=None, old=None):
 
 def project_cursors(found=None, tree=None, base=None, tools_err=""):
     from workspace import size_text
-    c = {k: {"state": "neutral", "detail": d, "direct_cleanup": False} for k, d in (
+    c = {k: {"state": "neutral", "detail": d, "direct_cleanup": False, "context": ""} for k, d in (
         ("code", "Qualité et sécurité"), ("tests", "Couverture et fiabilité"), ("depot", "Branches et intégration"),
         ("documentation", "Conformité et actualité"), ("nettoyage", "Doublons et résidus"),
         ("audit", "Architecture et cohérence"), ("optimiser", "Performances et structure"), ("outils", "Solutions pertinentes"))}
     if tools_err:
-        c["outils"] = {"state": "warning", "detail": "Configuration à vérifier", "direct_cleanup": False}
+        c["outils"] = {"state": "warning", "detail": "Configuration à vérifier", "direct_cleanup": False,
+                       "context": f"\nConstat relevé : {tools_err}."}
     if tree:
         av = tree.get("avancement") or {}
         u = int(av.get("sections_non_citees") or 0)
         if tree.get("empty"):
-            c["documentation"] = {"state": "warning", "detail": "Fondations à établir", "direct_cleanup": False}
+            c["documentation"] = {"state": "warning", "detail": "Fondations à établir", "direct_cleanup": False,
+                                  "context": "\nConstat relevé : aucune fondation n'est encore enregistrée dans Structure."}
         elif u > 0:
-            c["documentation"] = {"state": "warning", "detail": f"{u} section{'s' if u > 1 else ''} non reliée{'s' if u > 1 else ''}", "direct_cleanup": False}
+            c["documentation"] = {"state": "warning",
+                                  "detail": f"{u} section{'s' if u > 1 else ''} non reliée{'s' if u > 1 else ''}",
+                                  "direct_cleanup": False,
+                                  "context": f"\nConstat relevé : {u} section{'s' if u > 1 else ''} des documents fondateurs ne sont reliées à aucun élément de Structure."}
         elif tree.get("total", 0) > 0:
-            c["documentation"] = {"state": "ok", "detail": "100 % alignée", "direct_cleanup": False}
+            c["documentation"] = {"state": "ok", "detail": "100 % alignée", "direct_cleanup": False, "context": ""}
         tot, ver = int(av.get("total") or 0), int(av.get("verifiees") or 0)
         if tot > 0 and ver == tot and not tree.get("waiting"):
-            c["tests"] = {"state": "ok", "detail": "100 % vérifiés", "direct_cleanup": False}
-            c["code"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False}
+            c["tests"] = {"state": "ok", "detail": "100 % vérifiés", "direct_cleanup": False, "context": ""}
+            c["code"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
     if base:
-        g = [sum(s == k for _, s, _ in (base.get("rows") or [])) for k in ("manque", "ecart")]
-        if g[1]:
-            c["audit"] = {"state": "alert", "detail": f"{g[1]} rubrique{'s' if g[1] > 1 else ''} à consolider", "direct_cleanup": False}
-        elif g[0]:
-            c["audit"] = {"state": "warning", "detail": f"{g[0]} manque{'s' if g[0] > 1 else ''} dans les fondations", "direct_cleanup": False}
+        rows = base.get("rows") or []
+        ecarts = [name for name, st, _ in rows if st == "ecart"]
+        manques = [name for name, st, _ in rows if st == "manque"]
+        if ecarts:
+            c["audit"] = {"state": "alert", "detail": f"{len(ecarts)} rubrique{'s' if len(ecarts) > 1 else ''} à consolider",
+                          "direct_cleanup": False,
+                          "context": f"\nConstat relevé : rubriques à consolider ({', '.join(ecarts)})."}
+        elif manques:
+            c["audit"] = {"state": "warning", "detail": f"{len(manques)} manque{'s' if len(manques) > 1 else ''} dans les fondations",
+                          "direct_cleanup": False,
+                          "context": f"\nConstat relevé : éléments manquants dans les fondations ({', '.join(manques)})."}
     if found:
         by = {r["sujet"]: r for r in (found.get("constats") or [])}
         gn = found.get("gains") or {}
@@ -935,6 +946,7 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
             "state": "warning" if sg >= 20 * 1024 * 1024 else "ok",
             "detail": f"{size_text(sg)} récupérables sans risque" if sg >= 20 * 1024 * 1024 else "Sain (aucun résidu lourd)",
             "direct_cleanup": True,
+            "context": "",
         }
         if (gr := by.get("Git")):
             st = gr["etat"]
@@ -942,15 +954,18 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
                 "state": "alert" if st == CRITICAL else "warning" if st in (ADVICE, STALE) else "ok" if st == OK else "neutral",
                 "detail": "Conflit ou dépôt à réparer" if st == CRITICAL else "Branches ou fichiers à consolider" if st in (ADVICE, STALE) else "Propre et à jour",
                 "direct_cleanup": False,
+                "context": f"\nConstat Git : {gr.get('texte', '')}" if st in (CRITICAL, ADVICE, STALE) else "",
             }
         if (dr := by.get("Documentation")):
             st = dr["etat"]
             if st == CRITICAL:
-                c["documentation"] = {"state": "alert", "detail": "Liens cassés ou écarts critiques", "direct_cleanup": False}
+                c["documentation"] = {"state": "alert", "detail": "Liens cassés ou écarts critiques", "direct_cleanup": False,
+                                      "context": f"\nConstat Documentation : {dr.get('texte', '')}"}
             elif st in (ADVICE, STALE):
-                c["documentation"] = {"state": "warning", "detail": "Écarts ou docs modifiés", "direct_cleanup": False}
+                c["documentation"] = {"state": "warning", "detail": "Écarts ou docs modifiés", "direct_cleanup": False,
+                                      "context": f"\nConstat Documentation : {dr.get('texte', '')}"}
             elif st == OK and c["documentation"]["state"] == "neutral":
-                c["documentation"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False}
+                c["documentation"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
     return c
 
 

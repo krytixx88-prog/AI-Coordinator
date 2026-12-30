@@ -1,10 +1,7 @@
 """Carte cliquable compacte : pictogramme, titre, courte description."""
-
 from __future__ import annotations
-
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
-
 from ..theme import PALETTE
 from .icons import pixmap
 
@@ -12,6 +9,7 @@ from .icons import pixmap
 class ActionCard(QPushButton):
     def __init__(self, icon: str, title: str, detail: str) -> None:
         super().__init__()
+        self._icon, self._st = icon, "neutral"
         self.setObjectName("ActionCard")
         self.setAccessibleName(title)
         self.setAccessibleDescription(detail)
@@ -19,14 +17,13 @@ class ActionCard(QPushButton):
         column = QVBoxLayout(self)
         column.setContentsMargins(12, 12, 12, 12)
         column.setSpacing(4)
-        self._icon, self._st = icon, 'neutral'
         self.mark = QLabel()
-        self.self.mark.setPixmap(pixmap(icon, PALETTE["icon"], 20))
+        self.mark.setPixmap(pixmap(icon, PALETTE["icon"], 20))
         self.title = QLabel(title)
         self.title.setProperty("role", "cardTitle")
         self.detail = QLabel(detail)
         self.detail.setProperty("role", "subtitle")
-        column.addWidget(mark)
+        column.addWidget(self.mark)
         column.addSpacing(4)
         for label in (self.title, self.detail):
             label.setWordWrap(True)
@@ -35,25 +32,44 @@ class ActionCard(QPushButton):
         for label in (self.mark, self.title, self.detail):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
-    def sizeHint(self) -> QSize:  # type: ignore[override]
-        # Même largeur demandée par toutes : la grille garde des colonnes égales.
+    def set_status(self, state: str, detail: str) -> None:
+        tone = state if state in ("ok", "warning", "alert") else "neutral"
+        col = {"ok": PALETTE["status_ok"], "warning": PALETTE["status_wait"], "alert": PALETTE["status_alert"]}.get(tone, PALETTE["icon"])
+        self.detail.setText(detail)
+        self.setAccessibleDescription(detail)
+        if tone != self._st:
+            self._st = tone
+            self.mark.setPixmap(pixmap(self._icon, col, 20))
+            self.setProperty("state", tone)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def sizeHint(self) -> QSize:
         return QSize(160, self.layout().sizeHint().height())
 
-    def resizeEvent(self, event) -> None:  # type: ignore[override]
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.setMinimumHeight(self.layout().heightForWidth(self.width()))
 
 
 class CardGrid(QWidget):
-    """Grille qui change de nombre de colonnes selon la largeur disponible."""
-
     def __init__(self, cards: list[ActionCard], *, steps: tuple[tuple[int, int], ...]) -> None:
         super().__init__()
-        self._cards, self._steps, self.columns = cards, steps, 0
+        self._cards, self._steps, self.columns = list(cards), steps, 0
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setSpacing(8)
         self._place(steps[-1][1])
+
+    def set_cards(self, cards: list[ActionCard]) -> None:
+        if list(cards) == self._cards:
+            return
+        for card in self._cards:
+            self._grid.removeWidget(card)
+        self._cards = list(cards)
+        cols = self.columns or self._steps[-1][1]
+        for index, card in enumerate(self._cards):
+            self._grid.addWidget(card, index // cols, index % cols)
 
     def _place(self, columns: int) -> None:
         if columns == self.columns:
@@ -64,14 +80,6 @@ class CardGrid(QWidget):
         for index, card in enumerate(self._cards):
             self._grid.addWidget(card, index // columns, index % columns)
 
-    def resizeEvent(self, event) -> None:  # type: ignore[override]
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._place(next((n for width, n in self._steps if self.width() >= width), self._steps[-1][1]))
-
-    def set_status(self, state: str, detail: str) -> None:
-        tone = state if state in ('ok', 'warning', 'alert') else 'neutral'
-        col = {'ok': PALETTE['status_ok'], 'warning': PALETTE['status_wait'], 'alert': PALETTE['status_alert']}.get(tone, PALETTE['icon'])
-        self.detail.setText(detail); self.setAccessibleDescription(detail)
-        if tone != self._st:
-            self._st = tone; self.mark.setPixmap(pixmap(self._icon, col, 20))
-            self.setProperty('state', tone); self.style().unpolish(self); self.style().polish(self)
