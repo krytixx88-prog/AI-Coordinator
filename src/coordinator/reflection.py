@@ -146,7 +146,7 @@ def measured(measures, sent, result):
     """What one framing call really cost, as the agent reports it; nothing is guessed."""
     if measures is not None:
         measures.append({'agent': result.agent_id, 'model': result.model, 'duration_s': result.duration_s, 'sent_chars': len(sent),
-                         'usage': result.usage or {}})
+                         'usage': result.usage or {}, 'cost': result.cost})
 
 
 SHORT_IDEA = 1500     # beyond, a request holds enough parts to deserve full reflection
@@ -206,7 +206,7 @@ def niveau_cadrage(idea, premiere=None):
     courant = _niveau(idea)
     if courant == ADVANCED:
         return ADVANCED
-    if re.fullmatch(r'\s*(?:oui|ok|d[’\x27]accord|validé|comme proposé|oui, comme proposé)[.!\s]*', idea, re.I):
+    if re.fullmatch(r'\s*(?:oui|ok(?: go)?|d[’\x27]accord|validé|comme proposé|oui, comme proposé)[.!\s]*', idea, re.I):
         return _niveau(premiere)
     return max(_niveau(premiere), courant)
 
@@ -250,6 +250,14 @@ def voeu_cadrage(store, project_id, idea, parent_id=None, choix=None):
     """Apply the current user message to its own framing lineage, before selecting any agent."""
     lignes = {f['id']: f for f in store.framings(project_id)} if parent_id else {}
     parent = lignes[parent_id] if parent_id else None
+    lineage, seen, cursor = [], set(), parent_id
+    while cursor is not None:
+        if cursor in seen or cursor not in lignes:
+            raise ValueError("Filiation de cadrage invalide")
+        seen.add(cursor)
+        row = lignes[cursor]
+        lineage.append(row)
+        cursor = row.get('parent_id')
     courant = parent['reason'] if parent and idea == parent['idea'] and parent['reason'] else idea
     precedent = contrainte_cadrage(parent, lignes) if parent else ''
     if parent and parent.get('correction_stricte'):
@@ -259,9 +267,14 @@ def voeu_cadrage(store, project_id, idea, parent_id=None, choix=None):
     voeu = appliquer_voeu(precedent, courant, choix[1] if choix and choix[0] == courant else None)
     if voeu == 'ambigu':
         raise AgentError('unavailable', GRATUIT_AMBIGU)
-    while parent and parent.get('parent_id'):
-        parent = lignes[parent['parent_id']]
-    return voeu, niveau_cadrage(courant, parent['idea'] if parent else None)
+    premiere = lineage[-1]['idea'] if lineage else None
+    niveau = niveau_cadrage(courant, premiere)
+    # Corrections and replies remain part of the scope after later confirmations.
+    for row in reversed(lineage):
+        niveau = max(niveau, niveau_cadrage(row['idea'], premiere))
+        if row.get('reason') and row.get('decision') in (None, 'correction'):
+            niveau = max(niveau, niveau_cadrage(row['reason'], premiere))
+    return voeu, niveau
 
 
 def _refus(pool, voeu, exclude=(), **need):

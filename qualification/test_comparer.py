@@ -92,6 +92,7 @@ def test_three_serial_and_three_grouped_runs_match_and_every_seeded_defect_is_fo
     assert len(ouvertes) == 8                                           # une enceinte par passage
     propres = resume['passages'][:6]
     assert all(p['statut'] == 'passed' and p['essais'] == 6 and p['comptes'] == {'passed': 5, 'skipped': 1} for p in propres)
+    assert all(len(p['individus']) == 6 and p['individus']['test_liste.py::test_ignore'] == 'skipped' for p in propres)
     assert all(p['groupes'] == 4 for p in propres if p['mode'] == 'parallele')
     assert resume['propres'] == {'identiques': True, 'differences': [], 'instables': {}, 'essais': [6]}
     assert len(resume['durees']['serie']) == len(resume['durees']['parallele']) == 3
@@ -145,7 +146,9 @@ def test_an_unknown_commit_is_an_error_never_a_result(tmp_path):
 def un(mode, rang, statut='passed', echecs=(), comptes=None):
     return {'mode': mode, 'rang': rang, 'statut': statut, 'raison': '', 'echecs': None if echecs is None else sorted(echecs),
             'comptes': comptes if comptes is not None else {'passed': 9 - len(echecs or ()), **({'failed': len(echecs)} if echecs else {})},
-            'duree_murale_s': 10.0}
+            'duree_murale_s': 10.0,
+            'individus': {**{f't.py::test_{i}': 'passed' for i in range(9 - len(echecs or ()))},
+                          **{e: 'failed' for e in echecs or ()}}}
 
 
 def test_a_test_whose_result_changes_between_runs_is_noted_unstable_with_its_runs():
@@ -219,3 +222,39 @@ def test_seeded_disagreement_blocks_success(tmp_path, monkeypatch, extra):
     _, result, _ = lancer(tmp_path, coeurs=4, passages=1)
     assert result['defauts']['tous_detectes'] and result['defauts']['differences']
     assert not result['fiabilite_intacte']
+
+def test_memes_comptes_etats_differents_ou_preuve_absente():
+    a = {**un('serie', 1, comptes={'passed': 1, 'skipped': 1}),
+         'individus': {'t.py::a': 'passed', 't.py::b': 'skipped'}}
+    b = {**a, 'mode': 'parallele', 'individus': {'t.py::a': 'skipped', 't.py::b': 'passed'}}
+    assert comparer.analyser([a, b])[0]
+    assert comparer.analyser([a, {**b, 'individus': None}])[0]
+    assert comparer.analyser([a, {**b, 'individus': a['individus']}])[0] == []
+
+
+def test_loss_of_individual_proof_refuses_same_counts():
+    p = comparer.faits({'status': 'passed', 'output': '1 passed, 1 skipped in 0.01s', 'failed': []})
+    assert comparer.analyser([dict(p, mode='serie', rang=1), dict(p, mode='parallele', rang=1)])[0]
+
+def test_preserves_xfail_xpass_and_skip_across_modes(tmp_path, monkeypatch):
+    monkeypatch.setitem(MINI, 'test_calc.py', MINI['test_calc.py'] + """
+import pytest
+@pytest.mark.xfail(reason="expected")
+def test_xfail():
+    assert False
+@pytest.mark.xfail(reason="surprise")
+def test_xpass():
+    assert True
+""")
+    _, resume, _ = lancer(tmp_path, coeurs=4, passages=1)
+    assert resume['fiabilite_intacte'], resume
+    for p in resume['passages']:
+        assert p['individus']['test_calc.py::test_xfail'] == 'xfailed'
+        assert p['individus']['test_calc.py::test_xpass'] == 'xpassed'
+        assert p['individus']['test_liste.py::test_ignore'] == 'skipped'
+
+
+def test_named_failures_come_from_full_report_not_display_tail():
+    result = {'status': 'failed', 'output': '1 failed, 1 passed in 0.1s',
+              'preuve_individuelle': {'t.py::a': 'failed', 't.py::b': 'passed'}}
+    assert comparer.faits(result)['echecs'] == ['t.py::a']

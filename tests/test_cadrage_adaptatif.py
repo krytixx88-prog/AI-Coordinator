@@ -270,3 +270,19 @@ def test_une_demande_decomposee_attend_si_le_niveau_courant_n_est_pas_prouve(tmp
     assert 'niveau insuffisant' in str(error.value)
     assert 'Aucune IA payante n’a été appelée' in str(error.value)
     assert pool.agents['economique'].calls == []
+
+
+@pytest.mark.parametrize("confirmation", ["OK", "OK go", "Oui, comme proposé."])
+def test_le_niveau_garde_toute_la_filiation(confirmation):
+    from types import SimpleNamespace
+    first = "Ajoute la fonction tripler à calc.py."
+    second = "Ajoute aussi un écran de configuration."
+    rows = [dict(id="f1", idea=first, parent_id=None, reason="", gratuit=""),
+            dict(id="f2", idea=second, parent_id="f1", reason="", gratuit="")]
+    store = SimpleNamespace(framings=lambda _: rows)
+    assert reflection.voeu_cadrage(store, "p", first)[1] == ECONOMY
+    assert reflection.voeu_cadrage(store, "p", second, "f1")[1] == STANDARD
+    assert reflection.voeu_cadrage(store, "p", confirmation, "f2")[1] == STANDARD
+    assert reflection.voeu_cadrage(store, "p", "OK, gère aussi le mot de passe.", "f2")[1] == ADVANCED
+    rows[0]["reason"] = "Gère aussi le mot de passe."
+    assert reflection.voeu_cadrage(store, "p", confirmation, "f2")[1] == ADVANCED

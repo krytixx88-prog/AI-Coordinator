@@ -3,6 +3,7 @@ import ast
 import json
 import re
 from pathlib import Path, PureWindowsPath
+from atomic_edit import replace_bytes, TargetChanged
 
 
 def next_ready_queued_runs(orchestrator, project_id=None):
@@ -135,14 +136,27 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
     written = []
     try:
         for target, data in changes.items():
-            if target.read_bytes() != originals[target]:
-                raise OSError("Fichier modifié pendant la correction locale")
-            target.write_bytes(data)
+            # Register before promotion so an interruption immediately after rename
+            # still visits this file during rollback; unchanged files are left alone.
             written.append(target)
-    except OSError:
+            try:
+                replace_bytes(target, originals[target], data)
+            except TargetChanged:
+                written.pop()  # no promotion occurred; this change belongs to another writer
+                raise
+    except BaseException:
+        # Roll back every earlier commit even if one restoration encounters a conflict.
+        # A concurrent modification is never overwritten.
+        rollback_error = None
         for target in reversed(written):
-            if target.read_bytes() == changes[target]:
-                target.write_bytes(originals[target])
+            try:
+                replace_bytes(target, changes[target], originals[target])
+            except TargetChanged:
+                continue
+            except OSError as exc:
+                rollback_error = exc
+        if rollback_error is not None:
+            raise OSError("Restauration du lot local incomplète") from rollback_error
         raise
     return [names[target] for target in written]
 

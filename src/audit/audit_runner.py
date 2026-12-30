@@ -147,6 +147,7 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
     import ast
     import json
     from hashlib import sha256
+    from atomic_edit import replace_bytes, TargetChanged
 
     if type(max_attempts) is not int or not 1 <= max_attempts <= 10:
         raise ValueError('Invalid attempt budget')
@@ -201,17 +202,24 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
         if target.read_bytes() != baseline:
             return conflict
         proposed = candidate.encode(encoding)
-        target.write_bytes(proposed)
-        accepted = False
+        accepted, may_have_written = False, True
         try:
+            try:
+                replace_bytes(target, baseline, proposed)
+            except TargetChanged:
+                may_have_written = False
+                return conflict
             ok, proof_output = verify_fn(target)
             if target.read_bytes() != proposed:
                 return conflict
             accepted = ok is True
         finally:
             # Keep failed candidates only in memory for the next prompt.
-            if not accepted and target.read_bytes() == proposed:
-                target.write_bytes(baseline)
+            if not accepted and may_have_written:
+                try:
+                    replace_bytes(target, proposed, baseline)
+                except TargetChanged:
+                    pass  # do not overwrite intervening changes
         if accepted:
             model_name = getattr(provider, 'model', 'unknown')
             if episode_store is not None and last_error_sig:

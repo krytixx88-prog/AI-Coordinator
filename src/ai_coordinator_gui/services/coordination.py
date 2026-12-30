@@ -2367,15 +2367,37 @@ class CoordinationService(CoordinationReportsMixin):
         Une valeur non communiquée est dite, jamais comptée zéro ; une lecture impossible n'est jamais « aucune mission »."""
         from method import ACCEPTE, plural
         from telemetrie import accepted_costs
+        from framing import rejected_costs
+
+        rejets = []
+        try:
+            found_rejets = rejected_costs(Path(self.store.path).parent, project_id)
+            comptes = found_rejets['appels']
+            if comptes:
+                c, i = found_rejets['connus'], found_rejets['inconnus']
+                def mesure(key, format_value):
+                    if i[key] == comptes:
+                        return "non communiqués"
+                    value = format_value(c[key])
+                    return f"{value} connus ({i[key]} inconnus)" if i[key] else value
+                rejets.append(f"Cadrages rejetés (suivi séparé, non additionnable) : {comptes} appel(s), "
+                              f"durée : {mesure('duration_s', lambda x: f'{x:.0f} s')}, "
+                              f"jetons lus : {mesure('tokens_in', lambda x: str(int(x)))}, "
+                              f"jetons produits : {mesure('tokens_out', lambda x: str(int(x)))}, "
+                              f"euros : {mesure('cost', lambda x: f'{x:.2f} €'.replace('.', ','))}")
+            if found_rejets['illisibles']:
+                rejets.append(f"{found_rejets['illisibles']} archive(s) de rejet illisible(s) : bilan incomplet.")
+        except (OSError, ValueError, TypeError):
+            rejets.append("Consommation des cadrages rejetés illisible ; total inconnu.")
 
         try:
             ids = [r["id"] for r in self.runs.runs(project_id, states=("delivered",)) if self._issue(r) in ("prouvé", ACCEPTE)]
             found = accepted_costs(self.runs.path, ids)
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as exc:
-            return [f"Consommation illisible : {type(exc).__name__}. Rien n'est compté."]
+            return [f"Consommation illisible : {type(exc).__name__}. Rien n'est compté.", *rejets]
         absentes = [f"{plural(found['absentes'], 'mission')} introuvable(s) dans la base, non comptée(s)"] if found["absentes"] else []
         if not found["missions"]:
-            return ["Aucune mission acceptée", *absentes]
+            return ["Aucune mission acceptée", *absentes, *rejets]
         nombre = lambda n: "non communiqués" if n is None else f"{n:,}".replace(",", "\u202f")
         somme = lambda e: f"{e:.2f} €".replace(".", ",")
 
@@ -2404,7 +2426,7 @@ class CoordinationService(CoordinationReportsMixin):
         total = (f"Euros constatés au total : {somme(found['euros'])}{repartition}" if not inconnu else
                  "Euros constatés au total : inconnus" + (f" ; montants connus : {somme(found['euros'])}" if found["euros"] else ""))
         lignes.append(total + (f" ; non communiqués pour {', '.join(found['euros_inconnus'])}" if found["euros_inconnus"] else ""))
-        return lignes + absentes
+        return lignes + absentes + rejets
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""

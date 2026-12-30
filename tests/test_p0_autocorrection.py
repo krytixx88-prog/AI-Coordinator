@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -111,14 +113,14 @@ def test_second_write_failure_restores_first(tmp_path, monkeypatch):
     a, b = tmp_path / "a.py", tmp_path / "b.py"
     a.write_bytes(b"x")
     b.write_bytes(b"x")
-    write = type(a).write_bytes
+    replace = os.replace
 
-    def fail(path, data):
-        if path == b:
+    def fail(source, target):
+        if target == b:
             raise OSError("locked")
-        return write(path, data)
+        return replace(source, target)
 
-    monkeypatch.setattr(type(a), "write_bytes", fail)
+    monkeypatch.setattr(os, "replace", fail)
     edits = [{"file": f.name, "old": "x", "new": "y"} for f in (a, b)]
     with pytest.raises(OSError):
         _apply_local_search_replace(tmp_path, json.dumps({"edits": edits}))
@@ -135,3 +137,49 @@ def test_ambiguous_or_incomplete_patch_never_reaches_verification(tmp_path, sour
     path.write_bytes(source.encode())
     result = heal(path, [reply, reply], lambda p: pytest.fail("invalid patch"))
     assert not result["verified"] and path.read_bytes() == source.encode()
+
+@pytest.mark.parametrize("kind", ["lot", "heal"])
+def test_partial_stage_write_never_truncates_target(tmp_path, monkeypatch, kind):
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_bytes(b"x = 1")
+    b.write_bytes(b"x = 0")
+    original = Path.write_bytes
+
+    def partial(path, data):
+        if data == b"y = 0":
+            original(path, data[:2])
+            raise OSError("partial write")
+        return original(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", partial)
+    with pytest.raises(OSError):
+        if kind == "lot":
+            _apply_local_search_replace(tmp_path, json.dumps({"edits": [
+                {"file": f.name, "old": "x", "new": "y"} for f in (a, b)]}))
+        else:
+            run_contract_heal(tmp_path, b.name, lambda *_: "<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE",
+                              contract_prompt="Fix", verify_fn=lambda p: pytest.fail("no proof after write error"))
+    assert a.read_bytes() == b"x = 1" and b.read_bytes() == b"x = 0"
+    assert not list(tmp_path.glob(".aic-edit-*"))
+
+@pytest.mark.parametrize("kind", ["lot", "heal"])
+def test_interruption_after_atomic_rename_restores_original(tmp_path, monkeypatch, kind):
+    target = tmp_path / "demo.py"
+    target.write_bytes(b"x = 0")
+    original = os.replace
+
+    def interrupt(source, destination):
+        original(source, destination)
+        if destination == target and target.read_bytes() == b"y = 0":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        if kind == "lot":
+            _apply_local_search_replace(tmp_path, json.dumps({"edits": [
+                {"file": target.name, "old": "x", "new": "y"}]}))
+        else:
+            run_contract_heal(tmp_path, target.name,
+                lambda *_: "<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE",
+                contract_prompt="Fix", verify_fn=lambda p: pytest.fail("no proof after interruption"))
+    assert target.read_bytes() == b"x = 0"

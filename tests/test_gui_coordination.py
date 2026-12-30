@@ -596,6 +596,19 @@ class CoordinationGuiTests(unittest.TestCase):
                 patch.object(service, "_issue", return_value="prouvé"):
             self.assertTrue(service.consommation("p")[0].startswith("Consommation illisible"))
 
+    def test_les_rejets_sont_visibles_meme_sans_mission_acceptee(self) -> None:
+        from framing import archive_rejected
+        service = self.vm.coordination
+        archive_rejected(Path(service.store.path).parent, "p", "oversized", "private",
+                         metadata_only=True, measure={"duration_s": 12, "cost": 0.0,
+                             "usage": {"input_tokens": 100, "output_tokens": 20}})
+        with patch.object(service.runs, "runs", return_value=[]):
+            lines = service.consommation("p")
+        self.assertEqual(lines[0], "Aucune mission acceptée")
+        self.assertIn("1 appel(s)", lines[1])
+        self.assertIn("jetons lus : 100", lines[1])
+        self.assertIn("non additionnable", lines[1])
+
     def test_le_controle_affiche_les_faits_de_la_mission(self) -> None:
         run = {"tests": {"results": [{"status": "passed", "output": "1692 passed, 10 skipped in 3s"}, {"status": "failed", "output": "14 passed in 1s"}]},
                "review": {"summary": "Bien.", "agent": "claude", "independent": False,

@@ -237,6 +237,8 @@ def archive_rejected(directory, project_id, reason, raw, *, max_answer=None, met
     import time
     from pathlib import Path
 
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)):
+        raise ValueError('Identifiant de projet invalide')
     target_dir = Path(directory) / 'rejets-cadrage' / str(project_id)
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
@@ -250,13 +252,70 @@ def archive_rejected(directory, project_id, reason, raw, *, max_answer=None, met
         'max_answer': max_answer,
     }
     if metadata_only:
-        record['measure'] = {key: measure[key] for key in ('duration_s', 'sent_chars')
-                             if measure and type(measure.get(key)) in (int, float)}
+        from run_store import tokens_read
+        measure = measure or {}
+        usage = measure.get('usage')
+        usage = usage if isinstance(usage, dict) else {}
+        inputs = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'input')
+        invalid_input = any(usage.get(k) is not None and not _measured_number(usage[k]) for k in inputs)
+        values = {**{k: measure.get(k) for k in ('duration_s', 'sent_chars', 'cost')},
+                  'tokens_in': None if invalid_input else tokens_read(usage),
+                  'tokens_out': usage.get('output_tokens', usage.get('output'))}
+        record['measure'] = {key: value for key, value in values.items() if _measured_number(value)}
     else:
         record['response'] = _redact_text(raw) if isinstance(raw, str) else f'<{type(raw).__name__}>'
     path = target_dir / f'{stamp}-{time.monotonic_ns()}.json'
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
     return path
+
+
+def _measured_number(value):
+    import math
+    return (type(value) is int and value >= 0 or
+            type(value) is float and math.isfinite(value) and value >= 0)
+
+
+def rejected_costs(directory, project_id):
+    """Read the existing rejection journal, separately from accepted-mission costs.
+
+    A repaired answer can belong to a subsequently accepted mission, so these
+    figures are a separate indicator, never added to accepted-mission totals.
+    Older responses without measures remain unknown rather than being counted as zero.
+    """
+    from pathlib import Path
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)):
+        raise ValueError('Identifiant de projet invalide')
+    root = Path(directory) / 'rejets-cadrage' / str(project_id)
+    keys = ('duration_s', 'tokens_in', 'tokens_out', 'cost')
+    totals = {key: 0 for key in keys}
+    missing = {key: 0 for key in keys}
+    count = unreadable = 0
+    try:
+        paths = list(root.iterdir())
+    except FileNotFoundError:
+        paths = []
+    for path in paths:
+        if path.suffix != '.json':
+            continue
+        try:
+            # The rejection metadata is tiny; do not read unbounded legacy bodies.
+            if path.stat().st_size > 1_000_000:
+                raise ValueError('archive trop grande')
+            record = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(record, dict) or record.get('project_id') != str(project_id):
+                raise ValueError('archive invalide')
+        except (OSError, ValueError):
+            unreadable += 1
+            continue
+        count += 1
+        measure = record.get('measure')
+        for key in keys:
+            value = measure.get(key) if isinstance(measure, dict) else None
+            if _measured_number(value):
+                totals[key] += value
+            else:
+                missing[key] += 1
+    return {'appels': count, 'illisibles': unreadable, 'connus': totals, 'inconnus': missing}
 
 
 def _is_context_error(exc):
@@ -501,12 +560,16 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         inherited, _ = voeu_cadrage(store, project_id, idea, parent_id)
         gratuit = 'exigence' if 'exigence' in (inherited, gratuit) else inherited or gratuit or ''
 
+    last_raw = None
+
     def _send(rules_text, payload_text, call_schema):
+        nonlocal last_raw
         if direct:
             verifier_cout(provider, gratuit)
         structured = getattr(provider, 'structured', None)
         raw = (structured(rules_text, payload_text, call_schema)
                if callable(structured) else provider(rules_text, payload_text))
+        last_raw = raw
         if not isinstance(raw, str):
             _notify_rejected('non_str', raw)
             raise ValueError('La réponse de l’IA est inutilisable : illisible (type inattendu). '
@@ -677,10 +740,14 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             return f'missing={missing_fields}; extra_count={extra_count}; invalid={wrong}'
         return ''
     error = invalid_fields(payload)
+    if error and not used_chunking:
+        _notify_rejected('invalid_fields', last_raw)
     if error and repair and not used_chunking:
         payload = ask(rules + '\nPrevious response had invalid fields: ' + error +
                           '. Return the complete required object, with no extra fields.')
         error = invalid_fields(payload)
+        if error:
+            _notify_rejected('invalid_fields', last_raw)
     if error:
         raise ValueError('La réponse de l’IA est incomplète. Renvoyez votre demande. Détail : ' + error)
     if snapshot is not None:

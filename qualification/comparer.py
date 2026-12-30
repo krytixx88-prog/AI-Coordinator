@@ -111,15 +111,21 @@ def faits(resultat, raison=''):
         if mot != 'warning':        # avertissements dédoublonnés par processus : ils diffèrent d'un mode à l'autre
             comptes[mot] = comptes.get(mot, 0) + int(n)
     statut = resultat.get('status')
-    echecs = sorted(resultat.get('failed') or []) if statut == 'failed' else [] if statut == 'passed' else None
-    if statut == 'failed' and not resultat.get('failed'):
-        echecs = None           # échecs non nommés : jamais une liste vide ni partielle
+    individus = resultat.get('preuve_individuelle')
+    if statut == 'failed' and isinstance(individus, dict):
+        # Independent of the bounded display output, including teardown errors.
+        echecs = sorted(nid for nid, state in individus.items() if state in ('failed', 'error')) or None
+    else:
+        echecs = sorted(resultat.get('failed') or []) if statut == 'failed' else [] if statut == 'passed' else None
+        if statut == 'failed' and not resultat.get('failed'):
+            echecs = None
     grouped = resultat.get('groupes') or {}
     return {'statut': statut, 'raison': raison or ('vérification incomplète' if resultat.get('incomplet') else ''),
             'comptes': comptes or None, 'essais': sum(comptes.get(m, 0) for m in ESSAIS) if comptes else None,
             'echecs': echecs, 'duree_s': round(float(resultat.get('duration_s') or 0), 3),
             **({'groupes': grouped.get('nombre'), 'durees_groupes': grouped.get('durees_groupes')} if grouped else {}),
             **({'incomplet': resultat['incomplet']} if resultat.get('incomplet') else {}),
+            'individus': individus,
             'sortie': sortie[-SORTIE_MAX:]}
 
 
@@ -132,10 +138,30 @@ def passage(ouvrir, clone, argv, mode, arret, coeurs, historique=None):
     with ouvrir(clone) as boite:
         debut = time.monotonic()
         if mode == 'serie':
-            resultat, raison = run_commands(clone, [(argv, None)], arret, limit=TEST_TIMEOUT_S, box=boite)[0], ''
+            # The same collector and JUnit mapping as the parallel path, with no second test execution.
+            place = Path(tempfile.mkdtemp(prefix='serie-', dir=Path(boite.own) / 'temp'))
+            try:
+                collecte = groupes._collect(boite, argv, place, arret, TEST_TIMEOUT_S, None)
+                ids = (groupes.collected_ids(groupes._text(collecte))
+                       if not isinstance(collecte, str) and collecte.status == 'passed' else None)
+                if not isinstance(collecte, str) and collecte.status == 'interrupted':
+                    raise Stopped
+                left = TEST_TIMEOUT_S - (time.monotonic() - debut)
+                if not ids or left <= 0:
+                    resultat, raison = None, 'collecte série incomplète'
+                else:
+                    report = place / 'rapport.xml'
+                    words = [*argv, *([] if groupes.SAME_ROOT in argv else [groupes.SAME_ROOT]),
+                             '-rfEX', f'--junitxml={report}']
+                    resultat, raison = run_commands(clone, [(words, None)], arret, limit=left, box=boite)[0], ''
+                    detail = {}
+                    groupes.read_junit(report, proof=detail)
+                    resultat['preuve_individuelle'] = groupes.individual_states(ids, detail, resultat.get('output', ''))
+            finally:
+                groupes._clean(place)
         else:
             resultat, raison, _ = groupes.run_groups(boite, argv, arret, TEST_TIMEOUT_S, cores=coeurs,
-                                                     history=dict(historique))
+                                                     history=dict(historique), proof=True)
             if resultat is not None and resultat.get('status') == 'interrupted':
                 raise Stopped
             durees = ((resultat or {}).get('groupes') or {}).get('durees')
@@ -162,6 +188,12 @@ def analyser(propres):
             continue
         if p['echecs'] is None:
             differences.append(f'{nom} : échecs non nommés')
+        if p.get('individus') is None:
+            differences.append(f'{nom} : preuve individuelle absente ou incomplète')
+        elif ref.get('individus') is not None and p['individus'] != ref['individus'] and p['comptes'] == ref['comptes'] and p['echecs'] == ref['echecs']:
+            changed = sorted(k for k in set(p['individus']) | set(ref['individus'])
+                             if p['individus'].get(k) != ref['individus'].get(k))
+            differences.append(f'{nom} : {len(changed)} identifiant(s) ou état(s) différent(s) : ' + ', '.join(changed[:5]))
         if p['comptes'] != ref['comptes']:
             differences.append(f'{nom} : {p["comptes"]} au lieu de {ref["comptes"]}')
         elif p['echecs'] is not None and ref['echecs'] is not None and p['echecs'] != ref['echecs']:
@@ -176,7 +208,7 @@ def analyser(propres):
 def detecter(defauts, serie, parallele):
     """{défaut: {mode: tous ses essais en échec nommé}} : un échec non nommé ne prouve rien."""
     def vu(p, d):
-        return bool(p and not p.get('incomplet') and d['essais'] and p['statut'] == 'failed' and p['echecs'] is not None and set(d['essais']) <= set(p['echecs']))
+        return bool(p and not p.get('incomplet') and p.get('individus') is not None and d['essais'] and p['statut'] == 'failed' and p['echecs'] is not None and set(d['essais']) <= set(p['echecs']))
     return {d['nom']: {'serie': vu(serie, d), 'parallele': vu(parallele, d)} for d in defauts}
 
 

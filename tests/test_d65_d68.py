@@ -118,3 +118,28 @@ def test_d68_archive_rejected_redacts_secrets_and_writes_json(tmp_path):
     assert data['max_answer'] == 24000
     assert 'SUPER_SECRET_123' not in data['response']
     assert 'TOK_456' not in data['response']
+
+def test_rejected_consumption_is_separate_and_unknown_is_not_zero(tmp_path):
+    one = framing.archive_rejected(tmp_path, 'p', 'oversized', 'private',
+        metadata_only=True, measure={'duration_s': 12, 'sent_chars': 90, 'cost': 0.0,
+                                      'usage': {'input_tokens': 100, 'output_tokens': 20}})
+    framing.archive_rejected(tmp_path, 'p', 'invalid_json', '', metadata_only=True)
+    framing.archive_rejected(tmp_path, 'other', 'invalid_json', '', metadata_only=True)
+    (one.parent / 'broken.json').write_text('{', encoding='utf-8')
+    data = json.loads(one.read_text(encoding='utf-8'))
+    assert 'response' not in data and 'private' not in one.read_text(encoding='utf-8')
+    result = framing.rejected_costs(tmp_path, 'p')
+    assert result['appels'] == 2 and result['illisibles'] == 1
+    assert result['connus'] == {'duration_s': 12, 'tokens_in': 100, 'tokens_out': 20, 'cost': 0}
+    assert result['inconnus'] == {k: 1 for k in result['connus']}
+
+
+def test_two_invalid_field_replies_count_twice(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    events = []
+    with pytest.raises(ValueError):
+        framing.analyze(store, pid, 'idea', {}, [], lambda *_: '{}', repair=True,
+                        on_rejected=events.append)
+    assert [event['reason'] for event in events] == ['invalid_fields', 'invalid_fields']
+    assert all(event['length'] == 2 for event in events)
