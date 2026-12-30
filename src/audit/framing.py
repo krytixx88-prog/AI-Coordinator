@@ -51,9 +51,10 @@ CHUNK_SCHEMA = {
 }
 
 CONSOLIDATION_RULES = """Consolidate the extracted chunk notes into the final JSON framing for the user's idea.
-Do not drop any unique requirement, limit, prohibition, security/privacy rule, or uncertainty.
-Merge duplicates concisely. Preserve exact S-IDs from the provided sources_index only.
-Note any chunking/partial coverage honestly in assumptions.
+Every unique line in extracted must be retained verbatim in its original field exactly once.
+Keep limits, case-sensitive identifiers, exclusions, risks, dependencies, questions and missing evidence unchanged.
+Use proposal, critique, acceptance and lots for synthesis, not to replace or paraphrase any extracted note.
+Preserve exact S-IDs from the provided sources_index only. Note partial coverage honestly.
 Return ONLY a valid JSON object with all required fields and no extra fields."""
 
 RULES = """Transform the user's idea into a proportionate project framing.
@@ -344,7 +345,8 @@ def _dedupe_lines(items, *, max_items=None):
         cleaned = ' '.join(raw.split())
         if not cleaned:
             continue
-        key = cleaned.casefold()
+        # Case can distinguish paths, identifiers and exact requirements.
+        key = cleaned
         if key in seen:
             continue
         seen.add(key)
@@ -692,7 +694,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             }, ensure_ascii=False)
             key = hashlib.sha256(body.encode()).hexdigest()
             cached = memo.get(key)
-            reuse = cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
+            reuse = (cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
+                     and not cached['missing_sources'])
             try:
                 parsed = cached if reuse else _send(CHUNK_RULES, body, CHUNK_SCHEMA)
             except _RejectedAnswer:
@@ -735,7 +738,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             # Only schema-valid notes, with the application's existing secret
             # masking, are retained. The malformed/raw reply is never in the checkpoint.
             parsed = {k: [_redact_text(v) for v in values] for k, values in parsed.items()}
-            if not reuse:
+            # A syntactically valid reply can still report incomplete evidence.
+            # Keep its notes in the current draft, never as completed work.
+            if not reuse and not parsed['missing_sources']:
                 memo[key] = parsed
                 if checkpoint is not None:
                     try:
@@ -760,19 +765,19 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
 
         deduped = {k: _dedupe_lines(v) for k, v in extracted.items()}
         deduped['sources'] = [k for k in deduped['sources'] if k in refs]
+        # The local notices are added deterministically, not entrusted to the model.
+        required_notes = {k: list(v) for k, v in deduped.items()}
         disk_note = 'Point de reprise sur disque indisponible : la conservation après fermeture n’est pas garantie.'
-        if disk_problem:
-            deduped['assumptions'].append(disk_note)
+        local_notes = [disk_note] if disk_problem else []
         if unknown_cited:
-            deduped['assumptions'].extend(
-                f'Source citée hors lot, écartée : {u}' for u in _dedupe_lines(unknown_cited)[:10]
-            )
-        if incomplete or failed_chunks:
+            local_notes.extend(f'Source citée hors lot, écartée : {u}' for u in _dedupe_lines(unknown_cited)[:10])
+        deduped['assumptions'].extend(local_notes)
+        if incomplete or failed_chunks or deduped['missing_sources']:
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
-                                         reason='certains lots n’ont pas pu être analysés', incomplete=True)
-        deduped['assumptions'].insert(
-            0, f'Analyse réalisée en {len(chunks)} lots bornés puis consolidée pour respecter le contexte local.'
-        )
+                                         reason='certains lots ou leurs preuves sont incomplets', incomplete=True)
+        marker = f'Analyse réalisée en {len(chunks)} lots bornés puis consolidée pour respecter le contexte local.'
+        local_notes.insert(0, marker)
+        deduped['assumptions'].insert(0, marker)
 
         # Build bounded synthesis request with full verified source index.
         synth_request = {
@@ -811,8 +816,22 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             _notify_rejected('invalid_synthesis_fields', last_raw)
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
                                          reason='champs de synthèse invalides')
-        if disk_problem and disk_note not in final_payload['assumptions']:
-            final_payload['assumptions'].append(disk_note)
+        # A schema-valid synthesis is not proof of completeness. Require exact
+        # note coverage before its plan can be used. Do not repair by appending
+        # requirements to the end of a plan: that invalidates positional coverage.
+        gaps = []
+        for field, expected in required_notes.items():
+            lines = final_payload[field]
+            unique = _dedupe_lines(lines)
+            if not set(expected).issubset(unique) or len(unique) != len(lines):
+                gaps.append(field)
+        if snapshot is None and any(ref not in refs for ref in final_payload['sources']):
+            gaps.append('sources')
+        if gaps:
+            _notify_rejected('incomplete_synthesis_notes', last_raw)
+            return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
+                                         reason='synthèse non exhaustive ou redondante : ' + ', '.join(sorted(set(gaps))))
+        final_payload['assumptions'] = _dedupe_lines([*local_notes, *final_payload['assumptions']])
         if not missing and not final_payload['missing_sources']:
             completed_checkpoint = checkpoint
         return final_payload

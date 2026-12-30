@@ -260,6 +260,7 @@ def test_analyze_chunks_consolidates_and_preserves_free_policy(tmp_path):
                 sources=list(idx),
                 requirements=json.loads(data)['extracted']['requirements'],
                 assumptions=json.loads(data)['extracted']['assumptions'],
+                risks=json.loads(data)['extracted']['risks'],
             )
 
     sources = {

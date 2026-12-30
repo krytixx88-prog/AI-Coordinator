@@ -261,8 +261,9 @@ def test_d68_restarts_exact_partial_request_reusing_only_valid_chunks(tmp_path):
             return _chunk_reply(sid)
         final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
         final['objective'] = 'Cadrage complet'
-        final['requirements'] = request['extracted']['requirements']
-        final['sources'] = request['extracted']['sources']
+        # A complete synthesis must carry each extracted note, including the
+        # redacted assumptions from the restored chunks.
+        final.update(request['extracted'])
         return json.dumps(final, ensure_ascii=False)
     reopened = coordinator.Store(database)
     fid = framing.analyze(reopened, pid, 'Identique', sources, [], complete,
@@ -421,3 +422,214 @@ def test_d68_rejection_journal_distinguishes_calls_with_same_clock_tick(tmp_path
     assert json.loads(first.read_text(encoding='utf-8'))['reason'] == 'first'
     assert json.loads(second.read_text(encoding='utf-8'))['reason'] == 'second'
     assert framing.rejected_costs(tmp_path, 'p')['appels'] == 2
+
+
+@pytest.mark.parametrize('omitted', ['sources', 'requirements', 'assumptions', 'exclusions',
+                                    'risks', 'dependencies', 'questions'])
+def test_d68_valid_json_cannot_silently_drop_a_chunk_note(tmp_path, omitted):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    calls, events = [], []
+    notes = {'assumptions': ['Borne locale inconnue'], 'exclusions': ['Pas de dépense'],
+             'risks': ['Limite 17'], 'dependencies': ['Prérequis X'],
+             'questions': ['Quel format retenir ?']}
+
+    def provider(rules, data):
+        request = json.loads(data)
+        calls.append(request)
+        if 'chunk' in request:
+            return _chunk_reply(next(iter(request['sources'])), **notes)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(request['extracted'])
+        final.update(objective='Plan incomplet', lots=['Action qui ne couvre pas toutes les notes.'])
+        final[omitted] = []
+        return json.dumps(final, ensure_ascii=False)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}, [],
+                          provider, max_input_chars=3800, chunk_sources=True, repair=True,
+                          on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert len([r for r in calls if 'chunk' not in r]) == 1
+    assert set(result['sources']) == {'rev:a.md', 'rev:b.md'}
+    assert set(result['requirements']) == {'Exigence de S1', 'Exigence de S2'}
+    for key, values in notes.items():
+        assert all(result[key].count(v) == 1 for v in values)
+    assert not result['lots']
+    assert len(events) == 1 and events[0]['reason'] == 'incomplete_synthesis_notes'
+
+
+def test_d68_chunk_declares_missing_source_no_synthesis_or_plan(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    calls = []
+
+    def provider(rules, data):
+        request = json.loads(data)
+        calls.append(request)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            return _chunk_reply(sid, missing_sources=['Annexe technique absente'] if sid == 'S2' else [])
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(request['extracted'])
+        final.update(objective='Plan imprudent', lots=['Faire malgré la pièce manquante.'], missing_sources=[])
+        return json.dumps(final, ensure_ascii=False)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}, [],
+                          provider, max_input_chars=3800, chunk_sources=True)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert all('chunk' in r for r in calls)
+    assert result['missing_sources'] == ['Annexe technique absente']
+    assert not result['lots']
+    with pytest.raises(ValueError, match='missing sources'):
+        store.decide_framing(fid, 'approved', 'user', 'ok')
+
+
+def test_d68_case_sensitive_notes_and_duplicate_requirements(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    notes = ['Conserver le fichier A.py', 'Conserver le fichier a.py']
+    events = []
+
+    def provider(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            return _chunk_reply(next(iter(request['sources'])), requirements=notes)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(request['extracted'])
+        final.update(objective='Plan incohérent', lots=['Modifier les fichiers.'], requirements=[notes[0], notes[0]])
+        return json.dumps(final, ensure_ascii=False)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}, [],
+                          provider, max_input_chars=3800, chunk_sources=True, on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert result['requirements'] == notes
+    assert not result['lots']
+    assert events and events[0]['reason'] == 'incomplete_synthesis_notes'
+
+
+def test_d68_valid_synthesis_retains_same_order_and_permits_plan(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    calls, events = [], []
+
+    def provider(rules, data):
+        request = json.loads(data)
+        calls.append(request)
+        if 'chunk' in request:
+            return _chunk_reply(next(iter(request['sources'])), exclusions=['Pas de dépense'])
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(request['extracted'])
+        final.update(objective='Plan complet', lots=['Répondre aux deux exigences.'])
+        return json.dumps(final, ensure_ascii=False)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}, [],
+                          provider, max_input_chars=3800, chunk_sources=True, on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert result['requirements'] == ['Exigence de S1', 'Exigence de S2']
+    assert result['exclusions'] == ['Pas de dépense']
+    assert result['lots'] == ['Répondre aux deux exigences.']
+    assert not events
+    assert len([r for r in calls if 'chunk' not in r]) == 1
+
+
+def test_d68_missing_evidence_chunk_is_retried_without_repaying_complete_chunk(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}
+
+    def partial(rules, data):
+        req = json.loads(data)
+        if 'chunk' not in req:
+            return '{}'
+        sid = next(iter(req['sources']))
+        return _chunk_reply(sid, missing_sources=['Annexe technique absente'] if sid == 'S2' else [])
+
+    framing.analyze(store, pid, 'Cadrage', sources, [], partial,
+                    max_input_chars=3800, chunk_sources=True)
+    repeated = []
+
+    def complete(rules, data):
+        req = json.loads(data)
+        if 'chunk' in req:
+            sid = next(iter(req['sources']))
+            repeated.append(sid)
+            return _chunk_reply(sid)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(req['extracted'])
+        final.update(objective='Plan repris', lots=['Exécuter le plan.'])
+        return json.dumps(final, ensure_ascii=False)
+
+    fid = framing.analyze(coordinator.Store(store.path), pid, 'Cadrage', sources, [], complete,
+                          max_input_chars=3800, chunk_sources=True)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert repeated == ['S2']
+    assert not result['missing_sources']
+    assert result['lots'] == ['Exécuter le plan.']
+
+
+def test_d68_unknown_synthesis_reference_does_not_destroy_valid_notes(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    events = []
+
+    def provider(rules, data):
+        req = json.loads(data)
+        if 'chunk' in req:
+            return _chunk_reply(next(iter(req['sources'])))
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(req['extracted'])
+        final.update(objective='Plan douteux', sources=[*req['extracted']['sources'], 'S999'], lots=['Plan.'])
+        return json.dumps(final)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}, [],
+                          provider, max_input_chars=3800, chunk_sources=True, on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert set(result['sources']) == {'rev:a.md', 'rev:b.md'}
+    assert len(result['requirements']) == 2
+    assert not result['lots']
+    assert events and events[0]['reason'] == 'incomplete_synthesis_notes'
+
+
+def test_d68_synthesis_with_all_requirements_but_duplicate_is_not_executable(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    events = []
+
+    def provider(rules, data):
+        req = json.loads(data)
+        if 'chunk' in req:
+            return _chunk_reply(next(iter(req['sources'])))
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(req['extracted'])
+        final.update(objective='Plan redondant', lots=['Plan avec indices ambigus.'])
+        final['requirements'] = [*final['requirements'], final['requirements'][0]]
+        return json.dumps(final)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}, [],
+                          provider, max_input_chars=3800, chunk_sources=True, on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert result['requirements'] == ['Exigence de S1', 'Exigence de S2']
+    assert not result['lots']
+    assert events and events[0]['reason'] == 'incomplete_synthesis_notes'
+
+
+def test_d68_local_chunk_notice_does_not_depend_on_model_echo(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    events = []
+
+    def provider(rules, data):
+        req = json.loads(data)
+        if 'chunk' in req:
+            return _chunk_reply(next(iter(req['sources'])))
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(req['extracted'])
+        final.update(objective='Plan complet', lots=['Plan.'], assumptions=[])
+        return json.dumps(final)
+
+    fid = framing.analyze(store, pid, 'Cadrage', {'rev:a.md': 'a' * 1600, 'rev:b.md': 'b' * 1600}, [],
+                          provider, max_input_chars=3800, chunk_sources=True, on_rejected=events.append)
+    result = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert result['lots'] == ['Plan.']
+    assert len([a for a in result['assumptions'] if 'lots bornés' in a]) == 1
+    assert not events
