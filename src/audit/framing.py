@@ -643,12 +643,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         chunk_data_budget = max(MIN_CHUNK_CHARS, target_chars - len(CHUNK_RULES)
                                 - len(json.dumps(overhead_base, ensure_ascii=False)) - 200)
         chunks = _split_evidence(evidence, chunk_data_budget)
-        incomplete = len(chunks) > MAX_CHUNKS
-        if incomplete:
-            kept = chunks[:MAX_CHUNKS]
+        # The cap is a per-invocation budget for new top-level analyses, not
+        # a permanent cutoff of the source list. Keep the old exact prompt
+        # envelope for lifting valid pre-fix checkpoints without replaying them.
+        legacy_missing = None
+        if len(chunks) > MAX_CHUNKS:
             omitted_keys = sorted({k for ch in chunks[MAX_CHUNKS:] for k in ch})
-            missing.extend(f'{refs[k]}: non analysé (limite locale de {MAX_CHUNKS} lots)' for k in omitted_keys if k in refs)
-            chunks = kept
+            legacy_missing = [*missing, *(f'{refs[k]}: non analysé (limite locale de {MAX_CHUNKS} lots)'
+                                         for k in omitted_keys if k in refs)][:20]
+        new_top_level = 0
         extracted = {k: [] for k in CHUNK_SCHEMA['required']}
         failed_chunks = []
         # Use the same atomic local persistence as the existing requirements reader.
@@ -660,6 +663,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         checkpoint = (Path(store.path).parent / 'reprises' / str(project_id) / f'cadrage-lots-{scope}.json'
                       if re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)) else None)
         memo = {}
+        cursor = 0
+        first_deferred = None
         disk_problem = False
         if checkpoint is not None:
             try:
@@ -670,6 +675,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 if saved is None or saved and (saved.get('scope') != scope or not isinstance(saved.get('chunks'), dict)):
                     raise OSError('point de reprise inutilisable')
                 memo = saved.get('chunks', {})
+                recorded_cursor = saved.get('next_top_level', 0)
+                if type(recorded_cursor) is int and 0 <= recorded_cursor < len(chunks):
+                    cursor = recorded_cursor
             except OSError:
                 checkpoint = None
                 disk_problem = True
@@ -689,8 +697,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                                if k not in ('sources', 'missing_sources'))
             return all(ref in chunk_evidence for ref in cited) and (bool(cited) or not needs_source)
 
-        def run_chunk(chunk_evidence, idx_label, depth=0):
-            nonlocal disk_problem
+        def run_chunk(chunk_evidence, idx_label, depth=0, legacy_label=None):
+            nonlocal disk_problem, new_top_level, first_deferred
             body = json.dumps({
                 'project': project,
                 'idea': idea[:2000],
@@ -699,11 +707,29 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 'missing_sources': chunk_missing,
             }, ensure_ascii=False)
             key = hashlib.sha256(body.encode()).hexdigest()
+            def reusable(cached):
+                return (cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
+                        and not cached['missing_sources'] and valid_chunk_references(cached, chunk_evidence))
             cached = memo.get(key)
-            reuse = (cached is not None and not invalid_fields(cached, CHUNK_SCHEMA['required'])
-                     and not cached['missing_sources'] and valid_chunk_references(cached, chunk_evidence))
+            reuse = reusable(cached)
+            if not reuse and legacy_label is not None:
+                legacy_body = json.loads(body)
+                legacy_body.update(chunk=legacy_label, missing_sources=legacy_missing)
+                legacy_key = hashlib.sha256(json.dumps(legacy_body, ensure_ascii=False).encode()).hexdigest()
+                old = memo.get(legacy_key)
+                if reusable(old):
+                    cached, reuse = old, True
+                    memo[key] = old
+                    memo.pop(legacy_key, None)
             if not reuse:
                 memo.pop(key, None)  # invalidate older checkpoints with unchecked reference claims
+                if depth == 0:
+                    if new_top_level >= MAX_CHUNKS:
+                        if first_deferred is None:
+                            first_deferred = int(idx_label.split('/')[0]) - 1
+                        note_missing(chunk_evidence, idx_label, 'budget de nouveaux lots atteint, à reprendre')
+                        return
+                    new_top_level += 1
             try:
                 parsed = cached if reuse else _send(CHUNK_RULES, body, CHUNK_SCHEMA)
             except _RejectedAnswer:
@@ -735,7 +761,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                             {only_key: {'reference': only_entry['reference'], 'text': text[mid:]}},
                         ]
                     for sub_i, sub in enumerate(sub_chunks, 1):
-                        run_chunk(sub, f'{idx_label}.{sub_i}', depth + 1)
+                        run_chunk(sub, f'{idx_label}.{sub_i}', depth + 1,
+                                  f'{legacy_label}.{sub_i}' if legacy_label is not None else None)
                     return
                 note_missing(chunk_evidence, idx_label, 'limite de découpage atteinte')
                 return
@@ -756,7 +783,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 memo[key] = parsed
                 if checkpoint is not None:
                     try:
-                        keep(checkpoint, {'scope': scope, 'chunks': memo})
+                        keep(checkpoint, {'scope': scope, 'chunks': memo, 'next_top_level': cursor})
                     except OSError:
                         disk_problem = True  # complete in-memory notes can still be used now
             for k in extracted:
@@ -765,8 +792,26 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     continue
                 extracted[k].extend(v for v in values if isinstance(v, str) and v.strip())
 
-        for idx, chunk in enumerate(chunks, 1):
-            run_chunk(chunk, f'{idx}/{len(chunks)}')
+        # Resume at the first deferred lot, even when earlier lots failed
+        # repeatedly. No extra calls beyond the existing per-run allowance.
+        # Merge extracted notes in their original order, independent of the resume order.
+        notes_by_idx = {}
+        for index in (*range(cursor, len(chunks)), *range(0, cursor)):
+            idx = index + 1
+            extracted = {k: [] for k in CHUNK_SCHEMA['required']}
+            run_chunk(chunks[index], f'{idx}/{len(chunks)}', legacy_label=(
+                f'{idx}/{MAX_CHUNKS}' if legacy_missing is not None and idx <= MAX_CHUNKS else None))
+            notes_by_idx[index] = extracted
+        extracted = {k: [] for k in CHUNK_SCHEMA['required']}
+        for index in range(len(chunks)):
+            for k, values in notes_by_idx[index].items():
+                extracted[k].extend(values)
+        if checkpoint is not None and (new_top_level or first_deferred is not None or cursor):
+            try:
+                keep(checkpoint, {'scope': scope, 'chunks': memo,
+                                  'next_top_level': first_deferred if first_deferred is not None else 0})
+            except OSError:
+                disk_problem = True
 
         deduped = {k: _dedupe_lines(v) for k, v in extracted.items()}
         deduped['sources'] = [k for k in deduped['sources'] if k in refs]
@@ -775,7 +820,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         disk_note = 'Point de reprise sur disque indisponible : la conservation après fermeture n’est pas garantie.'
         local_notes = [disk_note] if disk_problem else []
         deduped['assumptions'].extend(local_notes)
-        if incomplete or failed_chunks or deduped['missing_sources']:
+        if failed_chunks or deduped['missing_sources']:
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
                                          reason='certains lots ou leurs preuves sont incomplets', incomplete=True)
         marker = f'Analyse réalisée en {len(chunks)} lots bornés puis consolidée pour respecter le contexte local.'

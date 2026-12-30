@@ -1,5 +1,12 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N11 : D68, reprise effective au-delà du budget de lots
+
+- La limite de 12 lots tronquait définitivement la liste à analyser. Une reprise identique pouvait faire zéro appel et laisser les mêmes sources non lues indéfiniment, même avec les premiers lots déjà conservés. Si ceux-ci étaient toujours en échec, ils pouvaient aussi monopoliser les tentatives.
+- Transformer cette limite en budget de nouveaux lots de premier niveau **par reprise**, inchangé en quantité (les sous-découpages restent bornés comme avant). Enregistrer le premier lot différé, le traiter en priorité à la reprise, conserver le même ordre de restitution des notes et bloquer la synthèse si une preuve manque. Reprendre aussi les anciennes preuves valides en reconnaissant exactement leur ancienne enveloppe, sans les repayer. Les autres contrôles de références, coût, stockage et réponse restent en place.
+- Comparaison sur **119 identifiants** : 116 réussis et 3 échecs avant ; **119/119 après**. Trois contre-exemples : reprendre le lot restant seul, continuer malgré des premiers lots persistants en erreur, réutiliser l'ancien checkpoint de limite sans rejouer les appels. Pas d'appel réel ni de dépense ; aucune promesse de qualification sémantique ou de reprise automatique sans déclencheur du flux utilisateur.
+- Contrôles Windows confirmés : [nº109](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52859009326) sur 298f119, **282/282** identifiants ; [nº110](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52860384525) sur 9b05627, **181/181** identifiants. Rapports JUnit sans échec, erreur, ignoré ou écart de couverture. N1–N10 validés sur leurs suites ciblées Windows ; N11 reste à contrôler sur Windows, qualification MXC native en attente.
+
 ## Nuit 31 décembre — lot P0-N10 : D68, preuve des sources avant mise en mémoire
 
 - Quatre contre-exemples : un lot avec une référence inexistante, une référence d'un autre lot mêlée à une valide, ou des exigences sans aucune citation, était synthétisé et conservé comme achevé ; un ancien point de reprise avec citation invalide était réutilisé sans contrôle.

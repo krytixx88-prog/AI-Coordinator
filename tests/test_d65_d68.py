@@ -876,3 +876,92 @@ def test_d68_irrelevant_chunk_without_citations_is_allowed_when_it_has_no_notes(
     payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
     assert not payload['missing_sources']
     assert set(payload['requirements']) == {'Exigence de S1', 'Exigence de S3'}
+
+
+def test_d68_chunk_cap_pauses_without_permanently_starving_remaining_sources(tmp_path, monkeypatch):
+    monkeypatch.setattr(framing, 'MAX_CHUNKS', 2)
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    calls = []
+    def provider(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            sid = next(iter(request['sources']))
+            calls.append(sid)
+            return _chunk_reply(sid)
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(objective='Terminé', **request['extracted'])
+        return json.dumps(final)
+    fid = framing.analyze(store, pid, 'Identique', sources, [], provider,
+                          max_input_chars=2800, chunk_sources=True)
+    partial = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert calls == ['S1', 'S2']
+    assert {'Exigence de S1', 'Exigence de S2'} == set(partial['requirements'])
+    assert any('rev:c.md' in m for m in partial['missing_sources'])
+    calls.clear()
+    fid = framing.analyze(coordinator.Store(store.path), pid, 'Identique', sources, [], provider,
+                          max_input_chars=2800, chunk_sources=True)
+    complete = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert calls == ['S3']  # resume the unprocessed lot, don't repay S1/S2
+    assert not complete['missing_sources']
+    assert set(complete['requirements']) == {'Exigence de S1', 'Exigence de S2', 'Exigence de S3'}
+
+
+def test_d68_chunk_cap_does_not_starve_later_lot_when_first_ones_repeatedly_fail(tmp_path, monkeypatch):
+    monkeypatch.setattr(framing, 'MAX_CHUNKS', 2)
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    calls = []
+    def provider(rules, data):
+        request = json.loads(data)
+        assert 'chunk' in request
+        sid = next(iter(request['sources']))
+        calls.append(sid)
+        return _chunk_reply(sid) if sid == 'S3' else '{}'
+    framing.analyze(store, pid, 'Identique', sources, [], provider,
+                    max_input_chars=2800, chunk_sources=True)
+    assert calls == ['S1', 'S2']
+    calls.clear()
+    fid = framing.analyze(coordinator.Store(store.path), pid, 'Identique', sources, [], provider,
+                          max_input_chars=2800, chunk_sources=True)
+    assert calls[0] == 'S3' and len(calls) <= 2
+    partial = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert partial['requirements'] == ['Exigence de S3']
+    assert partial['missing_sources'] and not partial['lots']
+
+
+def test_d68_cap_resume_reuses_old_checkpoint_without_repaying_valid_lots(tmp_path, monkeypatch):
+    import hashlib
+    monkeypatch.setattr(framing, 'MAX_CHUNKS', 2)
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    requests = []
+    def provider(rules, data):
+        request = json.loads(data)
+        if 'chunk' in request:
+            requests.append(request)
+            return _chunk_reply(next(iter(request['sources'])))
+        final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+        final.update(objective='Terminé', **request['extracted'])
+        return json.dumps(final)
+    framing.analyze(store, pid, 'Identique', sources, [], provider,
+                    max_input_chars=2800, chunk_sources=True)
+    checkpoint, = (tmp_path / 'reprises' / pid).glob('cadrage-lots-*.json')
+    saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+    # Reconstruct the exact pre-fix keys/envelope for the already completed two lots.
+    legacy = {}
+    for idx, req in enumerate(requests, 1):
+        fresh_key = hashlib.sha256(json.dumps(req, ensure_ascii=False).encode()).hexdigest()
+        req.update(chunk=f'{idx}/2', missing_sources=['rev:c.md: non analysé (limite locale de 2 lots)'])
+        old_key = hashlib.sha256(json.dumps(req, ensure_ascii=False).encode()).hexdigest()
+        legacy[old_key] = saved['chunks'][fresh_key]
+    checkpoint.write_text(json.dumps({'scope': saved['scope'], 'chunks': legacy}), encoding='utf-8')
+    requests.clear()
+    fid = framing.analyze(coordinator.Store(store.path), pid, 'Identique', sources, [], provider,
+                          max_input_chars=2800, chunk_sources=True)
+    assert [next(iter(r['sources'])) for r in requests] == ['S3']
+    payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert not payload['missing_sources'] and len(payload['requirements']) == 3
