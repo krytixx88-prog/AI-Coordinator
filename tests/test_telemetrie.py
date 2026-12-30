@@ -1158,3 +1158,66 @@ def test_a_mission_suspended_between_two_lots_is_present_but_never_resolved(proj
     assert noted(store, m2) and noted(store, m2)[-1].endswith(' : travail présent dans le projet, 1 écart restant.')
     store.update_step(step['id'], state='completed')           # same HEAD, same mission: the lot built is seen
     assert not engine.rapprochement(store.run(m2))['restants']
+
+
+def _framing_step(store, run_id, duration=12):
+    with store.transaction() as db:
+        db.execute("INSERT INTO steps(run_id,position,kind,title,state,duration_s) VALUES(?,9,'framing','Cadrage','completed',?)",
+                   (run_id, duration))
+
+
+def _call_cost(agent, cost, tokens=10, duration=1):
+    return {'agent': agent, 'model': 'm', 'duration_s': duration, 'sent_chars': 20,
+            'usage': {'input_tokens': tokens, 'output_tokens': tokens}, 'cost': cost}
+
+
+def test_accepted_costs_includes_known_framing_euros_and_unknown_separately(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    run = mission(store, 'f1', state='delivered')
+    _framing_step(store, run)
+    store.add_framing_calls('f1', [_call_cost('free', 0), _call_cost('payante', 0.10), _call_cost('muette', None)])
+    dev = store.steps(run)[1]
+    store.add_call(run, dev['id'], 'dev', 'm', 2, 1, 10, 10, 'ok', 10)
+    store.add_spent(run, 'Dev', 0.25, dev['id'])
+    found = telemetrie.accepted_costs(store.path, [run])
+    row = {r['etape']: r for r in found['etapes']}['framing']
+    assert (row['euros'], row['euros_inconnu'], row['appels'], row['jetons_lus']) == (0.10, True, 3, 30)
+    assert found['euros'] == 0.35 and 'muette' in ' '.join(found['euros_inconnus'])
+
+
+def test_accepted_costs_counts_shared_framing_lineage_once_and_excludes_pending(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    a, b = mission(store, 'a', state='delivered'), mission(store, 'b', state='delivered')
+    for r in (a, b):
+        _framing_step(store, r, 4)
+    store.add_framing_calls('parent', [_call_cost('p', 0.04, 40, 2)])
+    store.set_author('parent', 'p', 3)
+    store.add_framing_calls('a', [_call_cost('a', 0.06, 60)])
+    store.add_framing_calls('b', [_call_cost('b', 0.03, 30)])
+    store.add_framing_calls('unrelated', [_call_cost('unused', 0.5)])
+    pending = store.begin_framing_calls('p')
+    pending.append(_call_cost('pending', 0.8))
+    parents = {'parent': None, 'a': 'parent', 'b': 'parent', 'unrelated': None}
+    found = telemetrie.accepted_costs(store.path, [a, b, a], framing_parents=parents)
+    row = {r['etape']: r for r in found['etapes']}['framing']
+    assert (row['appels'], row['jetons_lus'], row['duree_s']) == (3, 130, 11)
+    assert (row['euros'], row['euros_inconnu'], found['euros'], found['euros_inconnus']) == (0.13, False, 0.13, [])
+
+
+def test_accepted_costs_does_not_invent_zero_for_unmeasured_framing(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    run = mission(store, 'legacy', state='delivered')
+    _framing_step(store, run)
+    found = telemetrie.accepted_costs(store.path, [run])
+    row = {r['etape']: r for r in found['etapes']}['framing']
+    assert row['jetons_lus'] is None and row['euros_inconnu'] and found['euros_inconnus']
+
+
+def test_accepted_costs_refuses_cyclic_or_unknown_framing_lineage(tmp_path):
+    import pytest
+    store = RunStore(tmp_path / 'missions.db')
+    run = mission(store, 'f1', state='delivered')
+    _framing_step(store, run)
+    for parents in ({'f1': 'p', 'p': 'f1'}, {'f1': 'outside-project'}):
+        with pytest.raises(ValueError, match='Filiation'):
+            telemetrie.accepted_costs(store.path, [run], framing_parents=parents)

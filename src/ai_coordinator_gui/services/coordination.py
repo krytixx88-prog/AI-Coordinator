@@ -2419,7 +2419,8 @@ class CoordinationService(CoordinationReportsMixin):
 
         try:
             ids = [r["id"] for r in self.runs.runs(project_id, states=("delivered",)) if self._issue(r) in ("prouvé", ACCEPTE)]
-            found = accepted_costs(self.runs.path, ids)
+            parents = self.store.framing_parents(project_id) if ids else {}
+            found = accepted_costs(self.runs.path, ids, framing_parents=parents) if parents else accepted_costs(self.runs.path, ids)
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as exc:
             return [f"Consommation illisible : {type(exc).__name__}. Rien n'est compté.", *rejets]
         absentes = [f"{plural(found['absentes'], 'mission')} introuvable(s) dans la base, non comptée(s)"] if found["absentes"] else []

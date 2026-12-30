@@ -755,3 +755,28 @@ def test_d68_successful_chunk_measure_is_durable_before_cancelled_second_chunk(t
     assert seen == ['S1', 'S2'] and len(rows) == 1
     assert rows[0]['tokens_out'] == 22 and rows[0]['rejected'] == 0
     assert not store.framings(pid)
+
+
+def test_d68_consumption_counts_real_framing_parent_and_child_once(world, monkeypatch):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from test_orchestrator import Scripted
+    from test_telemetrie import mission, _framing_step, _call_cost
+
+    service = CoordinationService(world.store, world.tmp / 'lineage-consumption', [Scripted('local')])
+    payload = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+    payload.update(objective='Cadrage', acceptance=['Résultat vérifiable'], lots=['Clarifier add.'])
+    parent = world.store.add_framing(world.project, 'Clarifier', payload)
+    world.store.decide_framing(parent, 'correction', 'user', 'Préciser')
+    child = world.store.add_framing(world.project, 'Préciser', payload, parent_id=parent)
+    world.store.decide_framing(child, 'approved', 'user', 'ok')
+    service.runs.add_framing_calls(parent, [_call_cost('premier', 0.04, 40)])
+    service.runs.add_framing_calls(child, [_call_cost('second', 0.06, 60)])
+    service.runs.set_author(parent, 'premier', 2)
+    run = mission(service.runs, child, state='delivered', project_id=world.project)
+    _framing_step(service.runs, run, 3)
+    monkeypatch.setattr(service, '_issue', lambda _: 'prouvé')
+    lines = service.consommation(world.project)
+    assert any('Proposition : 5 s, 2 appels' in line and 'jetons lus : 100' in line and 'euros : 0,10 €' in line
+               for line in lines)
+    assert lines[-1] == 'Euros constatés au total : 0,10 €'
+    assert world.store.framing_parents(world.project) == {parent: None, child: parent}
