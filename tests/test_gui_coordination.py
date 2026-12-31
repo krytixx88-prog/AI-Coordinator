@@ -93,9 +93,25 @@ class CoordinationGuiTests(unittest.TestCase):
         result = {"command": "x", "code": 1, "output": "", "status": "failed"}
         for detail, expected in (({"results": [result]}, "Échec constaté"),
                                  ({"verdict": "changes"}, "Corrections demandées"),
-                                 ({"results": [{**result, "status": "passed"}]}, "Terminé")):
+                                 ({"results": [{**result, "status": "passed", "code": 0}]}, "Terminé")):
             row.update_step({**step, "detail": detail}, "AI Coordinator", 1)
             self.assertEqual(row.status.text(), expected)
+
+    def test_step_row_requires_consistent_verification_before_green(self) -> None:
+        from ai_coordinator_gui.views.missions_view import StepRow
+        from ai_coordinator_gui.theme import PALETTE
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        step = {"state": "completed", "title": "Tests", "agent": "local", "attempts": 1, "kind": "tests"}
+        valid = {"command": "x", "code": 0, "output": "", "status": "passed"}
+        for result, title, color in (
+                (valid, "Terminé", "status_ok"),
+                (valid | {"code": 1}, "Vérification incomplète", "status_alert"),
+                (valid | {"incomplet": {"manquants": 1}}, "Vérification incomplète", "status_alert"),
+                (valid | {"command": "pytest --collect-only", "status": "ready"}, "Collecte uniquement", "status_wait"),
+        ):
+            row.update_step(step | {"detail": {"results": [result]}}, "AI Coordinator", 1)
+            self.assertEqual((row.status.text(), row.status.styleSheet()), (title, f"color: {PALETTE[color]};"))
 
     def test_d66_une_etape_terminee_est_verte_et_sans_sens_reste_grise(self) -> None:
         from ai_coordinator_gui.theme import PALETTE
@@ -129,7 +145,9 @@ class CoordinationGuiTests(unittest.TestCase):
         run = lambda etat: {"id": "m", "state": etat, "baseline": [], "tests": {}}
         fix = {"kind": "correction", "state": "running", "detail": None}
         dit = lambda etat, step, *autres: service.explication(run(etat), [step, *autres], step)
-        self.assertIsNone(dit("running", tests({**echec, "status": "passed"})))
+        self.assertIsNone(dit("running", tests({**echec, "status": "passed", "code": 0})))
+        self.assertEqual(dit("running", tests({**echec, "status": "passed"}))[:2],
+                         ("Vérification incomplète", "status_alert"))
         nouveau = dit("running", tests({**echec, "nouveaux": ["a"]}), fix)
         self.assertEqual(nouveau[:2], ("Nouvel échec", "status_alert"))
         self.assertIn("en cours", nouveau[2])

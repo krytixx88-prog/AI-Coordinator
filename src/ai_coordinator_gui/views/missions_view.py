@@ -189,8 +189,18 @@ class StepRow(QWidget):
             mark, text, color = etat_etape("neutre", text)
         # Une étape exécutée n'est pas forcément une étape réussie.
         if step["state"] == "completed":
-            failed = [r for r in detail.get("results", []) if r["status"] not in ("passed", "ready")]
-            if failed and all("nouveaux" in r and not r["nouveaux"] for r in failed):
+            from orchestrator import Orchestrator, collected_only, verification_finished
+
+            results = detail.get("results", [])
+            failed = [r for r in results if r["status"] not in ("passed", "ready")]
+            collecte = bool(results) and all(collected_only(r) and r["status"] in ("passed", "ready") for r in results)
+            incomplete = Orchestrator._cut({"tests": {"results": results}}) or any(
+                r["status"] == "passed" and not verification_finished(r) and not collected_only(r) for r in results)
+            if collecte:
+                mark, text, color = etat_etape("vigilance", "Collecte uniquement")
+            elif incomplete:
+                mark, text, color = etat_etape("bloque", "Vérification incomplète")
+            elif failed and all("nouveaux" in r and not r["nouveaux"] for r in failed):
                 mark, text, color = etat_etape("vigilance", "Aucun nouvel échec")
             elif failed:
                 mark, text, color = etat_etape("bloque", "Échec constaté")
