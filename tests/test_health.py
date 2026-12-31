@@ -342,8 +342,9 @@ def test_structure_and_quality_come_from_the_application(tmp_path, root):
     states = {r['sujet']: r['etat'] for r in health.carried(known(), found)}
     assert states == {'Structure': UNKNOWN, 'Qualité': UNKNOWN}
     commit = service.version(str(root))[0]
+    service.save_checks(project, 'pytest')
     for status, version, state in (('passed', commit, FINE), ('failed', commit, CRITICAL), ('passed', '0' * 40, STALE)):
-        service._save('mesures.json', project, {'commit': version, 'at': 0, 'results': [{'command': 'pytest', 'status': status, 'duration_s': 1, 'output': ''}]})
+        service._save('mesures.json', project, {'commit': version, 'root': service._measurement_root(str(root)), 'at': 0, 'results': [{'command': 'pytest', 'argv': ['pytest'], 'status': status, 'duration_s': 1, 'output': ''}]})
         assert {r['sujet']: r['etat'] for r in health.carried(known(), found)}['Qualité'] == state
     tree = {'empty': False, 'incoherences': ({'detail': '« docs/parti.py » cité mais absent du dépôt'},), 'changes': 2}
     found['documents']['à vérifier'] = [('README.md', 'docs/parti.py', 'fichier cité, absent du projet')]

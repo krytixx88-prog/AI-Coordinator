@@ -1027,12 +1027,52 @@ class CoordinationService(CoordinationReportsMixin):
         if parsed:
             self._remember(project_id, parsed, self._personnelle(project_id, None, parsed, suggestion))
 
+    @staticmethod
+    def _measurement_commands(measure: dict | None) -> list[list[str]] | None:
+        """Exact requested commands, or legacy argv when it is complete.
+
+        A display string is not a lossless argv (quoted paths/arguments can
+        contain spaces). Never attach an old unidentifiable test scope to a
+        newly approved command.
+        """
+        if not isinstance(measure, dict):
+            return None
+        commands = measure.get("requested_commands")
+        if commands is None:
+            rows = measure.get("results")
+            commands = [r.get("argv") if isinstance(r, dict) else None for r in rows] if isinstance(rows, list) else None
+        if not isinstance(commands, list) or not commands or not all(
+                isinstance(argv, list) and argv and all(isinstance(word, str) for word in argv) for argv in commands):
+            return None
+        return commands
+
+    @staticmethod
+    def _measurement_root(root: str) -> str:
+        # Windows paths compare case-insensitively. The same logical Git
+        # project can be opened in more than one local checkout.
+        return os.path.normcase(os.path.abspath(root)) if root else ""
+
+    @staticmethod
+    def _measurement_key(project_id: str, root: str) -> str:
+        return json.dumps([project_id, CoordinationService._measurement_root(root)], ensure_ascii=False)
+
     def checks(self, project_id: str | None, root: str) -> dict:
-        """Tests du projet : approuvés ou seulement proposés, et dernier résultat mesuré."""
-        measure = self._read("mesures.json").get(project_id) if project_id else None
+        """Tests du projet, révision et périmètre exact de la dernière mesure."""
+        measures = self._read("mesures.json") if project_id else {}
+        measure = measures.get(self._measurement_key(project_id, root), measures.get(project_id)) if project_id else None
+        measured_root = measure.get("root") if isinstance(measure, dict) else None
+        scope_match = measured_root == self._measurement_root(root) if measured_root else None
         commit, branch = self.version(root)
-        return {"commands": self.commands(project_id or "", root), "measure": measure, "commit": commit, "branch": branch,
-                "current": bool(measure) and measure["commit"] == commit,
+        commands = self.commands(project_id or "", root)
+        actual = self._measurement_commands(measure)
+        try:
+            expected = self.parse_commands(commands)
+        except (ValueError, TypeError):
+            expected = []
+        match = actual == expected if actual is not None and expected else None
+        return {"commands": commands, "measure": measure, "commit": commit, "branch": branch,
+                "current": bool(commit and isinstance(measure, dict) and measure.get("commit") == commit),
+                "commands_match": match, "scope_match": scope_match,
                 "approved": project_id in self._read("verifications.json")}
 
     @staticmethod
@@ -1050,11 +1090,16 @@ class CoordinationService(CoordinationReportsMixin):
         """Paramètres : l'état réel du dépôt et des tests, sans vocabulaire d'exécuteur."""
         checks, mission = self.checks(project_id, root), self.tests_de_mission(project_id)
         measure, commit = checks["measure"], checks["commit"]
-        same = "la version actuelle" if checks["current"] else "une version plus ancienne"
+        same = "la révision enregistrée actuelle" if checks["current"] else "une révision plus ancienne ou non établie"
+        if checks["current"] and checks["commands_match"] is not True:
+            same += ", périmètre de tests différent ou non établi"
+        if checks["scope_match"] is not True and measure:
+            same += ", dossier de mesure différent ou non établi"
+        tested_commit = measure.get("commit") if isinstance(measure, dict) else None
         return {"Dépôt Git": "Lu" if commit else "Aucun, ou illisible",
                 "Branche active": checks["branch"] or ("Aucune (version détachée)" if commit else "Inconnue"),
                 "Version actuelle": commit[:12] or "Inconnue",
-                "Dernière version testée ici": f"{measure['commit'][:12]}, {same}" if measure else "Aucune",
+                "Dernière version testée ici": f"{tested_commit[:12] if isinstance(tested_commit, str) and tested_commit else 'Révision inconnue'}, {same}" if measure else "Aucune",
                 **({"Dernière version testée en mission": f"{mission['commit'][:12]}, branche {mission['branch']}"} if mission else {})}
 
     def tests_de_mission(self, project_id: str | None) -> dict | None:
@@ -1627,17 +1672,20 @@ class CoordinationService(CoordinationReportsMixin):
         self._reflection.clear()
         self.refresh_history(root)
         personnelle = self._personnelle(project_id, root, parsed, None)     # avant la mesure, qui peut changer la suggestion
+        saved_before = self._saved_commands(project_id)
         measure = self.engine.measure(root, parsed, self._reflection, watch)
-        self._remember(project_id, parsed, personnelle)
-        self._save("mesures.json", project_id, measure)
+        measure["requested_commands"] = parsed
+        measure["root"] = self._measurement_root(root)
+        # A newer explicit command choice made during this measurement wins.
+        if self._saved_commands(project_id) == saved_before:
+            self._remember(project_id, parsed, personnelle)
+        self._save("mesures.json", self._measurement_key(project_id, root), measure)
         return measure
 
     def last_measure(self, project_id: str, root: str) -> dict | None:
         """Dernière mesure, seulement si elle décrit encore la version courante."""
-        from reflection import head
-
-        measure = self._read("mesures.json").get(project_id)
-        return measure if measure and measure["commit"] == head(root) else None
+        checks = self.checks(project_id, root)
+        return checks["measure"] if checks["current"] and checks["commands_match"] is True and checks["scope_match"] is True else None
 
     def _taille_conseillee(self, project_id: str, root: str, gratuit: str = "", niveau: int | None = None) -> str:
         from agents import ADVANCED, AgentError

@@ -843,6 +843,22 @@ def _findings(out, note, done, own, versioned, tracked, plural, size_text):
     return rows
 
 
+def measurement_scope_complete(measure):
+    """The recorded argv must cover exactly the new measurement request.
+
+    Legacy measurements have no explicit request; their own argv are used
+    to compare with the current configuration by CoordinationService.
+    """
+    if not isinstance(measure, dict):
+        return False
+    rows = measure.get("results")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        return False
+    requested = measure.get("requested_commands")
+    return requested is None or (isinstance(requested, list) and bool(requested)
+                                and [r.get("argv") for r in rows] == requested)
+
+
 def check_finding(checks):
     """Dernière mesure enregistrée : la même preuve pour Projet et Santé, jamais un taux de conformité."""
     from orchestrator import verification_finished
@@ -858,9 +874,25 @@ def check_finding(checks):
         return _finding("Qualité", STALE, "Dernière mesure sur " + (
             f"la révision {revision[:12]}, différente ou non confirmée" if isinstance(revision, str) and revision
             else "une révision non établie"), action="tests")
+    if "scope_match" in checks and checks["scope_match"] is not True:
+        different = checks["scope_match"] is False
+        return _finding("Qualité", STALE if different else PARTIAL,
+                        ("Dernière mesure sur un autre dossier du projet" if different else
+                         "Dossier de la mesure non établi") + f" · révision {revision[:12]}", action="tests")
+    # Revision identity alone does not establish that the currently
+    # configured test commands were measured. Older records with no exact
+    # argv are kept as history but cannot make the active proof green.
+    if "commands_match" in checks and checks["commands_match"] is not True:
+        different = checks["commands_match"] is False
+        return _finding("Qualité", STALE if different else PARTIAL,
+                        ("Dernière mesure avec un autre jeu de commandes" if different else
+                         "Périmètre des commandes mesurées non établi") + f" · révision {revision[:12]}",
+                        action="tests")
     entries = measure.get("results")
     if not isinstance(entries, list) or not entries:
         return _finding("Qualité", PARTIAL, f"Résultat non établi · révision {revision[:12]}", action="tests")
+    if not measurement_scope_complete(measure):
+        return _finding("Qualité", PARTIAL, f"Résultats des commandes demandées incomplets ou non concordants · révision {revision[:12]}", action="tests")
     established = [r for r in entries if isinstance(r, dict) and verification_finished(r)]
     passed = sum(r["status"] == "passed" for r in established)
     failed = [r.get("command", "Commande non renseignée") for r in established if r["status"] == "failed"]
