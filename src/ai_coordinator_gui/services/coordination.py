@@ -2106,6 +2106,15 @@ class CoordinationService(CoordinationReportsMixin):
         avancement["a_tester"] = len(en_attente)
         from collections import Counter
         avancement["par_etat"] = dict(Counter(i["state"] for i in feuilles))
+        # Historical/import contract stays intact. The UI uses a single
+        # effective classification for both counters and filters.
+        etats_visibles = Counter(method.pilotage_etat(i) for i in feuilles)
+        hist_visibles = etats_visibles[method.PAST]
+        presentation = {**avancement, "historiques": hist_visibles,
+                        "ouvertes": total_feuilles - hist_visibles - prouvees - acceptees,
+                        "a_tester": sum(etats_visibles[n] for n in ("à tester", "à vérifier", "à intégrer", method.NON_VERIFIABLE)),
+                        "par_etat": dict(etats_visibles),
+                        "projet_pct": round(100 * (hist_visibles + prouvees) / total_feuilles) if total_feuilles else None}
         prochaine = method.next_step(items)
         last, analysis = (framings[-1] if framings else None), ""
         if last is not None:
@@ -2147,7 +2156,7 @@ class CoordinationService(CoordinationReportsMixin):
         # Les nœuds parents, les missions et les phases ne sont pas recomptés.
         for item in toutes:
             if node := par_id.get(item["id"]):
-                node["pilotage"] = {"etat": item["state"], "version_courante": item["id"] not in tard}
+                node["pilotage"] = {"etat": method.pilotage_etat(item), "version_courante": item["id"] not in tard}
         objectifs = {f["id"]: f["payload"].get("objective") for f in framings}
         for run in runs:
             mission = par_id.get(run["id"])
@@ -2176,6 +2185,9 @@ class CoordinationService(CoordinationReportsMixin):
         fiches = self._exigences_structure(registre, suivi, par_id)
         avancement["couverture"] = couverture
         avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
+        presentation["couverture"] = couverture
+        presentation["pct_affiche"] = self.pourcentage_affiche(presentation["projet_pct"], couverture)
+        avancement["presentation"] = presentation
         constats = []
         for run in sorted(runs, key=lambda r: r["created_at"], reverse=True):
             if run["state"] != "delivered" or not self.analyse_seule(run):

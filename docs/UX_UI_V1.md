@@ -130,3 +130,21 @@ Structure reste le centre de pilotage d'un objectif, quel que soit son type. Une
 - **Archiver** masque le projet des projets suivis et des compteurs courants, sans effacer l'entrée, les dossiers, les rapports, les brouillons, les missions ou l'historique. Aucun scan automatique du dossier archivé pour la liste de gestion. Les archives restent accessibles même sans projet actif.
 - **Rouvrir pour évolution** réactive la même identité et le référentiel existant. Une note décrit le nouveau besoin si souhaité. La réouverture ne crée ni ne lance une mission, et n'efface pas les décisions antérieures. Les opérations de modification, intégration et publication exigent de rouvrir le projet.
 - Les états de cycle de vie sont visibles et distincts des statuts techniques ; l'historique des décisions reste consultable dans Gérer. La clôture ne doit jamais peindre en vert une qualification absente.
+
+### Indicateurs opérationnels d'un projet (31 décembre)
+
+Projet et Structure partagent le même périmètre et les mêmes compteurs :
+étapes feuilles de la version courante, acquises déclarées, vérifiées par une
+mission, intégrées avec réserves, à vérifier ou intégrer, autres ouvertes et
+état non précisé. Les travaux déclarés réalisés uniquement en simulation
+ou hors essai réel restent **à vérifier** : ils ne gonflent pas l'avancement
+et sont accessibles dans les filtres À vérifier et Restant. L'historique
+importé est conservé sans le réécrire. Un pourcentage est affiché seulement
+si le périmètre documentaire est complet, avec un nombre séparé d'étapes
+prouvées par une mission sur celles recensées. Le registre d'exigences indique
+explicitement sa portée ; ce n'est pas la conformité globale du logiciel.
+La prochaine étape privilégie les travaux actuels, puis les vérifications
+historiques nécessaires, avant une version future. Cette mesure projet
+n'est pas la qualification du logiciel AI Coordinator lui-même.
+
+Contrôles du lot local : 200/201 tests méthode/GUI réussis en suite élargie ; le seul échec de libellé (« sur 2 ») corrigé dans les deux écrans, puis les six tests ciblés réussis. Une nouvelle suite intégrale et une recette visuelle interactive restent nécessaires avant installation.

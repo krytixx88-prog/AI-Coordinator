@@ -153,7 +153,11 @@ def next_step(items):
     sous-chantier reste ouvert n'est pas « la » prochaine étape.
     """
     route, tard = [i for i in items if i['phase'] == 'route' and i['state'] in OUVERTS], plus_tard(items)
-    route = [i for i in route if i['id'] not in tard] or route      # the version being finished comes first
+    current = [i for i in route if i['id'] not in tard]
+    historical_checks = [i for i in items if i['phase'] == 'route' and i['id'] not in tard and sans_essai_reel(i)]
+    # If current declared work is done only in simulation, verifying it is
+    # more useful than silently going to a later version.
+    route = current or historical_checks or route
     parents = {i.get('parent') for i in items if i.get('parent')}
     connus = {i['id']: i for i in items}
     feuilles = [(rang, i) for rang, i in enumerate(route) if i['id'] not in parents]
@@ -691,6 +695,11 @@ SANS_ESSAI_REEL = re.compile(r'\bsimul|\bhors[ -](jeu|production|situation|réel
 def sans_essai_reel(item):
     """Announced done, with an origin proof that is simulated, replayed or administrative: done is not validated."""
     return item['state'] == PAST and bool(SANS_ESSAI_REEL.search(item.get('proof') or ''))
+
+
+def pilotage_etat(item):
+    """The effective presentation state, without rewriting the approved history."""
+    return 'à vérifier' if sans_essai_reel(item) else item['state']
 
 
 def sous_etapes(ident, items, index=None, tard=None):

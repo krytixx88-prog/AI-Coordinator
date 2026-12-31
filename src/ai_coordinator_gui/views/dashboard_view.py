@@ -96,6 +96,7 @@ def travail_texte(av: dict) -> str:
     """Résumé non redondant des feuilles sur le périmètre connu.
     Les réserves, déclarations et validations restent distinctes ; les inconnues ne deviennent pas du fait."""
     from method import plural
+    av = av.get("presentation") or av
     etats = av.get("par_etat") or {}
     verifier, inconnues = av.get("a_tester", 0), av.get("inconnues", 0)
     bloques, suspendus = etats.get("bloqué", 0), etats.get("suspendu", 0)
@@ -674,12 +675,15 @@ class DashboardView(QWidget):
             self._last_tree, self._last_base, self._last_tools_err = tree, base, data.get('tools_error') or ''
         self._apply_cursors()
         # Même mesure que Structure, y compris lorsque le périmètre est inconnu ou incomplet.
-        montre = av.get("pct_affiche")
+        visible = av.get("presentation") or av
+        montre = visible.get("pct_affiche")
         manques = manques_texte(tree)
         self.progress_box.show()
-        if av.get("projet_pct") is not None:
-            heading = ("Avancement recensé du projet" if av["prouvees"] or av.get("acceptees") else "Avancement déclaré par vos documents") if montre is not None else "Étapes répertoriées"
+        if visible.get("projet_pct") is not None:
+            heading = "Avancement recensé du projet" if montre is not None else "Étapes répertoriées"
             detail = travail_texte(av)
+            if visible.get("total"):
+                detail += f"\n{visible['prouvees']} sur {visible['total']} étapes prouvées par une mission."
             if manques:
                 detail += "\nPérimètre incomplet : seules les étapes connues sont affichées, pas de pourcentage global."
             self.progress_box.show_state(heading, montre, detail, "Voir la structure",

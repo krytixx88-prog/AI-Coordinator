@@ -178,7 +178,7 @@ def detail_exigence(fiche: dict) -> str:
     e, trace = fiche["ecart"], fiche["trace"]
     source = e["source"] + (f":{trace['ligne']}" if trace.get("ligne") else "")
     lignes = [f"Cible · {trace.get('texte', e['valeur'])}", f"{source} · {e['cle']}",
-              f"Conformité fonctionnelle {fiche['conformite']} · écart {e['etat']}"]
+              f"Exigences suivies (registre) {fiche['conformite']} · écart {e['etat']}"]
     if e["preuve"]:
         preuve = e["preuve"]
         lignes.append(f"Preuve · {preuve['source']} · version {preuve['commit'][:12]}")
@@ -590,14 +590,15 @@ class StructureView(QWidget):
                                     "Périmètre non mesuré : aucune progression globale supposée."
                                     if coverage != "complete" else "")
         self.coverage_short.setVisible(coverage != "complete")
-        projet = av.get("projet_pct")
+        visible = av.get("presentation") or av
+        projet = visible.get("projet_pct")
         # Le pourcentage n'existe que sur un périmètre explicite : les étapes
         # feuilles du référentiel, acquis historiques justifiés compris. Les
         # missions AI Coordinator restent un compteur séparé.
-        montre = av.get("pct_affiche")
+        montre = visible.get("pct_affiche")
         if projet is not None and montre is not None:
             # Déclaré par des documents et vérifié par une mission ne se confondent jamais.
-            self.progress.setText("Avancement du projet" if av["prouvees"] else "Avancement déclaré par vos documents")
+            self.progress.setText("Avancement recensé du projet")
             self.figure.setText(f"{montre} %")
             self.bar.setVisible(True)
             self.bar.setValue(montre)
@@ -619,21 +620,22 @@ class StructureView(QWidget):
                                 ("Non détecté", "non détectée"))
             if state in seen]))
         if projet is not None:
-            attente, acceptees = av.get("a_tester", 0), av.get("acceptees", 0)
-            parts = [(av["prouvees"], "Vérifiées par une mission", "status_ok" if av["prouvees"] else "text_primary"),
-                     (av["historiques"], "Réalisées selon vos documents", "text_primary"),
+            attente, acceptees = visible.get("a_tester", 0), visible.get("acceptees", 0)
+            parts = [(visible["prouvees"], "Vérifiées par une mission", "status_ok" if visible["prouvees"] else "text_primary"),
+                     (visible["historiques"], "Déclarées réalisées", "text_primary"),
                      (acceptees, "Intégrées avec réserves acceptées", "status_wait" if acceptees else "text_primary"),
-                     (attente, "À tester ou à intégrer", "status_wait" if attente else "text_primary"),
-                     (av["ouvertes"] - attente - av.get("inconnues", 0), "Autres étapes ouvertes", "text_primary"),
-                     *([(av["inconnues"], "État non précisé", "text_primary")] if av.get("inconnues") else [])]
+                     (attente, "À vérifier ou intégrer", "status_wait" if attente else "text_primary"),
+                     (visible["ouvertes"] - attente - visible.get("inconnues", 0), "Autres étapes ouvertes", "text_primary"),
+                     *([(visible["inconnues"], "État non précisé", "text_primary")] if visible.get("inconnues") else [])]
             if parts != self._parts:
                 self._parts = parts
                 vider(self.parts)
                 self.parts.addWidget(chiffres([(str(n), caption, tone) for n, caption, tone in parts]))
             self.steps.setText(", ".join(filter(None, (
-                f"sur {plural(av['total'], 'étape')}" + (" de la version en cours" if av.get("plus_tard") else ""),
+                f"{visible['prouvees']} sur {av['total']} étapes prouvées par une mission"
+                + (" (version en cours)" if av.get("plus_tard") else ""),
                 f"{av['plus_tard']} prévue{'s' * (av['plus_tard'] > 1)} après, à part" if av.get("plus_tard") else "",
-                f"{av['sans_essai_reel']} réalisée{'s' * (av['sans_essai_reel'] > 1)} sans essai réel" if av.get("sans_essai_reel") else "",
+                f"{av['sans_essai_reel']} réalisée{'s' * (av['sans_essai_reel'] > 1)} sans essai réel, à vérifier" if av.get("sans_essai_reel") else "",
                 f"et hors feuille de route, {plural(av['hors_etapes'], 'règle vérifiée')} par une mission" if av.get("hors_etapes") else "",
             ))))
         else:
@@ -655,7 +657,7 @@ class StructureView(QWidget):
             etat = {"complete": "complète sur les documents lus", "incomplete": "incomplète",
                     "indisponible": "inconnue"}[data["couverture"]]
             lignes.append(f"Couverture documentaire {etat}")
-            lignes.append("Conformité fonctionnelle · " + bilan_exigences(data["exigences"]))
+            lignes.append("Exigences suivies (registre) · " + bilan_exigences(data["exigences"]))
             if data["ecarts_exigences"]["illisibles"]:
                 lignes.append("Suivi incomplet · registre ou sources indisponibles")
         if data["analysis"]:
@@ -1010,7 +1012,7 @@ class StructureView(QWidget):
                 column.addSpacing(8)
                 column.addWidget(card)
             if fiches := node.get("exigences"):
-                column.addWidget(label("Conformité fonctionnelle · " + bilan_exigences(fiches)))
+                column.addWidget(label("Exigences suivies (registre) · " + bilan_exigences(fiches)))
                 suivi = DisclosureRow("Exigences et preuves")
                 texte = label("\n\n".join(detail_exigence(f) for f in sorted(fiches, key=lambda f: f["conformite"] == "conforme")))
                 texte.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

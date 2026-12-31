@@ -1369,3 +1369,28 @@ def test_async_mission_wait_does_not_confuse_ci_slowness_with_a_business_failure
     with pytest.raises(pytest.fail.Exception, match='Mission non terminée'):
         attendre(service, 'r', timeout=1)
     assert stopped == ['r'] and never.waits[-1] == 15
+
+def test_progress_presentation_classifies_unproven_history_as_work_to_verify(desk):
+    service=desk(Scripted('dev'))
+    payload=framing(lots=[],method=[
+        'route | ajouter | @a ; acquis ; preuve validé en jeu | Acquis déclaré [TASKS.md]',
+        'route | ajouter | @b ; acquis ; preuve simulé | Simulation à vérifier [TASKS.md]',
+        'route | ajouter | @c ; état non précisé | Inconnu [TASKS.md]',
+        'route | ajouter | @d ; acquis ; plus tard | Ensuite [TASKS.md]'])
+    fid=desk.store.add_framing(service.project,"Reprendre l'existant : tout",payload)
+    desk.store.decide_framing(fid,'approved','test','accord')
+    result=service.structure(service.project)
+    av=result['avancement'];ui=av['presentation']
+    assert av['historiques']==2 and av['sans_essai_reel']==1 and av['projet_pct']==67
+    assert (ui['total'],ui['historiques'],ui['a_tester'],ui['ouvertes'])==(3,1,1,2)
+    assert ui['projet_pct']==33 and ui['prouvees']==0 and ui['plus_tard']==1
+    assert sum(ui['par_etat'].values())==ui['total']
+    nodes={}; stack=list(result['nodes'])
+    while stack:
+        node=stack.pop();nodes[node['id']]=node;stack.extend(node['children'])
+    matching=[n for n in nodes.values() if 'Simulation à vérifier' in n.get('label','')]
+    assert len(matching)==1 and matching[0]['pilotage']['etat']=='à vérifier'
+    assert result['next_id']==matching[0]['id']
+    from ai_coordinator_gui.views.dashboard_view import travail_texte
+    summary=travail_texte(av)
+    assert '1 à tester ou intégrer' in summary and '1 réalisée selon vos documents' in summary

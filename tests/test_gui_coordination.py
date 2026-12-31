@@ -2005,7 +2005,7 @@ class CoordinationGuiTests(unittest.TestCase):
         service.store.decide_framing(framing, "approved", "Moi", "ok")
         self.assertIn("preuve insuffisante", afficher("M1"))
         self.assertIn("Couverture documentaire complète", view.analysis.text())
-        self.assertIn("Conformité fonctionnelle · 1 inconnue", view.analysis.text())
+        self.assertIn("Exigences suivies (registre) · 1 inconnue", view.analysis.text())
 
         mission = service.engine.create(framing, self.root)
         service.runs.update_run(mission, state="suspended", message="Quota épuisé.")
@@ -2021,7 +2021,7 @@ class CoordinationGuiTests(unittest.TestCase):
         for attendu in ("Cible · add fonctionne", "EXIGENCES.md:1", "écart corrigé", head[:12], mission[:8], "test_calc.py"):
             self.assertIn(attendu, detail)
         self.assertNotIn("Écart restant", detail)
-        self.assertIn("Conformité fonctionnelle · 1 conforme", view.analysis.text())
+        self.assertIn("Exigences suivies (registre) · 1 conforme", view.analysis.text())
         # L'arbre métier ne change pas. Le détail sélectionné doit perdre son ancien succès.
         service.runs.update_run(mission, review=review | {"commit": "ancienne"})
         detail = afficher("M1")
@@ -2103,7 +2103,8 @@ class CoordinationGuiTests(unittest.TestCase):
             "route | ajouter | @check ; dans @parent ; à tester | À tester",
             "route | ajouter | @blocked ; dans @parent ; bloqué | Bloqué",
             "route | ajouter | @unknown ; dans @parent ; non précisé | Inconnu",
-            "route | ajouter | @later ; dans @parent ; à réaliser ; plus tard | Ensuite"])
+            "route | ajouter | @later ; dans @parent ; à réaliser ; plus tard | Ensuite",
+            "route | ajouter | @sim ; dans @parent ; acquis ; preuve simulé | Simulation à vérifier"])
         framing = service.store.add_framing(key, request(RESUME), payload)
         service.store.decide_framing(framing, "approved", "Moi", "ok")
         view = self.win.structure_view
@@ -2112,12 +2113,13 @@ class CoordinationGuiTests(unittest.TestCase):
         def visibles(code):
             view.work_filter.setCurrentIndex(view.work_filter.findData(code))
             return {view._node(i)["id"] for i in view._items() if not i.isHidden()}
-        self.assertTrue({"developpement", "M2", "M4", "M5", "M6", "M7"} <= visibles("remaining"))
+        self.assertTrue({"developpement", "M2", "M4", "M5", "M6", "M7", "M9"} <= visibles("remaining"))
         self.assertFalse({"M3", "M8"} & visibles("remaining"))
-        self.assertTrue({"developpement", "M2", "M5"} <= visibles("check"))
+        self.assertTrue({"developpement", "M2", "M5", "M9"} <= visibles("check"))
         self.assertNotIn("M4", visibles("check"))
         self.assertTrue({"M2", "M6"} <= visibles("blocked"))
         self.assertTrue({"M2", "M3"} <= visibles("done"))
+        self.assertNotIn("M9", visibles("done"))
         self.assertTrue({"M2", "M7"} <= visibles("unknown"))
         self.assertTrue({"M2", "M8"} <= visibles("later"))
         self.assertTrue({"vision", "M3", "M8"} <= visibles("all"))
