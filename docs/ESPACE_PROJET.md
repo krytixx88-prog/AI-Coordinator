@@ -6,6 +6,12 @@
 
 **Statut : cadrage et trois choix validés par l'utilisateur le 23 décembre 2026. Lots A, B et C réalisés ; lot D en partie, voir « Réalisation ».** Dernier développement fonctionnel de la V1 : ensuite, seuls corrections, tests réels et finalisation. Le texte ci-dessous décrit l'état avant réalisation. Audit du code et de la documentation du 23 décembre 2026, commit `4e73bc7`. Appels à une IA pour cet audit depuis l'application : aucun.
 
+## Tableaux et calculs locaux (31 décembre 2026)
+
+Pour un livrable tabulaire, le coordinateur local doit s'appuyer sur des mesures déterministes pour les chiffres, et utiliser l'IA pour l'intention et la présentation. Les petits CSV/TSV UTF-8 explicitement nommés sont transmis au contexte Ollama, jamais automatiquement tous les tableaux du dossier. Un tableau trop volumineux, illisible, masqué ou hors budget est signalé comme non transmis, sans extrait trompeur. Le module tableaux calcule les lignes, sommes des colonnes entièrement numériques et produits de deux colonnes explicitement nommées (par exemple quantite * prix_centimes). Format décimal simple, sans séparateur de milliers, aucune formule exécutée ni déduction d'usage commercial. Le cumul de plusieurs tableaux n'est proposé que lorsque tous sont complets et de même en-tête ; il est utilisable seulement si le cumul est demandé.
+
+Recette réelle sur deux fichiers fictifs : Qwen3.5:9B local (MXC), code bc202e6, lit 5 lignes et 12 unités mais annonce 3 925 centimes au lieu de 3 400. Après raccordement du calculateur (1a0cb17), même prompt, mêmes fichiers et modèle : calculateur et oracle distinct concordent à 3 400, réponse IA correcte, 9,89 s, coût nul, fichiers intacts. 107 tests réussis, aucun échec. Les preuves locales restent dans .local/preuve-reelle-tableaux et .local/preuve-reelle-tableaux-calcul. Résultat borné à cette recette ; ni traitement complet des grandes tables ni formats Excel binaires .xlsx ni garantie universelle de calcul par le modèle. Le verdict d'un livrable reste conditionné à sa vérification.
+
 ## Objectif
 Depuis un projet sélectionné, retrouver au même endroit la demande libre, les missions, les résultats, les outils compatibles et huit actions. Chaque action prépare une demande ; elle suit ensuite le parcours existant.
 
