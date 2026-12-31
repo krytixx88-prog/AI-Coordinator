@@ -818,3 +818,89 @@ def test_read_synthesis_exact_plan_respects_hardware_and_schema(monkeypatch, tmp
     assert not provider.can_fit_synthesis(rules, data, huge_schema)
     hw['gpu_vram_free_gb'] = 0.5
     assert not provider.can_fit_synthesis(rules, data, schema)
+
+@pytest.mark.parametrize('fits,sensitive,explicit,missing,want', [
+    (True, False, False, False, True),
+    (False, False, False, False, False),
+    (True, True, False, False, False),
+    (True, False, True, False, False),
+    (True, False, False, True, False),
+])
+def test_compact_catalogue_retains_authority_and_verified_notes(
+        tmp_path, fits, sensitive, explicit, missing, want):
+    import framing
+    store = Store(tmp_path / 'state.db')
+    pid = store.add_project('P', 'repo', 'developpement')
+    tools = [
+        {'nom': 'Testeur', 'usage': 'verifier Python', 'decision_utilisateur': 'valide',
+         'present': True, 'utilisable': True, 'adapte': True, 'pertinence': 'pret',
+         'raison': 'Sans envoi de donnees.', 'raison_globale': 'Sans envoi de donnees.',
+         'licence': 'MIT', 'couts': 'Gratuit', 'compatible_windows': True,
+         'id': 'interne-1', 'url': 'https://exemple.invalid/testeur',
+         'analyse': 'verifier Python. Controle existant.'},
+        {'nom': 'Outil refuse', 'usage': 'exporter', 'decision_utilisateur': 'rejete',
+         'present': True, 'utilisable': False, 'adapte': True, 'pertinence': 'pertinent',
+         'raison': 'Refus utilisateur : donnees privees.', 'decision_projet': 'rejete',
+         'decision_globale': 'valide', 'portee_decision': 'projet',
+         'contrainte_inconnue': 'Ne jamais ouvrir une connexion.'},
+        {'nom': 'Outil candidat', 'usage': 'diagnostiquer', 'decision_utilisateur': 'candidat',
+         'present': False, 'utilisable': False, 'adapte': True, 'pertinence': 'pertinent',
+         'evaluation': {'preuve': 'non qualifie'}, 'version_installee': None},
+    ]
+    method = {'text': 'Methode : ne jamais publier.', 'items': [], 'lignes': [], 'notes': []}
+    snapshot = {'revision': 'abc', 'files': {'a.py': 'x', 'b.py': 'y'}, 'absent': []}
+    calls, checks = [], []
+
+    class Local:
+        subscription = False
+        context_budget = {'max_input_chars': 1800}
+
+        def can_fit_synthesis(self, rules, data, schema):
+            obj = json.loads(data)
+            checks.append(obj)
+            return fits and 'colonnes' in obj.get('offered_tools', {})
+
+        def structured(self, rules, data, schema):
+            req = json.loads(data)
+            calls.append(req)
+            if 'chunk' in req:
+                cited = list(req['sources'])
+                payload = {field: [] for field in framing.CHUNK_SCHEMA['required']}
+                payload.update(sources=cited, requirements=['Exigence exacte ' + s for s in cited],
+                               risks=['Risque exact'], missing_sources=['preuve absente'] if missing else [])
+                return json.dumps(payload)
+            compact = req['offered_tools']
+            assert set(compact['lignes']) == {'T1', 'T2', 'T3'}
+            restored = {k: dict(zip(compact['colonnes'], v)) | compact['details'].get(k, {})
+                        for k, v in compact['lignes'].items()}
+            assert restored['T1']['utilisable'] and restored['T1']['raison'] == tools[0]['raison']
+            assert restored['T2']['decision_utilisateur'] == 'rejete'
+            assert restored['T2']['decision_globale'] == 'valide'
+            assert restored['T2']['contrainte_inconnue'] == tools[1]['contrainte_inconnue']
+            assert not restored['T3']['utilisable'] and restored['T3']['evaluation'] == tools[2]['evaluation']
+            assert req['project_method'] == method['text']
+            assert 'verbatim' in rules and 'rejected' in rules and 'utilisable' in rules
+            p = {f: [] for f in schema['required']}
+            p.update(req['extracted'], objective='Corriger le calcul', acceptance=['Tests verts'],
+                     lots=['Corriger uniquement le calcul.'],
+                     tools=['T2 | utiliser | mauvaise decision','T3 | utiliser | utile'])
+            return json.dumps(p, ensure_ascii=False)
+
+    idea = 'Corrige le paiement dans a.py.' if sensitive else 'Corrige le calcul dans a.py.'
+    fid = analyze(store, pid, idea, {'abc:a.py': 'a' * 1800, 'abc:b.py': 'b' * 1800}, [],
+                  Local(), snapshot=snapshot, tools=tools, method=method,
+                  max_input_chars=1800 if explicit else None)
+    payload = next(r['payload'] for r in store.framings(pid) if r['id']==fid)
+    synth = [c for c in calls if 'extracted' in c]
+    assert bool(synth) is want
+    assert bool(payload['lots']) is want
+    if want:
+        assert len(synth) == 1
+        assert payload['requirements'] == synth[0]['extracted']['requirements']
+        assert payload['risks'] == synth[0]['extracted']['risks']
+        assert any('Outil refuse | écarter' in s for s in payload['tools'])
+        assert any('Outil candidat | proposer' in s for s in payload['tools'])
+        assert any('Testeur | utiliser' in s for s in payload['tools'])
+        assert any('catalogue compact' in s.lower() for s in payload['assumptions'])
+    if sensitive or explicit or missing:
+        assert not any('colonnes' in c.get('offered_tools', {}) for c in checks)

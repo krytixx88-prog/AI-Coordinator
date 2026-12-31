@@ -1021,3 +1021,31 @@ contre-exemples conservaient le refus attendu. Les 178 tests cibles
 cadrage, contexte, sources et politiques passent apres correction en
 47,073 s. Cette recette est deterministe, aucun appel IA. La reprise
 mesuree du vrai cadrage local de la demande fictive est a verifier.
+
+### Catalogue compact pour synthese locale ordinaire (01/01/2027, 00h04)
+
+Le rejeu reel precedent a extrait a nouveau les exigences exactes en
+19,08 s (Qwen3.5:9b, un appel, 0 euro), mais n'a pas lance la synthese :
+la mesure deterministe des notes enregistrees a confirme 8230 caracteres
+pour 5676 disponibles (VRAM libre 0,3 Go ; 4096 de contexte maximum, schema
+et reserves inclus). Le refus etait correct : aucune mission ni ecriture.
+Le catalogue de quatre outils occupait 3168 caracteres, alors que les
+notes verifiees n'en occupaient que 1031.
+
+Pour une correction ordinaire avec preuves completes, seulement si le
+premier message ne tient pas, une projection compacte du catalogue
+preserve les T-id, les decisions effectives, disponibilite, compatibilite,
+cout, licence, pertinence et les autres faits non redondants. Identites
+internes et URL sont disponibles dans le catalogue complet, qui reste
+l'autorite pour toolbox.settle ; aucune validation d'outil n'est modifiee.
+Les demandes sensibles, de catalogue/outillage, de reprise du referentiel
+et les plafonds explicites n'utilisent pas ce repli. Les consignes
+redondantes sont rassemblees sans modifier les champs, les exigences,
+les contraintes, les sources et les verifications de couverture exacte.
+
+Sur l'entree fictive mesuree : 8230 -> 5057 caracteres, sous le plafond
+materiel 5676, 4 outils, notes exactes conservees, test de contexte
+deterministe sans inference. 1/5 contre-epreuves echouait avant correction
+et les quatre refus restaient prudents. Recette ciblee complete 205/205
+en 61,916 s, aucun echec ni skip. Reprise de la synthese seule sur les
+notes enregistrees a verifier en inference reelle, sans relire le lot.
