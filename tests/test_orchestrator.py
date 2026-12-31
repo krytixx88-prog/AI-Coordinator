@@ -964,11 +964,12 @@ def test_a_described_mission_spends_no_planning_call_and_loses_nothing(world):
 
 
 def test_a_control_is_lighter_only_for_modest_tested_and_harmless_work():
-    run = {'plan': [spec(0)], 'corrections': 0, 'tests': {'results': [{'status': 'passed'}]}}
+    run = {'plan': [spec(0)], 'corrections': 0, 'tests': {'results': [{'status': 'passed', 'code': 0, 'output': '2 passed in 0.1s'}]}}
     makers = [{'level': orchestrator.STANDARD}]
     light = lambda **changes: orchestrator.light_review(run | changes, makers)
     assert light()
-    assert light(tests={'results': [{'status': 'failed', 'nouveaux': [], 'instables': []}]})
+    assert light(tests={'results': [{'status': 'failed', 'code': 1, 'output': '1 failed, 1 passed in 0.1s',
+                                     'failed': ['test_a.py::old'], 'deja_avant': ['test_a.py::old'], 'nouveaux': [], 'instables': []}]})
     assert not light(tests={'results': []}) and not light(corrections=1)
     assert not light(tests={'results': [{'status': 'failed'}]}) and not light(tests={'results': [{'status': 'failed', 'nouveaux': ['x']}]})
     assert not light(plan=[spec(0) | {'instructions': 'Change la migration de la base'}])
@@ -1407,3 +1408,29 @@ def test_an_original_failure_without_names_does_not_crash_the_recheck(tmp_path, 
     result = {'status': 'failed', 'failed': ['test_a.py::x']}
     engine._tell_apart(run, result, APP, original, Control(), None)
     assert len(seen) == 1 and result['deja_avant'] == ['test_a.py::x']
+
+@pytest.mark.parametrize('bad', [
+    {'output': '1 skipped in 0.1s'},
+    {'output': '1 passed, 1 skipped in 0.1s'},
+    {'output': '1 passed, 1 deselected in 0.1s'},
+    {'output': '1 passed, 1 xfailed in 0.1s'},
+    {'output': ''},
+    {'code': 1},
+    {'enceinte': True},
+    {'droits': True},
+    {'incomplet': {'manquants': 1}},
+    {'argv': [*APP, '--collect-only']},
+    {'status': 'failed', 'code': 1, 'output': '1 failed, 1 passed in 0.1s', 'failed': ['a.py::x'], 'nouveaux': []},
+    {'status': 'failed', 'code': 1, 'output': '1 failed, 1 passed in 0.1s', 'failed': ['a.py::x'],
+     'deja_avant': ['a.py::x'], 'droits': True, 'nouveaux': []},
+])
+def test_review_does_not_downgrade_on_incomplete_or_unproved_tests(bad):
+    result = {'status': 'passed', 'code': 0, 'output': '2 passed in 0.1s', **bad}
+    run = {'plan': [spec(0)], 'corrections': 0, 'head_sha': 'v2', 'tests': {'commit': 'v2', 'results': [result]}}
+    assert not orchestrator.light_review(run, [{'level': orchestrator.STANDARD}])
+
+
+def test_review_does_not_downgrade_on_a_proof_from_an_old_revision():
+    run = {'plan': [spec(0)], 'corrections': 0, 'head_sha': 'v2',
+           'tests': {'commit': 'v1', 'results': [{'status': 'passed', 'code': 0, 'output': '2 passed in 0.1s'}]}}
+    assert not orchestrator.light_review(run, [{'level': orchestrator.STANDARD}])

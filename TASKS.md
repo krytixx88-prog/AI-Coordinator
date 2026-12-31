@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N49 : D66, réflexion de contrôle allégée uniquement après preuve réelle
+
+- Treize contre-exemples : résultat sans essai exécuté, ignoré/désélectionné/attendu, retour contradictoire, enceinte/droits/incomplétude, simple collecte, échec sans antériorité prouvée, mauvais commit. Ils pouvaient faire considérer un travail comme testé et diminuer le niveau du contrôle. N'autoriser l'allègement que pour un travail modeste et non sensible, sans correction, avec preuve d'exécution positive sur sa révision ; les seuls échecs antérieurs nommés, cohérents avec les compteurs et sans blocage, restent admis. Une preuve absente ne change pas le niveau exigé. Aucun appel IA réel ni modification du mécanisme G3 ; aucun ajout de contrôle.
+- **14/14 ciblés** (1 avant), **165 identifiants comparés**, 119→132 réussites, 46→33 échecs natifs Linux inchangés. Témoin historique de l'allègement justifié muni de compteurs et identité antérieure, assertions intactes. Windows à grouper après nº119.
+
 ## Nuit 31 décembre — lot P0-N48 : autocorrection locale, arrêter une proposition invalide répétée
 
 - Deux contre-exemples : le même patch statiquement invalide sur le même code consommait tout le budget de relances, et un cycle des candidats valides ne rendait aucun résultat au routeur de modèles. Détecter la répétition exacte par empreintes sans conserver les réponses brutes ; arrêter en deux tentatives plutôt que sept dans le scénario reproduit. Un nouveau patch après un refus reste possible ; un échec avéré de recherche de correction est enregistré une seule fois, un conflit externe n'est pas attribué au modèle. Aucune augmentation du budget ni modification G3.

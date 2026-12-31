@@ -1930,12 +1930,45 @@ def framed_plan(payload):
     return plan
 
 
+def _light_test_proof(result):
+    """Lowering the review level requires actual, complete successful test execution."""
+    status = result.get('status')
+    if (status not in ('passed', 'failed') or result.get('code') != (0 if status == 'passed' else 1)
+            or result.get('enceinte') or result.get('droits') or result.get('incomplet')
+            or result.get('nouveaux') or result.get('instables') or result.get('non_verifies')
+            or collected_only(result)):
+        return False
+    output = result.get('output') or ''
+    totals = TOTAL.findall(output)
+    if not totals:
+        # unittest's positive summary is also evidence; a bare successful exit is not.
+        ran = re.search(r'^Ran (\d+) tests? in [\d.]+s', output, re.M)
+        return bool(status == 'passed' and not result.get('failed') and ran and int(ran[1]) > 0
+                    and re.search(r'^OK\s*$', output, re.M))
+    counts = {}
+    for value, name in re.findall(r'(\d+) (\w+)', totals[-1]):
+        name = name.rstrip('s')
+        if name in counts:
+            return False
+        counts[name] = int(value)
+    if not counts.get('passed') or any(n for k, n in counts.items() if k not in ('passed', 'failed', 'warning')):
+        return False
+    if status == 'passed':
+        return not counts.get('failed') and not result.get('failed')
+    names = _origin_names(result)
+    known = result.get('deja_avant')
+    return bool(names and isinstance(known, (list, tuple)) and all(isinstance(n, str) for n in known)
+                and names == set(known) and len(names) == counts.get('failed') and not result.get('nouveaux'))
+
+
 def light_review(run, makers):
     """Whether modest, tested and harmless work may be controlled with medium reflection. The control itself never goes."""
-    results = [r for r in (run['tests'] or {}).get('results', []) if not r.get('tool')]
+    checked = run['tests'] or {}
+    results = [r for r in checked.get('results', []) if not r.get('tool')]
     text = ' '.join(s['title'] + ' ' + s['instructions'] for s in run['plan'] or [])
     return bool(results and makers and all(s['level'] and s['level'] < ADVANCED for s in makers) and not run['corrections']
-                and all(r['status'] == 'passed' or 'nouveaux' in r and not r['nouveaux'] and not r.get('instables') for r in results)
+                and (not run.get('head_sha') or checked.get('commit') == run['head_sha'])
+                and all(_light_test_proof(r) for r in results)
                 and not SENSITIVE.search(text) and _plan_floor(run, tested=True) < ADVANCED)
 
 
