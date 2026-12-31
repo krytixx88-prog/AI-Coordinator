@@ -506,3 +506,55 @@ def test_python_format_match_does_not_change_literal_or_comment(tmp_path):
         edit = {"file": "calc.py", "search": wrong, "replace": 'x = "new"'}
         assert not _apply_local_search_replace(tmp_path, json.dumps({"edits": [edit]}))
     assert path.read_text(encoding="utf-8") == 'x = "a+b" # actual\n'
+
+
+def test_python_flattened_single_return_repairs_only_original_return(tmp_path):
+    path = tmp_path / "triple.py"
+    original = b"def triple(x):\r\n    return x * 2\r\n\r\n# untouched\r\n"
+    path.write_bytes(original)
+    reply = {"edits": [{"file": "triple.py", "search": "def triple(x): return x * 2",
+                         "replace": "def triple(x): return 3 * x"}], "no_changes": False, "creates": []}
+    assert _apply_local_search_replace(tmp_path, json.dumps(reply)) == ["triple.py"]
+    assert path.read_bytes() == original.replace(b"return x * 2", b"return 3 * x")
+
+
+@pytest.mark.parametrize("original,search,replacement", [
+    ("def triple(x):\n    return x * 2\n\ndef triple(x):\n    return x * 2\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 * x"),
+    ("def triple(x):\n    return x * 2 # preserve\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 * x"),
+    ("def triple(x):\n    x += 1\n    return x * 2\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 * x"),
+    ("class A:\n    def triple(x):\n        return x * 2\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 * x"),
+    ("@decorator\ndef triple(x):\n    return x * 2\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 * x"),
+    ("def triple(x):\n    return x * 2\n",
+     "def triple(x): return x * 2", "def triple(y): return 3 * y"),
+    ("def triple(x):\n    return x * 2\n",
+     "def triple(x): return x * 9", "def triple(x): return 3 * x"),
+    ("def triple(x):\n    return x * 2\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 * x; print(x)"),
+    ("def triple(x):\n    return x * 2\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 *"),
+    ("def triple(x):\n    return 'a b'\n",
+     "def triple(x): return 'ab'", "def triple(x): return 'c'"),
+    ("class A:\n    def triple(x):\n        return x * 2\n\ndef triple(x):\n    return x * 2\n",
+     "def triple(x): return x * 2", "def triple(x): return 3 * x"),
+])
+def test_flattened_python_fallback_refuses_ambiguous_or_different_code(tmp_path, original, search, replacement):
+    path = tmp_path / "triple.py"
+    path.write_text(original, encoding="utf-8")
+    before = path.read_bytes()
+    reply = {"edits": [{"file": "triple.py", "search": search, "replace": replacement}], "no_changes": False}
+    assert not _apply_local_search_replace(tmp_path, json.dumps(reply))
+    assert path.read_bytes() == before
+
+def test_flattened_python_uses_physical_lines_not_unicode_in_literals(tmp_path):
+    path = tmp_path / "triple.py"
+    source = 'label = "x' + chr(0x2028) + 'y"\ndef triple(x):\n    return x * 2\n'
+    path.write_text(source, encoding="utf-8")
+    reply = {"edits": [{"file": "triple.py", "search": "def triple(x): return x * 2",
+                         "replace": "def triple(x): return 3 * x"}]}
+    assert _apply_local_search_replace(tmp_path, json.dumps(reply)) == ["triple.py"]
+    assert path.read_text(encoding="utf-8") == source.replace("return x * 2", "return 3 * x")

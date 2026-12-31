@@ -88,6 +88,76 @@ def _normalized_line_replace(content: str, search_blk: str, replace_blk: str, *,
     suffix = "\n" if content.endswith("\n") else ""
     return "\n".join(merged) + suffix
 
+def _flattened_python_return_replace(content: str, search: str, replacement: str) -> str | None:
+    """Recover only a uniquely identified, two-line, top-level Python function
+    flattened by the model into a single-line def/return. Match exact lexical
+    tokens, keep the original definition and indentation, and change only the
+    return expression. Never repair arbitrary line-count or structural changes.
+    """
+    import io
+    import tokenize
+
+    def shape(line):
+        if "\n" in line or "\r" in line or not line.strip():
+            return None
+        line = line.strip()
+        try:
+            module = ast.parse(line)
+            if len(module.body) != 1 or not isinstance(module.body[0], ast.FunctionDef):
+                return None
+            fn = module.body[0]
+            if (fn.decorator_list or len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)
+                    or fn.body[0].value is None):
+                return None
+            tokens = [t for t in tokenize.generate_tokens(io.StringIO(line).readline)
+                      if t.type not in (tokenize.ENDMARKER, tokenize.NEWLINE, tokenize.ENCODING)]
+            if any(t.type in (tokenize.COMMENT, tokenize.ERRORTOKEN) or t.string == ";" for t in tokens):
+                return None
+            positions = [i for i, t in enumerate(tokens) if t.type == tokenize.NAME and t.string == "return"]
+            if len(positions) != 1:
+                return None
+            idx = positions[0]
+            keys = tuple((t.type, t.string) for t in tokens)
+            return keys, keys[:idx], line[tokens[idx].end[1]:].strip()
+        except (SyntaxError, ValueError, tokenize.TokenError, IndentationError):
+            return None
+
+    old, new = shape(search), shape(replacement)
+    if old is None or new is None or old[1] != new[1] or old[0] == new[0]:
+        return None
+    if len(content) > 200000 or "\r" in content:
+        return None
+    # AST line numbers use physical LF lines, not Unicode separators in strings.
+    lines = content.split("\n")
+    if len(lines) > 4000:
+        return None
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return None
+    matches = []
+    for fn in ast.walk(tree):
+        if (not isinstance(fn, ast.FunctionDef) or len(fn.body) != 1
+                or not isinstance(fn.body[0], ast.Return)
+                or fn.end_lineno != fn.lineno + 1):
+            continue
+        i = fn.lineno - 1
+        flattened = lines[i].strip() + " " + lines[i + 1].strip()
+        candidate = shape(flattened)
+        if candidate is not None and candidate[0] == old[0]:
+            matches.append((fn, i))
+    if len(matches) != 1:
+        return None
+    fn, i = matches[0]
+    if fn not in tree.body or fn.decorator_list or fn.col_offset != 0:
+        return None
+    body = re.fullmatch(r"([ \t]+return[ \t]+)(.+?)([ \t]*)", lines[i + 1])
+    if body is None:
+        return None
+    lines[i + 1] = body.group(1) + new[2] + body.group(3)
+    return "\n".join(lines)
+
+
 def _local_edit_data(text):
     raw = text.strip()
     if not raw.lower().startswith(("{", "[", "```json")):
@@ -156,6 +226,8 @@ def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[s
             return []
         updated = (content.replace(search, replacement, 1) if search in content
                    else _normalized_line_replace(content, search, replacement, python=target.suffix.lower() == ".py"))
+        if updated is None and target.suffix.lower() == ".py":
+            updated = _flattened_python_return_replace(content, search, replacement)
         if updated is None or updated == content:
             return []
         pending[target] = updated
