@@ -305,6 +305,34 @@ def isolated_passes(result, selected):
     return wanted - names
 
 
+def _named_test_files(argv):
+    if not _app_pytest(argv) or SAME_ROOT not in argv:
+        return []
+    files = list(argv[argv.index(SAME_ROOT) + 1:])
+    return files if len(set(files)) == len(files) else []
+
+
+def _serial_file_states(result, files):
+    """Only explicit pytest identities count: a quiet summary alone cannot prove every named file."""
+    output = result.get('output') or ''
+    passed = re.findall(r'^PASSED ([^\r\n]+)$', output, re.M)
+    failed = result.get('failed') or []
+    if not isinstance(failed, (list, tuple)) or any(not isinstance(n, str) for n in failed):
+        return None
+    ids = [*passed, *failed]
+    if not ids or not all('::' in n and n.split('::')[0] in files for n in ids):
+        return None
+    proven = isolated_passes(result, ids)
+    if proven is None or proven != set(passed):
+        return None
+    states = {}
+    for node in ids:
+        counts = states.setdefault(node.split('::')[0], {})
+        state = 'passed' if node in proven else 'failed'
+        counts[state] = counts.get(state, 0) + 1
+    return {'essais': len(ids), 'etats': states} if set(states) == set(files) else None
+
+
 def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, box=None, root=None):
     """Run approved commands on a throwaway copy, confined by Windows itself: the code they start may come from an AI.
 
@@ -327,8 +355,12 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             seen = re.findall(rb'\[\s*(\d+)%\]', chunk)
             watch(f'{doing} : {seen[-1].decode()} % des tests passés en revue' if seen else None)
 
+        # Report passed identities as well, without another collection or execution.
+        files = _named_test_files(argv) if not tool else []
+        actual = [*argv[:argv.index(SAME_ROOT)], '-rpfEsxX', *argv[argv.index(SAME_ROOT):]] if files else argv
+
         def launch(**how):
-            real, env = box.command(argv, **how)
+            real, env = box.command(actual, **how)
             done = run_allowlisted_command(
                 CommandSpec(id=f'verification-{index + 1}', argv=tuple(real), timeout_s=limit, env_extra=tuple(env.items())),
                 repo_path=box.copy, stop_event=stop_event, max_output_bytes=400_000, on_output=heard if watch else None,
@@ -348,10 +380,13 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             continue
         output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
         names = failed_tests(output) if done.status == 'failed' else None
-        results.append({'command': ' '.join(argv), 'argv': argv, 'status': done.status, 'code': done.returncode,
-                        'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
-                        **({'tool': tool} if tool else {}), **({'failed': names} if names else {}),
-                        **({'droits': True} if done.status != 'passed' and WALL.search(output) else {})})
+        result = {'command': ' '.join(argv), 'argv': argv, 'status': done.status, 'code': done.returncode,
+                  'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
+                  **({'tool': tool} if tool else {}), **({'failed': names} if names else {}),
+                  **({'droits': True} if done.status != 'passed' and WALL.search(output) else {})}
+        if files and (proof := _serial_file_states({**result, 'output': output}, files)):
+            result['etats_fichiers'] = proof
+        results.append(result)
     return results
 
 
@@ -402,7 +437,7 @@ def not_run(argv, tool, why):
 
 def brief_results(results):
     """The same results without the rows of dots, nor the bookkeeping of reuse: they teach a reader nothing and cost quota."""
-    return results and [{**{k: v for k, v in r.items() if k not in ('charges', 'preuves', 'empreinte')},
+    return results and [{**{k: v for k, v in r.items() if k not in ('charges', 'preuves', 'empreinte', 'etats_fichiers')},
                          'output': re.sub(r'(?m)^[.sxXFE]+ *(\[ *\d+%\])?\r?\n', '', r.get('output', ''))} for r in results]
 
 
@@ -1165,28 +1200,38 @@ def _proof_ok(proof):
 
 
 def _proofs(result, version):
-    """{test file: ['reussi' or 'echec', version]} that a later correction may keep; {} when the result does not tell each file.
-
-    From the JUnit states of the parallel groups, or from a command naming its files whose failures are all named."""
-    if result.get('status') not in ('passed', 'failed') or result.get('incomplet') or result.get('enceinte'):
+    """Evidence per test file, complete in identity and count; skipped cases are not successes."""
+    if (result.get('status') not in ('passed', 'failed') or result.get('incomplet') or result.get('enceinte')
+            or result.get('droits') or collected_only(result)):
         return {}
-    grouped = result.get('groupes') if isinstance(result.get('groupes'), dict) else {}
-    states = grouped.get('etats')
-    if isinstance(states, dict) and isinstance(grouped.get('fichiers'), list):
-        files = [f for group in grouped['fichiers'] if isinstance(group, list) for f in group]
-        if not files or any(not isinstance(f, str) or not isinstance(states.get(f), dict) for f in files):
+    if result.get('code') is not None and result['code'] != (0 if result['status'] == 'passed' else 1):
+        return {}
+    grouped = result.get('groupes')
+    if isinstance(grouped, dict):
+        groups = grouped.get('fichiers')
+        if not isinstance(groups, list) or not all(isinstance(g, list) for g in groups):
             return {}
-        found = {f: ['echec' if states[f].get('failed') else 'reussi', version] for f in files}
-        bad = any(state == 'echec' for state, _ in found.values())
-        return found if bad == (result['status'] == 'failed') else {}      # failed for a reason no file shows: nothing kept
-    words = [str(w) for w in result.get('argv') or ()]
-    files = words[words.index(SAME_ROOT) + 1:] if SAME_ROOT in words else []
-    if not files or not all(f.endswith('.py') and not f.startswith('-') for f in files):
+        files = [f for group in groups for f in group]
+        proof = grouped
+    else:
+        files = _named_test_files(result.get('argv') or ())
+        proof = result.get('etats_fichiers') or _serial_file_states(result, files)
+    if not files or any(not isinstance(f, str) for f in files) or len(set(files)) != len(files):
         return {}
-    if result['status'] == 'passed':
-        return {f: ['reussi', version] for f in files}
-    bad = {str(n).split('::')[0] for n in result.get('failed') or ()}
-    return {f: ['echec' if f in bad else 'reussi', version] for f in files} if bad and bad <= set(files) else {}
+    states = proof.get('etats') if isinstance(proof, dict) else None
+    if not isinstance(states, dict) or set(states) != set(files):
+        return {}
+    found, total = {}, 0
+    for f in files:
+        counts = states.get(f)
+        if (not isinstance(counts, dict) or not counts or set(counts) - {'passed', 'failed', 'skipped'}
+                or any(type(n) is not int or n < 0 for n in counts.values()) or not sum(counts.values())):
+            return {}
+        total += sum(counts.values())
+        state = 'echec' if counts.get('failed') else 'non_verifie' if counts.get('skipped') else 'reussi'
+        found[f] = [state, version]
+    bad = any(state == 'echec' for state, _ in found.values())
+    return found if total == proof.get('essais') and bad == (result['status'] == 'failed') else {}
 
 
 def _stamps(result, version, box, own):

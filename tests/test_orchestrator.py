@@ -1236,7 +1236,8 @@ def test_what_each_test_file_proved_is_read_only_from_complete_results():
     assert orchestrator._proofs(grouped, 'v') == {}          # failed, yet no file shows why: nothing kept
     del grouped['groupes']['etats']['test_b.py']
     assert orchestrator._proofs({**grouped, 'status': 'passed'}, 'v') == {}      # a file without its own result
-    named = {'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py'], 'status': 'failed', 'failed': ['test_b.py::t']}
+    named = {'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py'], 'status': 'failed', 'failed': ['test_b.py::t'],
+             'output': 'PASSED test_a.py::t\nFAILED test_b.py::t\n1 failed, 1 passed in 0.1s'}
     assert orchestrator._proofs(named, 'v') == {'test_a.py': ['reussi', 'v'], 'test_b.py': ['echec', 'v']}
     assert orchestrator._proofs({**named, 'failed': None}, 'v') == {}
     assert orchestrator._proofs({'argv': APP, 'status': 'passed'}, 'v') == {}   # the whole suite, files unknown
@@ -1288,3 +1289,52 @@ def test_collection_failure_is_not_an_individual_test_pass(tmp_path, monkeypatch
     result = {'status': 'failed', 'failed': ['test_a.py']}
     engine._tell_apart(run, result, APP, {'status': 'ready'}, Control(), None)
     assert result['instables'] == [] and result['nouveaux'] == ['test_a.py']
+
+@pytest.mark.parametrize('counts, status, extra, expected', [
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'skipped': 1}}, 'passed', {}, {'test_a.py': 'reussi', 'test_b.py': 'non_verifie'}),
+    ({'test_a.py': {'passed': 2, 'skipped': 1}, 'test_b.py': {'passed': 1}}, 'passed', {}, {'test_a.py': 'non_verifie', 'test_b.py': 'reussi'}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'failed': 1}}, 'failed', {'droits': True}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {}}, 'passed', {}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'passed': -1}}, 'passed', {}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'passed': True}}, 'passed', {}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'passed': 2}}, 'passed', {}, {}),
+])
+def test_file_reuse_needs_real_group_evidence(counts, status, extra, expected):
+    result = grouped_result(status, **extra)
+    result['groupes']['etats'] = counts
+    assert orchestrator._proofs(result, 'v') == {f: [state, 'v'] for f, state in expected.items()}
+
+
+@pytest.mark.parametrize('output, failed, status, expected', [
+    ('2 skipped in 0.1s', [], 'passed', {}),
+    ('1 passed, 1 skipped in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\n1 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_a.py::u\n2 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_b.py::t\n3 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_b.py::t\nPASSED test_c.py::t\n3 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_a.py::t\nPASSED test_b.py::t\n3 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\n1 passed, 1 failed, 1 skipped in 0.1s', ['test_b.py::t'], 'failed', {}),
+    ('PASSED test_a.py::t\nPASSED test_b.py::t\n2 passed in 0.1s', [], 'passed', {'test_a.py': 'reussi', 'test_b.py': 'reussi'}),
+    ('PASSED test_a.py::t\nFAILED test_b.py::t\n1 failed, 1 passed in 0.1s', ['test_b.py::t'], 'failed', {'test_a.py': 'reussi', 'test_b.py': 'echec'}),
+])
+def test_serial_named_files_need_each_test_result(output, failed, status, expected):
+    result = {'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py'], 'status': status,
+              'code': 0 if status == 'passed' else 1, 'output': output, 'failed': failed}
+    assert orchestrator._proofs(result, 'v') == {f: [state, 'v'] for f, state in expected.items()}
+
+
+def test_serial_named_file_report_survives_output_display_limit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    words = [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py']
+    actual = []
+    node_a = 'test_a.py::test_a'
+    nodes_b = [f'test_b.py::test_b[{n:04d}]' for n in range(600)]
+    output = '\n'.join('PASSED ' + n for n in [node_a, *nodes_b]) + '\n601 passed in 0.1s'
+    box = SimpleNamespace(copy=tmp_path, sid=None, mxc=False,
+                          command=lambda argv, **_: (actual.append(list(argv)) or argv, {}))
+    monkeypatch.setattr(orchestrator, 'run_allowlisted_command', lambda *args, **kwargs: SimpleNamespace(
+        status='passed', returncode=0, stdout_tail=output, stderr_tail='', duration_s=0.1))
+    result, = orchestrator.run_commands(tmp_path, [(words, None)], threading.Event(), box=box)
+    assert len(actual) == 1 and '-rpfEsxX' in actual[0] and result['argv'] == words
+    assert node_a not in result['output']
+    assert orchestrator._proofs(result, 'v') == {'test_a.py': ['reussi', 'v'], 'test_b.py': ['reussi', 'v']}

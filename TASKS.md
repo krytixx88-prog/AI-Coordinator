@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N41 : S4/autocorrection, preuve de réussite par fichier avant réutilisation
+
+- Seize cas vérifiés : un fichier ignoré, vide, insuffisamment exécuté ou absent de la preuve pouvait être conservé comme réussi ; compte groupé incohérent, droits bloqués, résumé séquentiel sans identités et identité étrangère refusés. Les groupes retiennent les fichiers réellement réussis, signalent les ignorés comme non vérifiés et les relancent lors de la prochaine correction. Les commandes pytest nommant explicitement les fichiers ajoutent uniquement le résumé des identités, sans collection ou relance supplémentaire ; rapprochement exact des identités et compteurs avant la troncature d'affichage, preuves des fichiers indépendantes de cette limite. Aucun verdict global modifié.
+- **21/21 ciblés** (5 avant) ; **284 identifiants comparés**, 232 réussites et 52 échecs avant, 248 réussites et 36 échecs après, seize améliorations, 36 échecs natifs Linux inchangés. Témoins historiques explicites sur les identités réelles, assertions intactes. Aucune IA réelle.
+- Contrôle Windows [nº117](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52873807443) sur 734c2f2 : **400/400**, couverture individuelle JUnit, zéro échec/erreur/ignoré, 531,736 s job. N1–N38 contrôlés sur Windows ; N39–N41 à regrouper.
+
 ## Nuit 31 décembre — lot P0-N40 : S4/autocorrection, ne pas qualifier d'instable un échec non retesté avec succès
 
 - Dix contre-exemples : une relance isolée sans résultat individuel complet (tests ignorés, nombre de réussites incorrect, désélection, accès refusé, code de retour contradictoire, échec d'identité étrangère ou simple échec de collecte) pouvait faire disparaître les échecs initiaux de la liste des points à traiter.
