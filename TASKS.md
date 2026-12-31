@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N53 : D66, isoler les observations d'une version effectivement identifiée
+
+- Trois contre-exemples : observations sans version attribuées à une version connue, promotion injustifiée (9/10 au lieu de 0/1), médiane faussée, série d'échecs de l'ancien modèle imputée au nouveau. Conserver l'ensemble du journal, mais ne compter une observation dans la compétence ou la vitesse d'une version connue que si elle porte cette version ; les historiques entièrement sans version gardent l'interprétation historique de l'agent configuré. L'évitement opérationnel s'arrête aux changements de version prouvés, les refus récents sans version restent des refus. Aucune notation G3 ni appel fournisseur réel.
+- **4/4 ciblés** (1 avant), **127 identifiants comparés**, 102→105 réussites, 13→10 échecs Linux natifs, 10 erreurs et 2 ignorés identiques, aucune autre divergence. Les anciens formats de relevés restent lisibles. Windows après nº121.
+
 ## Nuit 31 décembre — lot P0-N52 : D66, rattacher le verdict au bon appel plutôt qu'à la dernière écriture
 
 - Six cas : deux missions du même agent entrelacées, plusieurs appels dans un lot, révision périmée, ancienne association absente, correction successive sur la même étape, rejeu d'un événement. Le journal de performance enregistre l'identité mission/étape/appel de la ligne existante du journal SQLite ; le contrôle ne réfute que cette écriture et sa révision, une fois, même après réouverture. Si le lien est absent, ambigu, le résultat a déjà quitté l'historique ou plusieurs écritures se mêlent, laisser les autres observations intactes. Aucune migration SQLite, aucun ajout de contenu brut, aucun changement de la mémoire G3. Ancien historique non attribuable conservé ; méthode manuelle historique de notation inchangée, chemin automatique jamais fondé sur « dernier appel ».

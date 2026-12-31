@@ -337,3 +337,47 @@ def test_d66_recording_a_journal_attempt_twice_is_idempotent(tmp_path):
     p.refute_call(writer.id, attempt, 'contrôle')
     p.refute_call(writer.id, attempt, 'contrôle')
     assert p.observed(writer.id, True)[''][:2] == (0, 1)
+
+
+def test_d66_unknown_versions_do_not_qualify_a_known_version(tmp_path):
+    from agents import Model, STANDARD
+    class Family(Candidate):
+        models = (Model('local', ECONOMY, '', '', '', ''),)
+        model = 'local'
+    a = Family('local-low', False, local=True, advanced=False)
+    p = pool(tmp_path, a)
+    for _ in range(9):
+        p.record(a.key, write=False, duration_s=1)
+    p.record(a.key, write=False, model='version-2', error=AgentError('invalid', 'mauvaise réponse'))
+    assert p.observed(a.id, False)['local'][:2] == (0, 1)
+    assert not p.proven(a, STANDARD)
+
+
+def test_d66_version_unknown_observations_do_not_skew_known_model_timing(tmp_path):
+    a = Candidate('local', False)
+    p = pool(tmp_path, a)
+    p.record(a.key, write=True, duration_s=1000)
+    p.record(a.key, write=True, duration_s=8, model='version-2')
+    p.record(a.key, write=True, duration_s=1000)
+    assert p.observed(a.id, True)[''] == (1, 1, 8)
+
+
+def test_d66_failure_streak_does_not_accuse_a_new_model_of_old_version_failures(tmp_path):
+    a = Candidate('local', False)
+    p = pool(tmp_path, a)
+    failure = AgentError('invalid', 'mauvaise réponse')
+    p.record(a.key, write=True, model='version-1', error=failure)
+    p.record(a.key, write=True, model='version-1', error=failure)
+    p.record(a.key, write=True, model='version-2', error=failure)
+    assert p.failing(a.key, write=True) == 1
+    # Another real refusal with no version reported remains operational evidence.
+    p.record(a.key, write=True, error=failure)
+    assert p.failing(a.key, write=True) == 2
+
+
+def test_d66_legacy_unversioned_observations_are_not_silently_deleted(tmp_path):
+    a = Candidate('local', False)
+    p = pool(tmp_path, a)
+    p.record(a.key, write=True, duration_s=6)
+    p.record(a.key, write=True, duration_s=8)
+    assert p.observed(a.id, True)[''] == (2, 2, 7)

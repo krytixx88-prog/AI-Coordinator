@@ -1718,9 +1718,13 @@ class AgentPool:
             if name.split('/')[0] == agent_id and write in (None, kind == 'write'):
                 found.setdefault(name.partition('/')[2], []).extend(rows)
         for model, rows in found.items():
-            real = next((r['model'] for r in sorted(rows, key=lambda r: -r['at']) if r.get('model')), '')
+            # A reported version is evidence for that version alone. Unversioned legacy
+            # observations remain on record, but cannot make a newer known version qualify
+            # or look faster. Histories with no reported version retain their old meaning.
+            real = next((r['model'] for _, r in sorted(enumerate(rows), key=lambda pair: (pair[1]['at'], pair[0]), reverse=True)
+                         if r.get('model')), '')
             found[model] = [r for r in rows if time.time() - r['at'] <= self.FRESH_DAYS * 86400
-                            and (not r.get('model') or r['model'] == real)]
+                            and (r.get('model') or '') == real]
         found = {model: rows for model, rows in found.items() if rows}
         return {model: (sum(r['ok'] for r in rows), len(rows),
                         statistics.median([r['duration_s'] for r in rows if r['duration_s']] or [0]))
@@ -1733,11 +1737,14 @@ class AgentPool:
 
     def failing(self, agent_id, *, write=False):
         """Recent failures in a row for this kind of work, 0 as soon as one succeeds."""
+        rows = self._results().get(f"{agent_id}:{'write' if write else 'read'}", [])
+        current = next((r['model'] for r in reversed(rows) if r.get('model')), '')
         count = 0
-        for row in reversed(self._results().get(f"{agent_id}:{'write' if write else 'read'}", [])):
-            if row['ok'] or time.time() - row['at'] > self.STREAK_DAYS * 86400:
+        for row in reversed(rows):
+            if (row['ok'] or time.time() - row['at'] > self.STREAK_DAYS * 86400
+                    or current and row.get('model') and row['model'] != current):
                 break
-            count += 1
+            count += 1      # an unversioned recent refusal still matters operationally
         return count
 
     def rediscover(self):
