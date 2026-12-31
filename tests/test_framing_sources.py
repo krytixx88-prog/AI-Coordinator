@@ -191,3 +191,58 @@ def test_interrupted_blob_is_not_cached_as_complete(checkout, monkeypatch):
             f.blobs(checkout, [oid])
     assert oid not in f.BLOBS
     assert f.blobs(checkout, [oid])[oid] == b'Original rules'
+
+
+def _survey_revision(checkout, first, second):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': first})
+    before = f.relever(checkout)['elements']
+    known = [f.empreinte(e) for e in before.values()]
+    previous = {c: oid for c, (oid, _) in f.inventaire(checkout)[1].items()}
+    _commit(checkout, {'TASKS.md': second})
+    after = f.relever(checkout, previous, connus=known)['elements']
+    return before, after
+
+
+def test_survey_keeps_change_beyond_display_truncation(checkout):
+    prefix = 'Exigence longue ' * 35
+    before, after = _survey_revision(checkout, '# Suivi\n- ' + prefix + 'interdire', '# Suivi\n- ' + prefix + 'autoriser')
+    old = next(e for e in before.values() if e['genre'] == 'item')
+    new = next(e for e in after.values() if e['genre'] == 'item')
+    assert old['texte'] == new['texte']  # identical display, but changed underlying requirement
+
+
+def test_survey_keeps_same_phrase_moved_to_other_section(checkout):
+    before, after = _survey_revision(checkout, '# Suivi\n## En cours\n- Activer le mode.\n## Reporté\n',
+                                     '# Suivi\n## En cours\n## Reporté\n- Activer le mode.\n')
+    assert any(e['texte'] == 'Activer le mode.' and e['section'][-1][1] == 'reporté'
+               for e in after.values())
+
+
+def test_survey_keeps_same_phrase_added_in_another_section(checkout):
+    _, after = _survey_revision(checkout, '# Suivi\n## Local\n- Vérifier les accès.\n## Distant\n',
+                               '# Suivi\n## Local\n- Vérifier les accès.\n## Distant\n- Vérifier les accès.\n')
+    matches = [e for e in after.values() if e['texte'] == 'Vérifier les accès.']
+    assert len(matches) == 1 and matches[0]['section'][-1][1] == 'distant'
+
+
+def test_survey_keeps_added_occurrence_without_repaying_original(checkout):
+    _, after = _survey_revision(checkout, '# Suivi\n- Contrôler\n',
+                               '# Suivi\n- Contrôler\n- Contrôler\n')
+    assert [e['texte'] for e in after.values()] == ['Contrôler']
+
+
+def test_survey_line_shift_reuses_existing_content(checkout):
+    _, after = _survey_revision(checkout, '# Suivi\n- Contrôler\n',
+                               '# Suivi\n\n\n- Contrôler\n- Nouveau\n')
+    assert [e['texte'] for e in after.values()] == ['Nouveau']
+
+
+def test_survey_legacy_short_hash_cannot_hide_a_changed_document(checkout):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Même texte\n'})
+    previous = {c: oid for c, (oid, _) in f.inventaire(checkout)[1].items()}
+    known = [hashlib.sha256('TASKS.md\0Même texte'.encode()).hexdigest()[:12]]
+    _commit(checkout, {'TASKS.md': '# Suivi renversé\n- Même texte\n'})
+    after = f.relever(checkout, previous, connus=known)['elements']
+    assert any(e['texte'] == 'Même texte' for e in after.values())

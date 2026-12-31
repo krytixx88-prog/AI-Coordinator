@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N28 : D65/S5, ne pas masquer une ligne documentaire modifiée
+
+- Cinq contre-exemples : le relevé borné dédupliquait sur le texte après troncature et sans contexte. Une fin de ligne changée mais non affichée, une phrase déplacée/ajoutée sous une autre rubrique, une occurrence ajoutée ou une ancienne empreinte faible pouvaient masquer du travail à réexaminer.
+- Garder l'affichage borné, mais calculer une identité versionnée sur le texte non tronqué, le chemin, les rubriques exactes, le type et l'occurrence dans ce contexte. Réutiliser les éléments inchangés malgré un simple décalage de lignes, ne pas relire les documents identifiés inchangés ; une ancienne empreinte faible ne filtre plus un document modifié. Analyser chaque document pertinent une seule fois quel que soit le nombre de passes. La filiation du corpus complet d'exigences reste inchangée. Le texte complet est lu par les mécanismes de sources/exigences, et non reconstitué à partir du relevé abrégé.
+- **117 identifiants** (112 réussis, 5 échecs avant ; **117/117 après**) : cinq cas corrigés, témoin positif de décalage de lignes conservé ; dépôts Git réels temporaires, aucune IA. [Windows nº114](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52868860894) sur 7496dbd : **364/364**, couverture exacte, zéro erreur/ignoré, 383,4 s mesurées. N1–N24 validés sur leurs jalons ciblés. N25–N28 restent à contrôler sur Windows, qualification D65 réelle séparée.
+
 ## Nuit 31 décembre — lot P0-N27 : S4, comparer chaque résultat JUnit à son identité réelle
 
 - Cinq contre-exemples : un résultat JUnit pouvait appartenir à un autre test que l'entrée du recorder, y compris inversion succès/échec avec compteurs identiques ; identifiant absent, étranger, dupliqué ou propriété ambiguë n'empêchaient pas le verdict de couverture.

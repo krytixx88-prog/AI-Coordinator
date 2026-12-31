@@ -9,6 +9,7 @@ lets a later pass skip unchanged documents without any AI call.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import posixpath
 import re
@@ -216,6 +217,7 @@ def relever_document(texte):
     is how most projects write what remains to be done. Nothing is interpreted.
     """
     lignes, sortie, dans_code, section, suivi, titre_courant = texte.splitlines(), [], False, (), False, ''
+    contexte = ()
     for i, ligne in enumerate(lignes):
         nue = ligne.strip()
         if nue.startswith(('```', '~~~')):
@@ -227,7 +229,9 @@ def relever_document(texte):
         if titre:
             niveau, titre_courant = len(titre[1]), titre[2]
             section = tuple(s for s in section if s[0] < niveau) + ((niveau, ancre(titre[2])),)
-            sortie.append({'ligne': i + 1, 'genre': 'titre', 'niveau': niveau, 'texte': titre[2], 'section': section})
+            contexte = tuple(s for s in contexte if s[0] < niveau) + ((niveau, titre[2]),)
+            sortie.append({'ligne': i + 1, 'genre': 'titre', 'niveau': niveau, 'texte': titre[2],
+                           'section': section, '_contexte': contexte})
             continue
         item = ITEM.match(ligne)
         etape = bool(re.match(r'^\d+[.)]\s', nue)) and bool(ORDRE.search(titre_courant))
@@ -250,12 +254,28 @@ def relever_document(texte):
                 dernier['texte'] += ' — ' + nue
             continue
         sortie.append({'ligne': i + 1, 'genre': genre, 'niveau': 0, 'texte': contenu, 'section': section,
-                       'suivi': etape or genre == 'ligne' and suivi})
+                       '_contexte': contexte, 'suivi': etape or genre == 'ligne' and suivi})
     return sortie
 
 
 def empreinte(element):
+    # The complete requirements corpus keeps its existing identity. A survey
+    # element carries its separately established, untruncated contextual key.
+    if 'empreinte_releve' in element:
+        return element['empreinte_releve']
     return hashlib.sha256((element['source'] + '\0' + element['texte']).encode()).hexdigest()[:12]
+
+
+def _identifier_releve(chemin, texte):
+    occurrences = {}
+    for element in relever_document(texte):
+        contexte = element.pop('_contexte')
+        cle = json.dumps([chemin, contexte, element['genre'], element.get('suivi', False),
+                          element['texte']], ensure_ascii=False, separators=(',', ':'))
+        occurrence = occurrences.get(cle, 0) + 1
+        occurrences[cle] = occurrence
+        ident = hashlib.sha256((cle + '\0' + str(occurrence)).encode()).hexdigest()[:32]
+        yield {**element, 'source': chemin, 'empreinte_releve': 'releve-v2:' + ident}
 
 
 FONDATEURS = (('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT|DECISION|ARBITRAGE|FONDEMENT|FONDATION|FOUNDATION|POST[ _-]*V1(?!\d)|REFERENTIEL'),
@@ -389,17 +409,18 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
               + [(c, lambda e, c=c: ancres[c] & {s[1] for s in e['section']}) for c in cites if c in ancres]
               + [(c, tout) for c in ordre if c in suivis])
     trouves, vus, reste, laisses = [], set(), max_chars, []
+    analyses = {}
     for chemin, garder in passes:
         if (precedents or {}).get(chemin) == documents[chemin][0]:
             continue
-        for e in relever_document(lire(chemin)):
-            if (chemin, e['ligne']) in vus or not garder(e):
+        if chemin not in analyses:
+            analyses[chemin] = list(_identifier_releve(chemin, lire(chemin)))
+        for e in analyses[chemin]:
+            if (chemin, e['ligne']) in vus or not garder(e) or empreinte(e) in connus:
                 continue
             texte = ' '.join(e['texte'].split())
             limite = RELEVE_ETAT if e.get('suivi') else RELEVE_ENTREE
             texte = texte if len(texte) <= limite else texte[:limite].rsplit(' ', 1)[0] + '…'
-            if connus and empreinte({'source': chemin, 'texte': texte}) in connus:
-                continue
             if len(texte) + 12 > reste:
                 laisses.append(chemin)
                 break
