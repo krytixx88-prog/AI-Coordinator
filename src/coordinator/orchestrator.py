@@ -210,7 +210,7 @@ pourrait le prouver et que les tests fournis ne la montrent pas ; `contradictory
 et donne-le dans evidence ; ce n'est pas un défaut du travail. referentiel : décisions durables
 du projet ; une contradiction introduite par ce travail est un défaut. tests_apres : deja_avant
 échouaient déjà sur la version d'origine, instables réussissent seuls ; ce ne sont pas des défauts de
-ce travail, sauf preuve contraire dans le code ; non_verifies, bloqués par l'enceinte dès l'origine, ne sont ni réussis ni antérieurs. nature : `code` (échec nouveau), `environnement` ou `anterieur` (mêmes échecs
+ce travail, sauf preuve contraire dans le code ; non_verifies, bloqués par l'enceinte dès l'origine, ne sont ni réussis ni antérieurs ; origine_non_verifiee indique une comparaison d'origine non établie, jamais un défaut nouveau prouvé. nature : `code` (échec nouveau), `environnement` ou `anterieur` (mêmes échecs
 sur l'origine), `non_execute` (rien n'a été prouvé), `a_etablir`. Un critère qui demande la réussite de tests dont les seuls
 échecs sont deja_avant est `unverified`, pas `unmet` : aucune correction ne peut le prouver ici."""
 
@@ -511,7 +511,7 @@ def launched(result):
 def verification_finished(result):
     """An explicit incomplete or unverified check never establishes success."""
     return (result.get('status') in ('passed', 'failed')
-            and not any(result.get(key) for key in ('incomplet', 'enceinte', 'droits', 'non_verifies', 'comparaison_non_verifiee'))
+            and not any(result.get(key) for key in ('incomplet', 'enceinte', 'droits', 'non_verifies', 'origine_non_verifiee', 'comparaison_non_verifiee'))
             and not collected_only(result) and result.get('nature') != 'non_execute'
             and (result.get('code') is None or (result.get('code') == 0) == (result.get('status') == 'passed')))
 
@@ -585,7 +585,8 @@ def outcome_text(results):
 # How each failed test was told apart, by running it again on the original version then alone.
 KNOWN_FAILURES = {'nouveaux': 'Nouveaux échecs', 'deja_avant': 'Échouaient déjà avant la mission',
                   'instables': 'Échouent en série mais réussissent seuls',
-                  'non_verifies': 'Non vérifiés, bloqués par l’enceinte dès la version d’origine'}
+                  'non_verifies': 'Non vérifiés, bloqués par l’enceinte dès la version d’origine',
+                  'origine_non_verifiee': 'Comparaison avec la version d’origine non établie'}
 
 
 def tokens_read(usage):
@@ -1388,7 +1389,7 @@ def asks_tests_to_pass(text):
 
 def check_facts(result):
     """Keep the scope and outcome across corrections, without copying output or timings."""
-    facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'droits', 'tool')
+    facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee', 'droits', 'tool')
              if k in result}
     kind = 'non_execute' if collected_only(result) or result.get('enceinte') else result.get('nature') or nature(result)
     argv = result.get('argv') or result['command'].split()
@@ -1981,7 +1982,7 @@ def _light_test_proof(result):
     status = result.get('status')
     if (status not in ('passed', 'failed') or result.get('code') != (0 if status == 'passed' else 1)
             or result.get('enceinte') or result.get('droits') or result.get('incomplet')
-            or result.get('nouveaux') or result.get('instables') or result.get('non_verifies')
+            or result.get('nouveaux') or result.get('instables') or result.get('non_verifies') or result.get('origine_non_verifiee')
             or collected_only(result)):
         return False
     output = result.get('output') or ''
@@ -3897,6 +3898,7 @@ class Orchestrator:
         seen = failed & (_origin_names(old) or set())
         # Stopped by a wall of the enclosure on the original version: neither earlier nor passed, only unverified.
         known, blocked = (set(), seen) if old.get('droits') else (seen, set())
+        unknown = set()
         if head_ and failed != known:
             # The start measure of these same words, in this same environment, lists what the original version loads: a
             # failed test of a file it loaded, yet absent from that list, did not exist there. Nothing to compare it with.
@@ -3916,7 +3918,7 @@ class Orchestrator:
                     folder = self._checkout(run['id'], run['base_sha'])
                     present = [f for f in files if _test_path(folder, f)]
                     if present:
-                        self._origin_tests(run, result, folder, head_, present, failed, known, blocked, control, watch)
+                        unknown = self._origin_tests(run, result, folder, head_, present, failed, known, blocked, control, watch)
                 finally:
                     folder = self._checkout(run['id'], run['head_sha'])
             else:
@@ -3936,8 +3938,11 @@ class Orchestrator:
         else:
             unstable = []
         blocked -= known
-        result.update(deja_avant=sorted(known), instables=unstable, nouveaux=sorted(failed - known - blocked - set(unstable)),
-                      **({'non_verifies': sorted(blocked)} if blocked else {}))
+        unknown -= known | blocked | set(unstable)
+        result.update(deja_avant=sorted(known), instables=unstable,
+                      nouveaux=sorted(failed - known - blocked - unknown - set(unstable)),
+                      **({'non_verifies': sorted(blocked)} if blocked else {}),
+                      **({'origine_non_verifiee': sorted(unknown)} if unknown else {}))
 
     def _origin_tests(self, run, result, folder, head_, present, failed, known, blocked, control, watch):
         """The failed test files on the original version, checked out in ``folder``; ``known`` and ``blocked`` are completed.
@@ -3992,7 +3997,7 @@ class Orchestrator:
         result.setdefault('comparaisons', []).append(f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said)
         names = _origin_names(first, present)
         if names is None:
-            return
+            return focus - known - blocked
         if again:
             verified = set(first.get('verifies') or ()) & set(present)
         else:
@@ -4004,12 +4009,24 @@ class Orchestrator:
             result['origine_tests'] = {**key, 'fichiers': list(present), 'status': first['status'], 'failed': sorted(names) or None,
                                        'verifies': sorted(verified), 'texte': said,
                                        **({'droits': True} if first.get('droits') else {})}
+        explicit_passes = set()
         if first.get('droits'):
             blocked.update(names & failed)
+            # A wall on a failing case is not evidence that the whole file passed.
+            # Other cases can be proven only by their explicit PASSED identities,
+            # with a complete agreeing count and never by absence from failures.
+            passed = re.findall(r'^PASSED ([^\r\n]+)$', first.get('output') or '', re.M)
+            if passed and all('::' in n and n.split('::')[0] in present for n in passed):
+                all_ids = [*passed, *sorted(names)]
+                measured_passes = isolated_passes({**first, 'droits': False}, all_ids)
+                if measured_passes == set(passed):
+                    explicit_passes = measured_passes
+                    blocked -= explicit_passes
         else:
             # A skipped or incomplete check cannot release an earlier access block.
             blocked -= {n for n in blocked if n in names or n.split('::')[0] in verified}
             known.update(names & failed)
+        return {n for n in focus - known - blocked - explicit_passes if n.split('::')[0] not in verified}
 
     def measure(self, root, commands, stop_event, watch=None):
         """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""
@@ -4687,6 +4704,8 @@ class Orchestrator:
             if (r.get('incomplet') or r.get('enceinte') or collected_only(r) or r.get('nature') == 'non_execute'
                     or r['status'] != 'failed' or r.get('droits') and not r.get('non_verifies') or r.get('comparaison_non_verifiee')):
                 missing.append(f'{name} : n’a pas pu aller au bout.')
+            elif r.get('origine_non_verifiee'):
+                missing.append(f'{name} : comparaison avec la version d’origine non établie : ' + ', '.join(r['origine_non_verifiee'][:20]))
             elif 'nouveaux' in r:
                 tests = [n for n in names if '::' in n]
                 if r.get('non_verifies') and not r['nouveaux']:
@@ -4716,6 +4735,9 @@ class Orchestrator:
     @staticmethod
     def _reserves(run):
         return [
+                f'{r["command"]} : comparaison avec la version d’origine non établie ; échecs conservés '
+                f'({", ".join(r["origine_non_verifiee"][:20])}).'
+                for r in (run['tests'] or {}).get('results', []) if r.get('origine_non_verifiee')] + [
                 f'{r["command"]} : comparaison avec la version d’origine non établie ; remarques conservées, cause non vérifiée.'
                 for r in (run['tests'] or {}).get('results', [])
                 if r.get('comparaison_non_verifiee') or (r.get('tool') and r.get('status') != 'passed'
@@ -5223,7 +5245,10 @@ class Orchestrator:
         if timed_out(result):
             return cut_text(result)
         if result.get('nouveaux'):
-            return 'échec : ' + ', '.join(result['nouveaux'][:5])
+            return ('échec : ' + ', '.join(result['nouveaux'][:5]) +
+                    (' ; autres comparaisons non établies' if result.get('origine_non_verifiee') else ''))
+        if result.get('origine_non_verifiee'):
+            return 'comparaison avec la version d’origine non établie : ' + ', '.join(result['origine_non_verifiee'][:5])
         if result.get('tool'):
             cause, increase = tool_cause(run, result)
             if cause == 'anterieur':
@@ -5589,7 +5614,7 @@ def _record_verified_episode(run, step):
         return
     results = tests.get('results') or []
     if any(r.get('status') != 'passed' or not launched(r) or r.get('failed')
-           or r.get('instables') or r.get('non_verifies') or r.get('nouveaux') for r in results):
+           or r.get('instables') or r.get('non_verifies') or r.get('origine_non_verifiee') or r.get('nouveaux') for r in results):
         return
     passed = {actual_command(r) for r in results if not r.get('tool') and not r.get('asked')
               and (r.get('argv') or r.get('command')) and not r.get('partial')

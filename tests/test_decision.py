@@ -1350,7 +1350,7 @@ def test_a_failure_after_a_local_correction_is_never_hidden_by_the_kept_files(tm
     root, engine, run, _ = _corrected(tmp_path)
     engine._git = lambda folder, *args: 'M\0calc.py\0'
     broken = 'test_calc.py::test_add'
-    seen = supplied(monkeypatch, {'status': 'failed', 'failed': [broken], 'output': 'PASSED test_other.py::test_other\nPASSED test_unrelated.py::test_rien\nFAILED test_calc.py::test_add\n1 failed, 2 passed in 0.1s'}, {'status': 'passed', 'output': '1 passed'},
+    seen = supplied(monkeypatch, {'status': 'failed', 'failed': [broken], 'output': 'PASSED test_other.py::test_other\nPASSED test_unrelated.py::test_rien\nFAILED test_calc.py::test_add\n1 failed, 2 passed in 0.1s'}, {'status': 'passed', 'output': 'PASSED test_calc.py::test_add\n1 passed in 0.1s'},
                     {'status': 'failed', 'failed': [broken]})
     result, = verify(engine, run, root)
     assert seen[0][1][-3:] == ['test_calc.py', 'test_other.py', 'test_unrelated.py'] and len(seen) == 3

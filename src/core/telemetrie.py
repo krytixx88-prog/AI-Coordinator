@@ -864,11 +864,11 @@ def _check_points(result):
     if not _words(command) or not _words(status) or kind not in (
             'reussi', 'non_execute', 'code', 'environnement', 'anterieur', 'a_etablir'):
         raise ValueError
-    for field in ('failed', 'nouveaux', 'deja_avant', 'instables', 'passes'):
+    for field in ('failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee', 'passes'):
         names = result.get(field, [])
         if not isinstance(names, list) or not all(_words(n) for n in names):
             raise ValueError
-    if status == 'passed' and any(result.get(k) for k in ('failed', 'nouveaux', 'deja_avant', 'instables')):
+    if status == 'passed' and any(result.get(k) for k in ('failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee')):
         raise ValueError
     if kind == 'non_execute':
         yield 'commande', command, kind, 'inconnu'
@@ -877,7 +877,7 @@ def _check_points(result):
         for name in result.get('passes', []):
             yield 'test', name.replace('\\', '/'), kind, 'corrigé'
     elif status == 'failed' and kind != 'reussi':
-        groups = {k: set(result.get(k, [])) for k in ('nouveaux', 'deja_avant', 'instables')}
+        groups = {k: set(result.get(k, [])) for k in ('nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee')}
         names = set(result.get('failed', [])).union(*groups.values())
         if not names or result.get('tool'):
             yield 'commande', command, kind, 'ouvert'

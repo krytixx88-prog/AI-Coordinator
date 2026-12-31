@@ -1430,7 +1430,8 @@ def test_a_real_earlier_failure_stays_earlier_and_a_new_one_stays_a_defect(monke
     _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
     same = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
     assert same['nature'] == 'anterieur' and same['deja_avant'] == ['test_a.py::old'] and 'non_verifies' not in same
-    for origin in (_done('passed', 3.0, output='4 passed in 1.0s\n'), WALLED):
+    for origin in (_done('passed', 3.0, output='PASSED test_a.py::old\nPASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n4 passed in 1.0s\n'),
+                   {**WALLED, 'output': 'PASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n' + WALLED['output']}):
         run = _cut_run(commands=[])
         fake = _asking(tmp_path, run, PYTEST)
         _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin,
@@ -1773,3 +1774,82 @@ def test_s4_ui_proof_requires_current_test_and_review_versions(which, version):
     run[which]['commit'] = version
     stub = SimpleNamespace(_echecs=lambda r: (True, []))
     assert Service._proven(stub, run) == 'à vérifier'
+
+
+@pytest.mark.parametrize('origin', [
+    _done('timeout'),
+    _done('error', 0.0, enceinte=True),
+    _done('passed', 3.0, output='4 passed in 1.0s'),
+    _done('failed', 3.0, output='1 failed, 3 passed in 1.0s', incomplet={'manquants': 1}, failed=['test_a.py::other']),
+])
+def test_s4_origin_without_proof_does_not_invent_new_named_failure(monkeypatch, tmp_path, origin):
+    from orchestrator import Control
+    name = 'test_a.py::old'
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing(name), origin, _failing(name))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    assert result['nouveaux'] == [] and result['origine_non_verifiee'] == [name]
+    assert fake._failures(run) == []
+    assert any('origine' in s and name in s for s in fake._reserves(run))
+    assert not fake.earlier_failures(run)[0]
+    assert 'non établie' in fake._verdict(run, result)
+
+
+def test_s4_known_old_failure_does_not_justify_other_unproved_new_failure(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), _failing('test_a.py::old'), _failing('test_a.py::broken'))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['deja_avant'] == ['test_a.py::old']
+    assert result['origine_non_verifiee'] == ['test_a.py::broken']
+    assert not result['nouveaux']
+
+
+def test_s4_named_complete_original_keeps_a_proven_new_failure(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    origin = _failing('test_a.py::old', more='PASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n')
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin, _failing('test_a.py::broken'))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['nouveaux'] == ['test_a.py::broken'] and result['deja_avant'] == ['test_a.py::old']
+    assert not result.get('origine_non_verifiee')
+
+
+def test_s4_access_failure_does_not_prove_other_unknown_origin_names(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), WALLED, _failing('test_a.py::broken'))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['non_verifies'] == ['test_a.py::old']
+    assert result['origine_non_verifiee'] == ['test_a.py::broken'] and not result['nouveaux']
+
+
+def test_s4_mixed_proven_new_file_and_unknown_origin_keep_separate_causes(monkeypatch, tmp_path):
+    from orchestrator import Control, check_facts
+    from telemetrie import _check_points
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    original, actual = tmp_path / 'old', tmp_path / 'new'
+    original.mkdir()
+    actual.mkdir()
+    for folder in (original, actual):
+        (folder / 'test_a.py').write_text('')
+    (actual / 'test_b.py').write_text('')
+    fake._checkout = lambda _id, sha: original if sha == BASE else actual
+    names = ['test_a.py::unknown', 'test_b.py::new']
+    _ran(monkeypatch, _failing(*names), _done('timeout'), _failing(*names))
+    result = fake._verify_in(None, run, actual, [], [], Control(), None)[0]
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    assert result['nouveaux'] == ['test_b.py::new'] and result['origine_non_verifiee'] == ['test_a.py::unknown']
+    assert 'test_b.py::new' in fake._failures(run)[0] and 'test_a.py::unknown' not in fake._failures(run)[0]
+    assert any('test_a.py::unknown' in s for s in fake._reserves(run))
+    stub = SimpleNamespace(engine=fake, verification=Service.verification)
+    assert 'nouveau démontré' in Service.anomalies(stub, run)[0][0]
+    points = {name: kind for _, name, kind, _ in _check_points(check_facts(result))}
+    assert points == {'test_a.py::unknown': 'a_etablir', 'test_b.py::new': 'code'}

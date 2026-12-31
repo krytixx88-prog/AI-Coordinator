@@ -2587,6 +2587,7 @@ class CoordinationService(CoordinationReportsMixin):
             ancien = verdict.startswith("aucun")
             quoi = "déjà présent avant la mission, rien de plus" if ancien else (
                 "plus lent que la version d'origine, écart démontré" if slower(r) else
+                "nouveau démontré et comparaison partielle non établie" if r.get("nouveaux") and r.get("origine_non_verifiee") else
                 "vérification incomplète, cause non établie" if timed_out(r) or not verification_finished(r) or "non établie" in verdict else
                 "nouveau, apparu pendant la mission" if r.get("nouveaux") or "de plus" in verdict else "échec, origine non établie")
             found.append((f"{self.verification(run, r)} : {quoi}.", f"{self.engine.shown_command(run, r)} : {verdict}", "text_secondary" if ancien else "status_alert"))
