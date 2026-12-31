@@ -861,6 +861,45 @@ class CoordinationGuiTests(unittest.TestCase):
 
         return [b for b in self.view.zone.widget().findChildren(QPushButton) if b.text() == text][rank]
 
+    def test_comparaison_s3_lisible_et_consultable_sans_analyse_supplementaire(self) -> None:
+        from PySide6.QtWidgets import QLabel
+        from ai_coordinator_gui.widgets.disclosure_row import DisclosureRow
+
+        self.questions = []
+        original = self.agent.frame
+        self.agent.frame = lambda c, p: original(c, p) | {"critique": [
+            "Voie | stockage | conserver | Fichier actuel | retenue | simplicité | hypothèse | coût nul",
+            "Voie | stockage | simplifier | Retirer le cache | écartée | perte de performance | hypothèse | à mesurer",
+            "Voie | stockage | autre | Base locale | à tester | reprise possible | hypothèse | retour au fichier",
+        ]}
+        self.win.navigate_to("scoping")
+        self.envoyer("Évaluer le stockage")
+        rows = [r for r in self.view.zone.widget().findChildren(DisclosureRow)
+                if r._title == "Décisions et alternatives examinées"]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertFalse(row.is_expanded())
+        row.toggle()
+        said = "\n".join(l.text() for l in row.body_widget.findChildren(QLabel))
+        for words in ("stockage", "Fichier actuel", "Proposée, non adoptée", "Retirer le cache",
+                      "Écartée", "perte de performance", "Base locale", "À tester",
+                      "Hypothèse non mesurée", "retour au fichier"):
+            self.assertIn(words, said)
+        self.assertNotIn("Voie |", said)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertTrue(self.view.confirmer_btn.isEnabled())
+
+    def test_choix_s3_contradictoires_restent_en_reponse_libre(self) -> None:
+        self._avec_choix(choices=self.CHOIX + [
+            "Q1 | recommander | Troisième choix | autre décision"])
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        self.assertFalse(self.view._boutons_choix[1])
+        self.assertIn("champ ci-dessous", self.view._notes[1].text())
+        self.assertFalse(self.view.confirmer_btn.isEnabled())
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+        self.assertEqual(len(self.prompts), 1)
+
     def test_choix_contextuel_puis_confirmation_sans_nouvelle_analyse(self) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
@@ -2476,3 +2515,17 @@ def test_ux_master_spec_progress_and_d66_summary(tmp_path):
 
     view = ScopingView(CoordinatorViewModel(project_store=ProjectStore(tmp_path / 'projects.json')))
     assert not hasattr(view, "btn_quick_send_ignore")
+
+
+
+def test_s3_structured_dossier_keeps_all_evidence_readable():
+    from ai_coordinator_gui.views.scoping_view import ScopingView
+    raw = ["Contestation | M4 | abc:spec.md | Motif : hors ligne | Fait nouveau : test contraire | "
+           "Alternative : stockage local | Coût : à mesurer | Retour arrière : fichier initial",
+           "Remarque ordinaire"]
+    text = ScopingView._liste(object(), "critique", raw, None)
+    assert "Remarque ordinaire" in text
+    for part in ("M4", "en vigueur", "abc:spec.md", "hors ligne", "test contraire",
+                 "stockage local", "à mesurer", "fichier initial"):
+        assert part in text
+    assert "Contestation |" not in text

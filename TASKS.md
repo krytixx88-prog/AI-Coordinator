@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N23 : rendre les dossiers S3 lisibles dans le cadrage
+
+- Deux contre-exemples : les lignes de contestation/comparaison structurées restaient enfouies en texte à séparateurs, sans présentation lisible des décisions en vigueur et voies écartées.
+- Réutiliser la ligne de détail repliable de l'IHM, conserver les sources, faits, raisons, coûts, risques, retour et hypothèses, séparer visuellement les voies sans les dupliquer dans les détails. Une voie retenue est « Proposée, non adoptée » ; les autres restent consultables. Aucun changement de décision, nouvel appel IA ni question ajouté.
+- **6/6 contrôles ciblés** sur Qt hors écran contre 4/6 avant (deux cas corrigés, quatre témoins). Contrôle élargi : **134 identifiants communs**, 114 réussis/19 échecs/1 ignoré avant, 117/16/1 après, aucune régression d'état ; l'écart de lecture asynchrone n'est pas attribué au lot. 12 tests supplémentaires réussis après. Les échecs Linux restent non qualifiés ; contrôle Windows groupé N19–N24 nécessaire.
+
 ## Nuit 31 décembre — lot P0-N22 : D65/D68 et S3 sur cadrages fractionnés
 
 - Trois contre-exemples : la synthèse après fractionnement ne recevait plus le référentiel durable, les outils proposés ou le relevé exact et ses limites ; elle pouvait acheter une réponse et construire un plan sans le contexte nécessaire. Les instructions S3a/b n'étaient pas présentes dans ce parcours.

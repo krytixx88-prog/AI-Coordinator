@@ -81,6 +81,28 @@ def _tool(line: str) -> str:
     return f"{name}, {TOOL_WORDS[decision]}. {reason}"
 
 
+def structured_reasoning(values: list[str]) -> tuple[list[str], dict[str, list[str]], list[str]]:
+    """Readable dossiers in the existing disclosure, with every field retained."""
+    dossiers, comparisons, other = [], {}, []
+    meanings = {"conserver": "Conserver l'existant", "simplifier": "Simplifier", "autre": "Autre mécanisme"}
+    states = {"retenue": "Proposée, non adoptée", "écartée": "Écartée", "à tester": "À tester"}
+    for value in values:
+        parts = [part.strip() for part in value.split("|", 7)]
+        if len(parts) == 8 and parts[0] == "Contestation" and all(parts[1:]):
+            _, target, source, reason, fact, alternative, cost, rollback = parts
+            dossiers.append("\n".join((f"Décision {target} à réexaminer (en vigueur)",
+                                        reason, fact, alternative, cost, rollback, f"Source citée : {source}")))
+        elif (len(parts) == 8 and parts[0] == "Voie" and parts[2] in meanings
+              and parts[4] in states and all(parts[1:])):
+            _, subject, kind, label, state, reason, source, details = parts
+            comparisons.setdefault(subject, []).append("\n".join((
+                f"{label} : {states[state]} ({meanings[kind]})",
+                f"Raison : {reason}", f"Fondement : {source}", f"Coût, risque et retour : {details}")))
+        else:
+            other.append(value)
+    return dossiers, comparisons, other
+
+
 def _etats(counts: dict[str, int]) -> str:
     """« 3 nouveaux · 1 modifié »"""
     many = {"Nouveau": "nouveaux", "Modifié": "modifiés", "Retiré": "retirés", "Précisé": "précisés"}
@@ -587,6 +609,18 @@ class ScopingView(QWidget):
             for value in risks[:3]:
                 dedans_rk.addWidget(constat(phrase(value), "status_wait"))
             column.addWidget(cadre_rk)
+        dossiers, comparisons, other_critique = structured_reasoning(payload.get("critique") or [])
+        if dossiers or comparisons:
+            meta = " · ".join(filter(None, (plural(len(dossiers), "décision") + " à réexaminer" if dossiers else "",
+                                             plural(len(comparisons), "comparaison") if comparisons else "")))
+            row = DisclosureRow("Décisions et alternatives examinées", meta=meta, meta_color=PALETTE["text_muted"])
+            for dossier in dossiers:
+                row.body_layout.addWidget(_text(sans_balises(dossier)))
+            for subject, ways in comparisons.items():
+                row.body_layout.addWidget(_text("Comparaison : " + sans_balises(subject), role="sectionTitle"))
+                for way in ways:
+                    row.body_layout.addWidget(_text(sans_balises(way)))
+            column.addWidget(row)
         # Regroupement aéré des sections secondaires (contrat UX1/UX5 : densité maîtrisée)
         grouped_notes = [
             (name, values, note, tone)
@@ -635,12 +669,13 @@ class ScopingView(QWidget):
         details = self._details.body_layout
         details.setSpacing(0)
         self._section(details, "Demande d'origine", [("", cadrage["idea"])], 1)
+        detail_payload = {**payload, "critique": other_critique}
         for title, keys in SECTIONS:
-            found = [(label, self._liste(key, payload[key], service)) for key, label in keys if payload.get(key)]
+            found = [(label, self._liste(key, detail_payload[key], service)) for key, label in keys if detail_payload.get(key)]
             if not found:
                 continue
             row = self._section(details, title, found if len(keys) > 1 else [("", found[0][1])],
-                                sum(len(payload.get(key) or []) for key, _ in keys if key != "etapes"))
+                                sum(len(detail_payload.get(key) or []) for key, _ in keys if key != "etapes"))
             if title == "Outils":
                 self._lien(row.body_layout, "Choisir les outils", self.tools_requested.emit)
         details.addWidget(self.technique)
@@ -903,6 +938,10 @@ class ScopingView(QWidget):
             values = [_etape(v) for v in values]
         elif key == "assumptions":
             values = [en_mots(v) for v in values]
+        elif key == "critique":
+            dossiers, alternatives, other = structured_reasoning(values)
+            values = [*other, *dossiers, *(subject + "\n" + "\n".join(ways)
+                                           for subject, ways in alternatives.items())]
         elif key == "method" and service is not None:
             from method import describe
 
