@@ -2516,6 +2516,7 @@ class CoordinationService(CoordinationReportsMixin):
         """Reprend les missions dont le forfait est revenu, jamais avec des crédits payants."""
         from agents import ADVANCED
         from orchestrator import next_try
+        from run_store import RECOVERED_CLOSED_MESSAGE
 
         now = now if now is not None else time.time()
         if not self._balaye:
@@ -2551,6 +2552,18 @@ class CoordinationService(CoordinationReportsMixin):
             resumed.append(run["id"])
         for run in self.runs.runs(states=("suspended",)):
             if run["state"] != "suspended" or not run["auto_resume"] or self.executing(run["id"]):
+                continue
+            # A recovered OS lock proves the former process is gone. Resume
+            # this already-approved run once, at its own persisted checkpoint.
+            # Do not require an advanced agent before knowing the next step:
+            # it may be local testing or delivery. execute() still enforces
+            # the original provider, competence, cost and protection gates.
+            if run.get("message") == RECOVERED_CLOSED_MESSAGE and not run.get("resumes"):
+                self.runs.update_run(run["id"], resumes=1, resumed_at=now, resume_at=None,
+                                     message="Reprise automatique après redémarrage.")
+                self.runs.event(run["id"], "Reprise automatique après redémarrage, au dernier point enregistré.")
+                self.start(run["id"], alone=True)
+                resumed.append(run["id"])
                 continue
             need, due = run["waiting"], run["resume_at"] and run["resume_at"] <= now
             if not due:

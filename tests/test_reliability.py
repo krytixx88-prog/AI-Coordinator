@@ -1148,3 +1148,23 @@ def test_a_long_list_of_failures_is_read_whole(tmp_path):
                                        threading.Event())[0]
     assert result['status'] == 'failed' and len(result['output']) <= 12000      # what is kept stays short
     assert result['failed'] == sorted(f'test_many.py::{name}' for name in names)
+
+@pytest.mark.parametrize('auto', [True, False])
+def test_recovered_active_run_restarts_once_without_premature_advanced_gate(world, auto):
+    from run_store import RECOVERED_CLOSED_MESSAGE
+    chain, run_id=world(Scripted('dev',advanced=False,build=good))
+    world.runs.update_run(run_id,state='running',auto_resume=int(auto),resumes=0,
+                          resume_at=None,waiting=None)
+    assert world.runs.recover()==[run_id]
+    assert world.runs.run(run_id)['message']==RECOVERED_CLOSED_MESSAGE
+    desk=service(world,chain)
+    desk._balaye=True
+    desk.engine.settle=lambda _: False
+    started=[]
+    desk.start=lambda rid,alone=False:started.append((rid,alone))
+    assert desk.resume_due()==([run_id] if auto else [])
+    assert started==([(run_id,True)] if auto else [])
+    # Even if the worker has not yet changed state, another timer pass
+    # cannot launch it twice.
+    assert desk.resume_due()==[]
+    assert len(started)==int(auto)

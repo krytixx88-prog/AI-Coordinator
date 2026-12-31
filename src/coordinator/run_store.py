@@ -11,6 +11,7 @@ from ai_coordinator.executor.report import redact_secrets
 
 INTEGRATED = ('R?sultat ajout?', 'Int?gr? dans')
 MEASURED = {'implementation': 'lot'}
+RECOVERED_CLOSED_MESSAGE = "L'application a été fermée pendant la mission."
 
 
 def tokens_read(usage):
@@ -641,7 +642,7 @@ class RunStore:
 
         recovered = []
 
-        closed = "L'application a été fermée pendant la mission."
+        closed = RECOVERED_CLOSED_MESSAGE
 
         for run in self.runs():
 

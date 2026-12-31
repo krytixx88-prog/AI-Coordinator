@@ -561,3 +561,21 @@ preuves, relais réel, persistance et résultat livré ou suspendu. Un cas
 local ou gratuit ne devient pas validé intégralement par l'ajout ultérieur
 d'un contrôleur d'abonnement. L'absence de ressource doit conserver le
 résultat et en expliquer la limite, sans fausse réussite.
+
+#### Démonstration opérationnelle réelle 1 : minuteur, reprise après interruption
+
+Sur le candidat a6cea72, un objectif global JavaScript a produit quatre
+missions automatiquement, sans question supplémentaire. Panne ciblée du
+modèle 7B injectée avant appel et relais réel au 9B ; trois étapes réalisées,
+modifications conservées au commit 96e8eb6. Arrêt contrôlé du seul processus
+de démonstration avant nouvel appel. À la réouverture, l'état est suspendu
+avec reprise automatique activée, mais aucune date ni condition de reprise :
+le timer ne redémarre rien. Q-C non satisfait à ce stade. Aucune intervention
+sur les données de mission ni sur le projet d'origine.
+
+Correction : une reprise automatique unique après récupération par verrou OS
+d'une mission réellement interrompue, si la reprise automatique est autorisée,
+sans imposer un agent avancé avant de connaître l'étape suivante. Le moteur
+applique toujours ses gardes réelles de compétence, coût et pèrimètre.
+7 tests ciblés de reprise réussis ; recontrôle opérationnel à effectuer sur
+la même mission interrompue, en conservant la preuve d'échec initiale.
