@@ -1135,3 +1135,54 @@ def test_d65_empty_partial_survey_is_visible_to_provider_and_user(tmp_path):
     result = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
     assert seen[0]['releve_incomplet'] == ['TASKS.md']
     assert any('Relevé incomplet' in note and 'TASKS.md' in note for note in result['assumptions'])
+
+
+@pytest.mark.parametrize('bad', [
+    'inconnue | ajouter | R2 | Faux chantier',
+    'route | modifier | M999 ; R2 | Cible inexistante',
+    'route | ajouter | @x ; dans @absent ; R2 | Lien inexistant',
+    'route | ajouter | R2,R999 | Identifiant inventé',
+    'route | écarter | R2 | ',
+])
+def test_d65_invalid_releve_claim_does_not_count_as_read_and_accounted(tmp_path, bad):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    fields = set(coordinator.Store.FRAMING_FIELDS) | {'proposal', 'critique', 'choices', 'coverage', 'etapes', 'method'}
+    def provider(_rules, _data):
+        payload = {field: [] for field in fields}
+        payload.update(objective='Plan', acceptance=['Vérifier'], method=['route | ajouter | R1 | Vrai chantier', bad])
+        return json.dumps(payload)
+    method = {'text': 'Référentiel', 'items': [], 'releve': {
+        'R1': {'source': 'TASKS.md', 'ligne': 1, 'genre': 'item', 'texte': 'Vrai chantier'},
+        'R2': {'source': 'TASKS.md', 'ligne': 2, 'genre': 'item', 'texte': 'Chantier non prouvé'},
+    }}
+    fid = framing.analyze(store, pid, 'Demande', {'rev:doc.md': 'texte'}, [], provider,
+                          method=method, snapshot={'revision': 'rev', 'files': {}, 'absent': []})
+    result = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    notes = '\n'.join(result['assumptions'])
+    assert '1 reprise' in notes and '1 oubliée' in notes
+    assert 'Chantier non prouvé' in notes
+
+
+def test_d65_conflicting_releve_claims_remain_unknown():
+    from method import notes_releve
+    releve = {'R1': {'source': 'TASKS.md', 'ligne': 1, 'genre': 'item', 'texte': 'Règle'}}
+    notes = notes_releve(['route | ajouter | R1 | Règle', 'route | écarter | R1 | Déjà couvert'], releve)
+    said = '\n'.join(notes)
+    assert '1 oubliée' in said and 'contradictoire' in said
+
+
+def test_d65_twice_excluded_same_reason_does_not_inflate_coverage():
+    from method import notes_releve
+    releve = {'R1': {'source': 'TASKS.md', 'ligne': 1, 'genre': 'item', 'texte': 'Règle'}}
+    line = 'route | écarter | R1 | Déjà couvert'
+    said = '\n'.join(notes_releve([line, line], releve))
+    assert '1 écartée' in said and '0 oubliée' in said
+
+
+def test_d65_incompatible_exclusion_reasons_do_not_count_as_coverage():
+    from method import notes_releve
+    releve = {'R1': {'source': 'TASKS.md', 'ligne': 1, 'genre': 'item', 'texte': 'Règle'}}
+    said = '\n'.join(notes_releve(['route | écarter | R1 | Déjà couvert',
+                                    'route | écarter | R1 | Hors périmètre'], releve))
+    assert '1 oubliée' in said and 'contradictoire' in said

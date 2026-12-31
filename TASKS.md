@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N37 : D65, distinguer la reprise de ligne annoncée et structurellement acceptée
+
+- Huit contre-exemples : une ligne de méthode rejetée (phase/cible inconnue, lien non établi, R-id inventé), une exclusion sans raison, une reprise simultanément exclue, deux exclusions identiques ou des raisons d'exclusion incompatibles pouvaient gonfler les compteurs du relevé et masquer une omission.
+- Réutiliser le validateur de méthode : n'attribuer une preuve de couverture qu'aux lignes effectivement recevables, retirer les liens ambigus de la preuve, exiger des références de relevé exactes et une exclusion motivée. Dédupliquer les mentions identiques et garder à vérifier les contradictions, avec une remarque lisible. Les entrées rejetées ou non prouvées restent des omissions, aucune interprétation sémantique favorable n'est inventée. Il reste à relier la couverture de méthode au cache du manifeste pour une prochaine reprise ; ce lot corrige le bilan et la preuve de forme, pas l'intégralité de D65.
+- **207/207 identifiants** (199 avant) et **14/14 scénarios service** dans les deux copies. Huit cas corrigés, contrôles voisins inchangés, aucun fournisseur réel. N34–N37 à inclure au prochain jalon Windows.
+
 ## Nuit 31 décembre — lot P0-N36 : D65/D66, ne réutiliser un cadrage que pour la même demande et gratuité
 
 - Cinq contre-exemples : un résultat de reprise inchangée pouvait écraser une demande différente (proposition en attente ou approuvée). Un choix de gratuité stricte nouveau était ignoré par le cache complet ou partiel, qui renvoyait le cadrage d'une autre politique. Même avec IA gratuite disponible, la nouvelle politique ne s'enregistrait pas.

@@ -252,31 +252,52 @@ def _releves(texte):
     return ids
 
 
-def bilan(lines, releve):
-    """(taken, [(ids, reason)], left out) of a survey, from the lines the coordinator returned."""
-    repris, ecartes = [], []
+def _bilan_releve(lines, releve):
+    """Distinguish structurally attributed rows, exclusions and conflicting claims."""
+    repris, ecartes, motifs = [], [], {}
     for line in lines:
         parts = [p.strip() for p in line.split('|', 3)]
-        if len(parts) == 4:
-            ids = [i for i in _releves(parts[2]) if i in releve]
-            if parts[1].lower() in ('écarter', 'ecarter'):
-                ecartes.append((ids, parts[3]))
-            else:
-                repris += ids
-    vus = {*repris, *(i for ids, _ in ecartes for i in ids)}
-    return (list(dict.fromkeys(repris)), ecartes,
-            [i for i, e in releve.items() if i not in vus and e.get('genre') != 'titre'])
+        if len(parts) != 4 or parts[0].lower() not in WRITABLE or not parts[3]:
+            continue
+        action = parts[1].lower()
+        ids = _releves(parts[2])
+        if not ids or any(i not in releve for i in ids):
+            continue
+        if action in ('écarter', 'ecarter'):
+            ecartes.append((ids, parts[3]))
+            for i in ids:
+                motifs.setdefault(i, set()).add(parts[3])
+        elif action in ('ajouter', 'modifier'):
+            repris += ids
+    conflits = (set(repris) & set(motifs)) | {i for i, raisons in motifs.items() if len(raisons) > 1}
+    repris = [i for i in dict.fromkeys(repris) if i not in conflits]
+    exclusions, deja_ecartes = [], set()
+    for ids, raison in ecartes:
+        uniques = [i for i in dict.fromkeys(ids) if i not in conflits and i not in deja_ecartes]
+        if uniques:
+            exclusions.append((uniques, raison))
+            deja_ecartes.update(uniques)
+    ecartes = exclusions
+    vus = {*repris, *deja_ecartes}
+    return repris, ecartes, [i for i, e in releve.items() if i not in vus and e.get('genre') != 'titre'], sorted(conflits)
+
+
+def bilan(lines, releve):
+    """(taken, [(ids, reason)], left out) of a survey."""
+    return _bilan_releve(lines, releve)[:3]
 
 
 def notes_releve(lines, releve, incomplets=()):
     """What the survey became, in words the user can check."""
     if not releve:
         return ['Relevé incomplet, documents trop longs : ' + ', '.join(incomplets)] if incomplets else []
-    repris, ecartes, oublis = bilan(lines, releve)
+    repris, ecartes, oublis, conflits = _bilan_releve(lines, releve)
     ou = lambda i: f"{releve[i].get('source') or releve[i].get('chemin') or 'document'} ligne {releve[i].get('ligne', 0)}"
     notes = [f"Relevé des documents : {plural(len(releve), 'ligne lue')}, {plural(len(repris), 'reprise')}, "
              f"{plural(sum(len(ids) for ids, _ in ecartes), 'écartée')} avec raison, "
              f"{plural(len(oublis), 'oubliée')}."]
+    if conflits:
+        notes.append('Relevé contradictoire, à vérifier : ' + ', '.join(conflits))
     notes += [f"Écarté du relevé ({plural(len(ids), 'ligne')}, dont {ou(ids[0])}) : {raison}"
               for ids, raison in ecartes if ids]
     notes += [f"Oublié par l'analyse, à vérifier : {ou(i)}, « {short(releve[i]['texte'], 90)} »" for i in oublis[:20]]
@@ -383,23 +404,32 @@ def reference(framings, outcome=lambda framing_id: None):
     return list(items.values())
 
 
-def settle(lines, items, limit=MAX_CHANGES, releve=None):
+def settle(lines, items, limit=MAX_CHANGES, releve=None, preuves_releve=None):
     """Keep only changes that mean something here; the others are returned to be said."""
     marked = any(len(p) == 4 and not cible(p[2])['simple'] for p in (line.split('|', 3) for line in lines))
     if marked:
         limit = MAX_TAKEOVER
     known = {i['id']: i for i in items if i['state'] != 'retiré'}
     kept, refused, used, reperes = [], [], set(), set()
+    preuves, exclusions = {}, []
     for line in lines:
         parts = [' '.join(p.split()) for p in line.split('|', 3)]
         if len(parts) == 4:
             parts[1] = parts[1].lower()
             parts[0] = parts[0].lower()
             phase, action, target, text = parts
+            lu = cible(target)
+            ids = lu['releve']
+            exacte = bool(ids) and not lu['inconnu'] and all(i in (releve or {}) for i in ids)
             if releve and action in ('écarter', 'ecarter'):
+                if phase in WRITABLE and text and exacte:
+                    exclusions.append(line)
+                else:
+                    refused.append(line)
                 continue            # said to the user by notes_releve
             valid = phase in WRITABLE and action in ACTIONS and text and len(kept) < limit
-            lu = cible(target)
+            if releve and ids and not all(i in releve for i in ids):
+                refused.append(f"{text[:80]} (identifiant de relevé inconnu)")
             sources = list(dict.fromkeys(f"{releve[i]['source']}:{releve[i]['ligne']}"
                                          for i in lu['releve'] if i in (releve or {})))
             if sources and action in ('ajouter', 'modifier'):
@@ -409,6 +439,7 @@ def settle(lines, items, limit=MAX_CHANGES, releve=None):
                     refused.append(f"{text[:80]} (précision non comprise : {', '.join(lu['inconnu'])})")
                 if lu['repere'] in reperes:
                     refused.append(f"{text[:80]} (repère {lu['repere']} déjà pris)")
+                    exacte = False
                     lu['repere'] = None
                 elif lu['repere']:
                     reperes.add(lu['repere'])
@@ -419,12 +450,16 @@ def settle(lines, items, limit=MAX_CHANGES, releve=None):
                     lu['etat'] = None
                 if lu['apres'] is None and dependances_de(text):
                     lu['apres'] = []        # the project's own « M3 » is not an id of this reference
+                if exacte:
+                    preuves[len(kept)] = line
                 kept.append((phase, action, lu, text))
                 continue
             if valid and action == 'modifier' and not lu['simple'] and lu['id'] in known and lu['id'] not in used:
                 used.add(lu['id'])
                 if known[lu['id']]['phase'] not in OPEN_STATES:
                     lu['etat'] = None
+                if exacte:
+                    preuves[len(kept)] = line
                 kept.append((known[lu['id']]['phase'], action, lu, text))
                 continue
             if valid and action == 'ajouter':
@@ -449,10 +484,13 @@ def settle(lines, items, limit=MAX_CHANGES, releve=None):
         phase, action, lu, text = line
         perdus = [r for r in (lu['dans'], *(lu['apres'] or ())) if r and not connu(r)]
         if perdus:
+            preuves.pop(n, None)
             refused.append(f"{text[:80]} (lien inconnu : {', '.join(perdus)})")
         lu['dans'] = lu['dans'] if lu['dans'] and connu(lu['dans']) else None
         lu['apres'] = None if lu['apres'] is None else [r for r in lu['apres'] if connu(r)]
         kept[n] = f'{phase} | {action} | {ecrire_cible(lu)} | {text}'
+    if preuves_releve is not None:
+        preuves_releve.extend([*preuves.values(), *exclusions])
     return kept, refused
 
 

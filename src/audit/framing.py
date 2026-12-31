@@ -1248,8 +1248,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         payload['tools'] = settle(payload['tools'], tools)
     if 'method' in payload:
         from method import notes_releve, settle as settle_method
-        notes = notes_releve(payload['method'], method.get('releve'), method.get('releve_incomplet', ()))
-        payload['method'], refused = settle_method(payload['method'], method.get('items', []), releve=method.get('releve'))
+        preuves_releve = []
+        payload['method'], refused = settle_method(payload['method'], method.get('items', []),
+                                                   releve=method.get('releve'), preuves_releve=preuves_releve)
+        notes = notes_releve(preuves_releve, method.get('releve'), method.get('releve_incomplet', ()))
         payload['method'] += method.get('lignes', [])       # requirements read statement by statement beforehand
         payload['assumptions'] = notes + payload['assumptions']
         payload['method'] += _remaining_routes(suites, method.get('items', []), payload['method'])
