@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..models import PROJECT_KINDS
 from ..services.project_discovery import ProjectDiscoveryError
 from ..services.project_store import ProjectStoreError
 from ..theme import PALETTE
@@ -126,7 +128,12 @@ class AddProjectDialog(QDialog):
         for button in (self.back_btn, cancel, self.save_btn, self.analyse_btn, self.create_btn):
             button.setAutoDefault(False)
         layout.addLayout(foot)
+        self.create_kind.currentIndexChanged.connect(self._creation_kind_changed)
         self.show_page(mode)
+
+    def _creation_kind_changed(self, *_args) -> None:
+        simple = self.create_kind.currentData() in ("artifact", "operation")
+        self.create_btn.setText("Créer le projet" if simple else "Créer et préparer les fondations")
 
     def show_page(self, mode: str) -> None:
         self.mode = mode
@@ -223,6 +230,16 @@ class AddProjectDialog(QDialog):
         column.addLayout(row)
         return field
 
+    @staticmethod
+    def _kind_field(column: QVBoxLayout) -> QComboBox:
+        column.addWidget(_label("Type de résultat", "sectionTitle"))
+        field = QComboBox()
+        for key, title in PROJECT_KINDS.items():
+            field.addItem(title, key)
+        field.setAccessibleName("Type de résultat")
+        column.addWidget(field)
+        return field
+
     def _import_page(self) -> QWidget:
         page = QWidget()
         column = QVBoxLayout(page)
@@ -236,6 +253,7 @@ class AddProjectDialog(QDialog):
         self.import_name.setAccessibleName("Nom")
         self.import_name.setPlaceholderText("Proposé d'après le dossier, modifiable")
         column.addWidget(self.import_name)
+        self.import_kind = self._kind_field(column)
         column.addSpacing(8)
         zone = QScrollArea()
         zone.setWidgetResizable(True)
@@ -267,6 +285,7 @@ class AddProjectDialog(QDialog):
         self.idea_edit.setPlaceholderText("Ce que le projet doit permettre, pour qui et pourquoi.")
         self.idea_edit.setTabChangesFocus(True)
         column.addWidget(self.idea_edit, 1)
+        self.create_kind = self._kind_field(column)
         column.addSpacing(8)
         self.create_folder = self._folder_row(column, "Dossier vide, existant ou à créer", self._suggest_name)
         self.create_folder.editingFinished.connect(self._suggest_name)
@@ -312,13 +331,13 @@ class AddProjectDialog(QDialog):
     def _known(self, folder: Path) -> bool:
         return any(p.root_path and Path(p.root_path) == folder for p in self._vm.list_projects())
 
-    def _add(self, folder: Path, name: str, found=None) -> bool:
+    def _add(self, folder: Path, name: str, found=None, *, kind="unspecified", idea="") -> bool:
         if self._known(folder):
             self._say("Ce dossier est déjà dans vos projets.")
             return False
         try:
             self._vm.add_project(
-                name=name, root_path=str(folder), description=found.description if found else "",
+                name=name, root_path=str(folder), description=found.description if found else idea, kind=kind,
                 config_path=(found.config_candidates or ("",))[0] if found else "",
                 tags=found.tags if found else (), git_branch=(found.git_branch or "") if found else "",
                 git_commit=(found.git_commit or "") if found else "",
@@ -333,7 +352,7 @@ class AddProjectDialog(QDialog):
         if self._found is None:
             return
         name = self.import_name.text().strip() or self._found.name
-        if self._add(Path(self._found.root_path), name, self._found):
+        if self._add(Path(self._found.root_path), name, self._found, kind=self.import_kind.currentData()):
             self.action = action
             self.accept()
 
@@ -357,6 +376,7 @@ class AddProjectDialog(QDialog):
         except OSError as exc:
             self._say(f"Dossier inutilisable : {exc}")
             return
-        if self._add(folder.resolve(), self.create_name.text().strip() or folder.name):
-            self.action, self.idea = "fondations", idea
+        kind = self.create_kind.currentData()
+        if self._add(folder.resolve(), self.create_name.text().strip() or folder.name, kind=kind, idea=idea):
+            self.action, self.idea = ("" if kind in ("artifact", "operation") else "fondations"), idea
             self.accept()

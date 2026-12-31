@@ -2604,6 +2604,45 @@ class CoordinationGuiTests(unittest.TestCase):
             dialog.discover()
         self.assertEqual((dialog.error.text(), dialog.save_btn.isEnabled()), ("dossier absent", False))
 
+    def test_cadrage_operation_contextualise_sans_tests_logiciels_preliminaires(self) -> None:
+        folder = self.tmp / "operation"
+        folder.mkdir()
+        record = self.vm.add_project(name="Opération", root_path=str(folder), kind="operation")
+        service = self.vm.coordination
+        # Le parcours de cadrage permet cet historique privé après accord, sans .git dans le dossier utilisateur.
+        service.enable_history(str(folder))
+        with patch.object(service, "preparer_tests") as tests:
+            self.vm.poursuivre_cadrage(record.project_id, "Organiser un diagnostic de stockage en lecture seule")
+        tests.assert_not_called()
+        self.assertTrue(self.prompts)
+        self.assertIn("Opération réelle", self.prompts[-1])
+        self.assertIn("ne jamais considérer une preuve documentaire", self.prompts[-1])
+        self.assertFalse((folder / ".git").exists())
+
+    def test_creer_operation_sans_mission_ni_git(self) -> None:
+        from ai_coordinator_gui.widgets.add_project import AddProjectDialog
+
+        dialog = AddProjectDialog(self.vm, "creer", self.win)
+        dialog.create_kind.setCurrentIndex(dialog.create_kind.findData("operation"))
+        dialog.idea_edit.setPlainText("Mesurer le stockage sans modifier le PC")
+        folder = self.tmp / "operation"
+        dialog.create_folder.setText(str(folder))
+        self.assertEqual(dialog.create_btn.text(), "Créer le projet")
+        dialog.create_btn.click()
+        record = self.vm.get_active_project()
+        self.assertEqual((dialog.action, record.kind, record.description),
+                         ("", "operation", "Mesurer le stockage sans modifier le PC"))
+        self.assertEqual(list(folder.iterdir()), [])
+        self.win.refresh_all()
+        self.win.navigate_to("structure")
+        structure = self.win.structure_view
+        labels = [structure.tree.topLevelItem(i).text(0) for i in range(structure.tree.topLevelItemCount())]
+        self.assertIn("Plan d'action", labels)
+        self.assertIn("Bilan et résultats", labels)
+        self.assertNotIn("Architecture", labels)
+        self.assertEqual(self.vm.coordination.runs.runs(record.coordination_id), [])
+        self.assertEqual(self.prompts, [])
+
     def test_ajouter_un_projet_importe_ou_cree_sans_ia(self) -> None:
         from ai_coordinator_gui.widgets.add_project import AddProjectDialog
 

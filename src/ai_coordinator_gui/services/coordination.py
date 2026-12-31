@@ -605,7 +605,8 @@ class CoordinationService(CoordinationReportsMixin):
             current = node.get("parent_id")
         return False
 
-    def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
+    def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None,
+                project_kind: str = "unspecified") -> str:
         from reflection import SensitiveDocument, head, reflect, voeu_cadrage
 
         self._reflection.clear()
@@ -642,10 +643,19 @@ class CoordinationService(CoordinationReportsMixin):
                         for n in connue[1]["payload"].get("assumptions", ()))):
                     connus = []     # anciennes preuves de transmission non distinguées des attributions
         essai = None
-        if not reprise and self.essai_avant:
+        if not reprise and self.essai_avant and project_kind not in ("artifact", "operation"):
             essai = threading.Thread(target=self.preparer_tests, args=(project_id, root), name="tests-avant", daemon=True)
             essai.start()
         facts = self.action_facts(project_id, root, idea, gratuit=voeu, niveau=niveau)
+        if project_kind in ("artifact", "operation"):
+            facts["Nature du projet (déclarée par l'utilisateur)"] = (
+                "Réalisation d'un document, tableau ou autre livrable" if project_kind == "artifact" else
+                "Opération réelle : le dossier est un espace de travail et de preuves, pas le périmètre d'action sur la machine")
+            facts["Critères de résultat adaptés"] = (
+                "Établir uniquement les étapes utiles, les critères et les preuves adaptées au résultat. "
+                "Ne pas exiger du code, Git, des tests logiciels ni une installation pour ce seul type de projet. "
+                "Pour toute action réelle hors dossier, expliciter la portée, distinguer diagnostic et modification ; "
+                "ne jamais considérer une preuve documentaire comme l'exécution effective d'une action.")
         try:
             tools = self.tools(project_id, root)
         except (sqlite3.Error, OSError, ValueError) as exc:

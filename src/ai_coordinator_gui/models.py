@@ -51,6 +51,24 @@ class ProjectDiscovery:
     discovered: bool = False
 
 
+PROJECT_KINDS = {"unspecified": "À préciser", "software": "Logiciel / application / mod",
+                 "artifact": "Document, tableau ou autre livrable", "operation": "Opération réelle"}
+
+
+PROJECT_PHASE_LABELS = {
+    "artifact": {"vision": "Objectif du livrable", "exigences": "Contenu attendu et critères",
+                 "architecture": "Organisation et format", "route": "Étapes à réaliser",
+                 "developpement": "Production du livrable", "qualite": "Vérification du résultat", "livraison": "Résultat final"},
+    "operation": {"vision": "Résultat attendu", "exigences": "Périmètre et précautions",
+                  "architecture": "Moyens et ressources", "route": "Plan d'action",
+                  "developpement": "Actions réalisées ou en cours", "qualite": "Mesures et vérifications", "livraison": "Bilan et résultats"},
+}
+
+
+def normalize_project_kind(value) -> str:
+    return value if isinstance(value, str) and value in PROJECT_KINDS else "unspecified"
+
+
 @dataclass(frozen=True)
 class ProjectRecord:
     """Projet enregistré localement par son dossier, ou une configuration externe (compatibilité)."""
@@ -68,6 +86,7 @@ class ProjectRecord:
     coordination_id: str = ""   # identifiant du projet dans le Store de cadrage
     created_at: str = ""
     updated_at: str = ""
+    kind: str = "unspecified"
 
     @property
     def location(self) -> str:
@@ -89,6 +108,7 @@ class ProjectRecord:
             "git_commit": self.git_commit,
             "git_remote": self.git_remote,
             "coordination_id": self.coordination_id,
+            "kind": normalize_project_kind(self.kind),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -113,6 +133,7 @@ class ProjectRecord:
             git_commit=str(raw.get("git_commit", "")).strip(),
             git_remote=str(raw.get("git_remote", "")).strip(),
             coordination_id=str(raw.get("coordination_id", "")).strip(),
+            kind=normalize_project_kind(raw.get("kind")),
             created_at=str(raw.get("created_at", "")).strip(),
             updated_at=str(raw.get("updated_at", "")).strip(),
         )

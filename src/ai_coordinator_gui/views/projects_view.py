@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import ProjectLiveSnapshot
+from ..models import PROJECT_KINDS, ProjectLiveSnapshot, normalize_project_kind
 from ..services.project_store import ProjectStoreError
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
@@ -84,7 +84,7 @@ class ProjectsView(QWidget):
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
-            ["Projet", "Branche", "Rapports", "État"]
+            ["Projet", "Type / branche", "Rapports", "État"]
         )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -120,7 +120,9 @@ class ProjectsView(QWidget):
             self.table.setItem(row_idx, 0, QTableWidgetItem(snap.project.name))
             branche = (snap.project.git_branch or snap.git_branch
                        or snap.validation.branch or "—")
-            self.table.setItem(row_idx, 1, QTableWidgetItem(branche))
+            kind = normalize_project_kind(snap.project.kind)
+            result_type = PROJECT_KINDS[kind] if kind != "unspecified" else ""
+            self.table.setItem(row_idx, 1, QTableWidgetItem(result_type or branche))
             rep_item = QTableWidgetItem(str(snap.report_count))
             rep_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setItem(row_idx, 2, rep_item)
@@ -159,6 +161,7 @@ class ProjectsView(QWidget):
             return
         details: dict[str, str] = {
             "Identifiant": snap.project.project_id,
+            "Type de résultat": PROJECT_KINDS[normalize_project_kind(snap.project.kind)],
             "Dossier du projet": snap.project.root_path or snap.project.location or "Non renseigné",
         }
         if snap.project.git_branch:
@@ -210,6 +213,7 @@ class ProjectsView(QWidget):
                 self._vm.update_project(
                     snap.project.project_id,
                     name=str(vals["name"]),
+                    kind=vals.get("kind"),
                     root_path=str(vals["root_path"]),
                     config_path=str(vals["config_path"]),
                     tags=tuple(vals["tags"]),  # type: ignore[arg-type]

@@ -120,6 +120,7 @@ class CoordinatorViewModel:
         git_branch: str = "",
         git_commit: str = "",
         git_remote: str = "",
+        kind: str | None = None,
     ) -> ProjectRecord:
         rec = self.project_store.add_project(
             name=name,
@@ -131,6 +132,7 @@ class CoordinatorViewModel:
             git_branch=git_branch,
             git_commit=git_commit,
             git_remote=git_remote,
+            kind=kind,
         )
         self._active_project_id = rec.project_id
         return rec
@@ -148,6 +150,7 @@ class CoordinatorViewModel:
         git_branch: str = "",
         git_commit: str = "",
         git_remote: str = "",
+        kind: str | None = None,
     ) -> ProjectRecord:
         return self.project_store.update_project(
             project_id,
@@ -160,6 +163,7 @@ class CoordinatorViewModel:
             git_branch=git_branch,
             git_commit=git_commit,
             git_remote=git_remote,
+            kind=kind,
         )
 
     def remove_project(self, project_id: str) -> None:
@@ -322,6 +326,8 @@ class CoordinatorViewModel:
             elif parent["reason"] != message:
                 store.amend_correction(parent_id, message)
         options = {"choix_gratuit": (message, choix_gratuit)} if choix_gratuit is not None else {}
+        if rec.kind != "unspecified":
+            options["project_kind"] = rec.kind
         return self.coordination.reflect(coordination_id, rec.root_path, idea, parent_id, **options)
 
     def cadrages(self, project_id: str) -> list:

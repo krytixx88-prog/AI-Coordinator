@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from .politique_ia import PolitiqueIA
 from .scoping_view import sans_balises
-from ..models import ProjectHomeSummary
+from ..models import PROJECT_KINDS, PROJECT_PHASE_LABELS, ProjectHomeSummary, normalize_project_kind
 from ..theme import PALETTE, presentation, sens_situation
 from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
@@ -562,6 +562,8 @@ class DashboardView(QWidget):
             return
         project = snap.project
         self._description = project.description
+        self._project_kind = normalize_project_kind(getattr(project, "kind", "unspecified"))
+        self.caption.setText("PROJET ACTIF" + (" · " + PROJECT_KINDS[self._project_kind] if self._project_kind != "unspecified" else ""))
         branch = project.git_branch or snap.validation.branch
         self._project_root = str(project.root_path or project.location or "")
         # La clé contient l'identité ET le dossier ; même ID avec dossier corrigé = autre lecture.
@@ -623,6 +625,7 @@ class DashboardView(QWidget):
                 row.hide()
             return
         tree, runs = data["structure"], data["runs"]
+        non_software = getattr(self, "_project_kind", "unspecified") in PROJECT_PHASE_LABELS
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
                                    "Objectif non défini : il s'établit avec les fondations du projet."))
@@ -635,7 +638,7 @@ class DashboardView(QWidget):
             self._last_tree, self._last_base, self._last_tools_err = tree, None, ''
         else:
             self.base_row.show()
-            self.health_row.show()
+            self.health_row.setVisible(not non_software)
             self._fondations(tree, base)
             self._last_tree, self._last_base, self._last_tools_err = tree, base, data.get('tools_error') or ''
         self._apply_cursors()
@@ -715,6 +718,9 @@ class DashboardView(QWidget):
                         lambda ident=active[0]["id"]: self.mission_requested.emit(ident))
         elif tree["empty"] and data.get("partial"):
             self._point("Lecture du projet…", "", lambda: None)
+        elif tree["empty"] and non_software:
+            self._point("Aucune étape du résultat n'est encore confirmée.", "Organiser les étapes",
+                        lambda: self.action_requested.emit("fondations", ""))
         elif tree["empty"] and tree["found"]:
             self._point("Des fondations existent dans les fichiers du projet : il reste à les reprendre et à les confirmer.",
                         "Reprendre l'existant", lambda: self.action_requested.emit("reprise", ""))
@@ -762,7 +768,7 @@ class DashboardView(QWidget):
         from health import CRITICAL, FINE, PARTIAL, STALE
         quality = {} if data.get("partial") else base.get("qualite") or {}
         q_state = quality.get("etat")
-        self.quality_summary.setText("Vérifications : " + ("lecture en cours…" if data.get("partial") else
+        self.quality_summary.setText(("Contrôles du dossier : " if non_software else "Vérifications : " ) + ("lecture en cours…" if data.get("partial") else
                                      quality.get("texte") or "aucune mesure enregistrée."))
         tone = "status_ok" if q_state == FINE else "status_alert" if q_state == CRITICAL else "status_wait" if q_state in (STALE, PARTIAL) else "text_muted"
         self.quality_summary.setStyleSheet(f"color: {PALETTE[tone]};")
@@ -801,8 +807,10 @@ class DashboardView(QWidget):
         gaps = [sum(state == kind for _, state, _ in base["rows"]) for kind in ("manque", "ecart")]
         note = ", ".join(filter(None, (f"{plural(gaps[0], 'manque')}" if gaps[0] else "",
                                        f"{plural(gaps[1], 'rubrique')} à consolider" if gaps[1] else "")))
-        self.base_row.set_title("Fondations du projet", meta=note,
-                                meta_color=PALETTE["status_alert" if gaps[1] else "status_wait" if gaps[0] else "text_muted"])
+        non_software = getattr(self, "_project_kind", "unspecified") in PROJECT_PHASE_LABELS
+        self.base_row.set_title("État technique du dossier" if non_software else "Fondations du projet",
+                                meta="" if non_software else note,
+                                meta_color=PALETTE["text_muted" if non_software else "status_alert" if gaps[1] else "status_wait" if gaps[0] else "text_muted"])
         self._remplir(self.base_row, base["rows"])
 
     def _remplir(self, row: DisclosureRow, facts: list[tuple[str, str, str]]) -> None:
@@ -978,6 +986,12 @@ class DashboardView(QWidget):
             if k in c:
                 b.set_status(c[k]["state"], c[k]["detail"])
         rank = {"alert": 0, "warning": 1, "neutral": 2, "ok": 3}
-        ordered = sorted(self.action_buttons.items(), key=lambda kv: rank.get(c.get(kv[0], {}).get("state", "neutral"), 2))
+        non_software = getattr(self, "_project_kind", "unspecified") in PROJECT_PHASE_LABELS
+        if non_software:
+            # Le code et Git restent accessibles pour un projet mixte, mais ne sont pas un prérequis du résultat.
+            for key in ("code", "depot", "tests"):
+                self.action_buttons[key].set_status("neutral", "Facultatif, selon le contenu du dossier")
+        ordered = sorted(self.action_buttons.items(), key=lambda kv: (
+            non_software and kv[0] in ("code", "depot", "tests"), rank.get(c.get(kv[0], {}).get("state", "neutral"), 2)))
         if hasattr(self.actions_grid, "set_cards"):
             self.actions_grid.set_cards([btn for _, btn in ordered])

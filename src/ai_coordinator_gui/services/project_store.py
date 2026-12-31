@@ -12,7 +12,7 @@ import time
 from typing import Any
 import uuid
 
-from ..models import ProjectRecord
+from ..models import ProjectRecord, normalize_project_kind
 
 
 class ProjectStoreError(ValueError):
@@ -192,6 +192,7 @@ class ProjectStore:
         git_branch: str = "",
         git_commit: str = "",
         git_remote: str = "",
+        kind: str | None = None,
     ) -> ProjectRecord:
         clean_name = name.strip()
         if not clean_name:
@@ -220,6 +221,7 @@ class ProjectStore:
             git_branch=git_branch.strip(),
             git_commit=git_commit.strip(),
             git_remote=git_remote.strip(),
+            kind=normalize_project_kind(kind),
             created_at=now,
             updated_at=now,
         )
@@ -240,6 +242,7 @@ class ProjectStore:
         git_branch: str = "",
         git_commit: str = "",
         git_remote: str = "",
+        kind: str | None = None,
     ) -> ProjectRecord:
         clean_name = name.strip()
         if not clean_name:
@@ -277,6 +280,8 @@ class ProjectStore:
             git_branch=git_branch.strip() or old.git_branch,
             git_commit=git_commit.strip() or old.git_commit,
             git_remote=git_remote.strip() or old.git_remote,
+            coordination_id=old.coordination_id,
+            kind=old.kind if kind is None else normalize_project_kind(kind),
             created_at=old.created_at,
             updated_at=_utc_now_iso(),
         )

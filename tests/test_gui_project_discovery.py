@@ -178,6 +178,18 @@ class ProjectStoreDiscoveryTests(unittest.TestCase):
         maj = self.store.update_project(rec.project_id, name="P2")
         self.assertEqual((maj.config_path, maj.owner), (str(self.tmp / "e.toml"), "Equipe"))
 
+    def test_kind_persists_without_losing_existing_reference(self) -> None:
+        rec = self.store.add_project(name="Opération", root_path=str(self.tmp / "preuve"),
+                                     kind="operation", description="Diagnostiquer sans modifier")
+        self.store.set_coordination_id(rec.project_id, "ref-existante")
+        updated = self.store.update_project(rec.project_id, name="Opération renommée", description=rec.description)
+        self.assertEqual((updated.kind, updated.coordination_id), ("operation", "ref-existante"))
+        updated = self.store.update_project(rec.project_id, name=updated.name, kind="artifact")
+        self.assertEqual((updated.kind, updated.coordination_id), ("artifact", "ref-existante"))
+        self.assertEqual(self.store.load()[0][0].kind, "artifact")
+        self.assertEqual(ProjectRecord.from_dict({"project_id": "old", "name": "Ancien"}).kind, "unspecified")
+        self.assertEqual(ProjectRecord.from_dict({"project_id": "old", "name": "Ancien", "kind": "future"}).kind, "unspecified")
+
     def test_discovery_fields_are_persisted(self) -> None:
         repo = _depot(self.tmp)
         store = ProjectStore(self.tmp / "projects.json")

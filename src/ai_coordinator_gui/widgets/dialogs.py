@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..models import ProjectDiscovery, ProjectRecord
+from ..models import PROJECT_KINDS, ProjectDiscovery, ProjectRecord, normalize_project_kind
 from ..services.project_discovery import ProjectDiscoveryError
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
@@ -73,6 +74,12 @@ class ProjectDialog(QDialog):
         self.name_edit = QLineEdit(existing.name if existing else "")
         self.name_edit.setPlaceholderText("Nom proposé, modifiable")
         form.addRow("Nom du projet *", self.name_edit)
+
+        self.kind = QComboBox()
+        for key, title in PROJECT_KINDS.items():
+            self.kind.addItem(title, key)
+        self.kind.setCurrentIndex(self.kind.findData(normalize_project_kind(existing.kind if existing else None)))
+        form.addRow("Type de résultat", self.kind)
 
         self.tags_edit = QLineEdit(", ".join(existing.tags) if existing else "")
         self.tags_edit.setPlaceholderText("Ex. : python, tests, windows")
@@ -175,6 +182,7 @@ class ProjectDialog(QDialog):
         decouverte = self._discovery
         return {
             "name": self.name_edit.text().strip(),
+            "kind": self.kind.currentData(),
             "root_path": self.folder_edit.text().strip(),
             "config_path": config_path,
             "tags": tags,

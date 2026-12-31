@@ -528,7 +528,22 @@ class StructureView(QWidget):
     def update_structure(self, project, data: dict | None) -> None:
         from method import RENSEIGNEES, plural
 
-        self.title.setText(f"Projet actif · {project.name}" if project else "Aucun projet actif")
+        from ..models import PROJECT_KINDS, PROJECT_PHASE_LABELS
+
+        kind = getattr(project, "kind", "unspecified")
+        kind_label = " · " + PROJECT_KINDS[kind] if kind in PROJECT_PHASE_LABELS else ""
+        self.title.setText(f"Projet actif · {project.name}{kind_label}" if project else "Aucun projet actif")
+        if data and kind in PROJECT_PHASE_LABELS:
+            labels = PROJECT_PHASE_LABELS[kind]
+            # Changer uniquement les intitulés de présentation, pas l'identité ni les preuves du référentiel.
+            # Une trace technique absente n'établit pas l'absence de résultat non logiciel.
+            nodes = []
+            for node in data["nodes"]:
+                adapted = {**node, "label": labels.get(node["id"], node["label"])}
+                if node["id"] in labels and not node["children"] and node["state"] in ("Absent", "Non détecté"):
+                    adapted.update(state="Non documenté", tone="none", lines=[("État", "Aucun élément de référence enregistré dans cette rubrique. Ce constat ne prouve pas l'absence de résultat."), *node["lines"]])
+                nodes.append(adapted)
+            data = {**data, "nodes": nodes}
         self._next_id = data.get("next_id") if data else None
         ancienne_couverture = self._couverture
         self._couverture = data.get("couverture", "indisponible") if data else "indisponible"
@@ -657,6 +672,9 @@ class StructureView(QWidget):
                          if data["proposed"] else "Une proposition attend votre réponse.",
                          "Ouvrir la proposition", lambda: self.navigate_requested.emit("scoping"),
                          tone="status_wait")
+        elif data["empty"] and kind in PROJECT_PHASE_LABELS:
+            self._notice("Aucune étape validée pour ce résultat. Organisez uniquement les étapes utiles et les preuves attendues.",
+                         "Organiser les étapes", lambda: self.action_requested.emit("fondations", ""), tone="status_wait")
         elif data["empty"] and data["found"]:
             self._notice("Ce projet a déjà des fondations dans ses fichiers. Une analyse les reprend, puis vous les "
                          "confirmez.", "Reprendre l'existant",
