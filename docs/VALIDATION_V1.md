@@ -819,3 +819,37 @@ hors dépôt Git ; pas de régression attribuable à ce correctif. Ce défaut
 initial reste documenté ; la suite Windows complète doit être exécutée
 dans un banc indépendant avant adoption. La version portable précédente
 reste intacte ; aucun projet utilisateur ou dépôt distant n'a été changé.
+
+
+### Recette globale du correctif de compilation (31/12/2026, 22h18)
+
+Candidat code `72a3c0c` : suite Windows complète exécutée dans un dossier
+indépendant du dépôt parent, sortie 0. JUnit : 2 486 cas réussis, aucun
+échec ni erreur, 3 cas ignorés et 9 sous-tests supplémentaires comptés
+dans le total JUnit de 2 498 (1 814,319 s). Les huit nouveaux tests et
+l'ancien test pytest de comparaison des échecs sont verts. Le troisième
+cas ignoré exigeait un dossier temporaire sous AppData : relancé seul
+sans changer le test ni la protection, il réussit. Au total, 2 487 cas
+réussis et les deux tests avec liens symboliques non autorisés restent
+ignorés pour la limite Windows. Aucun changement de code pendant la suite.
+La version portable précédemment vérifiée est conservée.
+
+### Démonstration opérationnelle — deux missions successives (31/12/2026)
+
+Sur le candidat précédemment validé `c446fd8` (document `208ddcd`), une
+application fictive de courses a d'abord montré un arrêt sûr : cadrage
+Qwen local sans lot, contexte insuffisant. Une contre-épreuve indépendante
+avec consignes compactes et mêmes exigences a réussi. Le logiciel a
+sélectionné DeepSeek Flash gratuit pour cadrage et contrôle, Qwen3.5:9b
+local pour les deux écritures, six appels à 0 € déclarés, environ 155 s.
+Première mission `11cf044` : budget exact, seul budget.py modifié ;
+deuxième `6b969fa` : articles restants, seul shopping.py modifié sur le
+véritable descendant de la première. Les tests existants, compileall,
+les deux oracles privés et le contrôle indépendant borné exact ont passé.
+Les deux résultats ont été livrés puis intégrés uniquement sur le dépôt
+fictif ; acceptation des réserves simulée dans le protocole de recette,
+non une autorisation automatique réutilisable en projet réel. L'exécution
+finale sous MXC renvoie le JSON attendu : total 550 centimes, pommes restantes.
+Aucun dépôt distant ni projet réel modifié. Le relais automatique face au
+contexte local insuffisant et le contrôle avancé des missions complexes
+restent ouverts : résultat positif borné, pas validation intégrale G5.
