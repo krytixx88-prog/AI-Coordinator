@@ -69,10 +69,11 @@ class CoordinatorViewModel:
         return self._active_project_id
 
     def set_active_project(self, project_id: str | None) -> None:
-        if project_id and any(r.project_id == project_id and r.archived for r in self.project_store.load()[0]):
-            return  # archive selectable only through explicit reopening
-        self._active_project_id = project_id
-        self.project_store.set_last_selected_project_id(project_id)
+        with self.project_store.locked():
+            if project_id and any(r.project_id == project_id and r.archived for r in self.project_store.load()[0]):
+                return  # archive selectable only through explicit reopening
+            self._active_project_id = project_id
+            self.project_store.set_last_selected_project_id(project_id)
 
     def list_modules(self) -> tuple[ModuleDescriptor, ...]:
         return self.module_registry.list_modules()
@@ -81,28 +82,33 @@ class CoordinatorViewModel:
         return self.module_registry.get(module_id)
 
     def list_projects(self) -> list[ProjectRecord]:
-        records, warn = self.project_store.load()
-        self._last_store_warning = warn
-        selectable = [r for r in records if not r.archived]
-        if not selectable:
-            self._active_project_id = None
-            return records
-        if self._active_project_id is None:
-            remembered = self.project_store.get_last_selected_project_id()
-            if remembered and any(r.project_id == remembered for r in selectable):
-                self._active_project_id = remembered
-            else:
+        with self.project_store.locked():
+            records, warn = self.project_store.load()
+            self._last_store_warning = warn
+            if warn:
+                # Une lecture impossible ne prouve ni suppression ni archivage.
+                return records
+            selectable = [r for r in records if not r.archived]
+            if not selectable:
+                self._active_project_id = None
+                return records
+            if self._active_project_id is None:
+                remembered = self.project_store.get_last_selected_project_id()
+                if remembered and any(r.project_id == remembered for r in selectable):
+                    self._active_project_id = remembered
+                else:
+                    self._active_project_id = selectable[0].project_id
+            elif all(r.project_id != self._active_project_id for r in selectable):
                 self._active_project_id = selectable[0].project_id
-        elif all(r.project_id != self._active_project_id for r in selectable):
-            self._active_project_id = selectable[0].project_id
-        return records
+            return records
 
     def get_active_project(self) -> ProjectRecord | None:
-        records = self.list_projects()
-        for rec in records:
-            if rec.project_id == self._active_project_id:
-                return rec
-        return None
+        with self.project_store.locked():
+            records = self.list_projects()
+            for rec in records:
+                if rec.project_id == self._active_project_id:
+                    return rec
+            return None
 
     def validate_config_path(self, config_path: str | Path) -> ConfigValidationResult:
         return self.executor_adapter.validate_config(config_path)
@@ -125,20 +131,21 @@ class CoordinatorViewModel:
         git_remote: str = "",
         kind: str | None = None,
     ) -> ProjectRecord:
-        rec = self.project_store.add_project(
-            name=name,
-            root_path=root_path,
-            config_path=config_path,
-            description=description,
-            owner=owner,
-            tags=tags,
-            git_branch=git_branch,
-            git_commit=git_commit,
-            git_remote=git_remote,
-            kind=kind,
-        )
-        self._active_project_id = rec.project_id
-        return rec
+        with self.project_store.locked():
+            rec = self.project_store.add_project(
+                name=name,
+                root_path=root_path,
+                config_path=config_path,
+                description=description,
+                owner=owner,
+                tags=tags,
+                git_branch=git_branch,
+                git_commit=git_commit,
+                git_remote=git_remote,
+                kind=kind,
+            )
+            self._active_project_id = rec.project_id
+            return rec
 
     def update_project(
         self,
@@ -171,9 +178,10 @@ class CoordinatorViewModel:
         )
 
     def remove_project(self, project_id: str) -> None:
-        self.project_store.remove_project(project_id)
-        remaining = [r for r in self.list_projects() if not r.archived]
-        self._active_project_id = remaining[0].project_id if remaining else None
+        with self.project_store.locked():
+            self.project_store.remove_project(project_id)
+            remaining = [r for r in self.list_projects() if not r.archived]
+            self._active_project_id = remaining[0].project_id if remaining else None
 
     def lifecycle_context(self, project_id: str) -> tuple[str, ...]:
         """No new IA call. Completed is a user's declaration, not a proof of 100% completion."""
@@ -204,12 +212,13 @@ class CoordinatorViewModel:
 
     def transition_lifecycle(self, project_id: str, state: str, note: str) -> ProjectRecord:
         facts = self.lifecycle_context(project_id) if state in ("completed", "archived") else ()
-        record = self.project_store.transition_lifecycle(project_id, state, note, facts=facts)
-        if state == "active":
-            self.set_active_project(project_id)
-        else:
-            self.list_projects()  # archive switches active selection safely
-        return record
+        with self.project_store.locked():
+            record = self.project_store.transition_lifecycle(project_id, state, note, facts=facts)
+            if state == "active":
+                self.set_active_project(project_id)
+            else:
+                self.list_projects()  # archive switches active selection safely
+            return record
 
     def require_active_lifecycle(self, project_id: str) -> None:
         if self._projet(project_id).lifecycle_state != "active":

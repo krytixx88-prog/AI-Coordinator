@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import wraps
 import json
 import os
 from pathlib import Path
 import shutil
 import time
+import threading
 from typing import Any
 import uuid
 
@@ -27,11 +29,29 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _serialized(method):
+    """Sérialise la lecture-modification-écriture dans le registre partagé."""
+    @wraps(method)
+    def protected(self, *args, **kwargs):
+        with self.locked():
+            return method(self, *args, **kwargs)
+    return protected
+
+
 class ProjectStore:
     """Stocke les projets enregistrés, le dernier projet sélectionné et les brouillons d'intention."""
 
     def __init__(self, store_path: Path) -> None:
         self.store_path = Path(store_path)
+
+        self._lock = threading.RLock()
+
+    def locked(self):
+        """Même verrou pour les opérations du registre et la sélection du ViewModel.
+
+        Protège les threads d'une instance de registre, pas plusieurs processus.
+        """
+        return self._lock
 
     def _read_raw(self) -> tuple[dict[str, Any] | None, str | None]:
         if not self.store_path.is_file():
@@ -72,6 +92,7 @@ class ProjectStore:
         except OSError as exc:
             raise ProjectStoreError(OCCUPE) from exc
 
+    @_serialized
     def load(self) -> tuple[list[ProjectRecord], str | None]:
         raw, warn = self._read_raw()
         return ([], warn) if raw is None else (self._records(raw), None)
@@ -106,6 +127,7 @@ class ProjectStore:
                 records.append(rec)
         return records
 
+    @_serialized
     def save(self, records: list[ProjectRecord]) -> None:
         _, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
@@ -115,6 +137,7 @@ class ProjectStore:
         clean_drafts = {str(k): str(v) for k, v in drafts.items() if str(k) in valid_ids and str(v).strip()}
         self._write_raw(records, last_selected_project_id=clean_last, intent_drafts=clean_drafts)
 
+    @_serialized
     def get_last_selected_project_id(self) -> str | None:
         raw, _ = self._read_raw()
         if raw is None:
@@ -122,6 +145,7 @@ class ProjectStore:
         val = raw.get("last_selected_project_id")
         return val if isinstance(val, str) and val.strip() else None
 
+    @_serialized
     def set_last_selected_project_id(self, project_id: str | None) -> None:
         """Confort seulement : un fichier occupé ne gêne pas et n'est pas remplacé."""
         try:
@@ -132,6 +156,7 @@ class ProjectStore:
         except ProjectStoreError:
             pass   # noté dans la télémétrie si l'écriture a échoué
 
+    @_serialized
     def get_intent_draft(self, project_id: str | None) -> str:
         key = project_id or "__global__"
         raw, _ = self._read_raw()
@@ -143,6 +168,7 @@ class ProjectStore:
         val = drafts.get(key)
         return str(val) if isinstance(val, str) else ""
 
+    @_serialized
     def save_intent_draft(self, project_id: str | None, text: str) -> None:
         key = project_id or "__global__"
         records, raw = self._ouvrir()
@@ -180,6 +206,7 @@ class ProjectStore:
             return f"Ce fichier de configuration est déjà associé au projet « {existing.name} »."
         return None
 
+    @_serialized
     def add_project(
         self,
         *,
@@ -229,6 +256,7 @@ class ProjectStore:
         self._write_raw(records, last_selected_project_id=rec.project_id, intent_drafts=drafts)
         return rec
 
+    @_serialized
     def update_project(
         self,
         project_id: str,
@@ -298,6 +326,7 @@ class ProjectStore:
         )
         return updated
 
+    @_serialized
     def transition_lifecycle(self, project_id: str, state: str, note: str, *, facts=()) -> ProjectRecord:
         """Append one explicit decision; never delete the project, references or mission history."""
         note = note.strip()
@@ -322,6 +351,7 @@ class ProjectStore:
             return result
         raise ProjectStoreError("Projet introuvable.")
 
+    @_serialized
     def set_coordination_id(self, project_id: str, coordination_id: str | None) -> None:
         """Retient l'identifiant du projet dans le Store de cadrage, sans copier ses données."""
         records, raw = self._ouvrir()
@@ -337,6 +367,7 @@ class ProjectStore:
         self._write_raw(records, last_selected_project_id=last_id if isinstance(last_id, str) else None,
                         intent_drafts=drafts)
 
+    @_serialized
     def remove_project(self, project_id: str) -> None:
         records, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None

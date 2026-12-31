@@ -978,3 +978,27 @@ niveau avance ne peut pas etre abaisse. Le test original reste rejoue
 avec son sens exact (aucun autre modele disponible). Aucun code
 applicatif n'est modifie. L'execution globale d'origine reste intacte ;
 les resultats finaux seront reunis avec le recontrole de ce seul test.
+
+### Qualification du registre concurrent et de la sélection (31/12/2026, 23h46)
+
+Recette Windows standard cdace55 : 2529 entrées JUnit (2520 cas collectés
+et 9 sous-tests), 2525 réussies, 2 exclusions attendues, 2 échecs.
+Le relais D66 a été traité ci-dessus (128 tests ciblés réussis en ad9dc64).
+Le second échec concernait un changement de projet pendant une demande ;
+le cas isolé réussissait, mais l'interférence pouvait être reproduite
+déterministement. Trois contre-épreuves nouvelles échouaient avant correction :
+ancien inventaire qui resélectionne le premier projet après ajout,
+deux modifications concurrentes qui perdent le projet ajouté,
+lecture indisponible qui efface la sélection.
+
+Les lectures et écritures du même ProjectStore sont sérialisées avec un
+verrou réentrant partagé par le ViewModel pour la sélection et les
+opérations sur le registre. Une lecture en erreur ne prouve pas une
+suppression. La protection concerne les threads d'une instance,
+pas des processus distincts. Aucune assertion ancienne n'est affaiblie.
+Recette ciblée : 202 entrées JUnit, 201 réussites, 1 exclusion
+attendue liée aux liens sous Windows, zéro échec/erreur, 297,174 s.
+Les trois contre-épreuves et le cas GUI initial réussissent.
+Preuves de l'échec et du correctif conservées dans les bancs isolés.
+La nouvelle recette Windows complète reste requise avant adoption
+car la protection concerne les données de tous les projets.
