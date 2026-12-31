@@ -54,12 +54,25 @@ class HealthRow(DisclosureRow):
         else:
             self.set_title("Santé du projet", meta="pas encore analysée")
 
+    def reset_report(self) -> None:
+        """Changer de projet retire les faits et les actions, jamais le bouton de lecture."""
+        self.body_layout.removeWidget(self.go_btn)
+        self.clear_body()
+        self.body_layout.addWidget(self.go_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self._shown = self._drawn = None
+        self.set_running(False)
+        self.set_title("Santé du projet", meta="pas encore analysée", meta_color=PALETTE["text_muted"])
+
     def show_report(self, found: dict, root: str | None = None, known: dict | None = None, old: str = "") -> None:
         """``known`` : constats déjà établis par Structure et les tests ; ``old`` : relecture complète faite hors de l'écran."""
-        from health import ADVICE, CRITICAL, STALE, carried, summary
+        from health import ADVICE, CRITICAL, STALE, carried, stale, summary
 
+        old = old or (stale(found, root) if root else "")
         shown = summary(found, root, known, old)
-        actions = {r["sujet"]: r["action"] for r in (*carried(known, found), *found["constats"]) if r["etat"] in (ADVICE, CRITICAL, STALE)}
+        # Un ancien constat reste consultable mais n'arme plus une action du projet actuel.
+        current = () if old else found["constats"]
+        actions = {r["sujet"]: r["action"] for r in (*carried(known, found), *current)
+                   if r["etat"] in (ADVICE, CRITICAL, STALE)}
         if (shown, actions) == getattr(self, "_drawn", None):
             return self.set_running(False)
         self._drawn, self._shown = (shown, actions), shown

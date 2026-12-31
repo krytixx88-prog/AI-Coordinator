@@ -528,7 +528,7 @@ class MainWindow(QMainWindow):
             self._vm.coordination.cancel_reflection()
         stopped = [direct.shutdown() if direct is not None else True, self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
                    self.missions_view.shutdown(),
-                   self.catalog_view.shutdown()]
+                   self.catalog_view.shutdown(), self.dashboard_view.shutdown()]
         if self._vm.coordination is not None:
             stopped.append(self._vm.coordination.shutdown())
         if time.monotonic() - began > 1:

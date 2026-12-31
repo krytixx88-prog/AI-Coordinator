@@ -366,3 +366,34 @@ def test_a_language_used_by_symbols_is_not_suspected(root):
     found = report(root)
     assert found['obsolètes']['jamais nommés'] == [] and found['obsolètes']['non jugés'] == 2
     assert row(found, 'Fichiers')['etat'] == PARTIAL and '2 fichiers dont le langage' in row(found, 'Fichiers')['texte']
+
+
+def test_project_cursors_never_infer_code_or_tests_from_roadmap_completion():
+    from health import project_cursors
+    tree = {'empty': False, 'total': 3, 'couverture': 'indisponible', 'waiting': False,
+            'avancement': {'total': 3, 'verifiees': 3, 'sections_non_citees': 0}}
+    result = project_cursors(tree=tree)
+    assert result['documentation']['state'] != 'ok'
+    assert result['code']['state'] != 'ok'
+    assert result['tests']['state'] != 'ok'
+    assert all('100 %' not in row['detail'] for row in result.values())
+    covered = project_cursors(tree=tree | {'couverture': 'complete'})
+    assert covered['documentation']['state'] == 'ok'
+    assert 'couverture' in covered['documentation']['detail'].lower()
+    assert covered['code']['state'] != 'ok' and covered['tests']['state'] != 'ok'
+
+
+def test_project_cursors_preserve_limits_of_partial_and_current_reports():
+    from health import FINE, PARTIAL, PROVEN, project_cursors
+    found = {'constats': [{'sujet': 'Stockage', 'etat': PARTIAL, 'texte': 'Éléments non lus'},
+                         {'sujet': 'Documentation', 'etat': FINE, 'texte': 'Aucun lien cassé', 'confiance': PROVEN},
+                         {'sujet': 'Qualité', 'etat': FINE, 'texte': 'Tests réussis', 'confiance': PROVEN}]}
+    result = project_cursors(found=found)
+    assert result['nettoyage']['state'] != 'ok'
+    assert result['code']['state'] != 'ok'
+    assert result['documentation']['state'] == 'ok'
+    assert 'lien' in result['documentation']['detail'].lower()
+    assert result['tests']['state'] == 'ok'
+    assert all('100 %' not in row['detail'] for row in result.values())
+    tree = {'empty': False, 'total': 3, 'couverture': 'incomplete', 'avancement': {'total': 3}, 'a_classer': 2}
+    assert project_cursors(found=found, tree=tree)['documentation']['state'] != 'ok'

@@ -340,7 +340,11 @@ class DashboardView(QWidget):
         self.health_row = HealthRow()
         self._health_runner = TaskRunner(self)
         self._health_stop = None
-        self._health_root = ""
+        self._health_scope = None
+        self._health_generation = 0
+        self._health_found = None
+        self._health_for = None
+        self._health_runner.busy_changed.connect(self._health_busy_changed)
         self.health_row.analyse_requested.connect(self._run_health_analysis)
         self.health_row.stop_requested.connect(self._stop_health_analysis)
         self.health_row.action_requested.connect(self._on_health_action)
@@ -437,6 +441,8 @@ class DashboardView(QWidget):
         self.empty_box.setVisible(not present)
         self.hero_title.setVisible(not present)
         if not present:
+            if self._health_scope is not None:
+                self._reset_health(None)
             self._project_id = None
             self._project_root = ''
             self.objective.setText("Ajoutez un projet pour commencer. Rien n'est modifié dans vos dossiers.")
@@ -445,6 +451,11 @@ class DashboardView(QWidget):
         self._description = project.description
         branch = project.git_branch or snap.validation.branch
         self._project_root = str(project.root_path or project.location or "")
+        # La clé contient l'identité ET le dossier ; même ID avec dossier corrigé = autre lecture.
+        import os
+        scope = (project.project_id, os.path.normcase(os.path.abspath(self._project_root))) if self._project_root else (project.project_id, "")
+        if scope != self._health_scope:
+            self._reset_health(scope)
         self.hero_subtitle.setText("  ·  ".join(filter(None, (
             branch, self._project_root))))
         self.branch_mark.setVisible(bool(branch))
@@ -452,7 +463,6 @@ class DashboardView(QWidget):
             if self._draft_timer.isActive():
                 self.keep_draft()
             self._project_id = project.project_id
-            self._project_root = str(getattr(project, 'root_path', '') or '')
             self.politique.oublier()
             self.set_draft(home.saved_intent_draft)
             self._lire_politique()
@@ -482,10 +492,6 @@ class DashboardView(QWidget):
             for widget in (self.next_label, self.next_btn, self.mission_box, self.progress_box):
                 widget.hide()
             return
-        if isinstance(data.get("root"), str) and data["root"]:
-            self._health_root = data["root"]
-        elif getattr(self, "_project_root", ""):
-            self._health_root = self._project_root
         tree, runs = data["structure"], data["runs"]
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
@@ -496,12 +502,13 @@ class DashboardView(QWidget):
             self.about_row.hide()
             self.base_row.hide()
             self.health_row.hide()
+            self._last_tree, self._last_base, self._last_tools_err = tree, None, ''
         else:
             self.base_row.show()
             self.health_row.show()
             self._fondations(tree, base)
             self._last_tree, self._last_base, self._last_tools_err = tree, base, data.get('tools_error') or ''
-            self._apply_cursors()
+        self._apply_cursors()
         # Même chiffre que Structure. Ce que disent les documents et ce qu'une mission a vérifié restent séparés.
         # Le pourcentage n'apparaît qu'une fois la couverture complète ; sinon les étapes répertoriées et les manques.
         self.progress_box.setVisible(av["projet_pct"] is not None)
@@ -633,22 +640,42 @@ class DashboardView(QWidget):
         self.next_btn.setVisible(bool(action))
         self._next = handler
 
+    def _reset_health(self, scope) -> None:
+        """Ne jamais faire suivre un rapport ni un contexte d'action à un autre projet."""
+        self._health_generation += 1
+        if self._health_stop is not None:
+            self._health_stop.set()
+            self._health_stop = None
+        self._health_scope = scope
+        self._health_found = self._health_for = None
+        self._last_tree, self._last_base, self._last_tools_err = None, None, ""
+        self.health_row.reset_report()
+        self._health_busy_changed(self._health_runner.busy())
+        self._apply_cursors()
+
+    def _health_busy_changed(self, busy: bool) -> None:
+        # Un ancien worker est en train de s'arrêter. Ne pas lancer un second ni laisser un clic sans effet.
+        stopping = busy and self._health_stop is None
+        self.health_row.go_btn.setEnabled(not stopping)
+        if stopping:
+            self.health_row.set_title("Santé du projet", meta="arrêt de l’analyse précédente…",
+                                      meta_color=PALETTE["text_muted"])
+        elif not busy and self._health_stop is None:
+            self.health_row.set_running(False)
+
     def _run_health_analysis(self) -> None:
         import threading
         from health import report
 
-        candidates = [
-            getattr(self, "_project_root", ""),
-            getattr(self, "_health_root", ""),
-            self.hero_subtitle.text().split("·")[-1].strip(),
-        ]
-        path_text = next((c for c in candidates if c and Path(c).is_dir()), "")
+        # Le dossier affiché appartient exclusivement au registre du projet actif.
+        scope = self._health_scope
+        path_text = getattr(self, "_project_root", "")
         if self._health_runner.busy():
             return
-        if not path_text:
+        if not scope or not path_text or not Path(path_text).is_dir():
             self.health_row.set_title("Santé du projet", meta="dossier du projet introuvable", meta_color=PALETTE["status_alert"])
             return
-        self._health_root = path_text
+        generation = self._health_generation
         stop_ev = threading.Event()
         self._health_stop = stop_ev
         self.health_row.set_running(True)
@@ -656,20 +683,41 @@ class DashboardView(QWidget):
         def work():
             return report(path_text, stop=stop_ev)
 
-        def done(found: object) -> None:
-            if isinstance(found, dict):
-                self._health_found = found
-                self.health_row.show_report(found, path_text)
-                self._apply_cursors()
-            else:
-                self.health_row.set_running(False)
+        def current() -> bool:
+            return (self._health_scope == scope and self._health_generation == generation
+                    and self._health_stop is stop_ev and not stop_ev.is_set())
 
-        self._health_runner.start(work, done, lambda err: (self.health_row.set_running(False), self.health_row.set_title("Santé du projet", meta=f"erreur : {err}", meta_color=PALETTE["status_alert"])))
+        def failed(err: str) -> None:
+            if not current():
+                return
+            self._health_stop = None
+            self.health_row.set_running(False)
+            self.health_row.set_title("Santé du projet", meta=f"erreur : {err}", meta_color=PALETTE["status_alert"])
+
+        def done(found: object) -> None:
+            if not current():
+                return
+            if (not isinstance(found, dict) or not found.get("projet")
+                    or Path(found["projet"]).resolve() != Path(path_text).resolve()):
+                failed("rapport du dossier non établi")
+                return
+            self._health_stop = None
+            self._health_found, self._health_for = found, scope
+            self._apply_cursors()
+
+        if not self._health_runner.start(work, done, failed):
+            self._stop_health_analysis()
 
     def _stop_health_analysis(self) -> None:
         if self._health_stop is not None:
             self._health_stop.set()
+            self._health_stop = None
         self.health_row.set_running(False)
+        self._health_busy_changed(self._health_runner.busy())
+
+    def shutdown(self) -> bool:
+        self._stop_health_analysis()
+        return self._health_runner.shutdown()
 
     def _on_health_action(self, action: str) -> None:
         if action == "nettoyage local":
@@ -687,9 +735,17 @@ class DashboardView(QWidget):
         self.action_requested.emit(key, info.get("context", ""))
 
     def _apply_cursors(self) -> None:
-        from health import project_cursors
+        from health import project_cursors, stale
+        found = self._health_found if self._health_for == self._health_scope else None
+        if found is not None:
+            reason = stale(found, self._project_root) if found.get("signature") is not None else "version du dossier non établie"
+            # Montrer les anciennes lectures comme périmées, mais ne pas les réutiliser pour les cartes.
+            if not self._health_runner.busy():
+                self.health_row.show_report(found, self._project_root, old=reason)
+            if reason:
+                found = None
         c = project_cursors(
-            getattr(self, "_health_found", None),
+            found,
             getattr(self, "_last_tree", None),
             getattr(self, "_last_base", None),
             getattr(self, "_last_tools_err", ""),

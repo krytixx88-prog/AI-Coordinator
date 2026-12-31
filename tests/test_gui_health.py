@@ -70,3 +70,90 @@ def test_health_row_est_raccorde_dans_dashboard_view():
     assert called == ["cleanup"]
     dash.deleteLater()
     app.processEvents()
+
+
+def _dashboard_home(project_id, root):
+    from types import SimpleNamespace
+    project = SimpleNamespace(project_id=project_id, description='', root_path=str(root), location=str(root),
+                              git_branch='')
+    return SimpleNamespace(snapshot=SimpleNamespace(project=project, validation=SimpleNamespace(branch='')),
+                           saved_intent_draft='', scoping_available=True, blockers=())
+
+
+@pytest.fixture
+def dashboard():
+    from ai_coordinator_gui.views.dashboard_view import DashboardView
+    app = QApplication.instance() or QApplication([])
+    widget = DashboardView()
+    yield widget
+    widget.deleteLater()
+    app.processEvents()
+
+
+def test_health_report_and_action_context_follow_only_active_project(dashboard, tmp_path, monkeypatch):
+    first, second = tmp_path / 'a', tmp_path / 'b'
+    first.mkdir(); second.mkdir()
+    (first / 'README.md').write_text('[a](absent.md)', encoding='utf-8')
+    pending = []
+    monkeypatch.setattr(dashboard._health_runner, 'start', lambda work, done, failed: pending.append((work, done, failed)) or True)
+    dashboard.update_home(_dashboard_home('a', first))
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    found = report(first, deep=False)
+    done(found)
+    assert dashboard.health_row._shown is not None
+    assert dashboard._health_found is found
+
+    dashboard.update_home(_dashboard_home('b', second))
+    assert dashboard.health_row._shown is None
+    assert dashboard._health_found is None
+    assert dashboard.health_row.meta_label.text() == 'pas encore analysée'
+    assert not dashboard._cursors['nettoyage']['direct_cleanup']
+    assert all(not data['context'] for data in dashboard._cursors.values())
+
+
+def test_health_worker_returns_never_change_a_new_project_or_reopened_project(dashboard, tmp_path, monkeypatch):
+    first, second = tmp_path / 'a', tmp_path / 'b'
+    first.mkdir(); second.mkdir()
+    pending = []
+    monkeypatch.setattr(dashboard._health_runner, 'start', lambda work, done, failed: pending.append((work, done, failed)) or True)
+    dashboard.update_home(_dashboard_home('a', first))
+    dashboard._run_health_analysis()
+    _, done, failed = pending.pop()
+    event = dashboard._health_stop
+    dashboard.update_home(_dashboard_home('b', second))
+    assert event.is_set()
+    done(report(first, deep=False))
+    failed('ancienne erreur')
+    assert dashboard.health_row._shown is None
+    assert dashboard.health_row.meta_label.text() == 'pas encore analysée'
+
+    dashboard.update_home(_dashboard_home('a', first))
+    done(report(first, deep=False))
+    assert dashboard.health_row._shown is None  # A -> B -> A cannot resurrect the cancelled worker
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    dashboard.update_home(_dashboard_home('a', second))  # correction du dossier, même ID
+    done(report(first, deep=False))
+    assert dashboard.health_row._shown is None
+
+
+def test_stopped_or_stale_health_report_cannot_drive_project_actions(dashboard, tmp_path, monkeypatch):
+    pending = []
+    monkeypatch.setattr(dashboard._health_runner, 'start', lambda work, done, failed: pending.append((work, done, failed)) or True)
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    dashboard._stop_health_analysis()
+    done(report(tmp_path, deep=False))
+    assert dashboard.health_row._shown is None
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    found = report(tmp_path, deep=False)
+    done(found)
+    assert dashboard.health_row._shown is not None
+    (tmp_path / 'changed.md').write_text('nouveau', encoding='utf-8')
+    dashboard._apply_cursors()
+    assert 'périmée' in dashboard.health_row.meta_label.text()
+    assert not dashboard._cursors['nettoyage']['direct_cleanup']
+    assert not any('100 %' in c['detail'] for c in dashboard._cursors.values())
