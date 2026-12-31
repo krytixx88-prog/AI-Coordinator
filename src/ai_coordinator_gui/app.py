@@ -60,10 +60,10 @@ def bases_pretes(store_path: Path | None = None, demander=_demander) -> bool:
     import bases
 
     dossier, catalogue = _emplacements(store_path)
-    for chemin in (dossier / "coordinator.db", dossier / "missions.db", catalogue):
-        while souci := bases.problem(chemin, dossier):
+    for role, chemin in (("coordinator.db", dossier / "coordinator.db"), ("missions.db", dossier / "missions.db"), ("catalogue.db", catalogue)):
+        while souci := bases.problem(chemin, dossier, role=role):
             nature, cause = souci
-            contenu, details = CONTENUS[chemin.name], f"Fichier : {chemin}\nCause : {cause}"
+            contenu, details = CONTENUS[role], f"Fichier : {chemin}\nCause : {cause}"
             if nature != bases.DAMAGED:
                 titre, texte, choix = {
                     bases.BUSY: (f"{contenu} est utilisé par un autre programme.",

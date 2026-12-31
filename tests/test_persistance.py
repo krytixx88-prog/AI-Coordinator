@@ -111,6 +111,28 @@ def test_a_search_that_failed_is_not_an_absence(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------- databases: opening and daily copies
 
+@pytest.fixture(autouse=True)
+def _catalogue_isole(monkeypatch):
+    # Each persistence test has its own catalogue; an external test runner's override must not share it.
+    monkeypatch.delenv("AI_COORDINATOR_CATALOGUE", raising=False)
+
+
+def test_catalogue_personnalise_supporte_son_nom_de_fichier(tmp_path, monkeypatch):
+    import sqlite3
+    from ai_coordinator_gui.app import bases_pretes
+    from catalogue import Catalogue
+    custom = tmp_path / "catalogue-essai.db"
+    Catalogue(custom)
+    monkeypatch.setenv("AI_COORDINATOR_CATALOGUE", str(custom))
+    asked = []
+    assert bases_pretes(tmp_path / "projects.json", lambda *a: asked.append(a) or "Quitter")
+    assert not asked
+    with sqlite3.connect(custom) as db:
+        db.execute("PRAGMA user_version=999")
+    assert not bases_pretes(tmp_path / "projects.json", lambda *a: asked.append(a) or "Quitter")
+    assert "catalogue" in asked[0][0].lower()
+
+
 def _bases(tmp_path):
     from catalogue import Catalogue
     from coordinator import Store

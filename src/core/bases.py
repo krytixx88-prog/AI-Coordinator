@@ -37,16 +37,19 @@ def sound(path):
         return db.execute('PRAGMA quick_check(1)').fetchone()[0] == 'ok'
 
 
-def problem(path, data_dir):
+def problem(path, data_dir, *, role=None):
     """(kind, technical cause) of what keeps this database from being used, or None."""
     path = Path(path)
+    known = NEWEST.get(role or path.name)
+    if known is None:
+        return REFUSED, "type de base non reconnu"
     try:
         if not path.exists() or not path.stat().st_size:
             return (DAMAGED, 'fichier vide ou absent') if copies(data_dir, path.name) else None     # None: first start
         with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=rw', uri=True, timeout=5)) as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version > NEWEST[path.name]:
-                return NEWER, f'structure {version}, connue jusqu’à {NEWEST[path.name]}'
+            if version > known:
+                return NEWER, f'structure {version}, connue jusqu’à {known}'
             said = db.execute('PRAGMA quick_check(1)').fetchone()[0]
             return None if said == 'ok' else (DAMAGED, said)
     except sqlite3.OperationalError as exc:
