@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QUrl, Qt
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QPlainTextEdit,
+    QTabWidget,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -85,6 +90,132 @@ class _TaskDialog(QDialog):
             self.status.setText("Une opération se termine : patientez un instant.")
             return
         super().done(result)
+
+
+class PCDiagnosticDialog(_TaskDialog):
+    """PC Optimizer, read-only and private. Never create a mission or send the report to an AI."""
+
+    def __init__(self, scope: str, project_name: str = "", project_root: str = "", parent=None):
+        super().__init__(parent)
+        self._scope, self._report = scope, None
+        self._folder = Path(project_root) if project_root and (Path(project_root) / "pcoptimizer").is_dir() else None
+        self.setWindowTitle("Diagnostic PC · PC Optimizer")
+        self.resize(820, 650)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.addWidget(_label("Diagnostic du PC", "pageTitle"))
+        layout.addWidget(_label(("Résultat rattaché à : " + project_name if project_name else "Portée : globale, aucun projet associé") +
+                                ". Les mesures concernent ce PC, pas seulement le dossier du projet."))
+        layout.addWidget(_label("Lecture seule : aucun nettoyage, réglage, installation, envoi réseau ou appel IA. Les rapports restent privés sur ce PC."))
+        line = QHBoxLayout()
+        self.choose_btn = QPushButton("Choisir PC Optimizer")
+        self.choose_btn.clicked.connect(self._choose)
+        self.run_btn = QPushButton("Lancer un diagnostic")
+        self.run_btn.setObjectName("PrimaryButton")
+        self.run_btn.clicked.connect(self._launch)
+        self.open_btn = QPushButton("Ouvrir le rapport local")
+        self.open_btn.clicked.connect(self._open)
+        line.addWidget(self.choose_btn)
+        line.addWidget(self.run_btn)
+        line.addWidget(self.open_btn)
+        line.addStretch()
+        layout.addLayout(line)
+        self.source = _label(str(self._folder) if self._folder else "Outil non sélectionné. Choisissez son dossier local qualifié.")
+        layout.addWidget(self.source)
+        self.summary = _label("Aucune mesure disponible pour cette portée.", "sectionTitle")
+        layout.addWidget(self.summary)
+        self.tabs = QTabWidget()
+        self.findings = QPlainTextEdit()
+        self.findings.setReadOnly(True)
+        self.domains = _tree(["Domaine", "État", "Limites"], [200, 125])
+        self.blocked = QPlainTextEdit()
+        self.blocked.setReadOnly(True)
+        self.tabs.addTab(self.findings, "Constats et recommandations")
+        self.tabs.addTab(self.domains, "Mesures par domaine")
+        self.tabs.addTab(self.blocked, "Limites")
+        layout.addWidget(self.tabs, 1)
+        layout.addWidget(self.status)
+        self.close_btn = QPushButton("Fermer")
+        self.close_btn.clicked.connect(self.reject)
+        layout.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignRight)
+        self._restore()
+
+    def _restore(self):
+        from pc_diagnostic import latest
+        def shown(result):
+            if result is not None:
+                self._show_report(result, fresh=False)
+            else:
+                self.status.setText("Aucun diagnostic précédent pour cette portée.")
+        self._run("Lecture du dernier rapport local…", lambda: latest(self._scope), shown)
+
+    def _enable(self, enabled: bool) -> None:
+        super()._enable(enabled)
+        self.open_btn.setEnabled(enabled and self._report is not None)
+
+    def _choose(self):
+        from pc_diagnostic import qualified_package
+        folder = QFileDialog.getExistingDirectory(self, "Dossier du PC Optimizer qualifié", str(self._folder or Path.home()))
+        if not folder:
+            return
+        self._folder = None
+        try:
+            qualified_package(folder)
+        except (OSError, ValueError):
+            self.source.setText("Ce dossier n'est pas la version qualifiée. Aucun programme lancé.")
+            return
+        self._folder = Path(folder)
+        self.source.setText(str(self._folder) + " · version qualifiée")
+
+    def _launch(self):
+        from pc_diagnostic import qualified_package, run_diagnostic
+        if self._folder is None:
+            self._choose()
+        if self._folder is None:
+            return
+        try:
+            qualified_package(self._folder)
+        except (OSError, ValueError):
+            self.status.setText("Version de l'outil non qualifiée ou modifiée. Aucun diagnostic lancé.")
+            return
+        if QMessageBox.question(self, "Diagnostic du PC entier", "Lancer PC Optimizer en lecture seule sur ce PC ? "
+                                "Les mesures locales peuvent contenir des informations sensibles ; elles ne seront ni envoyées ni intégrées à Git. "
+                                "Aucun nettoyage ni changement système.") != QMessageBox.StandardButton.Yes:
+            return
+        self._report = None
+        self.summary.setText("Diagnostic en cours · aucun résultat frais pour le moment.")
+        self.findings.clear()
+        self.domains.clear()
+        self.blocked.clear()
+        folder, scope = self._folder, self._scope
+        self._run("Mesures locales en cours ; cela peut prendre plusieurs minutes.",
+                  lambda: run_diagnostic(folder, scope), lambda report: self._show_report(report, fresh=True))
+
+    def _show_report(self, report, *, fresh):
+        from pc_diagnostic import STATUS, DOMAINS
+        self._report = report
+        state = "Diagnostic partiel" if report["partial"] else "Diagnostic terminé"
+        self.summary.setText(f"{state} · {report['measured']}/{len(DOMAINS)} domaines mesurés · {len(report['findings'])} constats")
+        self.status.setText(("Nouveau rapport" if fresh else "Dernier rapport local (pas une nouvelle mesure)") +
+                            " · " + report["date"] + " · aucune modification effectuée")
+        self.domains.clear()
+        for domain in report["domains"]:
+            self.domains.addTopLevelItem(QTreeWidgetItem([domain["title"], STATUS[domain["status"]], domain["reason"]]))
+        findings = []
+        for i, item in enumerate(report["findings"], 1):
+            kind = "Fait mesuré" if item["nature"] == "fait_mesure" else "Hypothèse"
+            notes = " · ".join(f"{k.capitalize()} : {v}" for k, v in item["notes"].items() if v)
+            findings.append(f"{i}. {item['titre']} — {kind}\n{item['valeur']}\n{item['recommandation']}\n{notes}" +
+                            (f"\nSource : {item['source']}" if item["source"] else "") +
+                            (f"\nRaisonnement : {item['raisonnement']}" if item["raisonnement"] else ""))
+        self.findings.setPlainText("\n\n".join(findings) or "Aucun constat sur les mesures disponibles. Cela ne prouve pas l'absence de problème.")
+        self.blocked.setPlainText("\n\n".join(f"{b['domaine']} : {b['raison']}\n{b['solution']}" for b in report["blocked"]) or
+                                  "Aucune analyse signalée comme bloquée dans ce rapport.")
+        self.open_btn.setEnabled(True)
+
+    def _open(self):
+        if self._report:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._report["path"])))
 
 
 class InspectionDialog(_TaskDialog):

@@ -351,6 +351,7 @@ class StructureView(QWidget):
     action_requested = Signal(str, str)
     navigate_requested = Signal(str)
     reference_requested = Signal()
+    pc_diagnostic_requested = Signal()
     lecon_toggled = Signal(str, bool)       # (clé du constat, True pour ne plus le transmettre)
 
     def __init__(self) -> None:
@@ -426,6 +427,17 @@ class StructureView(QWidget):
         next_layout.addWidget(self.next_label, 1)
         next_layout.addWidget(self.next_btn)
         card.addWidget(self.next_row)
+        self.pc_diagnostic_row = QWidget()
+        pc_row = QHBoxLayout(self.pc_diagnostic_row)
+        pc_row.setContentsMargins(0, 0, 0, 0)
+        self.pc_diagnostic_status = label("Diagnostic PC : aucun rapport local confirmé.", "subtitle")
+        self.pc_diagnostic_btn = QPushButton("Ouvrir le diagnostic PC")
+        self.pc_diagnostic_btn.setObjectName("SoftButton")
+        self.pc_diagnostic_btn.clicked.connect(self.pc_diagnostic_requested.emit)
+        pc_row.addWidget(self.pc_diagnostic_status, 1)
+        pc_row.addWidget(self.pc_diagnostic_btn)
+        self.pc_diagnostic_row.hide()
+        card.addWidget(self.pc_diagnostic_row)
         self.coverage_short = label("", "subtitle")
         card.addWidget(self.coverage_short)
         self.analysis = label("", "muted")
@@ -545,6 +557,10 @@ class StructureView(QWidget):
                 nodes.append(adapted)
             data = {**data, "nodes": nodes}
         self._next_id = data.get("next_id") if data else None
+        self.pc_diagnostic_row.setVisible(bool(data and getattr(project, "kind", "unspecified") == "operation"))
+        if data and getattr(project, "kind", "unspecified") == "operation":
+            info = data.get("pc_diagnostic") or {}
+            self.pc_diagnostic_status.setText(info.get("text") or "Diagnostic PC : rapport local à consulter, le cas échéant.")
         ancienne_couverture = self._couverture
         self._couverture = data.get("couverture", "indisponible") if data else "indisponible"
         self._lire_ecarts = data.get("ecarts_mission") if data else None

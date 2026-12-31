@@ -172,6 +172,7 @@ class DashboardView(QWidget):
     mission_requested = Signal(str)
     tools_requested = Signal()
     cleanup_requested = Signal()
+    pc_diagnostic_requested = Signal()
     add_requested = Signal(str)
 
     def __init__(self) -> None:
@@ -346,6 +347,11 @@ class DashboardView(QWidget):
         actions.setSpacing(8)
         self.actions_heading = label("Outils rapides du projet", "sectionTitle")
         actions.addWidget(self.actions_heading)
+        self.pc_diagnostic_btn = QPushButton("Diagnostic de ce PC (lecture seule)")
+        self.pc_diagnostic_btn.setObjectName("SoftButton")
+        self.pc_diagnostic_btn.clicked.connect(self.pc_diagnostic_requested.emit)
+        self.pc_diagnostic_btn.hide()
+        actions.addWidget(self.pc_diagnostic_btn, 0, Qt.AlignmentFlag.AlignLeft)
         actions.addWidget(label("Chaque carte ouvre un outil dédié et son résultat, sans créer de mission. "
                                 "Pour demander une évolution du projet, choisissez Préparer sans lancer.", "subtitle"))
         self.action_buttons: dict[str, ActionCard] = {}
@@ -561,6 +567,7 @@ class DashboardView(QWidget):
             self.objective.setText("Ajoutez un projet pour commencer. Rien n'est modifié dans vos dossiers.")
             return
         project = snap.project
+        self.pc_diagnostic_btn.setVisible(getattr(project, "kind", "unspecified") == "operation")
         self._description = project.description
         self._project_kind = normalize_project_kind(getattr(project, "kind", "unspecified"))
         self.caption.setText("PROJET ACTIF" + (" · " + PROJECT_KINDS[self._project_kind] if self._project_kind != "unspecified" else ""))
@@ -626,6 +633,8 @@ class DashboardView(QWidget):
             return
         tree, runs = data["structure"], data["runs"]
         non_software = getattr(self, "_project_kind", "unspecified") in PROJECT_PHASE_LABELS
+        pc_status = (data.get("pc_diagnostic") or {}).get("text", "")
+        self.pc_diagnostic_btn.setToolTip(pc_status or "Diagnostic du PC entier, en lecture seule.")
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
                                    "Objectif non défini : il s'établit avec les fondations du projet."))

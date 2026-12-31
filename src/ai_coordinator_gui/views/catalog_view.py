@@ -81,6 +81,7 @@ def conseil(tool: dict) -> str:
 
 class CatalogView(QWidget):
     request_prepared = Signal(str)
+    pc_diagnostic_requested = Signal()
 
     def __init__(self, viewmodel=None) -> None:
         super().__init__()
@@ -182,6 +183,11 @@ class CatalogView(QWidget):
         self.global_choices.body_layout.addLayout(global_row)
         layout.addWidget(self.global_choices)
 
+        self.pc_btn = QPushButton("Diagnostic PC (global)")
+        self.pc_btn.setObjectName("SoftButton")
+        self.pc_btn.setToolTip("Mesure ce PC en lecture seule, sans mission ni rattachement à un projet.")
+        self.pc_btn.clicked.connect(self.pc_diagnostic_requested.emit)
+        layout.addWidget(self.pc_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.search_btn = QPushButton("Rechercher de nouveaux outils")
         self.search_btn.setObjectName("SoftButton")
         self.search_btn.setToolTip("Recherche publique avec des mots généraux ; aucune IA ni installation automatique.")

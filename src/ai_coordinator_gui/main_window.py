@@ -34,7 +34,7 @@ from .views.quality_view import QualityView
 from .views.scoping_view import ScopingView
 from .views.settings_view import SettingsView
 from .views.structure_view import StructureView
-from .views.workspace_dialogs import CleanupDialog, InspectionDialog
+from .views.workspace_dialogs import CleanupDialog, InspectionDialog, PCDiagnosticDialog
 from .widgets.add_project import AddProjectDialog
 from .widgets.graphite_canvas import GraphiteCanvas
 from .widgets.icons import icon
@@ -131,6 +131,9 @@ class MainWindow(QMainWindow):
             view.add_requested.connect(self._add_project)
         self.projects_view.project_opened.connect(self._open_project)
         self.catalog_view.request_prepared.connect(self._prepare_text)
+        self.catalog_view.pc_diagnostic_requested.connect(lambda: self._open_pc_diagnostic(False))
+        self.dashboard_view.pc_diagnostic_requested.connect(lambda: self._open_pc_diagnostic(True))
+        self.structure_view.pc_diagnostic_requested.connect(lambda: self._open_pc_diagnostic(True))
         self.dashboard_view.action_prepared.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
         # Les cartes Projet ouvrent des outils opérationnels. Dans Structure,
         # une action contextualisée prépare une demande modifiable de développement.
@@ -324,6 +327,16 @@ class MainWindow(QMainWindow):
                     "il ne fait plus partie des constats répétés retenus")
         return f"Retrait annulé, mais ce constat n'est pas transmis pour l'instant : {pourquoi}."
 
+    def _open_pc_diagnostic(self, project_scope: bool) -> None:
+        project = self._vm.get_active_project() if project_scope else None
+        if project_scope and (project is None or getattr(project, "kind", "unspecified") != "operation"):
+            return
+        from pc_diagnostic import project_scope as scope_for
+        scope = scope_for(project.project_id, project.root_path) if project else "global"
+        PCDiagnosticDialog(scope, project.name if project else "", project.root_path if project else "", self).exec()
+        if project_scope:
+            self._reread(quiet=True)
+
     def _open_cleanup(self) -> None:
         project = self._vm.get_active_project()
         if project is not None and self._vm.coordination is not None:
@@ -347,6 +360,14 @@ class MainWindow(QMainWindow):
                 known, reread = service.UNREAD, False
                 QTimer.singleShot(0, lambda: self._reread(quiet=True))
             data = service.workspace(project.coordination_id, project.root_path, None if reread else known)
+            if getattr(project, "kind", "unspecified") == "operation":
+                from pc_diagnostic import project_scope
+                pc = (known or {}).get("pc_diagnostic", {})
+                if pc.get("scope") == project_scope(project.project_id, project.root_path):
+                    data["pc_diagnostic"] = pc
+                    data["structure"]["pc_diagnostic"] = pc
+                elif root == project.root_path and not self._read_runner.busy():
+                    QTimer.singleShot(0, lambda: self._reread(quiet=True))
             self._workspace = (project.root_path, data)
         self.dashboard_view.update_workspace(data, service.titre if service else lambda run: run["title"],
                                              service.overview if service else None, service.synthese if service else None)
@@ -477,6 +498,10 @@ class MainWindow(QMainWindow):
             data = None
             if service is not None and project is not None and project.root_path:
                 data = service.workspace(project.coordination_id, project.root_path, None)
+                if getattr(project, "kind", "unspecified") == "operation":
+                    from pc_diagnostic import project_scope, summary
+                    data["pc_diagnostic"] = summary(project_scope(project.project_id, project.root_path))
+                    data["structure"]["pc_diagnostic"] = data["pc_diagnostic"]
             return self._vm.refresh_dashboard(), data
 
         def done(result: tuple) -> None:
