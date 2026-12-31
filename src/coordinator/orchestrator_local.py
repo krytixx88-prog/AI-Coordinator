@@ -334,6 +334,19 @@ def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[s
 
 _LINE_REF = re.compile(r"([\w./\\-]+\.py):(\d+)(?:-(\d+))?")
 
+def _prepare_local_prompt_for_model(agent, mode, cwd, prompt, schema):
+    """Apply the real writer's safe context ceiling before lossy secondary compaction."""
+    from agents import AgentError, WRITE
+
+    limit = 11000  # legacy local adapters and non-writing calls retain their policy
+    estimate = getattr(agent, 'write_prompt_limit', None)
+    if mode == WRITE and callable(estimate):
+        limit = estimate(prompt, schema)
+        if type(limit) is not int or limit <= 0:
+            raise AgentError('output_limit', 'Budget de contexte local indisponible ; écriture refusée.')
+    return _compact_prompt_for_local(cwd, prompt, max_chars=limit) if len(prompt) > limit else prompt
+
+
 def _compact_prompt_for_local(cwd, prompt: str, max_chars: int = 11000) -> str:
     """Keep local Ollama prompts within safe VRAM context by extracting only targeted line windows."""
     if len(prompt) <= max_chars:

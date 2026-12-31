@@ -3124,8 +3124,8 @@ class Orchestrator:
                 if getattr(agent, 'local', False) and mode == WRITE and schema is None:
                     effective_schema = _LOCAL_EDITS_SCHEMA
                     sent = _local_write_prompt(sent)
-                if getattr(agent, 'local', False) and len(sent) > 11000:
-                    sent = _compact_prompt_for_local(cwd, sent, max_chars=11000)
+                if getattr(agent, 'local', False):
+                    sent = _prepare_local_prompt_for_model(ready, mode, cwd, sent, effective_schema)
                 result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
@@ -6325,5 +6325,6 @@ from orchestrator_local import (
     _LOCAL_EDITS_SCHEMA,
     _local_write_prompt,
     _compact_prompt_for_local,
+    _prepare_local_prompt_for_model,
     next_ready_queued_runs,  # noqa: F401
 )

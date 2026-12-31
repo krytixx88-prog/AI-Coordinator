@@ -853,3 +853,24 @@ finale sous MXC renvoie le JSON attendu : total 550 centimes, pommes restantes.
 Aucun dépôt distant ni projet réel modifié. Le relais automatique face au
 contexte local insuffisant et le contrôle avancé des missions complexes
 restent ouverts : résultat positif borné, pas validation intégrale G5.
+
+
+### Budget adaptatif de préparation des écritures locales (31/12/2026, 22h26)
+
+Le premier pilotage réel isolé du routage FICSIT a produit un cadrage
+exploitable, mais l'écriture locale a été refusée avant appel : la
+préparation imposait 11 000 caractères, alors que le prompt exact de
+11 204 caractères respectait le budget calculé par l'adaptateur Ollama
+pour le modèle et la mémoire libre, schéma et sortie réservés inclus.
+Le nouveau calcul réutilise le plan adaptatif de l'adaptateur (`write_prompt_limit`),
+conserve le budget historique pour les adaptateurs sans cette capacité et
+les lectures, et refuse encore si les exigences ne tiennent pas dans le
+plafond réel. Aucun plafond VRAM augmenté ni exigence supprimée.
+
+Contre-épreuve déterministe du prompt réel (hors appel IA) : ancien
+output_limit à 11 000, nouveau budget mesuré 17 123 à 12 288 tokens de
+contexte, prompt de 11 204 caractères strictement identique. Le budget
+se réduit toujours lorsque la VRAM libre est insuffisante ou le modèle
+plus borné. 115 tests ciblés réussis, aucun échec ni ignoré. Le véritable
+recontrôle de la mission suspendue reste nécessaire ; aucune livraison
+ni autonomie avancée n'est déduite d'un test de préparation seul.

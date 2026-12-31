@@ -83,6 +83,7 @@ class OllamaAgent(Agent):
     CONTEXT_STEPS = (4096, 6144, 8192, 12288, 16384)
 
     SAFETY_MARGIN_TOKENS = 384
+    JSON_SYSTEM_RULES = 'Réponds en JSON.'
 
 
 
@@ -349,6 +350,20 @@ class OllamaAgent(Agent):
         return plan
 
 
+
+    def write_prompt_limit(self, prompt, schema=None):
+        """Use exactly the adaptive plan of _run before the JSON patch call.
+
+        The currently measured hardware and schema/output reservations remain
+        authoritative; a small fixed char limit must not reject a safe step.
+        """
+        from ai_provider import estimate_tokens
+
+        schema_tokens = estimate_tokens(json.dumps(schema, ensure_ascii=False)) if schema else 0
+        plan = self._context_plan(self.model, self._hardware_profile(), WRITE,
+                                  prompt_tokens=estimate_tokens(self.JSON_SYSTEM_RULES) + estimate_tokens(prompt),
+                                  schema_tokens=schema_tokens)
+        return max(0, plan['max_input_chars'] - len(self.JSON_SYSTEM_RULES))
 
     @staticmethod
 
@@ -692,7 +707,7 @@ class OllamaAgent(Agent):
 
         hardware = self._hardware_profile()
 
-        system_rules = 'Réponds en JSON.'
+        system_rules = self.JSON_SYSTEM_RULES
 
         schema_tokens = estimate_tokens(json.dumps(schema, ensure_ascii=False)) if schema else 0
 
