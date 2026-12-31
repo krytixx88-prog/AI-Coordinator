@@ -418,3 +418,57 @@ def test_d65_explicit_exclusion_is_not_silently_reopened_because_a_target_was_re
     courant = {e['cle']: {'etat': 'exclue', 'motif': 'remplacee', 'raison': 'Décision validée.', 'par': 'M2'}}
     result = x.couverture([e], courant, [{'id': 'M2', 'state': 'retiré'}])['exigences']
     assert result['exclus'] == 1 and result['non_lus'] == 0
+
+
+def test_long_reference_is_exact_and_changed_tail_invalidates_saved_batch(tmp_path):
+    e, = lu('Le plafond est de 5 mètres.')
+    prefix = 'Conserver les protections et les critères de construction. ' * 8
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        ref = json.loads(donnees)['reference']
+        calls.append(ref)
+        return rep(rattachees=[('M1', 'R1')] if ref.endswith('5 mètres.') else [],
+                   elements=[] if ref.endswith('5 mètres.') else [('@x1', 'exigences', 'Plafond 5 mètres', 'R1')])
+
+    path = tmp_path / 'lecture.json'
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': prefix + 'Plafond 5 mètres.'}]
+    first = x.lire([e], items, demander, path)
+    assert calls == ['M1 ' + items[0]['text']]
+    assert first['registre'][e['cle']]['cible'] == 'M1'
+    assert x.lire([e], items, demander, path)['appels'] == 0
+    items[0]['text'] = prefix + 'Plafond 6 mètres.'
+    second = x.lire([e], items, demander, path)
+    assert calls[-1] == 'M1 ' + items[0]['text'] and len(calls) == 2
+    assert second['registre'][e['cle']]['cible'] != 'M1'
+
+
+def test_comparison_prompt_keeps_exact_limits_at_end_of_long_statements():
+    prefix = 'La protection impose une construction contrôlée et vérifiée avant tout nouveau chantier. ' * 7
+    es = [dict(cle=f'e{i}', source=f'{i}.md', ligne=1, section='Limites', phase='exigences',
+               texte=prefix + f'Le détour ne doit jamais dépasser {i} m.') for i in (30, 45)]
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        data = json.loads(donnees)
+        calls.append(data)
+        return rep(elements=[('@x1', 'exigences', 'Limites du détour', 'R1-R2')]) if len(calls) == 1 else rep()
+
+    x.lire(es, [], demander)
+    assert len(calls) == 2
+    assert calls[1]['a_comparer'] == [['R1 ' + es[0]['texte'], 'R2 ' + es[1]['texte']]]
+
+
+def test_abandon_prompt_keeps_decisive_qualification_at_end_of_long_source():
+    es = lu('Conserver la construction contrôlée et la protection du chantier.')
+    old = 'La construction contrôlée et la protection du chantier. ' * 10 + 'Cette décision est désormais abandonnée.'
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        data = json.loads(donnees)
+        calls.append(data)
+        return rep(elements=[('@x1', 'exigences', 'Construction contrôlée et protection du chantier', 'R1')]) if len(calls) == 1 else rep()
+
+    x.lire(es, [], demander, dits=[{'source': 'A.md', 'ligne': 9, 'texte': old}])
+    assert len(calls) == 2
+    assert calls[1]['abandons'] == ['@e1 Construction contrôlée et protection du chantier // A.md:9 ' + old]

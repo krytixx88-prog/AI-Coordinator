@@ -481,7 +481,7 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
 
     def poser(regles, lot, fort, **plus):
         nonlocal appels
-        reference = '\n'.join([*(f'{k} {t[:240]}' for k, t in connus.items()), *(f'{k} {n["texte"]}' for k, n in nouveaux.items())])
+        reference = '\n'.join([*(f'{k} {t}' for k, t in connus.items()), *(f'{k} {n["texte"]}' for k, n in nouveaux.items())])
         donnees = json.dumps({'reference': reference, 'enonces': texte_lot(lot, numeros), **plus}, ensure_ascii=False)
         empreinte = hashlib.sha256((regles + '\0' + str(fort) + '\0' + donnees).encode()).hexdigest()
         if empreinte not in memoire:
@@ -496,8 +496,8 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
     textes = {**connus, **{k: n['texte'] for k, n in nouveaux.items()}, **{e['cle']: e['texte'] for e in elements}}
     premier = doutes(elements, registre, textes)
     a_revoir = [e for e in elements if e['cle'] in premier]
-    paires = [[f'{numeros[a["cle"]]} {a["texte"][:400]}', f'{numeros[b["cle"]]} {b["texte"][:400]}'] for a, b in rapprochements(elements)]
-    douteux = [f'{ref} {nouveaux[ref]["texte"]} // {d["source"]}:{d["ligne"]} {d["texte"][:400]}' for ref, d in suspects(nouveaux, dits)]
+    paires = [[f'{numeros[a["cle"]]} {a["texte"]}', f'{numeros[b["cle"]]} {b["texte"]}'] for a, b in rapprochements(elements)]
+    douteux = [f'{ref} {nouveaux[ref]["texte"]} // {d["source"]}:{d["ligne"]} {d["texte"]}' for ref, d in suspects(nouveaux, dits)]
     for n, lot in enumerate(lots(a_revoir, DOUTES_MAX) if a_revoir else [[]] if paires or douteux else ()):
         raisons = {numeros[e['cle']]: {'decision': registre.get(e['cle'], {}).get('raison', 'aucune'), 'doute': premier[e['cle']]} for e in lot}
         for e in lot:

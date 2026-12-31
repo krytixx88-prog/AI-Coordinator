@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N76 : D65/D68, ne pas masquer les qualifications longues dans la lecture
+
+- Les textes du référentiel transmis à la classification étaient coupés à 240 caractères ; les paires comparées et les abandons suspectés à 400. Une limite, une exception ou une décision de retrait en fin de texte était absente, et le cache réutilisait même une réponse après changement de cette fin. Transmettre et identifier le texte intégral de ces données, pas de qualification reconstruite à partir d'un extrait. Le fractionnement et les refus explicites de capacité restent actifs ; une analyse qui ne tient pas n'est pas déclarée complète.
+- **3/3 ciblés** (0 avant), **163/163 identifiants comparés** (160 avant), zéro autre divergence. Agents simulés, zéro appel fournisseur. Le coût et le comportement de modèles réels face à un très grand référentiel restent à mesurer.
+
 ## Nuit 31 décembre — lot P0-N75 : D68, conserver les énoncés et leurs références lors du fractionnement de classification
 
 - Le fractionnement adaptatif de la lecture documentaire (préventif Ollama ou après dépassement fournisseur) découpait par lignes, donc détachait des sections et pouvait faire passer une ligne d'un exemple multiligne pour un autre énoncé. Refaire les lots en énoncés atomiques, chaque lot garde ses sections d'origine ; les continuations sont indentées. Chaque réponse indépendante peut utiliser @x1 (comme demandé), mais sa cible ne doit jamais capturer les rattachements d'un autre lot : espaces de références séparés au rapprochement, références locales non résolues non rattachées. Une feuille de réponse privée d'un champ exigé est une réponse incomplète, même si les autres feuilles avaient ce champ. Pas de changement en cas de réponse unique valide.
