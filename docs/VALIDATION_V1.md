@@ -924,3 +924,26 @@ un nom suivi d'un point de ponctuation. Correctif et 21/21 tests du nouveau
 contrat/extraits, dont exclusion caches et sauvegardes. Aucun seuil de
 validation ni niveau de modele n'est abaisse. Reprise reelle et validation
 globale combinee restent a faire ; ce lot n'est pas une preuve de livraison.
+
+### Recette FICSIT : creation obtenue mais contrat fonctionnel non satisfait
+
+La reprise reelle avec le contrat de creation exclusif (836c3e2) a produit
+un seul fichier Python dans la copie, par Qwen3.5:9b en 78,72 s, cout nul.
+Les cinq erreurs de tests et deux erreurs d'oracle sont conservees : centre
+traite en 2D et autorisation sans valeur par defaut ; inspection du code :
+representation Box supposee a tort, index spatial bati avant modification.
+L'application a suspendu, sans integrer ni contourner le controle avance.
+Aucun autre appel IA n'a ete fait pour cette mission. Une reference hors jeu
+independante 951f5c9 a reussi 24 tests et un vrai trace de 24 m ; mur ferme,
+ouverture etroite, obstacle supplementaire refuses. Ce n'est pas une
+livraison autonome d'AI Coordinator et le projet original est intact.
+
+Consolidation : les alias de types effectivement utilises dans les champs
+selectionnes et les formes d'appels du futur module dans les sources de
+test citees sont maintenant transmis sous forme d'extraits exacts, bornes,
+non executes. Pas de lecture globale ni exemples inventes. Sur le meme
+extrait FICSIT, preuve deterministe de 1514 caracteres : alias Box tuple 3D,
+World, import reel, appel 3 coordonnees et appel sans autorise. Le premier
+contrat de creation est conserve, aucun abaissement du controle. La suite
+ciblee combinee reussit 242 tests sans echec. Il reste a qualifier la suite
+Windows et la capacite de correction/livraison reelle d'une autre mission.

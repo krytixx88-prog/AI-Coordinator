@@ -491,7 +491,7 @@ def _is_local_no_changes(text: str) -> bool:
 
 
 
-def _creation_python_context(cwd, prompt, *, limit=1800):
+def _creation_python_context(cwd, prompt, *, create_path=None, limit=1800):
     """Relevant declarations and imports from explicitly named local Python sources.
     No project-wide search or execution; keep actual source, never guessed signatures.
     """
@@ -501,6 +501,8 @@ def _creation_python_context(cwd, prompt, *, limit=1800):
     names = dict.fromkeys(re.findall(r"(?<![\w./-])(?:[\w.-]+/)*[\w.-]+\.py(?![\w-]|\.[\w.-])", prompt))
     identifiers = set(re.findall(r"\b[A-Za-z_]\w*\b", prompt))
     sections, used = [], 0
+    examples = []
+    module = PureWindowsPath(create_path).stem if create_path else None
     forbidden = {'.git', '.env', '.venv', '.gradle', '.idea', '.kotlin', 'node_modules',
                  'vendor', 'dist', 'build', '__pycache__', 'secrets', 'quarantaine', '.local'}
     for name in names:
@@ -520,6 +522,12 @@ def _creation_python_context(cwd, prompt, *, limit=1800):
             continue
         lines = raw.splitlines()
         chunks = []
+        alias_names = set()
+        targets = set()
+        for node in tree.body:
+            if (module and isinstance(node, ast.ImportFrom) and node.module
+                    and node.module.rsplit('.', 1)[-1] == module):
+                targets.update(a.asname or a.name for a in node.names if a.name in identifiers)
         for node in tree.body:
             if isinstance(node, ast.ImportFrom) and any(a.name in identifiers for a in node.names):
                 chunks.append("\n".join(lines[node.lineno-1:node.end_lineno]))
@@ -533,11 +541,53 @@ def _creation_python_context(cwd, prompt, *, limit=1800):
                     for member in node.body:
                         if isinstance(member, ast.AnnAssign):
                             chunk.extend(lines[member.lineno-1:member.end_lineno])
+                            alias_names.update(n.id for n in ast.walk(member.annotation) if isinstance(n, ast.Name))
                 chunks.append("\n".join(chunk))
+        # Type aliases actually referenced by a selected class, not arbitrary
+        # assignments or runtime calls. Keep the concrete representation.
+        aliases = []
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id in alias_names and isinstance(node.value, ast.Subscript)
+                    and all(isinstance(n, (ast.Subscript, ast.Name, ast.Load, ast.Tuple, ast.List, ast.BinOp, ast.BitOr, ast.Constant))
+                            for n in ast.walk(node.value))):
+                segment = ast.get_source_segment(raw, node)
+                if segment and len(segment) <= 300:
+                    aliases.append(segment)
+        chunks = aliases + chunks
+        # The exact invocation shape in the accepted tests is evidence about
+        # arguments and defaults. Do not copy entire tests or run their code.
+        if targets:
+            seen_shapes = set()
+            for node in sorted((n for n in ast.walk(tree) if isinstance(n, ast.Call)),
+                               key=lambda n: (n.lineno, n.col_offset)):
+                if not isinstance(node.func, ast.Name) or node.func.id not in targets:
+                    continue
+                shape = (node.func.id, len(node.args), tuple(kw.arg for kw in node.keywords))
+                if shape in seen_shapes:
+                    continue
+                segment = ast.get_source_segment(raw, node)
+                if segment and len(segment) <= 250:
+                    seen_shapes.add(shape)
+                    examples.append((name, segment))
+                if len(seen_shapes) >= 3:
+                    break
         if not chunks:
             continue
-        block = '### ' + name + ' (declarations/extraits reels, non exhaustifs)\n' + redact_secrets("\n".join(chunks))
-        if len(block) + used <= limit:
+        header = '### ' + name + ' (declarations/extraits reels, non exhaustifs)\n'
+        kept = []
+        for chunk in chunks:
+            safe = redact_secrets(chunk)
+            if used + len(header) + sum(len(c) + 1 for c in kept) + len(safe) + 2 <= limit:
+                kept.append(safe)
+        if kept:
+            block = header + "\n".join(kept)
+            sections.append(block)
+            used += len(block) + 2
+    for name, segment in examples:
+        block = '### ' + name + ' (appel exact du test, extrait)\n' + redact_secrets(segment)
+        if used + len(block) + 2 <= limit:
             sections.append(block)
             used += len(block) + 2
     if not sections:

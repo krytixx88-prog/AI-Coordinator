@@ -3133,7 +3133,7 @@ class Orchestrator:
                     effective_schema = _local_creation_schema(create_path) if create_path else _LOCAL_EDITS_SCHEMA
                     sent = _local_write_prompt(sent, create_path=create_path)
                 if getattr(agent, 'local', False):
-                    source_context = _creation_python_context(cwd, sent) if create_path else ''
+                    source_context = _creation_python_context(cwd, sent, create_path=create_path) if create_path else ''
                     try:
                         sent = _prepare_local_prompt_for_model(ready, mode, cwd, sent, effective_schema, source_context=source_context)
                     except AgentError as exc:

@@ -81,3 +81,25 @@ def test_creation_context_excludes_cache_and_backup(tmp_path):
     (tmp_path / ".venv" / "cache.py").write_text("class World: pass # CACHE", encoding="utf-8")
     (tmp_path / "backup.py").write_text("class World: pass # BACKUP", encoding="utf-8")
     assert _creation_python_context(tmp_path, "World secrets/hidden.py .venv/cache.py backup.py.bak") == ""
+
+def test_creation_context_includes_referenced_alias_and_exact_call_shapes(tmp_path):
+    from orchestrator_local import _creation_python_context
+    (tmp_path / "engine.py").write_text(
+        "Box = tuple[tuple[float, float, float], tuple[float, float, float]]\n"
+        "Unrelated = list[str]\nclass World:\n    boxes: list[Box]\n", encoding="utf-8")
+    (tmp_path / "test_open.py").write_text(
+        "from package.new_file import open_wall\nfrom package.engine import World\n"
+        "def test_open():\n    a = open_wall(world,0,'x',(1.,2.,3.),4.,5.,allow=True)\n"
+        "    b = open_wall(world,0,'x',(1.,2.,3.),4.,5.,allow=True)\n"
+        "    c = open_wall(world,0,'x',(1.,2.,3.),4.,5.)\n"
+        "    other(12345)\n", encoding="utf-8")
+    ctx = _creation_python_context(tmp_path, "Implement open_wall with World; engine.py test_open.py.",
+                                   create_path="package/new_file.py")
+    assert "Box = tuple[tuple[float, float, float]" in ctx
+    assert "open_wall(world,0,'x',(1.,2.,3.),4.,5.,allow=True)" in ctx
+    assert "open_wall(world,0,'x',(1.,2.,3.),4.,5.)" in ctx
+    assert ctx.count("allow=True") == 1
+    assert "Unrelated" not in ctx and "other(12345)" not in ctx
+    restricted = _creation_python_context(tmp_path, "Implement open_wall with World; engine.py.",
+                                          create_path="package/new_file.py")
+    assert "allow=True" not in restricted
