@@ -1,5 +1,12 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N21 : S3b / I4, comparer les voies et garder les raisons
+
+- Le cadrage gardait les choix des questions mais pas une comparaison explicite des voies lorsque l'utilisateur n'avait pas à arbitrer immédiatement. Une réponse partielle/contradictoire pouvait annoncer une option retenue sans voie de référence ni preuve. Onze contre-exemples simulés, dont le risque que les seules consignes d'amélioration fassent dépasser inutilement le contexte d'une demande.
+- Dans le champ critique existant, demander seulement pour un choix structurant/blocage une comparaison Voie | sujet | conserver/simplifier/autre | libellé | état | raison | source/hypothèse | coût, risque, retour. Conserver les voies écartées et les raisons, relier les sources réellement citées, distinguer hypothèses et mesures. Vérifier la structure, les libellés, les catégories et l'unicité de l'option retenue ; une option de changement choisie sur comparaison incomplète/contradictoire ou preuve absente nécessite une révision, sans bouton de confirmation trompeur. Une simple piste non concluante reste consultative. Une comparaison complète reste une proposition, soumise à l'approbation habituelle ; la distinctivité réelle et la supériorité ne sont pas prouvées par la syntaxe.
+- Réutilisation des preuves de lots exactes : les nouvelles consignes de cadrage ne changent pas la clé des extractions. Si elles seules font dépasser le budget d'une demande autrement traitable en un appel, les retirer pour préserver le parcours initial ; aucun essai ou appel supplémentaire réservé aux comparaisons.
+- Comparaison **178 identifiants** (167 réussis + 11 échecs avant ; **178/178 après**). Vrai registre SQLite et agents factices, aucun coût, aucune adoption de décision ni modification du projet. Cadrage direct complet/compact validé en simulation ; passage fractionné et preuve en usage réel restent à contrôler. N19–N21 à valider ensemble sur Windows.
+
 ## Nuit 31 décembre — lot P0-N20 : S3a / I2-I3, contestation étayée sans changement tacite
 
 - Le cadrage existant invitait à respecter les décisions actives, mais ne proposait la remise en question que si la demande les contredisait. Une contestation signalée dans la critique pouvait être accompagnée d'une modification directe du référentiel ; aucune liaison vérifiée à la source ni dossier stable. Sept contre-exemples de cadrages simulés.

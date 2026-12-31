@@ -247,6 +247,95 @@ A previously requested change explicitly decided by the user follows the usual m
 """
 
 
+COMPARISON_RULES = """
+Only for a structural choice or blockage, compare three genuinely different
+paths in critique, including the existing solution. One line per path:
+"Voie | sujet | conserver/simplifier/autre | label | retenue/écartée/à tester |
+reason | cited source ID or hypothèse | cost, risk and rollback".
+Keep rejected reasons. An unmeasured gain is a hypothesis, not adoption.
+No invented alternatives, comparison or extra question on routine work.
+"""
+
+
+def _without_advisory_rules(rules):
+    for advisory in (CONTESTATION_RULES, COMPARISON_RULES):
+        if advisory:
+            rules = rules.replace(advisory, '', 1)
+    return rules
+
+
+def _cited_reference(source, cited, refs):
+    # cite_files has already normalized paths in a read-only snapshot.
+    if source not in cited:
+        source = 'F:' + re.sub(r':\d+(-\d+)?$', '', source.replace('\\', '/').removeprefix('./'))
+    return refs.get(source) if source in cited else None
+
+
+def _require_revision(payload, question):
+    questions = payload['questions']
+    if question not in questions:
+        questions.append(question)
+    if 'choices' in payload:
+        number = questions.index(question) + 1
+        payload['choices'] = [line for line in payload['choices']
+                              if line.split(' | ', 1)[0] != f'Q{number}']
+
+
+def _verify_comparisons(payload, refs):
+    """Retain the alternatives and their reasons. Validate structure and
+    provenance, never claim that a cited document proves a measured gain.
+    An unsupported decision to change a structural choice requires revision.
+    """
+    categories = {'conserver', 'simplifier', 'autre'}
+    states = {'retenue', 'écartée', 'à tester'}
+    cited = set(payload['sources'])
+    groups, kept = {}, []
+    for line in payload.get('critique') or ():
+        parts = [part.strip() for part in line.split('|', 7)]
+        if parts[0].lower() != 'voie':
+            kept.append(line)
+            continue
+        subject = parts[1] if len(parts) > 1 and parts[1] else 'Sujet non identifié'
+        group = groups.setdefault(subject, {'rows': [], 'invalid': False, 'selected_invalid': False})
+        category = parts[2].lower() if len(parts) > 2 else ''
+        state = parts[4].lower() if len(parts) > 4 else ''
+        source = parts[6] if len(parts) > 6 else ''
+        reference = _cited_reference(source, cited, refs)
+        hypothesis = source.lower() in ('hypothèse', 'hypothese')
+        if (len(parts) != 8 or subject == 'Sujet non identifié' or category not in categories
+                or state not in states or not all(parts[3:]) or not (reference or hypothesis)):
+            group['invalid'] = True
+            group['selected_invalid'] |= state == 'retenue'
+            kept.append('Voie non étayée : ' + line)
+            continue
+        canonical = ' | '.join(['Voie', subject, category, parts[3], state, parts[5],
+                                reference or 'Hypothèse non mesurée', parts[7]])
+        if any(row['line'] == canonical for row in group['rows']):
+            continue
+        group['rows'].append({'category': category, 'label': parts[3].casefold(), 'state': state,
+                              'proved_reference': bool(reference), 'line': canonical})
+        kept.append(canonical)
+    payload['critique'] = kept
+    for number, (subject, group) in enumerate(groups.items(), 1):
+        rows = group['rows']
+        selected = [r for r in rows if r['state'] == 'retenue']
+        complete = (not group['invalid'] and {r['category'] for r in rows} == categories
+                    and len({r['label'] for r in rows}) == len(rows) and len(selected) <= 1)
+        new_unproven = any(r['category'] != 'conserver' and not r['proved_reference'] for r in selected)
+        if not complete or new_unproven:
+            payload['assumptions'].append(f'Comparaison C{number} ({subject}) non concluante : '
+                                          'voies, décision ou preuve à clarifier ; aucun gain démontré.')
+            # An incomplete advisory comparison need not stop independent
+            # work. A claimed decision to change, however, cannot be accepted
+            # on a contradictory or unproven comparison.
+            if (group['selected_invalid'] or len(selected) > 1
+                    or any(r['category'] != 'conserver' for r in selected)):
+                _require_revision(payload, f'Souhaitez-vous conserver l’existant ou demander une révision de la comparaison C{number} ?')
+        else:
+            payload['assumptions'].append(f'Comparaison C{number} ({subject}) documentée ; '
+                                          'les références citées ne prouvent pas à elles seules un gain.')
+
+
 def _protect_contestations(payload, refs, method_items, prior_framings):
     """Keep an evidence-linked challenge advisory until an explicit revision.
 
@@ -257,7 +346,6 @@ def _protect_contestations(payload, refs, method_items, prior_framings):
     from method import cible
 
     active = {i['id']: i for i in method_items if i['state'] != 'retiré'}
-    questions = payload['questions']
     cited = set(payload['sources'])
     challenged, dossiers = set(), []
     fields = ('Motif initial', 'Fait nouveau', 'Alternative', 'Coût et risque', 'Retour arrière')
@@ -288,9 +376,7 @@ def _protect_contestations(payload, refs, method_items, prior_framings):
         source = parts[2] if len(parts) > 2 else ''
         # Relative file citations in a read-only snapshot were already
         # normalized to F:path by cite_files. Do not accept uncited files.
-        if source not in cited:
-            source = 'F:' + re.sub(r':\d+(-\d+)?$', '', source.replace('\\', '/').removeprefix('./'))
-        reference = refs.get(source) if source in cited else None
+        reference = _cited_reference(source, cited, refs)
         if len(parts) != 8 or target not in active or not reference or not all(parts[3:]):
             dossiers.append('Contestation non étayée, sans modification de décision : ' + line)
             continue
@@ -321,14 +407,9 @@ def _protect_contestations(payload, refs, method_items, prior_framings):
     payload['method'] = kept
     for target, lines in held.items():
         question = f'Souhaitez-vous maintenir la décision {target} ou demander une proposition de révision ?'
-        if question not in questions:
-            questions.append(question)
         # No recommended button for the withheld change: it needs a new,
         # explicit framing, not approval of a plan drafted for another choice.
-        if 'choices' in payload:
-            number = questions.index(question) + 1
-            payload['choices'] = [line for line in payload['choices']
-                                  if line.split(' | ', 1)[0] != f'Q{number}']
+        _require_revision(payload, question)
         payload['assumptions'].append(f'Décision {target} conservée dans le référentiel ; changement proposé à arbitrer : '
                                       + ' ; '.join(lines))
 
@@ -658,6 +739,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         else:
             from decisions import RULES as CHOICE_RULES
             rules, max_answer = RULES + SNAPSHOT_RULES + CHOICE_RULES + SIZE_RULES + COVERAGE_RULES + PARTS_RULES, 60000
+        rules += COMPARISON_RULES
         request_obj.update(revision=snapshot['revision'],
                            absent_documents=names(snapshot['absent'], limit=20 if use_compact else 60),
                            conversation=conversation(store, project_id, parent_id))
@@ -685,6 +767,12 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 request_obj['releve_incomplet'] = names(method.get('releve_incomplet', []),
                                                         limit=20 if use_compact else 60)
         data = json.dumps(request_obj, ensure_ascii=False)
+    # These S3 suggestions must not by themselves turn an otherwise usable
+    # single request into paid extra work or a partial chunked result.
+    if effective_max_input is not None:
+        ordinary_rules = _without_advisory_rules(rules)
+        if len(ordinary_rules) + len(data) <= effective_max_input < len(rules) + len(data):
+            rules = ordinary_rules
     hard_limit = 160000 if snapshot is not None else 48000
     if len(data) > hard_limit and not allow_chunking:
         raise ValueError('La demande et les documents à lire dépassent ce qu’une IA peut recevoir en une fois. '
@@ -808,7 +896,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # The S3a advisory is used for the final framing, not for extraction
         # of chunk notes. Their exact input and CHUNK_RULES are unchanged, so a
         # pre-S3a valid checkpoint must not require those calls again.
-        extraction_scope_rules = rules.replace(CONTESTATION_RULES, '', 1) if CONTESTATION_RULES else rules
+        extraction_scope_rules = _without_advisory_rules(rules)
         scope = hashlib.sha256(json.dumps(
             ["cadrage-lots-v1", data, extraction_scope_rules, CHUNK_RULES, CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
             ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -1143,6 +1231,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         payload['assumptions'] += method.get('notes', [])
         if any(line.split('|', 1)[0].strip().lower() == 'contestation' for line in payload.get('critique') or []):
             _protect_contestations(payload, refs, method.get('items', []), store.framings(project_id))
+    if any(line.split('|', 1)[0].strip().lower() == 'voie' for line in payload.get('critique') or []):
+        _verify_comparisons(payload, refs)
     payload['assumptions'] += constats
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
