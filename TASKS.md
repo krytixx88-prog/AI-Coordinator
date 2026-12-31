@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N68 : S4, empêcher le départ payant sur une vérification initiale non établie
+
+- Dix contre-exemples : collecte déclarée réussie mais couverture manquante, enceinte/droits, code, nature, compte absent ou contradictoire ; vérification initiale non probante convertie en disponibilité ; liste ancienne de chargement incomplète utilisée pour inventer un test nouveau. La collecte doit établir un compte positif cohérent avant d'être dite prête ; une mesure incomplète déclenche la suspension initiale déjà existante avant tout appel IA, sauf accord sans preuve déjà enregistré. Les vrais échecs nommés ne rendent pas une commande utilisable indisponible ; une liste de collecte invalide ne prouve rien sur l'origine. Aucun changement de droits ou de workflow.
+- **11/11 ciblés** (1 avant), **768 identifiants comparés**, 720→730 réussites, 48→38 échecs Linux natifs identiques, aucune autre divergence. Contrôles simulés, zéro appel fournisseur. Nº124 en cours sur N65.
+
 ## Nuit 31 décembre — lot P0-N67 : S4/D67, reprise ciblée des comparaisons d'origine sans appel IA
 
 - Cinq cas : une comparaison d'origine inconnue provoquait une reprise générale, la finition pouvait consommer un appel avant d'établir la preuve, un faux succès déclaré restait réutilisé après refus du contrôle, l'IHM présentait un faux délai dépassé ou annonçait une correction automatique non justifiée. Réutiliser la reprise de vérification seule sur la commande dont l'origine reste inconnue, préserver les autres preuves de la même version/environnement, conserver les réserves et interdire la finition aveugle ; seulement une nouvelle décision de correction si la relance prouve un défaut. Libellés IHM et conseil cohérents, aucune protection ni workflow modifié.

@@ -1960,3 +1960,48 @@ def test_s4_ui_unknown_origin_promises_no_paid_correction_without_proof(tmp_path
     assert decision['conseil'] == 'resume' and 'sans aucun appel à une IA' in decision['raison']
     title, _, words = Service.explication(stub, {**run, 'state': 'running'}, [], {'state': 'completed', 'kind': 'tests', 'detail': {'results': [result]}})
     assert title == 'Comparaison non établie' and 'Aucune correction automatique' in words
+
+
+@pytest.mark.parametrize('bad', [
+    {'incomplet': {'manquants': 1}}, {'enceinte': True}, {'droits': True}, {'code': 1},
+    {'output': 'no tests collected'}, {'output': ''}, {'nature': 'non_execute'},
+    {'output': '1 test collected\n1 error during collection'},
+])
+def test_s4_initial_collection_never_marks_unproved_readiness(tmp_path, bad):
+    import orchestrator
+    raw = {'status': 'passed', 'code': 0, 'output': 'test_a.py::x\n1 test collected in 0.1s', **bad}
+    results, found = orchestrator.usable(tmp_path, [PYTEST], lambda _: raw.copy(), swap=False)
+    assert found is None and not orchestrator.works(results[0])
+    assert results[0]['status'] != 'ready' and 'charges' not in results[0]
+
+
+def test_s4_unproved_initial_measure_stops_before_any_provider_call(tmp_path):
+    import orchestrator
+    result = _done('passed', 2, output='2 passed in 0.1s', incomplet={'manquants': 1})
+    run = _cut_run(None, baseline=None)
+    fake = _engine(tmp_path, run)
+    fake._prepare = lambda _run: tmp_path
+    fake._framing = lambda _id: {'payload': {}}
+    fake._measure = lambda *_: [result]
+    fake._develop = lambda *_: pytest.fail('Aucune IA avant preuve initiale ou accord explicite')
+    with pytest.raises(orchestrator.Suspended, match='Aucune IA'):
+        fake._deliver_all('m', orchestrator.Control())
+
+
+def test_s4_initial_readiness_retains_real_named_test_failures():
+    from orchestrator import works
+    assert works(_failing('test_a.py::x'))
+    assert works({'status': 'ready', 'output': '1 test collected', 'collected': 1})
+
+
+def test_s4_corrupted_original_collection_does_not_prove_a_test_is_new(monkeypatch, tmp_path):
+    import orchestrator
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    name = 'test_a.py::new'
+    old = {'status': 'ready', 'charges': ['test_a.py::old'], 'empreinte': orchestrator._print(PYTEST),
+           'incomplet': {'manquants': 1}}
+    seen = _ran(monkeypatch, _done('timeout'), _failing(name))
+    result = _failing(name)
+    fake._tell_apart(run, result, PYTEST, old, orchestrator.Control(), None)
+    assert len(seen) == 2 and result['origine_non_verifiee'] == [name] and not result['nouveaux']

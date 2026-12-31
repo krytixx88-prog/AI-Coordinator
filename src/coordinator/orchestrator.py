@@ -851,7 +851,14 @@ def detect_commands(root):
 
 def works(result):
     """The command itself runs: tests that fail by name are the project's business."""
-    return result['status'] in ('passed', 'ready') or bool(result.get('failed'))
+    if result.get('enceinte') or result.get('incomplet') or result.get('nature') == 'non_execute':
+        return False
+    if result['status'] == 'ready':
+        return (not result.get('droits') and not result.get('failed')
+                and (result.get('code') is None or type(result.get('code')) is int and result['code'] == 0))
+    if result['status'] == 'passed':
+        return verification_finished(result) and not result.get('failed')
+    return result['status'] == 'failed' and bool(result.get('failed'))
 
 
 def usable(root, commands, one, swap=True, select=None):
@@ -866,11 +873,21 @@ def usable(root, commands, one, swap=True, select=None):
         result = one(words)
         result.update(command=' '.join(argv), argv=words)
         if result['status'] == 'passed':
-            found = re.search(r'(\d+)(?:/\d+)? tests? collected', result['output'])
-            # The tests this version loads, when the kept output lists them all: a later failure of another one was not there.
-            loaded = groupes.collected_ids(result['output'])
-            result.update(status='ready', collected=int(found.group(1)) if found else 0, output=result['output'][-300:],
-                          **({'charges': loaded} if loaded else {}))
+            found = re.search(r'(\d+)(?:/\d+)? tests? collected', result.get('output') or '')
+            ready = (not any(result.get(key) for key in ('incomplet', 'enceinte', 'droits', 'failed'))
+                     and result.get('nature') != 'non_execute'
+                     and not re.search(r'errors? during collection', result.get('output') or '', re.I)
+                     and (result.get('code') is None or type(result.get('code')) is int and result['code'] == 0)
+                     and found and int(found.group(1)) > 0)
+            if ready:
+                # The tests this version loads, when the kept output lists them all: a later failure of another one was not there.
+                loaded = groupes.collected_ids(result['output'])
+                result.update(status='ready', collected=int(found.group(1)), output=result['output'][-300:],
+                              **({'charges': loaded} if loaded else {}))
+            else:
+                result.pop('charges', None)
+                if not result.get('incomplet'):
+                    result['incomplet'] = {'collecte': 1}
         return result
     results = [probe(argv) for argv in commands]
     if swap and not all(map(works, results)):
@@ -2329,12 +2346,15 @@ class Orchestrator:
         if run['baseline'] is None and (run['commands'] or self._checks(run)):
             # Free and local: done before any agent call, so a wrong command costs no quota.
             baseline = self._measure(run, control)
-            broken = [r for r in baseline if r['status'] not in ('passed', 'ready') and not r.get('tool')
-                      and not r.get('failed')]
+            broken = [r for r in baseline if not r.get('tool') and not works(r)]
             if broken and not (run['tools'] or {}).get('sans_preuve'):       # told before the launch, and launched all the same
                 reasons = ' '.join(f'« {(r["output"].strip().splitlines() or ["échec"])[-1][:200]} »' for r in broken)
                 if all(r.get('enceinte') for r in broken):
                     raise Suspended(f'L’enceinte n’a pas pu lancer les tests de ce projet, qui n’est pas en cause : {reasons}. '
+                                    'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
+                                    'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
+                if any(r['status'] in ('passed', 'ready') or r.get('incomplet') for r in broken):
+                    raise Suspended(f'La vérification initiale ne constitue pas une preuve complète : {reasons}. '
                                     'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
                                     'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
                 raise Suspended(f'Les tests de ce projet ne fonctionnaient déjà pas avant la mission : {reasons}. '
@@ -3916,7 +3936,7 @@ class Orchestrator:
         if head_ and failed != known:
             # The start measure of these same words, in this same environment, lists what the original version loads: a
             # failed test of a file it loaded, yet absent from that list, did not exist there. Nothing to compare it with.
-            loaded = old.get('charges') if (old.get('status') == 'ready' and isinstance(old.get('charges'), list)
+            loaded = old.get('charges') if (old.get('status') == 'ready' and works(old) and isinstance(old.get('charges'), list)
                                             and old.get('empreinte') == _print(argv)) else None
             unseen = set()
             if loaded is not None:
