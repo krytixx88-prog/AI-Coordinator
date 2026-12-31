@@ -551,7 +551,7 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
         demande = niveau if gratuit else ADVANCED
         premier = cadreur(pool, gratuit, demande).agent      # refused before anything is made
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
-            def _validate_batch(data):
+            def _validate_batch(data, batch_data=None):
                 if (not isinstance(data, dict) or set(schema['required']) - set(data)
                         or any(not isinstance(data[k], list) for k in schema['required']
                                if schema.get('properties', {}).get(k, {}).get('type') == 'array')):
@@ -560,6 +560,18 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                 refs = [element['ref'].strip() for element in data.get('elements', ())]
                 if any(not ref for ref in refs) or len(set(refs)) != len(refs):
                     raise AgentError('failed', 'Références locales ambiguës dans un lot de documents.')
+                if batch_data is not None:
+                    try:
+                        source = json.loads(batch_data)
+                    except (TypeError, ValueError):
+                        source = {}
+                    enonces = source.get('enonces') if isinstance(source, dict) else None
+                    if isinstance(enonces, str):
+                        from exigences import _ids
+                        allowed = set(re.findall(r'(?m)^R[0-9]+(?=\s)', enonces))
+                        if any(set(_ids(entry['ids'])) - allowed
+                               for field in ('elements', 'rattachees', 'exclues') for entry in data.get(field, ())):
+                            raise AgentError('failed', 'Le classement désigne un énoncé hors du lot.')
                 return data
 
             def _merge_batch(parts):
@@ -602,22 +614,43 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                     if line.startswith('== '):
                         header = line
                     elif re.match(r'^R[0-9]+\s', line):
-                        units.append([header, line])
-                    elif units and units[-1][0] == header:
-                        units[-1][1] += '\n' + line
+                        units.append(['enonce', header, line])
+                    elif units and units[-1][1] == header:
+                        units[-1][2] += '\n' + line
                     elif line.strip():
                         return [raw_data]
+                ids = {statement.split(maxsplit=1)[0] for _, _, statement in units}
+                doutes = parsed.get('doutes', {})
+                if not isinstance(doutes, dict) or set(doutes) - ids:
+                    return [raw_data]
+                # Comparisons already carry the full words of both sources.
+                # They are independent work, not repeated in each statement
+                # sub-batch, and can themselves be split without statements.
+                for field in ('a_comparer', 'abandons'):
+                    values = parsed.get(field, [])
+                    if not isinstance(values, list):
+                        return [raw_data]
+                    units.extend([field, None, value] for value in values)
                 if len(units) <= 1:
                     return [raw_data]
 
                 def render(group):
-                    lines, previous = [], None
-                    for section, statement in group:
+                    lines, previous, included = [], None, set()
+                    for kind, section, statement in group:
+                        if kind != 'enonce':
+                            continue
                         if section != previous and section is not None:
                             lines.append(section)
                         lines.append(statement)
+                        included.add(statement.split(maxsplit=1)[0])
                         previous = section
-                    return json.dumps({**parsed, 'enonces': '\n'.join(lines)}, ensure_ascii=False)
+                    body = {**parsed, 'enonces': '\n'.join(lines)}
+                    if 'doutes' in parsed:
+                        body['doutes'] = {key: value for key, value in doutes.items() if key in included}
+                    for field in ('a_comparer', 'abandons'):
+                        if field in parsed:
+                            body[field] = [value for kind, _, value in group if kind == field]
+                    return json.dumps(body, ensure_ascii=False)
 
                 groups, current = [], []
                 for unit in units:
@@ -638,7 +671,7 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                     record = saved[key]
                     if isinstance(record, dict) and record.get('kind') == 'answer':
                         try:
-                            return _validate_batch(record.get('data'))
+                            return _validate_batch(record.get('data'), batch_data)
                         except (AgentError, TypeError, KeyError, AttributeError) as exc:
                             raise AgentError('failed', 'Point de reprise des lots : réponse enregistrée illisible.') from exc
                     if (isinstance(record, dict) and record.get('kind') == 'split'
@@ -654,7 +687,7 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                 try:
                     result = appel_autorise(selected_agent, gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
                     measure = measured(measures, envoye, result)
-                    response = _validate_batch(result.data)
+                    response = _validate_batch(result.data, batch_data)
                     remember(key, {'kind': 'answer', 'data': response})
                     return response
                 except AgentError as exc:

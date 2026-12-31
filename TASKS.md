@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N79 : D68, fractionner aussi les comparaisons de seconde lecture sans répétition
+
+- Après N75–N76, la seconde lecture pouvait encore répéter toutes les paires et suspicions d'abandon dans chaque sous-lot, ou rester indivisible en l'absence d'énoncés à reclasser. Traiter ces comparaisons dont le texte est entier comme unités indépendantes, une seule fois chacune ; conserver les doutes uniquement avec leur énoncé et le référentiel commun intégral. Une proposition de classement qui vise l'identifiant d'un énoncé absent de sa feuille est rejetée, pas reportée sur un autre sous-lot ; les constats de contradiction peuvent toujours citer les paires à comparer. Les preuves de feuilles en cache sont soumises au même contrôle.
+- **3/3 ciblés** (0 avant), **631 identifiants comparés**, 626→629 réussites, 5→2 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense. Une unité indivisible qui excède la capacité reste explicitement refusée.
+
 ## Nuit 31 décembre — lot P0-N78 : D68, comptabiliser les appels rejetés de classification documentaire
 
 - Dans la voie de classification, les réponses rejetées par l'adaptateur (schéma, volume) ou la fusion locale (références ambiguës) n'étaient pas enregistrées comme rejets ; un refus de contexte fractionné était absent des mesures. Réutiliser le journal de cadrage existant, une entrée par tentative, puis marquer l'entrée exacte comme rejetée sans la compter deux fois. Une mesure fournisseur disponible reste exacte ; une tentative refusée sans mesure garde tokens/coût inconnus, jamais zéro estimé. Diagnostic séparé avec seules métadonnées, sans corps, consigne ou secret. Annulation, refus d'accès ou relai gardent le parcours existant.

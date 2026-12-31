@@ -566,3 +566,84 @@ def test_classer_rejected_call_is_counted_once_with_exact_or_unknown_cost(tmp_pa
     assert rejected['appels'] == 1
     assert rejected['inconnus']['cost'] == int(kind == 'context_limit')
     assert rejected['connus']['tokens_in'] == (0 if kind == 'context_limit' else 77)
+
+
+@pytest.mark.parametrize('with_statements', [False, True])
+def test_classer_splits_secondary_comparisons_without_repeating_or_losing_them(tmp_path, with_statements):
+    import re
+    import exigences
+    import reflection
+
+    class BatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def __init__(self):
+            self.groups = []
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 900, 'num_ctx': 4096, 'num_predict': 1024}
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+            self.groups.append(data)
+            payload = {'elements': [], 'rattachees': [], 'exclues': [], 'contradictions': []}
+            return json.dumps(payload, ensure_ascii=False), payload, 0.0, {'model': 'qwen3:8b'}
+
+    agent = BatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    pairs = [[f'R{i} ' + 'x'*100, f'R{i+1} ' + 'y'*100] for i in range(1, 8)]
+    abandons = [f'@e{i} ' + 'z'*180 for i in range(1, 6)]
+    data = {'enonces': '\n'.join(f'R{i} ' + 'a'*100 for i in range(1, 9)) if with_statements else '',
+            'doutes': {f'R{i}': {'doute': 'À confirmer'} for i in range(1, 9)} if with_statements else {},
+            'a_comparer': pairs, 'abandons': abandons, 'reference': 'M1 Référence entière'}
+    reflection.classer(pool, gratuit='exigence')('Règles', json.dumps(data), exigences.SCHEMA, False)
+    assert len(agent.groups) > 1
+    assert [p for g in agent.groups for p in g['a_comparer']] == pairs
+    assert [p for g in agent.groups for p in g['abandons']] == abandons
+    assert all(g['reference'] == data['reference'] for g in agent.groups)
+    got = []
+    for group in agent.groups:
+        ids = re.findall(r'(?m)^R\d+ ', group['enonces'])
+        assert set(group['doutes']) == {i.strip() for i in ids}
+        got.extend(group['doutes'])
+    assert got == list(data['doutes'])
+
+
+def test_classer_rejects_classification_of_statement_from_another_split(tmp_path):
+    import exigences
+    import reflection
+
+    class BatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 900, 'num_ctx': 4096, 'num_predict': 1024}
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            payload = {'elements': [{'ref': '@x1', 'phase': 'exigences', 'texte': 'Autre lot', 'ids': 'R12'}],
+                       'rattachees': [], 'exclues': [], 'contradictions': []}
+            return json.dumps(payload, ensure_ascii=False), payload, 0.0, {'model': 'qwen3:8b'}
+
+    agent = BatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    data = json.dumps({'enonces': '\n'.join(f'R{i} ' + 'x'*140 for i in range(1, 13))})
+    with pytest.raises(AgentError, match='hors du lot'):
+        reflection.classer(pool, gratuit='exigence')('Règles', data, exigences.SCHEMA, False)
