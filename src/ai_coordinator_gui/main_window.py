@@ -228,7 +228,13 @@ class MainWindow(QMainWindow):
         self.scoping_view.preparer_texte(text)
 
     def _prepare_action(self, action_id: str, idea: str = "", *, auto_launch: bool = False) -> None:
+        from workspace import ACTIONS
+
         choix = self.dashboard_view.politique.choix()
+        # Seules les huit compétences autorisent le lancement direct. Les
+        # suggestions contextuelles (reprise, fondations, etc.) passent par la
+        # demande modifiable, même si elles proviennent de l'écran Projet.
+        auto_launch = auto_launch and any(action.id == action_id for action in ACTIONS)
         # Recherche externe : conserver la confirmation explicite existante.
         if not auto_launch or action_id == "outils":
             self.navigate_to("scoping")

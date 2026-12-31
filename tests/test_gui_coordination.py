@@ -1149,8 +1149,18 @@ class CoordinationGuiTests(unittest.TestCase):
         dossier = self.tmp / "nouveau"
         dossier.mkdir()
         self.vm.add_project(name="Nouveau", root_path=str(dossier))
-        self.win._update_home_and_quality()
-        self.win._prepare_action("fondations")
+        self.win.refresh_all()
+        self.win.navigate_to("dashboard")
+        home = self.win.dashboard_view
+        self.attendre(lambda: home.next_btn.text() == "Établir les fondations")
+        with patch.object(self.vm.coordination, "lancer_action_directe", return_value=("cadrage", "factice")) as direct:
+            home.next_btn.click()
+            self.attendre(lambda: not hasattr(self.win, "_direct_runner") or not self.win._direct_runner.busy())
+            direct.assert_not_called()
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertFalse(self.view.idee_edit.isReadOnly())
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
         self.assertTrue(self.view.idee_edit.toPlainText().endswith("mon idée est : "))
         question = "ai_coordinator_gui.views.scoping_view.QMessageBox.question"
         with patch(question, return_value=QMessageBox.StandardButton.No) as demande:
@@ -1164,6 +1174,24 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(self.view.erreur_label.text(), "")
         self.assertIn("Référentiel vide", self.prompts[0])
         self.assertEqual(list(dossier.iterdir()), [])
+
+    def test_reprendre_depuis_projet_prepare_la_demande_sans_lancer(self) -> None:
+        (self.root / "README.md").write_text("# Calcul", encoding="utf-8")
+        self.sh(self.root, "add", "--", "README.md")
+        self.sh(self.root, "commit", "-m", "doc")
+        self.win.refresh_all()
+        self.win.navigate_to("dashboard")
+        home, service = self.win.dashboard_view, self.vm.coordination
+        self.attendre(lambda: home.next_btn.text() == "Reprendre l'existant")
+        with patch.object(service, "lancer_action_directe", return_value=("cadrage", "factice")) as direct:
+            home.next_btn.click()
+            self.attendre(lambda: not hasattr(self.win, "_direct_runner") or not self.win._direct_runner.busy())
+            direct.assert_not_called()
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertTrue(self.view.idee_edit.toPlainText().startswith("Reprendre l'existant : "))
+        self.assertFalse(self.view.idee_edit.isReadOnly())
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(service.runs.runs(), [])
 
     def test_actualiser_lit_le_projet_sans_bloquer_l_ecran(self) -> None:
         import threading
@@ -1563,6 +1591,31 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertTrue(self.view.idee_edit.toPlainText().strip(), action)
             self.assertFalse(self.view.idee_edit.isReadOnly(), action)
         self.assertEqual(self.prompts, [])
+
+    def test_les_huit_competences_conservent_le_clic_direct(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        from workspace import ACTIONS
+
+        service, home = self.vm.coordination, self.win.dashboard_view
+        self.assertEqual(set(home.action_buttons), {action.id for action in ACTIONS})
+        for action in ACTIONS:
+            self.win.navigate_to("dashboard")
+            with patch.object(service, "lancer_action_directe", return_value=("mission", "factice")) as direct, \
+                    patch("ai_coordinator_gui.views.scoping_view.QMessageBox.question",
+                          return_value=QMessageBox.StandardButton.No) as question, \
+                    patch("veille.ClientGitHub.requete", side_effect=AssertionError("réseau")):
+                home.action_buttons[action.id].click()
+                self.attendre(lambda: not hasattr(self.win, "_direct_runner") or not self.win._direct_runner.busy())
+                if action.id == "outils":
+                    direct.assert_not_called()
+                    question.assert_called_once()
+                    self.assertIs(self.win.stack.currentWidget(), self.view)
+                else:
+                    direct.assert_called_once()
+                    self.assertEqual(direct.call_args.args[2], action.id)
+                    question.assert_not_called()
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(service.runs.runs(), [])
 
     def test_envoyer_depuis_projet_ouvre_une_nouvelle_demande(self) -> None:
         page = self.win.dashboard_view
