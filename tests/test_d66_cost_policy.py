@@ -265,3 +265,75 @@ def test_planning_call_records_the_actual_level_of_the_explicit_coordinator(worl
     assert selected is low
     assert chain.runs.calls(run_id)[0]['level'] == ECONOMY
     assert next(s for s in chain.runs.steps(run_id) if s['id'] == step['id'])['level'] == ECONOMY
+
+
+def _record_fake_writing(world, writer, sha, *, count=1, kind='development'):
+    from orchestrator import Control
+    from agents import WRITE
+    chain, run_id = world(writer)
+    chain.pool.set_enabled(writer.id, True)
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == kind)
+    for _ in range(count):
+        chain._ask(run_id, step, 'Écriture simulée', world.root, Control(), mode=WRITE, level=ADVANCED)
+    detail = {'files': ['calc.py'], 'commit': sha} if kind == 'development' else {'defauts': [{'apres': sha}]}
+    chain.runs.update_step(step['id'], state='completed', detail=detail)
+    chain.runs.update_run(run_id, head_sha=sha, review={'commit': sha, 'verdict': 'changes', 'issues': [], 'criteria': []})
+    return chain, run_id, step
+
+
+def test_d66_refutation_targets_the_accepted_call_of_the_right_mission(world):
+    writer = Candidate('writer', False)
+    first, a, _ = _record_fake_writing(world, writer, 'a' * 40)
+    second, b, _ = _record_fake_writing(world, writer, 'b' * 40)
+    first._blame(first.runs.run(a))
+    assert [r['ok'] for r in second.pool._results()['writer:write']] == [False, True]
+    # Reopen the result journal and repeat the same decision: it is idempotent.
+    first.pool = AgentPool(first.pool.path, [writer])
+    first._blame(first.runs.run(a))
+    assert [r['ok'] for r in first.pool._results()['writer:write']] == [False, True]
+
+
+def test_d66_refutation_never_targets_an_ambiguous_multiple_writer_call(world):
+    writer = Candidate('writer', False)
+    chain, run, _ = _record_fake_writing(world, writer, 'a' * 40, count=2)
+    chain._blame(chain.runs.run(run))
+    assert [r['ok'] for r in chain.pool._results()['writer:write']] == [True, True]
+
+
+def test_d66_refutation_never_targets_a_step_proved_on_another_commit(world):
+    writer = Candidate('writer', False)
+    chain, run, _ = _record_fake_writing(world, writer, 'a' * 40)
+    chain.runs.update_run(run, head_sha='b' * 40)
+    chain._blame(chain.runs.run(run))
+    assert [r['ok'] for r in chain.pool._results()['writer:write']] == [True]
+
+
+def test_d66_refutation_of_unrecorded_legacy_attempt_does_not_change_later_work(world):
+    writer = Candidate('writer', False)
+    chain, run, _ = _record_fake_writing(world, writer, 'a' * 40)
+    # The association could be absent after a migration or after a rolling history expired.
+    chain.pool.forget()
+    chain.pool.record(writer.key, write=True, duration_s=0.1)
+    chain._blame(chain.runs.run(run))
+    assert [r['ok'] for r in chain.pool._results()['writer:write']] == [True]
+
+
+def test_d66_refutation_targets_only_the_latest_committed_correction_round(world):
+    writer = Candidate('writer', False)
+    first, a, step = _record_fake_writing(world, writer, 'a' * 40, count=2, kind='correction')
+    first.runs.update_step(step['id'], detail={'defauts': [{'apres': 'x' * 40}, {'apres': 'a' * 40}]})
+    second, b, _ = _record_fake_writing(world, writer, 'b' * 40)
+    first._blame(first.runs.run(a))
+    assert [r['ok'] for r in second.pool._results()['writer:write']] == [True, False, True]
+
+
+def test_d66_recording_a_journal_attempt_twice_is_idempotent(tmp_path):
+    writer = Candidate('writer', False)
+    p = pool(tmp_path, writer)
+    attempt = ('mission', 12, 34)
+    p.record(writer.key, write=True, attempt=attempt, duration_s=1)
+    p.record(writer.key, write=True, attempt=attempt, duration_s=1)
+    assert p.observed(writer.id, True)[''][:2] == (1, 1)
+    p.refute_call(writer.id, attempt, 'contrôle')
+    p.refute_call(writer.id, attempt, 'contrôle')
+    assert p.observed(writer.id, True)[''][:2] == (0, 1)

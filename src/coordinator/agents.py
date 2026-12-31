@@ -1658,16 +1658,20 @@ class AgentPool:
     def _results(self):
         return load_kept(self.path.with_name('resultats-agents.json')) or {}
 
-    def record(self, agent_id, *, write, duration_s=None, error=None, model=''):
+    def record(self, agent_id, *, write, duration_s=None, error=None, model='', attempt=None):
         """Keep the last ten outcomes of an agent, apart for reading and writing."""
         if error is not None and error.kind not in self.WORK_FAILURES:
             return
         with self._lock:
             results = self._results()
             key = f"{agent_id}:{'write' if write else 'read'}"
+            identity = list(attempt) if attempt is not None else None
+            if identity is not None and any(r.get('attempt') == identity for rows in results.values() for r in rows):
+                return      # a repeated journal event must not become a second score
             results[key] = [*results.get(key, []), {
                 'ok': error is None, 'at': time.time(), 'duration_s': duration_s, 'model': model,
-                'why': '' if error is None else error.kind}][-10:]
+                'why': '' if error is None else error.kind,
+                **({'attempt': identity} if identity is not None else {})}][-10:]
             self._save_results(results)
 
     def _save_results(self, results):
@@ -1683,6 +1687,22 @@ class AgentPool:
             rows = results.get(f'{key}:write') or []
             if rows and rows[-1]['ok']:
                 rows[-1] = {**rows[-1], 'ok': False, 'why': why}
+                self._save_results(results)
+
+    def refute_call(self, agent_id, attempt, why):
+        """Refute only the exact written attempt, never another mission or an unassociated legacy row."""
+        identity = list(attempt)
+        with self._lock:
+            results = self._results()
+            matches = [(key, index) for key, rows in results.items()
+                       if key.endswith(':write') and key.rsplit(':', 1)[0].split('/')[0] == agent_id
+                       for index, row in enumerate(rows) if row.get('attempt') == identity]
+            if len(matches) != 1:
+                return
+            key, index = matches[0]
+            row = results[key][index]
+            if row['ok']:
+                results[key][index] = {**row, 'ok': False, 'why': why}
                 self._save_results(results)
 
     def observed(self, agent_id, write=None):

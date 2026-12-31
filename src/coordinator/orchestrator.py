@@ -2789,7 +2789,7 @@ class Orchestrator:
 
             def called(outcome, result=None):
                 usage = result.usage if result else {}
-                self.runs.add_call(run_id, step['id'], agent.id, (result.model if result else '') or agent.model or '',
+                return self.runs.add_call(run_id, step['id'], agent.id, (result.model if result else '') or agent.model or '',
                                    choice.level, time.monotonic() - start, len(sent),
                                    usage.get('output_tokens', usage.get('output')), outcome, tokens_read(usage))
             result = None
@@ -2826,8 +2826,9 @@ class Orchestrator:
                                          + ', '.join(sorted(outside_scope)[:5]))
                 if check is not None:
                     check(result)
-                called('ok', result)
-                self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s, model=result.model)
+                call_id = called('ok', result)
+                self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s, model=result.model,
+                                 attempt=(run_id, step['id'], call_id) if call_id is not None else None)
                 if left:
                     self.runs.update_step(step['id'], partial=None)
                     if mode == WRITE:
@@ -2835,7 +2836,7 @@ class Orchestrator:
                 return agent, result
             except AgentError as exc:
                 restore_settings(cwd, settings)     # before the application itself uses Git there again
-                called(exc.kind, result)
+                call_id = called(exc.kind, result)
                 # Cutting the step or judging the agent would answer a difficulty that was never met.
                 unread = exc.kind == 'invalid' and str(exc) == NOTHING_DONE and bool(getattr(agent, 'reading', '')) and not watch.command
                 if exc.kind == 'invalid' and str(exc) == NOTHING_DONE and result and result.text.strip():
@@ -2853,7 +2854,8 @@ class Orchestrator:
                 if not alone:
                     self.pool.report_failure(agent.id, exc)
                 if not unread:
-                    self.pool.record(agent.key, write=mode == WRITE, error=exc)
+                    self.pool.record(agent.key, write=mode == WRITE, error=exc,
+                                     attempt=(run_id, step['id'], call_id) if call_id is not None else None)
                 failures[name] = str(exc)
                 out.append(agent.key if alone or exc.kind in ('invalid', 'failed', 'output_limit') else agent.id)
                 kinds.add('unread' if unread else exc.kind)
@@ -2904,15 +2906,32 @@ class Orchestrator:
         return self.runs.step(step_id)
 
     def _blame(self, run):
-        """Remember whose accepted work the checks refuted, only when it is beyond doubt."""
+        """Attribute a refusal to an exact accepted writing, only on the revision actually checked."""
+        head = run['head_sha']
+        review, tests = run.get('review') or {}, run.get('tests') or {}
+        if not (review.get('commit') == head and review.get('verdict') == 'changes'
+                or tests.get('commit') == head and self._failures(run)):
+            return
         steps = [s for s in self.runs.steps(run['id']) if s['kind'] in ('development', 'correction')
                  and s['agent'] not in ('', 'local') and s['state'] == 'completed']
         latest = [s for s in steps if s['kind'] == 'correction'] or steps
-        if len(latest) == 1:
-            step = latest[0]
-            agent = self.pool.agents.get(step['agent'])
-            if agent is not None:
-                self.pool.refute(agent.using(step['model']).key, 'contrôle')
+        if len(latest) != 1:
+            return
+        step, = latest
+        detail = step.get('detail') or {}
+        calls = [c for c in self.runs.calls(run['id']) if c['step_id'] == step['id'] and c['outcome'] == 'ok']
+        if step['kind'] == 'correction':
+            corrections = detail.get('defauts') or []
+            if not corrections or corrections[-1].get('apres') != head:
+                return
+            # One accepted writing per correction round. Earlier rounds are kept on this same step.
+            if len(calls) != len(corrections):
+                return
+        elif detail.get('commit') != head or not detail.get('files') or len(calls) != 1:
+            return      # a split/merged writing or an unknown revision is not attributable to one call
+        call = calls[-1]
+        if call['agent'] == step['agent']:
+            self.pool.refute_call(call['agent'], (run['id'], step['id'], call['id']), 'contrôle')
 
     @staticmethod
     def _brief(payload, **more):

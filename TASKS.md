@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N52 : D66, rattacher le verdict au bon appel plutôt qu'à la dernière écriture
+
+- Six cas : deux missions du même agent entrelacées, plusieurs appels dans un lot, révision périmée, ancienne association absente, correction successive sur la même étape, rejeu d'un événement. Le journal de performance enregistre l'identité mission/étape/appel de la ligne existante du journal SQLite ; le contrôle ne réfute que cette écriture et sa révision, une fois, même après réouverture. Si le lien est absent, ambigu, le résultat a déjà quitté l'historique ou plusieurs écritures se mêlent, laisser les autres observations intactes. Aucune migration SQLite, aucun ajout de contenu brut, aucun changement de la mémoire G3. Ancien historique non attribuable conservé ; méthode manuelle historique de notation inchangée, chemin automatique jamais fondé sur « dernier appel ».
+- **6/6 ciblés** (0 avant), **260 identifiants comparés**, 199→205 réussites, 49→43 échecs Linux natifs, 10 erreurs et 2 ignorés identiques, aucun autre changement. SQLite réel et agents simulés ; deux missions, rejeu après réouverture, appels ambigus et révisions obsolètes. Windows à grouper avec N50–N52.
+
 ## Nuit 31 décembre — lot P0-N51 : D66, afficher le niveau réellement choisi en cadrage et planification
 
 - Quatre cas : le coordinateur explicitement configuré sous le niveau avancé était annoncé comme avancé, y compris si son modèle courant n'était pas le meilleur du compte ; l'appel de planification enregistrait ce niveau fictif. Préserver ce choix pour le cadrage/planification, annoncer le niveau réellement déclaré du modèle courant, ou un niveau non établi avec classement prudent. Réutiliser la même sélection `lead` en planification, sans changer le modèle par défaut ou le choix explicite. Le contrôle/correction reste strict N50. Aucun fournisseur réel ni changement G3.

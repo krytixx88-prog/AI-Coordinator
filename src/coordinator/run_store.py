@@ -392,13 +392,15 @@ class RunStore:
 
         with self.transaction() as db:
 
-            db.execute('INSERT INTO calls(run_id,step_id,at,agent,model,level,duration_s,sent_chars,tokens_out,'
+            call = db.execute('INSERT INTO calls(run_id,step_id,at,agent,model,level,duration_s,sent_chars,tokens_out,'
 
                        'outcome,tokens_in) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
 
                        (run_id, step_id, time.time(), agent, model, level, duration_s, sent_chars, tokens_out, outcome,
 
                         tokens_in))
+
+            return call.lastrowid
 
 
 
