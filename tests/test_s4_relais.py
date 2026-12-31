@@ -117,12 +117,25 @@ def test_lock_held(case):
     assert not case.calls
 
 
+def _successful_jobs(case):
+    def done(name, state='success'):
+        return dict(name=name, conclusion=state, status='completed')
+    steps = [
+        [done('Plan deterministic test groups (4 total runners by default)'), done('Upload plan manifest')],
+        [done('Reference full collection (nodeid baseline)'), done('Tests (isolated)'), done('Upload group report')],
+        [done('Merge JUnit reports and verify exact nodeid coverage'), done('Upload consolidated report')],
+    ]
+    return [dict(id=i, name=n, conclusion='success', status='completed', run_id=9, run_attempt=1,
+                 head_sha=case.run['head_sha'], steps=row)
+            for i, (n, row) in enumerate(zip(('plan', 'tests (isolated)', 'report'), steps), 1)]
+
+
 @pytest.mark.parametrize('complete', [True, False])
 def test_remote_report_required(case, monkeypatch, complete):
     case.run.update(status='completed', conclusion='success', event='push')
-    merge = dict(name='Merge JUnit reports and verify exact nodeid coverage', conclusion='success')
-    jobs = [dict(id=i, name=n, conclusion='success', steps=[merge] if complete and n == 'report' else [])
-            for i, n in enumerate(('plan', 'tests (isolated)', 'report'), 1)]
+    jobs = _successful_jobs(case)
+    if not complete:
+        jobs[2]['steps'] = []
     monkeypatch.setattr(relay, '_get', lambda url: dict(total_count=3, jobs=jobs))
     assert check(case)['etat'] == ('github_success' if complete else 'github_rapport_non_confirme')
     assert not case.calls
@@ -376,3 +389,50 @@ def test_local_relay_can_cache_a_named_failure_without_calling_it_success(case):
     first = check(case)
     assert first['etat'] == 'local_non_valide' and 'preuve' in first
     assert check(case)['etat'] == 'deja_mesure' and len(case.calls) == 1
+
+
+@pytest.mark.parametrize('bad', [
+    'no_plan', 'no_tests', 'skipped_tests', 'wrong_group_step', 'duplicate_test_step',
+    'no_collection', 'duplicate_collection', 'unfinished_step', 'no_group_upload',
+    'no_consolidated_upload',
+])
+def test_remote_success_requires_all_stages_for_packaged_coverage(case, monkeypatch, bad):
+    case.run.update(status='completed', conclusion='success')
+    jobs = _successful_jobs(case)
+    plan, tests, report = (job['steps'] for job in jobs)
+    if bad == 'no_plan':
+        plan.pop(0)
+    elif bad == 'no_tests':
+        tests.pop(1)
+    elif bad == 'skipped_tests':
+        tests[1]['conclusion'] = 'skipped'
+    elif bad == 'wrong_group_step':
+        tests[1]['name'] = 'Tests (another-group)'
+    elif bad == 'duplicate_test_step':
+        tests.append(dict(tests[1]))
+    elif bad == 'no_collection':
+        tests[0]['conclusion'] = 'skipped'
+    elif bad == 'duplicate_collection':
+        tests.append(dict(tests[0]))
+    elif bad == 'unfinished_step':
+        report[0]['status'] = 'in_progress'
+    elif bad == 'no_group_upload':
+        tests.pop()
+    elif bad == 'no_consolidated_upload':
+        report.pop()
+    monkeypatch.setattr(relay, '_get', lambda _: dict(total_count=len(jobs), jobs=jobs))
+    assert check(case)['etat'] == 'github_rapport_non_confirme'
+    assert not case.calls
+
+
+def test_remote_success_accepts_one_reference_collector_and_all_groups(case, monkeypatch):
+    case.run.update(status='completed', conclusion='success')
+    jobs = _successful_jobs(case)
+    other = dict(jobs[1], id=4, name='tests (other, group, files...)',
+                 steps=[dict(s) for s in jobs[1]['steps']])
+    other['steps'][0]['conclusion'] = 'skipped'
+    other['steps'][1]['name'] = 'Tests (other)'
+    jobs.append(other)
+    monkeypatch.setattr(relay, '_get', lambda _: dict(total_count=len(jobs), jobs=jobs))
+    assert check(case)['etat'] == 'github_success'
+    assert not case.calls

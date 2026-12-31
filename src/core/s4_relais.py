@@ -92,9 +92,36 @@ def remote_report(number, attempt, sha=None):
             or not any(n.startswith('tests (') for n in names)
             or any(j['conclusion'] != 'success' for j in rows)):
         return False
-    coverage = [step for j in rows if j['name'] == 'report' for step in j.get('steps', [])
-                if step['name'] == 'Merge JUnit reports and verify exact nodeid coverage']
-    return len(coverage) == 1 and coverage[0].get('conclusion') == 'success'
+    def stage(job, name):
+        matches = [step for step in job.get('steps', []) if step['name'] == name]
+        if len(matches) == 1 and matches[0].get('status') == 'completed':
+            return matches[0].get('conclusion')
+        return None
+
+    jobs = {j['name']: j for j in rows}
+    if (stage(jobs['plan'], 'Plan deterministic test groups (4 total runners by default)') != 'success'
+            or stage(jobs['plan'], 'Upload plan manifest') != 'success'
+            or stage(jobs['report'], 'Merge JUnit reports and verify exact nodeid coverage') != 'success'
+            or stage(jobs['report'], 'Upload consolidated report') != 'success'):
+        return False
+
+    # A green job alone does not attest execution: every matrix group must have
+    # its own exact completed test and report, with exactly one reference collector.
+    groups, collectors = set(), 0
+    for name, job in jobs.items():
+        if not name.startswith('tests ('):
+            continue
+        group = name[len('tests ('):].split(',', 1)[0].removesuffix(')').strip()
+        tests = [step for step in job.get('steps', []) if step['name'].startswith('Tests (')]
+        collected = stage(job, 'Reference full collection (nodeid baseline)')
+        if (not group or group in groups or len(tests) != 1
+                or stage(job, f'Tests ({group})') != 'success'
+                or stage(job, 'Upload group report') != 'success'
+                or collected not in ('success', 'skipped')):
+            return False
+        groups.add(group)
+        collectors += collected == 'success'
+    return bool(groups) and collectors == 1
 
 
 def remote_failure(number, attempt, sha=None):

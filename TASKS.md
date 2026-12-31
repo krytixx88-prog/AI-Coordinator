@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N59 : S4, la réussite distante requiert les stages de preuve réellement terminés
+
+- Dix contre-exemples : plan absent, test non exécuté/ignoré/mal attribué ou dupliqué, collecte de référence absente/dupliquée, fusion pas réellement terminée, rapport du groupe ou consolidé non publié. Un job vert ne suffit plus : une seule étape exacte du plan et son export, un test terminé par groupe matriciel unique et son export, exactement une collecte de référence réussie (les autres peuvent être ignorées volontairement), fusion de couverture et rapport final terminés. Réutilise les métadonnées GET existantes, aucune extension de droits, relance ni accès externe supplémentaire.
+- **13/13 ciblés** (3 avant), **117 identifiants comparés**, 107→117 réussites, zéro autre divergence. Témoin multi-groupes maintenu. Rejeu hors réseau des métadonnées réelles de la validation Windows nº122 : rapport accepté selon les nouveaux critères ; aucune qualification de la boucle autonome réelle. Windows nº123 en cours sur N58.
+
 ## Nuit 31 décembre — lot P0-N58 : S4/D66, ne plus afficher de validation verte sans preuve complète et sur la bonne version
 
 - Dix contre-exemples : résultat déclaré réussi mais explicitement incomplet, bloqué par l'enceinte/les droits, collecte seule ou non exécuté, preuve sans version ou dépassée ; comparaison inconnue d'un outil présentée comme historique. Une règle de fin de vérification partagée alimente preuve, zéro blocage, comptage, anomalies et verdict ; l'antériorité est relue lorsque les preuves changent. Les contrôles et les tests doivent porter sur la version présentée. Aucun changement de protection ou de seuil métier.
