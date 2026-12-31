@@ -441,6 +441,52 @@ class MergeJunitTests(unittest.TestCase):
             self.assertFalse(summary['retry_candidates_reliable'])
             self.assertEqual(summary['retry_candidate_files'], [])
 
+    def _contradictory_artifact(self, filename, changes):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, g1, g2 = self._build_fixture(p)
+            artifact = (g1 if filename == 'expected-nodeids.json' else g2) / filename
+            data = json.loads(artifact.read_text(encoding='utf-8'))
+            for key, value in changes.items():
+                if value is None:
+                    data.pop(key, None)
+                elif value == 'duplicate_first':
+                    data[key].append(data[key][0])
+                else:
+                    data[key] = value
+            artifact.write_text(json.dumps(data), encoding='utf-8')
+            history = p / 'hist.json'
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json', history)
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+            self.assertFalse(history.exists())
+
+    def test_reference_cannot_silently_deduplicate_the_actual_list(self):
+        self._contradictory_artifact('expected-nodeids.json', {'nodeids': 'duplicate_first'})
+
+    def test_reference_count_must_match_nodeids(self):
+        self._contradictory_artifact('expected-nodeids.json', {'unique_nodeid_count': 99})
+
+    def test_reference_must_belong_to_planned_mode_and_group(self):
+        self._contradictory_artifact('expected-nodeids.json', {'mode': 'targeted', 'collector_group': 'other'})
+
+    def test_executed_report_must_belong_to_its_group(self):
+        self._contradictory_artifact('executed-shard-1.json', {'group': 'isolated'})
+
+    def test_timing_report_must_belong_to_its_group(self):
+        self._contradictory_artifact('timing-shard-1.json', {'group': 'isolated'})
+
+    def test_executed_count_must_match_nodeids(self):
+        self._contradictory_artifact('executed-shard-1.json', {'unique_nodeid_count': 99})
+
+    def test_missing_execution_verdict_is_not_a_success(self):
+        self._contradictory_artifact('executed-shard-1.json', {'exit_code': None})
+
+    def test_missing_timing_verdict_is_not_a_success(self):
+        self._contradictory_artifact('timing-shard-1.json', {'pytest_exit_code': None})
+
 
 class WorkflowInvariantsTests(unittest.TestCase):
     def test_workflow_protections_and_s4_constraints(self):

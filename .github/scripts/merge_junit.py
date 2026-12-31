@@ -101,7 +101,7 @@ def _index_artifacts(results_dir: Path, pattern: re.Pattern[str]) -> dict[str, l
     return indexed
 
 
-def _load_reference_collection(results_dir: Path) -> tuple[set[str] | None, list[str], float]:
+def _load_reference_collection(results_dir: Path, manifest: dict) -> tuple[set[str] | None, list[str], float]:
     issues: list[str] = []
     candidates = sorted(p for p in results_dir.rglob('expected-nodeids.json') if p.is_file()) if results_dir.exists() else []
     if not candidates:
@@ -116,8 +116,17 @@ def _load_reference_collection(results_dir: Path) -> tuple[set[str] | None, list
     raw_nodeids = ref.get('nodeids')
     if not isinstance(raw_nodeids, list) or not all(isinstance(n, str) for n in raw_nodeids):
         return None, issues + ['invalid_reference_nodeids'], 0.0
+    if ref.get('mode') != manifest.get('mode') or ref.get('collector_group') != manifest.get('reference_collector_group'):
+        issues.append('reference_identity_mismatch')
+    if len(set(raw_nodeids)) != len(raw_nodeids):
+        issues.append('duplicate_reference_nodeids_in_list')
+    unique_count, total_count = ref.get('unique_nodeid_count'), ref.get('nodeid_count')
+    if (type(unique_count) is not int or unique_count != len(set(raw_nodeids))
+            or type(total_count) is not int or total_count < len(raw_nodeids)
+            or (not ref.get('duplicates') and total_count != len(raw_nodeids))):
+        issues.append('reference_nodeid_count_mismatch')
     collect_s = float(ref.get('collect_s') or 0.0)
-    if ref.get('exit_code') not in (0,):
+    if type(ref.get('exit_code')) is not int or ref['exit_code'] != 0:
         issues.append(f"reference_collect_exit_code:{ref.get('exit_code')}")
     if ref.get('collection_errors'):
         issues.append(f"reference_collection_errors:{len(ref['collection_errors'])}")
@@ -155,7 +164,7 @@ def merge_reports(
         | {f'timing-{name}.json' for name in timing_by_group if name not in planned_names}
     )
 
-    expected_nodeids, ref_issues, ref_collect_s = _load_reference_collection(results_dir)
+    expected_nodeids, ref_issues, ref_collect_s = _load_reference_collection(results_dir, manifest)
 
     group_results: list[tuple[str, list[ET.Element], dict]] = []
     missing_reports: list[str] = []
@@ -234,12 +243,26 @@ def merge_reports(
             continue
 
         group_results.append((name, cases, junit_counts))
+        if executed.get('group') != name:
+            group_issues.append('execution_group_mismatch')
+        if timing.get('group') != name:
+            group_issues.append('timing_group_mismatch')
+        if type(executed.get('exit_code')) is not int:
+            group_issues.append('missing_or_invalid_execution_exit_code')
+        if type(timing.get('pytest_exit_code')) is not int:
+            group_issues.append('missing_or_invalid_timing_exit_code')
 
         nodeids_map = executed.get('nodeids')
         if not isinstance(nodeids_map, dict):
             unreadable_reports.append(f'executed-{name}.json')
             incomplete_reports.append(f'{name}:invalid_nodeids_map')
             nodeids_map = {}
+
+        unique_count, total_count = executed.get('unique_nodeid_count'), executed.get('nodeid_count')
+        if (type(unique_count) is not int or unique_count != len(nodeids_map)
+                or type(total_count) is not int or total_count < len(nodeids_map)
+                or (not executed.get('duplicate_nodeids') and total_count != len(nodeids_map))):
+            group_issues.append('execution_nodeid_count_mismatch')
 
         group_files_seen: set[str] = set()
         group_outcomes = dict.fromkeys(('passed', 'failed', 'error', 'skipped'), 0)

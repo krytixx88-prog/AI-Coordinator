@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N26 : S4, confronter le contenu et l'identité des artefacts
+
+- Huit contre-exemples sur le consolidateur S4 : les doublons dans la collecte réelle étaient masqués par le passage à un ensemble ; compteur discordant, mode/groupe de référence étranger, groupe d'exécution ou de chronométrage étranger, compte d'exécution incorrect et verdict d'exécution/chronométrage absent pouvaient produire un rapport entièrement couvert et réussi.
+- Vérifier les identités relativement au manifeste, les compteurs entiers et cohérents, l'unicité de la référence et les verdicts explicites. Une incohérence reste décrite dans le rapport mais n'autorise ni résultat positif, ni recommandation de relance ciblée, ni actualisation du cache de durées. Les rapports complets contenant un vrai échec conservent leurs identifiants et possibilités de diagnostic. Aucun changement de workflow, de permissions ou d'enceinte.
+- **27/27 contrôles du banc S4** contre 19/27 avant, huit cas corrigés. Mini-pipeline local réel avec pytest et collecteur/recorder de production : 1/2 réussi puis 2/2 après correction d'un défaut semé, mêmes identifiants ; le fichier à retester est retrouvé, couverture exacte des deux cas, chronométrage de runner non mesuré. Ce n'est pas une boucle autonome distante qualifiée ; aucune IA ni dépense. N25–N26 à contrôler au prochain jalon Windows ciblé.
+
 ## Nuit 31 décembre — lot P0-N25 : S4, ne confirmer que le rapport de la bonne tentative
 
 - Dix contre-exemples : identifiants de job dupliqués, exécution/tentative/SHA divergents, rapport double, preuve contradictoire, étapes illisibles, compteur non entier, statut non terminal ou API indisponible pouvaient confirmer le succès (ou lever une exception).
