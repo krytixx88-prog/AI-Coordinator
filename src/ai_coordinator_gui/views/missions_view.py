@@ -200,12 +200,18 @@ class StepRow(QWidget):
                 mark, text, color = etat_etape("vigilance", "Collecte uniquement")
             elif incomplete:
                 mark, text, color = etat_etape("bloque", "Vérification incomplète")
+            elif not results and step.get("kind") == "tests":
+                mark, text, color = etat_etape("bloque", "Vérification non établie")
+            elif not results and step.get("kind") == "baseline":
+                mark, text, color = etat_etape("vigilance", "Mesure initiale non établie")
             elif failed and all("nouveaux" in r and not r["nouveaux"] for r in failed):
                 mark, text, color = etat_etape("vigilance", "Aucun nouvel échec")
             elif failed:
                 mark, text, color = etat_etape("bloque", "Échec constaté")
             elif detail.get("verdict") == "changes":
                 mark, text, color = etat_etape("vigilance", "Corrections demandées")
+            elif step.get("kind") == "review" and detail.get("verdict") != "approved":
+                mark, text, color = etat_etape("bloque", "Contrôle non établi")
         # Mission arrêtée : une étape commencée n'est pas « à venir ».
         started = step["state"] == "pending" and mission in ("suspended", "cancelled") and (seconds >= 1 or step.get("partial"))
         if started and step.get("kind") in ("baseline", "tests", "review"):      # à refaire aussi quand une correction a changé la version

@@ -113,6 +113,22 @@ class CoordinationGuiTests(unittest.TestCase):
             row.update_step(step | {"detail": {"results": [result]}}, "AI Coordinator", 1)
             self.assertEqual((row.status.text(), row.status.styleSheet()), (title, f"color: {PALETTE[color]};"))
 
+    def test_completed_verification_or_review_without_evidence_is_not_green(self) -> None:
+        from ai_coordinator_gui.views.missions_view import StepRow
+        from ai_coordinator_gui.theme import PALETTE
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        base = {"state": "completed", "title": "Étape", "agent": "local", "attempts": 1}
+        for change, title, color in (
+                ({"kind": "tests", "detail": {"results": []}}, "Vérification non établie", "status_alert"),
+                ({"kind": "baseline", "detail": None}, "Mesure initiale non établie", "status_wait"),
+                ({"kind": "review", "detail": None}, "Contrôle non établi", "status_alert"),
+                ({"kind": "review", "detail": {"verdict": "approved"}}, "Terminé", "status_ok"),
+                ({"kind": "tests", "state": "skipped", "detail": {"results": []}}, "Non nécessaire", "text_muted"),
+        ):
+            row.update_step(base | change, "AI Coordinator", 1)
+            self.assertEqual((row.status.text(), row.status.styleSheet()), (title, f"color: {PALETTE[color]};"))
+
     def test_d66_une_etape_terminee_est_verte_et_sans_sens_reste_grise(self) -> None:
         from ai_coordinator_gui.theme import PALETTE
         from ai_coordinator_gui.views.missions_view import StepRow

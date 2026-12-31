@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N92 : S4/D66, une étape terminée sans preuve ne devient pas automatiquement verte
+
+- Le statut de présentation ne distinguait pas une vérification déclarée terminée mais dépourvue de résultat, une mesure initiale non établie ou un contrôle sans verdict. Les afficher respectivement comme vérification non établie, mesure initiale non établie et contrôle non établi ; seule une étape effectivement non nécessaire reste grise, un contrôle avec verdict approuvé gardant le comportement normal. Ne change ni décision moteur ni seuil d'intégration.
+- **7/7 ciblés** (6 avant), même ensemble de tests UI de l'étape et de son explication, comparaison sans autre divergence. Témoin négatif couvrant tests/baseline/contrôle, témoins positifs verdict et étape non nécessaire. Aucun appel fournisseur ni dépense. Vérification graphique réelle Windows à grouper après N130.
+
 ## Nuit 31 décembre — lot P0-N91 : D65, conserver les mots des exigences documentaires dans le référentiel de mission
 
 - Lors de la confirmation, le référentiel destiné au plan et au contrôle ne contenait que les résumés des décisions, pas les mots des règles rattachées, même pour les protections. Réutiliser la transmission N89 dans le même référentiel figé au départ ; avec le dossier du projet, rapprocher le contexte et les citations courantes, sans considérer une ancienne exception comme actuelle. Réserver une part du budget de référence aux énoncés exacts, resélectionner les éléments de feuille de route avec le mécanisme existant et son avertissement d'omission ; ne jamais couper arbitrairement un énoncé ou dépasser en silence le budget de 20 000 caractères (bloc de leçons existant séparé). Pas d'appel IA supplémentaire, ni modification du périmètre approuvé.
