@@ -2619,6 +2619,34 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("ne jamais considérer une preuve documentaire", self.prompts[-1])
         self.assertFalse((folder / ".git").exists())
 
+    def test_diagnostic_pc_respecte_la_portee_et_ne_cree_pas_de_mission(self) -> None:
+        from pc_diagnostic import project_scope
+
+        software = self.vm.get_active_project()
+        folder = self.tmp / "operation-pc"
+        folder.mkdir()
+        pc = self.vm.add_project(name="Opération PC", root_path=str(folder), kind="operation")
+        scope = project_scope(pc.project_id, pc.root_path)
+        with patch("pc_diagnostic.summary", side_effect=lambda key: {"scope": key, "text": "Rapport local fictif " + key}), \
+             patch("ai_coordinator_gui.main_window.PCDiagnosticDialog") as dialog:
+            self.win.refresh_all()
+            self.win._reread(quiet=True)
+            self.attendre(lambda: scope in self.win.structure_view.pc_diagnostic_status.text())
+            self.assertFalse(self.win.dashboard_view.pc_diagnostic_btn.isHidden())
+            self.win._open_pc_diagnostic(True)
+            self.assertEqual(dialog.call_args.args[:3], (scope, pc.name, pc.root_path))
+            self.win._open_pc_diagnostic(False)
+            self.assertEqual(dialog.call_args.args[:3], ("global", "", ""))
+            self.win._open_project(software.project_id)
+            self.assertTrue(self.win.dashboard_view.pc_diagnostic_btn.isHidden())
+            self.assertTrue(self.win.structure_view.pc_diagnostic_row.isHidden())
+            dialog.reset_mock()
+            self.win._open_pc_diagnostic(True)
+            dialog.assert_not_called()
+            self.attendre(lambda: not self.win._read_runner.busy())
+        self.assertEqual(self.vm.coordination.runs.runs(pc.coordination_id), [])
+        self.assertEqual(self.prompts, [])
+
     def test_creer_operation_sans_mission_ni_git(self) -> None:
         from ai_coordinator_gui.widgets.add_project import AddProjectDialog
 
