@@ -527,3 +527,46 @@ def test_s4_relay_retains_local_proof_if_window_worker_starts_during_tests(case,
     assert elapsed == 120 and result['etat'] == 'github_in_progress'
     assert result['resultat_local'] == 'local_reussi' and Path(result['preuve']).exists()
     assert len(case.calls) == 1
+
+
+def test_s4_relay_keeps_watching_plan_to_observe_future_windows_queue(case, monkeypatch):
+    stage = ['planning']
+    def jobs():
+        rows = _queued_windows_jobs(case)
+        if stage[0] == 'planning':
+            return [dict(rows[0], status='in_progress', conclusion=None)]
+        return rows
+    result, elapsed = _watch_queued(case, monkeypatch, jobs, on_sleep=lambda _: stage.__setitem__(0, 'workers'))
+    assert result['etat'] == 'local_reussi' and elapsed == 180
+    assert len(case.calls) == 1
+
+
+def test_s4_relay_plan_only_never_triggers_local_and_has_bounded_wait(case, monkeypatch):
+    def jobs():
+        return [dict(_queued_windows_jobs(case)[0], status='in_progress', conclusion=None)]
+    result, elapsed = _watch_queued(case, monkeypatch, jobs)
+    assert result['etat'] == 'github_in_progress' and elapsed == 300
+    assert not case.calls
+
+
+def test_s4_relay_plan_finished_but_matrix_not_yet_visible_waits_without_local(case, monkeypatch):
+    stage = ['only_plan']
+    def jobs():
+        rows = _queued_windows_jobs(case)
+        if stage[0] == 'only_plan':
+            return rows[:1]
+        rows[1]['status'] = 'in_progress'
+        return rows
+    result, elapsed = _watch_queued(case, monkeypatch, jobs, on_sleep=lambda _: stage.__setitem__(0, 'worker'))
+    assert result['etat'] == 'github_in_progress' and elapsed == 60
+    assert not case.calls
+
+
+def test_s4_relay_zero_delay_does_not_spam_plan_polling(case, monkeypatch):
+    waits = []
+    def jobs():
+        return [dict(_queued_windows_jobs(case)[0], status='in_progress', conclusion=None)]
+    result, elapsed = _watch_queued(case, monkeypatch, jobs, delay=0, on_sleep=waits.append)
+    assert result['etat'] == 'github_in_progress' and elapsed == 300
+    assert waits == [60, 120, 180, 240, 300]
+    assert not case.calls

@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N63 : S4, continuité de la surveillance pendant la préparation de la validation Windows
+
+- Quatre cas : le relais quittait dès le départ du plan ou pendant l'intervalle avant apparition des jobs Windows, même lorsque la file apparaissait ensuite ; la surveillance doit rester bornée et un seuil zéro ne doit pas marteler l'API. Si seul le plan exact est visible, observer au plus cinq minutes à raison d'une lecture par minute sans compter ce délai comme attente de Windows ni déclencher de test local. Le compteur d'attente des jobs commence seulement à leur observation. Dès leur démarrage réel, la priorité distante reste inchangée. Aucun accès, frais ou workflow modifié.
+- **4/4 ciblés** (0 avant), **143 identifiants comparés**, 139→143 réussites, zéro autre divergence. Git réel et états GitHub simulés ; aucune qualification native prétendue.
+
 ## Nuit 31 décembre — lot P0-N62 : S4, reconnaître l'attente de machines même lorsque le workflow est en cours
 
 - Le workflow passe en cours dès le plan ; le relais quittait alors même si tous ses jobs Windows attendaient encore. Après preuve du plan réussi et d'une liste complète de jobs de la même tentative, le relais observe la file des seuls workers non démarrés, attend le seuil configuré, puis applique la préparation locale existante. Nouvelle tentative ou liste modifiée réinitialise le délai ; job démarré, résultat distant ou donnée incertaine garde la priorité. Le résultat local isolé est conservé si un worker démarre entre deux lectures ; ni nouvelle permission, ni relance, annulation ou modification des protections.

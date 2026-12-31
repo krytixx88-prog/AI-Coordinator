@@ -15,6 +15,7 @@ from orchestrator import Stopped, _named_test_files, _print, _proofs, _targeted,
 from telemetrie import _open
 
 API = 'https://api.github.com/repos/krytixx88-prog/AI-Coordinator/actions/runs'
+PLAN_WATCH_S = 300  # validation.yml: five-minute planning job limit
 
 
 def read_run(number):
@@ -90,15 +91,19 @@ def _remote_jobs(number, attempt, sha=None, *, terminal=True):
     return 'complet', rows
 
 
-def _queued_windows(number, attempt, sha):
-    """Only a complete live job list proves that no Windows worker has started."""
+def _queue_state(number, attempt, sha):
+    """A complete live list distinguishes planning from a waiting Windows matrix."""
     status, rows = _remote_jobs(number, attempt, sha, terminal=False)
     if status != 'complet':
         return None
     jobs = {j['name']: j for j in rows}
     plan = jobs.get('plan')
-    if (len(jobs) != len(rows) or not plan or plan['status'] != 'completed'
-            or plan['conclusion'] != 'success'):
+    if len(jobs) != len(rows) or not plan:
+        return None
+    if len(jobs) == 1 and (plan['status'] in ('queued', 'pending', 'in_progress')
+                           or (plan['status'] == 'completed' and plan['conclusion'] == 'success')):
+        return ('plan', attempt, plan['id'])
+    if plan['status'] != 'completed' or plan['conclusion'] != 'success':
         return None
 
     def queued(job):
@@ -111,7 +116,7 @@ def _queued_windows(number, attempt, sha):
             or not all(queued(j) for j in workers)
             or ('report' in jobs and not queued(jobs['report']))):
         return None
-    return (attempt, tuple(sorted(j['id'] for j in workers)))
+    return ('workers', attempt, tuple(sorted(j['id'] for j in workers)))
 
 
 def remote_report(number, attempt, sha=None):
@@ -300,12 +305,17 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
         # GitHub marks a workflow in progress as soon as its planning job starts.
         # Watch only a fully identified queue of not-yet-started Windows workers.
         if decision == 'github_in_progress':
-            waiting = _queued_windows(number, info['attempt'], sha)
+            waiting = _queue_state(number, info['attempt'], sha)
             if waiting is not None:
                 now = time.monotonic()
                 if waiting != queue_key:
                     queue_key, queue_since = waiting, now
-                return 'local' if now - queue_since >= delay else 'attente'
+                elapsed = now - queue_since
+                if waiting[0] == 'plan':
+                    # Planning is not Windows queue time. Keep a bounded watch,
+                    # never start a local test merely because the plan is slow.
+                    return 'attente_plan' if elapsed < PLAN_WATCH_S else decision
+                return 'local' if elapsed >= delay else 'attente'
         queue_key, queue_since = None, None
         if decision == 'github_success':
             if run.get('event') not in ('push', 'pull_request') or not remote_report(number, info['attempt'], sha):
@@ -319,8 +329,8 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
         return result
 
     decision = state()
-    while decision == 'attente':
-        sleep(min(60, max(1, delay)))
+    while decision in ('attente', 'attente_plan'):
+        sleep(60 if decision == 'attente_plan' else min(60, max(1, delay)))
         decision = state()
     if decision != 'local':
         return outcome(decision)
