@@ -256,6 +256,13 @@ def automation(root, texts):
                  'Gratuit pour un dépôt public ; la durée gratuite est limitée pour un dépôt privé.')
 
 
+def trial_established(trial):
+    """Old status/count alone is not evidence that the trial finished."""
+    return (isinstance(trial, dict) and trial.get("proof") is True
+            and trial.get("status") in ("passed", "failed")
+            and type(trial.get("findings")) is int and trial["findings"] >= 0)
+
+
 def fit(tool, technologies, texts, trial=None, runs=None, root=None):
     """(status, reason) of a tool for this project, from local facts only; ``runs``: missions that really ran it here."""
     url, technologies = tool['url'], {t.lower() for t in technologies}
@@ -281,7 +288,7 @@ def fit(tool, technologies, texts, trial=None, runs=None, root=None):
             return USED, f'{checker[1]}. Lancé par {runs["missions"]} mission{"s" * (runs["missions"] > 1)} sur ce projet, la dernière le {when}.'
         if tool['utilisable']:
             return READY, checker[1] + '. Autorisé et installé, mais aucune mission ne l’a encore lancé sur ce projet.'
-        if trial and trial.get('findings') is not None:
+        if trial_established(trial):
             return FIT, f'{checker[1]}. Essai sur ce projet : {trial["findings"]} point(s) signalé(s) en {trial["duration_s"]:.0f} s.'
         return FIT, checker[1] + '. Le projet contient des fichiers qu’il sait contrôler.' if wanted else \
             checker[1] + '. Utile à tout projet partagé ou publié.'

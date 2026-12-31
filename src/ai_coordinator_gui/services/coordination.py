@@ -2135,9 +2135,11 @@ class CoordinationService(CoordinationReportsMixin):
 
     def _outils_lances(self, project_id: str) -> dict:
         """Outils réellement lancés par les missions de ce projet : seule preuve d'une exploitation effective."""
+        from orchestrator import verification_finished
+
         found: dict[str, dict] = {}
         for run in self.runs.runs(project_id):
-            for name in {r["tool"] for r in (run["tests"] or {}).get("results", []) if r.get("tool") and r["status"] in ("passed", "failed")}:
+            for name in {r["tool"] for r in (run["tests"] or {}).get("results", []) if r.get("tool") and verification_finished(r)}:
                 seen = found.setdefault(name, {"missions": 0, "at": run["finished_at"] or run["created_at"]})
                 seen["missions"] += 1
         return found
@@ -2201,21 +2203,31 @@ class CoordinationService(CoordinationReportsMixin):
         if argv:
             self._essai.clear()
             self.refresh_history(root)
-            done = self.engine.measure(root, [argv], self._essai)["results"][0]
-            count = 0 if done["status"] == "passed" else toolbox.findings(url, done["output"])
-            trial = {"status": done["status"], "duration_s": done["duration_s"], "findings": count,
-                     "natures": toolbox.kinds(url, done["output"])[:4],
-                     "extrait": done["output"][-1500:]}
+            from orchestrator import verification_finished, _outcome
+            rows = self.engine.measure(root, [argv], self._essai).get("results")
+            done = rows[0] if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict) else {}
+            output = str(done.get("output") or "")
+            exact = done.get("argv") == argv and verification_finished(done)
+            count = (0 if done["status"] == "passed" else toolbox.findings(url, output)) if exact else None
+            if exact and done["status"] == "failed" and count == 0:
+                count = None   # a failed command with zero reported findings is not a clean check
+            reason = _outcome(done) if done.get("status") else "aucun résultat enregistré"
+            if not exact and reason in ("réussi", "échec"):
+                reason = "résultat contradictoire ou commande non concordante"
+            trial = {"status": done.get("status", "unknown"), "duration_s": done.get("duration_s") or 0,
+                     "findings": count, "proof": exact and count is not None,
+                     "natures": toolbox.kinds(url, output)[:4] if count is not None else [],
+                     "extrait": output[-1500:], "raison": reason}
             if not tool.get("version_installee") and (got := self._version(url, root)):
                 catalogue.modifier(tool["id"], version_installee=got)
         technologies = self.technologies(root)
         fit, why = toolbox.fit(tool, technologies, toolbox.named_in(root), trial, tool.get("missions"), root)
-        if trial and trial["findings"] is not None:
+        if toolbox.trial_established(trial):
             shown = (f"Démontré par un essai sur une copie du projet : {trial['findings']} point(s) signalé(s), à vérifier, en {trial['duration_s']:.0f} s."
                      + ("" if trial["findings"] else " Son intérêt serait surtout préventif.")
                      + ("\nDétail : " + " ; ".join(f"{n} × {words}" for n, _, words in trial["natures"]) + "." if trial["natures"] else ""))
         elif trial:
-            shown = "L'essai n'a pas donné de résultat lisible : rien n'est démontré."
+            shown = "L'essai n'a pas établi de résultat exploitable : rien n'est démontré. " + trial.get("raison", "") + "."
         else:
             shown = ("Rien n'est encore démontré : " + ("l'outil doit d'abord être installé pour être essayé." if tool["installable"]
                                                         else "un essai demande une mission."))
@@ -2274,11 +2286,14 @@ class CoordinationService(CoordinationReportsMixin):
 
     @staticmethod
     def integration_request(tool: dict) -> str:
+        import toolbox
         study = tool.get("evaluation") or {}
+        trial = study.get("essai")
+        evidence = study.get("texte", "") if not trial or toolbox.trial_established(trial) else "Essai antérieur non concluant ou non vérifié : établir son utilité."
         return (f"Intégrer {tool['nom']} au projet ({tool['url']}). Vérifie d'abord qu'il est utile ici et compatible avec "
                 "l'architecture, compare-le à ce qui existe déjà, puis propose la plus petite intégration, réversible et testée. "
                 "N'installe rien et n'ajoute aucune dépendance sans mon accord."
-                + (f"\n\nÉvaluation déjà faite :\n{study['texte']}" if study else ""))
+                + (f"\n\nÉvaluation déjà faite :\n{evidence}" if study else ""))
 
     def tool_searches(self, root: str) -> dict:
         """Mots techniques qui seront envoyés à GitHub, à montrer avant l'envoi."""

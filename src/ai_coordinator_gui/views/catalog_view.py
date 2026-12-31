@@ -44,8 +44,9 @@ def presence(tool: dict) -> str:
 
 def efficacite(tool: dict) -> str:
     """Ce qu'un essai réel a montré sur ce projet ; sans essai lisible, rien n'est démontré."""
+    from toolbox import trial_established
     essai = (tool["evaluation"] or {}).get("essai") or {}
-    if essai.get("findings") is None:
+    if not trial_established(essai):
         return "non démontrée sur ce projet"
     return (f"essai réussi, {essai['findings']} point(s) signalé(s), à vérifier" if essai["findings"]
             else "essai réussi, aucun point signalé : bénéfice surtout préventif")
@@ -416,7 +417,13 @@ class CatalogView(QWidget):
         self.advice.setText(f"{tool['nom']} · {sans_balises(conseil(tool))}")
         seen, lines = tool["veille"], [f"{place(tool)}. {sans_balises(tool['analyse'] or '')}", *([] if tool.get("automatique") else [f"Efficacité : {efficacite(tool)}."])]
         if study:
-            lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", sans_balises(study["texte"] or "")]
+            from toolbox import trial_established
+            trial = study.get("essai")
+            explanation = study["texte"] or ""
+            if trial and not trial_established(trial):
+                explanation = ("Essai non concluant ou preuve antérieure non établie : réévaluer si nécessaire. "
+                               + (trial.get("raison") or ""))
+            lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", sans_balises(explanation)]
             lines += [f"{CRITERIA.get(key, key)} : {sans_balises(value['justification'] or '')}" for key, value in study["criteres"].items()]
         if tool["change"]:
             lines += ["", "Depuis votre décision : " + sans_balises(" ; ".join(tool["change"])) + "."]
