@@ -539,7 +539,7 @@ class CoordinationService(CoordinationReportsMixin):
         return False
 
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
-        from reflection import SensitiveDocument, reflect, voeu_cadrage
+        from reflection import SensitiveDocument, head, reflect, voeu_cadrage
 
         self._reflection.clear()
         # Vos seuls messages ; une demande encore ambiguë sur la gratuité est refusée ici, avant tout essai ou appel.
@@ -574,17 +574,23 @@ class CoordinationService(CoordinationReportsMixin):
             # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
+        revision_method = head(root)
         methode, empreintes, lecture = self._method_for(project_id, root, "" if reprise else idea), [], None
+        methode["source_revision"] = revision_method
         mesures = self.runs.begin_framing_calls(project_id)
         if reprise:
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
             from framing_sources import relever
 
             releve = relever(root, precedents, connus=connus)
+            if releve["revision"] != revision_method or head(root) != revision_method:
+                raise ValueError("La révision du projet a changé pendant le relevé. Aucun appel de cadrage effectué.")
             methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
-                        "releve_documents": releve["documents"]}
+                        "releve_documents": releve["documents"], "releve_revision": releve["revision"]}
             empreintes = releve["empreintes"]
             lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu)
+            if head(root) != revision_method:
+                raise ValueError("La révision du projet a changé pendant la lecture. Aucun cadrage mélangé n’est conservé.")
             if (lecture and connus and not releve["laisses"]
                     and not any(e["genre"] != "titre" for e in releve["elements"].values())):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.

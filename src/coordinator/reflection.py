@@ -401,6 +401,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
             raise SensitiveDocument('Une opération documentaire sensible exige le niveau avancé.')
         niveau_selection = niveau_operation
     revision = head(root)
+    if any((method or {}).get(k) not in (None, revision) for k in ('releve_revision', 'source_revision')):
+        raise ValueError('Le référentiel et la révision du projet divergent. Aucun appel de cadrage effectué.')
     choix = cadreur(pool, voeu, niveau_selection)
     parties = decomposition_locale(idea)
     if watch is not None and niveau_operation is not None:
@@ -431,6 +433,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=source_budget)
     else:
         donnees = collect_project(root, precedents=precedents, max_chars=source_budget)
+    if donnees['revision'] != revision or donnees['etat']['revision'] != revision:
+        raise ValueError('La révision du projet a changé pendant la collecte. Aucun appel de cadrage effectué.')
     regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut on full-context agents
     absent = list(donnees['missing'])
     if local_budget is not None:
@@ -472,6 +476,8 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
             if watch:
                 watch("Diagnostic du rejet non enregistré sur ce PC.")
 
+    if head(root) != revision:
+        raise ValueError('La révision du projet a changé pendant la préparation. Aucun appel de cadrage effectué.')
     with snapshot(root, revision) as (folder, files):
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(

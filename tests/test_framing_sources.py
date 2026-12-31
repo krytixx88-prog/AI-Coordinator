@@ -348,3 +348,22 @@ def test_complete_unchanged_scope_is_not_reparsed(checkout, monkeypatch):
     result, _, _ = _survey_pass(checkout, previous, known)
     assert {e['texte'] for e in result['elements'].values()} == {'Deuxième'}
     assert seen == ['TASKS.md']
+
+
+def test_collection_state_and_sources_share_the_same_pinned_inventory(checkout, monkeypatch):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': 'Avant'})
+    original = f.inventaire
+    calls = []
+    def changing(root, *args, **kwargs):
+        result = original(root, *args, **kwargs)
+        calls.append(result[0])
+        if len(calls) == 1:
+            _commit(checkout, {'TASKS.md': 'Après'})
+        return result
+    monkeypatch.setattr(f, 'inventaire', changing)
+    result = f.collect_project(checkout, paths=['TASKS.md'])
+    assert len(calls) == 1
+    assert result['revision'] == result['etat']['revision']
+    assert result['etat']['courants']['TASKS.md'] == result['manifeste']['TASKS.md']['oid']
+    assert list(result['sources'].values()) == ['Avant']

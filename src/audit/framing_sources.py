@@ -131,7 +131,10 @@ def selection(documents):
 
 def etat_sources(root, precedents=None):
     """What changed since a previous manifest, without reading any blob content."""
-    revision, documents = inventaire(root)
+    return _etat_sources(*inventaire(root), precedents)
+
+
+def _etat_sources(revision, documents, precedents):
     courants = {chemin: oid for chemin, (oid, _) in documents.items()}
     fournis = dict(precedents or {})
     connus = {k: v for k, v in fournis.items() if k in courants}
@@ -665,7 +668,7 @@ def collect_project(root, *, max_chars=30000, paths=None, precedents=None):
         raise ValueError('Invalid source budget')
     revision, documents = inventaire(root)
     ordre = list(dict.fromkeys(paths)) if paths is not None else selection(documents)
-    etat = etat_sources(root, precedents)
+    etat = _etat_sources(revision, documents, precedents)
     restant = max_chars
     sources, missing, manifeste, reutilises = {}, [], {}, []
     structure, reste_structure = [], 8000

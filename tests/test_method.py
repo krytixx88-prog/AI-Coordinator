@@ -1066,3 +1066,40 @@ def test_legacy_reprise_manifest_does_not_certify_an_unverified_source(desk):
     service.reflect(service.project, str(root), idea)
     assert 'Texte unique à transmettre.' in prompts[-1]
     assert service._lire_manifeste(service.project)['sources_version'] == 2
+
+
+def test_reprise_refuses_changed_revision_after_survey_before_classification(desk, monkeypatch):
+    import framing_sources
+    root = desk.root
+    path = root / 'TASKS.md'
+    path.write_text('# Suivi\n- Ancien', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda *_: pytest.fail('Aucune IA')))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    def changed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        path.write_text('# Suivi\n- Nouveau', encoding='utf-8')
+        service.refresh_history(str(root))
+        return result
+    monkeypatch.setattr(framing_sources, 'relever', changed)
+    monkeypatch.setattr(service, '_lire_exigences', lambda *_a, **_kw: pytest.fail('Aucune classification'))
+    with pytest.raises(ValueError, match='révision'):
+        service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    assert not desk.store.framings(service.project)
+
+
+def test_reprise_refuses_changed_revision_after_classification_before_cadrage(desk, monkeypatch):
+    root, prompts = desk.root, []
+    path = root / 'TASKS.md'
+    path.write_text('# Suivi\n- Ancien', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    def changed(*_a, **_kw):
+        path.write_text('# Suivi\n- Nouveau', encoding='utf-8')
+        service.refresh_history(str(root))
+        return None
+    monkeypatch.setattr(service, '_lire_exigences', changed)
+    with pytest.raises(ValueError, match='révision'):
+        service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    assert not desk.store.framings(service.project) and not prompts

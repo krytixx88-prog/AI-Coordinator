@@ -382,3 +382,57 @@ def test_reflection_incomplete_survey_does_not_exclude_its_source(world):
     manifest, request = _manifest_world(world, docs, method=survey)
     assert any('Détail non relevé' in s['text'] for s in request['sources'].values())
     assert 'TASKS.md' in manifest['sources']
+
+
+def _no_framing_call(world):
+    def forbidden(*_):
+        pytest.fail('Aucune IA ne doit recevoir des sources issues de deux révisions')
+    agent = Scripted('dev', frame=forbidden)
+    pool = AgentPool(world.tmp / 'race-agents.json', [agent])
+    pool.set_coordinator('dev')
+    return pool, agent
+
+
+def test_reflection_refuses_sources_from_a_different_revision_before_call(world, monkeypatch):
+    import reflection
+    from test_orchestrator import sh
+    original = reflection.collect_project
+    def changed(root, *args, **kwargs):
+        (world.root / 'TASKS.md').write_text('Nouvelle révision', encoding='utf-8')
+        sh(world.root, 'add', '--', 'TASKS.md')
+        sh(world.root, 'commit', '-m', 'concurrent')
+        return original(root, *args, **kwargs)
+    monkeypatch.setattr(reflection, 'collect_project', changed)
+    pool, agent = _no_framing_call(world)
+    with pytest.raises(ValueError, match='révision'):
+        reflect(world.store, world.project, world.root, 'Demande', pool)
+    assert not agent.calls and not world.store.framings(world.project)
+
+
+def test_reflection_refuses_a_revision_change_during_preparation_before_call(world, monkeypatch):
+    import reflection
+    from test_orchestrator import sh
+    original = reflection.local_state
+    def changed(root, *args, **kwargs):
+        (world.root / 'TASKS.md').write_text('Nouvelle révision', encoding='utf-8')
+        sh(world.root, 'add', '--', 'TASKS.md')
+        sh(world.root, 'commit', '-m', 'concurrent')
+        return original(root, *args, **kwargs)
+    monkeypatch.setattr(reflection, 'local_state', changed)
+    pool, agent = _no_framing_call(world)
+    with pytest.raises(ValueError, match='révision'):
+        reflect(world.store, world.project, world.root, 'Demande', pool)
+    assert not agent.calls and not world.store.framings(world.project)
+
+
+def test_reflection_refuses_survey_from_earlier_revision_before_call(world):
+    from test_orchestrator import sh
+    old = sh(world.root, 'rev-parse', 'HEAD')
+    (world.root / 'TASKS.md').write_text('Nouvelle révision', encoding='utf-8')
+    sh(world.root, 'add', '--', 'TASKS.md')
+    sh(world.root, 'commit', '-m', 'concurrent')
+    pool, agent = _no_framing_call(world)
+    method = {'text': 'Référentiel', 'items': [], 'releve': {}, 'releve_revision': old}
+    with pytest.raises(ValueError, match='révision'):
+        reflect(world.store, world.project, world.root, 'Demande', pool, method=method)
+    assert not agent.calls and not world.store.framings(world.project)

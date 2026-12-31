@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N32 : D65/D68, garder une révision unique pendant la lecture et le cadrage
+
+- Six cas reproduits avec commits concurrents : la collecte relisait l'inventaire pour établir son état, une révision nouvelle pouvait fournir des sources à la copie d'une révision antérieure, ou le relevé précédent être transmis sous le nouveau HEAD. Les transitions relevé/classification et classification/cadrage pouvaient également mélanger des versions.
+- Réutiliser l'inventaire Git déjà figé pour calculer l'état et les OID. Lier le référentiel et le relevé à la même révision, contrôler avant classification, avant le cadrage et après la préparation ; si la lecture a déjà commencé, ne pas masquer les mesures ni transformer un mélange de versions en cadrage valide. La copie de travail de l'IA reste celle de la révision exacte. Aucun changement de Git, droits ou enceintes ; une lecture d'inventaire redondante évitée.
+- **161/161 identifiants** (157 avant) et **7/7 scénarios service** (5 avant), six cas corrigés avec vrais dépôts Git/histoire locale et zéro appel de cadrage dans les contre-exemples. Aucun fournisseur réel. [Windows nº115](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52870604864) sur e57d40d : **263/263**, nouveau rapprochement individuel JUnit, zéro échec/erreur/ignoré ; délai 251 s depuis le départ du plan, attente de file non mesurée. N1–N29 contrôlés Windows, N30–N32 à grouper.
+
 ## Nuit 31 décembre — lot P0-N31 : D65/S5, ne pas confondre relevé et source intégralement transmise
 
 - Six cas nouveaux : un relevé existant, un document partiellement lu, un extrait compacté, un document omis pour le contexte, un relevé incomplet et un ancien manifeste ambigu pouvaient conduire à déclarer le texte complet transmis et à le sauter sur la correction suivante.
