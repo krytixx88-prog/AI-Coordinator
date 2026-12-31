@@ -255,7 +255,11 @@ def test_a_contradictory_criterion_goes_to_the_user_without_any_correction(world
         return {'verdict': 'approved', 'summary': 'juste', 'issues': [], 'criteria': [
             {'criterion': 'La phrase compte 5 mots', 'status': 'contradictory', 'evidence': 'elle en compte 6 selon l’exigence 2'}]}
     dev = Scripted('dev', build=good)
-    chain, run_id = world(dev, Scripted('relecteur', review=review))
+    # The contradictory criterion must belong to the approved framing. The
+    # default world only approves 'add fonctionne'; examiner inventions are
+    # retained in diagnostics, not allowed to order correction or arbitration.
+    chain, run_id = world(dev, Scripted('relecteur', review=review),
+                          acceptance=['La phrase compte 5 mots'])
     assert chain.execute(run_id) == 'attention' and dev.calls.count('write') == 1
     assert 'se contredit' in world.runs.run(run_id)['message'] and world.runs.run(run_id)['corrections'] == 0
 

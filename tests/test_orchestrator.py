@@ -99,9 +99,9 @@ def world(tmp_path, tmp_path_factory):
     runs = RunStore(tmp_path / 'runs.db')
     project = store.add_project('P', 'repo')
 
-    def make(*agents, lots=('Lot A',), commands=(TEST,), prepare=True, **changes):
+    def make(*agents, lots=('Lot A',), commands=(TEST,), prepare=True, acceptance=('add fonctionne',), **changes):
         payload = {f: [] for f in Store.FRAMING_FIELDS}
-        payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=list(lots), **changes)
+        payload.update(objective='Clarifier add', acceptance=list(acceptance), lots=list(lots), **changes)
         framing = store.add_framing(project, 'idée', payload)
         store.decide_framing(framing, 'approved', 'Moi', 'ok')
         pool = AgentPool(tmp_path / 'agents.json', list(agents))

@@ -76,3 +76,35 @@ def test_unverified_criteria_are_visible_without_inventing_a_paid_correction(wor
     assert '1 critère(s) sans validation' in chain._step(run_id, 'review')['detail']['text']
     report = Path(run['report']).read_text(encoding='utf-8')
     assert 'add fonctionne' in report and 'Diagnostic des critères écartés' in report
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_contradictory_criterion_requests_arbitration_only_if_approved(world, monkeypatch, approved):
+    from test_orchestrator import Scripted, good
+
+    criterion = 'La phrase compte 5 mots'
+    evidence = 'elle en compte 6 selon l’exigence 2'
+
+    def review(_):
+        return {'verdict': 'approved', 'summary': 'Relu', 'issues': [],
+                'criteria': [met('add fonctionne'),
+                             {'criterion': criterion, 'status': 'contradictory', 'evidence': evidence}]}
+
+    developer = Scripted('dev', build=good)
+    chain, run_id = world(developer, Scripted('reviewer', review=review),
+                          acceptance=['add fonctionne'] + ([criterion] if approved else []))
+    # Simulate the already established test proof, not the review or delivery
+    # decision; the Windows enclosure scenario is covered separately.
+    monkeypatch.setattr(chain, '_readiness', lambda *args: [])
+    monkeypatch.setattr(chain, '_verify', lambda *args: [dict(
+        command='pytest', status='passed', output='1 passed in 0.02s', duration_s=0.02)])
+    assert chain.execute(run_id) == ('attention' if approved else 'delivered')
+    run = world.runs.run(run_id)
+    assert run['corrections'] == 0 and developer.calls.count('write') == 1
+    if approved:
+        assert 'se contredit' in run['message'] and evidence in run['message']
+        assert {'criterion': criterion, 'status': 'contradictory', 'evidence': evidence} in run['review']['criteria']
+    else:
+        assert run['review']['criteria'] == [met('add fonctionne')]
+        assert run['review']['criteria_unmatched'] == [
+            {'criterion': criterion, 'status': 'contradictory', 'evidence': evidence}]
+        assert 'se contredit' not in run['message']
