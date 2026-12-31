@@ -1,6 +1,12 @@
 # Référence UX/UI finale — V1
 Décisions utilisateur du 23 décembre 2026. Cible validée avant gel. Ce document remplace uniquement les anciennes prescriptions de présentation de ESPACE_PROJET.md (liens discrets, absence de nouvel écran) ; toutes les règles métier, sécurité et confirmation restent applicables. METHODE.md, COORDINATION.md, VALIDATION_V1.md et PACKAGING_V1.md restent sources de vérité. Aucun nouveau moteur.
 
+## Choix du périmètre de projet (31 décembre 2026)
+
+Si un dossier sans Git propre contient directement un ou plusieurs dépôts Git, l'import ou le changement de dossier présente ces sous-dossiers avant toute lecture de contenu. Aucun choix silencieux : le parent entier reste une option explicite, notamment pour une opération. Les jonctions ne sont pas suivies pour proposer les projets ; la détection ne prétend pas couvrir tous les projets sans Git. Un dossier Git ou worktree choisi reste un seul projet. Une saisie effacée annule la découverte précédente ; un nouveau dossier ne récupère jamais par défaut les références Git et la configuration de l'ancien. Les brouillons et fichiers ne sont pas effacés. La découverte du README est bornée et les liens vers l'extérieur exclus.
+
+Recette locale Windows : cinq contre-exemples reproduits avant correction ; 170 tests réussis, 0 échec, 1 ignoré (création de liens symboliques non autorisée sur le compte de test). Jonction Windows réelle ignorée sur fixture, dialogue Qt hors écran 385 x 148 px, sous-dossier sélectionné sans changement de périmètre implicite. Aucun appel IA. Branche isolée, pas d'installation ni publication. Ce contrôle ne remplace pas le confinement MXC.
+
 ## 1. Intention
 Poste de pilotage intuitif pour non-technicien. Comprendre immédiatement le projet actif, sa composition, son état, les actions possibles et qui travaille. Densité maîtrisée : montrer les informations nécessaires au contexte, détails à la demande. Pas de doublons, compteurs décoratifs, jargon, cartes vides, badges inutiles ni panneaux techniques permanents. Ne pas cacher une décision, un blocage ou une limite importante.
 

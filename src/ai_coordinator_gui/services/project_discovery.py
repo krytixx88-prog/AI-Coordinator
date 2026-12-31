@@ -41,9 +41,41 @@ class ProjectDiscoveryError(ValueError):
     """Dossier absent, illisible ou inutilisable pour la découverte."""
 
 
+def scope_candidates(folder: str | Path) -> tuple[Path, ...]:
+    """Suggest direct Git projects under an unversioned parent (metadata only).
+
+    Never traverse junctions/symlinks, never open files, never silently widen
+    the selected scope. A Git root, including a worktree, remains one project.
+    """
+    try:
+        root = Path(folder).expanduser().resolve(strict=True)
+        if not root.is_dir() or (root / ".git").exists():
+            return ()
+        candidates = []
+        for child in root.iterdir():
+            try:
+                if child.is_symlink() or getattr(child, "is_junction", lambda: False)():
+                    continue
+                if child.is_dir() and child.resolve(strict=True).parent == root and (child / ".git").exists():
+                    candidates.append(child)
+            except OSError:
+                continue
+        return tuple(sorted(candidates, key=lambda p: p.name.casefold()))
+    except OSError:
+        return ()
+
+
+def _local_file(path: Path, root: Path) -> bool:
+    try:
+        return path.is_file() and not path.is_symlink() and path.resolve(strict=True).parent == root
+    except OSError:
+        return False
+
+
 def _lire_texte(path: Path, max_chars: int = 4000) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="replace")[:max_chars]
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            return stream.read(max_chars)
     except OSError:
         return ""
 
@@ -51,7 +83,7 @@ def _lire_texte(path: Path, max_chars: int = 4000) -> str:
 def _description(dossier: Path) -> tuple[str, str | None]:
     for nom in ("README.md", "README.rst", "README.txt", "readme.md", "Readme.md"):
         p = dossier / nom
-        if not p.is_file():
+        if not _local_file(p, dossier):
             continue
         for ligne in _lire_texte(p).splitlines():
             texte = ligne.strip().lstrip("#").strip()
@@ -93,7 +125,7 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
         tags.add("documentation")
     if (dossier / ".git").exists():
         tags.add("git")
-    tomls = tuple(str(p) for p in sorted(dossier.glob("*.toml")) if p.is_file())
+    tomls = tuple(str(p) for p in sorted(dossier.glob("*.toml")) if _local_file(p, dossier))
     configurations = tuple(p for p in tomls if Path(p).name in CONFIGS_EXECUTEUR)
     configs_projet = tuple(p for p in tomls if Path(p).name not in CONFIGS_EXECUTEUR)
     if tomls:

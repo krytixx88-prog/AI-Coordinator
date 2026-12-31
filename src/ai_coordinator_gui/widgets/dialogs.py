@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -18,9 +19,31 @@ from PySide6.QtWidgets import (
 )
 
 from ..models import PROJECT_KINDS, ProjectDiscovery, ProjectRecord, normalize_project_kind
-from ..services.project_discovery import ProjectDiscoveryError
+from ..services.project_discovery import ProjectDiscoveryError, scope_candidates
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
+
+
+def choose_project_scope(parent, folder: str) -> str | None:
+    """Only ask if there is evidence of a broader parent. No content read yet."""
+    candidates = scope_candidates(folder)
+    if not candidates:
+        return folder
+    root = Path(folder).expanduser().resolve()
+    keep = "Conserver le dossier parent entier"
+    options = {f"Dossier : {path.name}": str(path) for path in candidates}
+    options[keep] = str(root)
+    selected, accepted = QInputDialog.getItem(
+        parent, "Choisir le périmètre du projet",
+        "Des projets sont détectés dans ce dossier.\n"
+        "Choisissez le projet à travailler, ou conservez le parent entier.\n"
+        "Les fichiers voisins ne font pas partie d'un sous-dossier choisi.",
+        list(options), 0, False)
+    return options.get(selected) if accepted else None
+
+
+def _same_folder(a: str, b: str) -> bool:
+    return bool(a and b) and Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
 
 
 class ProjectDialog(QDialog):
@@ -124,17 +147,22 @@ class ProjectDialog(QDialog):
             self.folder_edit.setText(selected)
             self._run_discovery()
 
-    def _run_discovery(self) -> None:
+    def _run_discovery(self) -> bool:
+        self._discovery = None
         dossier = self.folder_edit.text().strip()
         if not dossier:
             self.discovery_label.setText("Indiquez d'abord un dossier.")
-            return
+            return False
+        dossier = choose_project_scope(self, dossier)
+        if dossier is None:
+            self.discovery_label.setText("Choisissez le périmètre avant de découvrir le projet.")
+            return False
         try:
             found = self._vm.discover_project(dossier)
         except ProjectDiscoveryError as exc:
-            self._discovery = None
             self.discovery_label.setText(str(exc))
-            return
+            return False
+        self.folder_edit.setText(found.root_path)
         self._discovery = found
         if not self.name_edit.text().strip() or \
                 self.name_edit.text().strip() == Path(found.root_path).name:
@@ -164,22 +192,32 @@ class ProjectDialog(QDialog):
             lignes.append("Étiquettes déduites : " + ", ".join(found.tags))
         lignes.extend(f"⚠ {avertissement}" for avertissement in found.warnings)
         self.discovery_label.setText("\n".join(lignes))
+        return True
 
     def _on_save(self) -> None:
         a_un_emplacement = bool(self.folder_edit.text().strip()) or bool(
-            self._existing and self._existing.config_path)
+            self._existing and not self._existing.root_path and self._existing.config_path)
         if not self.name_edit.text().strip() or not a_un_emplacement:
             self.error_label.setText("Le nom du projet et le dossier sont obligatoires.")
             return
+        folder = self.folder_edit.text().strip()
+        old_folder = self._existing.root_path if self._existing else ""
+        if folder and not _same_folder(folder, old_folder):
+            if (self._discovery is None or not _same_folder(folder, self._discovery.root_path)) and not self._run_discovery():
+                self.error_label.setText("Vérifiez le nouveau dossier avant d'enregistrer.")
+                return
         self.error_label.setText("")
         self.accept()
 
     def get_values(self) -> dict[str, object]:
         tags = tuple(t.strip() for t in self.tags_edit.text().split(",") if t.strip())
-        config_path = self._existing.config_path if self._existing else ""
-        if not config_path and self._discovery and self._discovery.config_candidates:
-            config_path = self._discovery.config_candidates[0]
-        decouverte = self._discovery
+        folder = self.folder_edit.text().strip()
+        unchanged = self._existing is not None and (
+            _same_folder(folder, self._existing.root_path) or not folder and not self._existing.root_path)
+        config_path = self._existing.config_path if unchanged else ""
+        decouverte = self._discovery if self._discovery and _same_folder(folder, self._discovery.root_path) else None
+        if not config_path and decouverte and decouverte.config_candidates:
+            config_path = decouverte.config_candidates[0]
         return {
             "name": self.name_edit.text().strip(),
             "kind": self.kind.currentData(),

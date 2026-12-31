@@ -258,7 +258,8 @@ class ProjectStore:
             raise ProjectStoreError(f"Projet introuvable : {project_id}")
         old = records[idx]
         dossier = str(root_path or "").strip() or old.root_path
-        config = str(config_path or "").strip() or old.config_path
+        same_root = self._normalize_location(dossier) == self._normalize_location(old.root_path)
+        config = str(config_path or "").strip() or (old.config_path if same_root else "")
         if not dossier and not config:
             raise ProjectStoreError("Sélectionnez un dossier de projet.")
         norm_dossier = self._normalize_location(dossier)
@@ -277,9 +278,9 @@ class ProjectStore:
             owner=owner.strip() or old.owner,   # le responsable n'est plus édité : on le garde
             tags=tuple(t.strip() for t in tags if t.strip()),
             root_path=str(Path(dossier).expanduser()) if dossier else "",
-            git_branch=git_branch.strip() or old.git_branch,
-            git_commit=git_commit.strip() or old.git_commit,
-            git_remote=git_remote.strip() or old.git_remote,
+            git_branch=git_branch.strip() or (old.git_branch if same_root else ""),
+            git_commit=git_commit.strip() or (old.git_commit if same_root else ""),
+            git_remote=git_remote.strip() or (old.git_remote if same_root else ""),
             # Renaming or changing the kind must not lose the reference. A changed workspace
             # is different: do not attach the previous dossier's evidence without verification.
             coordination_id=old.coordination_id if (norm_dossier == self._normalize_location(old.root_path)

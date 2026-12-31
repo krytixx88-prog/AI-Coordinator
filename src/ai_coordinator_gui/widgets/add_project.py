@@ -27,6 +27,7 @@ from ..services.project_store import ProjectStoreError
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..workers import apart
+from .dialogs import choose_project_scope
 from .icons import pixmap
 
 TITLES = {"": "Ajouter un projet", "importer": "Importer un projet existant", "creer": "Créer un nouveau projet"}
@@ -305,10 +306,22 @@ class AddProjectDialog(QDialog):
 
     def discover(self) -> None:
         folder = self.import_folder.text().strip()
-        if not folder or (self._found is not None and Path(folder) == Path(self._found.root_path)):
+        if self._found is not None and folder and Path(folder) == Path(self._found.root_path):
             return
         proposed = self._found.name if self._found else ""
         self._found = None
+        self.summary.hide()
+        for button in (self.save_btn, self.analyse_btn):
+            button.setEnabled(False)
+        if not folder:
+            self._say("Indiquez un dossier de projet.")
+            return
+        chosen = choose_project_scope(self, folder)
+        if chosen is None:
+            self._say("Choisissez le périmètre avant d'ajouter le projet.")
+            return
+        folder = chosen
+
         def read() -> tuple:
             found = self._vm.discover_project(folder)
             return found, synthesis(found)
