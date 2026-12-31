@@ -250,6 +250,10 @@ class CoordinationReportsMixin:
 
             points.append(("Aucun contrôle n'a relu ce résultat.", "status_wait"))
 
+        elif vu.get("borne"):
+
+            points.append((f"Relu par {vu['agent']} : contrôle de portée limitée, niveau avancé non démontré.", "status_wait"))
+
         elif not vu["independant"]:
 
             points.append((f"Relu par {vu['agent']}, qui a aussi fait tout ou partie du travail : contrôle non indépendant.", "status_wait"))
@@ -432,9 +436,11 @@ class CoordinationReportsMixin:
 
         points = self.engine.reliability(run_id)
 
+        from orchestrator import advanced_independent_review
         return {"points": points, "resume": fiabilite.summary(points), "bloque": bool(fiabilite.locked(points)),
 
-                "independant": bool((run["review"] or {}).get("independent")), "attente": self.etat_controle(run_id)}
+                "independant": bool((run["review"] or {}).get("independent")),
+                "a_approfondir": not advanced_independent_review(run["review"]), "attente": self.etat_controle(run_id)}
 
 
 

@@ -83,3 +83,15 @@ def test_local_review_qualification_requires_all_pairs_and_real_evidence(bad):
     if bad == 'missing': results.pop()
     outcome=qualification_controle_borne(results,reelle=bad!='simulation',mxc=bad!='no_mxc',model='local',digest='a'*64)
     assert outcome['qualified'] is (bad=='none')
+
+def test_remote_sku_qualification_never_invents_digest_or_advanced_level():
+    from qualification.ressources import qualification_controle_externe
+    model='opencode/deepseek-v4.1-flash-free'
+    rows=[dict(r,model=model,model_digest=None) for r in _review_results()]
+    proof=qualification_controle_externe(rows,reelle=True,mxc=True,model=model)
+    assert proof['qualified'] and proof['advanced'] is False
+    rows[0]['model_digest']='a'*64
+    assert not qualification_controle_externe(rows,reelle=True,mxc=True,model=model)['qualified']
+    rows[0]['model_digest']=None
+    rows[1]['approved']=True
+    assert not qualification_controle_externe(rows,reelle=True,mxc=True,model=model)['qualified']

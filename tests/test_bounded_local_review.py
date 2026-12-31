@@ -193,3 +193,55 @@ def test_local_source_facts_include_only_referenced_test_source(scenario):
     facts=chain._bounded_test_sources(run)
     assert list(facts)==['S1'] and listed==['new:test_calc.py']
     assert 'assert add(2, 3) == 5' in facts['S1']
+
+def test_bounded_free_independent_controller_only_with_current_proof_and_authorized_writer(tmp_path, monkeypatch):
+    from agents import OpenCodeAgent, ECONOMY
+    from datetime import datetime
+    agent=OpenCodeAgent(executable='fake.exe')
+    writer=OllamaAgent('qwen2.5-coder:7b')
+    monkeypatch.setattr(writer,'verified_bounded_writers',lambda names: {'qwen2.5-coder:7b':'qualified'} if names==['qwen2.5-coder:7b'] else {})
+    pool=AgentPool(tmp_path/'settings.json',[writer,agent])
+    pool.set_enabled('opencode',True); pool.set_enabled('ollama',True)
+    monkeypatch.setattr(pool,'status',lambda _:AgentStatus('ready','fake'))
+    import agents
+    monkeypatch.setattr(agents.time,'time',lambda:datetime.fromisoformat('2026-12-31T16:10:00+00:00').timestamp())
+    makers=[{'agent':'ollama','model':'qwen2.5-coder:7b'}]
+    choice=pool.bounded_independent_review(makers)
+    assert choice and choice.agent.id=='opencode' and choice.agent.model=='opencode/deepseek-v4.1-flash-free'
+    assert choice.level==ECONOMY and ADVANCED not in choice.agent.levels()
+    assert pool.bounded_independent_review(makers+[{ 'agent':'opencode','model':agent.model}]) is None
+    assert pool.bounded_independent_review([{'agent':'ollama','model':'unknown'}]) is None
+    pool.set_enabled('opencode',False)
+    assert pool.bounded_independent_review(makers) is None
+    pool.set_enabled('opencode',True)
+    monkeypatch.setattr(agent,'withdrawn',{agent.model})
+    assert pool.bounded_independent_review(makers) is None
+    monkeypatch.setattr(agent,'withdrawn',set())
+    monkeypatch.setattr(agents.time,'time',lambda:datetime.fromisoformat('2027-01-08T00:00:00+00:00').timestamp())
+    assert pool.bounded_independent_review(makers) is None
+
+
+def test_independent_bounded_does_not_claim_advanced_or_allow_integration_without_reserve(world):
+    from orchestrator import INDEPENDENT_BOUNDED_RESERVE, advanced_independent_review
+    from test_orchestrator import Scripted, good, sh
+    chain, run_id=world(Scripted('dev',build=good),Scripted('reviewer'))
+    assert chain.execute(run_id)=='delivered'
+    run=world.runs.run(run_id)
+    review=dict(run['review'],bounded_independent=True,independent=True,required_level=ADVANCED,effective_level=1)
+    world.runs.update_run(run_id,review=review)
+    assert not advanced_independent_review(review)
+    before=sh(world.root,'rev-parse','HEAD')
+    assert chain.awaited(run_id)==[INDEPENDENT_BOUNDED_RESERVE]
+    with pytest.raises(ValueError,match='accord'):
+        chain.integrate(run_id)
+    assert sh(world.root,'rev-parse','HEAD')==before
+    chain.accept_reserves(run_id,[INDEPENDENT_BOUNDED_RESERVE])
+    chain.integrate(run_id)
+    assert sh(world.root,'rev-parse','HEAD')==run['head_sha']
+
+def test_bounded_control_is_not_a_proof_without_reserve(scenario):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    _,run,_,_=scenario
+    run['review']={'commit':'new','verdict':'approved','criteria':[{'status':'met'}],'independent':True,'bounded_independent':True}
+    stub=SimpleNamespace(_echecs=lambda _: (True,[]))
+    assert CoordinationService._proven(stub,run)=='à vérifier'

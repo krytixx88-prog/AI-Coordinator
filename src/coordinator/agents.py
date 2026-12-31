@@ -1474,6 +1474,25 @@ class OpenCodeAgent(Agent):
     blind = True             # its limit is only known from a refusal: the pool keeps the date given
     label, provider, access, note, can_write, subscription, models, advanced = described('opencode')
 
+    # Six paired synthetic controls under MXC on 31/12/2026, 6/6 with
+    # all seeded defects found, zero cost. A remote SKU has no local digest:
+    # expire the narrow evidence and never promote the declared model level.
+    BOUNDED_CONTROL_PROOF = {'model': 'opencode/deepseek-v4.1-flash-free',
+                             'passed': 6, 'total': 6, 'cost': 0,
+                             'verified_at': '2026-12-31T16:01:19Z',
+                             'valid_until': '2027-01-07T16:01:19+00:00'}
+
+    def bounded_review_variant(self):
+        proof = self.BOUNDED_CONTROL_PROOF
+        model = proof['model']
+        if (self.subscription is not False or proof['passed'] != proof['total'] or proof['total'] != 6
+                or proof['cost'] != 0 or time.time() >= datetime.fromisoformat(proof['valid_until']).timestamp()
+                or not model.endswith('-free') or model not in {m.name for m in self.models}
+                or model in getattr(self, 'withdrawn', set())):
+            return None
+        candidate = self.using(model)
+        return candidate if candidate.model == model else None
+
     def __init__(self, executable=None, model=None):
         self.model = model or self.models[0].name
         if not all(name.endswith('-free') for name in (self.model, *(m.name for m in self.models))):
@@ -2214,6 +2233,22 @@ class AgentPool:
                            f'pour une écriture bornée à contrôler ; {detail}')
                     return Choice(fallback.agent, fallback.level, why), True
         return None, False
+
+    def bounded_independent_review(self, makers):
+        # Only known local authors, an enabled distinct/free provider, current
+        # proof and current availability. The provider keeps its declared level.
+        writer, agent = self.agents.get('ollama'), self.agents.get('opencode')
+        if (not isinstance(writer, OllamaAgent) or not isinstance(agent, OpenCodeAgent)
+                or not makers or any(s.get('agent') != writer.id for s in makers)
+                or agent not in self.eligible(level=ECONOMY, gratuit='exigence', strict_level=True)):
+            return None
+        if not writer.verified_bounded_writers([s.get('model') for s in makers]):
+            return None
+        if not self.status(agent.id).ready:
+            return None
+        variant = agent.bounded_review_variant()
+        return (Choice(variant, ECONOMY, 'Contrôle indépendant borné : SKU gratuit éprouvé 6/6 sur corpus synthétique, '
+                       'niveau avancé indisponible') if variant else None)
 
     def bounded_local_review(self, makers):
         # Only an enabled, available, genuinely local Ollama adapter can

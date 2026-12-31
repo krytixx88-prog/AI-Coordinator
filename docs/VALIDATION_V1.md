@@ -495,3 +495,45 @@ hors Git. Pas d'appel cloud ni de coût lors de ces essais.
 
 Contrôles logiciels : 124 tests ciblés, 19 tests du banc de qualification,
 52 recontrôles ciblés après les derniers ajustements ; tous réussis.
+
+#### Contrôle indépendant borné gratuit et contre-épreuves (31/12, 17h10)
+
+L'autorisation de Guillaume du 31/12 permet l'essai des ressources gratuites
+disponibles, sur des projets de démonstration isolés, sans dépense.
+OpenCode a confirmé l'offre gratuite du SKU DeepSeek V4.1 Flash Free ; son
+quota exact n'est pas communiqué. Six appels bornés sur corpus apparié
+ont donné 6/6 au sens strict : trois réalisations correctes reconnues et
+trois défauts semés démontrés, zéro coût constaté. Ni l'identité distante
+du SKU ni cette petite qualification ne prouve une compétence avancée.
+Le résultat est daté et périme le 07/01/2027 ; nouvelle qualification
+nécessaire ensuite. Pas de promotion générale du modèle.
+
+Sélection : après indisponibilité du contrôle avancé, uniquement pour une
+réparation ordinaire bornée déjà reproduite et testée avec succès, un
+auteur Ollama à révision reconnue peut être relu par ce contrôleur
+indépendant gratuit, autorisé et disponible, sous réserve explicite. Le
+niveau effectif reste économique, la relecture bornée n'est pas un contrôle
+avancé ni un résultat G3 acquis. Maintien du verrou d'intégration et de
+la possibilité d'approfondissement.
+
+Preuve réelle : la mission fictive 9c351f3e déjà réalisée par Qwen 7B
+et testée (commit 204accbb6b38e8d5e139f730aa8f0367673abe70) a reçu
+un contrôle indépendant DeepSeek en 7,53 s, coût nul, deux critères
+atteints (preuve mécanique du test et citation du code). Livrée sur
+sa branche privée, origine intacte, intégration refusée sans acceptation
+explicite de la réserve. Ce cas montre une livraison modeste sans
+Claude ni Codex ; pas une démonstration complète Q-A à Q-I.
+
+Contre-épreuve déterministe de ce même résultat sous MXC, via les
+primitives de défauts semés existantes : 3 copies mutées séparément.
+La soustraction et la multiplication sont détectées par les tests
+existants ; le défaut de la valeur zéro ne l'est pas (2/3). Un oracle
+complémentaire de cas limites réussit sur le commit livré et détecte
+les 3 mutations (3/3). La couverture logique est donc un levier
+complémentaire de fiabilité, pas un score global ni une preuve exhaustive.
+Aucun fichier initial modifié.
+
+Contrôle de non-régression du raccordement : 104 tests ciblés puis
+511 tests complémentaires et 3 tests IHM réussis ; banc reproductible
+dans qualification.controle_local (explicitement --run-live et SKU
+gratuit, pas de promotion automatique). Rapports bruts hors dépôt.

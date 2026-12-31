@@ -50,6 +50,19 @@ from ai_coordinator.executor.runner import run_allowlisted_command
 MAX_CORRECTIONS = 2
 LOCAL_REVIEW_RESERVE = ("Contrôle local borné par un second modèle ; aucun contrôle avancé indépendant. "
                         "Les tests réussis constituent la preuve principale.")
+INDEPENDENT_BOUNDED_RESERVE = ("Contrôle indépendant de portée bornée par un modèle gratuit qualifié sur un corpus limité ; "
+                               "le niveau avancé reste non démontré. Les tests constituent la preuve principale.")
+
+
+def bounded_control_reserves(review):
+    review = review or {}
+    return ([LOCAL_REVIEW_RESERVE] if review.get('local_bounded') else
+            [INDEPENDENT_BOUNDED_RESERVE] if review.get('bounded_independent') else [])
+
+
+def advanced_independent_review(review):
+    return bool(review and review.get('independent') and not bounded_control_reserves(review))
+
 
 
 @dataclass(frozen=True)
@@ -4513,15 +4526,20 @@ class Orchestrator:
             self.runs.event(run_id, 'Contrôle au niveau économique : aucune IA autorisée de niveau courant n’est '
                                     'disponible, et le travail est modeste, non sensible et vérifié par ses tests.')
         fixed_review = None
+        bounded_independent = False
         local_criteria, machine_criteria = [], []
         if (not other and level == ADVANCED and self._bounded_review_scope(run, payload, makers)
                 and self.pool.select(level=ADVANCED, gratuit=voeu, strict_level=True) is None):
             local_criteria, machine_criteria = bounded_mechanical_criteria(payload['acceptance'],
                 (run['tests'] or {}).get('results', []))
-            fixed_review = self.pool.bounded_local_review(makers) if local_criteria else None
+            if local_criteria and voeu == 'exigence':
+                fixed_review = self.pool.bounded_independent_review(makers)
+                bounded_independent = fixed_review is not None
+            if fixed_review is None and local_criteria:
+                fixed_review = self.pool.bounded_local_review(makers)
             if fixed_review is not None:
-                level = STANDARD
-                self.runs.event(run_id, LOCAL_REVIEW_RESERVE)
+                level = fixed_review.level
+                self.runs.event(run_id, INDEPENDENT_BOUNDED_RESERVE if bounded_independent else LOCAL_REVIEW_RESERVE)
             else:
                 self.runs.event(run_id, 'Aucun second modèle local qualifié pour la relecture bornée. '
                                        'Le résultat testé est conservé sans validation avancée.')
@@ -4537,7 +4555,10 @@ class Orchestrator:
                                                (run['tests'] or {}).get('results'))
             local_facts.update(self._bounded_test_sources(run))
             review_schema = bounded_review_schema(local_criteria, local_facts)
-            prompt = BOUNDED_REVIEW_RULES + self._brief(
+            rules = (BOUNDED_REVIEW_RULES.replace('le second modèle local, pas un contrôleur avancé indépendant',
+                         "un second agent indépendant de l'auteur, à portée bornée et non avancée", 1)
+                     if bounded_independent else BOUNDED_REVIEW_RULES)
+            prompt = rules + self._brief(
                 payload, demande=self._wish(run), referentiel=self._reference(run_id),
                 criteres={f'C{i}': c for i, c in enumerate(local_criteria, 1)},
                 preuves_tests=machine_criteria, faits=local_facts, alertes=self._alerts(run))
@@ -4574,8 +4595,8 @@ class Orchestrator:
                       'other_model': (fixed_review is not None or bool(agent.models)) and all(
                           (s['agent'], s['model']) != (agent.id, agent.model or '') for s in makers)}
             if fixed_review is not None:
-                if (agent.key != fixed_review.agent.key or review['independent'] or not review['other_model']
-                        or (result.model and result.model != agent.model)
+                if (agent.key != fixed_review.agent.key or review['independent'] is not bounded_independent
+                        or not review['other_model'] or (result.model and result.model != agent.model)
                         or data['verdict'] != 'approved' or review['verdict'] != 'approved'
                         or any(i['severity'] == 'blocking' for i in data['issues'])
                         or any(c['status'] != 'met' for c in review['criteria'])
@@ -4586,8 +4607,8 @@ class Orchestrator:
                                     + clip(review.get('summary', '') + ' ' + diagnostic, 500),
                                     waiting={'level': ADVANCED, 'write': False, 'strict_level': True,
                                              **({'gratuit': voeu} if voeu == 'exigence' else {})})
-                review.update(local_bounded=True, required_level=ADVANCED, effective_level=STANDARD,
-                              model=agent.model)
+                review.update(required_level=ADVANCED, effective_level=level, model=agent.model,
+                              **({'bounded_independent': True} if bounded_independent else {'local_bounded': True}))
 
             self.runs.update_run(run_id, review=review, controls=[*self._controls(run), {
                 'commit': run['head_sha'], 'agent': agent.id, 'verdict': review['verdict'], 'constats': [
@@ -4597,8 +4618,7 @@ class Orchestrator:
             unverified = sum(c['status'] != 'met' for c in review['criteria'])
             lines = ([f'{unverified} critère(s) sans validation.', review['summary']]
                      if unverified else [review['summary']])
-            if review.get('local_bounded'):
-                lines.append(LOCAL_REVIEW_RESERVE)
+            lines.extend(bounded_control_reserves(review))
             if not review['independent'] and review['other_model']:
                 lines.append(f'Relecture par un autre modèle du même fournisseur ({agent.model or "par défaut"}) : regard '
                              'différent, mais pas indépendant.')
@@ -5035,7 +5055,7 @@ class Orchestrator:
     def reserves(self, run):
         """(what the user may accept, what stays locked whatever they decide) for the version of this run."""
         found = self._objections(run)
-        local = [LOCAL_REVIEW_RESERVE] if (run['review'] or {}).get('local_bounded') else []
+        local = bounded_control_reserves(run['review'])
         return ([text for text, grave in found if not grave] + local,
                 self._forbidden(run) + self._failures(run) + self._incomplete(run) + [text for text, grave in found if grave])
 
@@ -5295,8 +5315,8 @@ class Orchestrator:
             unverified = sum(c['status'] != 'met' for c in (run['review'] or {}).get('criteria', []))
             message = (where
                        if changed else 'Analyse terminée. Aucun fichier modifié.')
-            if (run['review'] or {}).get('local_bounded'):
-                message += ' ' + LOCAL_REVIEW_RESERVE
+            for reservation in bounded_control_reserves(run['review']):
+                message += ' ' + reservation
             if unverified:
                 message += f' Attention : {unverified} critère(s) sans validation (détails dans le rapport).'
             self.runs.update_step(step['id'], detail={'text': message})
@@ -5828,8 +5848,8 @@ class Orchestrator:
                   'Contrôle indépendant.' if review.get('independent') else
                   'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
                   'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
-        if review.get('local_bounded'):
-            lines += [f"**Réserve :** {LOCAL_REVIEW_RESERVE} Modèle : {review.get('model', '')}.", '']
+        for reservation in bounded_control_reserves(review):
+            lines += [f"**Réserve :** {reservation} Modèle : {review.get('model', '')}.", '']
         found = sorted(review.get('issues', []), key=lambda i: i['severity'] != 'blocking')
         if found:
             lines += ['### Points relevés', ''] + [
@@ -6041,7 +6061,7 @@ def _record_verified_episode(run, step):
     if (run.get('state') != 'delivered' or not step or step.get('state') != 'completed'
             or not head or head == run.get('base_sha') or tests.get('commit') != head
             or review.get('commit') != head or review.get('verdict') != 'approved'
-            or review.get('independent') is not True or not review.get('agent')
+            or not advanced_independent_review(review) or not review.get('agent')
             or not step.get('agent') or step['agent'] == review['agent']
             or any(c.get('status') != 'met' for c in review.get('criteria', []))
             or any(i.get('severity') == 'blocking' for i in review.get('issues', []))):

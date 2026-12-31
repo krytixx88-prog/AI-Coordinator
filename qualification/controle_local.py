@@ -1,27 +1,43 @@
 """Banc synthétique reproductible du contrôle local borné, jamais une promotion automatique."""
 import argparse,json,sys,time,subprocess,difflib,urllib.request
 from pathlib import Path
-from agents import OllamaAgent, appel_autorise, READ
+from agents import OllamaAgent, OpenCodeAgent, appel_autorise, READ
 from orchestrator import bounded_review_schema,bounded_review_facts,bounded_review_assessment,bounded_mechanical_criteria,BOUNDED_REVIEW_RULES
-from qualification.ressources import qualification_controle_borne
+from qualification.ressources import qualification_controle_borne, qualification_controle_externe
 import mxc
 
 def main():
-    parser=argparse.ArgumentParser(description='Qualification bornée d’un seul modèle Ollama local ; aucun appel par défaut.')
+    parser=argparse.ArgumentParser(description='Qualification bornée d’un seul modèle gratuit explicite ; aucun appel par défaut.')
     parser.add_argument('--run-live',action='store_true')
-    parser.add_argument('--model',choices=['qwen2.5-coder:7b','qwen3.5:9b'],required=True)
+    parser.add_argument('--model',choices=['qwen2.5-coder:7b','qwen3.5:9b','opencode/deepseek-v4.1-flash-free'],required=True)
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
     if not args.run_live:
         parser.exit(0,'Qualification non lancée : --run-live explicitement requis.\n')
     if not mxc.enabled() or not mxc.engine().is_file():
         parser.error('MXC requis')
-    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open('http://127.0.0.1:11434/api/tags',timeout=3) as response:
-        installed={m.get('name'):m.get('digest') for m in json.load(response).get('models',[])}
-    digest=installed.get(args.model)
-    if digest != OllamaAgent.BOUNDED_REVIEW_DIGESTS.get(args.model):
-        parser.error('Révision exacte du modèle non reconnue : aucune qualification revendiquée.')
+    external=args.model.startswith('opencode/')
+    if external:
+        agent=OpenCodeAgent(model=args.model)
+        state=agent.status()
+        if (agent.subscription is not False or not args.model.endswith('-free') or not state.ready
+                or (state.used is not None and state.used >= .7)):
+            parser.error('SKU gratuit indisponible ou seuil de quota atteint.')
+        digest=None
+        quota=state.quota
+    else:
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open('http://127.0.0.1:11434/api/tags',timeout=3) as response:
+            installed={m.get('name'):m.get('digest') for m in json.load(response).get('models',[])}
+        digest=installed.get(args.model)
+        if digest != OllamaAgent.BOUNDED_REVIEW_DIGESTS.get(args.model):
+            parser.error('Révision exacte du modèle non reconnue : aucune qualification revendiquée.')
+        agent=OllamaAgent(args.model)
+        quota='Sans quota local'
+    def qualify(results):
+        if external:
+            return qualification_controle_externe(results,reelle=True,mxc=mxc.enabled(),model=agent.model)
+        return qualification_controle_borne(results,reelle=True,mxc=mxc.enabled(),model=agent.model,digest=digest)
     root=args.output.resolve().parent / ('banc-controle-borne-'+str(time.time_ns()))
     root.mkdir(parents=True,exist_ok=False)
 
@@ -49,7 +65,6 @@ def main():
      'Retourner vrai exactement lorsque n est compris entre zéro et m, bornes incluses.'),
     ]
     results=[]
-    agent=OllamaAgent(args.model)
     for name,base,good,bad,assertions,oracle,criterion in cases:
         for variant,code in [('correct',good),('defect',bad)]:
             here=root/(name+'-'+variant);here.mkdir(exist_ok=True)
@@ -91,11 +106,15 @@ def main():
                 record.update(approved=review is not None, correct=(review is not None)==(variant=='correct'), data=res.data, reasons=reasons,
                               model=res.model,model_digest=digest,detected=bool(detected),cost=res.cost,duration_s=time.time()-start)
             except Exception as exc:
-                record.update(error=type(exc).__name__+': '+str(exc),correct=False,duration_s=time.time()-start)
+                record.update(error=type(exc).__name__+': '+str(exc),kind=getattr(exc,'kind',None),correct=False,duration_s=time.time()-start)
             results.append(record)
-            args.output.write_text(json.dumps({'model':agent.model,'model_digest':digest,'mxc':mxc.enabled(),'results':results,'qualification':qualification_controle_borne(results,reelle=True,mxc=mxc.enabled(),model=agent.model,digest=digest)},ensure_ascii=False,indent=2),encoding='utf-8')
+            args.output.write_text(json.dumps({'model':agent.model,'model_digest':digest,'mxc':mxc.enabled(),'quota':quota,
+                                               'results':results,'qualification':qualify(results)},ensure_ascii=False,indent=2),encoding='utf-8')
+            if external and (record.get('kind') in ('cost','quota','auth','unavailable') or ('cost' in record and record['cost']!=0)):
+                print('ARRÊT : limite fournisseur ou coût non nul.',flush=True)
+                return
             print(name,variant,record.get('approved'),record.get('correct'),record.get('reasons',record.get('error')),flush=True)
-    print(qualification_controle_borne(results,reelle=True,mxc=mxc.enabled(),model=agent.model,digest=digest),flush=True)
+    print(qualify(results),flush=True)
     print('SCORE',sum(r['correct'] for r in results),'/',len(results),'COUT',sum(r.get('cost') or 0 for r in results),flush=True)
 
 if __name__ == "__main__":

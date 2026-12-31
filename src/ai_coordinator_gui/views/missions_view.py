@@ -674,7 +674,7 @@ class MissionsView(QWidget):
                  "force": state == "attention",
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
-                 "deepen": bool(delivered and trust and not trust["independant"]),
+                 "deepen": bool(delivered and trust and trust.get("a_approfondir", not trust["independant"])),
                  "publish": bool(delivered and not sent
                                  and service.a_un_distant(run["root"])),
                  "integrate": delivered and not joined}

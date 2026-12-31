@@ -469,24 +469,31 @@ class OllamaAgent(Agent):
     # No exact revision has yet passed the paired correct/seeded-defect corpus.
     BOUNDED_REVIEW_CONTROL_DIGESTS = frozenset()
 
-    def bounded_review_model(self, writers):
-        # Same model under another name is not a second model; a changed
-        # model revision must be qualified again, not trusted by its tag.
-        if not self.BOUNDED_REVIEW_CONTROL_DIGESTS:
-            return None
+    def verified_bounded_writers(self, writers):
+        # Exact local revisions only. The caller must not infer advanced review
+        # competence from the basic-stage qualification of the writers.
         import urllib.request
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
                 installed = {m.get('name'): m.get('digest') for m in json.load(answer).get('models', [])}
         except (OSError, ValueError, TypeError, AttributeError):
-            return None
+            return {}
         known = {name: digest for name, digest in self.BOUNDED_REVIEW_DIGESTS.items()
                  if installed.get(name) == digest}
-        if not writers or any(name not in known for name in writers):
+        return known if writers and all(name in known for name in writers) else {}
+
+    def bounded_review_model(self, writers):
+        # Same model under another name is not a second model; a changed
+        # model revision must be qualified again, not trusted by its tag.
+        if not self.BOUNDED_REVIEW_CONTROL_DIGESTS:
+            return None
+        known = self.verified_bounded_writers(writers)
+        if not known:
             return None
         used = {known[name] for name in writers}
-        return next((self.using(name) for name, digest in known.items() if digest not in used and digest in self.BOUNDED_REVIEW_CONTROL_DIGESTS), None)
+        return next((self.using(name) for name, digest in known.items()
+                     if digest not in used and digest in self.BOUNDED_REVIEW_CONTROL_DIGESTS), None)
 
     def offers(self):
 

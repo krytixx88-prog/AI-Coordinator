@@ -1335,7 +1335,8 @@ class CoordinationService(CoordinationReportsMixin):
         if not isinstance(criteria, list) or not isinstance(results, list):
             return "à vérifier"
         real = [t for t in results if isinstance(t, dict) and not t.get("tool")]
-        clean = (run.get("head_sha") and tests.get("commit") == review.get("commit") == run["head_sha"]
+        from orchestrator import bounded_control_reserves
+        clean = (not bounded_control_reserves(review) and run.get("head_sha") and tests.get("commit") == review.get("commit") == run["head_sha"]
                  and review.get("verdict") == "approved" and real and all(isinstance(c, dict) and c.get("status") == "met" for c in criteria)
                  and self._echecs(run)[0])
         return "prouvé" if clean else "à vérifier"
@@ -2600,7 +2601,8 @@ class CoordinationService(CoordinationReportsMixin):
 
     def etat_controle(self, run_id: str) -> str:
         """Où en est le contrôle indépendant, en une phrase ; vide s'il est fait."""
-        if (self.runs.run(run_id)["review"] or {}).get("independent"):
+        from orchestrator import advanced_independent_review
+        if advanced_independent_review(self.runs.run(run_id)["review"]):
             return ""
         at, offer = self.planned_control(run_id), self.control_offer(run_id)
         dit = lambda t: f"le {time.strftime('%d/%m à %H:%M', time.localtime(t))}"
@@ -2617,8 +2619,11 @@ class CoordinationService(CoordinationReportsMixin):
     def mise_en_garde(self, run: dict) -> str:
         """À lire avant d'accepter un résultat que personne d'autre n'a contrôlé en entier ; vide sinon."""
         review = run["review"] or {}
-        if review.get("independent") or run["head_sha"] == run["base_sha"]:
+        from orchestrator import advanced_independent_review, bounded_control_reserves
+        if advanced_independent_review(review) or run["head_sha"] == run["base_sha"]:
             return ""
+        if reservations := bounded_control_reserves(review):
+            return "\n\nAttention : " + " ".join(reservations)
         ready = self.engine.independent(run["id"])[0]
         return ("\n\nAttention : le contrôle n'est pas indépendant, une IA a relu son propre travail."
                 + (f" {ready[0].label} peut la relire maintenant : « Approfondir le contrôle »." if ready else ""))
@@ -2642,7 +2647,8 @@ class CoordinationService(CoordinationReportsMixin):
                 run = self.runs.run(run_id)
             except (KeyError, ValueError):
                 run = None
-            if run is None or run["state"] != "delivered" or (run["review"] or {}).get("independent"):
+            from orchestrator import advanced_independent_review
+            if run is None or run["state"] != "delivered" or advanced_independent_review(run["review"]):
                 self.plan_control(run_id, None)
                 continue
             if plan["essais"] >= self.MAX_CONTROLES:   # coupé à chaque fois : on n'insiste pas en silence
@@ -2812,7 +2818,7 @@ class CoordinationService(CoordinationReportsMixin):
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""
-        from orchestrator import launched, verification_finished
+        from orchestrator import launched, verification_finished, bounded_control_reserves
 
         review = run["review"] or {}
         results = [r for r in (run["tests"] or {}).get("results") or [] if launched(r)]
@@ -2823,7 +2829,8 @@ class CoordinationService(CoordinationReportsMixin):
                 "bloquants": sum(i["severity"] == "blocking" for i in issues), "remarques": [i for i in issues if i["severity"] != "blocking"],
                 "graves": [i for i in issues if i["severity"] == "blocking"], "resume": review.get("summary", ""),
                 "remplis": [c for c in criteres if c["status"] == "met"], "ouverts": [c for c in criteres if c["status"] != "met"],
-                "independant": review.get("independent"), "agent": self.agent_label(review["agent"]) if review.get("agent") else ""}
+                "independant": review.get("independent"), "borne": bool(bounded_control_reserves(review)),
+                "agent": self.agent_label(review["agent"]) if review.get("agent") else ""}
 
     @staticmethod
     def verification(run: dict, result: dict) -> str:
