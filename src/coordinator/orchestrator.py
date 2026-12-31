@@ -48,6 +48,8 @@ from ai_coordinator.executor.report import redact_secrets
 from ai_coordinator.executor.runner import run_allowlisted_command
 
 MAX_CORRECTIONS = 2
+LOCAL_REVIEW_RESERVE = ("Contrôle local borné par un second modèle ; aucun contrôle avancé indépendant. "
+                        "Les tests réussis constituent la preuve principale.")
 
 
 @dataclass(frozen=True)
@@ -2796,7 +2798,7 @@ class Orchestrator:
 
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
              level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None,
-             light=False, local_files=()):
+             light=False, local_files=(), fixed_review=None):
         """Call each eligible agent, or lighter model, at most once; never wait on a failed provider.
 
         A plan, an account or an outage rules the whole agent out; unusable work only rules out
@@ -2826,7 +2828,10 @@ class Orchestrator:
                 raise Stopped
             used_local_fb = False
             try:
-                if coordinator and not failures:
+                if fixed_review is not None:
+                    # No fallback to the author, another provider or a higher-cost call.
+                    choice = fixed_review if not failures and not out else None
+                elif coordinator and not failures:
                     choice = self.pool.lead(gratuit=voeu, level=level)
                 else:
                     ask = lambda *away: self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer,
@@ -2847,7 +2852,7 @@ class Orchestrator:
                     raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
                                     waiting=needed) from None
             allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
-            if allow_local_fb and choice is None and level > ECONOMY and not kept and ('quota' in kinds or 'unavailable' in kinds) and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
+            if fixed_review is None and allow_local_fb and choice is None and level > ECONOMY and not kept and ('quota' in kinds or 'unavailable' in kinds) and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
                 fb_choice, used_local_fb = self.pool.select_with_local_fallback(
                     level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu,
                     allow_lower=allow_lower, **strict
@@ -4286,6 +4291,49 @@ class Orchestrator:
                      if a.id not in builders and self.pool.status(a.id).ready]
         return tuple(strangers) if builders and len(strangers) == 1 else ()
 
+    def _bounded_review_scope(self, run, payload, makers):
+        # Fail closed: one ordinary regression repair with existing tests,
+        # exact test evidence, a small actual diff, and no test edits.
+        if (not light_review(run, makers) or len(run.get('plan') or []) != 1
+                or not 1 <= len(payload.get('acceptance') or []) <= 3
+                or SENSITIVE.search(self._wish(run) + ' ' + ' '.join(payload['acceptance']))):
+            return False
+        results = (run.get('tests') or {}).get('results', [])
+        if (not results or any(r.get('tool') or r.get('status') != 'passed'
+                    or not _light_test_proof(r) or not verification_finished(r) for r in results)
+                or not any(b.get('status') == 'failed' and b.get('failed') and not b.get('enceinte')
+                           and b.get('command') in {r['command'] for r in results}
+                           for b in run.get('baseline') or [])):
+            return False
+        repo = self._repo(run['id'])
+        rows = self._git(repo, 'diff', '--numstat', '--no-renames',
+                         run['base_sha'], run['head_sha'], '--').splitlines()
+        names = self._git(repo, 'diff', '--name-status', '--no-renames',
+                          run['base_sha'], run['head_sha'], '--').splitlines()
+        if not 1 <= len(rows) <= 2 or len(names) != len(rows):
+            return False
+        changed = []
+        total = 0
+        for row, name in zip(rows, names):
+            parts = row.split('	')
+            if len(parts) != 3 or not all(n.isdigit() for n in parts[:2]) or name != 'M	' + parts[2]:
+                return False
+            path = parts[2]
+            if (PurePosixPath(path).suffix not in ('.py', '.js', '.ts', '.java', '.cs')
+                    or any(p.lower().startswith('test') or p.lower().endswith(('_test.py', '.test.js', '.test.ts'))
+                           or p.lower() in ('conftest.py', 'setup.py', 'sitecustomize.py', 'usercustomize.py',
+                                           'build.js', 'install.js', '__init__.py')
+                           for p in PurePosixPath(path).parts)
+                    or not bounded_local_files({'difficulty': 'standard', 'changes_files': True,
+                            'title': '', 'instructions': '', 'files': [path]}, tested=True)):
+                return False
+            changed.append(path)
+            total += sum(map(int, parts[:2]))
+        diff = self._git(repo, 'diff', '--unified=0', run['base_sha'], run['head_sha'], '--', *changed)
+        return bool(0 < total <= 40 and len(diff) <= 5000 and not SENSITIVE.search(diff) and not PROTECTION.search(diff)
+                    and not re.search(r'\b(?:subprocess|exec|eval|socket|rmtree|unlink|chmod|chown|os\.system)\b|(?:old|new) mode', diff, re.I)
+                    and all(not (s.get('detail') or {}).get('unplanned') for s in makers))
+
     def _review(self, run_id, payload, control, *, other=False):
         """``other``: asked again after delivery, only of somebody who built none of it."""
         run = self.runs.run(run_id)
@@ -4322,25 +4370,69 @@ class Orchestrator:
             level = ECONOMY      # said below: never silent, never for sensitive, untested or corrected work
             self.runs.event(run_id, 'Contrôle au niveau économique : aucune IA autorisée de niveau courant n’est '
                                     'disponible, et le travail est modeste, non sensible et vérifié par ses tests.')
+        fixed_review = None
+        if (not other and level == ADVANCED and self._bounded_review_scope(run, payload, makers)
+                and self.pool.select(level=ADVANCED, gratuit=voeu, strict_level=True) is None):
+            fixed_review = self.pool.bounded_local_review(makers)
+            if fixed_review is not None:
+                level = STANDARD
+                self.runs.event(run_id, LOCAL_REVIEW_RESERVE)
         prompt = REVIEW_RULES + self._brief(
             payload, demande=self._wish(run), referentiel=self._reference(run_id), difference=self._diff(run), **self._past(run),
             alertes=self._alerts(run), tests_avant=brief_results(run['baseline']),
             tests_apres=brief_results((run['tests'] or {}).get('results')),
             resumes=[(s['detail'] or {}).get('text', '') for s in steps if s['lot'] is not None])
+        review_schema = REVIEW_SCHEMA
+        if fixed_review is not None:
+            # Constrain the representation, not the verdict or evidence.
+            # The latter must still be found by the reviewer and checked below.
+            review_schema = deepcopy(REVIEW_SCHEMA)
+            criteria_schema = review_schema['properties']['criteria']
+            criteria_schema['items']['properties']['criterion']['enum'] = list(payload['acceptance'])
+            criteria_schema.update(minItems=len(payload['acceptance']), maxItems=len(payload['acceptance']))
+            prompt = ("Avis local complémentaire, NON indépendant. Ne prétends pas avoir exécuté les tests. "
+                      "Examine le diff réel et les résultats enregistrés. Pour chaque critère exact, "
+                      "donne son statut honnêtement et cite les preuves, sans reformuler le critère. "
+                      "Ne donne pas un avis favorable si une preuve manque.\n\n"
+                      + prompt.replace("en toute indépendance.", "comme second modèle local, sans indépendance avancée.", 1))
         # Everybody wrote something: at least, not whoever wrote last.
         final = next((s['agent'] for s in reversed(makers) if s['kind'] == 'correction'), makers[-1]['agent'] if makers else '')
         elder = next((a.id for a in self.pool.eligible(level=level, strict_level=True) if a.id in builders and a.id != final), '')
         with self._running(step):
-            agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control, prefer=elder,
-                                      schema=REVIEW_SCHEMA, avoid=tuple(builders), level=level,
-                                      exclude=tuple(builders) if other else (), light=not other and light_review(run, makers))
+            try:
+                agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control, prefer=elder,
+                                          schema=review_schema, avoid=tuple(builders), level=level,
+                                          exclude=tuple(builders) if other else (), light=not other and light_review(run, makers),
+                                          **({'fixed_review': fixed_review} if fixed_review is not None else {}))
+            except Suspended as exc:
+                if fixed_review is None:
+                    raise
+                raise Suspended('Relecture locale indisponible ou refusée ; le contrôle avancé reste requis. ' + str(exc),
+                                waiting={'level': ADVANCED, 'write': False, 'strict_level': True,
+                                         **({'gratuit': voeu} if voeu == 'exigence' else {})}) from None
             if said := self._dit_du_controle(self._voeu(run)[0], agent, builders, level):
                 self.runs.event(run_id, said)
             self._reset(self._repo(run_id), run['head_sha'])
             review = {**self._sound(run_id, result.data, payload), 'commit': run['head_sha'], 'agent': agent.id,
                       'independent': agent.id not in builders,
-                      'other_model': bool(agent.models) and all(
+                      'other_model': (fixed_review is not None or bool(agent.models)) and all(
                           (s['agent'], s['model']) != (agent.id, agent.model or '') for s in makers)}
+            if fixed_review is not None:
+                if (agent.key != fixed_review.agent.key or review['independent'] or not review['other_model']
+                        or (result.model and result.model != agent.model)
+                        or result.data['verdict'] != 'approved' or review['verdict'] != 'approved'
+                        or any(i['severity'] == 'blocking' for i in result.data['issues'])
+                        or any(c['status'] != 'met' for c in review['criteria'])
+                        or review.get('criteria_unmatched') or review.get('criteria_duplicates')):
+                    diagnostic = (f"Verdict : {result.data['verdict']}, critères : {[(c['criterion'], c['status']) for c in review['criteria']]}, "                                  f"hors cadrage : {len(review.get('criteria_unmatched', []))}, doublons : {len(review.get('criteria_duplicates', []))}.")
+                    self.runs.event(run_id, 'Avis local refusé : ' + clip(diagnostic, 1000))
+                    raise Suspended('Relecture locale non concluante ; le contrôle avancé reste requis. '
+                                    + clip(review.get('summary', '') + ' ' + diagnostic, 500),
+                                    waiting={'level': ADVANCED, 'write': False, 'strict_level': True,
+                                             **({'gratuit': voeu} if voeu == 'exigence' else {})})
+                review.update(local_bounded=True, required_level=ADVANCED, effective_level=STANDARD,
+                              model=agent.model)
+
             self.runs.update_run(run_id, review=review, controls=[*self._controls(run), {
                 'commit': run['head_sha'], 'agent': agent.id, 'verdict': review['verdict'], 'constats': [
                     {k: clip(str(i[k]), 500) for k in ('severity', 'nature', 'file', 'description') if i.get(k)} for i in review['issues']]
@@ -4349,6 +4441,8 @@ class Orchestrator:
             unverified = sum(c['status'] != 'met' for c in review['criteria'])
             lines = ([f'{unverified} critère(s) sans validation.', review['summary']]
                      if unverified else [review['summary']])
+            if review.get('local_bounded'):
+                lines.append(LOCAL_REVIEW_RESERVE)
             if not review['independent'] and review['other_model']:
                 lines.append(f'Relecture par un autre modèle du même fournisseur ({agent.model or "par défaut"}) : regard '
                              'différent, mais pas indépendant.')
@@ -4785,7 +4879,8 @@ class Orchestrator:
     def reserves(self, run):
         """(what the user may accept, what stays locked whatever they decide) for the version of this run."""
         found = self._objections(run)
-        return ([text for text, grave in found if not grave],
+        local = [LOCAL_REVIEW_RESERVE] if (run['review'] or {}).get('local_bounded') else []
+        return ([text for text, grave in found if not grave] + local,
                 self._forbidden(run) + self._failures(run) + self._incomplete(run) + [text for text, grave in found if grave])
 
     @staticmethod
@@ -4823,7 +4918,7 @@ class Orchestrator:
 
     def _agree(self, run, seen):
         """Record an agreement: it covers this exact version and the reserves that were shown, nothing else."""
-        open_ = [text for text, grave in self._objections(run) if not grave]
+        open_ = self.reserves(run)[0]
         if seen is not None and list(seen) != open_:
             raise ValueError('Les réserves ont changé depuis leur affichage. Relisez-les avant de les accepter. Rien n’a été modifié.')
         self.runs.update_run(run['id'], accepted={'commit': run['head_sha'], 'reserves': open_, 'at': time.time()})
@@ -5044,6 +5139,8 @@ class Orchestrator:
             unverified = sum(c['status'] != 'met' for c in (run['review'] or {}).get('criteria', []))
             message = (where
                        if changed else 'Analyse terminée. Aucun fichier modifié.')
+            if (run['review'] or {}).get('local_bounded'):
+                message += ' ' + LOCAL_REVIEW_RESERVE
             if unverified:
                 message += f' Attention : {unverified} critère(s) sans validation (détails dans le rapport).'
             self.runs.update_step(step['id'], detail={'text': message})
@@ -5162,7 +5259,7 @@ class Orchestrator:
                      'preuve': run['head_sha'][:12]}]
         known, blamed = sum(s['duration_s'] for s in steps if s['kind'] != 'framing'), self._objections(run)
         return fiabilite.examine(run, steps, self.runs.calls(run_id), files, tracked, problems=self._forbidden_in(run, here) + self._failures(run) + [t for t, grave in blamed if grave],
-                                 objections=[t for t, grave in blamed if not grave], incomplete=self._incomplete(run),
+                                 objections=self.reserves(run)[0], incomplete=self._incomplete(run),
                                  accepted=run['accepted']['reserves'] if (run['accepted'] or {}).get('commit') == run['head_sha'] else (),
                                  reserves=self._reserves(run), tip=tip, idle=max(0.0, elapsed(run) - known))
 
@@ -5575,6 +5672,8 @@ class Orchestrator:
                   'Contrôle indépendant.' if review.get('independent') else
                   'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
                   'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
+        if review.get('local_bounded'):
+            lines += [f"**Réserve :** {LOCAL_REVIEW_RESERVE} Modèle : {review.get('model', '')}.", '']
         found = sorted(review.get('issues', []), key=lambda i: i['severity'] != 'blocking')
         if found:
             lines += ['### Points relevés', ''] + [

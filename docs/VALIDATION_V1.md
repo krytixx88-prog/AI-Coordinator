@@ -435,3 +435,32 @@ Contrôle Windows GUI et contrat du raccord avec rapports fictifs : 138 tests r�
 ### Contrôle global Windows des lots outils et interface (31 décembre 2026)
 
 Suite complète sur 92d4ee7 : 2 303 tests réussis, 9 sous-tests réussis, 1 ignoré, 14 échecs (2 327 entrées XML). Tous les échecs provenaient des tests de persistance : variable du lanceur pointant vers un catalogue au nom personnalisé, alors que le contrôle d'ouverture utilisait le nom de fichier comme type de base. Le défaut d'ouverture d'un catalogue personnalisé a été corrigé : rôle explicite, schéma et libellé correspondants ; les fixtures de persistance retrouvent leur catalogue privé, sans dépendance au réglage global du lanceur. Nouvel essai du nom personnalisé et du refus d'une version trop récente. Recontrôle de tout `test_persistance.py` : 30/30, aucun échec/erreur/ignoré. Aucun effacement de données, aucune base réelle utilisée. Ceci résout les causes observées du contrôle global ; la suite complète n'a pas été répétée après ce correctif ciblé.
+
+### Relecture locale bornée (décision du 31/12/2026)
+
+En indisponibilité du contrôle avancé, un second modèle Ollama local peut donner
+un avis complémentaire uniquement sur une réparation ordinaire et de faible taille :
+un lot, 1–2 fichiers source existants, 40 lignes maximum, aucune modification de
+tests ni de protection, aucun travail imprévu, critères limités et tests existants
+reproduisant une erreur avant et réussissant tous sur le commit livré. Les travaux
+complexes, sensibles, non testés ou non concluants conservent le contrôle avancé.
+
+Le second modèle doit avoir une révision exacte qualifiée au banc de base MXC,
+distincte de celles des auteurs ; une nouvelle révision exige une requalification.
+Les deux modèles Qwen 7B/9B ont réussi les cinq échanges simples au banc.
+Le 9B a cependant échoué sur cinq des six variantes de contrôle plus exigeantes :
+cette relecture n'est donc jamais une qualification avancée, ni indépendante.
+Les tests constituent la preuve principale. Un avis incomplet ou défavorable
+empêche la livraison automatique. Un avis favorable permet de présenter le
+résultat sur une branche distincte, avec réserve visible et acceptation distincte
+avant intégration ; aucune intégration ou publication automatique n'est autorisée.
+
+Recette réelle du 31/12 : les deux modèles ont effectué le relais sur une
+réparation fictive (test en échec avant, réussi après). L'avis 9B a été refusé
+deux fois ; le second indiquait les deux critères atteints mais un verdict
+défavorable contradictoire. Le résultat reste donc suspendu et le projet
+initial intact, sans dépense. Le garde d'intégration a été vérifié séparément
+sur un dépôt fictif : refus avant acceptation de la réserve, intégration
+possible seulement après acceptation explicite. 106 tests ciblés réussis et
+1 essai dédié de la barrière d'intégration réussi. Ce lot ne démontre pas
+encore une livraison autonome réelle avec le contrôle local.

@@ -458,6 +458,30 @@ class OllamaAgent(Agent):
 
 
 
+    # Exact model revisions exercised locally in MXC on 31/12/2026.
+    # These are basic-stage qualifications, NOT advanced review qualifications.
+    BOUNDED_REVIEW_DIGESTS = {
+        'qwen2.5-coder:7b': 'dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364',
+        'qwen3.5:9b': '56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90',
+    }
+
+    def bounded_review_model(self, writers):
+        # Same model under another name is not a second model; a changed
+        # model revision must be qualified again, not trusted by its tag.
+        import urllib.request
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
+                installed = {m.get('name'): m.get('digest') for m in json.load(answer).get('models', [])}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+        known = {name: digest for name, digest in self.BOUNDED_REVIEW_DIGESTS.items()
+                 if installed.get(name) == digest}
+        if not writers or any(name not in known for name in writers):
+            return None
+        used = {known[name] for name in writers}
+        return next((self.using(name) for name, digest in known.items() if digest not in used), None)
+
     def offers(self):
 
         import urllib.request

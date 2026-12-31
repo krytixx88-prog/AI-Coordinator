@@ -2215,6 +2215,19 @@ class AgentPool:
                     return Choice(fallback.agent, fallback.level, why), True
         return None, False
 
+    def bounded_local_review(self, makers):
+        # Only an enabled, available, genuinely local Ollama adapter can
+        # offer this deliberately limited second-model opinion.
+        agent = self.agents.get('ollama')
+        if (not isinstance(agent, OllamaAgent) or not makers
+                or any(s.get('agent') != agent.id for s in makers)
+                or agent not in self.eligible(level=STANDARD, gratuit='exigence', strict_level=True)
+                or not self.status(agent.id).ready):
+            return None
+        model = agent.bounded_review_model([s.get('model') for s in makers])
+        return (Choice(model, STANDARD, 'Relecture locale bornée par un second modèle vérifié ; '
+                       'aucun contrôle avancé indépendant disponible') if model is not None else None)
+
     def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit='', strict_level=False):
         """Best allowed agent and model with the facts behind the choice, or None. No AI is asked.
 
