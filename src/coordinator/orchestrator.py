@@ -3565,8 +3565,11 @@ class Orchestrator:
         now, why, choice = _print(argv, box), '', None
         if jalon:
             why = 'mission jalon, chaque version vérifiée relance toute la sélection'
-        elif prior.get('empreinte') != now:
+        elif (not isinstance(now, list) or len(now) != len(SETTING_PARTS) or prior.get('empreinte') != now):
             why = f'environnement des tests changé depuis la version {before[:7]} ({_what_moved(prior.get("empreinte"), now)})'
+        elif (prior.get('status') not in ('passed', 'failed') or prior.get('enceinte')
+              or prior.get('droits') or prior.get('incomplet') or collected_only(prior)):
+            why = 'la vérification précédente ne constitue pas une preuve complète'
         else:
             choice = _diff_choice(folder, self._test_diff(folder, before, run['head_sha']))
             if choice['portee'] == 'entiere':
@@ -3576,14 +3579,37 @@ class Orchestrator:
             head_ = pytest_head(argv)
             rest = [str(w) for w in argv[len(head_):]]
             ignored = {w[len('--ignore='):] for w in rest if w.startswith('--ignore=')}
-            aimed = set(rest[rest.index(SAME_ROOT) + 1:]) if SAME_ROOT in rest else None
-            reached = {*choice['tests'], *(f for f, proof in proofs.items() if not _proof_ok(proof))}
-            again = sorted(f for f in reached if isinstance(f, str) and f not in ignored and (aimed is None or f in aimed))
-            kept = {f: proof for f, proof in proofs.items() if f not in again and _proof_ok(proof)}
-            if not kept:
-                why = 'tous les fichiers d’essais sont atteints par la correction ou n’avaient pas réussi'
-            elif not all(_test_path(folder, f) for f in again):
-                why = 'un fichier d’essais à relancer est absent ou illisible'      # never silently lose one
+            named = _named_test_files(argv)
+            selection = (run.get('tools') or {}).get('selection')
+            if SAME_ROOT in rest:
+                expected = set(named)
+                complete = bool(named) and not expected & ignored and set(proofs) <= expected
+            elif _valid_choice(selection) and selection['portee'] == 'entiere':
+                expected = set(selection['tests']) - ignored
+                complete = set(proofs) == expected
+            else:
+                # The whole command can collect more than the static targeted decision. Without its full scope,
+                # rerun the approved command; never infer that absent files passed.
+                expected, complete = set(), False
+            if (not complete or not expected or any(not isinstance(f, str) or not _test_path(folder, f) for f in expected)):
+                why = 'la liste complète des fichiers déjà vérifiés est incomplète ou illisible'
+            else:
+                old_versions = prior.get('conserves') if isinstance(prior.get('conserves'), dict) else {}
+                # Revalidate old grouped/explicit results against the actual recorded states. Older versions could
+                # label a file with skipped tests as passed. An earlier conserved version remains separately named.
+                prior_named = _named_test_files(prior.get('argv') or ())
+                recorded_states = _proofs(prior, before) if prior_named or isinstance(prior.get('groupes'), dict) else None
+
+                def reusable(f):
+                    proof = proofs.get(f)
+                    return _proof_ok(proof) and (
+                        (proof[1] == before and (recorded_states is None or recorded_states.get(f) == proof))
+                        or (proof[1] != before and old_versions.get(f) == proof[1]))
+                reached = set(choice['tests']) | {f for f in expected if not reusable(f)}
+                again = sorted(reached & expected)
+                kept = {f: proofs[f] for f in expected - reached if reusable(f)}
+                if not kept:
+                    why = 'tous les fichiers d’essais sont atteints par la correction ou n’avaient pas réussi'
         if why:
             self.runs.event(run['id'], f'Tous les fichiers d’essais retenus relancés après la correction : {why}.')
             return None

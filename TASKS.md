@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N43 : S4/autocorrection, ne perdre aucun fichier dans la relance sélective
+
+- Neuf contre-exemples : liste de preuves incomplète/étrangère, droits ou vérification incomplète, empreinte illisible même identique, version de preuve sans provenance, fichier disparu, ancienne réussite d'un fichier ignoré, preuve absente d'un fichier explicitement sélectionné. Pour une sélection complète, revenir à la commande autorisée si la liste des fichiers ne correspond pas à la portée connue ; pour une liste explicite, relancer les fichiers sans preuve et les dépendances atteintes, conserver les autres. La preuve conservée doit venir du dernier commit testé ou d'une version antérieure explicitement conservée ; revalider les états disponibles du dernier passage (N41). Contrôler que les fichiers sont lisibles, sans élargir le périmètre ni désactiver les protections.
+- **15/15 ciblés** (6 avant) ; **309 identifiants comparés**, 264 réussites et 45 échecs avant, 273 réussites et 36 échecs après, neuf améliorations, 36 échecs natifs Linux inchangés. Témoins historiques de la conservation inter-version et de la reprise ciblée préservés. Windows à regrouper après nº118. Aucun appel IA réel.
+
 ## Nuit 31 décembre — lot P0-N42 : S4/autocorrection, origine comparée sans déductions non prouvées
 
 - Quatorze contre-exemples : résultat antérieur partiel, droits bloqués sur d'autres identités, liste absente/malformée, identité étrangère, contradiction statut/état, cache large ou exact non prouvé. Un ancien défaut n'est jugé antérieur que si l'identité est constatée ; une absence d'échec ne signifie pas réussite d'un fichier. Ne réutiliser la comparaison que pour les fichiers dont la mesure complète est démontrée ou les identités en question réellement trouvées, avec même origine, commande et empreinte. Préserver le verdict « non vérifié » quand un droit bloque précisément ces identités, y compris dans une mesure plus large ; ne le retirer qu'après mesure probante.

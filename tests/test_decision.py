@@ -1638,3 +1638,65 @@ def test_malformed_control_cannot_prove_stagnation_or_crash_the_diagnostic():
     assert not _stalled_controls(None, _control_round('b', _blocking('Un point')))
     assert not _stalled_controls(_control_round('a', _blocking('Un point')),
                                  _control_round('b', _blocking('Un point', nature=['invalide'])))
+
+
+@pytest.mark.parametrize('bad', [
+    'missing', 'foreign', 'incomplete', 'rights', 'wrong_version', 'invalid_fingerprint', 'missing_file',
+])
+def test_whole_suite_reuse_cannot_silently_omit_an_unproved_file(tmp_path, monkeypatch, bad):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    engine._git = lambda *args: 'M\0calc.py\0'
+    if bad == 'missing':
+        del prior['preuves']['test_guard.py']
+    elif bad == 'foreign':
+        prior['preuves']['outside.py'] = ['reussi', 'v1']
+    elif bad == 'incomplete':
+        prior['incomplet'] = {'manquants': 1}
+    elif bad == 'rights':
+        prior['droits'] = True
+    elif bad == 'wrong_version':
+        prior['preuves']['test_guard.py'] = ['reussi', 'unrelated']
+    elif bad == 'invalid_fingerprint':
+        prior['empreinte'] = ['malformee']
+        monkeypatch.setattr(orchestrator, '_print', lambda *args: ['malformee'])
+    elif bad == 'missing_file':
+        (root / 'test_guard.py').unlink()
+    plan = engine._kept(run, root, SUGGEREE, None)
+    if bad == 'wrong_version':
+        assert plan and 'test_guard.py' in plan[0] and 'test_guard.py' not in plan[1]
+    else:
+        assert plan is None and events
+
+
+def test_a_named_scope_replays_missing_proof_but_keeps_its_other_valid_files(tmp_path, monkeypatch):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    words = [*SUGGEREE, '--rootdir=.', 'test_guard.py', 'test_calc.py', 'test_other.py']
+    prior.update(command=' '.join(words), argv=words, empreinte=orchestrator._print(words), status='passed', failed=None,
+                 output='PASSED test_guard.py::t\nPASSED test_calc.py::t\nPASSED test_other.py::t\n3 passed in 0.1s',
+                 preuves={'test_guard.py': ['reussi', 'v1'], 'test_calc.py': ['reussi', 'v1']})
+    engine._git = lambda *args: ''
+    again, kept, before = engine._kept(run, root, words, None)
+    assert again == ['test_other.py'] and kept == {'test_guard.py': ['reussi', 'v1'], 'test_calc.py': ['reussi', 'v1']}
+
+
+def test_previously_conserved_revision_is_still_valid_when_its_provenance_matches(tmp_path, monkeypatch):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    prior['preuves']['test_guard.py'] = ['reussi', 'v0']
+    prior['conserves'] = {'test_guard.py': 'v0'}
+    engine._git = lambda *args: 'M\0calc.py\0'
+    again, kept, _ = engine._kept(run, root, SUGGEREE, None)
+    assert 'test_guard.py' not in again and kept['test_guard.py'] == ['reussi', 'v0']
+
+def test_an_old_grouped_success_for_a_skipped_file_is_not_reused(tmp_path, monkeypatch):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    files = every_test(root)
+    prior['groupes'] = {'fichiers': [files], 'essais': len(files), 'etats': {
+        f: {'skipped' if f == 'test_guard.py' else 'failed' if f == 'test_unrelated.py' else 'passed': 1}
+        for f in files}}
+    engine._git = lambda *args: 'M\0calc.py\0'
+    again, kept, _ = engine._kept(run, root, SUGGEREE, None)
+    assert 'test_guard.py' in again and 'test_guard.py' not in kept
