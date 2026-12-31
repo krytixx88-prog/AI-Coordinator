@@ -50,50 +50,65 @@ def decide(run, sha, now, delay):
     return 'local' if now - since.timestamp() >= delay else 'attente'
 
 
-def remote_report(number, attempt):
-    jobs = _get(f'{API}/{number}/attempts/{attempt}/jobs?per_page=100')
-    rows = jobs['jobs']
-    names = {j['name'] for j in rows}
-    return (len(rows) == jobs['total_count'] and {'plan', 'report'} <= names
-            and any(n.startswith('tests (') for n in names)
-            and all(j['conclusion'] == 'success' for j in rows)
-            and any(step['name'] == 'Merge JUnit reports and verify exact nodeid coverage'
-                    and step['conclusion'] == 'success' for j in rows if j['name'] == 'report'
-                    for step in j.get('steps', [])))
-
-
-
-def remote_failure(number, attempt):
-    """Describe verified failed CI stages, never infer a code defect from a job."""
-    result = dict(etat='incomplet', correction_automatique=False, groupes=[])
+def _remote_jobs(number, attempt, sha=None):
+    """Reconcile the job list for precisely this run and attempt."""
     if type(number) is not int or number <= 0 or type(attempt) is not int or attempt <= 0:
-        return result
+        return 'incomplet', []
     try:
         data = _get(f'{API}/{number}/attempts/{attempt}/jobs?per_page=100')
     except (OSError, ValueError, TypeError, KeyError):
-        return dict(result, etat='indisponible')
+        return 'indisponible', []
     if not isinstance(data, dict):
-        return result
+        return 'incomplet', []
     rows, total = data.get('jobs'), data.get('total_count')
-    if not isinstance(rows, list) or type(total) is not int or not total or len(rows) != total:
-        return result
-    ids, groups = set(), {}
+    if not isinstance(rows, list) or type(total) is not int or total <= 0 or len(rows) != total:
+        return 'incomplet', []
+    ids = set()
     for job in rows:
         if not isinstance(job, dict):
-            return result
+            return 'incomplet', []
         jid, name, conclusion = job.get('id'), job.get('name'), job.get('conclusion')
         if (type(jid) is not int or jid <= 0 or jid in ids or not isinstance(name, str) or not name
                 or job.get('run_id', number) != number or job.get('run_attempt', attempt) != attempt
+                or (sha is not None and job.get('head_sha', sha) != sha)
+                or job.get('status', 'completed') != 'completed'
                 or conclusion not in ('success', 'failure', 'cancelled', 'skipped', 'timed_out', 'neutral',
                                       'action_required', 'startup_failure', 'stale')):
-            return result
+            return 'incomplet', []
         ids.add(jid)
-        if conclusion in ('success', 'skipped', 'neutral'):
-            continue
         steps = job.get('steps', [])
         if not isinstance(steps, list) or any(
                 not isinstance(step, dict) or not isinstance(step.get('name'), str) for step in steps):
-            return result
+            return 'incomplet', []
+    return 'complet', rows
+
+
+def remote_report(number, attempt, sha=None):
+    status, rows = _remote_jobs(number, attempt, sha)
+    if status != 'complet':
+        return False
+    names = {j['name'] for j in rows}
+    if (len(names) != len(rows) or not {'plan', 'report'} <= names
+            or not any(n.startswith('tests (') for n in names)
+            or any(j['conclusion'] != 'success' for j in rows)):
+        return False
+    coverage = [step for j in rows if j['name'] == 'report' for step in j.get('steps', [])
+                if step['name'] == 'Merge JUnit reports and verify exact nodeid coverage']
+    return len(coverage) == 1 and coverage[0].get('conclusion') == 'success'
+
+
+def remote_failure(number, attempt, sha=None):
+    """Describe verified failed CI stages, never infer a code defect from a job."""
+    status, rows = _remote_jobs(number, attempt, sha)
+    result = dict(etat='incomplet' if status == 'complet' else status, correction_automatique=False, groupes=[])
+    if status != 'complet':
+        return result
+    groups = {}
+    for job in rows:
+        jid, name, conclusion = job['id'], job['name'], job['conclusion']
+        if conclusion in ('success', 'skipped', 'neutral'):
+            continue
+        steps = job.get('steps', [])
         failed = [step for step in steps if step.get('conclusion') == 'failure']
         if conclusion != 'failure' or not failed:
             failed = [dict(name=None, conclusion=conclusion)]
@@ -213,14 +228,14 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
         info['attempt'] = run['run_attempt']
         decision = decide(run, sha, time.time(), delay)
         if decision == 'github_success':
-            if run.get('event') not in ('push', 'pull_request') or not remote_report(number, info['attempt']):
+            if run.get('event') not in ('push', 'pull_request') or not remote_report(number, info['attempt'], sha):
                 return 'github_rapport_non_confirme'
         return decision
 
     def outcome(decision, details=None, **extra):
         result = dict(details if details is not None else info, etat=decision, **extra)
         if decision == 'github_failure':
-            result['diagnostic_distant'] = remote_failure(number, info['attempt'])
+            result['diagnostic_distant'] = remote_failure(number, info['attempt'], sha)
         return result
 
     decision = state()

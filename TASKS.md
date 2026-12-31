@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N25 : S4, ne confirmer que le rapport de la bonne tentative
+
+- Dix contre-exemples : identifiants de job dupliqués, exécution/tentative/SHA divergents, rapport double, preuve contradictoire, étapes illisibles, compteur non entier, statut non terminal ou API indisponible pouvaient confirmer le succès (ou lever une exception).
+- Mutualiser la validation de la liste de jobs N24 avec la confirmation du rapport distant, conserver l'identité exacte de la révision, exiger un rapport unique et une seule étape de couverture réussie. En cas d'incertitude, rapport non confirmé : aucun relais local opportuniste ni relance. La métadonnée de succès ne remplace pas l'inspection des artefacts ni une qualification réelle.
+- **84/84 identifiants** contre 74/84 avant, dix cas corrigés, aucune autre divergence ; 48/48 tests relais. Le fixture positif historique utilise désormais les identifiants et l'étape du job report, sans modifier sa condition de succès. Métadonnées de forme confrontées au vrai run nº113 en lecture seule ; tests simulés, zéro appel IA. Windows nº114 porte sur N19–N24, N25 à contrôler au prochain jalon ciblé.
+
 ## Nuit 31 décembre — lot P0-N24 : S4, repérer le stade d'échec distant avant toute correction
 
 - Le relais ne fournissait que le verdict GitHub global. Compléter le diagnostic en réutilisant la liste des jobs de la tentative exacte, en lecture seule : regrouper les étapes défaillantes de préparation, planification, collecte, exécution de tests ou preuve de couverture ; identifier les étapes inconnues et incidents d'infrastructure sans les assimiler à des défauts de code. Conserver la preuve locale isolée si l'échec distant arrive en fin de mesure.

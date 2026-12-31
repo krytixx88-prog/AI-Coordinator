@@ -121,8 +121,8 @@ def test_lock_held(case):
 def test_remote_report_required(case, monkeypatch, complete):
     case.run.update(status='completed', conclusion='success', event='push')
     merge = dict(name='Merge JUnit reports and verify exact nodeid coverage', conclusion='success')
-    jobs = [dict(name=n, conclusion='success', steps=[merge] if complete else [])
-            for n in ('plan', 'tests (isolated)', 'report')]
+    jobs = [dict(id=i, name=n, conclusion='success', steps=[merge] if complete and n == 'report' else [])
+            for i, n in enumerate(('plan', 'tests (isolated)', 'report'), 1)]
     monkeypatch.setattr(relay, '_get', lambda url: dict(total_count=3, jobs=jobs))
     assert check(case)['etat'] == ('github_success' if complete else 'github_rapport_non_confirme')
     assert not case.calls
@@ -297,3 +297,38 @@ def test_unknown_step_and_runner_failure_are_not_code_diagnoses(case, monkeypatc
     diag = check(case)['diagnostic_distant']
     assert diag['etat'] == 'partiel' and not diag['correction_automatique']
     assert {g['cause'] for g in diag['groupes']} == {'non_etabli', 'infrastructure_ou_preparation'}
+
+
+@pytest.mark.parametrize('bad', [
+    'duplicate_id', 'wrong_run', 'wrong_attempt', 'wrong_sha', 'duplicate_report',
+    'contradictory_merge', 'malformed_steps', 'invalid_count', 'unavailable', 'nonterminal_status',
+])
+def test_success_without_exact_remote_job_identity_is_not_confirmed(case, monkeypatch, bad):
+    case.run.update(status='completed', conclusion='success')
+    merge = dict(name='Merge JUnit reports and verify exact nodeid coverage', conclusion='success')
+    rows = [dict(id=i, name=n, conclusion='success', run_id=9, run_attempt=1,
+                 head_sha=case.run['head_sha'], steps=[merge] if n == 'report' else [])
+            for i, n in enumerate(('plan', 'tests (isolated)', 'report'), 1)]
+    if bad == 'duplicate_id':
+        rows[1]['id'] = rows[0]['id']
+    elif bad == 'wrong_run':
+        rows[2]['run_id'] = 999
+    elif bad == 'wrong_attempt':
+        rows[2]['run_attempt'] = 2
+    elif bad == 'wrong_sha':
+        rows[2]['head_sha'] = 'f' * 40
+    elif bad == 'duplicate_report':
+        rows.append(dict(rows[2], id=4))
+    elif bad == 'contradictory_merge':
+        rows[2]['steps'].append(dict(merge, conclusion='failure'))
+    elif bad == 'malformed_steps':
+        rows[2]['steps'] = [merge, None]
+    elif bad == 'nonterminal_status':
+        rows[2]['status'] = 'in_progress'
+    def get(_):
+        if bad == 'unavailable':
+            raise OSError('indisponible')
+        return dict(total_count=float(len(rows)) if bad == 'invalid_count' else len(rows), jobs=rows)
+    monkeypatch.setattr(relay, '_get', get)
+    assert check(case)['etat'] == 'github_rapport_non_confirme'
+    assert not case.calls
