@@ -508,3 +508,21 @@ def test_confirmed_historical_result_is_not_needlessly_reclassified():
     lecture = x.lire([e], [], demander)
     assert len(calls) == 1 and not lecture['a_classer']
     assert lecture['registre'][e['cle']]['etat'] == 'exclue'
+
+
+@pytest.mark.parametrize('motif,par', [('histoire', ''), ('remplacee', 'M99')])
+def test_unproven_partial_exception_cannot_weaken_security_requirement(motif, par):
+    e, = lu('La sécurité exige de toujours vérifier le jeton et de conserver le journal.')
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Vérifier le jeton et conserver le journal.'}]
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        return rep(rattachees=[('M1', 'R1')], exclues=[(motif, 'R1', 'Vérification du jeton abandonnée', par)])
+
+    lecture = x.lire([e], items, demander)
+    assert len(calls) == 2 and 'R1' in calls[1]['doutes']
+    regle = lecture['registre'][e['cle']]
+    assert lecture['a_classer'] == 1 and regle['etat'] == 'reprise'
+    assert regle['texte'] == e['texte'] and not regle.get('sauf')
+    assert lecture['nouveaux'][regle['cible']]['texte'].startswith(x.CLASSER)

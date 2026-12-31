@@ -393,7 +393,8 @@ def appliquer(reponse, elements, numeros, registre, nouveaux, connus, prefixe='@
                 continue
             c = par_id[i]['cle']
             if c in places:             # kept elsewhere: only a part of it no longer holds
-                registre[c]['sauf'] = raison
+                registre[c].update(sauf=raison, sauf_motif=x['motif'],
+                                   sauf_par=numero.get(par, par) if valable else '')
             elif c not in registre or registre[c]['etat'] == 'exclue' or registre[c].get('attente'):
                 if x['motif'] == 'hors_perimetre' and (par in connus or par in nouveaux):
                     registre[c] = {'etat': 'reprise', 'cible': par, 'attente': raison}     # postponed is not given up
@@ -411,6 +412,11 @@ def doutes(elements, registre, textes):
         d = registre.get(e['cle'])
         if d is None:
             sortie[e['cle']] = 'aucune réponse'
+        elif ('sauf' in d and (not d.get('sauf', '').strip()
+                or d.get('sauf_motif') in APPUI and not d.get('sauf_par')
+                or SURETE.search(e['texte']) and NORME.search(e['texte'])
+                and d.get('sauf_motif') in ('histoire', 'procedure', 'exemple', None))):
+            sortie[e['cle']] = 'exception partielle non établie : ' + d['sauf']
         elif d.get('attente') and (nus := sans_appui(e['texte'], d['attente'] + ' ' + textes.get(d['cible'], ''))):
             sortie[e['cle']] = 'mise en attente en entier, sans raison pour : ' + ' / '.join(nus)[:200]
         elif d['etat'] == 'exclue':
@@ -512,7 +518,8 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
     textes = {**connus, **{k: n['texte'] for k, n in nouveaux.items()}, **{e['cle']: e['texte'] for e in elements}}
     derniers_doutes = doutes(elements, registre, textes)
     restes = [e for e in elements if e['cle'] not in registre or
-              (registre[e['cle']]['etat'] == 'exclue' and e['cle'] in derniers_doutes)]
+              ((registre[e['cle']]['etat'] == 'exclue' or 'sauf' in registre[e['cle']])
+               and e['cle'] in derniers_doutes)]
     par_section = defaultdict(list)
     for e in restes:
         par_section[e['source'], e['section']].append(e)

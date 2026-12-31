@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N81 : D65, ne pas appliquer une exception partielle non établie
+
+- Lorsqu'un énoncé était conservé mais assorti d'un « sauf », motif et appui de l'exclusion partielle disparaissaient. Préserver ces informations et soumettre l'exception au même contrôle local : raison vide, remplacement sans appui, ou protection normative classée partiellement historique/procédurale/exemple. Si elle reste non établie après deuxième lecture, conserver le texte entier sous « À classer », sans afficher une exception comme acquise. Les exclusions partielles justifiées et l'attente autorisée ne sont pas supprimées d'office.
+- **2/2 contre-exemples**, **283/283 identifiants comparés** (281 avant), zéro autre divergence. Agents simulés, zéro appel fournisseur ni dépense.
+- **Windows nº127, N78 dadfd0cf5dcfb520eb342f9ff85c23baffcffc1e : 628/628**, couverture individuelle exacte, trace CI vérifiée, zéro échec/erreur/ignoré. 197,1 s global; 110,797 s pytest; 144,394 s job. [Rapport](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52888691728) 163736271725. N1–N78 qualifiés sur suites ciblées, N79–N81 à grouper. Aucune installation.
+
 ## Nuit 31 décembre — lot P0-N80 : D65, conserver une exigence dont l'exclusion reste non établie après deuxième lecture
 
 - Une deuxième réponse répétant une exclusion douteuse pouvait être acceptée sans nouveau contrôle local : règle de sûreté rangée dans l'historique, limite traitée en simple procédure, valeur absente du remplacement, ou raison d'exclusion vide. Réappliquer la vérification des exclusions sur le référentiel proposé actualisé après la deuxième lecture ; tout énoncé encore exclu sans appui suffisant reste sous « À classer », mot pour mot et motif du doute conservé. Pas de troisième appel. Une exclusion historique motivée et une ambition déjà conservée en attente restent inchangées.
