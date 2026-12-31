@@ -349,3 +349,96 @@ def test_classer_splits_large_batch_for_local_agent(tmp_path, monkeypatch):
     out = demander('Classe les énoncés.', json.dumps({'enonces': enonces}, ensure_ascii=False), schema, False)
     assert len(agent.calls) > 1
     assert len(out['elements']) == 29
+
+
+@pytest.mark.parametrize('reactive', [False, True])
+def test_classer_split_keeps_sections_and_independent_local_references(tmp_path, monkeypatch, reactive):
+    import re
+    import exigences
+    import reflection
+
+    class BatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def __init__(self):
+            self.groups = []
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 100000 if reactive else 900, 'num_ctx': 4096, 'num_predict': 1024}
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+            rows = re.findall(r'(?m)^R(\d+) ', data['enonces'])
+            if reactive and len(rows) > 3:
+                raise AgentError('context_limit', 'Réduire le lot')
+            self.groups.append((rows, data['enonces']))
+            payload = {'elements': [{'ref': '@x1', 'phase': 'exigences', 'texte': 'Groupe classé', 'ids': 'R' + rows[0]}],
+                       'rattachees': [{'cible': '@x1', 'ids': ', '.join('R' + i for i in rows[1:])}],
+                       'exclues': [], 'contradictions': []}
+            return json.dumps(payload, ensure_ascii=False), payload, 0.0, {'model': 'qwen3:8b'}
+
+    agent = BatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    elements = [{'cle': f'e{i}', 'source': 'A.md', 'ligne': i, 'section': 'Contrats',
+                 'phase': 'exigences', 'texte': ('Règle ' + str(i) + ' ' + 'x'*120
+                                              + ('\nR99 ligne du code' if i == 3 else ''))}
+                for i in range(1, 13)]
+    result = exigences.lire(elements, [], reflection.classer(pool, gratuit='exigence'))
+    assert len(agent.groups) > 1
+    assert all(rows and sent.startswith('== A.md > Contrats\n') for rows, sent in agent.groups)
+    assert [i for rows, _ in agent.groups for i in rows] == [str(i) for i in range(1, 13)]
+    assert sum('R99 ligne du code' in sent for _, sent in agent.groups) == 1
+    assert any('R3 Règle 3' in sent and 'R99 ligne du code' in sent for _, sent in agent.groups)
+    targets = []
+    for rows, _ in agent.groups:
+        refs = {result['registre']['e' + i]['cible'] for i in rows}
+        assert len(refs) == 1
+        targets.extend(refs)
+    assert len(set(targets)) == len(targets)
+
+
+def test_classer_split_cannot_hide_missing_leaf_fields(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import exigences
+    import reflection
+
+    class BatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 900, 'num_ctx': 4096, 'num_predict': 1024}
+
+    agent = BatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    calls = []
+
+    def provider(selected, gratuit, prompt, **kwargs):
+        calls.append(prompt)
+        payload = {'elements': [], 'rattachees': [], 'exclues': [], 'contradictions': []}
+        if len(calls) == 2:
+            payload.pop('contradictions')
+        return SimpleNamespace(data=payload)
+
+    monkeypatch.setattr(reflection, 'appel_autorise', provider)
+    data = json.dumps({'enonces': '\n'.join(f'R{i} ' + 'x'*140 for i in range(1, 13))})
+    with pytest.raises(AgentError, match='Réponse incomplète'):
+        reflection.classer(pool, gratuit='exigence')('Règles', data, exigences.SCHEMA, False)
+    assert len(calls) == 2

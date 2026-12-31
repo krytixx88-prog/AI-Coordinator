@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N75 : D68, conserver les énoncés et leurs références lors du fractionnement de classification
+
+- Le fractionnement adaptatif de la lecture documentaire (préventif Ollama ou après dépassement fournisseur) découpait par lignes, donc détachait des sections et pouvait faire passer une ligne d'un exemple multiligne pour un autre énoncé. Refaire les lots en énoncés atomiques, chaque lot garde ses sections d'origine ; les continuations sont indentées. Chaque réponse indépendante peut utiliser @x1 (comme demandé), mais sa cible ne doit jamais capturer les rattachements d'un autre lot : espaces de références séparés au rapprochement, références locales non résolues non rattachées. Une feuille de réponse privée d'un champ exigé est une réponse incomplète, même si les autres feuilles avaient ce champ. Pas de changement en cas de réponse unique valide.
+- **4/4 ciblés** (1 avant), **515 identifiants comparés**, 510→513 réussites, 5→2 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur. La conservation durable des sous-lots valides et des refus du classificateur après interruption reste à vérifier séparément ; aucune validation réelle IA revendiquée.
+
 ## Nuit 31 décembre — lot P0-N74 : D65, réexaminer un rattachement lorsque le texte effectif de la décision change
 
 - La référence active pouvait garder le même identifiant malgré un changement de texte, et faussement conserver une lecture ancienne. Comparer les traces de rédaction du référentiel dans leur ordre stable (y compris les dates identiques), au cadrage qui a réellement classé chaque énoncé. Texte effectif modifié sur lien principal ou secondaire : lecture à renouveler, rattachement et conformité à confirmer ; une simple progression, une rédaction identique ou un texte seulement prévu n'annule pas une lecture. Les mots des documents restent visibles. Aucune modification du mécanisme G3.

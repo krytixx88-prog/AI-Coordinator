@@ -344,7 +344,9 @@ def texte_lot(elements, numeros):
         if ici != courant:
             courant = ici
             lignes.append(f'== {e["source"]} > {e["section"]}')
-        lignes.append(f'{numeros[e["cle"]]} {e["texte"]}')
+        # Indent continuation lines so a code example cannot create a fake
+        # statement or section marker during the adaptive split.
+        lignes.append(f'{numeros[e["cle"]]} ' + e['texte'].replace('\n', '\n    '))
     return '\n'.join(lignes)
 
 

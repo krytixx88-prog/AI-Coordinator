@@ -520,17 +520,36 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
         demande = niveau if gratuit else ADVANCED
         premier = cadreur(pool, gratuit, demande).agent      # refused before anything is made
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
+            def _validate_batch(data):
+                if (not isinstance(data, dict) or set(schema['required']) - set(data)
+                        or any(not isinstance(data[k], list) for k in schema['required']
+                               if schema.get('properties', {}).get(k, {}).get('type') == 'array')):
+                    raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
+                return data
+
             def _merge_batch(parts):
                 merged = {k: [] for k in schema['required']}
                 for part in parts:
-                    if not isinstance(part, dict):
-                        continue
+                    _validate_batch(part)
+                    # The instructions name @x1 anew in each independent answer.
+                    # Rewrite local references before combining otherwise a later
+                    # @x1 silently captures earlier attachments/exclusions.
+                    refs = {}
+                    for element in part.get('elements', ()):
+                        ref = element['ref'].strip()
+                        if not ref or ref in refs:
+                            raise AgentError('failed', 'Références locales ambiguës dans un lot de documents.')
+                        refs[ref] = f'@x{len(merged.get("elements", ())) + len(refs) + 1}'
                     for key in merged:
-                        val = part.get(key)
-                        if isinstance(val, list):
-                            merged[key].extend(val)
-                        elif val is not None and not merged[key]:
-                            merged[key] = val
+                        for value in part[key]:
+                            entry = dict(value)
+                            if key == 'elements':
+                                entry['ref'] = refs[entry['ref'].strip()]
+                            elif key in ('rattachees', 'exclues'):
+                                field = 'cible' if key == 'rattachees' else 'par'
+                                target = entry[field].strip()
+                                entry[field] = refs.get(target, '' if target.startswith('@x') else target)
+                            merged[key].append(entry)
                 return merged
 
             def _split_batch_data(raw_data, limit_chars):
@@ -541,19 +560,39 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
                 enonces = parsed.get('enonces')
                 if not isinstance(enonces, str):
                     return [raw_data]
-                lines = [ln for ln in enonces.splitlines() if ln.strip()]
-                if len(lines) <= 1:
+                # Atomic statement units, each carrying its original document
+                # and section. Continuations (including code) stay together.
+                units, header = [], None
+                for line in enonces.split('\n'):
+                    if line.startswith('== '):
+                        header = line
+                    elif re.match(r'^R[0-9]+\s', line):
+                        units.append([header, line])
+                    elif units and units[-1][0] == header:
+                        units[-1][1] += '\n' + line
+                    elif line.strip():
+                        return [raw_data]
+                if len(units) <= 1:
                     return [raw_data]
+
+                def render(group):
+                    lines, previous = [], None
+                    for section, statement in group:
+                        if section != previous and section is not None:
+                            lines.append(section)
+                        lines.append(statement)
+                        previous = section
+                    return json.dumps({**parsed, 'enonces': '\n'.join(lines)}, ensure_ascii=False)
+
                 groups, current = [], []
-                for line in lines:
-                    trial = json.dumps({**parsed, 'enonces': '\n'.join([*current, line])}, ensure_ascii=False)
-                    if current and len(trial) > limit_chars:
-                        groups.append(json.dumps({**parsed, 'enonces': '\n'.join(current)}, ensure_ascii=False))
-                        current = [line]
+                for unit in units:
+                    if current and len(render([*current, unit])) > limit_chars:
+                        groups.append(render(current))
+                        current = [unit]
                     else:
-                        current.append(line)
+                        current.append(unit)
                 if current:
-                    groups.append(json.dumps({**parsed, 'enonces': '\n'.join(current)}, ensure_ascii=False))
+                    groups.append(render(current))
                 return groups or [raw_data]
 
             def _ask_batch(selected_agent, batch_data, depth=0):
@@ -561,7 +600,7 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
                 try:
                     result = appel_autorise(selected_agent, gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
                     measured(measures, envoye, result)
-                    return result.data
+                    return _validate_batch(result.data)
                 except AgentError as exc:
                     if exc.kind == 'context_limit' and depth < 5:
                         halved = _split_batch_data(batch_data, max(400, len(batch_data) // 2))
