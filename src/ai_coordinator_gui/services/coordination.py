@@ -1534,11 +1534,8 @@ class CoordinationService(CoordinationReportsMixin):
                     f"- {e['prise_en_charge']} · {e['cause']} · {', '.join(e['elements']) or e.get('source', 'projet')}"
                     for e in ouverts[:6])
         if idea and any(i.get("enonces") for i in state["items"]):
-            actuels = {e["cle"] for e in self._enonces(root)}      # un énoncé supprimé des documents n'oblige plus
-            exige = {i["id"]: [d for d in i["enonces"] if d["cle"] in actuels]
-                     for i in state["items"] if i["state"] != "retiré" and i.get("enonces")}
             state["text"] += "\n[exigences des documents, mot pour mot, à respecter]\n" + "\n".join(
-                exigences.verbatim(exige, idea, exigences.TRANSMIS_MAX))
+                exigences.verbatim_current(state["items"], self._enonces(root), idea, exigences.TRANSMIS_MAX))
         left = left_out(root) if active(root) else []
         if left:
             shown = ", ".join(left[:8]) + (f" et {len(left) - 8} autre(s)" if len(left) > 8 else "")

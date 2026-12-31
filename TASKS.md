@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N89 : D65, transmettre les mots actuels plutôt qu'une qualification documentaire périmée
+
+- La transmission des exigences au cadrage filtrait seulement par clé : une exception ancienne survivait au déplacement de la phrase, la ligne citée restait périmée et le texte d'une source absente disparaissait malgré l'absence de décision de retrait. Rapprocher les mots et le contexte actuels, citer leur ligne présente, ne pas transmettre l'ancienne exception quand le contexte a changé ; conserver la dernière lecture non retrouvée comme historique explicitement à vérifier, non comme décision nouvelle. Les protections passent avant les mots de la demande dans le budget de transmission, le reste non transmis est toujours indiqué. Pas de changement de G3 ni d'accès.
+- **2/2 contre-exemples**, **384 identifiants comparés**, 379→381 réussites, 5→3 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense.
+- Contrôle cumulé N88 : 1 607 identifiants, 1 542 réussis, 52 échecs, 11 erreurs et 2 ignorés, 54,83 s. Les 63 échecs/erreurs correspondent tous au dernier résultat comparatif Linux connu ; aucun nouveau et aucune disparition des identifiants N79. Ne remplace pas Windows/MXC. Nº129 en cours sur N85.
+
 ## Nuit 31 décembre — lot P0-N88 : D65/S3, ne pas présenter une contradiction sur un énoncé absent comme étayée
 
 - Après fractionnement, les identifiants de classement étaient vérifiés mais une contradiction pouvait encore citer R99 inexistant dans ses ids ou son constat. Rapprocher les codes R de la feuille exacte, en incluant les paires de comparaison dont le texte entier est transmis (même hors énoncé à reclasser). Refuser une contradiction sur une référence R non fournie ; préciser à l'IA de distinguer les codes de source du vocabulaire du projet. Les comparaisons légitimes et arbitrages restent conservés ; rejet traité dans le journal N78. Pas de preuve sémantique complète ni de modification d'accès.

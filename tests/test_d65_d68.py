@@ -1385,3 +1385,33 @@ def test_d65_unclassified_retained_requirements_suspend_percentage_without_claim
     assert '2 énoncés' in said and 'à classer' in said
     assert '0 section' not in said
     assert cls.etat_couverture({'exigences': {'non_lus': 0, 'a_classer': 0}}, 0) == 'complete'
+
+
+def test_d65_framing_keeps_current_words_without_stale_exception_and_cites_missing_source_as_unconfirmed(monkeypatch):
+    from types import SimpleNamespace
+    import local_history
+    import exigences
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    old, = exigences.enonces('A.md', '## Origine\n\nLa sécurité exige la vérification.', 'exigences')
+    current, = exigences.enonces('A.md', '\n\n## Nouvelle rubrique\n\nLa sécurité exige la vérification.', 'exigences')
+    gone, = exigences.enonces('B.md', 'La sauvegarde doit rester activée.', 'exigences')
+    same, = exigences.enonces('C.md', 'La limite est de 30 m.', 'exigences')
+    shifted, = exigences.enonces('C.md', '\n\nLa limite est de 30 m.', 'exigences')
+    elements = exigences.Inventaire('rev')
+    elements.extend([current, shifted])
+    elements.missing.append('B.md : source courante indisponible')
+    item = {'id': 'M1', 'state': 'ouvert', 'enonces': [
+        old | {'etat': 'reprise', 'sauf': 'Ancienne exception'},
+        gone | {'etat': 'reprise'}, same | {'etat': 'reprise'}]}
+    service.runs = SimpleNamespace(runs=lambda _: [])
+    service.method = lambda *_a, **_kw: {'items': [item], 'text': 'Référentiel'}
+    service.lecons = lambda *_a: {'erreur': ''}
+    service._bloc_lecons = lambda *_a: ''
+    service.ecarts_exigences = lambda *_a, **_kw: {'illisibles': False, 'ecarts': []}
+    service._enonces = lambda *_: elements
+    monkeypatch.setattr(local_history, 'active', lambda _: False)
+    result = service._method_for('p', 'repo', 'Vérifier la sécurité')['text']
+    assert f'La sécurité exige la vérification. [A.md:{current["ligne"]}]' in result
+    assert 'contexte documentaire modifié' in result and 'Ancienne exception' not in result
+    assert 'La sauvegarde doit rester activée.' in result and 'dernière lecture' in result
+    assert f'La limite est de 30 m. [C.md:{shifted["ligne"]}]' in result

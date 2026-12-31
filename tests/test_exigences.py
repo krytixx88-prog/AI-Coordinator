@@ -689,3 +689,12 @@ def test_same_conflict_with_different_arbitration_evidence_does_not_disappear():
     assert [c['nature'] for c in lecture['contradictions']] == ['evolution', 'arbitrage']
     assert lecture['contradictions'][1]['conseil'] == 'Vérifier la décision approuvée.'
     assert any('Contradiction dans vos documents' in n for n in x.notes(lecture))
+
+
+def test_verbatim_budget_prioritizes_protection_over_topic_words():
+    d = lambda texte, ligne: {'texte': texte, 'section': '', 'source': 'A.md', 'ligne': ligne, 'etat': 'reprise'}
+    result = '\n'.join(x.verbatim({'M1': [d('Export tableur avec colonnes.', 1)],
+                                   'M2': [d('Le jeton doit rester secret.', 2)]}, 'Export tableur colonnes', 44))
+    assert 'Le jeton doit rester secret.' in result
+    assert 'Export tableur avec colonnes.' not in result
+    assert 'non transmis' in result

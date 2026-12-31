@@ -947,15 +947,45 @@ def attachees(registres, items, *, ordre=None):
     return sortie, courant
 
 
+def verbatim_current(items, elements, idea, place):
+    """Current source words, without retroactive classification or lost approved history."""
+    actuels = {e['cle']: e for e in elements}
+    exige = defaultdict(list)
+    for item in items:
+        if item['state'] == 'retiré':
+            continue
+        ident = item['id']
+        for d in item.get('enonces', ()):
+            e = actuels.get(d['cle'])
+            if e is None:
+                # A disappeared or unreadable source is not an approved
+                # withdrawal. Keep the last reading, clearly as historical.
+                document = d | {'source_non_confirmee': True}
+            elif _contexte_change(e, d):
+                # The current words are valuable, not the former exception
+                # or a classification made in a different context.
+                document = e | {'etat': 'reprise', 'rattachements_a_relire': [ident],
+                                'contexte_change': True}
+            else:
+                document = d | {k: e[k] for k in ('source', 'ligne', 'section', 'phase', 'texte') if k in e}
+            exige[ident].append(document)
+    return verbatim(exige, idea, place)
+
+
 def verbatim(attachees_, idea, place):
     """The documents' own words for a request: protections first, then what it is about. The rest is counted."""
     sujet = _mots(idea)
     tous = [(i, d) for i, ds in attachees_.items() for d in ds]
-    poids = lambda x: (len(sujet & _mots(x[1]['texte'] + ' ' + x[1]['section'])), bool(SURETE.search(x[1]['texte'])), bool(NORME.search(x[1]['texte'])))
+    poids = lambda x: (bool(SURETE.search(x[1]['texte'])), len(sujet & _mots(x[1]['texte'] + ' ' + x[1]['section'])),
+                       bool(NORME.search(x[1]['texte'])))
     gardes, laisses = defaultdict(list), 0
     for i, d in sorted(tous, key=poids, reverse=True):
         ligne = f'{dit(d)} [{d["source"]}:{d["ligne"]}]'
-        if i in d.get('rattachements_a_relire', ()):
+        if d.get('source_non_confirmee'):
+            ligne += ' (dernière lecture : texte non retrouvé dans la version courante, décision à vérifier)'
+        elif d.get('contexte_change'):
+            ligne += ' (rattachement à confirmer : contexte documentaire modifié)'
+        elif i in d.get('rattachements_a_relire', ()):
             ligne += ' (rattachement à confirmer : décision modifiée)'
         if len(ligne) + 6 <= place:
             gardes[i].append(ligne)
