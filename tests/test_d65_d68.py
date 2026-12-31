@@ -1250,3 +1250,19 @@ def test_d65_legacy_manifest_without_reference_stamp_does_not_certify_unchanged(
     manifest.pop('reference_stamp', None)
     keep(service._manifeste_path('p'), manifest)
     assert service.reprise_inchangee('p', 'repo') is None
+
+
+def test_d65_service_reclassifies_statement_when_secondary_decision_retired(monkeypatch):
+    from types import SimpleNamespace
+    import method
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    items = [
+        {'id': 'M1', 'state': 'ouvert', 'text': 'Lire', 'history': []},
+        {'id': 'M2', 'state': 'retiré', 'text': 'Écrire', 'history': []},
+    ]
+    element = {'cle': 'e1', 'texte': 'Lire et écrire.'}
+    service.store = SimpleNamespace(framings=lambda _: [])
+    service._registres = lambda *_: [('f', {'e1': {'etat': 'reprise', 'cible': 'M1', 'aussi': ['M2']}})]
+    service._enonces = lambda _: [element]
+    monkeypatch.setattr(method, 'reference', lambda *_: items)
+    assert service._exigences_a_lire('project', 'repo') == [element]

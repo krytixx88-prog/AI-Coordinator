@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N73 : D65, conserver les énoncés dont une décision de rattachement a disparu ou est retirée
+
+- Quatre cas : lien secondaire inconnu, élément principal retiré, élément secondaire retiré, service qui ne reclassait pas un énoncé en cas de retrait secondaire. La couverture documentaire et la reprise vérifient tous les rattachements encore actifs, non le seul premier ; un lien manquant exige une autre lecture, sans réintroduire d'office le travail retiré. Une exclusion explicite validée reste une décision, pas une absence de preuve. Aucune modification du mécanisme G3 ni de décisions historiques.
+- **5/5 ciblés** (1 avant), **294 identifiants comparés**, 287→291 réussites, 7→3 échecs Linux natifs identiques, aucune autre divergence. Contrôles simulés, zéro appel fournisseur.
+
 ## Nuit 31 décembre — lot P0-N72 : D65, invalider une reprise documentaire lorsque le référentiel approuvé évolue
 
 - Cinq contre-exemples : décision approuvée ailleurs avec documents identiques, proposition partielle devenue périmée, manifeste parent réutilisé à tort pour un descendant corrigé sans son propre manifeste (en attente ou approuvé), ancien manifeste sans preuve du référentiel. Fingerprint des décisions approuvées externes au cadrage, enregistré avec le manifeste et revalidé avant cache complet/partiel ; l'approbation du cadrage lui-même et une autre proposition encore en attente ne déclenchent pas de relecture. Le manifeste ne certifie que son cadrage exact ; les sources approuvées encore valides restent réutilisables pour un nouveau cadrage si les décisions ont évolué. Aucun changement de G3 ou de politique.

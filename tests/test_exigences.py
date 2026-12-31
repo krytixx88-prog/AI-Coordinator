@@ -390,3 +390,31 @@ def test_unreadable_progress_does_not_restart_classification(tmp_path):
     with pytest.raises(ValueError, match='avancement illisible'):
         x.lire(lu(), [], lambda *args: pytest.fail('nouvel appel'), path)
     assert path.read_text(encoding='utf-8') == '{"interrompu":'
+
+
+def test_d65_statement_with_missing_secondary_link_requires_classification_again():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': ['M2']}}
+    assert x.a_lire(e, courant, {'M1'})
+    assert not x.a_lire(e, courant, {'M1', 'M2'})
+
+
+def test_d65_retired_main_link_cannot_count_as_covered_documentary_statement():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': []}}
+    result = x.couverture([e], courant, [{'id': 'M1', 'state': 'retiré'}])['exigences']
+    assert result['non_lus'] == 1 and result['gardes'] == 0
+
+
+def test_d65_retired_secondary_link_cannot_count_as_covered_documentary_statement():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': ['M2']}}
+    result = x.couverture([e], courant, [{'id': 'M1', 'state': 'ouvert'}, {'id': 'M2', 'state': 'retiré'}])['exigences']
+    assert result['non_lus'] == 1 and result['gardes'] == 0
+
+
+def test_d65_explicit_exclusion_is_not_silently_reopened_because_a_target_was_retired():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'exclue', 'motif': 'remplacee', 'raison': 'Décision validée.', 'par': 'M2'}}
+    result = x.couverture([e], courant, [{'id': 'M2', 'state': 'retiré'}])['exigences']
+    assert result['exclus'] == 1 and result['non_lus'] == 0

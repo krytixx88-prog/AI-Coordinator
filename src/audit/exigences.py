@@ -726,7 +726,7 @@ def preuves_missions(project_id, revision, runs, cadrages):
 
 def couverture(elements, courant, items, *, preuve=None, dates=None):
     """Counts stay documentary. With a proof reader, keep one functional trace per statement, even with several targets."""
-    connus, sortie = {i['id'] for i in items}, {}
+    connus, sortie = {i['id'] for i in items if i.get('state') != 'retiré'}, {}
     conflits = {cle for groupe in getattr(elements, 'contradictions', ()) for cle in groupe}
     lus = {}
     for e in elements:
@@ -780,7 +780,8 @@ def couverture(elements, courant, items, *, preuve=None, dates=None):
 
 def a_lire(e, courant, connus):
     d = courant.get(e['cle'])
-    return d is None or d['etat'] == 'reprise' and d['element'] not in connus
+    return d is None or d['etat'] == 'reprise' and any(
+        ident not in connus for ident in (d['element'], *d.get('autres', ())))
 
 
 def attachees(registres, items):

@@ -477,7 +477,7 @@ class CoordinationService(CoordinationReportsMixin):
         rows = self.store.framings(project_id)
         items = method.reference([f | {"decision": "approved", "decided_at": f["decided_at"] or "9"} if f["id"] == aussi else f for f in rows])
         _, courant = exigences.attachees(self._registres(project_id, aussi), items)
-        connus = {i["id"] for i in items}
+        connus = {i["id"] for i in items if i["state"] != "retiré"}
         return [e for e in self._enonces(root) if exigences.a_lire(e, courant, connus)]
 
     def _preuves_exigences(self, project_id, revision, runs, cadrages):
