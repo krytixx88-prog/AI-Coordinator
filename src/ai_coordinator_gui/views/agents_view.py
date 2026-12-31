@@ -76,8 +76,8 @@ class AgentsView(QWidget):
         self.seuil.setToolTip("Au-delà, plus aucun appel à cet abonnement : une autre IA autorisée prend le relais, sinon le "
                               "travail attend. Une consommation non communiquée n'est jamais devinée.")
         self.seuil.activated.connect(self._seuiller)
-        self._policy_wide = None
-        self._arrange_policy(False)
+        self._policy_layout = None
+        self._arrange_policy("compact")
         layout.addLayout(self.policy_grid)
         self.message = QLabel("")
         self.message.setProperty("role", "muted")
@@ -112,31 +112,60 @@ class AgentsView(QWidget):
             self.diagnostic.hide()
             self.coordinator.setEnabled(False)
 
-    def _arrange_policy(self, wide: bool) -> None:
-        if wide == self._policy_wide:
+    def _arrange_policy(self, mode: str) -> None:
+        if mode == self._policy_layout:
             return
-        self._policy_wide = wide
-        for widget in (self.coordinator_label, self.coordinator, self.seuil_label, self.seuil):
+        self._policy_layout = mode
+        controls = (self.coordinator_label, self.coordinator, self.seuil_label, self.seuil)
+        for widget in controls:
             self.policy_grid.removeWidget(widget)
         for column in range(4):
             self.policy_grid.setColumnStretch(column, 0)
-        self.policy_grid.addWidget(self.coordinator_label, 0, 0)
-        self.policy_grid.addWidget(self.coordinator, 0, 1)
-        self.policy_grid.addWidget(self.seuil_label, 0 if wide else 1, 2 if wide else 0)
-        self.policy_grid.addWidget(self.seuil, 0 if wide else 1, 3 if wide else 1)
-        self.policy_grid.setColumnStretch(1, 1)
-        if wide:
-            self.policy_grid.setColumnStretch(3, 1)
+        if mode == "compact":
+            # Very narrow pane / larger Windows font: preserve the entire
+            # text and give each selector the full available width.
+            for row, widget in enumerate(controls):
+                self.policy_grid.addWidget(widget, row, 0)
+            self.policy_grid.setColumnStretch(0, 1)
+        else:
+            wide = mode == "wide"
+            self.policy_grid.addWidget(self.coordinator_label, 0, 0)
+            self.policy_grid.addWidget(self.coordinator, 0, 1)
+            self.policy_grid.addWidget(self.seuil_label, 0 if wide else 1, 2 if wide else 0)
+            self.policy_grid.addWidget(self.seuil, 0 if wide else 1, 3 if wide else 1)
+            self.policy_grid.setColumnStretch(1, 1)
+            if wide:
+                self.policy_grid.setColumnStretch(3, 1)
+
+    def _resize_policy(self, width: int) -> None:
+        controls = (self.coordinator_label, self.coordinator, self.seuil_label, self.seuil)
+        hints = [max(widget.minimumWidth(), widget.minimumSizeHint().width()) for widget in controls]
+        margins = self.layout().contentsMargins()
+        spacing = self.policy_grid.horizontalSpacing()
+        # One spacing unit of breathing room before Qt can enforce an old
+        # row's minimum width. Geometry follows the actual platform/font.
+        outer = margins.left() + margins.right() + 8
+        wide = max(860, sum(hints) + 3 * spacing + outer)
+        paired = max(hints[0], hints[2]) + max(hints[1], hints[3]) + spacing + outer
+        mode = "wide" if width >= wide else "paired" if width >= paired else "compact"
+        self._arrange_policy(mode)
+        # Equal stretch factors alone can allocate less than a Qt style's
+        # minimumSizeHint to one selector even when their sum fits. Enforce
+        # independent column widths, reset obsolete constraints on reflow.
+        minima = (hints if mode == "wide" else
+                  [max(hints[0], hints[2]), max(hints[1], hints[3])] if mode == "paired" else [max(hints)])
+        for column, minimum in enumerate([*minima, *([0] * (4 - len(minima)))]):
+            if self.policy_grid.columnMinimumWidth(column) != minimum:
+                self.policy_grid.setColumnMinimumWidth(column, minimum)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        if hasattr(self, "_policy_wide"):
-            widths = sum(w.minimumSizeHint().width() for w in (
-                self.coordinator_label, self.coordinator, self.seuil_label, self.seuil))
-            self._arrange_policy(event.size().width() >= max(860, widths + 76))
+        if hasattr(self, "_policy_layout"):
+            self._resize_policy(event.size().width())
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
+        self._resize_policy(self.width())
         self.recharger()
         self._timer.start()
 

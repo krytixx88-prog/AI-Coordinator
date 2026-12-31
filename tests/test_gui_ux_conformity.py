@@ -39,84 +39,91 @@ def test_pedagogical_help_can_be_folded_and_remembers_choice(app):
 
 
 def test_agents_policy_controls_do_not_overlap_at_reduced_width(app, request):
-    """Test the actual space needed by Qt, not a Linux-specific 1050 px breakpoint.
+    """All four controls fit, adapting to real Qt font/style measurements.
 
-    Segoe UI and the Windows style may require more space than the Linux
-    fallback. In both layouts, all four widgets must fit in the viewport,
-    retain their minimum readable widths, and never overlap. A generous
-    width must still produce a single row, including with larger text.
+    Windows #135 measured minima 286, 364, 299, 226 px: at 700 px
+    the old two-row layout allocated only 349 px to the 364 px selector.
+    Reproduce those constraints in the stress case on every platform.
     """
     from ai_coordinator_gui.views.agents_view import AgentsView
 
     measurements = []
-    for large_text in (False, True):
+    for stress in (False, True):
         page = _styled(AgentsView(SimpleNamespace(coordination=None)))
         try:
             page.coordinator.addItem('Automatique : meilleur agent avancé disponible')
-            if large_text:
-                # A font stress case: the original unconditional 1050 px
-                # assertion fails even in Linux with these wider label hints.
-                for label in (page.coordinator_label, page.seuil_label):
-                    label.setStyleSheet("font-size: 24px;")
+            widgets = (page.coordinator_label, page.coordinator, page.seuil_label, page.seuil)
+            if stress:
+                # Match or exceed the native observed widths without changing
+                # any app-wide style or relying on a particular installed font.
+                for widget, minimum in zip(widgets, (286, 364, 299, 226)):
+                    widget.setMinimumWidth(minimum)
+                # QSS minimum width overrides QWidget.setMinimumWidth for comboboxes.
+                page.coordinator.setStyleSheet("QComboBox { min-width: 308px; }")
             page.resize(700, 560)
             page.show()
             for _ in range(5):
                 app.processEvents()
 
-            widgets = (page.coordinator_label, page.coordinator, page.seuil_label, page.seuil)
-            hints = [widget.minimumSizeHint().width() for widget in widgets]
+            hints = [max(widget.minimumWidth(), widget.minimumSizeHint().width()) for widget in widgets]
             margins = page.layout().contentsMargins()
-            # Independently calculate the space for the four widgets and
-            # three actual grid gaps. 860 is the existing density floor.
-            row_width = max(860, sum(hints) + margins.left() + margins.right()
-                            + 3 * page.policy_grid.horizontalSpacing())
+            outer = margins.left() + margins.right() + 8
+            gap = page.policy_grid.horizontalSpacing()
+            row_width = max(860, sum(hints) + outer + 3 * gap)
+            pair_width = max(hints[0], hints[2]) + max(hints[1], hints[3]) + outer + gap
 
-            def check(width, *, must_stack=False, must_share_row=False):
-                # Qt may enforce the previous row's size hint on the first
-                # shrink; give its layout request a chance to settle.
+            def check(width, required=None):
+                # Qt can constrain the first shrink to the previous layout's
+                # minimum. Let the responsive layout settle before measuring.
                 for _ in range(3):
                     page.resize(width, 680)
                     for _ in range(5):
                         app.processEvents()
                 rects = [widget.geometry() for widget in widgets]
-                diagnostic = (f"large_text={large_text}, requested={width}, actual={page.width()}, "
-                              f"hints={hints}, row_width={row_width}, "
+                diagnostic = (f"stress={stress}, requested={width}, actual={page.width()}, "
+                              f"hints={hints}, row_width={row_width}, pair_width={pair_width}, "
                               f"rects={[rect.getRect() for rect in rects]}")
                 measurements.append(diagnostic)
-                # Independently require geometry and sufficient width; don't
-                # only check the implementation's _policy_wide boolean.
+                # Record measurements even if a later assertion fails.
+                request.node.user_properties[:] = [
+                    pair for pair in request.node.user_properties if pair[0] != "agents_layout_geometry"]
+                request.node.user_properties.append(("agents_layout_geometry", "\n".join(measurements)))
                 for widget, rect in zip(widgets, rects):
                     assert widget.isVisible(), diagnostic
                     assert page.rect().contains(rect), diagnostic
-                    assert rect.width() >= widget.minimumSizeHint().width(), diagnostic
+                    assert rect.width() >= max(widget.minimumWidth(), widget.minimumSizeHint().width()), diagnostic
                 for index, rect in enumerate(rects):
                     assert all(not rect.intersects(other) for other in rects[index + 1:]), diagnostic
-                same_row = rects[1].top() <= rects[3].center().y() <= rects[1].bottom()
-                enough = page.width() >= row_width
-                assert same_row == enough, diagnostic
-                if must_stack:
-                    assert not same_row, diagnostic
-                if must_share_row:
-                    assert same_row, diagnostic
-                for label, field in ((rects[0], rects[1]), (rects[2], rects[3])):
-                    assert label.right() < field.left(), diagnostic
-                    assert label.top() <= field.center().y() <= label.bottom(), diagnostic
-                if same_row:
-                    assert rects[1].right() < rects[2].left(), diagnostic
+                mode = ("wide" if rects[1].top() <= rects[3].center().y() <= rects[1].bottom()
+                        else "paired" if rects[0].top() <= rects[1].center().y() <= rects[0].bottom()
+                        else "compact")
+                expected = ("wide" if page.width() >= row_width else
+                            "paired" if page.width() >= pair_width else "compact")
+                assert mode == expected, diagnostic
+                if required:
+                    assert mode == required, diagnostic
+                if mode == "compact":
+                    # Full-width, each label directly above its own selector.
+                    assert all(a.bottom() < b.top() for a, b in zip(rects, rects[1:])), diagnostic
+                    assert all(r.left() == rects[0].left() for r in rects), diagnostic
                 else:
-                    assert max(rects[0].bottom(), rects[1].bottom()) < min(rects[2].top(), rects[3].top()), diagnostic
+                    for label, field in ((rects[0], rects[1]), (rects[2], rects[3])):
+                        assert label.right() < field.left(), diagnostic
+                        assert label.top() <= field.center().y() <= label.bottom(), diagnostic
+                    if mode == "wide":
+                        assert rects[1].right() < rects[2].left(), diagnostic
+                    else:
+                        assert max(rects[0].bottom(), rects[1].bottom()) < min(rects[2].top(), rects[3].top()), diagnostic
 
-            check(700, must_stack=True)
+            check(700, required="compact" if stress else None)
             check(1050)
-            check(row_width + 120, must_share_row=True)
-            check(700, must_stack=True)
+            check(pair_width + 40, required="paired")
+            check(row_width + 120, required="wide")
+            check(700, required="compact" if stress else None)
         finally:
             page.close()
             page.deleteLater()
             app.processEvents()
-    # Saved in the native Windows JUnit artifact, to make the actual
-    # size hints, measured widths and rectangles inspectable on success.
-    request.node.user_properties.append(("agents_layout_geometry", "\n".join(measurements)))
 
 
 def test_settings_groups_functions_and_exposes_effective_mxc_state(app, tmp_path):
