@@ -1002,6 +1002,8 @@ def test_local_chunked_framing_repairs_only_metadata_via_real_adapter(tmp_path):
                          coverage=['1 | lot 1 | suite'], etapes=['1 | standard | simple | budget.py | T1'])
             else:
                 phases.append('metadata')
+                assert 'not to completed implementation' in prompt
+                assert 'acceptance tests' in prompt and 'separate later mission' in prompt
                 assert set(req) == {'idea','requirements','lot','acceptance','proposal','exclusions','scope'}
                 p = {'coverage': {key: {'kind': 'lot', 'remaining': ''} for key in req['requirements']}}
             return AgentResult(self.id, json.dumps(p, ensure_ascii=False), p, 0, 0, {}, self.model)

@@ -1083,3 +1083,23 @@ Preflight sur les donnees reelles : 2086 caracteres, plafond prudent
 5316 caracteres avec le schema structure, compatible meme VRAM faible.
 La reparation reelle des seules metadonnees reste a verifier, sans
 refaire la synthese. Aucun controle avance ni integration ne sont acquis.
+
+### Distinction couverture planifiee et travail realise (01/01/2027, 00h15)
+
+La correction reelle des seules metadonnees a tenu dans 2086 caracteres
+et le contexte 4096. Qwen3.5:9b, 15,16 s, un appel, 0 euro. Sept R-id
+renseignes, zero manque formel, plan standard valide limite a budget.py,
+exigences/lot/criteres exactement inchanges. En revanche le modele a
+classe quatre travaux de realisation ou de test deja prevus dans le lot
+comme restants pour une autre mission. Le banc a correctement conserve
+ces restants ; statut partiel et non validation complete. Le projet et
+la synthese d'origine sont intacts, aucune mission.
+
+La consigne de la correction est clarifiee : couverture signifie
+planification dans le lot, pas implementation deja executee. Les
+contraintes sont des regles ; le reste est uniquement un travail
+explicitement en dehors du lot, a confier a une mission ulterieure.
+Aucun changement des validateurs qui conservent les restants.
+107/107 tests cibles reussis, 12,842 s, zero echec. Le nouvel essai
+reel refait uniquement cette petite correspondance, pas les travaux
+de synthese ou d'extraction.
