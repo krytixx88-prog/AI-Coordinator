@@ -472,3 +472,39 @@ def test_abandon_prompt_keeps_decisive_qualification_at_end_of_long_source():
     x.lire(es, [], demander, dits=[{'source': 'A.md', 'ligne': 9, 'texte': old}])
     assert len(calls) == 2
     assert calls[1]['abandons'] == ['@e1 Construction contrôlée et protection du chantier // A.md:9 ' + old]
+
+
+@pytest.mark.parametrize('texte,motif,raison,par', [
+    ('La sécurité impose de toujours vérifier le jeton.', 'histoire', 'Ancienne règle', ''),
+    ('La longueur doit rester inférieure à 30 m.', 'procedure', 'Ancienne procédure', ''),
+    ('Le détour doit rester au maximum à 30 m.', 'remplacee', 'Remplacé par la décision actuelle', 'M1'),
+    ('Essai réussi le 20 décembre.', 'histoire', '', ''),
+])
+def test_unresolved_exclusion_after_second_reading_is_preserved(texte, motif, raison, par):
+    e, = lu(texte)
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Le détour peut atteindre 40 m.'}]
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        return rep(exclues=[(motif, 'R1', raison, par)])
+
+    lecture = x.lire([e], items, demander)
+    assert len(calls) == 2 and 'R1' in calls[1]['doutes']
+    assert lecture['a_classer'] == 1
+    d = lecture['registre'][e['cle']]
+    assert d['etat'] == 'reprise' and d['texte'] == e['texte']
+    assert lecture['nouveaux'][d['cible']]['texte'].startswith(x.CLASSER)
+
+
+def test_confirmed_historical_result_is_not_needlessly_reclassified():
+    e, = lu('Essai réussi le 20 décembre.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(1)
+        return rep(exclues=[('histoire', 'R1', 'Résultat daté, pas une règle actuelle.', '')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 1 and not lecture['a_classer']
+    assert lecture['registre'][e['cle']]['etat'] == 'exclue'

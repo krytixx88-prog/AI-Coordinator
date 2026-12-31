@@ -415,7 +415,9 @@ def doutes(elements, registre, textes):
             sortie[e['cle']] = 'mise en attente en entier, sans raison pour : ' + ' / '.join(nus)[:200]
         elif d['etat'] == 'exclue':
             appui = registre.get(d['par'])
-            if d['motif'] in APPUI and not d['par']:
+            if not d.get('raison', '').strip():
+                sortie[e['cle']] = 'exclue sans raison explicite'
+            elif d['motif'] in APPUI and not d['par']:
                 sortie[e['cle']] = 'exclue sans dire ce qui la remplace'
             elif d['par'] and appui is not None and appui['etat'] == 'exclue':
                 sortie[e['cle']] = 'remplacée par un énoncé lui-même exclu'
@@ -504,8 +506,13 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
             registre.pop(e['cle'], None)
         contradictions += poser(REGLES_DOUTES, lot, True, doutes=raisons, a_comparer=paires if n == 0 else [],
                                 **({'abandons': douteux} if n == 0 and douteux else {}))
-    restes = [e for e in elements if e['cle'] not in registre or registre[e['cle']]['etat'] == 'exclue'
-              and registre[e['cle']]['motif'] in APPUI and not registre[e['cle']]['par']]
+    # A second answer is not proof by itself. Recheck the same local
+    # safeguards with the updated proposed reference before accepting any
+    # exclusion. A still-doubtful exclusion becomes work to classify.
+    textes = {**connus, **{k: n['texte'] for k, n in nouveaux.items()}, **{e['cle']: e['texte'] for e in elements}}
+    derniers_doutes = doutes(elements, registre, textes)
+    restes = [e for e in elements if e['cle'] not in registre or
+              (registre[e['cle']]['etat'] == 'exclue' and e['cle'] in derniers_doutes)]
     par_section = defaultdict(list)
     for e in restes:
         par_section[e['source'], e['section']].append(e)
@@ -513,7 +520,8 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
         ref = f'@e{len(nouveaux) + 1}'
         nouveaux[ref] = {'phase': groupe[0]['phase'], 'texte': f'{CLASSER} : {section.split(" > ")[-1].replace("|", "/")}'[:160]}
         for e in groupe:
-            registre[e['cle']] = {'etat': 'reprise', 'cible': ref}
+            raison = derniers_doutes.get(e['cle'], 'classement non établi')
+            registre[e['cle']] = {'etat': 'reprise', 'cible': ref, 'raison': raison}
     for e in elements:
         registre[e['cle']] |= {k: e[k] for k in ('cle', 'source', 'ligne', 'section', 'phase', 'texte', 'revision', 'oid', 'empreinte') if k in e}
     clairs = en_clair([c['constat'] for c in contradictions], elements, {**connus, **{k: n['texte'] for k, n in nouveaux.items()}})

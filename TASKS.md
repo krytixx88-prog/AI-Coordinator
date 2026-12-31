@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N80 : D65, conserver une exigence dont l'exclusion reste non établie après deuxième lecture
+
+- Une deuxième réponse répétant une exclusion douteuse pouvait être acceptée sans nouveau contrôle local : règle de sûreté rangée dans l'historique, limite traitée en simple procédure, valeur absente du remplacement, ou raison d'exclusion vide. Réappliquer la vérification des exclusions sur le référentiel proposé actualisé après la deuxième lecture ; tout énoncé encore exclu sans appui suffisant reste sous « À classer », mot pour mot et motif du doute conservé. Pas de troisième appel. Une exclusion historique motivée et une ambition déjà conservée en attente restent inchangées.
+- **5/5 ciblés** (1 avant), **355 identifiants comparés**, 348→352 réussites, 7→3 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense.
+- Contrôle cumulé N79 : 1 575 identifiants, 1 510 réussis, 52 échecs, 11 erreurs et 2 ignorés, 54,97 s. Les 63 échecs/erreurs correspondent tous au dernier résultat comparatif Linux connu ; aucun nouveau et aucune disparition des identifiants N68. Ne remplace pas la qualification Windows/MXC. N127 en cours sur N78.
+
 ## Nuit 31 décembre — lot P0-N79 : D68, fractionner aussi les comparaisons de seconde lecture sans répétition
 
 - Après N75–N76, la seconde lecture pouvait encore répéter toutes les paires et suspicions d'abandon dans chaque sous-lot, ou rester indivisible en l'absence d'énoncés à reclasser. Traiter ces comparaisons dont le texte est entier comme unités indépendantes, une seule fois chacune ; conserver les doutes uniquement avec leur énoncé et le référentiel commun intégral. Une proposition de classement qui vise l'identifiant d'un énoncé absent de sa feuille est rejetée, pas reportée sur un autre sous-lot ; les constats de contradiction peuvent toujours citer les paires à comparer. Les preuves de feuilles en cache sont soumises au même contrôle.
