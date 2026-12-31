@@ -579,7 +579,11 @@ class StructureView(QWidget):
                          "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
             return
         av = data.get("avancement") or {}
-        self.compact_work.setText(travail_texte(av))
+        if kind in PROJECT_PHASE_LABELS and not av.get("total") and project.description:
+            objective = sans_balises(project.description)
+            self.compact_work.setText("Objectif déclaré : " + objective[:240] + ("…" if len(objective) > 240 else ""))
+        else:
+            self.compact_work.setText(travail_texte(av))
         coverage = data.get("couverture")
         self.coverage_short.setText("Périmètre incomplet : seules les étapes recensées sont affichées."
                                     if coverage == "incomplete" else
@@ -605,7 +609,7 @@ class StructureView(QWidget):
             self.bar.setVisible(False)
         else:
             self.progress.setText("Avancement du projet")
-            self.figure.setText("Inconnu")
+            self.figure.setText("À organiser" if kind in PROJECT_PHASE_LABELS else "Inconnu")
             self.bar.setVisible(False)
         settled = sum(node["state"] in RENSEIGNEES for node in data["nodes"])      # par l'état, jamais par la couleur
         seen = [node["state"] for node in data["nodes"]]
@@ -643,7 +647,7 @@ class StructureView(QWidget):
             manques = ""  # absence de source ou d'un ancien énoncé
         self.next_row.setVisible(bool(data.get("next")))
         self.next_btn.setVisible(bool(self._next_id) and not closed)
-        self.next_row.setVisible(not closed)
+        self.next_row.setVisible(bool(self._next_id) and not closed)
         self.next_label.setText(f"Prochaine étape : {data['next']}" +
                                 (f" · {data['next_state']}" if data.get("next_state") else "") if data.get("next") else "")
         lignes = [manques] if manques else []

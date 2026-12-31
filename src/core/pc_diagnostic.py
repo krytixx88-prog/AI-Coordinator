@@ -157,12 +157,12 @@ def summary(scope: str, *, local_appdata: Path | None = None) -> dict:
     try:
         report = latest(scope, local_appdata=local_appdata)
     except (OSError, ValueError, TypeError, KeyError):
-        return {"scope": scope, "text": "Diagnostic PC : rapport local incomplet ou illisible."}
+        return {"scope": scope, "available": False, "text": "Diagnostic PC : rapport local incomplet ou illisible."}
     if report is None:
-        return {"scope": scope, "text": "Diagnostic PC : aucune mesure enregistrée pour ce projet."}
+        return {"scope": scope, "available": False, "text": "Diagnostic PC : aucune mesure enregistrée pour ce projet."}
     state = "partiel" if report["partial"] else "terminé"
     date = datetime.fromisoformat(report["date"]).strftime("%d/%m/%Y %H:%M")
-    return {"scope": scope, "text": f"Diagnostic PC {state} le {date} · {report['measured']}/{len(DOMAINS)} domaines mesurés · {len(report['findings'])} constats. Aucune modification."}
+    return {"scope": scope, "available": True, "partial": report["partial"], "text": f"Diagnostic PC {state} le {date} · {report['measured']}/{len(DOMAINS)} domaines mesurés · {len(report['findings'])} constats. Aucune modification."}
 
 
 def run_diagnostic(folder: str | Path, scope: str, *, local_appdata: Path | None = None) -> dict:

@@ -456,6 +456,16 @@ class DashboardView(QWidget):
             self._pilotage.addWidget(widget)
         self._pilotage.addWidget(self.pilotage_details)
         self._pilotage.addWidget(self.quality_row)
+        self.pc_summary_row = QWidget()
+        pc_summary = QHBoxLayout(self.pc_summary_row)
+        pc_summary.setContentsMargins(0, 0, 0, 0)
+        self.pc_summary_text = label("", "subtitle")
+        pc_summary.addWidget(self.pc_summary_text, 1)
+        self.pc_summary_link = link("Voir le diagnostic")
+        self.pc_summary_link.clicked.connect(self.pc_diagnostic_requested.emit)
+        pc_summary.addWidget(self.pc_summary_link, 0, Qt.AlignmentFlag.AlignTop)
+        self.pc_summary_row.hide()
+        self._pilotage.addWidget(self.pc_summary_row)
         body.insertWidget(1, self.pilotage_box)
         self._body, self._order = body, ()
         self._pilotage_order = ()
@@ -619,6 +629,8 @@ class DashboardView(QWidget):
         for widget in (self.actions_box, self.related, self.actions_shortcut):
             widget.setVisible(data is not None)
         if data is None:
+            self.pc_summary_row.hide()
+            self.quality_row.show()
             self._point_is_priority = False
             self.objective.setText(self._description or "Objectif non défini.")
             self.progress_box.show_state("Avancement du projet", None, "Référentiel non disponible.", "Voir la structure")
@@ -638,7 +650,12 @@ class DashboardView(QWidget):
             return
         tree, runs = data["structure"], data["runs"]
         non_software = getattr(self, "_project_kind", "unspecified") in PROJECT_PHASE_LABELS
-        pc_status = (data.get("pc_diagnostic") or {}).get("text", "")
+        pc_info = data.get("pc_diagnostic") or {}
+        pc_status = pc_info.get("text", "")
+        is_operation = getattr(self, "_project_kind", "unspecified") == "operation"
+        self.pc_summary_row.setVisible(is_operation)
+        self.quality_row.setVisible(not is_operation)
+        self.pc_summary_text.setText(pc_status or "Diagnostic PC : aucune mesure encore connue.")
         self.pc_diagnostic_btn.setToolTip(pc_status or "Diagnostic du PC entier, en lecture seule.")
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
@@ -672,7 +689,7 @@ class DashboardView(QWidget):
         else:
             self.progress_box.show_state("Avancement du projet", None,
                                          "Aucune feuille de route validée ou périmètre mesurable.", "Voir la structure")
-            self.progress_box.value.setText("Inconnu")
+            self.progress_box.value.setText("À organiser" if non_software else "Inconnu")
 
         # Présence Git déjà mesurée dans Structure, pas de deuxième lecture ni d'indicateur inventé.
         presence = tree.get("mission_presence") or {}
@@ -732,6 +749,9 @@ class DashboardView(QWidget):
                         lambda ident=active[0]["id"]: self.mission_requested.emit(ident))
         elif tree["empty"] and data.get("partial"):
             self._point("Lecture du projet…", "", lambda: None)
+        elif tree["empty"] and is_operation and pc_info.get("available"):
+            self._point("Diagnostic disponible : examiner les constats et choisir les prochaines actions utiles.",
+                        "Voir le diagnostic", self.pc_diagnostic_requested.emit)
         elif tree["empty"] and non_software:
             self._point("Aucune étape du résultat n'est encore confirmée.", "Organiser les étapes",
                         lambda: self.action_requested.emit("fondations", ""))
