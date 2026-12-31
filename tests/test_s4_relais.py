@@ -26,12 +26,12 @@ def case(tmp_path, monkeypatch):
     run = dict(id=9, head_sha=sha, path='.github/workflows/validation.yml',
                status='queued', run_attempt=1, event='push', created_at='2026-01-01T10:00:00Z')
     calls = []
-    result = dict(status='passed', output='1 passed in 0.1s', duration_s=0.1)
+    result = dict(status='passed', output='PASSED test_example.py::test_ok\n1 passed in 0.1s', duration_s=0.1, code=0)
 
     def launch(clone, commands, stop):
         assert clone != root and sh(clone, 'rev-parse', 'HEAD') == sha
         calls.append(commands)
-        return [result]
+        return [{'argv': commands[0][0], **result}]
 
     monkeypatch.setattr(relay, 'run_commands', launch)
     return SimpleNamespace(run=run, calls=calls, result=result, home=tmp_path)
@@ -132,7 +132,7 @@ def test_remote_state_takes_priority_even_when_local_finishes_before_watcher(cas
     def launch(*args):
         case.calls.append('local')
         case.run.update(status='completed', conclusion='failure')
-        return [case.result]
+        return [{'argv': args[1][0][0], **case.result}]
     monkeypatch.setattr(relay, 'run_commands', launch)
     report = check(case)
     assert report['etat'] == 'github_failure'
@@ -170,7 +170,7 @@ def test_merge_commit_uses_first_parent_diff_for_test_selection(case, monkeypatc
         seen.extend(changed)
         return original(clone, changed)
     monkeypatch.setattr(relay, 'choisir_tests', choose)
-    monkeypatch.setattr(relay, 'run_commands', lambda *args: [case.result])
+    monkeypatch.setattr(relay, 'run_commands', lambda *args: [{'argv': args[1][0][0], **case.result}])
     assert check(case)['etat'] == 'local_reussi'
     assert seen == ['test_example.py']
 
@@ -180,7 +180,7 @@ def test_local_environment_change_during_run_invalidates_the_result(case, monkey
     monkeypatch.setattr(relay, '_print', lambda _: list(version))
     def launch(*args):
         version[0] = 2
-        return [case.result]
+        return [{'argv': args[1][0][0], **case.result}]
     monkeypatch.setattr(relay, 'run_commands', launch)
     report = check(case)
     assert report['etat'] == 'local_non_valide' and report['raison'] == 'environnement_modifie'
@@ -197,7 +197,7 @@ def test_infrastructure_failure_does_not_prevent_later_valid_measurement(case):
     case.result.update(status='failed', output='1 failed in 0.1s', enceinte=True, failed=['test_example.py::test_ok'])
     first = check(case)
     assert first['etat'] == 'local_non_valide' and 'preuve' not in first
-    case.result.update(status='passed', output='1 passed in 0.1s', enceinte=False, failed=[])
+    case.result.update(status='passed', output='PASSED test_example.py::test_ok\n1 passed in 0.1s', enceinte=False, failed=[], code=0)
     assert check(case)['etat'] == 'local_reussi' and len(case.calls) == 2
 
 
@@ -263,7 +263,7 @@ def test_remote_failure_after_local_success_retains_remote_diagnosis_and_local_p
     def launch(*args):
         case.calls.append('local')
         case.run.update(status='completed', conclusion='failure')
-        return [case.result]
+        return [{'argv': args[1][0][0], **case.result}]
     monkeypatch.setattr(relay, 'run_commands', launch)
     monkeypatch.setattr(relay, '_get', lambda _: {'total_count': 1, 'jobs': [
         dict(id=42, name='tests (targeted)', conclusion='failure',
@@ -332,3 +332,47 @@ def test_success_without_exact_remote_job_identity_is_not_confirmed(case, monkey
     monkeypatch.setattr(relay, '_get', get)
     assert check(case)['etat'] == 'github_rapport_non_confirme'
     assert not case.calls
+
+@pytest.mark.parametrize('bad', [
+    {'output': 'PASSED test_example.py::test_ok\n1 passed, 1 skipped in 0.1s'},
+    {'output': 'PASSED test_example.py::test_ok\n1 passed, 1 deselected in 0.1s'},
+    {'output': 'PASSED test_example.py::test_ok\n1 passed, 1 xfailed in 0.1s'},
+    {'output': 'PASSED test_example.py::test_ok\n1 passed, 1 xpassed in 0.1s'},
+    {'code': 1},
+    {'droits': True},
+    {'argv': ['python', '-m', 'pytest', '-q', 'other.py']},
+    {'argv': None},
+    {'output': '1 passed in 0.1s'},
+    {'output': 'PASSED other.py::test_ok\n1 passed in 0.1s'},
+    {'status': 'failed', 'code': 1, 'output': '1 failed in 0.1s',
+     'failed': ['test_example.py::test_ok', 'test_example.py::test_ok']},
+])
+def test_local_relay_never_stores_an_unproved_or_different_command(case, bad):
+    case.result.update(bad)
+    report = check(case)
+    assert report['etat'] == 'local_non_valide' and 'preuve' not in report
+
+
+@pytest.mark.parametrize('bad', ['command', 'skipped', 'file_states'])
+def test_local_relay_rechecks_a_cache_without_consistent_command_proof(case, bad):
+    import json
+    first = check(case)
+    p = Path(first['preuve'])
+    data = json.loads(p.read_text(encoding='utf-8'))
+    measure = data['mesures'][0]
+    if bad == 'command':
+        measure['commande'] = ['python', '-m', 'pytest', '-q', 'other.py']
+    elif bad == 'skipped':
+        measure['comptes']['skipped'] = 1
+    else:
+        measure['fichiers'] = {'other.py': 'reussi'}
+    p.write_text(json.dumps(data), encoding='utf-8')
+    assert check(case)['etat'] == 'local_reussi' and len(case.calls) == 2
+
+
+def test_local_relay_can_cache_a_named_failure_without_calling_it_success(case):
+    case.result.update(status='failed', code=1, output='FAILED test_example.py::test_ok\n1 failed in 0.1s',
+                       failed=['test_example.py::test_ok'])
+    first = check(case)
+    assert first['etat'] == 'local_non_valide' and 'preuve' in first
+    assert check(case)['etat'] == 'deja_mesure' and len(case.calls) == 1

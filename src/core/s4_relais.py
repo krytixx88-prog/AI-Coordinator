@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from audit_checkpoint import canonical, verrou_checkpoint
-from orchestrator import Stopped, _print, _targeted, choisir_tests, detect_commands, pytest_head, run_commands
+from orchestrator import Stopped, _named_test_files, _print, _proofs, _targeted, choisir_tests, detect_commands, pytest_head, run_commands
 from telemetrie import _open
 
 API = 'https://api.github.com/repos/krytixx88-prog/AI-Coordinator/actions/runs'
@@ -181,21 +181,30 @@ def guarded(clone, commands, state, home, interval=60):
     return results, reason[0] if reason else None
 
 
-def _proof_kind(fact):
-    """An internally consistent, measured local outcome, not a remote verdict."""
-    if not isinstance(fact, dict):
+def _proof_kind(fact, command):
+    """A measured command with complete executed counts and its own file proof, not a remote verdict."""
+    if not isinstance(fact, dict) or fact.get('commande') != list(command):
         return None
     counts = fact.get('comptes')
-    if not isinstance(counts, dict) or not counts or any(type(n) is not int or n < 0 for n in counts.values()):
+    if (not isinstance(counts, dict) or not counts or any(type(n) is not int or n < 0 for n in counts.values())
+            or any(n for k, n in counts.items() if k not in ('passed', 'failed'))):
         return None
-    failures = counts.get('failed', 0) + counts.get('error', 0)
+    failures = counts.get('failed', 0)
     named = fact.get('echecs')
     if fact.get('statut') == 'passed' and counts.get('passed', 0) and not failures and named == []:
-        return 'passed'
-    if (fact.get('statut') == 'failed' and failures and isinstance(named, list) and named
-            and all(isinstance(n, str) and n.strip() for n in named) and len(set(named)) == failures):
-        return 'failed'
-    return None
+        kind = 'passed'
+    elif (fact.get('statut') == 'failed' and failures and isinstance(named, list)
+          and all(isinstance(n, str) and '::' in n for n in named) and len(named) == len(set(named)) == failures):
+        kind = 'failed'
+    else:
+        return None
+    files, states = _named_test_files(command), fact.get('fichiers')
+    if files:
+        if (not isinstance(states, dict) or set(states) != set(files)
+                or any(state not in ('reussi', 'echec') for state in states.values())
+                or {f for f, state in states.items() if state == 'echec'} != {n.split('::')[0] for n in named}):
+            return None
+    return kind
 
 
 def _cache_valid(report, key, sha, commands):
@@ -204,10 +213,11 @@ def _cache_valid(report, key, sha, commands):
     measures = report.get('mesures')
     if not isinstance(measures, list) or len(measures) != len(commands):
         return False
-    kinds = [_proof_kind(f) for f in measures]
+    kinds = [_proof_kind(f, command) for f, command in zip(measures, commands)]
     if not kinds or None in kinds:
         return False
     return report.get('etat') == ('local_reussi' if all(k == 'passed' for k in kinds) else 'local_non_valide')
+
 
 def relay(engine, number, delay, read=read_run, sleep=time.sleep):
     """One invocation follows one run. Never dispatch, retry, cancel or approve it."""
@@ -266,7 +276,7 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
             if not commands or not all(pytest_head(c) for c in commands):
                 return dict(info, etat='aucun_pytest_compatible')
             fingerprints = [_print(c) for c in commands]
-            key = hashlib.sha256(canonical(['s4-relais-v2', sha, commands, fingerprints]).encode()).hexdigest()
+            key = hashlib.sha256(canonical(['s4-relais-v3', sha, commands, fingerprints]).encode()).hexdigest()
             path = dest / (key + '.json')
             # Close the race during cloning BEFORE returning cached evidence, too.
             decision = state()
@@ -286,14 +296,21 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
             if interrupted:
                 return outcome(interrupted, local_interrompu=True)
             facts = [engine.faits(r) for r in results]
-            kinds = [_proof_kind(f) if not f.get('incomplet') and not r.get('enceinte')
-                     and (f['statut'] != 'passed' or not r.get('failed')) else None
-                     for r, f in zip(results, facts)]
-            reusable = len(kinds) == len(commands) and bool(kinds) and None not in kinds
+            measures, kinds = [], []
+            for r, f, command in zip(results, facts, commands):
+                proof = _proofs(r, sha)
+                measure = dict(commande=r.get('argv'), statut=f['statut'], comptes=f['comptes'], echecs=f['echecs'],
+                               fichiers={name: state[0] for name, state in proof.items()})
+                measures.append(measure)
+                status, code = r.get('status'), r.get('code')
+                complete = (not f.get('incomplet') and not r.get('enceinte') and not r.get('droits')
+                            and status in ('passed', 'failed') and code == (0 if status == 'passed' else 1)
+                            and (status != 'passed' or not r.get('failed')))
+                kinds.append(_proof_kind(measure, command) if complete else None)
+            reusable = len(results) == len(commands) == len(kinds) and bool(kinds) and None not in kinds
             ok = reusable and all(k == 'passed' for k in kinds)
             report = dict(info, cle=key, etat='local_reussi' if ok else 'local_non_valide',
-                          portee=choice['portee'], duree_s=round(time.monotonic()-start, 3),
-                          mesures=[dict(statut=f['statut'], comptes=f['comptes'], echecs=f['echecs']) for f in facts])
+                          portee=choice['portee'], duree_s=round(time.monotonic()-start, 3), mesures=measures)
             if not reusable:
                 report['raison'] = 'preuve_incomplete_ou_contradictoire'
             stable = all(f is not None for f in fingerprints) and fingerprints == [_print(c) for c in commands]

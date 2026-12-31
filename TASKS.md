@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N44 : S4/relais local, ne conserver que la preuve compatible avec la commande
+
+- Quatorze contre-exemples : tests ignorés/désélectionnés/attendus, retour contradictoire, accès refusé, autre commande, liste d'identités manquante ou étrangère, échecs dupliqués, cache sans correspondance commande/fichiers. Le relais local vérifie l'identité de la commande réellement exécutée, le code de retour, les compteurs d'exécution et, lorsque les fichiers sont explicitement nommés, les états prouvés par N41. Les mesures d'un échec exact restent réutilisables comme échec ; aucun résultat incomplet n'est enregistré comme succès. Ancien cache v2 sans preuve de commande non réutilisé (nouvelle clé v3). Aucun changement de priorité distante, des GitHub Actions, ni de confinement.
+- **63/63 relais**, dont 15/15 scénarios ciblés (1 avant) ; **100/100 élargis** (86 avant) avec comparateur et groupes, identifiants identiques et aucune régression. Git temporaire réel, résultats de tests et GitHub simulés. Le contrôle historique N1/N2/N3 du mode nuit est également passé séparément sur ce code, sans fournisseur réel. Windows à regrouper après nº118.
+
 ## Nuit 31 décembre — lot P0-N43 : S4/autocorrection, ne perdre aucun fichier dans la relance sélective
 
 - Neuf contre-exemples : liste de preuves incomplète/étrangère, droits ou vérification incomplète, empreinte illisible même identique, version de preuve sans provenance, fichier disparu, ancienne réussite d'un fichier ignoré, preuve absente d'un fichier explicitement sélectionné. Pour une sélection complète, revenir à la commande autorisée si la liste des fichiers ne correspond pas à la portée connue ; pour une liste explicite, relancer les fichiers sans preuve et les dépendances atteintes, conserver les autres. La preuve conservée doit venir du dernier commit testé ou d'une version antérieure explicitement conservée ; revalider les états disponibles du dernier passage (N41). Contrôler que les fichiers sont lisibles, sans élargir le périmètre ni désactiver les protections.
