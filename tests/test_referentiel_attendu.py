@@ -1638,3 +1638,79 @@ def test_s4_old_fast_measure_with_no_execution_proof_is_remeasured_once(tmp_path
 def test_s4_slowdown_declines_invalid_original_duration(duration):
     from orchestrator import slower
     assert not slower({**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': duration, 'reussite_prouvee': True}})
+
+
+@pytest.mark.parametrize('origin', [
+    _done('error', 1, output='outil indisponible', enceinte=True),
+    _done('failed', 1, output='accès refusé', droits=True),
+    _done('timeout', 1200),
+    _done('failed', 1, output='configuration invalide'),
+    _done('failed', 1, output='Found 1 errors.', incomplet={'manquants': 1}),
+    _done('passed', 1, droits=True),
+])
+def test_s4_tool_findings_are_not_new_when_original_measure_is_unproved(tmp_path, monkeypatch, origin):
+    import toolbox
+    from orchestrator import Control
+    argv = ['ruff', 'check', '.']
+    run = _cut_run(None)
+    fake = _engine(tmp_path, run)
+    current = {'command': ' '.join(argv), 'argv': argv, 'status': 'failed', 'code': 1,
+               'output': 'Found 2 errors.', 'asked': True}
+    seen = _ran(monkeypatch, origin)
+    fake._already_said(run, tmp_path, argv, toolbox.RUFF, current, Control(), None)
+    run['tests'] = {'commit': HEAD, 'results': [current]}
+    assert seen == [argv] and fake.checkouts == [BASE, HEAD]
+    assert not current.get('nouveaux') and current.get('comparaison_non_verifiee')
+    assert fake._failures(run) == [] and any('origine' in s for s in fake._reserves(run))
+
+
+def test_s4_ruff_on_exactly_new_files_remains_a_proven_new_defect(tmp_path, monkeypatch):
+    import toolbox
+    from orchestrator import Control
+    filename = 'new.py'
+    (tmp_path / filename).write_text('x = 0')
+    argv = ['ruff', 'check', '--select', 'E9,F', filename]
+    run = _cut_run(None)
+    fake = _engine(tmp_path, run)
+    fake._git = lambda _folder, *args: filename + '\0'
+    current = {'command': ' '.join(argv), 'argv': argv, 'status': 'failed', 'code': 1, 'output': 'Found 2 errors.', 'asked': True}
+    _ran(monkeypatch, _done('failed', 1, output='No such file'))
+    fake._already_said(run, tmp_path, argv, toolbox.RUFF, current, Control(), None)
+    assert current['nouveaux'] and not current.get('comparaison_non_verifiee')
+
+
+@pytest.mark.parametrize('old', [
+    {'status': 'passed', 'output': 'All checks passed!', 'incomplet': {'manquants': 1}},
+    {'status': 'passed', 'output': 'All checks passed!', 'droits': True},
+    {'status': 'failed', 'output': 'Found 1 errors.', 'droits': True},
+    {'status': 'failed', 'output': 'invalid configuration'},
+])
+def test_s4_planned_tool_does_not_infer_defect_from_unproved_original(tmp_path, old):
+    import toolbox
+    from orchestrator import tool_cause
+    result = {'status': 'failed', 'code': 1, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], **old}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF}]})
+    fake = _engine(tmp_path, run)
+    assert tool_cause(run, result)[0] != 'code'
+    assert fake._failures(run) == [] and any('origine' in s for s in fake._reserves(run))
+
+
+def test_s4_tool_exit_zero_does_not_erase_reported_original_findings(tmp_path):
+    import toolbox
+    from orchestrator import tool_cause
+    result = {'status': 'failed', 'code': 1, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], 'status': 'passed', 'code': 0, 'output': 'Found 3 errors.'}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF}]})
+    assert tool_cause(run, result) == ('anterieur', -1)
+    assert _engine(tmp_path, run)._failures(run) == []
+
+
+def test_s4_tool_error_return_is_not_a_comparable_count(tmp_path):
+    import toolbox
+    from orchestrator import tool_cause
+    result = {'status': 'failed', 'code': 2, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], 'status': 'passed', 'code': 0, 'output': 'All checks passed!'}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF}]})
+    assert tool_cause(run, result)[0] != 'code'
+    assert _engine(tmp_path, run)._failures(run) == []

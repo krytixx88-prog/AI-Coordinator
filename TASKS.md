@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N57 : S4/autocorrection, ne pas inventer une comparaison d'origine des outils
+
+- Douze contre-exemples : le contrôle d'origine d'un outil pouvait être indisponible, incomplet, bloqué, illisible ou avec code d'erreur, mais son compte de remarques était supposé zéro. Même un retour zéro ayant explicitement annoncé des remarques pouvait être assimilé à une absence de remarque. Réutiliser les compteurs établis et vérifications d'état pour les outils demandés ou prévus ; conserver les constats et une réserve quand l'antériorité est inconnue, sans correction aveugle. Exception étroite : les fichiers explicitement nommés dans une commande Ruff simple sont tous nouveaux si Git et leur présence le prouvent, donc leurs remarques sont nouvelles. Aucune hypothèse pour des cibles ambiguës ni modification de protection.
+- **13/13 ciblés** (1 avant), **564 identifiants comparés**, 506→518 réussites, 58→46 échecs Linux natifs identiques, aucune autre divergence. Les témoins de résultat nouveau et de remarques antérieures restent préservés. Contrôles simulés, zéro appel fournisseur. Windows à grouper après nº122.
+
 ## Nuit 31 décembre — lot P0-N56 : S4/D67, ne pas déduire un ralentissement d'une référence non exécutée
 
 - Dix contre-exemples : original rapide mais tests ignorés/désélectionnés, sans compte rendu, retour contradictoire, couverture incomplète ou accès bloqué, ancien cache sans preuve, durée négative ou booléenne. Le résultat rapide d'origine ne permet une recherche de ralentissement que s'il prouve une exécution positive de la commande (pytest/unittest : compte rendu de réussite réelle, sans restriction) et une durée cohérente. Ancienne mesure positive sans preuve réexaminée une fois ; une mesure sans preuve ne devient pas un écart de durée et n'est pas rejouée stérilement. Réutiliser les critères de preuve N49 ; libellé explicite de la limite. Aucun changement de G3 ni politique.

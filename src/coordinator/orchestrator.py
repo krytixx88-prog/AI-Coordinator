@@ -1320,32 +1320,49 @@ def nature(result):
     return 'a_etablir'
 
 
+def _checker_count(url, result):
+    """A count belongs to a completed checker run, not to an access/configuration error."""
+    if (result.get('enceinte') or result.get('droits') or result.get('incomplet') or collected_only(result)):
+        return None
+    status, code = result.get('status'), result.get('code')
+    if (status not in ('passed', 'failed') or
+            code is not None and (type(code) is not int or code != (0 if status == 'passed' else 1))):
+        return None
+    output = result.get('output')
+    count = findings(url, output) if isinstance(output, str) else None
+    if status == 'passed':
+        return count if count is not None else 0
+    return count if count is not None and count > 0 else None
+
+
 def tool_cause(run, result):
     """Cause of a catalogue check and, when measured, the increase in findings over the original version."""
     kind = nature(dict(result, output=result.get('output') if isinstance(result.get('output'), str) else ''))
     if kind != 'a_etablir' or not result.get('tool') or 'nouveaux' in result or 'deja_avant' in result:
         return kind, None
+    if result.get('droits') or result.get('incomplet') or result.get('comparaison_non_verifiee'):
+        return kind, None
     before = run.get('baseline') or []
     old = next((r for r in reversed(before) if isinstance(r, dict) and r.get('command') == result['command']), {})
-    if old.get('enceinte') or collected_only(old):
-        return kind, None
-    if old.get('status') == 'passed':
-        return 'code', None
-    if old.get('status') != 'failed':
-        return kind, None
-    now, then = result.get('output'), old.get('output')
-    if not isinstance(now, str) or not isinstance(then, str) or nature(old) == 'non_execute':
+    if old.get('enceinte') or old.get('droits') or old.get('incomplet') or collected_only(old):
         return kind, None
     checks = (run.get('tools') or {}).get('checks') or []
     if not isinstance(checks, list):
         return kind, None
     url = next((c.get('url') for c in checks if isinstance(c, dict) and c.get('name') == result['tool']), None)
-    if not isinstance(url, str):
+    if old.get('status') == 'passed':
+        then = _checker_count(url, old)
+        if then is None or result.get('code') is not None and (type(result['code']) is not int or result['code'] != 1):
+            return kind, None
+        if url in toolbox.COUNTS:
+            now = _checker_count(url, result)
+            if now is None:
+                return kind, None
+            return ('code' if now > then else 'anterieur'), now - then
+        return 'code', None
+    if old.get('status') != 'failed' or not isinstance(url, str):
         return kind, None
-    try:
-        now, then = findings(url, now), findings(url, then)
-    except ValueError:
-        return kind, None
+    now, then = _checker_count(url, result), _checker_count(url, old)
     if now is None or then is None:
         return kind, None
     return ('code' if now > then else 'anterieur'), now - then
@@ -3453,11 +3470,39 @@ class Orchestrator:
                 found.append((argv, url))
         return found
 
+    def _new_ruff_targets(self, run, folder, argv, url):
+        """Only explicit, literal Ruff file targets all proved newly added may have no old count."""
+        if url != toolbox.RUFF or argv[1:2] != ['check']:
+            return False
+        words, files = iter(argv[2:]), []
+        for word in words:
+            if word in ('--no-cache', '-q', '--quiet'):
+                continue
+            if word in ('--select', '--ignore', '--extend-select', '--extend-ignore'):
+                if not re.fullmatch(r'[A-Za-z0-9_,]+', next(words, '')):
+                    return False
+                continue
+            if re.fullmatch(r'--(?:select|ignore|extend-select|extend-ignore)=[A-Za-z0-9_,]+', word):
+                continue
+            path = _relative(folder, word)
+            if (not path or word.startswith(('-', '@')) or PureWindowsPath(word).anchor
+                    or through_link(folder, path) or not (Path(folder) / path).is_file()):
+                return False
+            files.append(path)
+        if not files:
+            return False
+        try:
+            added = self._git(folder, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=A',
+                              run['base_sha'], run['head_sha'], '--').split('\0')
+        except (RuntimeError, OSError):
+            return False
+        return set(files) <= set(added) - {''}
+
     def _already_said(self, run, folder, argv, url, result, control, watch):
-        """A catalogue tool that complains: only what it did not say of the original version is a defect of this mission."""
-        now = findings(url, result['output'])
+        """A catalogue tool that complains: only proved new findings are defects of this mission."""
         if result['status'] != 'failed':
             return
+        now = _checker_count(url, result)
         if now is None:       # it stopped before checking: a reserve to read, not a defect to pay for
             result['status'] = 'error'
             return
@@ -3467,9 +3512,15 @@ class Orchestrator:
             result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
         finally:
             self._checkout(run['id'], run['head_sha'])
-        then = 0 if first['status'] == 'passed' else findings(url, first['output'])
-        if then is None:      # a file born with the mission: nothing to compare with, everything counts
+        then = _checker_count(url, first)
+        if then is None:
+            if not self._new_ruff_targets(run, folder, argv, url):
+                result['comparaison_non_verifiee'] = True
+                result['comparaisons'].append(
+                    f'{now} remarque(s) sur la version actuelle ; leur antériorité ne peut pas être établie.')
+                return
             then = 0
+            result['comparaisons'].append('Les fichiers explicitement contrôlés sont tous nouveaux dans la mission.')
         result.update(deja_avant=[f'{min(now, then)} remarque(s) de {toolbox.CHECKERS[url][0]}'] if then else [], instables=[],
                       nouveaux=[f'{now - then} remarque(s) de plus qu’avant la mission'] if now > then else [])
 
@@ -4590,7 +4641,7 @@ class Orchestrator:
         before, found = {r['command']: r for r in run['baseline'] or []}, []
         for r in (run['tests'] or {}).get('results', []):
             old = before.get(r['command']) or {'status': 'passed'}
-            if r['status'] == 'passed' or (r.get('incomplet') and not r.get('tool')):
+            if r['status'] == 'passed' or r.get('comparaison_non_verifiee') or (r.get('incomplet') and not r.get('tool')):
                 continue
             if r.get('enceinte') or r.get('asked') and not r.get('failed') and (r['status'] == 'error' or r.get('droits')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
@@ -4644,8 +4695,7 @@ class Orchestrator:
                                 + (f' et {len(tests) - 20} autres' if len(tests) > 20 else '') + '.')
             elif r.get('tool') and r['command'] in before:
                 url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == r['tool']), None)
-                now, then = findings(url, r.get('output', '')), findings(url, before[r['command']].get('output', ''))
-                then = 0 if before[r['command']]['status'] == 'passed' else then
+                now, then = _checker_count(url, r), _checker_count(url, before[r['command']])
                 if now is None or then is None or now > then:
                     missing.append(f'{name} : comparaison avec la version d’avant impossible ou défavorable.')
                 else:
@@ -4656,7 +4706,12 @@ class Orchestrator:
 
     @staticmethod
     def _reserves(run):
-        return [f'Un critère du cadrage se contredit, à vous de trancher : {c["criterion"]} ({c["evidence"]}).'
+        return [
+                f'{r["command"]} : comparaison avec la version d’origine non établie ; remarques conservées, cause non vérifiée.'
+                for r in (run['tests'] or {}).get('results', [])
+                if r.get('comparaison_non_verifiee') or (r.get('tool') and r.get('status') != 'passed'
+                    and tool_cause(run, r)[0] in ('a_etablir', 'environnement', 'non_execute'))] + [
+                f'Un critère du cadrage se contredit, à vous de trancher : {c["criterion"]} ({c["evidence"]}).'
                 for c in (run['review'] or {}).get('criteria', []) if c['status'] == 'contradictory'] + [
                 f'À prouver hors de l’enceinte, aucun nouvel échec constaté : {c["criterion"]}'
                 for c in (run['review'] or {}).get('criteria', []) if c.get('hors_enceinte')] + [
@@ -4667,10 +4722,10 @@ class Orchestrator:
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
                 if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')) and r['status'] != 'passed'
-                and not timed_out(r) and not r.get('incomplet')] + [
+                and not timed_out(r) and not r.get('incomplet') and not r.get('comparaison_non_verifiee')] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
-                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r) and not r.get('incomplet')
+                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r) and not r.get('incomplet') and not r.get('comparaison_non_verifiee')
                 and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     @staticmethod
