@@ -903,3 +903,24 @@ d'appel non valides et taille artificielle mal calibrée) ont été corrigés
 sans changer le code ; les quatre nouveaux cas passent au recontrôle.
 Les anciens tests ciblés étaient verts. La reprise réelle et la suite
 Windows globale restent nécessaires avant adoption.
+
+### Contrat de creation locale et extraits d'API (31/12/2026)
+
+Le vrai pilote passages muraux a choisi Qwen2.5-coder:7b en relais, puis
+cet agent a propose une edition avec recherche vide d'un fichier inexistant.
+Le refus etait correct : aucune ecriture. Qwen3.5:9b a ensuite renvoye une
+reponse non JSON ; la mission a ete suspendue, source intacte, aucun cout.
+Pour une etape ordinaire testee, bornee a un seul nouveau fichier Python,
+le format de creation devient exclusif et fixe le chemin ; validation
+locale stricte avant application atomique, sans accepter une recherche vide,
+une seconde cible ou un ecrasement. Les autres etapes gardent leur format.
+Les declarations et imports pertinents des sources Python explicitement
+citees sont reserves dans le budget local, avant compaction : pas d'API
+supposee ni de lecture de caches ou chemins proteges. Sur l'extrait FICSIT,
+la declaration World et les vrais imports ont ainsi ete retrouves.
+
+Controles : 239/240 au premier passage cible ; l'unique echec reproduisait
+un nom suivi d'un point de ponctuation. Correctif et 21/21 tests du nouveau
+contrat/extraits, dont exclusion caches et sauvegardes. Aucun seuil de
+validation ni niveau de modele n'est abaisse. Reprise reelle et validation
+globale combinee restent a faire ; ce lot n'est pas une preuve de livraison.

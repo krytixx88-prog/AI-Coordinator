@@ -334,7 +334,7 @@ def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[s
 
 _LINE_REF = re.compile(r"([\w./\\-]+\.py):(\d+)(?:-(\d+))?")
 
-def _prepare_local_prompt_for_model(agent, mode, cwd, prompt, schema):
+def _prepare_local_prompt_for_model(agent, mode, cwd, prompt, schema, *, source_context=""):
     """Apply the real writer's safe context ceiling before lossy secondary compaction."""
     from agents import AgentError, WRITE
 
@@ -344,7 +344,11 @@ def _prepare_local_prompt_for_model(agent, mode, cwd, prompt, schema):
         limit = estimate(prompt, schema)
         if type(limit) is not int or limit <= 0:
             raise AgentError('output_limit', 'Budget de contexte local indisponible ; écriture refusée.')
-    return _compact_prompt_for_local(cwd, prompt, max_chars=limit) if len(prompt) > limit else prompt
+    limit -= len(source_context)
+    if limit <= 0:
+        raise AgentError('output_limit', 'Budget de contexte local insuffisant pour les sources.')
+    core = _compact_prompt_for_local(cwd, prompt, max_chars=limit) if len(prompt) > limit else prompt
+    return core + source_context
 
 
 def _compact_prompt_for_local(cwd, prompt: str, max_chars: int = 11000) -> str:
@@ -487,7 +491,110 @@ def _is_local_no_changes(text: str) -> bool:
 
 
 
-def _local_write_prompt(prompt: str) -> str:
+def _creation_python_context(cwd, prompt, *, limit=1800):
+    """Relevant declarations and imports from explicitly named local Python sources.
+    No project-wide search or execution; keep actual source, never guessed signatures.
+    """
+    from orchestrator import protected, through_link
+    from ai_coordinator.executor.report import redact_secrets
+    root = Path(cwd).resolve()
+    names = dict.fromkeys(re.findall(r"(?<![\w./-])(?:[\w.-]+/)*[\w.-]+\.py(?![\w-]|\.[\w.-])", prompt))
+    identifiers = set(re.findall(r"\b[A-Za-z_]\w*\b", prompt))
+    sections, used = [], 0
+    forbidden = {'.git', '.env', '.venv', '.gradle', '.idea', '.kotlin', 'node_modules',
+                 'vendor', 'dist', 'build', '__pycache__', 'secrets', 'quarantaine', '.local'}
+    for name in names:
+        path = PureWindowsPath(name)
+        if (path.anchor or not path.parts or '..' in path.parts or path.is_reserved()
+                or any(part.lower() in forbidden for part in path.parts)
+                or path.name.lower().startswith('.env')
+                or protected(path.as_posix()) or through_link(root, path.as_posix())):
+            continue
+        target = root / Path(*path.parts)
+        try:
+            if not target.is_file() or target.stat().st_size > 256000 or not target.resolve().is_relative_to(root):
+                continue
+            raw = target.read_text(encoding='utf-8-sig')
+            tree = ast.parse(raw)
+        except (OSError, UnicodeError, SyntaxError, ValueError):
+            continue
+        lines = raw.splitlines()
+        chunks = []
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom) and any(a.name in identifiers for a in node.names):
+                chunks.append("\n".join(lines[node.lineno-1:node.end_lineno]))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name in identifiers:
+                first = min([node.lineno] + [n.lineno for n in node.decorator_list])
+                body = node.body[0].lineno
+                chunk = lines[first-1:body-1]
+                if not chunk: # one-line declaration, use the actual line
+                    chunk = lines[node.lineno-1:node.lineno]
+                if isinstance(node, ast.ClassDef):
+                    for member in node.body:
+                        if isinstance(member, ast.AnnAssign):
+                            chunk.extend(lines[member.lineno-1:member.end_lineno])
+                chunks.append("\n".join(chunk))
+        if not chunks:
+            continue
+        block = '### ' + name + ' (declarations/extraits reels, non exhaustifs)\n' + redact_secrets("\n".join(chunks))
+        if len(block) + used <= limit:
+            sections.append(block)
+            used += len(block) + 2
+    if not sections:
+        return ''
+    return '\n\n[Fichiers locaux autorisés transmis comme contexte :]\n' + "\n\n".join(sections)
+
+
+def _single_new_local_file(cwd, scope):
+    """Select a creation-only contract from a verified, bounded assignment."""
+    from orchestrator import protected, through_link
+    if len(scope) != 1:
+        return None
+    name = scope[0]
+    path = PureWindowsPath(name)
+    if (path.anchor or not path.parts or '..' in path.parts or path.is_reserved()
+            or any(':' in p or p.endswith((' ', '.')) for p in path.parts)
+            or path.suffix.lower() != '.py'
+            or protected(path.as_posix()) or through_link(Path(cwd).resolve(), path.as_posix())):
+        return None
+    root = Path(cwd).resolve()
+    target = root / Path(*path.parts)
+    if os.path.lexists(target) or not target.parent.is_dir() or not target.resolve().is_relative_to(root):
+        return None
+    return path.as_posix()
+
+
+def _local_creation_schema(path):
+    """No competing SEARCH/REPLACE example for a file known not to exist."""
+    return {"type": "object", "additionalProperties": False, "required": ["creates"],
+            "properties": {"creates": {"type": "array", "minItems": 1, "maxItems": 1,
+                "items": {"type": "object", "additionalProperties": False, "required": ["file", "content"],
+                          "properties": {"file": {"type": "string", "enum": [path]},
+                                         "content": {"type": "string", "minLength": 1}}}}}}
+
+
+def _validate_local_creation(text, path):
+    """The provider's schema is not an authority: enforce the exact contract locally."""
+    from agents import AgentError
+    try:
+        data = edit_object(text)
+        rows = data.get("creates")
+        if (set(data) != {"creates"} or not isinstance(rows, list) or len(rows) != 1
+                or not isinstance(rows[0], dict) or set(rows[0]) != {"file", "content"}
+                or rows[0]["file"] != path or not isinstance(rows[0]["content"], str)
+                or not rows[0]["content"].strip()):
+            raise ValueError("creation contract")
+    except (ValueError, TypeError):
+        raise AgentError('invalid', 'Contrat de creation locale non respecte : un seul nouveau fichier attendu.') from None
+
+
+def _local_write_prompt(prompt: str, *, create_path=None) -> str:
+    if create_path:
+        import json
+        example = json.dumps({"creates": [{"file": create_path, "content": "contenu Python complet"}]}, ensure_ascii=False)
+        return ("FORMAT UNIQUE : le fichier indique est absent. Cree exactement ce fichier avec son "
+                "contenu complet dans creates. Ni edits, ni search, ni prose hors JSON. Exemple de forme : "
+                + example + "\n\n" + prompt)
     return ("INSTRUCTION OBLIGATOIRE DE FORMAT : réponds uniquement avec le schéma JSON demandé "
             '({"edits": [{"file": "chemin/relatif.py", "search": "lignes exactes actuelles", "replace": "nouvelles lignes"}], '
             '"creates": [{"file": "nouveau.py", "content": "contenu complet"}], "no_changes": false}). '

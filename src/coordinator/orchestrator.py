@@ -3127,12 +3127,15 @@ class Orchestrator:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
                 watch = self._watch(step['id'])
                 effective_schema = schema
+                create_path = None
                 if getattr(agent, 'local', False) and mode == WRITE and schema is None:
-                    effective_schema = _LOCAL_EDITS_SCHEMA
-                    sent = _local_write_prompt(sent)
+                    create_path = _single_new_local_file(cwd, scope) if allow_lower else None
+                    effective_schema = _local_creation_schema(create_path) if create_path else _LOCAL_EDITS_SCHEMA
+                    sent = _local_write_prompt(sent, create_path=create_path)
                 if getattr(agent, 'local', False):
+                    source_context = _creation_python_context(cwd, sent) if create_path else ''
                     try:
-                        sent = _prepare_local_prompt_for_model(ready, mode, cwd, sent, effective_schema)
+                        sent = _prepare_local_prompt_for_model(ready, mode, cwd, sent, effective_schema, source_context=source_context)
                     except AgentError as exc:
                         # Only shorten our fixed prose, never the user's contract or an
                         # unknown instruction. No inference has been bought so far.
@@ -3140,7 +3143,7 @@ class Orchestrator:
                                 or not prompt.startswith(BUILD_RULES)):
                             raise
                         concise = local_intro + LOCAL_BUILD_RULES + prompt[len(BUILD_RULES):] + handed
-                        sent = _prepare_local_prompt_for_model(ready, mode, cwd, _local_write_prompt(concise), effective_schema)
+                        sent = _prepare_local_prompt_for_model(ready, mode, cwd, _local_write_prompt(concise, create_path=create_path), effective_schema, source_context=source_context)
                 result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
@@ -3149,7 +3152,9 @@ class Orchestrator:
                 if restore_settings(cwd, settings):
                     raise AgentError('invalid', 'Réglages Git de la copie modifiés : travail refusé, réglages remis.')
                 if mode == WRITE and getattr(agent, 'local', False):
-                    if patched := _apply_local_search_replace(cwd, result.text, allowed_paths=scope if used_local_fb else None):
+                    if create_path:
+                        _validate_local_creation(result.text, create_path)
+                    if patched := _apply_local_search_replace(cwd, result.text, allowed_paths=scope if used_local_fb or create_path else None):
                         self.runs.event(run_id, f'Patch local appliqué par {name} sur : {", ".join(patched)[:300]}')
                 if mode == WRITE and not getattr(agent, 'local', False) and (gone := remove_asked(cwd, result.text)):
                     self.runs.event(run_id, f'Supprimés de la copie à la demande de {name} : {", ".join(gone)[:300]}')
@@ -6339,6 +6344,10 @@ from orchestrator_local import (
     _apply_local_search_replace,
     _LOCAL_EDITS_SCHEMA,
     _local_write_prompt,
+    _single_new_local_file,
+    _creation_python_context,
+    _local_creation_schema,
+    _validate_local_creation,
     _compact_prompt_for_local,
     _prepare_local_prompt_for_model,
     next_ready_queued_runs,  # noqa: F401
