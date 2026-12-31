@@ -373,8 +373,9 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     """Survey of what the project's own documents list, without any AI: {id: element}.
 
     State documents first, then the sections they point at, then the other tracking
-    documents they cite. ``precedents`` ({path: oid}) skips unchanged documents and
-    ``connus`` the lines already surveyed: a new pass only holds what was added or edited.
+    documents they cite. Only a completed survey of the same blob and scope
+    permits skipping a document; ``connus`` otherwise filters exact known lines.
+    An unchanged source may contain a new linked section or unread rows.
     """
     revision, documents = inventaire(root)
     lus, connus = {}, set(connus)
@@ -388,7 +389,7 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     coeur = [c for c in selection(documents) if _score(c) == 0]
     if coeur:
         blobs(root, [documents[c][0] for c in coeur][:BLOBS_MAX])
-    ancres, cites = {}, []
+    ancres, cites, entiers = {}, [], set()
     for chemin in coeur:
         for cible, section in LIEN.findall(lire(chemin)):
             if '://' in cible:
@@ -398,11 +399,33 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
                 cites.append(vise)
                 if section:
                     ancres.setdefault(vise, set()).add(section.lower())
+                else:
+                    entiers.add(vise)
     cites = list(dict.fromkeys(cites))
     suivis = [c for c in selection(documents) if _score(c) == 1 and c not in coeur]
     ordre = [*cites, *(c for c in suivis if c not in cites)]
     tout, tables = (lambda e: True), (lambda e: e.get('suivi'))
-    attendus = [c for c in dict.fromkeys((*coeur, *ordre)) if c not in lus and (precedents or {}).get(c) != documents[c][0]]
+    complets = set(coeur) | set(suivis) | entiers
+    connus_par_document = {}
+    for ident in connus:
+        if isinstance(ident, str) and ident.startswith('releve-v3:'):
+            prefixe = ident.rsplit(':', 1)[0] + ':'
+            connus_par_document.setdefault(prefixe, set()).add(ident)
+
+    def marqueur(chemin, ids):
+        scope = 'entier' if chemin in complets else sorted(ancres.get(chemin, ()))
+        preuve = json.dumps([chemin, documents[chemin][0], scope, sorted(ids)],
+                            ensure_ascii=False, separators=(',', ':'))
+        return 'couverture-releve-v1:' + hashlib.sha256(preuve.encode()).hexdigest()
+
+    candidats_docs = list(dict.fromkeys((*coeur, *ordre)))
+    caches = {}
+    for c in candidats_docs:
+        ids = connus_par_document.get(_cle_document_releve(c), set())
+        preuve = marqueur(c, ids)
+        if preuve in connus:
+            caches[c] = (preuve, ids)
+    attendus = [c for c in candidats_docs if c not in lus and c not in caches]
     for debut in range(0, len(attendus), BLOBS_MAX // 2):      # one Git process per batch, not one per document
         lot = attendus[debut:debut + BLOBS_MAX // 2]
         contenus = blobs(root, [documents[c][0] for c in lot])
@@ -412,21 +435,19 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
                  for c in cites if c in ancres]
               + [(c, tables) for c in ordre if c in suivis or c in ancres]
               + [(c, lambda e, c=c: ancres[c] & {s[1] for s in e['section']}) for c in cites if c in ancres]
-              + [(c, tout) for c in ordre if c in suivis])
-    trouves, vus, reste, laisses = [], set(), max_chars, []
-    analyses, conserves = {}, set()
-    connus_par_document = {}
-    for ident in connus:
-        if isinstance(ident, str) and ident.startswith('releve-v3:'):
-            prefixe = ident.rsplit(':', 1)[0] + ':'
-            connus_par_document.setdefault(prefixe, set()).add(ident)
+              + [(c, tout) for c in ordre if c in complets])
+    trouves, vus, reste = [], set(), max_chars
+    analyses, conserves, eligibles = {}, set(), {}
     for chemin, garder in passes:
-        if (precedents or {}).get(chemin) == documents[chemin][0]:
-            conserves.update(connus_par_document.get(_cle_document_releve(chemin), ()))
+        if chemin in caches:
+            preuve, ids = caches[chemin]
+            conserves.update(ids)
+            conserves.add(preuve)
             continue
         if chemin not in analyses:
             analyses[chemin] = list(_identifier_releve(chemin, lire(chemin)))
         candidats = [e for e in analyses[chemin] if garder(e)]
+        eligibles.setdefault(chemin, set()).update(empreinte(e) for e in candidats)
         conserves.update(empreinte(e) for e in candidats if empreinte(e) in connus)
         for e in candidats:
             if (chemin, e['ligne']) in vus or empreinte(e) in connus:
@@ -435,7 +456,6 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
             limite = RELEVE_ETAT if e.get('suivi') else RELEVE_ENTREE
             texte = texte if len(texte) <= limite else texte[:limite].rsplit(' ', 1)[0] + '…'
             if len(texte) + 12 > reste:
-                laisses.append(chemin)
                 break
             reste -= len(texte) + 12
             vus.add((chemin, e['ligne']))
@@ -443,9 +463,13 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     rang = {c: n for n, c in enumerate(dict.fromkeys(c for c, _ in passes))}
     trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
     elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
+    visibles = conserves | {empreinte(e) for e in elements.values()}
+    laisses = [c for c in rang if c in eligibles and not eligibles[c] <= visibles]
+    for c, ids in eligibles.items():
+        if ids <= visibles:
+            visibles.add(marqueur(c, ids))
     return {'revision': revision, 'elements': elements, 'documents': list(rang),
-            'laisses': list(dict.fromkeys(laisses)),
-            'empreintes': sorted(conserves | {empreinte(e) for e in elements.values()})}
+            'laisses': laisses, 'empreintes': sorted(visibles)}
 
 
 def texte_releve(elements):

@@ -1102,3 +1102,36 @@ def test_d65_exact_existing_requirement_with_source_does_not_duplicate_route(tmp
                           method=method, snapshot={'revision': 'rev', 'files': {}, 'absent': []})
     result = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
     assert not result['method']
+
+
+def test_d65_incomplete_survey_manifest_does_not_confirm_unchanged_draft(monkeypatch):
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    import framing_sources
+    monkeypatch.setattr(framing_sources, 'etat_sources', lambda *_: {'inchange': True})
+    row = {'id': 'draft', 'payload': {'missing_sources': []}}
+    service._reprise = lambda *_: ({'inventaire': {'a.md': 'oid'}, 'releve_incomplet': ['TASKS.md']}, row)
+    assert service.reprise_inchangee('p', 'repo') is None
+
+
+def test_d65_zero_survey_rows_still_reports_incomplete_reading():
+    from method import notes_releve
+    notes = notes_releve([], {}, ['TASKS.md'])
+    assert any('Relevé incomplet' in note and 'TASKS.md' in note for note in notes)
+
+
+def test_d65_empty_partial_survey_is_visible_to_provider_and_user(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    seen = []
+    fields = set(coordinator.Store.FRAMING_FIELDS) | {'proposal', 'critique', 'choices', 'coverage', 'etapes', 'method'}
+    def provider(_rules, data):
+        seen.append(json.loads(data))
+        payload = {field: [] for field in fields}
+        payload.update(objective='Plan', acceptance=['Vérifier'], method=['route | ajouter | - | Travail'])
+        return json.dumps(payload)
+    fid = framing.analyze(store, pid, 'Demande', {'rev:doc.md': 'texte'}, [], provider,
+                          method={'text': 'Référentiel', 'items': [], 'releve': {}, 'releve_incomplet': ['TASKS.md']},
+                          snapshot={'revision': 'rev', 'files': {}, 'absent': []})
+    result = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert seen[0]['releve_incomplet'] == ['TASKS.md']
+    assert any('Relevé incomplet' in note and 'TASKS.md' in note for note in result['assumptions'])

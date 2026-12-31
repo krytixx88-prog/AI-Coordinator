@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N30 : D65/S5, reprendre réellement le relevé partiel et les nouveaux liens
+
+- Huit cas reproduits : un même blob pouvait être jugé déjà relevé alors qu'une nouvelle section était citée, qu'un lien vers le document venait d'être ajouté, que le lien visait le document entier ou que des lignes restaient non lues. Le cache d'une reprise partielle pouvait être pris pour un résultat achevé ; un relevé vide mais incomplet n'était visible ni à l'IA ni à l'utilisateur.
+- Réutiliser le manifeste actuel avec un marqueur de couverture lié au blob, au périmètre des liens et à la liste exacte des empreintes couvertes ; ne pas relire les documents intégralement relevés et inchangés. Pour un périmètre nouveau ou incomplet, lire localement uniquement ce qui est nécessaire, en filtrant les lignes déjà transmises. Suivre les liens documentaires locaux sans section, préserver les limites de budget, conserver explicitement les documents dont il reste des lignes. Ne jamais réutiliser un cadrage partiel comme une lecture complète, y compris si aucune ligne n'a pu être envoyée ; conserver l'information dans le manifeste et les constats.
+- **128/128 identifiants** (121 avant), **4/4 scénarios service** (3 avant). Huit cas corrigés, témoins sans appel/relecture redondante préservés. Sur historique local réel et agent simulé : deux passages bornés couvrent les lignes sans répéter la première et une troisième demande inchangée n'appelle rien. Aucune IA réelle. N30 à contrôler au jalon suivant ; N25–N29 dans nº115.
+
 ## Nuit 31 décembre — lot P0-N29 : D65/S5, ne pas réutiliser indûment une décision documentaire ancienne
 
 - Quatre cas reproduits : l'historique cumulait toutes les empreintes des relevés. Un retour à un texte antérieur, un document supprimé puis réintroduit, une ancienne ligne remplacée et le parcours complet du cadrage pouvaient masquer une modification réelle.

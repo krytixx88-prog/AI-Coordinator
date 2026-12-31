@@ -270,7 +270,7 @@ def bilan(lines, releve):
 def notes_releve(lines, releve, incomplets=()):
     """What the survey became, in words the user can check."""
     if not releve:
-        return []
+        return ['Relevé incomplet, documents trop longs : ' + ', '.join(incomplets)] if incomplets else []
     repris, ecartes, oublis = bilan(lines, releve)
     ou = lambda i: f"{releve[i].get('source') or releve[i].get('chemin') or 'document'} ligne {releve[i].get('ligne', 0)}"
     notes = [f"Relevé des documents : {plural(len(releve), 'ligne lue')}, {plural(len(repris), 'reprise')}, "

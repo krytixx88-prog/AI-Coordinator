@@ -1019,3 +1019,29 @@ def test_reprise_does_not_hide_a_return_to_an_older_documentary_state(desk):
     service.reflect(service.project, str(root), idea)
     assert 'Travail bloqué' in prompts[-1].split('"releve": "')[1].split('", "')[0]
     assert len(prompts) == 3
+
+
+def test_reprise_continues_partial_survey_without_repaying_unchanged_rows(desk, monkeypatch):
+    import framing_sources
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Premier point\n- Deuxième point\n- Troisième point\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    budget = [43]
+    monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+        *args, **kwargs, max_chars=budget[0]))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    first_survey = prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert 'Premier point' in first_survey and 'Deuxième point' not in first_survey
+    assert service._lire_manifeste(service.project).get('releve_incomplet') == ['TASKS.md']
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    budget[0] = 1000
+    second = service.reflect(service.project, str(root), idea)
+    assert second != first and len(prompts) == 2
+    second_survey = prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert 'Premier point' not in second_survey and 'Deuxième point' in second_survey and 'Troisième point' in second_survey
+    assert not service._lire_manifeste(service.project)['releve_incomplet']
+    assert service.reflect(service.project, str(root), idea) == second and len(prompts) == 2

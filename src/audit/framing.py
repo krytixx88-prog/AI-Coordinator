@@ -764,6 +764,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     from method import TAKEOVER
                     rules += TAKEOVER
                 request_obj['releve'] = texte_releve(method['releve'])
+            if method.get('releve') or method.get('releve_incomplet'):
                 request_obj['releve_incomplet'] = names(method.get('releve_incomplet', []),
                                                         limit=20 if use_compact else 60)
         data = json.dumps(request_obj, ensure_ascii=False)

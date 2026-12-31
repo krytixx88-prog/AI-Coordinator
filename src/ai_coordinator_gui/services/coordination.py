@@ -309,13 +309,14 @@ class CoordinationService(CoordinationReportsMixin):
 
     def _ecrire_manifeste(self, project_id: str, sources: dict,
                           inventaire: dict | None = None, cadrage: str = "",
-                          releve: list[str] = ()) -> None:
+                          releve: list[str] = (), releve_incomplet: list[str] = ()) -> None:
         from agents import keep
 
         try:
             keep(self._manifeste_path(project_id), {
                 "sources": sources, "inventaire": inventaire or sources, "cadrage": cadrage,
-                "releve": list(releve), "contrat": self._contrat(), "date": time.time()})
+                "releve": list(releve), "releve_incomplet": list(releve_incomplet),
+                "contrat": self._contrat(), "date": time.time()})
         except OSError:
             pass   # noté dans la télémétrie : la prochaine reprise relira tout, rien n'est perdu
 
@@ -353,7 +354,9 @@ class CoordinationService(CoordinationReportsMixin):
         from framing_sources import etat_sources
 
         reprise = self._reprise(project_id)
-        if reprise is None or reprise[1]["payload"].get("missing_sources"):
+        if (reprise is None or reprise[1]["payload"].get("missing_sources")
+                or reprise[0].get("releve_incomplet")
+                or any(str(n).startswith("Relevé incomplet") for n in reprise[1]["payload"].get("assumptions", ()))):
             # Unchanged bytes do not prove an incomplete reading was completed.
             # In particular, a partial D68 draft must remain a draft, not a cache hit.
             return None
@@ -581,13 +584,14 @@ class CoordinationService(CoordinationReportsMixin):
                         "releve_documents": releve["documents"]}
             empreintes = releve["empreintes"]
             lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu)
-            if lecture and connus and not any(e["genre"] != "titre" for e in releve["elements"].values()):
+            if (lecture and connus and not releve["laisses"]
+                    and not any(e["genre"] != "titre" for e in releve["elements"].values())):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.
                 framing_id = self.store.add_framing(project_id, idea, self._proposition_exigences(root, lecture, methode),
                                                     parent_id=parent_id, gratuit=voeu)
                 self._garder_exigences(project_id, framing_id, lecture)
                 manifeste = self._lire_manifeste(project_id) or {}
-                self._ecrire_manifeste(project_id, manifeste.get("sources", {}), manifeste.get("inventaire"), framing_id, empreintes)
+                self._ecrire_manifeste(project_id, manifeste.get("sources", {}), manifeste.get("inventaire"), framing_id, empreintes, releve["laisses"])
                 self.runs.set_author(framing_id, lecture["agent"], time.time() - start)
                 mesures.attach(framing_id)
                 return framing_id
@@ -625,7 +629,7 @@ class CoordinationService(CoordinationReportsMixin):
             framing_id, agent = cadrer(None)
         if manifeste_sortie.get("sources") and reprise:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
-                                   manifeste_sortie.get("inventaire"), framing_id, empreintes)
+                                   manifeste_sortie.get("inventaire"), framing_id, empreintes, releve["laisses"])
         if lecture:
             self._garder_exigences(project_id, framing_id, lecture)
         self.runs.set_author(framing_id, agent, time.time() - start)

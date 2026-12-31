@@ -292,3 +292,59 @@ def test_survey_preserves_unchanged_document_and_filters_only_current_lines(chec
     assert [e['texte'] for e in second['elements'].values()] == ['Nouveau']
     assert independent <= set(current)
     assert stale not in current
+
+
+def test_survey_follows_changed_anchor_into_unchanged_document(checkout):
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Voir [premier](docs/DETAIL.md#premier)\n',
+                       'docs/DETAIL.md': '# Premier\n- Premier travail\n# Second\n- Second travail\n'})
+    first, previous, known = _survey_pass(checkout, {}, [])
+    assert any(e['texte'] == 'Premier travail' for e in first['elements'].values())
+    assert not any(e['texte'] == 'Second travail' for e in first['elements'].values())
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Voir [second](docs/DETAIL.md#second)\n'})
+    after, _, _ = _survey_pass(checkout, previous, known)
+    assert any(e['texte'] == 'Second travail' for e in after['elements'].values())
+    assert not any(e['texte'] == 'Premier travail' for e in after['elements'].values())
+
+
+def test_survey_reads_plain_documentary_link(checkout):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Voir [détails](docs/DETAIL.md)\n',
+                       'docs/DETAIL.md': '# Détails\n- Travail lié\n'})
+    assert any(e['texte'] == 'Travail lié' for e in f.relever(checkout)['elements'].values())
+
+
+def test_survey_added_link_reaches_already_known_blob(checkout):
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Travail local\n',
+                       'docs/DETAIL.md': '# Détails\n- Travail lié\n'})
+    _, previous, known = _survey_pass(checkout, {}, [])
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Voir [détails](docs/DETAIL.md#détails)\n'})
+    after, _, _ = _survey_pass(checkout, previous, known)
+    assert any(e['texte'] == 'Travail lié' for e in after['elements'].values())
+
+
+def test_survey_resumes_unread_rows_on_unchanged_blob(checkout):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Premier point\n- Deuxième point\n- Troisième point\n'})
+    first = f.relever(checkout, max_chars=43)
+    assert 'TASKS.md' in first['laisses']
+    known = first.get('empreintes', [f.empreinte(e) for e in first['elements'].values()])
+    previous = {c: oid for c, (oid, _) in f.inventaire(checkout)[1].items()}
+    after = f.relever(checkout, previous, connus=known)
+    initially = {e['texte'] for e in first['elements'].values()}
+    assert {e['texte'] for e in after['elements'].values()} == {'Suivi', 'Premier point', 'Deuxième point', 'Troisième point'} - initially
+    assert not after['laisses']
+
+
+def test_complete_unchanged_scope_is_not_reparsed(checkout, monkeypatch):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Premier\n', 'docs/ROADMAP.md': '# Plan\n- Indépendant\n'})
+    _, previous, known = _survey_pass(checkout, {}, [])
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Deuxième\n'})
+    seen, original = [], f._identifier_releve
+    def track(path, text):
+        seen.append(path)
+        yield from original(path, text)
+    monkeypatch.setattr(f, '_identifier_releve', track)
+    result, _, _ = _survey_pass(checkout, previous, known)
+    assert {e['texte'] for e in result['elements'].values()} == {'Deuxième'}
+    assert seen == ['TASKS.md']
