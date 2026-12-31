@@ -624,3 +624,36 @@ def test_supported_numeric_limit_keeps_single_classification_call():
     lecture = x.lire([e], [], demander)
     assert len(calls) == 1 and lecture['a_classer'] == 0
     assert '30 m' in x.lignes_methode(lecture)[0]
+
+
+@pytest.mark.parametrize('source,proposition', [
+    ('La distance ne doit jamais dépasser 30 m.', 'Distance limitée à 30 kg.'),
+    ('La température doit rester à -5 °C.', 'Température à 5 °C.'),
+    ('La longueur doit être ≤ 30 m.', 'Longueur ≥ 30 m.'),
+    ('La tension doit rester à 30 V.', 'Tension à 30 A.'),
+])
+def test_changed_explicit_quantity_qualification_is_rechecked(source, proposition):
+    e, = lu(source)
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        return rep(elements=[('@x1', 'exigences', proposition, 'R1')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 2 and 'R1' in calls[1]['doutes']
+    assert lecture['a_classer'] == 1
+    assert all(proposition not in ligne for ligne in x.lignes_methode(lecture))
+    assert lecture['registre'][e['cle']]['texte'] == source
+
+
+def test_equivalent_explicit_comparator_and_decimal_stay_single_call():
+    e, = lu('Le délai doit être ≤ 2,5 s.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(1)
+        return rep(elements=[('@x1', 'exigences', 'Délai <= 2.5 s.', 'R1')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 1 and not lecture['a_classer']

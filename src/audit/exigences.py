@@ -626,15 +626,47 @@ MOT = {'histoire': 'historiques', 'procedure': 'procédures', 'exemple': 'exempl
        'hors_perimetre': 'hors périmètre'}
 
 
+# Explicit technical units only: do not mistake ordinary words after a
+# number for a unit. This is a conservative mismatch check, not a conversion
+# engine or a semantic interpretation of textual qualifiers.
+_UNITES = ('m/s²', 'm/s', 'km/h', 'm²', 'm³', 'km', 'cm', 'mm', 'm', 'kg', 'mg', 'g', 't',
+           'µs', 'μs', 'ms', 's', 'min', 'h', '°C', '°F', '°', '%', 'mA', 'A', 'V',
+           'kWh', 'Wh', 'MW', 'kW', 'W', 'GHz', 'MHz', 'kHz', 'Hz', 'GB', 'MB', 'KB',
+           'Go', 'Mo', 'Ko', 'GiB', 'MiB', 'KiB', 'kPa', 'Pa', 'bar', 'psi', 'N',
+           'mL', 'ml', 'L', 'l', '€', '$')
+_QUANTITE = re.compile(r'(?<![\w.,])(?P<op><=|>=|[≤≥<>])?\s*(?P<signe>[+−±-])?\s*'
+                       r'(?P<n>\d+(?:[.,]\d+)?)\s*(?P<unite>' + '|'.join(
+                           re.escape(u) for u in sorted(_UNITES, key=len, reverse=True)) + r')(?![\w/])')
+
+
+def _quantites(texte):
+    for m in _QUANTITE.finditer(re.sub(r'(?<=\d)[   ](?=\d{3}\b)', '', texte)):
+        op = {'<=': '≤', '>=': '≥'}.get(m['op'], m['op'])
+        signe = {'−': '-', '+': None}.get(m['signe'], m['signe'])
+        yield m['n'].replace(',', '.'), m['unite'].replace('μ', 'µ'), signe, op, m.group().strip()
+
+
 def inventees(resultat):
-    """Figures of a new element that none of its statements holds."""
+    """Figures and changed explicit quantity qualifiers unsupported by the statements of a new element."""
     dits = defaultdict(str)
     for d in resultat['registre'].values():
         for cible in cibles(d):
             dits[cible] += ' ' + d['texte'] + ' ' + d['section']
     nombres = lambda t: {n.replace(',', '.') for n in re.findall(r'\d+(?:[.,]\d+)?', re.sub(r'(?<=\d)[   ](?=\d{3}\b)', '', t))}
-    return {ref: sorted(perdus) for ref, n in resultat['nouveaux'].items()
-            if ref in dits and (perdus := nombres(n['texte']) - nombres(dits[ref]))}
+    sortie = {}
+    for ref, n in resultat['nouveaux'].items():
+        if ref not in dits:
+            continue
+        perdus = nombres(n['texte']) - nombres(dits[ref])
+        source = list(_quantites(dits[ref]))
+        for nombre, unite, signe, op, label in _quantites(n['texte']):
+            appuis = [(u, s, o) for chiffre, u, s, o, _ in source if chiffre == nombre]
+            if appuis and not any(u == unite and s == signe and (not op or not o or op == o)
+                                 for u, s, o in appuis):
+                perdus.add(label)
+        if perdus:
+            sortie[ref] = sorted(perdus)
+    return sortie
 
 
 def rapprochements(elements, limite=25):

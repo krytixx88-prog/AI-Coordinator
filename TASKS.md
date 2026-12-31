@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N86 : D65, contrôler également les qualifications numériques explicites
+
+- Ne pas considérer 30 comme le même engagement si l'unité ou le signe explicite change (m/kg, V/A, −5/5 °C), ou si deux comparateurs symboliques s'opposent (≤/≥). Compléter le contrôle de N85 uniquement sur les unités techniques explicites reconnues et les valeurs comparables dans les énoncés ; accepter les graphies équivalentes (virgule/point, <=/≤, signe plus implicite). Les propositions encore non étayées restent à classer avec les mots exacts de leur source, pas de troisième appel. Ni conversion ni interprétation générale des unités/conditions textuelles revendiquée.
+- **5/5 ciblés** (1 avant), **377 identifiants comparés**, 370→374 réussites, 7→3 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense.
+
 ## Nuit 31 décembre — lot P0-N85 : D65, empêcher une valeur numérique inventée de devenir une exigence proposée
 
 - Le contrôle local des nombres inventés n'affichait qu'une remarque après avoir proposé une nouvelle règle (30 m source, proposition 50 m). Réutiliser ce contrôle avant la seconde lecture, avec le motif exact. Si le nombre reste non étayé, ne pas proposer la formulation inventée : garder l'énoncé source sous « À classer » avec ses autres rattachements valides. Une correction qui reprend 30 m reste proposée, une valeur exacte n'entraîne aucun appel supplémentaire. Les propositions orphelines non livrées ne génèrent plus de faux avertissements.
