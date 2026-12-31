@@ -466,6 +466,46 @@ class MergeJunitTests(unittest.TestCase):
             self.assertEqual(summary['nodeid_results']['tests/test_s1.py::test_b'],
                              [{'group': 'shard-1', 'outcome': 'passed'}])
 
+    def _contradictory_exit_with_known_failure(self, executed_code, timing_code):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', 'failed'),
+                ('tests.test_s1', 'test_b', 'passed'),
+            ])
+            _write_executed(g2 / 'executed-shard-1.json', 'shard-1', {
+                'tests/test_s1.py::test_a[1.2]': {'outcome': 'failed', 'duration_s': 2.0},
+                'tests/test_s1.py::test_b': {'outcome': 'passed', 'duration_s': 3.0},
+            }, exit_code=executed_code)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=timing_code)
+            hist = p / 'hist.json'
+            hist.write_text('{"existing":true}')
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json', hist)
+            self.assertFalse(summary['ok'])
+            self.assertTrue(summary['complete_coverage'])  # identity evidence is still useful
+            self.assertEqual(summary['failed_nodeids'], ['tests/test_s1.py::test_a[1.2]'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+            self.assertTrue(summary['execution_status_issues'])
+            self.assertEqual(json.loads(hist.read_text()), {'existing': True})
+            self.assertIn('Codes de sortie', merge_junit.format_markdown_summary(summary))
+
+    def test_interruption_with_known_failure_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(2, 2)
+
+    def test_internal_error_with_known_failure_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(3, 3)
+
+    def test_failed_test_with_successful_exit_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(0, 0)
+
+    def test_conflicting_execution_and_timing_exit_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(1, 0)
+
+    def test_conflicting_timing_and_execution_exit_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(0, 1)
+
     def test_inconsistent_outcomes_are_not_accepted_for_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

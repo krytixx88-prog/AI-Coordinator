@@ -178,6 +178,7 @@ def merge_reports(
     unreadable_reports: list[str] = []
     incomplete_reports: list[str] = []
     failed_groups: list[str] = []
+    execution_status_issues: list[str] = []
     per_group_stats: list[dict] = []
 
     observed_nodeids: set[str] = set()
@@ -350,6 +351,12 @@ def merge_reports(
         exit_code = timing.get('pytest_exit_code')
         exec_exit = executed.get('exit_code')
         effective_exit = exec_exit if exec_exit is not None else exit_code
+        expected_exit = int(bool(junit_counts['failed'] or junit_counts['errors']))
+        if (type(exec_exit) is not int or type(exit_code) is not int
+                or exec_exit != expected_exit or exit_code != expected_exit):
+            exec_label = exec_exit if type(exec_exit) is int else 'invalid'
+            timing_label = exit_code if type(exit_code) is int else 'invalid'
+            execution_status_issues.append(f'{name}:execution={exec_label},timing={timing_label},expected={expected_exit}')
         group_failed = bool(
             junit_counts['failed']
             or junit_counts['errors']
@@ -434,6 +441,7 @@ def merge_reports(
     )
     ok = (
         complete_coverage
+        and not execution_status_issues
         and not failed_groups
         and int(merged.get('failures') or 0) == 0
         and int(merged.get('errors') or 0) == 0
@@ -450,7 +458,7 @@ def merge_reports(
     # Candidate files are a diagnostic aid, not a sufficient validation plan.
     # No targeted retry recommendation can be trusted after a coverage failure,
     # an unexplained nonzero exit, or an unexpected file.
-    retry_candidates_reliable = complete_coverage and set(failed_groups) == failure_groups
+    retry_candidates_reliable = complete_coverage and not execution_status_issues and set(failed_groups) == failure_groups
     retry_candidate_files = sorted({_nodeid_to_file(nid) for nid in failed_nodeids}) if retry_candidates_reliable else []
 
     summary = {
@@ -484,6 +492,7 @@ def merge_reports(
         'duplicate_nodeids_total': len(duplicate_nodeids),
         'missing_files': missing_files,
         'failed_groups': failed_groups,
+        'execution_status_issues': execution_status_issues,
         'totals': {
             'tests': merged_tests,
             'failures': int(merged.get('failures') or 0),
@@ -518,7 +527,7 @@ def merge_reports(
     }
     summary_json.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
 
-    if history_out is not None and manifest['mode'] == 'full' and complete_coverage:
+    if history_out is not None and manifest['mode'] == 'full' and complete_coverage and not execution_status_issues:
         history_out.parent.mkdir(parents=True, exist_ok=True)
         history_out.write_text(
             json.dumps({
@@ -555,8 +564,9 @@ def format_markdown_summary(summary: dict) -> str:
         ('Rapports illisibles', 'unreadable_reports'),
         ('Rapports incomplets', 'incomplete_reports'),
         ('Groupes en échec', 'failed_groups'),
+        ('Codes de sortie non concordants ou inexpliqués', 'execution_status_issues'),
     ):
-        if summary[key]:
+        if summary.get(key):
             lines.append(f"- **{label}** : {', '.join(summary[key][:20])}")
     if summary['missing_nodeids_total']:
         lines.append(f"- **Identifiants pytest manquants ({summary['missing_nodeids_total']})** : {', '.join(summary['missing_nodeids'][:10])}")

@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N61 : S4, codes pytest incompatibles avec une relance ciblée fiable
+
+- Cinq contre-exemples : échec effectivement observé mais interruption (code 2), erreur interne (3), retour succès malgré un échec, ou désaccord entre retour enregistré et mesure de temps. La couverture individuelle reste disponible, les échecs nommés restent visibles, mais les candidats de relance et le remplacement des mesures historiques sont refusés quand les retours ne corroborent pas les états observés. Résumé structuré et lisible des contradictions ; aucun changement de workflow/configuration ni de protection.
+- **5/5 ciblés** (0 avant), **130 identifiants comparés**, 125→130 réussites, zéro autre divergence. Recontrôle final des 45 tests CI après clarification du libellé : 45/45. Windows à grouper après nº123.
+
 ## Nuit 31 décembre — lot P0-N60 : S4, aucune réussite de test inventée à partir d'une exécution interrompue
 
 - Huit contre-exemples : début sans rapport, setup seul, teardown seul, appel réussi sans teardown ou départ, issue inconnue, échec partiel conservé, JUnit cohérent en apparence mais exécution explicitement incomplète. Le collecteur de preuve conserve tous les identifiants démarrés, distingue les résultats connus des cas inconnus, enregistre les incomplets et ne compte un succès qu'après les phases attestées. Le consolidateur garde la cause et refuse une couverture intégrale ou une relance ciblée fondée sur une preuve partielle. Aucun changement de workflow/configuration ni de politique.
