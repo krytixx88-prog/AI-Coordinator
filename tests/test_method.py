@@ -1269,3 +1269,38 @@ def test_reprise_does_not_cache_invalid_survey_reference_as_covered(desk):
     assert any('oubliée' in n for n in row['payload']['assumptions'])
     assert service._lire_manifeste(service.project).get('releve_omis') == ['TASKS.md']
     assert service.reprise_inchangee(service.project, str(root)) is None
+
+
+def test_mission_reference_preserves_exact_documentary_rule_and_its_budget(tmp_path):
+    desk = CoordinationService.__new__(CoordinationService)
+    words = 'La passerelle refuse toute connexion sans jeton et sans exception.'
+    rule = {'id': 'M91', 'phase': 'exigences', 'state': 'ouvert', 'text': 'Sécuriser la passerelle',
+            'enonces': [{'etat': 'reprise', 'cle': 'e1', 'texte': words, 'source': 'SECURITE.md', 'ligne': 4, 'section': 'Règles'}]}
+    routes = [{'id': f'M{n}', 'phase': 'route', 'state': 'ouvert',
+               'text': f'Sujet {n} ' + 'remplissage ' * 60} for n in range(1, 60)]
+    routes.append({'id': 'M90', 'phase': 'route', 'state': 'ouvert', 'text': 'Export tableur avec accents'})
+    items = [rule, *routes]
+    desk.method = lambda project_id, idea='', limit=None: {'items': items,
+            'text': method.as_text(items, [], idea=idea, limit=limit)}
+    _sans_lecons(desk, tmp_path)
+    text = desk._mission_reference('p', {'objective': 'Export tableur', 'lots': ['Garder les accents']})
+    assert words + ' [SECURITE.md:4]' in text
+    assert 'Export tableur avec accents' in text and 'non transmis' in text
+    assert len(text) <= method.MISSION_REFERENCE_MAX
+
+
+def test_preparing_mission_uses_current_documentary_context_not_old_exception(tmp_path):
+    import inspect
+    import exigences
+    desk = CoordinationService.__new__(CoordinationService)
+    old, = exigences.enonces('A.md', '## Origine\n\nLa sécurité exige la vérification.', 'exigences')
+    current, = exigences.enonces('A.md', '\n\n## Nouvelle rubrique\n\nLa sécurité exige la vérification.', 'exigences')
+    item = {'id': 'M1', 'phase': 'exigences', 'state': 'ouvert', 'text': 'Vérifier',
+            'enonces': [old | {'etat': 'reprise', 'sauf': 'Ancienne exception'}]}
+    desk.method = lambda *_a, **_kw: {'items': [item], 'text': 'Référentiel'}
+    desk._enonces = lambda *_: [current]
+    _sans_lecons(desk, tmp_path)
+    kwargs = {'root': 'repo'} if 'root' in inspect.signature(desk._mission_reference).parameters else {}
+    text = desk._mission_reference('p', {'objective': 'Vérifier', 'lots': []}, **kwargs)
+    assert f'La sécurité exige la vérification. [A.md:{current["ligne"]}]' in text
+    assert 'contexte documentaire modifié' in text and 'Ancienne exception' not in text

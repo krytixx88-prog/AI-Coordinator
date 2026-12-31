@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N91 : D65, conserver les mots des exigences documentaires dans le référentiel de mission
+
+- Lors de la confirmation, le référentiel destiné au plan et au contrôle ne contenait que les résumés des décisions, pas les mots des règles rattachées, même pour les protections. Réutiliser la transmission N89 dans le même référentiel figé au départ ; avec le dossier du projet, rapprocher le contexte et les citations courantes, sans considérer une ancienne exception comme actuelle. Réserver une part du budget de référence aux énoncés exacts, resélectionner les éléments de feuille de route avec le mécanisme existant et son avertissement d'omission ; ne jamais couper arbitrairement un énoncé ou dépasser en silence le budget de 20 000 caractères (bloc de leçons existant séparé). Pas d'appel IA supplémentaire, ni modification du périmètre approuvé.
+- **2/2 contre-exemples**, **536 identifiants comparés**, 528→530 réussites, 8→6 échecs Linux natifs identiques, aucune autre divergence. Les témoins historiques de sélection des éléments et des leçons restent réussis. Agents simulés, zéro appel fournisseur ni dépense. N130 en cours sur N90.
+
 ## Nuit 31 décembre — lot P0-N90 : S4/D66, une étape de vérification contradictoire ne doit pas devenir verte dans Missions
 
 - Windows nº129 sur N85 9e4a14ff8cf5e53244b325d9eb84ea1a250c39e9 : **488/489**, un échec, couverture exacte 489/489 et identité CI vérifiée. Le témoin historique « passed » conservait code 1, résultat incohérent justement bloqué par le contrôle renforcé. Reproduit hors Windows. La revue a trouvé un défaut réel adjacent : StepRow sans explication affichait « Terminé » en vert pour ce même résultat contradictoire et pour une couverture incomplète. Réutiliser les critères de vérification du moteur pour ce statut ; une collecte seule est indiquée comme telle, pas comme réussite de test. Corriger les deux fixtures historiques positives afin qu'elles attestent code 0, sans modifier leurs assertions métier ; ajouter le cas contradictoire et témoin d'affichage.

@@ -983,7 +983,7 @@ class CoordinationService(CoordinationReportsMixin):
         elif rows[framing_id]["decision"] != "approved":
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         self.refresh_history(root)
-        tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"])
+        tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"], root)
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
@@ -1427,12 +1427,43 @@ class CoordinationService(CoordinationReportsMixin):
         lignes = cls._lignes_lecons(lu)
         return "\n" + cls.LECONS_TITRE + "".join(ligne for _, ligne in lignes) if lignes else ""
 
-    def _mission_reference(self, project_id: str, payload: dict) -> str:
-        """Référentiel transmis au plan et au contrôle d'une mission déjà cadrée : règles, puis ce qui touche sa demande."""
-        from method import MISSION_REFERENCE_MAX
+    def _mission_reference(self, project_id: str, payload: dict, root: str | None = None) -> str:
+        """Référentiel figé au départ, pour le plan et le contrôle : décisions et mots des documents."""
+        import exigences
+        import method
+        from orchestrator import lot_title
 
         idea = " ".join([payload.get("objective") or "", *payload.get("lots", [])])
-        return self.method(project_id, idea, MISSION_REFERENCE_MAX)["text"] + self._bloc_lecons(self.lecons(project_id))
+        state = self.method(project_id, idea, method.MISSION_REFERENCE_MAX)
+        text, items = state["text"], state.get("items", [])
+        attaches = {i["id"]: i["enonces"] for i in items if i["state"] != "retiré" and i.get("enonces")}
+        if attaches:
+            # One bounded reference for both roles. Reserve room for exact
+            # protective constraints rather than silently relying on summaries.
+            place = min(exigences.TRANSMIS_MAX, method.MISSION_REFERENCE_MAX // 2)
+            if root is None:
+                lignes = exigences.verbatim(attaches, idea, place)
+            else:
+                try:
+                    actuels = self._enonces(root)
+                except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                    actuels = []  # dernière lecture clairement non confirmée
+                lignes = exigences.verbatim_current(items, actuels, idea, place)
+            bloc = ("\n[exigences documentaires, mots exacts de la source ; rattachements non confirmés à vérifier]\n"
+                    + "\n".join(lignes))
+            room = method.MISSION_REFERENCE_MAX - len(bloc)
+            if len(text) > room:
+                runs = self.runs.runs(project_id)
+                limite = max(0, room)
+                for _ in range(2):
+                    text = method.as_text(items, runs, lot_title, idea, limite)
+                    if len(text) <= room:
+                        break
+                    limite = max(0, limite - (len(text) - room) - 64)
+                if len(text) > room:
+                    raise ValueError("Le référentiel et les exigences ne tiennent pas dans le budget de mission sans perte silencieuse.")
+            text += bloc
+        return text + self._bloc_lecons(self.lecons(project_id))
 
     def _relire(self, project_id: str, root: str | None, framings: list, items: list) -> dict:
         """États écrits aujourd'hui dans les documents cités : Git et texte, aucune IA. Sans dossier, la dernière lecture sert."""
