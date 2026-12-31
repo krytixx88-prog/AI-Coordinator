@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N71 : S4, regroupement des diagnostics CI prouvés sans attribution de cause hasardeuse
+
+- Les résultats structurés nommaient les tests en échec mais pas leurs diagnostics communs. Consolider par empreinte exacte du type, issue et message JUnit concordant avec l'exécution ; ne pas recopier le message brut, ne pas regrouper les cas sans diagnostic ou d'issues différentes, préserver les observations partielles sans les certifier. L'empreinte atteste une ressemblance de diagnostic, **pas** une cause racine ni une autorisation de correction automatique. Aucun changement de workflow/configuration ni de droits.
+- **6/6 contre-exemples**, **163 identifiants comparés**, 157→163 réussites, zéro autre divergence. Rejeu réel des artefacts plan et résultats du nº124 téléchargés par le connecteur autorisé, empreintes ZIP SHA-256 vérifiées : 842 identifiants, identité exacte, 5 diagnostics distincts (symptômes différents), 5 échecs conservés, aucune correction automatique. La récupération autonome de ces artefacts par l'application nécessite encore un mécanisme d'accès approprié déjà autorisé ; aucun jeton ni accès réseau nouveau ajouté.
+
 ## Nuit 31 décembre — lot P0-N70 : N124/Windows, reconnaître les identifiants réussis dans les sorties CRLF
 
 - Le contrôle Windows nº124 a mis en évidence cinq régressions réelles après N65 : des tests corrects sur l'origine n'étaient plus attestés, donc les corrections attendues n'avaient pas lieu. Cause reproductible localement : le parseur des lignes PASSED attendait la fin LF directement après l'identifiant, et rejetait CRLF ; le même motif servait aux réussites directes dans un résultat contenant un échec d'accès. Accepter le retour chariot de fin de ligne, sans changer l'identifiant, les critères de preuve, les corrections ni les assertions historiques. Vérification réelle Windows encore indispensable pour confirmer la cause des cinq échecs.

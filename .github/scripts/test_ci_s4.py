@@ -619,6 +619,67 @@ class MergeJunitTests(unittest.TestCase):
     def test_conflicting_timing_and_execution_exit_is_not_a_valid_retry(self):
         self._contradictory_exit_with_known_failure(0, 1)
 
+    def _diagnostic_summary(self, modes, *, incomplete=False, mismatch=False, missing_message=False, different_message=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, g1, g2 = self._build_fixture(p)
+            a, b = 'tests/test_s1.py::test_a[1.2]', 'tests/test_s1.py::test_b'
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', modes[0]),
+                ('tests.test_s1', 'test_b', modes[1]),
+            ])
+            path = g2 / 'junit-shard-1.xml'
+            tree = ET.parse(path)
+            for index, case in enumerate(tree.iter('testcase')):
+                for finding in list(case):
+                    if finding.tag in ('failure', 'error'):
+                        finding.set('message', '' if missing_message else 'Exact diagnostic with confidential value' + (str(index) if different_message else ''))
+                        finding.set('type', 'ExampleError')
+            tree.write(path, encoding='utf-8')
+            _write_executed(g2 / 'executed-shard-1.json', 'shard-1', {
+                a: {'outcome': modes[0], 'duration_s': 2.0},
+                b: {'outcome': 'passed' if mismatch else modes[1], 'duration_s': 3.0},
+            }, exit_code=1)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=1)
+            if incomplete:
+                (g1 / 'expected-nodeids.json').unlink()
+            return merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+
+    def test_ci_identical_failure_diagnostics_are_grouped_without_raw_text(self):
+        summary = self._diagnostic_summary(('failed', 'failed'))
+        self.assertTrue(summary['diagnostic_groups_verified'])
+        groups = summary['diagnostic_groups']
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]['nodeids'], ['tests/test_s1.py::test_a[1.2]', 'tests/test_s1.py::test_b'])
+        self.assertEqual(groups[0]['outcome'], 'failed')
+        self.assertNotIn('confidential value', json.dumps(groups))
+        self.assertFalse(groups[0]['correction_automatique'])
+
+    def test_ci_same_text_different_outcome_is_not_same_diagnostic_group(self):
+        summary = self._diagnostic_summary(('failed', 'error'))
+        self.assertTrue(summary['diagnostic_groups_verified'])
+        self.assertEqual({group['outcome'] for group in summary['diagnostic_groups']}, {'failed', 'error'})
+
+    def test_ci_missing_diagnostic_never_groups_unrelated_failures(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), missing_message=True)
+        self.assertEqual(len(summary['diagnostic_groups']), 2)
+        self.assertTrue(all(group['fingerprint'] is None for group in summary['diagnostic_groups']))
+
+    def test_ci_different_diagnostic_text_does_not_group_failures(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), different_message=True)
+        self.assertEqual(len(summary['diagnostic_groups']), 2)
+
+    def test_ci_partial_report_diagnostics_are_indications_not_verified_causes(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), incomplete=True)
+        self.assertFalse(summary['diagnostic_groups_verified'])
+        self.assertTrue(summary['diagnostic_groups'])
+        self.assertTrue(all(not group['correction_automatique'] for group in summary['diagnostic_groups']))
+
+    def test_ci_contradictory_execution_does_not_invent_diagnostic(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), mismatch=True)
+        self.assertFalse(summary['diagnostic_groups_verified'])
+        self.assertEqual([n for group in summary['diagnostic_groups'] for n in group['nodeids']], ['tests/test_s1.py::test_a[1.2]'])
+
     def test_inconsistent_outcomes_are_not_accepted_for_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

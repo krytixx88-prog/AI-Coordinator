@@ -6,6 +6,7 @@ Stdlib only — never modifies business code or test files.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,16 @@ def _case_outcome(case: ET.Element) -> str:
     if 'skipped' in tags:
         return 'skipped'
     return 'passed'
+
+
+def _diagnostic_fingerprint(case, outcome):
+    """Fingerprint only explicit JUnit diagnostics; never disclose the message or infer root cause."""
+    tag = 'failure' if outcome == 'failed' else 'error'
+    findings = [(child.get('type') or '', child.get('message') or '') for child in case.findall(tag)]
+    if not findings or not all(message.strip() for _, message in findings):
+        return None
+    data = json.dumps([outcome, sorted(findings)], ensure_ascii=False, separators=(',', ':'))
+    return hashlib.sha256(data.encode('utf-8')).hexdigest()
 
 
 def _parse_junit_file(path: Path) -> tuple[list[ET.Element], dict]:
@@ -194,6 +205,7 @@ def merge_reports(
     observed_nodeids: set[str] = set()
     observed_counts: dict[str, int] = {}
     nodeid_results: dict[str, list[dict]] = {}
+    diagnostic_groups: dict[tuple, dict] = {}
     duplicate_nodeids: set[str] = set()
     file_durations: dict[str, float] = {}
     observed_files: set[str] = set()
@@ -331,7 +343,19 @@ def merge_reports(
             if nid in junit_ids:
                 group_issues.append('duplicate_junit_nodeid:' + nid)
                 continue
-            junit_ids[nid] = _case_outcome(case)
+            outcome = _case_outcome(case)
+            junit_ids[nid] = outcome
+            measured = nodeids_map.get(nid)
+            if outcome in ('failed', 'error') and isinstance(measured, dict) and measured.get('outcome') == outcome:
+                fingerprint = _diagnostic_fingerprint(case, outcome)
+                # A missing diagnostic is its own unclassified test, not a shared cause.
+                key = (outcome, fingerprint or nid, fingerprint is not None)
+                diagnostic = diagnostic_groups.setdefault(key, {
+                    'outcome': outcome, 'fingerprint': fingerprint, 'nodeids': set(),
+                    'runner_groups': set(), 'correction_automatique': False,
+                })
+                diagnostic['nodeids'].add(nid)
+                diagnostic['runner_groups'].add(name)
         if set(junit_ids) != set(nodeids_map):
             group_issues.append('junit_nodeid_set_mismatch')
         for nid, outcome in junit_ids.items():
@@ -477,12 +501,18 @@ def merge_reports(
     # an unexplained nonzero exit, or an unexpected file.
     retry_candidates_reliable = complete_coverage and not execution_status_issues and set(failed_groups) == failure_groups
     retry_candidate_files = sorted({_nodeid_to_file(nid) for nid in failed_nodeids}) if retry_candidates_reliable else []
+    diagnosed = set().union(*(row['nodeids'] for row in diagnostic_groups.values()))
+    diagnostics_verified = retry_candidates_reliable and diagnosed == set(failed_nodeids)
+    diagnostics = [{**row, 'nodeids': sorted(row['nodeids']), 'runner_groups': sorted(row['runner_groups'])}
+                   for _, row in sorted(diagnostic_groups.items())]
 
     summary = {
         'ci_identity': identity if identity_valid else None,
         'ci_identity_verified': bool(expected_identity is not None and identity_valid and complete_coverage),
         'nodeid_results': dict(sorted(nodeid_results.items())),
         'failed_nodeids': failed_nodeids,
+        'diagnostic_groups': diagnostics,
+        'diagnostic_groups_verified': diagnostics_verified,
         'retry_candidates_reliable': retry_candidates_reliable,
         'retry_candidate_files': retry_candidate_files,
         'ok': ok,
@@ -590,6 +620,10 @@ def format_markdown_summary(summary: dict) -> str:
     ):
         if summary.get(key):
             lines.append(f"- **{label}** : {', '.join(summary[key][:20])}")
+    if summary.get('diagnostic_groups'):
+        lines.append(f"- **Diagnostics groupés** : {len(summary['diagnostic_groups'])} groupe(s) par signature explicite ; "
+                     f"preuves {'reconciliées' if summary.get('diagnostic_groups_verified') else 'partielles'}. "
+                     "L'origine et la correction restent à établir.")
     if summary['missing_nodeids_total']:
         lines.append(f"- **Identifiants pytest manquants ({summary['missing_nodeids_total']})** : {', '.join(summary['missing_nodeids'][:10])}")
     if summary['unexpected_nodeids_total']:
