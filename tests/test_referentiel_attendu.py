@@ -1881,3 +1881,82 @@ def test_s4_unlaunched_or_access_blocked_command_is_reserve_not_paid_correction(
     fake = _engine(tmp_path, run)
     assert fake._failures(run) == []
     assert any('pas' in s for s in fake._reserves(run))
+
+
+def _unknown_origin_result(command=' '.join(ARGV)):
+    return {**_done('failed', 2, output='1 failed, 1 passed in 0.1s', failed=['test_a.py::x'],
+                    nouveaux=[], origine_non_verifiee=['test_a.py::x']), 'command': command, 'nature': 'a_etablir'}
+
+
+def test_s4_resume_unknown_origin_rechecks_only_this_command_without_ai(tmp_path, monkeypatch):
+    from orchestrator import Control
+    other = [*ARGV, 'test_other.py']
+    unknown = _unknown_origin_result()
+    passed = {**_done('passed', 2), 'command': ' '.join(other)}
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [unknown, passed]}, review=_approved())
+    fake, called = _engine(tmp_path, run), []
+    fake.pool = SimpleNamespace(settings=lambda: {'coordinator': None})
+    fake._deliver_all = lambda _id, _control, only=False: called.append(only) or ('attention', 'Comparaison à vérifier.')
+    assert fake.resume_plan('m')['verification'] and fake.execute('m') == 'attention' and called == [True]
+    assert fake.runs.row['tests']['reprise']
+    seen = _ran(monkeypatch, _done('passed', 4))
+    results = fake._verify_in(None, fake.runs.row, tmp_path, [ARGV, other], [], Control(), None)
+    assert seen == [ARGV] and passed in results and len(results) == 2
+
+
+def test_s4_unknown_origin_prevents_unnecessary_finishing(tmp_path):
+    from orchestrator import Control
+    unknown = _unknown_origin_result()
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [unknown]},
+                   review=_approved(issues=[{'severity': 'minor', 'file': 'calc.py', 'description': 'Détail.', 'fix': True}]))
+    fake = _engine(tmp_path, run)
+    fake._framing = lambda _id: {'payload': {}}
+    fake._prepare = lambda _run: tmp_path
+    fake._develop = lambda *args: None
+    fake._test = lambda *args: None
+    fake._refusal = lambda *args: None
+    fake._review = lambda *args: None
+    fake._correct = lambda *args, **kwargs: pytest.fail('pas de finition tant que la comparaison reste inconnue')
+    fake._deliver = lambda *args, **kwargs: pytest.fail('livraison non validée interdite')
+    fake._step = lambda _id, kind=None, lot=None: {'id': 's', 'state': 'pending'}
+    fake._controls = lambda *_: []
+    state, msg = fake._deliver_all('m', Control())
+    assert state == 'attention' and 'origine' in msg
+
+
+def test_s4_ui_contradictory_success_never_claims_timeout(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _done('passed', 2, droits=True, output='2 passed in 0.1s')
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
+    stub.cout_reprise = lambda r: Service.cout_reprise(stub, r)
+    decision = Service.decision(stub, run)
+    assert 'accès' in decision['situation'] and 'arrêtée après' not in decision['situation']
+    title, _, words = Service.explication(stub, run, [], {'state': 'completed', 'kind': 'tests', 'detail': {'results': [result]}})
+    assert title == 'Vérification incomplète' and 'accès' in words and 'arrêtée après' not in words
+
+
+def test_s4_uncorroborated_green_is_not_retained_when_control_needs_correction(tmp_path):
+    result = _done('passed', 2, droits=True)
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved(verdict='changes'))
+    fake, retained = _engine(tmp_path, run), []
+    fake.pool = SimpleNamespace(settings=lambda: {'coordinator': None})
+    def delivery(_id, _control, only=False):
+        retained.append((only, fake.runs.row['tests']))
+        return 'attention', 'À contrôler.'
+    fake._deliver_all = delivery
+    assert fake.execute('m') == 'attention' and retained == [(False, None)]
+
+
+def test_s4_ui_unknown_origin_promises_no_paid_correction_without_proof(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _unknown_origin_result()
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
+    stub.cout_reprise = lambda r: Service.cout_reprise(stub, r)
+    decision = Service.decision(stub, run)
+    assert decision['conseil'] == 'resume' and 'sans aucun appel à une IA' in decision['raison']
+    title, _, words = Service.explication(stub, {**run, 'state': 'running'}, [], {'state': 'completed', 'kind': 'tests', 'detail': {'results': [result]}})
+    assert title == 'Comparaison non établie' and 'Aucune correction automatique' in words

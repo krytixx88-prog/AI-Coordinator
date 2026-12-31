@@ -679,7 +679,7 @@ class CoordinationReportsMixin:
 
         """Un échec en quatre réponses : nouveau ou non, corrigé ou non, la mission continue-t-elle, dois-je agir. Faits enregistrés seulement."""
 
-        from orchestrator import collected_only, cut_text, launched, slower, timed_out
+        from orchestrator import Orchestrator, collected_only, cut_text, incomplete_text, launched, slower, timed_out, verification_finished
 
 
 
@@ -687,7 +687,8 @@ class CoordinationReportsMixin:
 
         results = detail.get("results") or []
 
-        rates = [r for r in results if r["status"] not in ("passed", "ready")]
+        rates = [r for r in results if r["status"] not in ("passed", "ready")
+                 or step["kind"] != "baseline" and r["status"] == "passed" and not verification_finished(r)]
 
         if step["state"] in ("completed", "skipped") and detail.get("resume") and step["kind"] in ("baseline", "tests"):
 
@@ -743,7 +744,7 @@ class CoordinationReportsMixin:
 
         lents = [r for r in rates if slower(r)]
 
-        coupes = [r for r in rates if timed_out(r) and r not in lents]
+        coupes = Orchestrator._cut({"tests": {"results": rates}})
 
         flous = [r for r, v in verdicts if r not in neufs + lents + coupes and not v.startswith("aucun")]
 
@@ -757,6 +758,11 @@ class CoordinationReportsMixin:
 
             return ("Plus lent qu'avant", "status_alert", f"Vérification {cut_text(lents[0])} : écart démontré. {correction}{suite}")
 
+        if flous and all(r.get("origine_non_verifiee") for r in flous):
+
+            return ("Comparaison non établie", "status_alert",
+                    "Les échecs restent visibles, mais leur origine n'est pas prouvée. Aucune correction automatique sur ces seuls constats. " + suite)
+
         if flous:
 
             return ("Échec constaté", "status_alert", f"Origine non établie : la comparaison avec l'état d'avant n'est pas possible. {correction}"
@@ -765,7 +771,7 @@ class CoordinationReportsMixin:
 
         if coupes:
 
-            return ("Vérification incomplète", "status_alert", f"Vérification {cut_text(coupes[0])}. Aucune correction automatique "
+            return ("Vérification incomplète", "status_alert", f"Vérification {incomplete_text(coupes[0])}. Aucune correction automatique "
 
                     "n'est lancée pour cela, et « Intégrer au projet » reste bloqué tant qu'elle n'est pas allée au bout. " + suite)
 
@@ -880,7 +886,7 @@ class CoordinationReportsMixin:
 
         points += [f"Demande non remplie : {c['criterion']}" for c in ouverts]
 
-        from orchestrator import cut_text, slower
+        from orchestrator import cut_text, incomplete_text, slower
 
 
 
@@ -916,7 +922,7 @@ class CoordinationReportsMixin:
 
         elif coupes and not danger:
 
-            situation = f"Le travail est fait, mais sa vérification est incomplète : {cut_text(coupes[0])}."
+            situation = f"Le travail est fait, mais sa vérification est incomplète : {incomplete_text(coupes[0])}."
 
         elif bloquees:
 
@@ -961,8 +967,8 @@ class CoordinationReportsMixin:
         elif seule:
 
             conseil, raison = "resume", ("Reprendre relance seulement la vérification, une fois, sans aucun appel à une IA. "
-
-                                         "D'ici là, « Intégrer au projet » reste bloqué : la vérification est incomplète.")
+                                         + ("D'ici là, « Intégrer au projet » reste bloqué : la vérification est incomplète."
+                                            if coupes else "L'origine des échecs reste à établir."))
 
         elif obstacle or not review or acceptables and not enlise:
 

@@ -2225,7 +2225,7 @@ class Orchestrator:
             if run['state'] == 'attention':
                 # One more round, as announced; a version already controlled is not read, nor paid for, a second time.
                 same = (run['review'] or {}).get('commit') == run['head_sha']
-                green = run['tests'] and all(r['status'] == 'passed' for r in run['tests']['results'])
+                green = run['tests'] and all(r['status'] == 'passed' and verification_finished(r) for r in run['tests']['results'])
                 only = self.check_only(run)
                 # The verification alone: what this version already acquired is kept, only the stopped commands run again.
                 kept = {**run['tests'], 'reprise': True} if only else run['tests'] if green else None
@@ -2379,7 +2379,7 @@ class Orchestrator:
                     self.runs.event(run_id, f'Aucune correction trouvée, résultat conservé pour votre décision : {exc}')
                     break
             finishing = self._finishing(run)
-            if not finishing or run['corrections'] or self._cut(run):   # never polish an incomplete verification
+            if not finishing or run['corrections'] or self._recheck_candidates(run):   # never polish an incomplete verification
                 break
             try:
                 self._correct(run_id, payload, finishing, control, refused=False)
@@ -3605,10 +3605,10 @@ class Orchestrator:
 
     @staticmethod
     def _again(run):
-        """On a resume limited to the verification: the commands stopped by the limit, the only ones run again; else None."""
+        """On a verification-only resume: recheck the incomplete commands or unknown origins, else all as required."""
         tests = run['tests'] or {}
         if tests.get('reprise') and tests.get('commit') == run['head_sha'] and not Orchestrator._moved(run):
-            return {r['command'] for r in Orchestrator._cut(run)}
+            return {r['command'] for r in Orchestrator._recheck_candidates(run)}
         return None
 
     @staticmethod
@@ -3650,7 +3650,7 @@ class Orchestrator:
         # Acquired for this very version: kept as they are, never run a second time.
         results = [] if again is None else [r for r in run['tests']['results'] if r['command'] not in again]
         # The whole suite was the form stopped, the related tests had passed: only the whole suite runs again.
-        whole = set() if again is None else {r['command'] for r in self._cut(run) if not r.get('partial')}
+        whole = set() if again is None else {r['command'] for r in self._recheck_candidates(run) if not r.get('partial')}
         before = {r['command']: r for r in run['baseline'] or []}
         legacy = _provenance(run) == 'inconnue'
         choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
@@ -4641,15 +4641,22 @@ class Orchestrator:
                     or r['status'] == 'passed' and not verification_finished(r))]
 
     @staticmethod
+    def _recheck_candidates(run):
+        """Unfinished verification or unresolved original comparison, never a proven new defect."""
+        cut = Orchestrator._cut(run)
+        return cut + [r for r in (run['tests'] or {}).get('results', [])
+                      if not r.get('tool') and r.get('origine_non_verifiee') and r not in cut]
+
+    @staticmethod
     def _incomplete(run):
         """What stays locked while a verification could not go to its end, apart from the defects a correction addresses."""
         return [f'{actual_command(r)} : vérification incomplète, {incomplete_text(r)}.' for r in Orchestrator._cut(run)]
 
     def check_only(self, run):
-        """True when nothing is left but an incomplete verification of a version the control approved without a blocking point:
+        """True when only a verification or original comparison remains on a version the control approved without a blocking point:
         « Reprendre » then runs the verification alone, once, without any AI."""
         review = run['review'] or {}
-        return (review.get('commit') == run['head_sha'] and review.get('verdict') == 'approved' and bool(self._cut(run))
+        return (review.get('commit') == run['head_sha'] and review.get('verdict') == 'approved' and bool(self._recheck_candidates(run))
                 and not self._problems(run) and not self._forbidden(run))
 
     def awaited(self, run_id):

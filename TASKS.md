@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N67 : S4/D67, reprise ciblée des comparaisons d'origine sans appel IA
+
+- Cinq cas : une comparaison d'origine inconnue provoquait une reprise générale, la finition pouvait consommer un appel avant d'établir la preuve, un faux succès déclaré restait réutilisé après refus du contrôle, l'IHM présentait un faux délai dépassé ou annonçait une correction automatique non justifiée. Réutiliser la reprise de vérification seule sur la commande dont l'origine reste inconnue, préserver les autres preuves de la même version/environnement, conserver les réserves et interdire la finition aveugle ; seulement une nouvelle décision de correction si la relance prouve un défaut. Libellés IHM et conseil cohérents, aucune protection ni workflow modifié.
+- **5/5 ciblés**, **757 identifiants comparés**, 714→719 réussites, 43→38 échecs Linux natifs identiques, aucune autre divergence ; trois témoins IHM historiques supplémentaires : 3/3 avant/après. Contrôles simulés, zéro appel fournisseur. Nº124 en cours sur N65.
+
 ## Nuit 31 décembre — lot P0-N66 : S4/D67, recontrôler un succès contradictoire plutôt que déclarer une livraison
 
 - Huit contre-exemples : résultat dit réussi mais accès indisponible, enceinte impossible, collecte seule, nature non exécutée, code contradictoire ou booléen ; commande non lancée ou échec d'accès sans test nommé. Les premiers relèvent du verrou existant de vérification incomplète et d'une reprise sans IA si le contrôle est déjà approuvé ; les seconds constituent une réserve d'exécution et non un défaut à corriger. Les rapports et faits de télémétrie ne peuvent plus afficher une réussite contradictoire ni un faux délai dépassé. Aucun changement de fiabilite.py, de protection ou de workflow.
