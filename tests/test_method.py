@@ -995,3 +995,27 @@ def test_a_title_names_the_element_and_leaves_its_reason_to_the_detail():
     assert method.nommer('Rotation réversible des sauvegardes. Raison : place [docs/A.md:3]') == 'Rotation réversible des sauvegardes'
     assert method.separer('Les essais de la raison sociale') == ('Les essais de la raison sociale', '')
     assert all(len(method.nommer('mot ' * n)) <= 65 for n in (1, 30, 90))
+
+
+def test_reprise_does_not_hide_a_return_to_an_older_documentary_state(desk):
+    from framing_sources import relever, empreinte
+    root, prompts = desk.root, []
+    path = root / 'TASKS.md'
+    path.write_text('# Suivi\n- Travail bloqué\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    service.refresh_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    old = next(empreinte(e) for e in relever(root)['elements'].values() if e['texte'] == 'Travail bloqué')
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    path.write_text('# Suivi\n- Travail réalisé\n', encoding='utf-8')
+    second = service.reflect(service.project, str(root), idea)
+    assert 'Travail réalisé' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert old not in service._lire_manifeste(service.project)['releve']
+    desk.store.decide_framing(second, 'approved', 'U', 'ok')
+    path.write_text('# Suivi\n- Travail bloqué\n', encoding='utf-8')
+    service.reflect(service.project, str(root), idea)
+    assert 'Travail bloqué' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert len(prompts) == 3

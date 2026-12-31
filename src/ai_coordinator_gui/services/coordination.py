@@ -574,12 +574,12 @@ class CoordinationService(CoordinationReportsMixin):
         mesures = self.runs.begin_framing_calls(project_id)
         if reprise:
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
-            from framing_sources import empreinte, relever
+            from framing_sources import relever
 
             releve = relever(root, precedents, connus=connus)
             methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
                         "releve_documents": releve["documents"]}
-            empreintes = [*connus, *map(empreinte, releve["elements"].values())]
+            empreintes = releve["empreintes"]
             lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu)
             if lecture and connus and not any(e["genre"] != "titre" for e in releve["elements"].values()):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.

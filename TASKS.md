@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N29 : D65/S5, ne pas réutiliser indûment une décision documentaire ancienne
+
+- Quatre cas reproduits : l'historique cumulait toutes les empreintes des relevés. Un retour à un texte antérieur, un document supprimé puis réintroduit, une ancienne ligne remplacée et le parcours complet du cadrage pouvaient masquer une modification réelle.
+- Conserver dans le manifeste existant les identités effectivement encore présentes et connues dans le relevé courant, et les éléments nouvellement transmis. Les clés versionnées sont regroupées par document : ceux réellement inchangés conservent leurs preuves, les passages modifiés ne conservent que les lignes toujours pertinentes, les documents sortis du périmètre ne laissent pas de filtre historique. Les preuves historiques demeurent dans les cadrages et le registre, pas dans la liste active. Les anciennes empreintes non rattachables ne masquent jamais une ligne changée. Ni approbation automatique ni nouvel appel.
+- **120/120** identifiants des suites sources/exigences/D65-D68 (117 avant) et **3/3** scénarios ciblés du service (2 avant), soit 123 comparatifs et quatre cas corrigés. Vrai historique local et agents factices : trois états A→B→A donnent trois lectures pertinentes ; nouvelle demande inchangée conserve le témoin sans appel. Validation Windows groupée N25–N29 à faire.
+
 ## Nuit 31 décembre — lot P0-N28 : D65/S5, ne pas masquer une ligne documentaire modifiée
 
 - Cinq contre-exemples : le relevé borné dédupliquait sur le texte après troncature et sans contexte. Une fin de ligne changée mais non affichée, une phrase déplacée/ajoutée sous une autre rubrique, une occurrence ajoutée ou une ancienne empreinte faible pouvaient masquer du travail à réexaminer.

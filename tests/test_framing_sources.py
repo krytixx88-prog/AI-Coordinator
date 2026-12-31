@@ -246,3 +246,49 @@ def test_survey_legacy_short_hash_cannot_hide_a_changed_document(checkout):
     _commit(checkout, {'TASKS.md': '# Suivi renversé\n- Même texte\n'})
     after = f.relever(checkout, previous, connus=known)['elements']
     assert any(e['texte'] == 'Même texte' for e in after.values())
+
+
+def _survey_pass(checkout, previous, known):
+    import framing_sources as f
+    result = f.relever(checkout, previous, connus=known)
+    # The historical service accumulated the whole history; the new result,
+    # when present, is the exact current set the service must persist.
+    current = result.get('empreintes', [*known, *[f.empreinte(e) for e in result['elements'].values()]])
+    return result, {c: oid for c, (oid, _) in f.inventaire(checkout)[1].items()}, current
+
+
+def test_survey_reappearing_previous_version_is_not_filtered(checkout):
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Règle A\n'})
+    _, previous, known = _survey_pass(checkout, {}, [])
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Règle B\n'})
+    second, previous, known = _survey_pass(checkout, previous, known)
+    assert any(e['texte'] == 'Règle B' for e in second['elements'].values())
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Règle A\n'})
+    third, _, _ = _survey_pass(checkout, previous, known)
+    assert any(e['texte'] == 'Règle A' for e in third['elements'].values())
+
+
+def test_survey_reintroduced_document_is_not_filtered(checkout):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Règle A\n'})
+    _, previous, known = _survey_pass(checkout, {}, [])
+    f._git(checkout, 'rm', 'TASKS.md')
+    _commit(checkout, {'README.md': 'Règle retirée du relevé'})
+    _, previous, known = _survey_pass(checkout, previous, known)
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Règle A\n'})
+    third, _, _ = _survey_pass(checkout, previous, known)
+    assert any(e['texte'] == 'Règle A' for e in third['elements'].values())
+
+
+def test_survey_preserves_unchanged_document_and_filters_only_current_lines(checkout):
+    import framing_sources as f
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Inchangé\n- Ancien\n',
+                       'docs/ROADMAP.md': '# Plan\n- Indépendant\n'})
+    first, previous, known = _survey_pass(checkout, {}, [])
+    independent = {f.empreinte(e) for e in first['elements'].values() if e['source'] == 'docs/ROADMAP.md'}
+    stale = next(f.empreinte(e) for e in first['elements'].values() if e['texte'] == 'Ancien')
+    _commit(checkout, {'TASKS.md': '# Suivi\n- Inchangé\n- Nouveau\n'})
+    second, _, current = _survey_pass(checkout, previous, known)
+    assert [e['texte'] for e in second['elements'].values()] == ['Nouveau']
+    assert independent <= set(current)
+    assert stale not in current

@@ -266,8 +266,13 @@ def empreinte(element):
     return hashlib.sha256((element['source'] + '\0' + element['texte']).encode()).hexdigest()[:12]
 
 
+def _cle_document_releve(chemin):
+    return 'releve-v3:' + hashlib.sha256(chemin.encode()).hexdigest()[:24] + ':'
+
+
 def _identifier_releve(chemin, texte):
     occurrences = {}
+    prefixe = _cle_document_releve(chemin)
     for element in relever_document(texte):
         contexte = element.pop('_contexte')
         cle = json.dumps([chemin, contexte, element['genre'], element.get('suivi', False),
@@ -275,7 +280,7 @@ def _identifier_releve(chemin, texte):
         occurrence = occurrences.get(cle, 0) + 1
         occurrences[cle] = occurrence
         ident = hashlib.sha256((cle + '\0' + str(occurrence)).encode()).hexdigest()[:32]
-        yield {**element, 'source': chemin, 'empreinte_releve': 'releve-v2:' + ident}
+        yield {**element, 'source': chemin, 'empreinte_releve': prefixe + ident}
 
 
 FONDATEURS = (('exigences', r'CAHIER|EXIGENCE|REQUIREMENT|SPEC|CONTRAT|DECISION|ARBITRAGE|FONDEMENT|FONDATION|FOUNDATION|POST[ _-]*V1(?!\d)|REFERENTIEL'),
@@ -409,14 +414,22 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
               + [(c, lambda e, c=c: ancres[c] & {s[1] for s in e['section']}) for c in cites if c in ancres]
               + [(c, tout) for c in ordre if c in suivis])
     trouves, vus, reste, laisses = [], set(), max_chars, []
-    analyses = {}
+    analyses, conserves = {}, set()
+    connus_par_document = {}
+    for ident in connus:
+        if isinstance(ident, str) and ident.startswith('releve-v3:'):
+            prefixe = ident.rsplit(':', 1)[0] + ':'
+            connus_par_document.setdefault(prefixe, set()).add(ident)
     for chemin, garder in passes:
         if (precedents or {}).get(chemin) == documents[chemin][0]:
+            conserves.update(connus_par_document.get(_cle_document_releve(chemin), ()))
             continue
         if chemin not in analyses:
             analyses[chemin] = list(_identifier_releve(chemin, lire(chemin)))
-        for e in analyses[chemin]:
-            if (chemin, e['ligne']) in vus or not garder(e) or empreinte(e) in connus:
+        candidats = [e for e in analyses[chemin] if garder(e)]
+        conserves.update(empreinte(e) for e in candidats if empreinte(e) in connus)
+        for e in candidats:
+            if (chemin, e['ligne']) in vus or empreinte(e) in connus:
                 continue
             texte = ' '.join(e['texte'].split())
             limite = RELEVE_ETAT if e.get('suivi') else RELEVE_ENTREE
@@ -430,7 +443,9 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     rang = {c: n for n, c in enumerate(dict.fromkeys(c for c, _ in passes))}
     trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
     elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
-    return {'revision': revision, 'elements': elements, 'documents': list(rang), 'laisses': list(dict.fromkeys(laisses))}
+    return {'revision': revision, 'elements': elements, 'documents': list(rang),
+            'laisses': list(dict.fromkeys(laisses)),
+            'empreintes': sorted(conserves | {empreinte(e) for e in elements.values()})}
 
 
 def texte_releve(elements):
