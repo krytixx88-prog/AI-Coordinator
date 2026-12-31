@@ -1,0 +1,130 @@
+"""Parcours Projet dans la vraie fenêtre Qt ; états de mission simulés, sans appel IA."""
+from types import SimpleNamespace
+import pytest
+
+pytest.importorskip("PySide6")
+from PySide6.QtCore import Qt, QPoint
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QScrollArea
+from ai_coordinator_gui.views.dashboard_view import DashboardView
+from ai_coordinator_gui.theme import build_stylesheet
+from test_gui_health import _dashboard_home, _workspace_data
+from orchestrator import progress
+
+
+@pytest.fixture
+def projet(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    dash = DashboardView()
+    dash.setStyleSheet(build_stylesheet())
+    dash.resize(756, 640)  # largeur utile de Projet dans une fenêtre de 960 px ; voir capture MainWindow
+    dash.update_home(_dashboard_home("proj", tmp_path))
+    dash.show()
+    app.processEvents()
+    yield dash
+    dash.close()
+    dash.deleteLater()
+    app.processEvents()
+
+
+def situation(projet, *, delivery=True, decision=False, proposal=False, live=True, unknown=False, **kw):
+    runs = [{'id': 'r', 'title': 'Mission active', 'state': 'running'}]
+    states = {'r': ('En cours', 'actif') if live else ('En attente', 'neutre')}
+    presence = {}
+    if delivery:
+        runs.append({'id': 'l', 'title': 'Livraison indépendante', 'state': 'delivered'})
+        presence['l'] = None if unknown else False
+    if decision:
+        runs.append({'id': 'd', 'title': 'Mission à arbitrer', 'state': 'attention'})
+        states['d'] = ('Votre décision est attendue', 'vigilance')
+    def overview(ident):
+        run = next(r for r in runs if r['id'] == ident)
+        now = dict(kind='decision' if ident == 'd' else 'execution' if live and ident == 'r' else 'fin' if ident == 'l' else 'attente',
+                   action='Répondre' if ident == 'd' else 'Aucune',
+                   title='Réalisation' if ident == 'r' and live else 'Démarrage à vérifier' if ident == 'r' else 'Décision' if ident == 'd' else 'Livrée',
+                   live=ident == 'r' and live, lines=['Arbitrage réel'] if ident == 'd' else [])
+        steps = [{'state': 'completed'}, {'state': 'skipped'}, {'state': 'running'}, {'state': 'pending'}]
+        return dict(run=run, now=now, steps=steps, progress=progress(steps), progress_scope='étapes terminées sur prévues')
+    data = _workspace_data(runs=runs, presence=presence, situations=states, waiting=proposal,
+                           next_step='Référentiel : travail futur', **kw)
+    projet.update_workspace(data, overview=overview)
+    QApplication.processEvents()
+
+
+def test_delivery_priority_not_hidden_by_parallel_mission(projet):
+    situation(projet)
+    assert '1 en cours' in projet.mission_summary.text()
+    assert '1 à intégrer' in projet.mission_summary.text()
+    assert projet.point.isVisible()
+    assert 'intégration' in projet.next_label.text().lower()
+    assert projet._run_id == 'r'
+    assert '2 sur 4' in projet.mission_box.detail.text()
+    opened = []
+    projet.mission_requested.connect(opened.append)
+    QTest.mouseClick(projet.next_btn, Qt.MouseButton.LeftButton)
+    assert opened == ['l']
+
+
+def test_decision_priority_survives_active_request(projet):
+    situation(projet, decision=True, proposal=True)
+    assert projet.point.isVisible()
+    assert 'décision' in projet.next_label.text().lower()
+    assert projet._run_id == 'd'
+    projet.show_request(dict(title='Demande parallèle', project_id='proj', project='P', error='', activity='lecture', seconds=1))
+    assert projet.next_label.isVisible() and projet.next_btn.isVisible()
+    opened = []
+    projet.mission_requested.connect(opened.append)
+    QTest.mouseClick(projet.next_btn, Qt.MouseButton.LeftButton)
+    assert opened == ['d']
+
+
+def test_progress_real_count_and_no_misleading_recommendation(projet):
+    situation(projet, delivery=False)
+    assert projet.point.isVisible()
+    assert 'aucune intervention' in projet.next_label.text().lower()
+    assert '2 sur 4' in projet.mission_box.detail.text()
+    assert projet.mission_box.value.text() == '50 %'
+    assert 'travail futur' not in projet.next_label.text()
+    situation(projet, delivery=False, live=False)
+    assert 'attente' in projet.next_label.text().lower()
+    assert 'travail futur' not in projet.next_label.text()
+    situation(projet, live=False, unknown=True)
+    assert 'intégration' not in projet.next_label.text().lower()
+    assert 'présence' in projet.next_label.text().lower()
+
+
+def test_small_screen_shortcuts_and_visible_keyboard_preparation(projet):
+    situation(projet)
+    zone = projet.findChild(QScrollArea)
+    def visible(widget):
+        point = widget.mapTo(zone.viewport(), QPoint(0, 0))
+        return 0 <= point.y() and point.y() + widget.height() <= zone.viewport().height()
+    assert visible(projet.request_shortcut)
+    assert visible(projet.actions_shortcut)
+    QTest.mouseClick(projet.request_shortcut, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert visible(projet.intent_input)
+    assert projet.intent_input.hasFocus()
+    zone.verticalScrollBar().setValue(0)
+    QTest.mouseClick(projet.actions_shortcut, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    first = projet.actions_grid.first_card
+    assert visible(first)
+    first_key = next(k for k, card in projet.action_buttons.items() if card is first)
+    assert first.hasFocus()
+    QTest.keyClick(first, Qt.Key.Key_Tab)
+    assert projet.prepare_buttons[first_key].hasFocus()
+    calls = []
+    projet.action_prepared.connect(lambda k, c: calls.append(('prepare', k)))
+    projet.action_requested.connect(lambda k, c: calls.append(('direct', k)))
+    for k, card in projet.action_buttons.items():
+        button = projet.prepare_buttons[k]
+        zone.ensureWidgetVisible(button)
+        button.setFocus()
+        QApplication.processEvents()
+        assert button.hasFocus() and button.isVisible() and visible(button)
+        QTest.keyClick(button, Qt.Key.Key_Space)
+        assert calls[-1] == ('prepare', k)
+    projet.action_buttons['code'].click()
+    assert calls[-1] == ('direct', 'code')
+    assert len(calls) == 9

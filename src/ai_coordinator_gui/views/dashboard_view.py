@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -27,7 +27,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.health_row import HealthRow
 from pathlib import Path
 from ..workers import TaskRunner
-from ..widgets.facts import TEINTES, aide_pedagogique, longueur, poser_etat
+from ..widgets.facts import TEINTES, longueur, poser_etat
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse
 
@@ -160,6 +160,7 @@ class DashboardView(QWidget):
         self._project_id: str | None = None
         self._description = ""
         self._next = lambda: None
+        self._point_is_priority = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         zone = QScrollArea()
@@ -216,6 +217,17 @@ class DashboardView(QWidget):
         where.addWidget(self.branch_mark)
         where.addWidget(self.hero_subtitle, 1)
         head.addWidget(self.place)
+        self.quick_actions = QWidget()
+        quick = QHBoxLayout(self.quick_actions)
+        quick.setContentsMargins(0, 0, 0, 0)
+        self.request_shortcut = link("Faire une demande ↓")
+        self.request_shortcut.clicked.connect(lambda: self._show_intent(zone))
+        self.actions_shortcut = link("Voir les actions ↓")
+        self.actions_shortcut.clicked.connect(lambda: self._show_actions(zone))
+        quick.addWidget(self.request_shortcut)
+        quick.addWidget(self.actions_shortcut)
+        quick.addStretch(1)
+        head.addWidget(self.quick_actions)
         col.addLayout(head)
 
         # Projet absent : deux façons d'en ajouter un
@@ -306,18 +318,22 @@ class DashboardView(QWidget):
         self.intent_input.textChanged.connect(self._lire_politique)
         self.politique.choisie.connect(self._lire_politique)
 
-        # Huit demandes préparées, jamais envoyées d'office
+        # Huit compétences : voie directe ou préparation modifiable, explicitement choisies.
         from workspace import ACTIONS
 
         self.actions_box = QWidget()
         actions = QVBoxLayout(self.actions_box)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(8)
-        actions.addWidget(label("Actions intelligentes", "sectionTitle"))
+        self.actions_heading = label("Actions intelligentes", "sectionTitle")
+        actions.addWidget(self.actions_heading)
+        actions.addWidget(label("Un clic sur une carte lance le cadrage et peut démarrer la mission si elle est prête et autorisée. "
+                                "Pour modifier la demande avant l’envoi, choisissez Préparer sans lancer.", "subtitle"))
         self.action_buttons: dict[str, ActionCard] = {}
+        self.prepare_buttons: dict[str, QPushButton] = {}
         for action in ACTIONS:
             button = ActionCard("recherche" if action.id == "outils" else action.id, action.label, HINTS[action.id])
-            button.setToolTip("Lance l’action ; clic droit pour préparer et modifier la demande avant l’envoi.")
+            button.setToolTip("Lance l’action et peut démarrer la mission si le cadrage est prêt et les accords obtenus.")
             prepare = QAction("Préparer sans lancer", button)
             prepare.triggered.connect(lambda _checked=False, key=action.id: self.action_prepared.emit(
                 key, getattr(self, "_cursors", {}).get(key, {}).get("context", "")))
@@ -325,12 +341,13 @@ class DashboardView(QWidget):
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
             button.clicked.connect(lambda _checked=False, key=action.id: self._trigger_smart_action(key))
             self.action_buttons[action.id] = button
-        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)))
+            alternative = link("Préparer sans lancer")
+            alternative.setAccessibleName(f"Préparer sans lancer : {action.label}")
+            alternative.clicked.connect(prepare.trigger)
+            self.prepare_buttons[action.id] = alternative
+        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)),
+                                     alternatives={b: self.prepare_buttons[k] for k, b in self.action_buttons.items()})
         actions.addWidget(self.actions_grid)
-        actions.addWidget(aide_pedagogique(
-            "Préparer une action sans lancer",
-            "Un clic sur une carte lance le cadrage. Pour modifier la demande avant l’envoi, ouvrez le menu de la carte (clic droit ou touche Menu) et choisissez « Préparer sans lancer ».",
-            ouverte=False))
         body.addWidget(self.actions_box)
 
         self.mission_box, self.progress_box = Progress("missions"), Progress("structure")
@@ -373,9 +390,6 @@ class DashboardView(QWidget):
         self._pilotage.setSpacing(8)
         pilot_title = QHBoxLayout()
         pilot_title.addWidget(label("Pilotage du projet", "sectionTitle"), 1)
-        self.actions_shortcut = link("Voir les actions ↓")
-        self.actions_shortcut.clicked.connect(lambda: zone.ensureWidgetVisible(self.actions_box, 0, 8))
-        pilot_title.addWidget(self.actions_shortcut)
         self._pilotage.addLayout(pilot_title)
         self.mission_summary = label("", "subtitle")
         self.all_missions_btn = link("Toutes les missions")
@@ -427,7 +441,7 @@ class DashboardView(QWidget):
                 self._body.removeWidget(widget)
                 self._body.insertWidget(index, widget)
         # Interventions et mission active d'abord. En période calme, l'avancement est la référence.
-        inner = ("blockers_row", "point", "mission_summary_row", "pilotage_details", "quality_row", "related")
+        inner = ("point", "blockers_row", "mission_summary_row", "pilotage_details", "quality_row", "related")
         if inner != self._pilotage_order:
             for index, name in enumerate(inner, 1):
                 widget = getattr(self, name)
@@ -447,6 +461,15 @@ class DashboardView(QWidget):
                                               else QBoxLayout.Direction.TopToBottom)
 
     # ---------------------------------------------------------------- demande
+
+    def _show_intent(self, zone: QScrollArea) -> None:
+        self.intent_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        zone.verticalScrollBar().setValue(self.intent_card.mapTo(zone.widget(), QPoint()).y() - 8)
+
+    def _show_actions(self, zone: QScrollArea) -> None:
+        first = self.actions_grid.first_card
+        first.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        zone.verticalScrollBar().setValue(self.actions_heading.mapTo(zone.widget(), QPoint()).y() - 8)
 
     def eventFilter(self, watched, event) -> bool:  # type: ignore[override]
         if watched is self.intent_input and event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
@@ -501,7 +524,7 @@ class DashboardView(QWidget):
         snap = home.snapshot
         present = snap is not None
         for widget in (self.body, self.caption, self.change_btn, self.add_btn, self.refresh_btn,
-                       self.project_combo, self.place):
+                       self.project_combo, self.place, self.quick_actions):
             widget.setVisible(present)
         self.empty_box.setVisible(not present)
         self.hero_title.setVisible(not present)
@@ -532,6 +555,7 @@ class DashboardView(QWidget):
             self.set_draft(home.saved_intent_draft)
             self._lire_politique()
         self.intent_card.setVisible(home.scoping_available)
+        self.request_shortcut.setVisible(home.scoping_available)
         self.blockers_row.setVisible(bool(home.blockers))
         blockers_key = (self._health_scope, tuple((b.title, b.detail, b.target_view) for b in home.blockers))
         if blockers_key != getattr(self, "_blockers_key", None):
@@ -556,6 +580,7 @@ class DashboardView(QWidget):
         for widget in (self.actions_box, self.related, self.actions_shortcut):
             widget.setVisible(data is not None)
         if data is None:
+            self._point_is_priority = False
             self.objective.setText(self._description or "Objectif non défini.")
             self.progress_box.show_state("Avancement du projet", None, "Référentiel non disponible.", "Voir la structure")
             self.progress_box.value.setText("Inconnu")
@@ -593,7 +618,7 @@ class DashboardView(QWidget):
         manques = manques_texte(tree)
         self.progress_box.show()
         if av.get("projet_pct") is not None:
-            heading = ("Avancement du projet" if av["prouvees"] else "Avancement déclaré par vos documents") if montre is not None else "Étapes répertoriées"
+            heading = ("Avancement recensé du projet" if av["prouvees"] or av.get("acceptees") else "Avancement déclaré par vos documents") if montre is not None else "Étapes répertoriées"
             detail = f"Sur {plural(av['total'], 'étape')} : {comptes_texte(av)}."
             if av.get("ouvertes"):
                 detail += f" {plural(av['ouvertes'], 'étape')} ouverte{'s' if av['ouvertes'] > 1 else ''}."
@@ -634,16 +659,36 @@ class DashboardView(QWidget):
                                      "Aucune mission en attente d’action." if runs else "Aucune mission enregistrée pour ce projet.")
         self.all_missions_btn.setEnabled(bool(runs))
         self.all_missions_btn.setVisible(bool(runs))
-        # Une décision réelle passe avant une mission active ; les autres restent comptées.
-        run = (next((r for r in active if r["state"] == "attention" or observed(r)[0] == "Votre décision est attendue"), None)
-               or next((r for r in active if observed(r)[1] == "bloque"), None)
-               or next((r for r in active if observed(r)[1] == "actif"), None)
-               or next(iter(active), None))
-        self.point.setVisible(run is None or tree["waiting"])   # la mission en cours est déjà l'étape à suivre
+        # Une décision, un blocage et une livraison non intégrée restent visibles malgré les activités parallèles.
+        decision = next((r for r in active if r["id"] in decision_ids), None)
+        obstacle = next((r for r in active if r["id"] in blocked_ids), None)
+        running = next((r for r in active if r["id"] in live_ids), None)
+        # Une présence inconnue est à vérifier, pas une intégration prête.
+        # Le bouton prioritaire mène exactement à la livraison ; garder simultanément le progrès de l'activité réelle.
+        run = decision or obstacle or running or (pending[0] if pending else None) or (unknown[0] if unknown else None) or next(iter(active), None)
+        self.point.show()
+        self._point_is_priority = bool(decision or tree["waiting"] or obstacle or pending or unknown)
         self._arrange("mission" if run is not None else "nouveau" if tree["empty"] and not runs else "calme")
-        if tree["waiting"]:
+        if decision:
+            self._point(f"Votre décision est attendue : {title(decision)}.", "Ouvrir la décision",
+                        lambda ident=decision["id"]: self.mission_requested.emit(ident), "warning")
+        elif tree["waiting"]:
             self._point("Une proposition attend votre réponse.", "Ouvrir la proposition",
                         lambda: self.navigate_requested.emit("scoping"), "warning")
+        elif obstacle:
+            self._point(f"Mission bloquée : {title(obstacle)}.", "Examiner le blocage",
+                        lambda ident=obstacle["id"]: self.mission_requested.emit(ident), "danger")
+        elif pending:
+            self._point(f"Livraison à examiner pour intégration : {title(pending[0])}.", "Examiner la livraison",
+                        lambda ident=pending[0]["id"]: self.mission_requested.emit(ident), "warning")
+        elif unknown:
+            self._point(f"Présence dans le projet à vérifier : {title(unknown[0])}.", "Ouvrir la mission",
+                        lambda ident=unknown[0]["id"]: self.mission_requested.emit(ident), "warning")
+        elif running:
+            self._point("Mission en cours, aucune intervention actuellement demandée.", "", lambda: None)
+        elif active:
+            self._point("Mission en attente : consulter sa situation.", "Ouvrir la mission",
+                        lambda ident=active[0]["id"]: self.mission_requested.emit(ident))
         elif tree["empty"] and data.get("partial"):
             self._point("Lecture du projet…", "", lambda: None)
         elif tree["empty"] and tree["found"]:
@@ -680,7 +725,9 @@ class DashboardView(QWidget):
                 state = "Présence dans le projet non établie"
             valeur = view["progress"] if run["state"] in ACTIVE else None
             # Le pourcentage dit ce qu'il mesure, comme dans Missions : jamais une réussite.
-            perimetre = f"\n{view.get('progress_scope') or 'étapes terminées sur prévues'}" if valeur is not None else ""
+            from .missions_view import scope_text
+            perimetre = ("\n" + scope_text(view) if "steps" in view else
+                         f"\n{view.get('progress_scope') or 'étapes terminées sur prévues'}") if valeur is not None else ""
             etat_detail = "" if cadre == "Mission en cours" and state == "En cours" else f"  ·  {state}"
             self.mission_box.show_state(
                 cadre, valeur,
@@ -763,7 +810,8 @@ class DashboardView(QWidget):
         poser_etat(self.request_card, "danger" if request["error"] else "running")
         if request["project_id"] != self._project_id:
             subject = f"{request['project']}  ·  {subject}"
-        elif not request["error"]:  # ne pas proposer une autre étape pendant que celle-ci se prépare
+        elif not request["error"] and not self._point_is_priority:
+            # Ne pas suggérer une autre étape pendant le cadrage, mais préserver une intervention indépendante.
             self.next_label.hide()
             self.next_btn.hide()
         if request["error"]:
