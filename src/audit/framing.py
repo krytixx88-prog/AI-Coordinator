@@ -1246,9 +1246,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     if 'tools' in payload:
         from toolbox import settle
         payload['tools'] = settle(payload['tools'], tools)
+    preuves_releve = []
     if 'method' in payload:
         from method import notes_releve, settle as settle_method
-        preuves_releve = []
         payload['method'], refused = settle_method(payload['method'], method.get('items', []),
                                                    releve=method.get('releve'), preuves_releve=preuves_releve)
         notes = notes_releve(preuves_releve, method.get('releve'), method.get('releve_incomplet', ()))
@@ -1258,7 +1258,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
         payload['assumptions'] += method.get('notes', [])
         if any(line.split('|', 1)[0].strip().lower() == 'contestation' for line in payload.get('critique') or []):
+            avant = list(payload['method'])
             _protect_contestations(payload, refs, method.get('items', []), store.framings(project_id))
+            if payload['method'] != avant:
+                # A protected amendment is not an established survey mapping.
+                # Preserve explicit exclusions but do not claim modified lines.
+                preuves_releve = [line for line in preuves_releve
+                                  if line.split('|', 3)[1].strip().lower() in ('écarter', 'ecarter')]
+                ajustees = notes_releve(preuves_releve, method.get('releve'), method.get('releve_incomplet', ()))
+                payload['assumptions'] = ajustees + [n for n in payload['assumptions'] if n not in notes]
     if any(line.split('|', 1)[0].strip().lower() == 'voie' for line in payload.get('critique') or []):
         _verify_comparisons(payload, refs)
     payload['assumptions'] += constats
@@ -1276,6 +1284,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     payload['missing_sources'] = list(dict.fromkeys(missing + payload['missing_sources']))
     payload = _arbitrate_framing_payload(idea, payload)
     framing_id = store.add_framing(project_id, idea, payload, parent_id=parent_id, gratuit=gratuit)
+    if method is not None and method.get('releve') is not None:
+        from method import bilan
+        method['releve_omissions'] = bilan(preuves_releve, method.get('releve') or {})[2]
     if completed_checkpoint is not None:
         try:
             completed_checkpoint.unlink(missing_ok=True)

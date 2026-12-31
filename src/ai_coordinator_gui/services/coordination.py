@@ -309,14 +309,15 @@ class CoordinationService(CoordinationReportsMixin):
 
     def _ecrire_manifeste(self, project_id: str, sources: dict,
                           inventaire: dict | None = None, cadrage: str = "",
-                          releve: list[str] = (), releve_incomplet: list[str] = ()) -> None:
+                          releve: list[str] = (), releve_incomplet: list[str] = (),
+                          releve_omis: list[str] = ()) -> None:
         from agents import keep
 
         try:
             keep(self._manifeste_path(project_id), {
                 "sources": sources, "sources_version": 2, "inventaire": inventaire or sources, "cadrage": cadrage,
                 "releve": list(releve), "releve_incomplet": list(releve_incomplet),
-                "contrat": self._contrat(), "date": time.time()})
+                "releve_omis": list(releve_omis), "contrat": self._contrat(), "date": time.time()})
         except OSError:
             pass   # noté dans la télémétrie : la prochaine reprise relira tout, rien n'est perdu
 
@@ -355,8 +356,9 @@ class CoordinationService(CoordinationReportsMixin):
 
         reprise = self._reprise(project_id)
         if (reprise is None or reprise[1]["payload"].get("missing_sources")
-                or reprise[0].get("releve_incomplet")
-                or any(str(n).startswith("Relevé incomplet") for n in reprise[1]["payload"].get("assumptions", ()))):
+                or reprise[0].get("releve_incomplet") or reprise[0].get("releve_omis")
+                or any(str(n).startswith(("Relevé incomplet", "Oublié par l'analyse"))
+                       for n in reprise[1]["payload"].get("assumptions", ()))):
             # Unchanged bytes do not prove an incomplete reading was completed.
             # In particular, a partial D68 draft must remain a draft, not a cache hit.
             return None
@@ -381,7 +383,10 @@ class CoordinationService(CoordinationReportsMixin):
 
         manifeste, cadrage = reprise
         incomplets = manifeste.get("releve_incomplet")
-        if (not incomplets or not self._meme_demande_reprise(cadrage, idea, gratuit)
+        if (not incomplets or manifeste.get("releve_omis")
+                or ("releve_omis" not in manifeste and any(str(n).startswith("Oublié par l'analyse")
+                    for n in cadrage["payload"].get("assumptions", ())))
+                or not self._meme_demande_reprise(cadrage, idea, gratuit)
                 or cadrage["payload"].get("missing_sources")):
             return None, False
         etat = etat_sources(root, manifeste["inventaire"])
@@ -603,6 +608,9 @@ class CoordinationService(CoordinationReportsMixin):
                 # demande relit les documents : leur contenu n'est nulle part ailleurs.
                 precedents = connue[0]["sources"] if connue[0].get("sources_version") == 2 else {}
                 connus = connue[0].get("releve", [])
+                if ("releve_omis" not in connue[0] and any(str(n).startswith("Oublié par l'analyse")
+                        for n in connue[1]["payload"].get("assumptions", ()))):
+                    connus = []     # anciennes preuves de transmission non distinguées des attributions
         essai = None
         if not reprise and self.essai_avant:
             essai = threading.Thread(target=self.preparer_tests, args=(project_id, root), name="tests-avant", daemon=True)
@@ -679,8 +687,17 @@ class CoordinationService(CoordinationReportsMixin):
                 raise
             framing_id, agent = cadrer(None)
         if reprise and manifeste_sortie.get("sources_version") == 2:
+            from framing_sources import empreinte
+            omis = [releve["elements"][i] for i in methode.get("releve_omissions", ())
+                    if i in releve["elements"]]
+            if omis:
+                non_etablies = {empreinte(e) for e in omis}
+                anciens = set(connus)
+                empreintes = [p for p in empreintes if p not in non_etablies
+                              and (not p.startswith("couverture-releve-") or p in anciens)]
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
-                                   manifeste_sortie.get("inventaire"), framing_id, empreintes, releve["laisses"])
+                                   manifeste_sortie.get("inventaire"), framing_id, empreintes,
+                                   releve["laisses"], sorted({e["source"] for e in omis}))
         if lecture:
             self._garder_exigences(project_id, framing_id, lecture)
         self.runs.set_author(framing_id, agent, time.time() - start)

@@ -1021,12 +1021,21 @@ def test_reprise_does_not_hide_a_return_to_an_older_documentary_state(desk):
     assert len(prompts) == 3
 
 
+def _reprise_accounted_frame(prompts, _cwd, prompt):
+    """Test fixture: explicitly account for every supplied survey ID."""
+    import json
+    prompts.append(prompt)
+    data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+    ids = [line.split(' ', 1)[0] for line in data.get('releve', '').splitlines()
+           if line.startswith('R') and line.split(' ', 1)[0][1:].isdigit()]
+    return framing(lots=[], method=[f"route | ajouter | {','.join(ids) if ids else '-'} | Travail"])
+
+
 def test_reprise_continues_partial_survey_without_repaying_unchanged_rows(desk, monkeypatch):
     import framing_sources
     root, prompts = desk.root, []
     (root / 'TASKS.md').write_text('# Suivi\n- Premier point\n- Deuxième point\n- Troisième point\n', encoding='utf-8')
-    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
-        lots=[], method=['route | ajouter | - | Travail'])))
+    service = desk(Scripted('dev', frame=lambda c, p: _reprise_accounted_frame(prompts, c, p)))
     service.enable_history(str(root))
     original = framing_sources.relever
     budget = [43]
@@ -1128,8 +1137,7 @@ def test_identical_partial_reprise_does_not_repay_when_no_new_row_can_fit(desk, 
     import framing_sources
     root, prompts = desk.root, []
     (root / 'TASKS.md').write_text('# Suivi\n- ' + 'Exigence longue. ' * 100 + '\n- Point court\n', encoding='utf-8')
-    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
-        lots=[], method=['route | ajouter | - | Travail'])))
+    service = desk(Scripted('dev', frame=lambda c, p: _reprise_accounted_frame(prompts, c, p)))
     service.enable_history(str(root))
     original = framing_sources.relever
     monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
@@ -1203,8 +1211,7 @@ def test_reprise_cache_does_not_bypass_a_new_strict_free_choice(desk, monkeypatc
 def test_reprise_records_new_free_choice_and_then_reuses_only_that_choice(desk):
     root, prompts = desk.root, []
     (root / 'TASKS.md').write_text('# Suivi\n- Point court\n', encoding='utf-8')
-    free = Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
-        lots=[], method=['route | ajouter | - | Travail']))
+    free = Scripted('dev', frame=lambda c, p: _reprise_accounted_frame(prompts, c, p))
     free.subscription = False
     service = desk(free)
     service.pool.set_enabled(free.id, True)
@@ -1217,3 +1224,47 @@ def test_reprise_records_new_free_choice_and_then_reuses_only_that_choice(desk):
     assert desk.store.framings(service.project)[-1]['gratuit'] == 'exigence'
     assert service.reflect(service.project, str(root), idea, choix_gratuit=(idea, 'exigence')) == second
     assert len(prompts) == 2
+
+
+def test_reprise_revisits_only_an_omitted_row_without_repaying_covered_rows(desk):
+    import json
+    from framing_sources import relever, empreinte
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Livrable A\n- Livrable B\n', encoding='utf-8')
+    def frame(cwd, prompt):
+        data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+        survey = data.get('releve', '')
+        prompts.append(survey)
+        chosen = 'Livrable A' if len(prompts) == 1 else 'Livrable B'
+        rid = next(line.split(' ', 1)[0] for line in survey.splitlines() if chosen in line)
+        return framing(lots=[], method=[f'route | ajouter | {rid} | {chosen}'])
+    service = desk(Scripted('dev', frame=frame))
+    service.enable_history(str(root))
+    service.refresh_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    ids = {e['texte']: empreinte(e) for e in relever(root)['elements'].values()}
+    manifest = service._lire_manifeste(service.project)
+    assert ids['Livrable A'] in manifest['releve'] and ids['Livrable B'] not in manifest['releve']
+    assert manifest.get('releve_omis') == ['TASKS.md']
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    assert service.reprise_inchangee(service.project, str(root)) is None
+    second = service.reflect(service.project, str(root), idea)
+    assert second != first and len(prompts) == 2
+    assert 'Livrable A' not in prompts[-1] and 'Livrable B' in prompts[-1]
+    manifest = service._lire_manifeste(service.project)
+    assert not manifest['releve_omis'] and ids['Livrable B'] in manifest['releve']
+    assert service.reflect(service.project, str(root), idea) == second and len(prompts) == 2
+
+
+def test_reprise_does_not_cache_invalid_survey_reference_as_covered(desk):
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Point non établi\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | modifier | M999 ; R2 | Cible inexistante'])))
+    service.enable_history(str(root))
+    first = service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    row = next(r for r in desk.store.framings(service.project) if r['id'] == first)
+    assert any('oubliée' in n for n in row['payload']['assumptions'])
+    assert service._lire_manifeste(service.project).get('releve_omis') == ['TASKS.md']
+    assert service.reprise_inchangee(service.project, str(root)) is None

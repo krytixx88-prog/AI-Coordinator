@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N38 : D65/S5, reprendre les lignes omises par l'analyse sans répéter les autres
+
+- Deux cas : le manifeste considérait déjà couvertes les lignes simplement envoyées, même lorsqu'une réponse structurée en omettait une ou proposait une référence de méthode rejetée. Une nouvelle demande inchangée pouvait dès lors retourner cette proposition comme si sa couverture était complète.
+- Réutiliser la preuve N37 issue du validateur de méthode et conserver localement les omissions exactes à la fin du cadrage. Ne retirer du manifeste actif que les empreintes des lignes non attribuées et les nouveaux marqueurs de couverture qui ne sont plus démontrés ; préserver les lignes précédemment établies. Distinguer documents non lus faute de budget et documents dont les lignes ont été omises par l'analyse. La reprise complète n'est pas réutilisable tant que ces omissions restent ; une demande suivante reprend les manquants si le précédent référentiel a été approuvé. Les décisions d'une proposition non approuvée ne constituent jamais le référentiel ; la fusion des brouillons en attente reste distincte. Un changement protégé par S3 ne peut compter comme preuve d'attribution.
+- **16/16 scénarios service** (14 avant), **207/207 tests voisins** dans les deux copies. Deux cas corrigés, parcours local réel/agents factices : A repris et B omis, seconde lecture uniquement B, puis demande identique sans appel. Trois fixtures positives historiques de ces lots ont été rendues explicites sur les R-ids attribués, assertions de reprise et coût intactes. [Windows nº116](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52872213185) sur 87b17fd : **379/379**, couverture individuelle JUnit, zéro échec/erreur/ignoré, 525,1 s (file comprise). N1–N33 contrôlés Windows ; N34–N38 à contrôler. Aucune IA réelle.
+
 ## Nuit 31 décembre — lot P0-N37 : D65, distinguer la reprise de ligne annoncée et structurellement acceptée
 
 - Huit contre-exemples : une ligne de méthode rejetée (phase/cible inconnue, lien non établi, R-id inventé), une exclusion sans raison, une reprise simultanément exclue, deux exclusions identiques ou des raisons d'exclusion incompatibles pouvaient gonfler les compteurs du relevé et masquer une omission.
