@@ -179,6 +179,11 @@ def test_structure_help_uses_correct_french_and_is_repliable(app):
         assert help_box is not None
         assert 'déclaré' in help_box.body.text() and 'prouvé' in help_box.body.text()
         assert '?' not in help_box.body.text()
+        # At small height this help is intentionally collapsed by default;
+        # verify both accessible transitions, not only the old initial state.
+        assert not help_box.is_expanded()
+        help_box.toggle_btn.click()
+        assert help_box.is_expanded()
         help_box.toggle_btn.click()
         assert not help_box.is_expanded()
     finally:
