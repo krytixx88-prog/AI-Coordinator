@@ -1,5 +1,6 @@
 """Projects without Git, new projects and the reference that links missions."""
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,24 @@ def build(cwd, prompt):
     (cwd / 'tests/test_calc.py').write_text(
         'import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n'
         '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n', encoding='utf-8')
+
+
+
+def _attendre_mission(service, run_id, *, timeout=180):
+    # This fixture is testing the delivered result, not a 60-second
+    # performance SLA. Hosted Windows IO/sandbox startup can be slow.
+    # Wait for the worker itself; keep a hard bound and stop on timeout
+    # so a failed test cannot leave an active mission in its temp folder.
+    thread, control = service._active[run_id]
+    start = time.monotonic()
+    thread.join(timeout)
+    elapsed = time.monotonic() - start
+    if thread.is_alive():
+        events = service.runs.events(run_id)
+        control.stop()
+        thread.join(15)
+        pytest.fail(f'Mission non terminée après {elapsed:.1f} s : {events}')
+    return elapsed
 
 
 def test_a_second_reprise_without_change_makes_no_ai_call(desk):
@@ -228,7 +247,7 @@ def test_a_mission_closed_because_its_work_is_already_there_is_judged_on_its_pro
     assert _vue(desk, run)[0]['items'][0]['state'] == 'ouvert'
 
 
-def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
+def test_an_empty_folder_without_git_becomes_a_tested_project(desk, record_property):
     root, prompts = desk.root, []
     lines = ['vision | ajouter | - | Une calculatrice', 'route | ajouter | - | Addition',
              'livraison | ajouter | - | Les additions sont justes', 'inconnue | ajouter | - | x']
@@ -246,7 +265,7 @@ def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
     assert service.method(service.project)['items'] == []  # nothing before the approval
     assert service.commands(service.project, str(root)) == 'auto'
     run = service.confirm(first, service.project, str(root), 'auto')
-    service._active[run][0].join(60)
+    record_property("attente_mission_initiale_s", round(_attendre_mission(service, run), 3))
     done = service.runs.run(run)
     assert done['state'] == 'delivered', service.runs.events(run)
     assert 'unittest' in done['tests']['results'][0]['command'] and done['tests']['results'][0]['status'] == 'passed'
@@ -259,7 +278,7 @@ def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
     assert 'M2 (ouvert) : Addition' in prompts[1] and 'delivered' in prompts[1]
     assert {i['state'] for i in service.method(service.project)['items']} == {'ouvert'}
     run = service.confirm(second, service.project, str(root), 'auto')
-    service._active[run][0].join(60)
+    record_property("attente_mission_suivante_s", round(_attendre_mission(service, run), 3))
     text = Path(service.export_method(service.project, 'P')).read_text(encoding='utf-8')
     assert '## Historique des décisions' in text and 'Une calculatrice' in text
 
@@ -288,7 +307,7 @@ def test_a_failure_in_tests_created_by_the_mission_is_corrected(desk):
                    Scripted('relecteur'))
     service.enable_history(str(desk.root))
     run = service.confirm(service.reflect(service.project, str(desk.root), 'x'), service.project, str(desk.root), 'auto')
-    service._active[run][0].join(60)
+    _attendre_mission(service, run)
     assert service.runs.run(run)['state'] == 'delivered' and service.runs.run(run)['corrections'] == 1
 
 
@@ -349,7 +368,7 @@ def test_an_ignored_file_is_never_replaced_and_a_surrounding_repository_does_not
     service.enable_history(str(root))
     assert service.versioned(str(root))
     run = service.confirm(service.reflect(service.project, str(root), 'x'), service.project, str(root), 'auto')
-    service._active[run][0].join(60)
+    _attendre_mission(service, run)
     with open(local_history.folder(root) / 'info' / 'exclude', 'a', encoding='utf-8') as out:
         out.write('calc.py\n')
     (root / 'calc.py').write_text('à moi', encoding='utf-8')
@@ -1304,3 +1323,33 @@ def test_preparing_mission_uses_current_documentary_context_not_old_exception(tm
     text = desk._mission_reference('p', {'objective': 'Vérifier', 'lots': []}, **kwargs)
     assert f'La sécurité exige la vérification. [A.md:{current["ligne"]}]' in text
     assert 'contexte documentaire modifié' in text and 'Ancienne exception' not in text
+
+
+def test_async_mission_wait_does_not_confuse_ci_slowness_with_a_business_failure():
+    from types import SimpleNamespace
+    class Thread:
+        def __init__(self, completion):
+            self.completion, self.waits, self.alive = completion, [], True
+        def join(self, seconds):
+            self.waits.append(seconds)
+            if seconds >= self.completion:
+                self.alive = False
+        def is_alive(self):
+            return self.alive
+
+    slow = Thread(61)
+    control = SimpleNamespace(stop=lambda: pytest.fail('A progressing mission must not be stopped early'))
+    service = SimpleNamespace(_active={'r': (slow, control)}, runs=SimpleNamespace(events=lambda _: []))
+    # Exercise the original synchronization policy on the reference copy.
+    attendre = globals().get('_attendre_mission')
+    if attendre is None:
+        slow.join(60)
+    else:
+        attendre(service, 'r')
+    assert not slow.is_alive()
+
+    never, stopped = Thread(float('inf')), []
+    service._active['r'] = (never, SimpleNamespace(stop=lambda: stopped.append('r')))
+    with pytest.raises(pytest.fail.Exception, match='Mission non terminée'):
+        attendre(service, 'r', timeout=1)
+    assert stopped == ['r'] and never.waits[-1] == 15
