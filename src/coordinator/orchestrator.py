@@ -268,6 +268,8 @@ demande à personne et n'en fais pas un reste à faire.
 """
 
 PLAN_RULES = COMMON + """Tu es le coordinateur. L'utilisateur a validé le cadrage ci-dessous.
+La demande originale reste la source des exigences explicites : ne remplace jamais un format attendu,
+un exemple, une exception ou une interdiction de dépendance par une reformulation contradictoire.
 Prépare une étape par lot (numéro `lot`, à partir de 0), en lisant le code concerné.
 instructions : consigne complète et autonome pour un agent qui ne verra pas cette
 conversation : quoi changer, où, comportements à préserver, tests à écrire, pièges. Donne le résultat
@@ -291,6 +293,9 @@ fichiers du dossier de travail, avec le minimum de changements nécessaires, dan
 du code existant. Limite-toi aux fichiers prévus sauf nécessité, que tu expliqueras.
 Fais seulement `etape` ; le cadrage décrit toute la mission : applique ce qu'il dit de cette étape et ses règles
 générales. cadrage.decisions : choix de l'utilisateur, qui priment sur toute autre phrase du cadrage.
+La demande originale contient les exigences exactes, notamment exemples, cas limites et interdictions de
+dépendances. Si une consigne de planification les reformule mal, respecte l'exigence originale, et
+ne produis pas de tests qui entérinent une erreur de reformulation.
 Deux sources du projet se contredisent : si une preuve citable (code, historique, essai daté) les
 départage et que le périmètre le permet, corrige celle qui a tort en citant la preuve ; sinon ne
 recopie pas la version douteuse ailleurs et signale les deux passages.
@@ -2513,6 +2518,23 @@ class Orchestrator:
             if refusal:
                 return 'attention', refusal
             if not only:
+                run = self.runs.run(run_id)
+                scope, repair_level = self._mechanical_repair_scope(run, payload)
+                if scope:
+                    makers = [s for s in self.runs.steps(run_id)
+                              if s['kind'] in ('development', 'correction') and s.get('agent')]
+                    voeu = self._voeu(run)[0]
+                    if self.pool.select(level=review_level(run, makers), gratuit=voeu, strict_level=True) is None:
+                        self.runs.event(run_id, 'Défaut mesuré par les tests existants : correction ciblée avant '
+                                                'le contrôle final indisponible. Niveau final inchangé.')
+                        try:
+                            self._correct(run_id, payload, self._failures(run), control,
+                                          mechanical=(scope, repair_level))
+                            continue
+                        except Suspended as exc:
+                            message = self._provisional_result(run_id, payload, str(exc))
+                            raise Suspended(message, exc.resume_at, passing=exc.passing,
+                                            waiting=exc.waiting, spoilt=exc.spoilt) from None
                 try:
                     self._review(run_id, payload, control)
                 except Suspended as exc:
@@ -3215,7 +3237,7 @@ class Orchestrator:
         gratuites = {'IA gratuites autorisées': self.pool.ligne_gratuites()} if voeu else {}
         with self._running(step):
             _, result = self._ask(run_id, step, PLAN_RULES + self._brief(
-                payload, referentiel=self._reference(run_id), **gratuites), repo, control,
+                payload, demande=self._wish(self.runs.run(run_id)), referentiel=self._reference(run_id), **gratuites), repo, control,
                                   schema=PLAN_SCHEMA, coordinator=True, level=niveau,
                                   check=lambda r: check_plan(r.data['steps'], lots))
             self.runs.save_plan(run_id, sorted(result.data['steps'], key=lambda s: s['lot']))
@@ -3386,13 +3408,17 @@ class Orchestrator:
             (s['detail'] or {}).get('text', ''), 20000 if s['lot'] in base_lots else NOTE_CHARS)}
                  for s in done if 'avec' not in (s['detail'] or {})]
         brief = payload | {'lots': [lot_title(lot) for lot in payload['lots']]}
+        # A plan is an allocation of the approved work, not a rewrite of the
+        # user's requirements. Retain the exact source for the allocated lots.
+        assigned = {spec['lot'], *spec.get('with', ())}
+        exact = [payload['lots'][i] for i in sorted(assigned) if 0 <= i < len(payload['lots'])]
         rules = BUILD_RULES if spec['changes_files'] else ANALYSIS_RULES
-        prompt = rules + self._brief(brief, etape=spec, etapes_terminees=notes)
+        prompt = rules + self._brief(brief, demande=self._wish(run), lots_confirmes=exact, etape=spec, etapes_terminees=notes)
         # Leave room for local formatting. A reminder must not displace task instructions.
         if spec['changes_files'] and len(prompt) < 10500:
             hints = _prior_fixes(run['root'], folder, spec['files'])
             if hints:
-                enriched = rules + self._brief(brief, etape=spec, etapes_terminees=notes, **hints)
+                enriched = rules + self._brief(brief, demande=self._wish(run), lots_confirmes=exact, etape=spec, etapes_terminees=notes, **hints)
                 if len(enriched) <= 10500:
                     prompt = enriched
         level = needed(spec, tested=bool(run['commands']))
@@ -4416,6 +4442,82 @@ class Orchestrator:
                      if a.id not in builders and self.pool.status(a.id).ready]
         return tuple(strangers) if builders and len(strangers) == 1 else ()
 
+    def _mechanical_repair_scope(self, run, payload):
+        """One targeted repair of a measured new ordinary test failure.
+        This may proceed before an unavailable advanced review, never replace it.
+        """
+        checked = run.get('tests') or {}
+        failed = [r for r in checked.get('results', []) if r.get('status') != 'passed']
+        if not failed:
+            return (), None
+        if (run.get('corrections') or adopted(payload) or not run.get('plan') or len(run['plan']) > 5
+                or checked.get('commit') != run['head_sha']
+                or _plan_floor(run, tested=True) >= ADVANCED
+                or SENSITIVE.search(self._wish(run) + ' ' + ' '.join(payload['acceptance']))
+                or self._forbidden(run) or self._incomplete(run)):
+            return (), None
+        before = {r['command']: r for r in run.get('baseline') or []}
+        for r in failed:
+            old = before.get(r['command'])
+            output = r.get('output') or ''
+            # Require a genuine failed test summary (including the Node built-in
+            # runner), never a process/installation/refusal error with exit 1.
+            witnessed = bool(r.get('failed') or
+                re.search(r'(?m)^.{0,6}\bfail\s+[1-9]\d*\s*$', output)
+                and re.search(r'(?m)^.{0,6}\btests\s+[1-9]\d*\s*$', output)
+                or re.search(r'\b[1-9]\d* failed\b', output)
+                or re.search(r'^Ran [1-9]\d* tests? in [\d.]+s', output, re.M)
+                and re.search(r'^FAILED \((?:failures|errors)=[1-9]\d*', output, re.M))
+            old_passed = bool(old and old.get('status') == 'passed' and old.get('code') == 0
+                              and verification_finished(old) and not old.get('asked') and not old.get('tool'))
+            # Pytest deliberately only collects at baseline. Reuse S4's actual
+            # per-file original-version comparison, never the successful
+            # collection itself as proof that a test passed.
+            origin = r.get('origine_tests') or {}
+            named = set(r.get('failed') or ())
+            compared_passed = bool(old and old.get('status') == 'ready' and pytest_head(old.get('argv') or ())
+                                   and named and named == set(r.get('nouveaux') or ())
+                                   and not r.get('deja_avant') and not r.get('origine_non_verifiee')
+                                   and origin.get('base') == run['base_sha'] and origin.get('status') == 'passed'
+                                   and not origin.get('failed') and not origin.get('droits')
+                                   and {n.split('::')[0] for n in named} <= set(origin.get('verifies') or ()))
+            if (not (old_passed or compared_passed)
+                    or r.get('status') != 'failed' or r.get('code') != 1
+                    or r.get('asked') or r.get('tool') or not verification_finished(r)
+                    or r.get('instables') or not witnessed):
+                return (), None
+        repo = self._repo(run['id'])
+        rows = self._git(repo, 'diff', '--numstat', '--no-renames',
+                         run['base_sha'], run['head_sha'], '--').splitlines()
+        names = self._git(repo, 'diff', '--name-status', '--no-renames',
+                          run['base_sha'], run['head_sha'], '--').splitlines()
+        if not 1 <= len(rows) <= 6 or len(rows) != len(names):
+            return (), None
+        scope, total = [], 0
+        for row, name in zip(rows, names):
+            parts = row.split('\t')
+            if len(parts) != 3 or not all(n.isdigit() for n in parts[:2]):
+                return (), None
+            path = parts[2]
+            pp = PurePosixPath(path)
+            is_test = any(p.lower().startswith('test') or '.test.' in p.lower() or p.lower().endswith('_test.py')
+                          for p in pp.parts)
+            if (name not in ('A\t'+path, 'M\t'+path)
+                    or is_test and name != 'A\t'+path
+                    or pp.suffix not in ('.py', '.js', '.ts', '.java', '.cs', '.md')
+                    or pp.name.lower() in ('setup.py','conftest.py','sitecustomize.py', 'usercustomize.py')
+                    or protected(path) or PROTECTION.search(path) or SENSITIVE.search(path)
+                    or pp.is_absolute() or '..' in pp.parts):
+                return (), None
+            total += int(parts[0]) + int(parts[1])
+            scope.append(path)
+        makers = [s for s in self.runs.steps(run['id']) if s['kind'] == 'development' and s['state'] == 'completed']
+        if (not makers or any(not s.get('level') or s['level'] >= ADVANCED or (s.get('detail') or {}).get('unplanned') for s in makers)
+                or not 1 <= total <= 200):
+            return (), None
+        level = max(_plan_floor(run, tested=True), max(s['level'] for s in makers))
+        return tuple(scope), level
+
     def _bounded_review_scope(self, run, payload, makers):
         # Fail closed: one ordinary regression repair with existing tests,
         # exact test evidence, a small actual diff, and no test edits.
@@ -5216,7 +5318,7 @@ class Orchestrator:
         return [f'{i["file"]} : {i["description"]}' for i in (run['review'] or {}).get('issues', [])
                 if i['severity'] == 'minor' and i.get('fix')]
 
-    def _correct(self, run_id, payload, problems, control, refused=True):
+    def _correct(self, run_id, payload, problems, control, refused=True, mechanical=None):
         run = self.runs.run(run_id)
         step = self._step(run_id, 'correction')
         repo, base = self._repo(run_id), run['head_sha']
@@ -5240,6 +5342,19 @@ class Orchestrator:
         last = next((s for s in reversed(makers) if s['kind'] == 'correction'), makers[-1] if makers else None)
         # Refused work goes a level up. Refused twice: someone else first, if anybody can, but never the only judge left.
         level = min(ADVANCED, (last['level'] or ADVANCED) + refused) if last else ADVANCED
+        if mechanical:
+            scope, level = mechanical
+            prompt = ("Correction ciblée sur un échec réel de la suite d'origine, AVANT contrôle avancé. "
+                      "Respecte la demande originale et les tests existants. Ne modifie pas les attentes "
+                      "de tests d'origine, ne supprime pas de tests ni de fichiers, n'ajoute pas de "
+                      "dépendance ; corrige aussi les nouvelles vérifications contradictoires. "
+                      "Seuls ces fichiers déjà modifiés sont autorisés : " + ', '.join(scope) + ".\n\n" + prompt)
+        def captured(_):
+            changed = list(self._changes(repo))
+            if mechanical and (not changed or any(f.replace('\\', '/') not in scope or not (Path(repo)/f).is_file()
+                                               for f in changed)):
+                raise AgentError('invalid', 'Correction mécanique hors périmètre : aucun changement conservé.')
+            files.extend(changed)
         kept = self._spare(run_id)
         fresh = last and number > 1 and any(a.id not in (last['agent'], *kept) and self.pool.status(a.id).ready
                                             for a in self.pool.eligible(write=True, level=level, gratuit=self._voeu(run)[0], strict_level=True))
@@ -5248,8 +5363,9 @@ class Orchestrator:
                                       prefer=last['agent'] if last and not fresh else '',
                                       avoid=(last['agent'],) if fresh else (),
                                       partial=lambda: self._partial(repo),
-                                      check=lambda _: files.extend(self._changes(repo)),
-                                      reset=lambda: self._reset(repo, base))
+                                      check=captured,
+                                      reset=lambda: self._reset(repo, base),
+                                      **({'local_files': scope} if mechanical else {}))
             nth = len((step['detail'] or {}).get('defauts', [])) + 1      # of the mission, a resume does not start again at one
             sha = self._commit(repo, files, f'Correction {nth}\n\nRéalisée par {agent.label}, '
                                f'mission {run_id[:8]}.', normalized=True)

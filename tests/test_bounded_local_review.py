@@ -245,3 +245,43 @@ def test_bounded_control_is_not_a_proof_without_reserve(scenario):
     run['review']={'commit':'new','verdict':'approved','criteria':[{'status':'met'}],'independent':True,'bounded_independent':True}
     stub=SimpleNamespace(_echecs=lambda _: (True,[]))
     assert CoordinationService._proven(stub,run)=='à vérifier'
+
+@pytest.mark.parametrize('bad',[None,'known_failure','unknown_failure','incomplete','infra','sensitive',
+                                'baseline_test_changed','advanced','corrected','asked','unplanned'])
+def test_mechanical_repair_requires_new_proven_failure_and_bounded_scope(scenario,bad):
+    chain,run,makers,git=scenario
+    makers[0].update(kind='development', state='completed')
+    chain.runs=SimpleNamespace(steps=lambda _:makers)
+    chain._forbidden=lambda _: []
+    run['baseline']=[dict(command='pytest',status='passed',code=0,output='1 passed in 0.02s')]
+    run['tests']['results']=[dict(command='pytest',status='failed',code=1,output='1 failed in 0.01s',failed=['test_add'])]
+    if bad=='known_failure':run['baseline'][0]['status']='failed'
+    if bad=='unknown_failure':run['tests']['results'][0].update(output='command refused',failed=[])
+    if bad=='incomplete':run['tests']['results'][0]['incomplet']=True
+    if bad=='infra':run['tests']['results'][0]['enceinte']='refus'
+    if bad=='sensitive':chain._wish=lambda _: 'migration des données'
+    if bad=='baseline_test_changed':
+        git.update({'--numstat':'1\t1\ttest_calc.py','--name-status':'M\ttest_calc.py'})
+    if bad=='advanced':run['plan'][0]['difficulty']='complex'
+    if bad=='corrected':run['corrections']=1
+    if bad=='asked':run['tests']['results'][0]['asked']=True
+    if bad=='unplanned':makers[0]['detail']['unplanned']=['x']
+    scope,level=chain._mechanical_repair_scope(run,{'acceptance':['add fonctionne'],'requirements':[]})
+    assert bool(scope)==(bad is None)
+    if scope: assert scope==('calc.py',) and level==STANDARD
+
+
+def test_measured_regression_can_be_corrected_before_missing_advanced_review(world):
+    from test_orchestrator import Scripted, bad, good, sh
+    class Current(Scripted):
+        def levels(self): return [STANDARD]
+    stages=iter([bad,good])
+    agent=Current('current',advanced=False,build=lambda folder,prompt:next(stages)(folder,prompt))
+    chain,run_id=world(agent,lots=('Corriger la fonction add de calc.py sans modifier les tests existants ni ajouter de fichier.',))
+    before=sh(world.root,'rev-parse','HEAD')
+    assert chain.execute(run_id)=='suspended'
+    run=world.runs.run(run_id)
+    assert run['corrections']==1 and agent.calls.count('write')==2, (run['message'],run['plan'],run['baseline'],run['tests'],agent.calls,world.runs.steps(run_id))
+    assert run['tests']['results'][0]['status']=='passed'
+    assert not run['review'] and sh(world.root,'rev-parse','HEAD')==before
+    assert 'contrôle' in run['message']

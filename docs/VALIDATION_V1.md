@@ -579,3 +579,33 @@ sans imposer un agent avancé avant de connaître l'étape suivante. Le moteur
 applique toujours ses gardes réelles de compétence, coût et pèrimètre.
 7 tests ciblés de reprise réussis ; recontrôle opérationnel à effectuer sur
 la même mission interrompue, en conservant la preuve d'échec initiale.
+
+#### Démonstration opérationnelle : conserver la demande et corriger avant relecture indisponible
+
+Le minuteur a repris automatiquement après le correctif de redémarrage :
+les trois lots standard sont restés acquis, le quatrième lot documentaire
+a été réalisé par OpenCode gratuit. Tous les lots ont donc été enchaînés
+sans Claude ni Codex. L'oracle caché, réellement exécuté sous MXC, a toutefois
+échoué : heures affichées sous une heure, erreurs de gestion de valeur
+négative ; la suite du projet détecte aussi un fichier de test incompatible
+avec ses modules ES. La version d'origine est intacte et la réalisation
+reste suspendue. Le plan avait reformulé à tort le format attendu et
+suggéré un framework absent malgré l'exigence sans dépendance.
+
+Le plan et chaque lot de développement reçoivent désormais la demande exacte
+et les lots confirmés. Un échec nouveau réellement mesuré par les tests
+existants peut déclencher une correction unique et bornée avant une
+relecture avancée temporairement indisponible. On réutilise la preuve S4
+sur la version d'origine (une simple collecte pytest ne compte pas comme
+réussite). Correction au niveau de compétence du travail initial, seulement
+fichiers du diff déjà autorisé, tests d'origine inchangés, pas de nouveau
+fichier ni de suppression, aucun travail sensible/complexe, pas de cause
+d'environnement incertaine. Recontrôle des tests puis contrôle final
+initialement requis, sans baisse de niveau ni intégration automatique.
+
+13 tests ciblés réussis, notamment refus d'une panne non démontrée, test
+initial en échec, test d'origine modifié, travail sensible, complexe,
+non prévu ou déjà corrigé, et régression corrigée avant attente de
+relecture avancée. Réexamen opérationnel du même résultat nécessaire ;
+une démonstration ayant changé de révision n'est pas revendiquée comme
+qualification intégrale.
