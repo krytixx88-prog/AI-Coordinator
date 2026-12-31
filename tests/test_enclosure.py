@@ -458,3 +458,27 @@ def test_a_filter_added_later_is_ignored_too(tmp_path):
     sh(root, 'config', 'filter.a=b.clean', 'cmd /c calc')
     with pytest.raises(ValueError, match='nom interdit'):
         local_history.prefix(root)
+
+
+def test_pytest_default_does_not_read_parent_configuration(tmp_path, monkeypatch):
+    (tmp_path / 'pytest.ini').write_text('[pytest]\naddopts = -k never_collect_this\n', encoding='utf-8')
+    monkeypatch.setattr(enclosure.mxc, 'HOME', tmp_path / 'enceintes')
+    root = project(tmp_path, test_a_py="def test_ok(): assert 1 == 1")
+    before = enclosure.fingerprint(root)
+    result = run(root, sys.executable, '-m', 'pytest', '-q', '--collect-only')
+    assert result['status'] == 'passed' and '1 test collected' in result['output'], result['output']
+    result = run(root, sys.executable, '-m', 'pytest', '-q')
+    assert result['status'] == 'passed' and '1 passed' in result['output'], result['output']
+    assert not enclosure.differences(before, enclosure.fingerprint(root))
+    assert 'never_collect_this' in (tmp_path / 'pytest.ini').read_text(encoding='utf-8')
+
+
+def test_pytest_uses_existing_project_configuration(tmp_path, monkeypatch):
+    (tmp_path / 'pytest.ini').write_text('[pytest]\naddopts = -k never_collect_this\n', encoding='utf-8')
+    monkeypatch.setattr(enclosure.mxc, 'HOME', tmp_path / 'enceintes')
+    root = project(tmp_path, local_py="def test_ok(): assert 1 == 1")
+    (root / 'pytest.ini').write_text('[pytest]\npython_files=local.py\n', encoding='utf-8')
+    sh(root, 'add', '-A')
+    sh(root, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'config')
+    result = run(root, sys.executable, '-m', 'pytest', '-q')
+    assert result['status'] == 'passed' and '1 passed' in result['output'], result['output']

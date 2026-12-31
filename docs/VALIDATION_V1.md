@@ -644,3 +644,18 @@ Ce n'est pas une suppression automatique des questions : les décisions réelles
 et preuves manquantes restent bloquantes. Tests ciblés : 60 réussis dans
 les suites cadrage et alternatives, puis 7/7 pour le rejet, contre-exemples
 et relais effectif en fixture. La démonstration réelle reste à reprendre.
+
+### Recette opérationnelle — configuration pytest en enceinte (31/12/2026)
+
+Le deuxième cadrage de la caisse est sans question et propose deux lots ;
+il reste incomplet sur le rattachement aux sources. La mission suspendue
+avant tout développement a rencontré PermissionError en lisant le pytest.ini
+du dépôt parent, extérieur à l'enceinte. Le correctif borne la découverte
+pytest par défaut à la racine du projet lorsqu'il n'a pas de configuration
+propre : configuration minimale créée avant tout code non fiable dans le
+dossier personnel de l'enceinte, rootdir/confcutdir sur le projet ; les
+configurations locales et choix explicites restent respectés. Aucun droit
+supplémentaire, aucun changement de projet. Sous MXC : reproduction et
+contre-épreuve configuration locale 2/2 ; contrôle élargi des enceintes
+et compatibilité Node 36 réussis, 2 exclus. La requalification de la
+mission doit refaire la preuve initiale, jamais la contourner.

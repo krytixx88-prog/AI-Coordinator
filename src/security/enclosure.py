@@ -252,6 +252,7 @@ class Enclosure:
                 path.mkdir(parents=True)
             (self.own / 'node.js').write_text(NODE_START, encoding='utf-8')
             self._copy()
+            self._pytest_default()
             self._packages()
         except BaseException as exc:
             self.close()
@@ -267,6 +268,7 @@ class Enclosure:
             mxc.engine()
             (self.own / 'temp').mkdir(parents=True)
             self._copy()
+            self._pytest_default()
             installed = Path(self.root or self.origin) / 'node_modules'
             if (self.copy / 'package.json').is_file() and installed.is_dir() and not (self.copy / 'node_modules').exists():
                 import _winapi
@@ -356,12 +358,62 @@ class Enclosure:
             raise NoWalls(f'dossier temporaire hors de l’enceinte : {temp}')
         return temp
 
+    def _pytest_default(self):
+        # Create before any untrusted command. No project file, permission,
+        # project configuration or external directory is changed.
+        (self.own / 'pytest-isole.ini').write_text('[pytest]\n', encoding='utf-8')
+
+    def _pytest_boundary(self, argv):
+        """For default pytest at the project root, never discover host configuration."""
+        argv = [str(word) for word in argv]
+        if not argv:
+            return argv
+        head = (1 if Path(argv[0]).stem.lower() == 'pytest'
+                else 3 if re.fullmatch(r'python[\d.]*|py', Path(argv[0]).stem.lower())
+                and len(argv) >= 3 and argv[1:3] == ['-m', 'pytest'] else 0)
+        if not head:
+            return argv
+        # Explicit config, root and subdirectory configurations retain their
+        # original semantics. The fallback handles the default project with
+        # no configuration; it is not a way to bypass its local config.
+        flags = argv[head:]
+        if any(w.startswith(('-c', '--config-file', '--confcutdir'))
+               or w.startswith('--rootdir') and w != '--rootdir=.' for w in flags):
+            return argv
+        configs = ('pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini',
+                   'pyproject.toml', 'tox.ini', 'setup.cfg')
+        if any((self.copy / name).exists() or (self.copy / name).is_symlink() for name in configs):
+            return argv
+        # A supplied file/directory may have its own nearest configuration.
+        # Avoid overriding it, even if it is not committed.
+        for word in flags:
+            if word.startswith('-'):
+                continue
+            rel = Path(word.split('::', 1)[0])
+            if rel.drive or rel.root or '..' in rel.parts:
+                continue
+            path = self.copy
+            for part in rel.parts:
+                path = path / part
+                if path.is_symlink() or getattr(path, 'is_junction', lambda: False)():
+                    return argv  # never inspect an external target from the host
+            if path.exists():
+                parent = path if path.is_dir() else path.parent
+                while parent != self.copy:
+                    if any((parent / name).exists() or (parent / name).is_symlink() for name in configs):
+                        return argv
+                    parent = parent.parent
+        extra = ['-c', str(self.own / 'pytest-isole.ini'), '--confcutdir=.']
+        if '--rootdir=.' not in flags:
+            extra.append('--rootdir=.')
+        return [*argv[:head], *extra, *flags]
+
     def command(self, argv, plain=False, temp=None):
         """(the same command with mirrored tools, its environment). ``temp``: a folder of its own under the enclosure's
         temporary folder, for commands that run at the same time in this enclosure."""
+        argv = self._pytest_boundary(argv)
         if self.mxc:
             return self._command_mxc(argv, plain, temp)
-        argv = [str(word) for word in argv]
         windows = os.environ.get('SYSTEMROOT', r'C:\Windows')
         env = {'PYTHONPATH': os.pathsep.join(str(p) for p in (self.copy / 'src', self.copy) if p.is_dir()),
                'PYTHONUNBUFFERED': '1', 'PYTHONDONTWRITEBYTECODE': '1',
