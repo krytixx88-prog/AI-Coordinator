@@ -363,3 +363,17 @@ Distinguer par un libellé et une icône les réussites, avertissements non bloq
 **Mesure locale.** Même arbre du dépôt, sélection conservée, comparaison par Git du commit avec son propre arbre. Après un échauffement, cinq passages de la préparation réelle du lanceur sur chaque version. Médiane de 128,2 ms sur ed80069 (123,3 à 134,1 ms) et 89,4 ms sur c30153a (81,0 à 95,3 ms). Le scan supplémentaire passe de un à zéro. Le gain de 38,8 ms concerne cette préparation. La durée d’une mission complète reste à mesurer.
 
 **Contrôles.** Les 13 témoins P0 de Claude passent, dont le cas de prévision vide auparavant en échec. Les essais du dépôt couvrent la file dans l’interface, la reprise sur la version livrée mais non intégrée, le travail indépendant pendant une attente et la conservation des résultats S4 encore valides. Git et SQLite ont été exécutés sur de vrais dossiers temporaires. Les agents sont simulés. Aucune qualification sur l’application installée n’est revendiquée.
+
+### QF9 / R5 — conformité UX/UI, 31 décembre 2026
+
+Branche isolée `fix/ux-ui-conformite-20261231`, issue de `c8060fe` (qualification nocturne). Référentiels : `UX_UI_V1.md`, `PILOTAGE_INTELLIGENT.md`, exigences QF9/R5 existantes. Sans refonte, changement de palette métier ni nouvel appel IA.
+
+| Lot | Écart corrigé et contrôle ciblé |
+|---|---|
+| U1 | Rapport de santé strictement lié au projet sélectionné et à son dossier ; génération obsolète ignorée, aucun 100 % trompeur, action indisponible faute de preuve. 5 nouveaux témoins. |
+| U2 | Synthèse Projet réunissant progression justifiée, missions, blocages, décision/intégration et prochaine action ; état inconnu explicite. 2 témoins. |
+| U3 | Hiérarchie visuelle responsive, une seule présentation des états, action prioritaire visible et huit actions existantes accessibles, outils exploités/disponibles/candidats distingués. 1 témoin. |
+| U4 | Aide contextuelle cyan repliable et mémorisée, cohérence des écrans, Agents adapté à la largeur, Outils défilable sans chevauchement, Paramètres structurés et état MXC effectif, Structure lisible. 5 témoins. |
+| U5 | Résultats de tests par révision, preuves complètes distinctes d'une simple collecte ou d'une mesure périmée/incomplète ; aucune conformité déduite d'un indicateur partiel. 2 témoins. |
+
+**Preuves techniques comparatives.** Même sélection de dix fichiers de tests GUI, santé et référentiel ; Linux, Qt hors écran, adaptation d'import Windows limitée au banc (hors dépôt). 544 identifiants avant (522 réussis, 19 échecs, 3 ignorés), 559 après (537 réussis, 19 échecs, 3 ignorés). Les 15 témoins ajoutés réussissent ; aucun identifiant ancien perdu ni changement négatif de statut. Les échecs préexistants ne sont pas déclarés résolus. Captures Qt aux tailles 1240 × 800 et 960 × 640, projets fictifs, démonstration de la disposition, pas preuve d'usage réel. Le contrôle Windows ciblé, l'essai sur la version installée (souris/clavier, données réelles) et l'appréciation utilisateur restent nécessaires. QF9/R5 ne sont pas clôturés. `developpement`, `main` et G3 non modifiés.
