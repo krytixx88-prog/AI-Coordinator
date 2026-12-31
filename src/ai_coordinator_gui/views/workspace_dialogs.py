@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -83,6 +85,103 @@ class _TaskDialog(QDialog):
             self.status.setText("Une opération se termine : patientez un instant.")
             return
         super().done(result)
+
+
+class InspectionDialog(_TaskDialog):
+    """Résultat d'un outil en lecture seule. Pas de cadrage ni de mission.
+    L'inventaire est local ; l'analyse bornée suivante réutilise le banc d'audit."""
+    def __init__(self, service, project_id, root, project_name, action_id, politique=None, parent=None):
+        super().__init__(parent)
+        from workspace import ACTIONS
+        from ..workers import StoppableTaskController
+        action = next(a for a in ACTIONS if a.id == action_id)
+        self._service, self._project, self._root = service, project_id, root
+        self._action, self._politique = action_id, politique
+        self._stop = StoppableTaskController()
+        self.setWindowTitle(action.label)
+        self.resize(820, 650)
+        layout = QVBoxLayout(self)
+        layout.addWidget(_label(action.label, "pageTitle"))
+        layout.addWidget(_label(f"Projet actif · {project_name} · lecture seule", "subtitle"))
+        descriptions = {
+            "audit": "Acquis, périmètre couvert, risques et lacunes.",
+            "code": "Fichiers prioritaires, défauts proposés et preuves.",
+            "depot": "Branches et travaux non intégrés ; aucune fusion.",
+            "optimiser": "Pistes d'amélioration, mesures et hypothèses non démontrées.",
+            "documentation": "Documents, exactitude et écarts avec les sources.",
+        }
+        layout.addWidget(_label(descriptions[action_id], "subtitle"))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        box = QWidget()
+        self.result = QVBoxLayout(box)
+        self.result.setContentsMargins(0, 0, 0, 0)
+        scroll.setWidget(box)
+        layout.addWidget(scroll, 1)
+        layout.addLayout(beside(self.status, self._runner), 0)
+        row = QHBoxLayout()
+        self.analyser = QPushButton("Analyser les sources")
+        self.analyser.setObjectName("PrimaryButton")
+        self.analyser.setVisible(action_id != "depot")
+        self.analyser.clicked.connect(lambda: self._lire(True))
+        row.addWidget(self.analyser)
+        self.arreter = QPushButton("Arrêter")
+        self.arreter.clicked.connect(self._stop.request_stop)
+        self.arreter.setEnabled(False)
+        row.addWidget(self.arreter)
+        row.addStretch()
+        close = QPushButton("Fermer")
+        close.clicked.connect(self.reject)
+        row.addWidget(close)
+        layout.addLayout(row)
+        self._lire(False)
+
+    def _enable(self, enabled):
+        super()._enable(enabled)
+        self.arreter.setEnabled(not enabled)
+
+    def done(self, result):
+        if self._runner.busy():
+            self._stop.request_stop()
+            self.status.setText("Arrêt demandé ; attente de la fin de la lecture.")
+            return
+        super().done(result)
+
+    def _lire(self, analyse=False):
+        event = self._stop.reset()
+        self._run("Analyse des sources (lecture seule)…" if analyse else "Lecture locale des faits…",
+                  lambda: self._service.lancer_action_directe(
+                      self._project, self._root, self._action,
+                      choix_gratuit=self._politique, analyse=analyse, cancel=event),
+                  self._montre)
+
+    def _montre(self, outcome):
+        _, data = outcome
+        from agents import redact_secrets
+        from .scoping_view import sans_balises
+        from ..widgets.facts import vider
+        vider(self.result)
+        for key, value in data.get("faits", {}).items():
+            self.result.addWidget(_label(key.removeprefix("faits mesurés : ").capitalize(), "cardTitle"))
+            self.result.addWidget(_label(sans_balises(redact_secrets(str(value))), "subtitle"))
+        if detail := data.get("analyse"):
+            self.result.addWidget(_label("Analyse des sources", "sectionTitle"))
+            self.result.addWidget(_label(f"{detail['completed']} lots lus sur {detail['total']} · "
+                                         f"{detail['deferred']} sources différées · {detail['excluded']} exclues", "subtitle"))
+            self.result.addWidget(_label(f"IA : {data['agent']} · niveau {data['niveau']} · "
+                                         f"{detail['calls']} appel(s) pour ce passage", "subtitle"))
+            titres = {"findings": "Constats proposés", "risks": "Risques", "uncertainties": "Incertitudes"}
+            for kind, title in titres.items():
+                findings = [c for c in data.get("constats", []) if c["type"] == kind]
+                self.result.addWidget(_label(title, "cardTitle"))
+                if not findings:
+                    self.result.addWidget(_label("Aucun signalé dans les lots analysés."))
+                for c in findings:
+                    self.result.addWidget(_label(sans_balises(redact_secrets(c["texte"])), "subtitle"))
+                    self.result.addWidget(_label("Sources : " + " ; ".join(c["sources"])))
+            self.analyser.setText("Continuer l'analyse" if detail["status"] != "complete" else "Relire les résultats")
+        self.result.addStretch()
+        self.status.setText(data.get("limite", "Résultat disponible."))
 
 
 class CleanupDialog(_TaskDialog):

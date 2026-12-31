@@ -34,7 +34,7 @@ from .views.quality_view import QualityView
 from .views.scoping_view import ScopingView
 from .views.settings_view import SettingsView
 from .views.structure_view import StructureView
-from .views.workspace_dialogs import CleanupDialog
+from .views.workspace_dialogs import CleanupDialog, InspectionDialog
 from .widgets.add_project import AddProjectDialog
 from .widgets.graphite_canvas import GraphiteCanvas
 from .widgets.icons import icon
@@ -132,8 +132,8 @@ class MainWindow(QMainWindow):
         self.projects_view.project_opened.connect(self._open_project)
         self.catalog_view.request_prepared.connect(self._prepare_text)
         self.dashboard_view.action_prepared.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
-        # Le clic direct appartient aux huit compétences de Projet. Dans Structure,
-        # une action contextualisée (notamment la reprise) prépare une demande modifiable.
+        # Les cartes Projet ouvrent des outils opérationnels. Dans Structure,
+        # une action contextualisée prépare une demande modifiable de développement.
         self.dashboard_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
         self.structure_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
         self.missions_view.analysis_requested.connect(self._preparer_resultat_analyse)
@@ -236,47 +236,26 @@ class MainWindow(QMainWindow):
         from workspace import ACTIONS
 
         choix = self.dashboard_view.politique.choix()
-        # Seules les huit compétences autorisent le lancement direct. Les
-        # suggestions contextuelles (reprise, fondations, etc.) passent par la
-        # demande modifiable, même si elles proviennent de l'écran Projet.
-        auto_launch = auto_launch and any(action.id == action_id for action in ACTIONS)
-        # Recherche externe : conserver la confirmation explicite existante.
-        if not auto_launch or action_id == "outils":
+        # Un outil rapide n'appelle jamais le parcours de cadrage à sa place.
+        # L'alternative explicite ou une action Structure prépare une demande.
+        if not (auto_launch and any(action.id == action_id for action in ACTIONS)):
             self.navigate_to("scoping")
-            self.scoping_view.preparer(action_id, idea, auto_launch=auto_launch, politique=choix)
+            self.scoping_view.preparer(action_id, idea, auto_launch=False, politique=choix)
             return
         project = self._vm.get_active_project()
         service = self._vm.coordination
         if project is None or service is None:
             return
-        if not hasattr(self, "_direct_runner"):
-            self._direct_runner = TaskRunner(self)
-        if self._direct_runner.busy():
-            self.statusBar().showMessage("Une action est déjà en cours de lancement…")
-            return
-        self.statusBar().showMessage("Lancement direct de l'action en cours…")
-        cid = self._vm.coordination_project_id(project.project_id)
-        root = str(project.root_path or project.location or "")
-
-        def work():
-            return service.lancer_action_directe(cid, root, action_id, idea, choix)
-
-        def done(outcome: object) -> None:
-            self.statusBar().clearMessage()
-            kind, ident = outcome if isinstance(outcome, tuple) else ("", "")
-            self._update_workspace(reread=False)
-            if self._vm.active_project_id != project.project_id:
-                return   # le résultat appartient au projet où le clic a eu lieu
-            if kind == "cadrage":
-                self.navigate_to("scoping")
-                self.scoping_view.recharger()
-            elif kind == "mission" and ident:
-                self.statusBar().showMessage("Mission démarrée directement.")
-
-        def fail(err: str) -> None:
-            self.statusBar().showMessage(f"Action interrompue : {err}")
-
-        self._direct_runner.start(work, done, fail)
+        if action_id == "tests":
+            self._open_quality_for_project(project.project_id)
+        elif action_id == "nettoyage":
+            self._open_cleanup()
+        elif action_id == "outils":
+            self.navigate_to("catalog")
+        else:
+            cid = self._vm.coordination_project_id(project.project_id)
+            root = str(project.root_path or project.location or "")
+            InspectionDialog(service, cid, root, project.name, action_id, choix, self).exec()
 
     def _preparer_resultat_analyse(self, run_id: str) -> None:
         service, project = self._vm.coordination, self._vm.get_active_project()
@@ -371,7 +350,7 @@ class MainWindow(QMainWindow):
             self._workspace = (project.root_path, data)
         self.dashboard_view.update_workspace(data, service.titre if service else lambda run: run["title"],
                                              service.overview if service else None, service.synthese if service else None)
-        self.dashboard_view.show_request(self.scoping_view.demande())
+        self.dashboard_view.show_request(self.scoping_view.demande(), active_project_id=self._vm.active_project_id or "")
         self.structure_view.update_structure(project, data["structure"] if data else None)
         self._seen = self._signature()
         if reread:
@@ -407,7 +386,7 @@ class MainWindow(QMainWindow):
     def _follow_request(self) -> None:
         """Projet montre la demande en cours ; à la fin, sa proposition apparaît sans rien actualiser."""
         request = self.scoping_view.demande()
-        self.dashboard_view.show_request(request)
+        self.dashboard_view.show_request(request, active_project_id=self._vm.active_project_id or "")
         if request is not None and not request["error"]:
             return
         if request is not None and request["project_id"] != self._vm.active_project_id:
@@ -475,6 +454,9 @@ class MainWindow(QMainWindow):
             self.dashboard_view.update_home(home)
             self.settings_view.update_home(home)
             self._update_workspace(reread=reread)
+        # Reconcile the banner after changing the active project, not only on
+        # the next background progress signal: the request belongs to its own project.
+        self.dashboard_view.show_request(self.scoping_view.demande(), active_project_id=self._vm.active_project_id or "")
         active_id = self._vm.active_project_id
         snap = None
         if self._latest_summary is not None and active_id:
@@ -552,10 +534,7 @@ class MainWindow(QMainWindow):
         self._watch_timer.stop()
         self._beat_timer.stop()   # attendre une activité à la fermeture n'est pas une lenteur de l'écran
         began = time.monotonic()
-        direct = getattr(self, "_direct_runner", None)
-        if direct is not None and direct.busy() and self._vm.coordination is not None:
-            self._vm.coordination.cancel_reflection()
-        stopped = [direct.shutdown() if direct is not None else True, self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
+        stopped = [self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
                    self.missions_view.shutdown(),
                    self.catalog_view.shutdown(), self.dashboard_view.shutdown()]
         if self._vm.coordination is not None:

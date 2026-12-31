@@ -773,7 +773,7 @@ def coordination(tmp_path, monkeypatch, prepared=None):
     import toolbox
     from ai_coordinator_gui.services.coordination import CoordinationService as Service
     monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [list(SUGGEREE)])
-    monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root: {})
+    monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root, project_id=None: {'checks': [], 'choices': [], 'blocked': [], 'forbidden': []})
     monkeypatch.setattr(reflection, 'head', lambda root: 'v1')
     made, service = [], Service.__new__(Service)
     service.data_dir, service._prets, service._reflection = tmp_path / 'donnees', {}, threading.Event()
@@ -798,7 +798,7 @@ def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_user
     root = str(tmp_path)
     assert service.suggestion('p', root) == ('python -m pytest -q', False)
     service.confirm('f', 'p', root, 'python -m pytest -q', ('python -m pytest -q', False))
-    assert made[-1] == ([SUGGEREE], {'reference': None, 'commandes_personnelles': False})
+    assert made[-1] == ([SUGGEREE], {'checks': [], 'choices': [], 'blocked': [], 'forbidden': [], 'reference': None, 'commandes_personnelles': False})
     assert saved(service)['p'] == {'commandes': [SUGGEREE], 'origine': 'automatique'}
     # Typed again identical to the suggestion, without the screen's help: still the suggestion.
     service.confirm('f', 'p', root, '  python  -m pytest   -q ')
@@ -806,7 +806,7 @@ def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_user
     # Edited by hand: the user's own, with every argument, kept for the next mission.
     service.confirm('f', 'p', root, 'python -m pytest -q -k "rapide et sûr"', ('python -m pytest -q', False))
     mine = SUGGEREE + ['-k', 'rapide et sûr']
-    assert made[-1] == ([mine], {'reference': None, 'commandes_personnelles': True})
+    assert made[-1] == ([mine], {'checks': [], 'choices': [], 'blocked': [], 'forbidden': [], 'reference': None, 'commandes_personnelles': True})
     assert saved(service)['p'] == {'commandes': [mine], 'origine': 'personnelle'}
     assert service.suggestion('p', root) == ('python -m pytest -q -k "rapide et sûr"', True)
     # Retyped identical to a personal suggestion: it stays personal.
@@ -843,7 +843,7 @@ def test_an_old_record_without_provenance_is_personal_and_an_unavailable_one_is_
     assert 'python -m pytest -q' in pret['reason'] and 'pas appliquée' in pret['reason']
     assert service.suggestion('p', root) == ('mon-python -m pytest -q -k rapide', True)
     service.confirm('f', 'p', root, 'mon-python -m pytest -q -k rapide', service.suggestion('p', root))
-    assert made[-1] == ([ancienne], {'reference': None, 'sans_preuve': True, 'commandes_personnelles': True})
+    assert made[-1] == ([ancienne], {'checks': [], 'choices': [], 'blocked': [], 'forbidden': [], 'reference': None, 'sans_preuve': True, 'commandes_personnelles': True})
     assert saved(service)['p'] == {'commandes': [ancienne], 'origine': 'personnelle'}
 
 
@@ -913,7 +913,12 @@ def engine_stand_in(run, tried):
         ok = words[0] == 'python'
         return {'command': ' '.join(words), 'status': 'passed' if ok else 'failed',
                 'output': '2 tests collected' if ok else 'mon-outil introuvable'}
-    return SimpleNamespace(runs=runs, _sure=sure, _step=lambda run_id, kind=None: None), events
+    from types import MethodType
+    stand_in = SimpleNamespace(runs=runs, _sure=sure, _step=lambda run_id, kind=None: None)
+    # The fixture has no catalogue checks. Exercise the real authorization gate,
+    # including its no-tools path, instead of bypassing or dropping the new guard.
+    stand_in._still_authorized = MethodType(orchestrator.Orchestrator._still_authorized, stand_in)
+    return stand_in, events
 
 
 def test_a_personal_command_that_cannot_start_is_kept_and_said_never_swapped(tmp_path, monkeypatch):
@@ -1571,22 +1576,29 @@ def test_unchanged_tree_cannot_reuse_baseline_from_a_previous_environment(world,
     chain._test(key, orchestrator.Control())
     assert launches == [key] and world.runs.run(key)['tests']['results'] == []
 
-def test_direct_action_uses_saved_personal_command(tmp_path, monkeypatch):
+def test_direct_action_uses_saved_personal_command_without_creating_a_mission(tmp_path, monkeypatch):
     service, made = coordination(tmp_path, monkeypatch)
     root = str(tmp_path)
     personal = 'python -m pytest -q -k rapide'
     service.confirm('f', 'p', root, personal)
-    service.reflect = lambda *a, **kw: 'f'
-    service.store.framings = lambda _: [{'id': 'f', 'payload': {
-        'lots': ['x'], 'acceptance': ['a'], 'questions': [], 'missing_sources': []}, 'decision': 'approved'}]
-    assert service.lancer_action_directe('p', root, 'code') == ('mission', 'r')
     assert made[-1][0] == [SUGGEREE + ['-k', 'rapide']]
     assert made[-1][1]['commandes_personnelles'] is True
-    # A proof still matching the current command is reused instead of rerunning tests.
-    service.last_measure = lambda *_: {'results': [{'argv': SUGGEREE + ['-k', 'rapide']}]}
-    service.measure_tests = lambda *a: pytest.fail('valid proof rerun')
-    assert service.lancer_action_directe('p', root, 'tests') == ('mission', 'r')
-    assert made[-1][0] == [SUGGEREE + ['-k', 'rapide']]
+    before = len(made)
+    service.reflect = lambda *a, **k: pytest.fail('artificial framing')
+    service.confirm = lambda *a, **k: pytest.fail('artificial mission')
+    measure = {'results': [{'argv': SUGGEREE + ['-k', 'rapide']}]}
+    service.last_measure = lambda *_: measure
+    service.measure_tests = lambda *a, **kw: pytest.fail('valid proof rerun')
+    kind, result = service.lancer_action_directe('p', root, 'tests')
+    assert kind == 'outil' and result['réutilisé'] and result['mesure'] == measure
+    assert len(made) == before
+    service.last_measure = lambda *_: None
+    called = []
+    service.measure_tests = lambda *a, **kw: called.append((a, kw)) or measure
+    kind, result = service.lancer_action_directe('p', root, 'tests')
+    assert kind == 'outil' and not result['réutilisé']
+    assert called == [(('p', root, personal), {'explicit': True})]
+    assert len(made) == before
 
 
 def _stalled_controls(*rows):

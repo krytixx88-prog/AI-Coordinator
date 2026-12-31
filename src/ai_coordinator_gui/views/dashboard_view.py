@@ -325,15 +325,15 @@ class DashboardView(QWidget):
         actions = QVBoxLayout(self.actions_box)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(8)
-        self.actions_heading = label("Actions intelligentes", "sectionTitle")
+        self.actions_heading = label("Outils rapides du projet", "sectionTitle")
         actions.addWidget(self.actions_heading)
-        actions.addWidget(label("Un clic sur une carte lance le cadrage et peut démarrer la mission si elle est prête et autorisée. "
-                                "Pour modifier la demande avant l’envoi, choisissez Préparer sans lancer.", "subtitle"))
+        actions.addWidget(label("Chaque carte ouvre un outil dédié et son résultat, sans créer de mission. "
+                                "Pour demander une évolution du projet, choisissez Préparer sans lancer.", "subtitle"))
         self.action_buttons: dict[str, ActionCard] = {}
         self.prepare_buttons: dict[str, QPushButton] = {}
         for action in ACTIONS:
             button = ActionCard("recherche" if action.id == "outils" else action.id, action.label, HINTS[action.id])
-            button.setToolTip("Lance l’action et peut démarrer la mission si le cadrage est prêt et les accords obtenus.")
+            button.setToolTip("Ouvre l'outil opérationnel pour le projet sélectionné, sans lancer de mission.")
             prepare = QAction("Préparer sans lancer", button)
             prepare.triggered.connect(lambda _checked=False, key=action.id: self.action_prepared.emit(
                 key, getattr(self, "_cursors", {}).get(key, {}).get("context", "")))
@@ -801,16 +801,17 @@ class DashboardView(QWidget):
             inside.addWidget(said, 1)
             row.body_layout.addWidget(line)
 
-    def show_request(self, request: dict | None) -> None:
+    def show_request(self, request: dict | None, *, active_project_id: str | None = None) -> None:
         """Suivi de la demande : sans barre ni pourcentage, car la durée restante est inconnue."""
         self.request_card.setVisible(request is not None)
         if request is None:
             return
-        subject = request["title"] or "Votre demande"
+        # La demande porte toujours son propre projet, même si le reste de
+        # l'écran est en cours de rafraîchissement ou si son projet est actif.
+        subject = f"{request['project']}  ·  {request['title'] or 'Votre demande'}"
         poser_etat(self.request_card, "danger" if request["error"] else "running")
-        if request["project_id"] != self._project_id:
-            subject = f"{request['project']}  ·  {subject}"
-        elif not request["error"] and not self._point_is_priority:
+        actif = self._project_id if active_project_id is None else active_project_id
+        if request["project_id"] == actif and not request["error"] and not self._point_is_priority:
             # Ne pas suggérer une autre étape pendant le cadrage, mais préserver une intervention indépendante.
             self.next_label.hide()
             self.next_btn.hide()

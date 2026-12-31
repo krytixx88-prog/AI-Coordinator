@@ -68,6 +68,34 @@ class RunnerTests(unittest.TestCase):
                                max_calls=1, max_bytes=40)
             self.assertIn(result['status'], ('paused', 'complete'))
 
+    def test_tool_scope_and_revision_are_not_confused_in_completed_cache(self):
+        from audit_checkpoint import AuditCheckpoint
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._depot(folder)
+            db = Path(folder)/'audit.sqlite'
+            roles = ('governance', 'contract', 'documentation')
+            rev = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD']).decode().strip()
+            provider = Provider()
+            partial = run_audit(root, db, provider, model_id='test', focus='audit', roles=roles,
+                                expected_revision=rev, max_calls=1, max_bytes=40)
+            self.assertEqual(partial['status'], 'paused')
+            store = AuditCheckpoint(db)
+            self.assertIsNone(store.completed_for(revision=rev, project=str(root.resolve()), focus='audit', roles=roles))
+            done = run_audit(root, db, provider, model_id='test', focus='audit', roles=roles,
+                             expected_revision=rev, max_calls=10, max_bytes=40)
+            self.assertEqual(done['status'], 'complete')
+            cached = store.completed_for(revision=rev, project=str(root.resolve()), focus='audit', roles=roles)
+            self.assertIsNotNone(cached)
+            self.assertEqual(cached[0], done['run_id'])
+            self.assertIsNone(store.completed_for(revision=rev, project=str(root.resolve()), focus='code', roles=roles))
+            self.assertIsNone(store.completed_for(revision=rev, project=str(root.resolve()), focus='audit', roles=('test',)))
+            self.assertIsNone(store.completed_for(revision='autre', project=str(root.resolve()), focus='audit', roles=roles))
+            n = provider.calls
+            with self.assertRaises(ValueError):
+                run_audit(root, db, provider, model_id='test', focus='audit', roles=roles,
+                          expected_revision='autre')
+            self.assertEqual(provider.calls, n)
+
     def test_error_journal_records_step_and_bounded_diagnostic(self):
         with tempfile.TemporaryDirectory() as folder:
             root = self._depot(folder)

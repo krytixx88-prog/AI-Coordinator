@@ -1,7 +1,7 @@
 """Explicit, sequential audit execution. One runner per checkpoint, enforced."""
 from pathlib import Path
 
-from audit_plan import build_plan, iter_batches
+from audit_plan import build_plan, iter_batches, INITIAL_ROLES
 from audit_checkpoint import AuditCheckpoint, batch_id, verrou_checkpoint
 from audit_analysis import analyze_batch
 
@@ -50,7 +50,8 @@ def _preparer_journal(store):
                 db.execute(f"ALTER TABLE audit_errors ADD COLUMN {nom} TEXT NOT NULL DEFAULT ''")
 
 
-def run_audit(root, checkpoint, provider, *, model_id, max_calls=1, max_bytes=16000):
+def run_audit(root, checkpoint, provider, *, model_id, max_calls=1, max_bytes=16000,
+              roles=INITIAL_ROLES, focus=None, expected_revision=None):
     if type(max_calls) is not int or not 1 <= max_calls <= 100:
         raise ValueError('Invalid call budget')
     if not isinstance(model_id, str) or not model_id.strip():
@@ -61,17 +62,23 @@ def run_audit(root, checkpoint, provider, *, model_id, max_calls=1, max_bytes=16
         raise ValueError('Checkpoint must be outside audited project')
     # Un seul exécuteur par checkpoint : verrou tenu par le système.
     with verrou_checkpoint(checkpoint):
-        return _run_audit(root, checkpoint, provider, model_id, max_calls, max_bytes)
+        return _run_audit(root, checkpoint, provider, model_id, max_calls, max_bytes,
+                          roles=roles, focus=focus, expected_revision=expected_revision)
 
 
-def _run_audit(root, checkpoint, provider, model_id, max_calls, max_bytes):
-    plan = build_plan(root)
+def _run_audit(root, checkpoint, provider, model_id, max_calls, max_bytes, *,
+               roles=INITIAL_ROLES, focus=None, expected_revision=None):
+    roles = tuple(sorted(set(roles)))
+    plan = build_plan(root, roles=roles)
+    if expected_revision is not None and plan.revision != expected_revision:
+        raise ValueError("Révision modifiée avant l'analyse ; aucun appel effectué.")
     ids = [batch_id(b) for b in iter_batches(root, plan, max_bytes=max_bytes)]
     store = AuditCheckpoint(checkpoint)
     _preparer_journal(store)
-    run_id = store.register(revision=plan.revision, project=str(root),
-                            policy={'version': 1, 'model': model_id, 'max_bytes': max_bytes},
-                            batch_ids=ids)
+    policy = {'version': 1, 'model': model_id, 'max_bytes': max_bytes}
+    if focus is not None or set(roles) != set(INITIAL_ROLES):
+        policy |= {'version': 2, 'focus': focus, 'roles': list(roles)}
+    run_id = store.register(revision=plan.revision, project=str(root), policy=policy, batch_ids=ids)
     _, _, pending = store.resume(run_id)
     pending = set(pending)
     calls = 0
@@ -85,7 +92,7 @@ def _run_audit(root, checkpoint, provider, model_id, max_calls, max_bytes):
         calls += 1
         etape = 'analyse'
         try:
-            result = analyze_batch(provider, batch)
+            result = analyze_batch(provider, batch, focus=focus) if focus else analyze_batch(provider, batch)
             etape = 'enregistrement'
             store.save(run_id, identifier, result)
         except (Exception, KeyboardInterrupt) as exc:

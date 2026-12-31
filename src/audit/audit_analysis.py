@@ -16,7 +16,15 @@ Distingue constats, risques et incertitudes. Ne prétends pas avoir exécuté
 le code. Cite les identifiants S1, S2... fournis. N'invente aucune preuve.
 Ne propose ni exécution ni modification automatique. Réponds en français."""
 
-def analyze_batch(provider, batch):
+FOCUS = {
+    "audit": "Distingue acquis, écarts, risques et travaux restants du projet.",
+    "code": "Cherche des défauts de code concrets, les preuves et limites ; aucune correction automatique.",
+    "documentation": "Vérifie les affirmations documentaires contre le code fourni ; distingue erreur et information manquante.",
+    "optimiser": "Identifie les pistes d'optimisation et comment mesurer avant/après ; aucune promesse de gain non mesuré.",
+}
+
+
+def analyze_batch(provider, batch, *, focus=None):
     batch = tuple(batch)
     if not batch:
         raise ValueError('Empty batch')
@@ -31,7 +39,9 @@ def analyze_batch(provider, batch):
     structured = getattr(provider, 'structured', None)
     if not callable(structured):
         raise TypeError('A structured provider is required')
-    raw = structured(RULES, data, SCHEMA)
+    if focus is not None and focus not in FOCUS:
+        raise ValueError("Unknown tool focus")
+    raw = structured(RULES + ("\n" + FOCUS[focus] if focus else ""), data, SCHEMA)
     if not isinstance(raw,str) or len(raw)>24000:
         raise ValueError('Invalid response size or type')
     result = json.loads(raw)

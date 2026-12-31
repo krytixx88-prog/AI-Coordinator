@@ -182,6 +182,11 @@ class CatalogView(QWidget):
         self.global_choices.body_layout.addLayout(global_row)
         layout.addWidget(self.global_choices)
 
+        self.search_btn = QPushButton("Rechercher de nouveaux outils")
+        self.search_btn.setObjectName("SoftButton")
+        self.search_btn.setToolTip("Recherche publique avec des mots généraux ; aucune IA ni installation automatique.")
+        self.search_btn.clicked.connect(self._rechercher_outils)
+        layout.addWidget(self.search_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.diagnostic = DisclosureRow("Diagnostic avancé")
         self.watch_btn = QPushButton("Relire les informations publiques")
         self.watch_btn.setObjectName("LinkButton")
@@ -411,6 +416,7 @@ class CatalogView(QWidget):
         tool = self._current()
         ready = self._action_disponible()
         self.watch_btn.setEnabled(self._scope is not None and not self._runner.busy())
+        self.search_btn.setEnabled(self._scope is not None and not self._runner.busy())
         decision = tool["decision_utilisateur"] if tool else ""
         study = tool["evaluation"] if tool else None
         local = tool.get("decision_projet") if tool else None
@@ -540,6 +546,27 @@ class CatalogView(QWidget):
         if selected is not None and self.buttons["integrer"].isEnabled():
             tool, _place, _generation, service = selected
             self.request_prepared.emit(service.integration_request(tool))
+
+    def _rechercher_outils(self) -> None:
+        self._synchroniser()
+        if self._scope is None or self._runner.busy() or not self.isVisible():
+            return
+        place = self._place()
+        if place is None:
+            return
+        service = self._vm.coordination
+        words = "\n".join(f"• {q}" for q in service.tool_searches(place[1]).values())
+        if QMessageBox.question(self, "Rechercher sur GitHub",
+                "Seuls ces mots généraux seront envoyés gratuitement à GitHub, sans IA :"
+                f"\n\n{words}\n\nLancer la recherche ?") != QMessageBox.StandardButton.Yes:
+            self.status.setText("Recherche non lancée.")
+            return
+
+        def work():
+            report = service.search_tools(*place)
+            return f"{len(report['candidats'])} outil(s) trouvé(s), sans IA." + (
+                f" Résultat partiel : {len(report['erreurs'])} source(s) sans réponse." if report['erreurs'] else "")
+        self._agir("Recherche publique en cours…", work, place, self._generation)
 
     def _veille(self) -> None:
         self._synchroniser()

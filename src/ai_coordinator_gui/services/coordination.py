@@ -928,38 +928,111 @@ class CoordinationService(CoordinationReportsMixin):
 
 
     def lancer_action_directe(self, project_id: str, root: str, action_id: str, idea: str = "",
-                              choix_gratuit: str | None = None) -> tuple[str, str]:
-        """Exécute réflexion + lancement de mission en un seul appel, sans détour par l'écran Demande."""
-        from workspace import PREPARED, request
+                              choix_gratuit: str | None = None, *, analyse=False, cancel=None) -> tuple[str, dict]:
+        """Un outil opérationnel livre ses propres résultats, jamais un cadrage ou une mission implicite."""
+        from workspace import ACTIONS, facts, request
 
-        action = next(a for a in PREPARED if a.id == action_id)
-        message = request(action) + idea
-        opts = {"choix_gratuit": choix_gratuit} if choix_gratuit is not None else {}
+        action = next((a for a in ACTIONS if a.id == action_id), None)
+        if action is None:
+            raise ValueError("Outil rapide inconnu.")
+        if not root or not Path(root).is_dir():
+            raise ValueError("Aucun dossier de projet accessible pour cet outil. Choisissez son périmètre.")
         if action_id == "tests":
-            from reflection import voeu_cadrage
-            # Refuse an ambiguous policy before running even a local preparation.
-            voeu_cadrage(self.store, project_id, message, None, choix_gratuit)
             commands = self.commands(project_id, root)
-            if commands != "auto":
-                parsed = self.parse_commands(commands)
-                measured = self.last_measure(project_id, root)
-                if not measured or [r.get("argv") for r in measured["results"]] != parsed:
-                    self._dire_reflexion("Mesure des tests sur une copie avant le cadrage")
-                    self.measure_tests(project_id, root, commands)
-        framing_id = self.reflect(project_id, root, message, None, **opts)
-        rows = {f["id"]: f for f in self.store.framings(project_id)}
-        payload = (rows.get(framing_id) or {}).get("payload") or {}
-        ready = (
-            not payload.get("questions")
-            and not payload.get("missing_sources")
-            and bool(payload.get("acceptance"))
-            and bool(payload.get("lots"))
-        )
-        if not ready:
-            return ("cadrage", framing_id)
-        suggestion = self.suggestion(project_id, root)
-        run_id = self.confirm(framing_id, project_id, root, suggestion[0], suggestion)
-        return ("mission", run_id)
+            if commands == "auto":
+                return "outil", {"status": "inconnu", "raison": "Aucun test reconnu."}
+            parsed = self.parse_commands(commands)
+            mesure = self.last_measure(project_id, root)
+            reused = bool(mesure and [r.get("argv") for r in mesure["results"]] == parsed)
+            if not reused:
+                mesure = self.measure_tests(project_id, root, commands, explicit=True)
+            return "outil", {"status": "mesuré", "mesure": mesure, "réutilisé": reused}
+        if action_id == "nettoyage":
+            return "outil", {"status": "inventaire", "éléments": self.scan_local(root)}
+        if action_id == "outils":
+            # L'écran Catalogue demandera l'accord avant tout envoi de mots-clés.
+            return "outil", {"status": "accord requis", "recherches": self.tool_searches(root)}
+        roles = {
+            "audit": ("governance", "contract", "documentation", "implementation", "test"),
+            "code": ("implementation", "test", "contract"),
+            "documentation": ("documentation", "contract", "implementation"),
+            "optimiser": ("implementation", "test", "evidence", "documentation"),
+        }
+        local = facts(request(action), root, technologies=self.technologies(root),
+                      measure=self.last_measure(project_id, root))
+        result = {"outil": action_id, "status": "constats locaux", "faits": local,
+                  "limite": "Inventaire et éléments locaux seulement : aucune conclusion d'IA ni modification."}
+        if action_id == "depot":
+            result["limite"] = "État relevé en lecture seule ; aucune branche déplacée ni intégrée."
+            return "outil", result
+        if not analyse:
+            return "outil", result
+        if not self.versioned(root):
+            result["limite"] = "Analyse des sources non lancée : aucune révision stable disponible. L'inventaire local reste utilisable ; aucun historique n'a été créé."
+            return "outil", result
+        import re
+        import threading
+        from agents import STANDARD
+        from reflection import head, snapshot, _AgentProvider, _local_context_budget
+        from audit_runner import run_audit
+        from audit_checkpoint import AuditCheckpoint
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", project_id):
+            raise ValueError("Identifiant de projet invalide.")
+        voeu = choix_gratuit if choix_gratuit in ("preference", "exigence") else ""
+        revision = head(root)
+        checkpoint = self.data_dir / "audits-outils" / project_id / (action_id + ".db")
+        if checkpoint.resolve().is_relative_to(Path(root).resolve()):
+            raise ValueError("Le stockage de l'audit doit rester hors du projet.")
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        stop = cancel or threading.Event()
+        if stop.is_set():
+            result["limite"] = "Analyse interrompue."
+            return "outil", result
+        agent_label, niveau = "", None
+        cache = (AuditCheckpoint(checkpoint).completed_for(
+            revision=revision, project=str(Path(root).resolve()), focus=action_id, roles=roles[action_id])
+                 if checkpoint.is_file() else None)
+        if cache:
+            from audit_plan import build_plan
+            run_id, manifest, batches = cache
+            plan = build_plan(root, roles=roles[action_id])
+            if plan.revision != revision:
+                result["limite"] = "Révision modifiée : l'ancien résultat n'est plus établi sur cette version."
+                return "outil", result
+            details = dict(run_id=run_id, revision=revision, status="complete", calls=0,
+                           completed=len(batches), total=len(manifest["batches"]),
+                           deferred=len(plan.deferred), excluded=len(plan.excluded))
+            agent_label, niveau = manifest["policy"]["model"], "résultat enregistré"
+        else:
+            choix = self.pool.select(level=STANDARD, gratuit=voeu, strict_level=True)
+            if choix is None:
+                result["limite"] = "Analyse des sources en attente : aucune IA autorisée suffisamment compétente n'est disponible."
+                return "outil", result
+            agent = choix.agent
+            budget = _local_context_budget(agent)
+            max_bytes = min(16000, max(500, int(budget["max_input_chars"] * .4))) if budget else 16000
+            with snapshot(root, revision) as (folder, _):
+                details = run_audit(root, checkpoint, _AgentProvider(agent, folder, stop, gratuit=voeu),
+                                    model_id=agent.key, max_calls=1, max_bytes=max_bytes,
+                                    roles=roles[action_id], focus=action_id, expected_revision=revision)
+            _, batches, _ = AuditCheckpoint(checkpoint).resume(details["run_id"])
+            agent_label, niveau = agent.label, choix.level
+        constats = []
+        for batch in batches.values():
+            for kind, entries in batch["analysis"].items():
+                for entry in entries:
+                    sources = [batch["references"][ref] for ref in entry["sources"]]
+                    constats.append({"type": kind, "texte": entry["text"],
+                                    "sources": [f"{v['path']} · octets {v['start']}–{v['end']}" for v in sources]})
+        limite = ("Constats d'IA associés aux sources, non contrôlés indépendamment. "
+                  "Aucun changement du référentiel, du code ou du projet.")
+        if details["status"] in ("error", "interrupted"):
+            limite = "Analyse interrompue ou non concluante ; lots déjà enregistrés conservés. " + limite
+        elif not details["total"]:
+            limite = "Aucun lot de sources du périmètre sélectionné n'a pu être analysé. " + limite
+        result.update(status=details["status"], analyse=details, constats=constats,
+                      agent=agent_label, niveau=niveau, limite=limite)
+        return "outil", result
 
     def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
                 suggestion: tuple[str, bool] | None = None) -> str:

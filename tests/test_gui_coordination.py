@@ -1425,9 +1425,8 @@ class CoordinationGuiTests(unittest.TestCase):
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("42", self.prompts[0])
 
-    def test_action_directe_tests_mesure_avant_cadrage_et_garde_les_questions(self) -> None:
+    def test_outil_tests_ouvre_la_verification_et_mesure_sans_cadrage(self) -> None:
         service = self.vm.coordination
-        service.essai_avant = False
         command = f'"{sys.executable}" -c "print(42)"'
         cid = self.vm.coordination_project_id(self.vm.active_project_id)
         service.save_checks(cid, command)
@@ -1435,42 +1434,59 @@ class CoordinationGuiTests(unittest.TestCase):
         commit = self.sh(self.root, "rev-parse", "HEAD").strip()
         measure = {"commit": commit, "at": time.time(), "results": [
             {"argv": argv, "command": command, "status": "passed", "duration_s": 0.1, "output": "42"}]}
-        with patch.object(service.engine, "measure", return_value=measure) as measured:
+        with patch.object(service.engine, "measure", return_value=measure) as measured, \
+                patch.object(service, "reflect", side_effect=AssertionError("cadrage artificiel")):
             self.win.dashboard_view.action_buttons["tests"].click()
-            self.attendre(lambda: not self.win._direct_runner.busy())
+            quality = self.win.quality_view
+            self.assertIs(self.win.stack.currentWidget(), quality)
+            self.attendre(lambda: service.parse_commands(quality.tests_edit.toPlainText()) == [argv])
+            quality._run_tests()
+            self.attendre(lambda: not quality._tests.busy())
             measured.assert_called_once()
-        self.assertIn("42", self.prompts[0])
+        self.assertEqual(self.prompts, [])
         self.assertEqual(service.last_measure(cid, str(self.root)), measure)
-        self.assertIs(self.win.stack.currentWidget(), self.view)
-        self.assertEqual(service.runs.runs(cid), [])  # questions : aucune confirmation implicite
+        self.assertEqual(service.runs.runs(cid), [])
 
-    def test_action_directe_fermeture_attend_le_worker(self) -> None:
+    def test_inspection_rapide_arret_attend_le_worker(self) -> None:
+        from ai_coordinator_gui.views.workspace_dialogs import InspectionDialog
         service = self.vm.coordination
-        entered, stop = threading.Event(), threading.Event()
+        cid = self.vm.coordination_project_id(self.vm.active_project_id)
+        entered = threading.Event()
+        stopped = threading.Event()
 
-        def work(*args):
-            entered.set()
-            stop.wait(10)
-            return ("cadrage", "fake")
+        def work(*args, **kwargs):
+            if kwargs["analyse"]:
+                entered.set()
+                kwargs["cancel"].wait(10)
+                if kwargs["cancel"].is_set():
+                    stopped.set()
+            return ("outil", {"faits": {"faits mesurés : test": "local"}, "limite": "Lecture seule"})
 
-        with patch.object(service, "lancer_action_directe", side_effect=work), \
-                patch.object(service, "cancel_reflection", side_effect=stop.set):
-            self.win.dashboard_view.action_buttons["code"].click()
+        with patch.object(service, "lancer_action_directe", side_effect=work):
+            dialog = InspectionDialog(service, cid, str(self.root), "Projet", "code", parent=self.win)
+            self.addCleanup(dialog.deleteLater)
+            self.attendre(lambda: not dialog._runner.busy())
+            dialog.analyser.click()
             self.attendre(entered.is_set)
-            self.win.close()
-            self.app.processEvents()
-            self.assertTrue(stop.is_set())
-            self.assertFalse(self.win._direct_runner.busy())
+            dialog.reject()
+            self.attendre(lambda: not dialog._runner.busy())
+            self.assertTrue(stopped.is_set())
+            dialog.reject()
 
     def test_recherche_refusee_n_envoie_rien(self) -> None:
         from PySide6.QtWidgets import QMessageBox
-
-        with patch("ai_coordinator_gui.views.scoping_view.QMessageBox.question",
+        self.win.dashboard_view.action_buttons["outils"].click()
+        page = self.win.catalog_view
+        self.assertIs(self.win.stack.currentWidget(), page)
+        self.attendre(lambda: not page._runner.busy())
+        with patch("ai_coordinator_gui.views.catalog_view.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.No) as question, \
                 patch("veille.ClientGitHub.requete", side_effect=AssertionError("réseau")):
-            self.win.dashboard_view.action_buttons["outils"].click()
-        self.assertNotIn("Projet", question.call_args.args[2])
-        self.assertIn("non lancée", self.view.activite_label.text())
+            page.search_btn.click()
+        question.assert_called_once()
+        self.assertIn("non lancée", page.status.text())
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
 
     def test_nettoyage_en_quarantaine_puis_restauration(self) -> None:
         from PySide6.QtCore import Qt
@@ -1599,30 +1615,67 @@ class CoordinationGuiTests(unittest.TestCase):
             self.assertFalse(self.view.idee_edit.isReadOnly(), action)
         self.assertEqual(self.prompts, [])
 
-    def test_les_huit_competences_conservent_le_clic_direct(self) -> None:
-        from PySide6.QtWidgets import QMessageBox
+    def test_les_huit_competences_ouvrent_des_outils_sans_mission(self) -> None:
         from workspace import ACTIONS
 
         service, home = self.vm.coordination, self.win.dashboard_view
         self.assertEqual(set(home.action_buttons), {action.id for action in ACTIONS})
         for action in ACTIONS:
             self.win.navigate_to("dashboard")
-            with patch.object(service, "lancer_action_directe", return_value=("mission", "factice")) as direct, \
-                    patch("ai_coordinator_gui.views.scoping_view.QMessageBox.question",
-                          return_value=QMessageBox.StandardButton.No) as question, \
+            with patch.object(service, "reflect", side_effect=AssertionError("cadrage artificiel")), \
+                    patch.object(service, "confirm", side_effect=AssertionError("mission artificielle")), \
+                    patch("ai_coordinator_gui.main_window.InspectionDialog") as inspection, \
+                    patch.object(self.win, "_open_cleanup") as cleanup, \
                     patch("veille.ClientGitHub.requete", side_effect=AssertionError("réseau")):
                 home.action_buttons[action.id].click()
-                self.attendre(lambda: not hasattr(self.win, "_direct_runner") or not self.win._direct_runner.busy())
-                if action.id == "outils":
-                    direct.assert_not_called()
-                    question.assert_called_once()
-                    self.assertIs(self.win.stack.currentWidget(), self.view)
+                if action.id == "tests":
+                    self.assertIs(self.win.stack.currentWidget(), self.win.quality_view)
+                    inspection.assert_not_called()
+                elif action.id == "outils":
+                    self.assertIs(self.win.stack.currentWidget(), self.win.catalog_view)
+                    inspection.assert_not_called()
+                elif action.id == "nettoyage":
+                    cleanup.assert_called_once()
+                    inspection.assert_not_called()
                 else:
-                    direct.assert_called_once()
-                    self.assertEqual(direct.call_args.args[2], action.id)
-                    question.assert_not_called()
+                    inspection.assert_called_once()
+                    self.assertEqual(inspection.call_args.args[4], action.id)
+                    inspection.return_value.exec.assert_called_once()
         self.assertEqual(self.prompts, [])
         self.assertEqual(service.runs.runs(), [])
+
+    def test_outil_code_analyse_source_et_reutilise_preuve_sans_mission_ni_cadrage(self):
+        service = self.vm.coordination
+        cid = self.vm.coordination_project_id(self.vm.active_project_id)
+        self.agent.frame = lambda c, p: {"findings": [{"text": "Constat proposé", "sources": ["S1"]}],
+                                         "risks": [], "uncertainties": []}
+        with patch.object(service, "confirm", side_effect=AssertionError("mission artificielle")), \
+                patch.object(service, "reflect", side_effect=AssertionError("cadrage artificiel")):
+            typ, result = service.lancer_action_directe(cid, str(self.root), "code", analyse=True)
+            self.assertEqual(typ, "outil")
+            self.assertEqual(result["status"], "complete")
+            self.assertEqual(result["analyse"]["calls"], 1)
+            self.assertEqual(result["constats"][0]["texte"], "Constat proposé")
+            self.assertIn("calc.py", result["constats"][0]["sources"][0])
+            typ, suite = service.lancer_action_directe(cid, str(self.root), "code", analyse=True)
+            self.assertEqual(suite["analyse"]["calls"], 0)
+            self.assertEqual(suite["constats"], result["constats"])
+        self.assertEqual(service.store.framings(cid), [])
+        self.assertEqual(service.runs.runs(cid), [])
+        from agents import AgentStatus
+        for agent in service.pool.agents.values():
+            agent.state = AgentStatus("unavailable", "Hors ligne")
+        service.pool._cache.clear()
+        _, ancien = service.lancer_action_directe(cid, str(self.root), "code", analyse=True)
+        self.assertEqual(ancien["analyse"]["calls"], 0)
+        self.assertEqual(ancien["constats"], result["constats"])
+        (self.root / "calc.py").write_text("def add(a,b): return a+b+1", encoding="utf-8")
+        self.sh(self.root, "add", "calc.py")
+        self.sh(self.root, "commit", "-m", "revision")
+        _, result = service.lancer_action_directe(cid, str(self.root), "code", analyse=True)
+        self.assertIn("en attente", result["limite"])
+        self.assertIn("faits", result)
+        self.assertNotIn("constats", result)
 
     def test_envoyer_depuis_projet_ouvre_une_nouvelle_demande(self) -> None:
         page = self.win.dashboard_view

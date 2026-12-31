@@ -130,6 +130,22 @@ class AuditCheckpoint:
             db.execute('INSERT INTO audit_results VALUES (?,?,?)',
                        (run_id, identifier, payload))
 
+    def completed_for(self, *, revision, project, focus, roles):
+        """Résultat complet de la même révision et du même périmètre, indépendant de la disponibilité de son IA.
+        Aucun lot partiel, révision antérieure ou analyse d'un autre outil ne vaut preuve ici."""
+        with self.transaction() as db:
+            for run_id, raw in db.execute("SELECT id,manifest FROM audit_runs ORDER BY rowid DESC"):
+                manifest = json.loads(raw)
+                policy = manifest["policy"]
+                if (manifest["revision"] != revision or manifest["project"] != project
+                        or policy.get("focus") != focus or policy.get("roles") != sorted(set(roles))):
+                    continue
+                rows = {key: json.loads(value) for key, value in db.execute(
+                    "SELECT batch_id,payload FROM audit_results WHERE run_id=?", (run_id,))}
+                if set(rows) == set(manifest["batches"]) and manifest["batches"]:
+                    return run_id, manifest, rows
+        return None
+
     def resume(self, run_id):
         with self.transaction() as db:
             manifest = self._manifest(db, run_id)
