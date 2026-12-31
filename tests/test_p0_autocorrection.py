@@ -273,3 +273,88 @@ def test_local_patch_rechecks_each_path_before_write_and_restores_earlier_writes
     with pytest.raises(TargetChanged):
         _apply_local_search_replace(tmp_path, json.dumps({'edits': edits}))
     assert a.read_bytes() == b.read_bytes() == b'x = 0'
+
+
+@pytest.mark.parametrize('reply', [
+    '{"edits":[{"file":"a.py","search":"x","replace":"y"}],"no_changes":true}',
+    '{"corrections":[{"file":"a.py","old":"x","new":"y"}],"no_changes":true}',
+    '{"edits":[{"file":"a.py","search":"x","replace":"y"}],"no_changes":"false"}',
+    '{"edits":[{"file":"a.py","path":"b.py","search":"x","replace":"y"}]}',
+    '{"edits":[{"file":"a.py","search":"x","old":"z","replace":"y"}]}',
+    '{"edits":[{"file":"a.py","search":"x","replace":"y","new":"z"}]}',
+    '{"edits":[{"file":"a.py","file":"b.py","search":"x","replace":"y"}]}',
+    '{"edits":[{"file":"a.py","search":"x","replace":"z","replace":"y"}]}',
+    '{"edits":[],"corrections":[{"file":"a.py","old":"x","new":"y"}]}',
+])
+def test_local_patch_rejects_contradictory_json_as_one_batch(tmp_path, reply):
+    a, b = tmp_path / 'a.py', tmp_path / 'b.py'
+    a.write_bytes(b'x = 0')
+    b.write_bytes(b'x = 0')
+    assert not _apply_local_search_replace(tmp_path, reply)
+    assert a.read_bytes() == b.read_bytes() == b'x = 0'
+
+
+def test_local_no_changes_never_accepts_an_alias_hiding_edits():
+    from orchestrator_local import _is_local_no_changes
+    assert not _is_local_no_changes('{"no_changes":true,"corrections":[{"file":"a.py","old":"x","new":"y"}]}')
+    assert _is_local_no_changes('{"no_changes":true,"edits":[]}')
+
+
+def test_local_patch_legacy_aliases_still_work(tmp_path):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    assert _apply_local_search_replace(tmp_path, '{"corrections":[{"fichier":"a.py","old":"x","new":"y"}]}') == ['a.py']
+    assert a.read_bytes() == b'y = 0'
+
+
+@pytest.mark.parametrize('kind', ['aliases', 'duplicate', 'no_changes'])
+def test_contract_heal_refuses_ambiguous_json_without_verification(tmp_path, kind):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    if kind == 'aliases':
+        reply = json.dumps({'patch': patch(0, 1), 'content': patch(0, 2)})
+    elif kind == 'duplicate':
+        reply = '{"patch":' + json.dumps(patch(0, 1)) + ',"patch":' + json.dumps(patch(0, 2)) + '}'
+    else:
+        reply = json.dumps({'patch': patch(0, 1), 'no_changes': True})
+    result = heal(a, [reply, reply], lambda *_: pytest.fail('ambiguous proposal must never be applied'))
+    assert not result['verified'] and a.read_bytes() == b'x = 0'
+
+
+def test_contract_heal_accepts_legacy_content_field(tmp_path):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    result = heal(a, [json.dumps({'content': patch(0, 1)})], lambda p: (p.read_bytes() == b'x = 1', 'proof'))
+    assert result['verified'] and a.read_bytes() == b'x = 1'
+
+
+def test_local_patch_does_not_extract_one_object_from_a_json_array(tmp_path):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    reply = '[{"edits":[{"file":"a.py","search":"x","replace":"y"}]}]'
+    assert not _apply_local_search_replace(tmp_path, reply)
+    assert a.read_bytes() == b'x = 0'
+
+
+@pytest.mark.parametrize('kind', ['lot', 'heal'])
+def test_invalid_json_wrapper_cannot_be_treated_as_a_raw_patch(tmp_path, kind):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    reply = '{ "incomplete": "\nFichier: a.py\n' + patch(0, 1)
+    if kind == 'lot':
+        assert not _apply_local_search_replace(tmp_path, reply)
+    else:
+        result = heal(a, [reply, reply], lambda *_: pytest.fail('malformed structured reply'))
+        assert not result['verified']
+    assert a.read_bytes() == b'x = 0'
+
+
+def test_valid_fenced_json_still_works_for_both_formats(tmp_path):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    reply = '```json\n' + json.dumps({'edits': [{'file': a.name, 'search': 'x', 'replace': 'y'}]}) + '\n```'
+    assert _apply_local_search_replace(tmp_path, reply) == ['a.py']
+    a.write_bytes(b'x = 0')
+    reply = '```json\n' + json.dumps({'patch': patch(0, 1)}) + '\n```'
+    result = heal(a, [reply], lambda p: (p.read_bytes() == b'x = 1', 'proof'))
+    assert result['verified']

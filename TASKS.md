@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N47 : autocorrection locale, refuser une proposition JSON ambiguë en entier
+
+- Dix-sept cas : contradiction entre absence de changement et éditions, alias incompatibles, clés dupliquées, tableau pris pour un objet, JSON cassé interprété comme des blocs bruts ; format JSON clôturé valide à nouveau accepté par les deux chemins. Centraliser la lecture stricte de JSON et la résolution des anciens alias dans le module de correction atomique. Conserver les anciens champs compatibles et la suppression explicite ; ne jamais appliquer une partie d'une proposition ambiguë ni solliciter le vérificateur sur elle. Le détecteur « aucune modification » utilise la même interprétation. Aucun changement de G3, de politique ni d'agent.
+- **62/62 autocorrection P0**, **77 identifiants comparés**, 59→76 réussites, 18→1 échecs (seul historique G3 inchangé). Dix-sept cas corrigés, anciens formats témoins préservés, aucune régression, aucun appel IA réel. Windows à grouper après nº119.
+
 ## Nuit 31 décembre — lot P0-N46 : contrôle Windows nº118, aligner les dix scénarios historiques sur le référentiel approuvé
 
 - [Rapport Windows nº118](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52875799144) sur c5bba73 : **671/681 réussis**, couverture individuelle **681/681**, dix échecs, zéro erreur/ignoré (455,396 s job). Tous les échecs sont dans deux préparations de scénarios historiques du référentiel attendu : elles fournissaient une liste d'acceptation vide alors que les assertions demandaient la qualification de critères. Le contrôle N13 doit refuser un critère hors cadrage. La correction aligne les entrées de ces scénarios sur les critères qu'ils testent, sans modifier aucune assertion, aucune règle de contrôle ni code de production. Les comportements « réserve lorsque preuve impossible » et « correction lorsque vrai doute » sont conservés.

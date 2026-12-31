@@ -145,9 +145,8 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
                       contract_prompt, verify_fn, max_attempts=3,
                       protected_names=DEFAULT_PROTECTED_FILES, episode_store=None, bandit_router=None, role='correction'):
     import ast
-    import json
     from hashlib import sha256
-    from atomic_edit import replace_bytes, TargetChanged
+    from atomic_edit import replace_bytes, TargetChanged, edit_object, edit_value
     from pathlib import PureWindowsPath
     from orchestrator import protected, through_link
 
@@ -193,12 +192,13 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
         )
         raw_reply = provider(contract_prompt, user_payload)
         try:
-            parsed = json.loads(raw_reply)
-            patch_text = parsed.get('patch', parsed.get('content')) if isinstance(parsed, dict) else None
-        except Exception:
             patch_text = raw_reply
-
-        try:
+            if isinstance(raw_reply, str) and raw_reply.lstrip().lower().startswith(('{', '[', '```json')):
+                parsed = edit_object(raw_reply)
+                patch_text = edit_value(parsed, 'patch', 'content')
+                no_changes = parsed.get('no_changes', False)
+                if type(no_changes) is not bool or no_changes:
+                    raise ValueError('Proposition contradictoire ou sans correction')
             if not isinstance(patch_text, str):
                 raise ValueError('Patch texte requis')
             candidate = _apply_search_replace_blocks(current_text, patch_text)

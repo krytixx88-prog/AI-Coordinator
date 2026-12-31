@@ -1,9 +1,8 @@
 import ast
 """Local execution helpers: enclosure pytest adaptation, VRAM prompt compaction, deterministic SEARCH/REPLACE & JSON patch application, and continuous queue chaining."""
-import json
 import re
 from pathlib import Path, PureWindowsPath
-from atomic_edit import replace_bytes, TargetChanged
+from atomic_edit import replace_bytes, TargetChanged, edit_object, edit_value
 
 
 def next_ready_queued_runs(orchestrator, project_id=None):
@@ -69,6 +68,18 @@ def _normalized_line_replace(content: str, search_blk: str, replace_blk: str) ->
     suffix = "\n" if content.endswith("\n") else ""
     return "\n".join(merged) + suffix
 
+def _local_edit_data(text):
+    raw = text.strip()
+    if not raw.lower().startswith(("{", "[", "```json")):
+        raw = text[text.find("{"):text.rfind("}") + 1]
+    data = edit_object(raw)
+    edits = edit_value(data, "edits", "corrections", default=[])
+    no_changes = data.get("no_changes", False)
+    if type(no_changes) is not bool or not isinstance(edits, list) or (no_changes and edits):
+        raise ValueError("Proposition locale contradictoire")
+    return no_changes, edits
+
+
 def _apply_local_search_replace(cwd, text: str) -> list[str]:
     """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
     if not text:
@@ -77,24 +88,24 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
 
     root = Path(cwd).resolve()
     pairs = list(_SR_BLOCK.findall(text))
-    if not pairs and "{" in text:
+    structured = text.lstrip().lower().startswith(("{", "[", "```json"))
+    if structured or not pairs and "{" in text:
+        if pairs:
+            return []       # Malformed JSON wrapper is not a second, valid patch format.
         try:
-            raw_json = text[text.find("{"):text.rfind("}") + 1]
-            data = json.loads(raw_json)
-            edits = data.get("edits") or data.get("corrections") or []
-            if isinstance(edits, list):
-                for item in edits:
-                    if not isinstance(item, dict):
-                        return []
-                    f = item.get("file") or item.get("fichier") or item.get("path")
-                    s = item.get("search", item.get("old"))
-                    # Deletion requires an explicit empty replacement string.
-                    r = item.get("replace", item.get("new"))
-                    if not all(isinstance(value, str) for value in (f, s, r)) or not f.strip() or not s:
-                        return []
-                    pairs.append((f, s, r))
-        except Exception:
-            pass
+            _, edits = _local_edit_data(text)
+            for item in edits:
+                if not isinstance(item, dict):
+                    return []
+                f = edit_value(item, "file", "fichier", "path")
+                s = edit_value(item, "search", "old")
+                r = edit_value(item, "replace", "new")
+                # Deletion still requires an explicit empty replacement string.
+                if not all(isinstance(value, str) for value in (f, s, r)) or not f.strip() or not s:
+                    return []
+                pairs.append((f, s, r))
+        except (ValueError, TypeError):
+            return []
     originals, pending, names = {}, {}, {}
     if pairs and not text.lstrip().startswith("{") and text.count("<<<<<<< SEARCH") > len(pairs):
         return []
@@ -227,7 +238,7 @@ def _is_local_no_changes(text: str) -> bool:
     if not text or "{" not in text:
         return False
     try:
-        data = json.loads(text[text.find("{"):text.rfind("}") + 1])
-        return isinstance(data, dict) and data.get("no_changes") is True and not (data.get("edits") or [])
-    except Exception:
+        no_changes, edits = _local_edit_data(text)
+        return no_changes and not edits
+    except (ValueError, TypeError):
         return False
