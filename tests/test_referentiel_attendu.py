@@ -1358,7 +1358,7 @@ def test_the_original_version_is_compared_once_and_new_failures_are_still_found(
     from orchestrator import Control
     run = _cut_run(commands=[])
     fake = _asking(tmp_path, run, PYTEST)
-    seen = _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
+    seen = _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old', more='PASSED test_a.py::one\nPASSED test_a.py::two\nPASSED test_a.py::three\n'))
     first = fake._verify_in(None, run, tmp_path, [], [], Control(), None)
     assert len(seen) == 2 and first[0]['nature'] == 'anterieur'
     seen = _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), _failing('test_a.py::broken'))

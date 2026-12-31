@@ -1195,6 +1195,22 @@ def _what_moved(then, now):
     return ', '.join(dict.fromkeys(SETTING_PARTS[i] for i, (a, b) in enumerate(zip(then, now)) if a != b)) or 'aucune différence'
 
 
+def _origin_names(result, files=None):
+    """Known original failures only, never infer from a partial/contradictory result."""
+    status = result.get('status')
+    if (status not in ('passed', 'failed') or result.get('enceinte') or result.get('incomplet')
+            or collected_only(result) or re.search(r'errors? during collection', result.get('output') or '')):
+        return None
+    if result.get('code') is not None and result['code'] != (0 if status == 'passed' else 1):
+        return None
+    raw = result.get('failed') or []
+    if (not isinstance(raw, (list, tuple)) or any(not isinstance(n, str) or (files is not None and '::' not in n) for n in raw)
+            or len(set(raw)) != len(raw) or bool(raw) != (status == 'failed')
+            or (files is not None and any(n.split('::')[0] not in files for n in raw))):
+        return None
+    return set(raw)
+
+
 def _proof_ok(proof):
     return isinstance(proof, list) and len(proof) == 2 and proof[0] == 'reussi' and isinstance(proof[1], str) and bool(proof[1])
 
@@ -3698,7 +3714,7 @@ class Orchestrator:
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
         failed, head_ = set(result['failed']), pytest_head(argv)
-        seen = failed & set(old.get('failed', ())) if old.get('status') == 'failed' else set()
+        seen = failed & (_origin_names(old) or set())
         # Stopped by a wall of the enclosure on the original version: neither earlier nor passed, only unverified.
         known, blocked = (set(), seen) if old.get('droits') else (seen, set())
         if head_ and failed != known:
@@ -3753,33 +3769,67 @@ class Orchestrator:
         # Also measured by an earlier mission: the same original version, words and environment give the same answer.
         measured = [o for row in [run, *self._others(run)] for r in (row.get('tests') or {}).get('results') or []
                     if isinstance(r, dict) and isinstance(o := r.get('origine_tests'), dict)]
-        first = next((o for o in measured if {k: o.get(k) for k in key} == key), None)
+        focus = {n for n in failed if n.split('::')[0] in present}
+
+        def evidence(o):
+            """Either each requested file was fully checked, or each failure in question was found."""
+            files, verified = o.get('fichiers'), o.get('verifies') or []
+            if (not isinstance(key['cadre'], list) or len(key['cadre']) != len(SETTING_PARTS)
+                    or o.get('base') != key['base'] or o.get('cadre') != key['cadre']
+                    or not isinstance(files, list) or any(not isinstance(f, str) for f in files)
+                    or len(set(files)) != len(files) or not set(present) <= set(files)
+                    or not isinstance(verified, list) or any(not isinstance(f, str) or f not in files for f in verified)
+                    or o.get('words') != ' '.join(map(str, [*head_, '-q', SAME_ROOT, *files]))):
+                return False
+            names = _origin_names(o, files)
+            if names is None:
+                return False
+            if focus and focus <= names:
+                return True
+            return not o.get('droits') and set(present) <= set(verified)
+
+        first = next((o for o in measured if {k: o.get(k) for k in key} == key and evidence(o)), None)
         if first is None:
-            wider = next((o for o in measured if o.get('base') == key['base'] and o.get('cadre') == key['cadre']
-                          and isinstance(o.get('fichiers'), list) and set(present) <= set(o['fichiers'])
-                          and o.get('words') == ' '.join(map(str, [*head_, '-q', SAME_ROOT, *o['fichiers']]))), None)
+            wider = next((o for o in measured if evidence(o)), None)
             if wider is not None:
-                names = [n for n in wider.get('failed') or () if str(n).split('::')[0] in present]
+                names = [n for n in wider.get('failed') or () if n.split('::')[0] in present]
                 first = {**wider, 'status': 'failed' if names else 'passed', 'failed': names or None,
+                         'verifies': [f for f in wider.get('verifies') or [] if f in present],
                          'texte': f'{wider.get("texte") or ""} (mesure de {len(wider["fichiers"])} fichiers, dont ceux-ci)',
-                         **({'droits': True} if names and wider.get('droits') else {'droits': False})}
+                         'droits': bool(names and wider.get('droits'))}
+                first.pop('code', None)     # the wider command's return code is not that of the subset
         again = first is not None
         if not again and any(o.get('base') == key['base'] and o.get('words') == key['words'] for o in measured):
-            result.setdefault('comparaisons', []).append('Version d’origine mesurée à nouveau : environnement des tests différent.')
+            different = any(o.get('base') == key['base'] and o.get('words') == key['words']
+                            and o.get('cadre') != key['cadre'] for o in measured)
+            result.setdefault('comparaisons', []).append('Version d’origine mesurée à nouveau : '
+                + ('environnement des tests différent.' if different else 'preuve précédente incomplète.'))
         if not again:
             self.runs.event(run['id'], f'{len(failed)} essai(s) en échec : {len(present)} fichier(s) relancés sur la version '
                                        'd’origine pour distinguer les défauts nouveaux.')
         first = first or run_commands(folder, [(words, None)], control.event, watch)[0]
         said = first.get('texte') or outcome_text([first])
         result.setdefault('comparaisons', []).append(f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said)
-        if not first.get('enceinte') and (first['status'] == 'passed' or first['status'] == 'failed' and first.get('failed')):
-            result['origine_tests'] = {**key, 'fichiers': list(present), 'status': first['status'], 'failed': first.get('failed'),
-                                       'texte': said, **({'droits': True} if first.get('droits') else {})}
-            if not first.get('droits'):      # measured without a wall: its answer replaces the blocked one
-                blocked -= {n for n in blocked if n.split('::')[0] in present}
-        if first['status'] == 'failed':
-            (blocked if first.get('droits') else known).update(
-                n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
+        names = _origin_names(first, present)
+        if names is None:
+            return
+        if again:
+            verified = set(first.get('verifies') or ()) & set(present)
+        else:
+            proof = _proofs({**first, 'argv': words}, run['base_sha'])
+            verified = {f for f, state in proof.items() if state[0] in ('reussi', 'echec')}
+        if first.get('droits'):
+            verified.clear()
+        if names or verified:
+            result['origine_tests'] = {**key, 'fichiers': list(present), 'status': first['status'], 'failed': sorted(names) or None,
+                                       'verifies': sorted(verified), 'texte': said,
+                                       **({'droits': True} if first.get('droits') else {})}
+        if first.get('droits'):
+            blocked.update(names & failed)
+        else:
+            # A skipped or incomplete check cannot release an earlier access block.
+            blocked -= {n for n in blocked if n in names or n.split('::')[0] in verified}
+            known.update(names & failed)
 
     def measure(self, root, commands, stop_event, watch=None):
         """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""

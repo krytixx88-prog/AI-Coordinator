@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N42 : S4/autocorrection, origine comparée sans déductions non prouvées
+
+- Quatorze contre-exemples : résultat antérieur partiel, droits bloqués sur d'autres identités, liste absente/malformée, identité étrangère, contradiction statut/état, cache large ou exact non prouvé. Un ancien défaut n'est jugé antérieur que si l'identité est constatée ; une absence d'échec ne signifie pas réussite d'un fichier. Ne réutiliser la comparaison que pour les fichiers dont la mesure complète est démontrée ou les identités en question réellement trouvées, avec même origine, commande et empreinte. Préserver le verdict « non vérifié » quand un droit bloque précisément ces identités, y compris dans une mesure plus large ; ne le retirer qu'après mesure probante.
+- Réutiliser les preuves par fichier du lot N41. Les anciennes mesures sans preuve complète peuvent encore fournir leurs échecs exacts ; pas de relance redondante d'une mesure valide. Une liste d'échecs absente ne fait plus avorter la boucle de correction.
+- **25/25 ciblés** (11 avant) ; **566 identifiants comparés**, 504 réussis et 62 échecs avant, 518 réussis et 48 échecs après, quatorze améliorations, 48 échecs natifs Linux inchangés. Fixtures historiques enrichies d'identités et code retour correspondant, assertions intactes. Aucune IA réelle. N39–N42 à grouper Windows.
+
 ## Nuit 31 décembre — lot P0-N41 : S4/autocorrection, preuve de réussite par fichier avant réutilisation
 
 - Seize cas vérifiés : un fichier ignoré, vide, insuffisamment exécuté ou absent de la preuve pouvait être conservé comme réussi ; compte groupé incohérent, droits bloqués, résumé séquentiel sans identités et identité étrangère refusés. Les groupes retiennent les fichiers réellement réussis, signalent les ignorés comme non vérifiés et les relancent lors de la prochaine correction. Les commandes pytest nommant explicitement les fichiers ajoutent uniquement le résumé des identités, sans collection ou relance supplémentaire ; rapprochement exact des identités et compteurs avant la troncature d'affichage, preuves des fichiers indépendantes de cette limite. Aucun verdict global modifié.
