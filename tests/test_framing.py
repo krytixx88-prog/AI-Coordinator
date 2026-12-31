@@ -305,3 +305,80 @@ def test_relevant_infrastructure_question_keeps_its_identity_and_choices():
     result = _arbitrate_framing_payload('Préparer la validation Windows', payload)
     assert result['questions'] == ['Faut-il lancer la validation Windows ?']
     assert [label for _, label, _ in options(result)[1]['options']] == ['Oui', 'Non']
+
+
+def _manifest_world(world, docs, *, method=None, precedents=None):
+    from test_orchestrator import sh
+    for name, content in docs.items():
+        path = world.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+    if docs:
+        sh(world.root, 'add', '--', *docs)
+        sh(world.root, 'commit', '-m', 'documents')
+    seen = []
+    def frame(cwd, prompt):
+        seen.append(json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1]))
+        payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'choices') + (('method',) if method is not None else ())}
+        return payload | {'objective': 'But', 'acceptance': ['ok'], 'lots': []}
+    pool = AgentPool(world.tmp / 'manifest-agents.json', [Scripted('dev', frame=frame)])
+    pool.set_coordinator('dev')
+    manifest = {}
+    reflect(world.store, world.project, world.root, 'Reprendre les chantiers documentés.', pool,
+            method=method, manifest=manifest, precedents=precedents)
+    return manifest, seen[-1]
+
+
+def test_reflection_manifest_distinguishes_survey_from_fully_transmitted_sources(world):
+    docs = {'TASKS.md': '# Suivi\n- Travail',
+            'README.md': 'Règle courte',
+            'docs/DETAIL.md': 'Détail volumineux. ' * 1000}
+    survey = {'text': 'Référentiel', 'items': [], 'releve': {
+        'R1': {'source': 'TASKS.md', 'texte': 'Travail', 'genre': 'item', 'ligne': 2}},
+        'releve_documents': ['TASKS.md']}
+    manifest, request = _manifest_world(world, docs, method=survey)
+    assert 'Travail' in request['releve']
+    assert 'README.md' in manifest['sources']
+    assert 'TASKS.md' not in manifest['sources'] and 'docs/DETAIL.md' not in manifest['sources']
+
+
+def test_reflection_manifest_does_not_certify_byte_budget_excerpts(world):
+    manifest, request = _manifest_world(world, {'README.md': 'Règle immense. ' * 4000,
+                                               'docs/Court.md': 'Source entière'})
+    assert 'README.md' not in manifest['sources']
+    assert 'docs/Court.md' in manifest['sources']
+    assert any('README.md: partiel' in note for note in request['absent_documents'])
+
+
+def test_reflection_manifest_does_not_certify_compacted_document(world):
+    manifest, request = _manifest_world(world, {'README.md': 'Règle utile. ' * 500})
+    assert 'README.md' not in manifest['sources']
+    assert any('[Extrait' in s['text'] for s in request['sources'].values())
+
+
+def test_reflection_manifest_does_not_certify_local_budget_omissions(world, monkeypatch):
+    import reflection
+    monkeypatch.setattr(reflection, '_local_context_budget', lambda *_: {'max_input_chars': 6000})
+    monkeypatch.setattr(reflection, 'selectionner_sources',
+                        lambda idea, sources, **_: ({}, [ref + ': différé' for ref in sources]))
+    manifest, request = _manifest_world(world, {'README.md': 'Source locale'})
+    assert 'README.md' not in manifest['sources']
+    assert any('README.md: différé' in note for note in request['absent_documents'])
+
+
+def test_reflection_manifest_keeps_exact_unchanged_source_without_resending(world):
+    first, _ = _manifest_world(world, {'README.md': 'Texte unique et complet'})
+    assert 'README.md' in first['sources']
+    second, request = _manifest_world(world, {}, precedents=first['sources'])
+    assert second['sources'] == first['sources']
+    assert all('Texte unique et complet' not in s['text'] for s in request['sources'].values())
+
+
+def test_reflection_incomplete_survey_does_not_exclude_its_source(world):
+    docs = {'TASKS.md': '# Suivi\n- Premier\n- Détail non relevé'}
+    survey = {'text': 'Référentiel', 'items': [], 'releve': {
+        'R1': {'source': 'TASKS.md', 'texte': 'Premier', 'genre': 'item', 'ligne': 2}},
+        'releve_documents': ['TASKS.md'], 'releve_incomplet': ['TASKS.md']}
+    manifest, request = _manifest_world(world, docs, method=survey)
+    assert any('Détail non relevé' in s['text'] for s in request['sources'].values())
+    assert 'TASKS.md' in manifest['sources']

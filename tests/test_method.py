@@ -1045,3 +1045,24 @@ def test_reprise_continues_partial_survey_without_repaying_unchanged_rows(desk, 
     assert 'Premier point' not in second_survey and 'Deuxième point' in second_survey and 'Troisième point' in second_survey
     assert not service._lire_manifeste(service.project)['releve_incomplet']
     assert service.reflect(service.project, str(root), idea) == second and len(prompts) == 2
+
+
+def test_legacy_reprise_manifest_does_not_certify_an_unverified_source(desk):
+    from agents import keep
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Premier', encoding='utf-8')
+    (root / 'README.md').write_text('Texte unique à transmettre.', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    old = service._lire_manifeste(service.project)
+    old.pop('sources_version', None)
+    old['sources']['README.md'] = old['inventaire']['README.md']
+    keep(service._manifeste_path(service.project), old)
+    (root / 'TASKS.md').write_text('# Suivi\n- Deuxième', encoding='utf-8')
+    service.reflect(service.project, str(root), idea)
+    assert 'Texte unique à transmettre.' in prompts[-1]
+    assert service._lire_manifeste(service.project)['sources_version'] == 2

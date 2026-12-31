@@ -314,7 +314,7 @@ class CoordinationService(CoordinationReportsMixin):
 
         try:
             keep(self._manifeste_path(project_id), {
-                "sources": sources, "inventaire": inventaire or sources, "cadrage": cadrage,
+                "sources": sources, "sources_version": 2, "inventaire": inventaire or sources, "cadrage": cadrage,
                 "releve": list(releve), "releve_incomplet": list(releve_incomplet),
                 "contrat": self._contrat(), "date": time.time()})
         except OSError:
@@ -561,7 +561,8 @@ class CoordinationService(CoordinationReportsMixin):
             if connue is not None and connue[1]["decision"] == "approved":
                 # Ce qui est validé figure déjà dans le référentiel transmis. Toute autre
                 # demande relit les documents : leur contenu n'est nulle part ailleurs.
-                precedents, connus = connue[0]["sources"], connue[0].get("releve", [])
+                precedents = connue[0]["sources"] if connue[0].get("sources_version") == 2 else {}
+                connus = connue[0].get("releve", [])
         essai = None
         if not reprise and self.essai_avant:
             essai = threading.Thread(target=self.preparer_tests, args=(project_id, root), name="tests-avant", daemon=True)
@@ -591,7 +592,9 @@ class CoordinationService(CoordinationReportsMixin):
                                                     parent_id=parent_id, gratuit=voeu)
                 self._garder_exigences(project_id, framing_id, lecture)
                 manifeste = self._lire_manifeste(project_id) or {}
-                self._ecrire_manifeste(project_id, manifeste.get("sources", {}), manifeste.get("inventaire"), framing_id, empreintes, releve["laisses"])
+                sources_connues = manifeste.get("sources", {}) if manifeste.get("sources_version") == 2 else {}
+                self._ecrire_manifeste(project_id, sources_connues, manifeste.get("inventaire"),
+                                       framing_id, empreintes, releve["laisses"])
                 self.runs.set_author(framing_id, lecture["agent"], time.time() - start)
                 mesures.attach(framing_id)
                 return framing_id
@@ -600,12 +603,12 @@ class CoordinationService(CoordinationReportsMixin):
             from exigences import SURETE
 
             entrees = set(lecture.get("entrees_lues", ()))
-            releve = methode.get("releve") or {}
+            elements_releves = methode.get("releve") or {}
             sensible = SURETE.search(idea + " " + methode.get("text", "")) or any(
                 SURETE.search(str(e.get("section", "")) + " " + e.get("texte", ""))
-                for e in releve.values())
+                for e in elements_releves.values())
             complete = bool(entrees) and entrees <= set(lecture["registre"])
-            if (complete and releve and not methode.get("releve_incomplet") and not sensible
+            if (complete and elements_releves and not methode.get("releve_incomplet") and not sensible
                     and not lecture["a_classer"] and not lecture["contradictions"]):
                 from agents import STANDARD
 
@@ -627,7 +630,7 @@ class CoordinationService(CoordinationReportsMixin):
             if niveau_operation is None:
                 raise
             framing_id, agent = cadrer(None)
-        if manifeste_sortie.get("sources") and reprise:
+        if reprise and manifeste_sortie.get("sources_version") == 2:
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
                                    manifeste_sortie.get("inventaire"), framing_id, empreintes, releve["laisses"])
         if lecture:

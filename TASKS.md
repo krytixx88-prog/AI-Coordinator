@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N31 : D65/S5, ne pas confondre relevé et source intégralement transmise
+
+- Six cas nouveaux : un relevé existant, un document partiellement lu, un extrait compacté, un document omis pour le contexte, un relevé incomplet et un ancien manifeste ambigu pouvaient conduire à déclarer le texte complet transmis et à le sauter sur la correction suivante.
+- Le manifeste distingue la couverture du relevé (N30) et les sources réellement fournies intégralement ; seuls l'octet de version exact et un contenu entier non compacté sont réutilisables comme source complète. Une source partielle ou omise garde ses limites ; un document incomplet dans le relevé reste éligible à la collecte existante. Les documents déjà couverts par le relevé ne sont pas envoyés une seconde fois pour le simple fait qu'aucune nouvelle ligne n'a été trouvée. Versionner ce sens du manifeste, ne pas prétendre prouver les anciennes entrées ambiguës ; conserver les décisions et preuves de relevé valides. Une liste de sources intégrales vide ne bloque plus l'enregistrement de la preuve de relevé.
+- Le contrôle élargi a détecté une régression N30 : une variable locale masquait le relevé complet après classification documentaire, causant un KeyError dans le parcours économique. Corrigée avant publication N31, sans modifier l'assertion historique. **157/157 identifiants** (151 avant) et **11/11 contrôles ciblés** (5 avant), cinq identifiants communs ; six cas nouveaux et une régression corrigée, aucune régression restante. Aucun appel IA réel. N30–N31 à contrôler au jalon Windows suivant.
+
 ## Nuit 31 décembre — lot P0-N30 : D65/S5, reprendre réellement le relevé partiel et les nouveaux liens
 
 - Huit cas reproduits : un même blob pouvait être jugé déjà relevé alors qu'une nouvelle section était citée, qu'un lien vers le document venait d'être ajouté, que le lien visait le document entier ou que des lignes restaient non lues. Le cache d'une reprise partielle pouvait être pris pour un résultat achevé ; un relevé vide mais incomplet n'était visible ni à l'IA ni à l'utilisateur.

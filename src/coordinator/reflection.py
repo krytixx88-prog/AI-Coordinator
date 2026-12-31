@@ -422,11 +422,13 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                                      int(local_budget['max_input_chars'] * cap_ratio)))
     else:
         source_budget = 6000 if surveyed else 30000
-    if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
-        deja = set(method.get('releve_documents', ()))
+    # The survey is distinct from full source transmission. Avoid sending
+    # already covered structural rows twice, but don't exclude an incomplete
+    # survey from the existing source collection.
+    deja = set((method or {}).get('releve_documents', ())) - set((method or {}).get('releve_incomplet', ()))
+    if deja:
         autres = [c for c in selection(inventaire(root)[1]) if c not in deja]
         donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=source_budget)
-        donnees['manifeste'] = donnees['etat']['courants']
     else:
         donnees = collect_project(root, precedents=precedents, max_chars=source_budget)
     regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut on full-context agents
@@ -481,9 +483,15 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
             refus=_refus(pool, voeu, level=niveau_selection))
     if manifest is not None:
         courants = donnees['etat']['courants']
-        lus = {chemin: courants.get(chemin) for chemin in
-               (*donnees['manifeste'], *donnees['reutilises'])}
-        manifest.update({'sources': {c: o for c, o in lus.items() if o},
+        # A blob ID is reusable only for a complete source supplied to the
+        # framing, not a local outline, an excerpt or a deferred document.
+        lus = {c: o for c, o in (precedents or {}).items() if courants.get(c) == o}
+        for chemin in donnees['manifeste']:
+            ref = donnees['revision'] + ':' + chemin
+            if (ref in sources and ref in donnees['sources'] and sources[ref] == donnees['sources'][ref]
+                    and not any(note.startswith(chemin + ': ') for note in donnees['missing'])):
+                lus[chemin] = courants[chemin]
+        manifest.update({'sources': lus, 'sources_version': 2,
                          'inventaire': courants,
                          'inchange': donnees['inchange'],
                          'reutilises': donnees['reutilises']})
