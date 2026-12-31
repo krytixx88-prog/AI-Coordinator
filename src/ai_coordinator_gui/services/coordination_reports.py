@@ -688,7 +688,8 @@ class CoordinationReportsMixin:
         results = detail.get("results") or []
 
         rates = [r for r in results if r["status"] not in ("passed", "ready")
-                 or step["kind"] != "baseline" and r["status"] == "passed" and not verification_finished(r)]
+                 or r["status"] == "passed" and not verification_finished(r)
+                 and (step["kind"] != "baseline" or not collected_only(r))]
 
         if step["state"] in ("completed", "skipped") and detail.get("resume") and step["kind"] in ("baseline", "tests"):
 
@@ -725,6 +726,15 @@ class CoordinationReportsMixin:
                      etat, "La mission continue. Aucune action requise.")
 
         if step["kind"] == "baseline":
+            non_etablie = next((r for r in rates if not verification_finished(r)), None)
+            if non_etablie is not None:
+                motif = ("isolation impossible" if non_etablie.get("enceinte") else
+                         "accès nécessaire indisponible" if non_etablie.get("droits") else
+                         incomplete_text(non_etablie) if non_etablie.get("incomplet")
+                         or non_etablie["status"] in ("passed", "timeout") else
+                         "résultat contradictoire ou lancement non attesté")
+                return ("Mesure initiale non établie", "status_alert",
+                        f"Vérification d'origine : {motif}. Aucune comparaison d'origine ne peut en être déduite. {suite}")
 
             return ("Déjà présent avant", "status_wait", f"Constaté avant toute modification : la mission n'en est pas la cause. {suite}")
 

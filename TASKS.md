@@ -1,5 +1,12 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N93 : S4/D66, expliquer une mesure initiale non établie sans la présenter comme défaut antérieur
+
+- Le détail d'une mesure initiale passée avec retour contradictoire ne disait rien ; un délai, une isolation impossible ou un refus de droits était dit « Déjà présent avant ». Reprendre les critères moteur : afficher explicitement que la mesure initiale ne prouve aucune comparaison d'origine et nommer le motif connu. Le vrai échec constaté avant modification conserve sa présentation historique. Ne modifie pas les décisions moteur ni les protections.
+- **8/8 ciblés** (7 avant), même ensemble UI de l'étape et de son explication, aucune autre divergence. Témoin négatif couvrant code contradictoire, isolation, délai et droits, témoin positif échec exécuté. Aucun appel fournisseur ni dépense.
+- Contrôle cumulé N92 : 1 611 identifiants, 1 546 réussis, 52 échecs, 11 erreurs et 2 ignorés, 52,14 s ; les 63 échecs/erreurs correspondent tous au dernier résultat comparatif Linux connu, aucun nouveau, aucun identifiant N88 disparu. Qualification Windows distincte.
+- Jalon : après rétablissement du nº129 par nº130, une suite Windows complète sur le candidat isolé est justifiée par les 93 lots critiques et le contrôle de tous les groupes, pas une répétition à l'identique. Plan local déterministe vérifié : 67 fichiers en 4 groupes, pas de runner supplémentaire pour collecter la référence. Le banc MXC Windows 11 et les modèles réels sur le PC restent nécessaires.
+
 ## Nuit 31 décembre — lot P0-N92 : S4/D66, une étape terminée sans preuve ne devient pas automatiquement verte
 
 - Le statut de présentation ne distinguait pas une vérification déclarée terminée mais dépourvue de résultat, une mesure initiale non établie ou un contrôle sans verdict. Les afficher respectivement comme vérification non établie, mesure initiale non établie et contrôle non établi ; seule une étape effectivement non nécessaire reste grise, un contrôle avec verdict approuvé gardant le comportement normal. Ne change ni décision moteur ni seuil d'intégration.

@@ -176,6 +176,21 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Votre décision", dit("attention", tests(echec))[2])
         self.assertIn("n'en est pas la cause", dit("running", {**tests(echec), "kind": "baseline"})[2])
 
+    def test_baseline_without_execution_proof_is_not_described_as_preexisting_failure(self) -> None:
+        service = self.vm.coordination
+        run = {"id": "m", "state": "running", "baseline": [], "tests": {}}
+        base = {"command": "x", "code": 1, "output": "", "status": "failed"}
+        for r in (base | {"status": "passed"}, base | {"enceinte": True},
+                  base | {"status": "timeout"}, base | {"droits": True}):
+            step = {"kind": "baseline", "state": "completed", "detail": {"results": [r]}}
+            result = service.explication(run, [step], step)
+            self.assertIsNotNone(result)
+            self.assertEqual(result[:2], ("Mesure initiale non établie", "status_alert"))
+            self.assertIn("comparaison", result[2])
+            self.assertNotIn("Déjà présent avant", result[2])
+        step = {"kind": "baseline", "state": "completed", "detail": {"results": [base]}}
+        self.assertEqual(service.explication(run, [step], step)[:2], ("Déjà présent avant", "status_wait"))
+
     def test_l_etape_suivante_est_annoncee_selon_le_plan(self) -> None:
         suite = self.vm.coordination._suite
         etape = lambda kind, state="pending", title="T": {"kind": kind, "state": state, "title": title}
