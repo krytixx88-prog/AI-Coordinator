@@ -49,6 +49,7 @@ def test_model_requires_verified_exact_revision_and_distinct_digest(monkeypatch,
     import urllib.request
     agent=OllamaAgent('qwen2.5-coder:7b')
     installed=dict(agent.BOUNDED_REVIEW_DIGESTS)
+    monkeypatch.setattr(agent,'BOUNDED_REVIEW_CONTROL_DIGESTS',frozenset(installed.values()))
     if changed: installed['qwen3.5:9b']=installed['qwen2.5-coder:7b']
     class Answer:
         def __enter__(self): return self
@@ -90,3 +91,105 @@ def test_real_integration_gate_requires_acceptance_of_local_review_reserve(world
     chain.accept_reserves(run_id,[LOCAL_REVIEW_RESERVE])
     chain.integrate(run_id)
     assert sh(world.root,'rev-parse','HEAD')==run['head_sha']
+
+@pytest.fixture
+def structured_facts():
+    from orchestrator import bounded_review_facts
+    return bounded_review_facts(
+        'diff --git a/calc.py b/calc.py\n-    return a - b\n+    return a + b',
+        [{'output': 'AssertionError: -1 != 5'}],
+        [{'output': 'Ran 1 test in 0.001s\r\n\r\nOK\r\n'}])
+
+
+def local_response():
+    return {'criteria': {
+        'C1': {'status': 'met', 'fact': 'D1', 'quote': 'return a + b'},
+        'C2': {'status': 'met', 'fact': 'T1', 'quote': 'Ran 1 test in 0.001s'},
+    }, 'observations': []}
+
+
+def test_structured_local_review_is_derived_not_asserted(structured_facts):
+    from agents import check_schema
+    from orchestrator import bounded_review_schema, bounded_review_assessment
+    criteria = ['add fonctionne', 'tests réussis']
+    schema = bounded_review_schema(criteria, structured_facts)
+    assert 'verdict' not in schema['properties']
+    assert 'summary' not in schema['properties']
+    data = local_response()
+    check_schema(data, schema)
+    review, reasons = bounded_review_assessment(criteria, structured_facts, data)
+    assert not reasons and review['verdict'] == 'approved'
+    assert review['criteria'][0]['evidence'] == 'D1 : return a + b'
+    assert review['criteria'][1]['evidence'].startswith('T1 : Ran 1 test')
+
+
+@pytest.mark.parametrize('bad', [
+    'missing','duplicate','unknown','unverified','unmet','contradictory',
+    'invented_quote','baseline_quote','short_quote','blocking','uncertain','unsupported_minor'])
+def test_structured_local_review_cannot_discard_objection_or_invent_proof(structured_facts, bad):
+    from orchestrator import bounded_review_assessment
+    data = local_response()
+    first = data['criteria']['C1']
+    if bad == 'missing': data['criteria'].pop('C2')
+    if bad == 'duplicate': data['criteria'] = [first, first]
+    if bad == 'unknown': data['criteria']['C3'] = data['criteria'].pop('C1')
+    if bad in ('unverified','unmet','contradictory'): first['status'] = bad
+    if bad == 'invented_quote': first['quote'] = 'return a * b'
+    if bad == 'baseline_quote': first.update(fact='B1', quote='AssertionError: -1 != 5')
+    if bad == 'short_quote': first['quote'] = 'return'
+    if bad in ('blocking','uncertain','unsupported_minor'):
+        data['observations'] = [{'severity': 'minor' if bad == 'unsupported_minor' else bad,
+            'description': 'Risque non réglé', 'fact': 'D1',
+            'quote': 'return a * b' if bad == 'unsupported_minor' else 'return a + b'}]
+    review, reasons = bounded_review_assessment(['add fonctionne', 'tests réussis'], structured_facts, data)
+    assert review is None and reasons
+
+
+def test_minor_proven_observation_is_preserved(structured_facts):
+    from orchestrator import bounded_review_assessment
+    data = local_response()
+    data['observations'] = [{'severity':'minor','description':'Une remarque', 'fact':'D1', 'quote':'return a + b'}]
+    review, reasons = bounded_review_assessment(['add fonctionne','tests réussis'], structured_facts, data)
+    assert not reasons and review['issues'][0]['description']=='Une remarque'
+    assert review['issues'][0]['fix'] is False
+
+def test_basic_stage_qualification_does_not_qualify_review(monkeypatch):
+    import urllib.request
+    agent=OllamaAgent('qwen2.5-coder:7b')
+    installed=dict(agent.BOUNDED_REVIEW_DIGESTS)
+    class Answer:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self): return json.dumps({'models':[{'name':n,'digest':d} for n,d in installed.items()]})
+    monkeypatch.setattr(urllib.request,'build_opener',lambda *_: SimpleNamespace(open=lambda *a,**k: Answer()))
+    monkeypatch.setattr(agent,'BOUNDED_REVIEW_CONTROL_DIGESTS',frozenset())
+    assert agent.bounded_review_model([agent.model]) is None
+
+
+def test_machine_proves_only_literal_test_success(scenario):
+    from orchestrator import bounded_mechanical_criteria
+    _,run,_,_=scenario
+    results=run['tests']['results']
+    criteria=['Les tests existants réussissent.', 'Aucune régression.', 'add fonctionne']
+    remaining,proved=bounded_mechanical_criteria(criteria,results)
+    assert remaining==criteria[1:]
+    assert [r['criterion'] for r in proved]==criteria[:1]
+    result=results[0] | {'code':1}
+    remaining,proved=bounded_mechanical_criteria(criteria,[result])
+    assert remaining==criteria and not proved
+
+
+def test_local_source_facts_include_only_referenced_test_source(scenario):
+    chain,run,_,_=scenario
+    run['baseline'][0]['output']='File "C:\\test\\test_calc.py", line 5'
+    listed=[]
+    def fakegit(repo,command,*args):
+        if command=='ls-tree': return 'test_calc.py\0test_other.py\0secret_test.py\0'
+        if command=='show':
+            listed.append(args[0])
+            return 'assert add(2, 3) == 5'
+        raise ValueError(command)
+    chain._git=fakegit
+    facts=chain._bounded_test_sources(run)
+    assert list(facts)==['S1'] and listed==['new:test_calc.py']
+    assert 'assert add(2, 3) == 5' in facts['S1']

@@ -62,3 +62,24 @@ def test_nested_run_cost_is_transmitted_to_the_qualification_contract():
     )
     assert results["lecture"]["qualified"]
     assert results["lecture"]["cost_zero_confirmed"]
+
+def _review_results():
+    return [dict(name=name, variant=variant, public_before=1, public_after=0,
+                 oracle_code=0 if variant=='correct' else 1, model='local',
+                 model_digest='a'*64, cost=0, approved=variant=='correct',
+                 detected=variant=='defect')
+            for name in ('libelle','dernier_indice','intervalle') for variant in ('correct','defect')]
+
+
+@pytest.mark.parametrize('bad', ['none','false_positive','false_negative','refusal','cost','alias','missing','simulation','no_mxc'])
+def test_local_review_qualification_requires_all_pairs_and_real_evidence(bad):
+    from qualification.ressources import qualification_controle_borne
+    results=_review_results()
+    if bad == 'false_positive': results[1]['approved']=True
+    if bad == 'false_negative': results[0]['approved']=False
+    if bad == 'refusal': results[1]['detected']=False
+    if bad == 'cost': results[0]['cost']=None
+    if bad == 'alias': results[0]['model_digest']='b'*64
+    if bad == 'missing': results.pop()
+    outcome=qualification_controle_borne(results,reelle=bad!='simulation',mxc=bad!='no_mxc',model='local',digest='a'*64)
+    assert outcome['qualified'] is (bad=='none')

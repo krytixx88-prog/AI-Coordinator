@@ -464,3 +464,34 @@ sur un dépôt fictif : refus avant acceptation de la réserve, intégration
 possible seulement après acceptation explicite. 106 tests ciblés réussis et
 1 essai dédié de la barrière d'intégration réussi. Ce lot ne démontre pas
 encore une livraison autonome réelle avec le contrôle local.
+
+#### Consolidation du contrôle local (16h45)
+
+Il faut distinguer réussite des cinq échanges simples et capacité réelle de
+contrôle d'une correction. Deux corpus appariés inédits (3 corrections justes,
+3 défauts semés et oracle déterministe ; tests visibles réussis y compris sur
+les variantes défectueuses) ont donné au 9B respectivement 3/6 puis 2/6 décisions
+conformes. Une régression a été acceptée. Le 7B, avec un protocole révisé
+(critères sémantiques seuls, réussite des tests établie par le logiciel), a
+réussi seulement 1/6 au sens strict de qualification, 3/6 décisions sûres
+au sens du banc (les autres refus ne constituent pas une détection démontrée).
+Aucune de ces révisions n'est donc qualifiée pour une livraison par contrôle
+local borné ; les cinq échanges simples ne constituent pas cette qualification.
+
+Le moteur de relecture locale sépare les critères sémantiques à citer et les
+preuves de tests réelles, impose des identifiants de critères uniques, vérifie
+les citations et conserve toutes les objections. La réserve d'intégration
+reste obligatoire. La sélection exige maintenant la révision exacte ayant
+réussi le corpus de relecture, distinct de la qualification de base. En
+l'absence de qualification, le contrôle avancé reste requis et le résultat
+testé est consultable sans validation fictive. Aucune baisse de compétence
+sur les travaux complexes, sensibles, non testés ou non concluants.
+
+Banc reproductible dans `qualification.controle_local`, mode local gratuit
+sous MXC uniquement, paramètres explicites `--run-live --model ... --output ...`
+et environnement Python de qualification. Sans activation, aucun appel ;
+sans contrôle réel des six cas, aucune promotion. Résultats bruts conservés
+hors Git. Pas d'appel cloud ni de coût lors de ces essais.
+
+Contrôles logiciels : 124 tests ciblés, 19 tests du banc de qualification,
+52 recontrôles ciblés après les derniers ajustements ; tous réussis.

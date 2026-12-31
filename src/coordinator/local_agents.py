@@ -465,9 +465,15 @@ class OllamaAgent(Agent):
         'qwen3.5:9b': '56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90',
     }
 
+    # The five basic-stage checks do not qualify a model for actual review.
+    # No exact revision has yet passed the paired correct/seeded-defect corpus.
+    BOUNDED_REVIEW_CONTROL_DIGESTS = frozenset()
+
     def bounded_review_model(self, writers):
         # Same model under another name is not a second model; a changed
         # model revision must be qualified again, not trusted by its tag.
+        if not self.BOUNDED_REVIEW_CONTROL_DIGESTS:
+            return None
         import urllib.request
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -480,7 +486,7 @@ class OllamaAgent(Agent):
         if not writers or any(name not in known for name in writers):
             return None
         used = {known[name] for name in writers}
-        return next((self.using(name) for name, digest in known.items() if digest not in used), None)
+        return next((self.using(name) for name, digest in known.items() if digest not in used and digest in self.BOUNDED_REVIEW_CONTROL_DIGESTS), None)
 
     def offers(self):
 
