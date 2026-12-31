@@ -3499,7 +3499,10 @@ class Orchestrator:
         return alerts
 
     def _forbidden(self, run):
-        return self._forbidden_in(run, self._repo(run['id']))
+        # Delivery fetches the exact branch into the project's own history,
+        # then removes the mission copy. Read the stored commit pair there.
+        where = run['root'] if run.get('state') == 'delivered' else self._repo(run['id'])
+        return self._forbidden_in(run, where)
 
     def _forbidden_in(self, run, where):
         """Dependencies added although the user rejected them in the catalogue."""
@@ -3510,9 +3513,27 @@ class Orchestrator:
                                                if t['statut'] in ('candidat', 'evalue') and t['url_canonique'] != toolbox.BUILT_IN]
         if not (refused or unauthorised) or run['base_sha'] == run['head_sha']:
             return []
-        lines = git(where, 'diff', '--no-ext-diff', '--no-textconv', '--unified=0', run['base_sha'], run['head_sha'],
-                          '--', '*requirements*.txt', '*pyproject.toml', '*setup.cfg', '*setup.py',
-                          '*package.json', '*Cargo.toml', '*go.mod', '*.csproj').splitlines()
+        # The exact base/head commits, not the current branch or working files.
+        # A previous copy may have been removed or relocated. Git's project
+        # prefix also handles the private history of a project without Git.
+        places = [where, run.get('root')]
+        if run.get('id'):
+            places += [self._repo(run['id']), *(Path(home) / run['id'][:8] / 'depot'
+                                              for home in getattr(self, 'former', ()))]
+        for place in dict.fromkeys(Path(p) for p in places if p):
+            if not place.is_dir():
+                continue
+            try:
+                lines = git(place, 'diff', '--no-ext-diff', '--no-textconv', '--unified=0',
+                            run['base_sha'], run['head_sha'],
+                            '--', '*requirements*.txt', '*pyproject.toml', '*setup.cfg', '*setup.py',
+                            '*package.json', '*Cargo.toml', '*go.mod', '*.csproj').splitlines()
+                break
+            except (ValueError, OSError, subprocess.SubprocessError):
+                continue
+        else:
+            # Missing/invalid object or inaccessible repository is not an empty diff.
+            return ['Autorisation des dépendances non vérifiée : comparaison des versions de la mission impossible.']
         added = [l[1:].lower() for l in lines if l.startswith('+') and not l.startswith('+++')]
         return [f'Dépendance {reason} : {name}.' for names, reason in ((refused, 'refusée dans le catalogue'),
                                                                       (unauthorised, 'non autorisée pour ce projet'))

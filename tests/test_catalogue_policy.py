@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -32,21 +33,20 @@ def test_v2_global_history_and_links_remain_intact(tmp_path):
     current.associer(ident, 'A'); current.associer(bandit, 'B')
     current.evaluer(ident, 'licence', 5, 'MIT')
     current.enregistrer_collecte({'date': '2026-01-01', 'outils': {}})
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript('''ALTER TABLE tool_projects RENAME TO new_links;
         CREATE TABLE tool_projects(tool_id TEXT NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
         project_id TEXT NOT NULL, PRIMARY KEY(tool_id, project_id));
         INSERT INTO tool_projects SELECT tool_id,project_id FROM new_links;
         DROP TABLE new_links; PRAGMA user_version=2;''')
     import bases
-    writer = sqlite3.connect(path)
-    writer.execute('PRAGMA journal_mode=WAL')
-    writer.execute("UPDATE tools SET activite='WAL conservé' WHERE id=?", (ident,))
-    writer.commit()
-    bases.save([path], tmp_path, '2026-12-31')
-    writer.close()
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute("UPDATE tools SET activite='WAL conservé' WHERE id=?", (ident,))
+        writer.commit()
+        bases.save([path], tmp_path, '2026-12-31')
     cat = Catalogue(path)
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 3
     for p in ('A','B','C'):
         assert row(cat,p)['portee_decision'] == 'globale'
@@ -60,7 +60,7 @@ def test_v2_global_history_and_links_remain_intact(tmp_path):
     assert bases.problem(path,tmp_path) is None
     backup = bases.copies(tmp_path,path.name)[0][1]
     aside = bases.restore(path,backup)
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         assert db.execute('PRAGMA user_version').fetchone()[0]==2
         assert db.execute('SELECT activite FROM tools WHERE id=?',(ident,)).fetchone()[0]=='WAL conservé'
     assert aside.exists() and bases.sound(path)
@@ -231,3 +231,56 @@ def test_verifications_button_is_one_shot_not_project_authorization(desk, monkey
         page.close()
         page.deleteLater()
         app.processEvents()
+
+
+def test_delivered_dependency_check_uses_project_history_without_mission_copy(desk, monkeypatch):
+    svc, a, _b, ra, _rb = desk
+    root = Path(ra)
+    base = sh(root, 'rev-parse', 'HEAD').strip()
+    (root / 'requirements.txt').write_text('ruff\n', encoding='utf-8')
+    sh(root, 'add', 'requirements.txt'); sh(root, 'commit', '-m', 'dépendance')
+    changed = sh(root, 'rev-parse', 'HEAD').strip()
+    run = {'id': 'a4-delivered', 'project_id': a, 'root': ra, 'state': 'delivered',
+           'base_sha': base, 'head_sha': changed, 'tools': {}, 'baseline': None, 'tests': None, 'review': None}
+    assert not svc.engine._repo(run['id']).exists()
+    from reflection import git as read_git
+    reads = []
+    def recorded(where, *args, **kwargs):
+        reads.append(Path(where))
+        assert Path(where) == root
+        return read_git(where, *args, **kwargs)
+    monkeypatch.setattr('orchestrator.git', recorded)
+    assert any('non autorisée' in issue and 'Ruff' in issue for issue in svc.engine._forbidden(run))
+    # The refusal blocks even after delivery. A new valid decision can allow this exact result.
+    svc.decide_tool(a, RUFF, 'rejete', root=ra)
+    assert any('refusée' in issue and 'Ruff' in issue for issue in svc.engine._forbidden(run))
+    svc.decide_tool(a, RUFF, 'valide', root=ra)
+    # Later HEAD and working files are not the source of proof.
+    (root / 'requirements.txt').write_text('ruff\nbandit\n', encoding='utf-8')
+    sh(root, 'add', 'requirements.txt'); sh(root, 'commit', '-m', 'travail ultérieur')
+    (root / 'requirements.txt').write_text('ruff\nbandit\ngitleaks\n', encoding='utf-8')
+    assert svc.engine.reserves(run) == ([], [])
+    # A moved or missing private working copy has the same fallback, even when paused.
+    run['state'] = 'suspended'
+    assert svc.engine._forbidden(run) == []
+    assert reads and all(path == root for path in reads)
+
+
+def test_dependency_diff_unavailable_is_a_blocking_reserve_not_a_clean_result(desk, monkeypatch):
+    svc, a, _b, ra, _rb = desk
+    base = sh(Path(ra), 'rev-parse', 'HEAD').strip()
+    run = {'id': 'a4-missing', 'project_id': a, 'root': ra, 'state': 'delivered',
+           'base_sha': base, 'head_sha': 'f' * 40, 'tools': {}, 'baseline': None, 'tests': None, 'review': None}
+    open_, issues = svc.engine.reserves(run)
+    assert open_ == []
+    assert len(issues) == 1 and 'non vérifiée' in issues[0] and 'impossible' in issues[0]
+    # No comparison needed on an unchanged, known version.
+    assert svc.engine._forbidden({**run, 'head_sha': base}) == []
+    # Closed/cancelled remains neutral at the actual synthesis entry point,
+    # even with a missing diff; it does not pretend the discarded work is proved.
+    monkeypatch.setattr(svc.engine, 'integrated', lambda _id: '')
+    cancelled = {**run, 'state': 'cancelled'}
+    assert svc.engine.reserves(cancelled)[1] == issues
+    conclusion = svc.synthese(cancelled)
+    assert conclusion['titre'] == 'Mission arrêtée' and conclusion['ton'] == 'text_secondary'
+    assert 'Aucune action requise' in conclusion['suite']
