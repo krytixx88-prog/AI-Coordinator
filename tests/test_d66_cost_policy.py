@@ -1,7 +1,7 @@
 """D66: no cost permission or minimum competence is silently relaxed by a relay."""
 import json
 import pytest
-from agents import (ADVANCED, ECONOMY, Agent, AgentError, AgentPool, AgentStatus,
+from agents import (ADVANCED, ECONOMY, STANDARD, Agent, AgentError, AgentPool, AgentStatus,
                     appel_autorise, READ)
 
 
@@ -68,6 +68,26 @@ def test_d66_bounded_write_fallback_is_local_free_and_explains_lower_level(tmp_p
     assert 'relais local' in choice.reason.lower() and 'niveau' in choice.reason.lower()
     if wish != 'exigence':
         assert 'exigée par vous' not in choice.reason
+
+
+def test_local_write_relay_uses_closest_level_before_tiny_models(tmp_path):
+    class StandardCandidate(Candidate):
+        def levels(self):
+            return [STANDARD]
+
+    high = Candidate('cloud-en-quota', True, ready=False)
+    small = Candidate('petit-local', False, local=True, advanced=False)
+    standard = StandardCandidate('standard-local', False, local=True, advanced=False)
+    select = pool(tmp_path, high, small, standard, chosen=high.id)
+    choice, used = select.select_with_local_fallback(level=ADVANCED, write=True)
+    assert used and choice.agent is standard and choice.level == STANDARD
+    assert 'repli' in choice.reason.lower() and 'contrôler' in choice.reason
+    standard.state = AgentStatus('unavailable', 'test')
+    # New pool avoids cached availability from the first selection.
+    select = pool(tmp_path, high, small, standard, chosen=high.id)
+    choice, used = select.select_with_local_fallback(level=ADVANCED, write=True)
+    assert used and choice.agent is small and choice.level == ECONOMY
+    assert select.select_with_local_fallback(level=ADVANCED, write=False) == (None, False)
 
 
 def test_d66_read_control_never_drops_required_competence_in_fallback(tmp_path):

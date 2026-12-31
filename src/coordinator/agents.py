@@ -2197,16 +2197,21 @@ class AgentPool:
             # A bounded writing fallback is not a licence to choose a remote
             # subscription, relax a cost requirement, or lower a reviewer's level.
             outside = tuple(a.id for a in self.agents.values() if not a.local or not _free_agent(a))
-            fallback = self.select(
-                level=ECONOMY, write=True, avoid=avoid, exclude=(*exclude, *outside), prefer=prefer,
-                gratuit=gratuit_strict(gratuit)
-            )
-            if fallback is not None and fallback.agent.local and _free_agent(fallback.agent):
-                detail = fallback.reason.replace(f'niveau {LEVELS[fallback.level]} suffisant',
-                                                 f'niveau {LEVELS[fallback.level]} (repli non équivalent)')
-                why = (f'Relais local gratuit : niveau {LEVELS[level]} indisponible, niveau {LEVELS[fallback.level]} '
-                       f'pour une écriture bornée à contrôler ; {detail}')
-                return Choice(fallback.agent, fallback.level, why), True
+            # For an advanced request, try the closest admissible local level first.
+            # Jumping directly to ECONOMY selected tiny models even when a standard
+            # local model was available. This is still a non-equivalent relay;
+            # the original control / proof requirements are unchanged.
+            for lower in range(level - 1, ECONOMY - 1, -1):
+                fallback = self.select(
+                    level=lower, write=True, avoid=avoid, exclude=(*exclude, *outside), prefer=prefer,
+                    gratuit=gratuit_strict(gratuit), strict_level=True
+                )
+                if fallback is not None and fallback.agent.local and _free_agent(fallback.agent):
+                    detail = fallback.reason.replace(f'niveau {LEVELS[fallback.level]} suffisant',
+                                                     f'niveau {LEVELS[fallback.level]} (repli non équivalent)')
+                    why = (f'Relais local gratuit : niveau {LEVELS[level]} indisponible, niveau {LEVELS[fallback.level]} '
+                           f'pour une écriture bornée à contrôler ; {detail}')
+                    return Choice(fallback.agent, fallback.level, why), True
         return None, False
 
     def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit='', strict_level=False):
