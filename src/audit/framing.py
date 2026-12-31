@@ -156,10 +156,24 @@ def cite_files(payload, refs, snapshot):
     """Turn cited paths into immutable references; set aside what cannot be verified."""
     kept, unknown = [], []
     for ref in payload['sources']:
+        # A local model may return "S1 | docs/spec.md" instead of S1.
+        # Recover only a redundant, exact annotation of the existing reference;
+        # never accept a guessed ID, a stale revision or a conflicting path.
+        annotated = re.fullmatch(r'(S[1-9]\d*)\s*\|\s*(.+)', ref.strip())
+        if annotated:
+            key, label = annotated.groups()
+            label = label.strip().replace('\\', '/').removeprefix('./')
+            previous = refs.get(key)
+            pinned = snapshot['revision'] + ':' + label
+            if previous is not None and (label == previous or pinned == previous):
+                kept.append(key)
+            else:
+                unknown.append(ref)
+            continue
         path = ref.strip().replace('\\', '/').removeprefix('./')
         path = path if path in snapshot['files'] else re.sub(r':\d+(-\d+)?$', '', path)
-        if ref in refs:
-            kept.append(ref)
+        if ref.strip() in refs:
+            kept.append(ref.strip())
         elif path in snapshot['files']:
             key = 'F:' + path
             refs[key] = snapshot['revision'] + ':' + path

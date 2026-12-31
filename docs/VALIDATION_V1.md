@@ -721,3 +721,19 @@ Ne pas exécuter des mutations sur tout projet par défaut : choisir les
 contre-épreuves utiles aux exigences et aux risques, conserver le
 résultat dans les preuves du jalon. Cette fonction est un outil de
 qualification local, pas un nouveau mécanisme de revue parallèle.
+
+### Traçabilité de cadrage — références annotées (31/12/2026)
+
+La seconde réponse réelle de cadrage de la caisse comportait des références
+de forme « S1 | docs/EXIGENCES.md » et « S2 | README.md » ; le parseur
+initial les écartait faute d'identifiant strict, laissant le cadrage sans
+source. La normalisation accepte désormais uniquement une annotation
+redondante dont l'identifiant et le chemin (ou la référence complète)
+concordent exactement avec l'index de sources fourni à l'IA et la
+révision actuelle. Un identifiant inconnu, une révision ancienne ou un
+chemin différent reste écarté et signalé. Aucune nouvelle source n'est
+inventée, et la citation ne prouve pas une lecture exhaustive.
+96 tests ciblés de cadrage, sources et alternatives réussis, dont
+contre-exemples de références contradictoires. Le rapport réel antérieur
+reste inchangé ; cette correction sera à démontrer lors d'un nouveau
+cadrage utile, pas en répétant inutilement la mission de recette.

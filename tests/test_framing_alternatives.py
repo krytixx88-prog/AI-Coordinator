@@ -124,3 +124,25 @@ def test_advisory_instructions_do_not_force_extra_calls_at_context_boundary(tmp_
             snapshot=snapshot, method=method, compact_rules=True,
             max_input_chars=boundary, chunk_sources=True)
     assert len(calls) == 1 and 'chunk' not in calls[0][1] and calls[0][0] <= boundary
+
+
+def test_annotated_source_ids_preserve_exact_existing_reference_but_not_conflicts(tmp_path):
+    store = Store(tmp_path / 'c.db')
+    pid = store.add_project('P', 'repo', 'developpement')
+    refs={'abc:docs/EXIGENCES.md': 'Contrat 32 caractères.',
+          'abc:README.md': 'Description.', 'inventaire local': 'Fichiers connus.'}
+    def provider(rules, data):
+        p={f: [] for f in set(Store.FRAMING_FIELDS) | {'proposal', 'critique', 'choices', 'coverage', 'etapes'}}
+        p.update(objective='Construire', lots=['Travail.'],
+                 sources=['S1 | docs/EXIGENCES.md', 'S2 | abc:README.md', 'S3 | inventaire local',
+                          'S1 | README.md', 'S2 | old:README.md', 'S999 | docs/EXIGENCES.md',
+                          'S2 | docs/EXIGENCES.md'])
+        return json.dumps(p)
+    analyze(store, pid, 'Respecter les exigences du projet.', refs, [], provider,
+            snapshot={'revision':'abc','files':{'docs/EXIGENCES.md':'x','README.md':'y'},'absent':[]},
+            compact_rules=True)
+    p=store.framings(pid)[0]['payload']
+    assert p['sources']==list(refs)
+    inconnu=[a for a in p['assumptions'] if 'Source citée introuvable' in a]
+    assert len(inconnu)==4 and any('S999' in a for a in inconnu)
+    assert not any('S1 | docs/EXIGENCES.md' in a for a in inconnu)
