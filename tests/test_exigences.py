@@ -657,3 +657,35 @@ def test_equivalent_explicit_comparator_and_decimal_stay_single_call():
 
     lecture = x.lire([e], [], demander)
     assert len(calls) == 1 and not lecture['a_classer']
+
+
+def test_distinct_conflicts_between_same_sources_keep_each_ground():
+    e = [{'source': 'A.md', 'ligne': 5}, {'source': 'B.md', 'ligne': 8}]
+    one = 'R1 impose 30 m, R2 impose 45 m.'
+    two = 'R1 impose aussi une confirmation, R2 la supprime.'
+    generic = 'R1 contredit R2.'
+    shown = x.en_clair([generic, one, two, one, generic], e, {})
+    assert shown[0] is None
+    assert '30 m' in shown[1] and '45 m' in shown[1]
+    assert 'confirmation' in shown[2]
+    assert shown[3:] == [None, None]
+
+
+def test_same_conflict_with_different_arbitration_evidence_does_not_disappear():
+    elements = [*lu('La confirmation reste obligatoire.'),
+                *x.enonces('B.md', 'La confirmation devient facultative.', 'exigences')]
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Confirmer.'}]
+
+    def demander(regles, donnees, schema, fort):
+        payload = rep(rattachees=[('M1', 'R1-R2')])
+        constat = 'R1 exige une confirmation mais R2 la rend facultative.'
+        payload['contradictions'] = [
+            {'ids': 'R1-R2', 'constat': constat, 'nature': 'evolution', 'conseil': ''},
+            {'ids': 'R1-R2', 'constat': constat, 'nature': 'arbitrage', 'conseil': 'Vérifier la décision approuvée.'},
+        ]
+        return payload
+
+    lecture = x.lire(elements, items, demander)
+    assert [c['nature'] for c in lecture['contradictions']] == ['evolution', 'arbitrage']
+    assert lecture['contradictions'][1]['conseil'] == 'Vérifier la décision approuvée.'
+    assert any('Contradiction dans vos documents' in n for n in x.notes(lecture))

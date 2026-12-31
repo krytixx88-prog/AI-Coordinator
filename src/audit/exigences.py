@@ -452,7 +452,7 @@ def suspects(nouveaux, dits, limite=20):
     return [(ref, d) for _, ref, d in sorted(trouves, key=lambda t: -t[0])[:limite]]
 
 
-def en_clair(constats, elements, connus):
+def en_clair(constats, elements, connus, metadonnees=None):
     """The same findings without internal codes: each one names the document and line, or the text of the reference. Repeats are dropped."""
     par_code = {f'R{n}': f'{e["source"].split("/")[-1]} (ligne {e["ligne"]})' for n, e in enumerate(elements, 1)}
 
@@ -462,13 +462,30 @@ def en_clair(constats, elements, connus):
         if code in par_code:
             return par_code[code]
         return code if not texte else 'le référentiel' if deja else f'le référentiel (« {" ".join(texte.split(" [")[0].split()[:9])}… »)'
-    sortie, vus = [], []
-    for constat in constats:
-        codes = frozenset(re.findall(r'@e\d+|\b[RM]\d+\b', constat))
-        if codes and codes in vus:
+    sortie, vus, generiques, detailles = [], set(), {}, set()
+    motif = r'@e\d+|\b[RM]\d+\b'
+    for index, constat in enumerate(constats):
+        contexte = metadonnees[index] if metadonnees is not None else None
+        codes = frozenset(re.findall(motif, constat))
+        signature = (' '.join(constat.split()), contexte)
+        paire = (codes, contexte)
+        residual = ' '.join(re.sub(r'[^\w]+', ' ', re.sub(motif, '', constat)).casefold().split())
+        generic = bool(codes) and residual in (
+            'contredit', 'contredisent', 'se contredisent', 'et se contredisent',
+            'est en contradiction avec', 'et sont en contradiction', 'contradicts', 'contradict')
+        if signature in vus or generic and (paire in generiques or paire in detailles):
             sortie.append(None)
             continue
-        vus.append(codes)
+        vus.add(signature)
+        if generic:
+            generiques[paire] = len(sortie)
+        elif codes:
+            # A bare « R1 contradicts R2 » adds nothing to a detailed
+            # statement. Two different grounds or arbitration conclusions
+            # concerning the same pair are not duplicates.
+            if paire in generiques:
+                sortie[generiques.pop(paire)] = None
+            detailles.add(paire)
         dits = set()
         clair = re.sub(r'@e\d+|\b[RM]\d+\b', lambda m: nom(m[0], dits), constat)
         sortie.append(re.sub(r'(^|\. )le référentiel', r'\1Le référentiel', clair))
@@ -556,7 +573,9 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
                 registre[cle_]['aussi'] = autres
     for e in elements:
         registre[e['cle']] |= {k: e[k] for k in ('cle', 'source', 'ligne', 'section', 'phase', 'texte', 'revision', 'oid', 'empreinte') if k in e}
-    clairs = en_clair([c['constat'] for c in contradictions], elements, {**connus, **{k: n['texte'] for k, n in nouveaux.items()}})
+    meta = [(tuple(sorted(set(c['cles']))), c['nature'], c['conseil']) for c in contradictions]
+    clairs = en_clair([c['constat'] for c in contradictions], elements,
+                      {**connus, **{k: n['texte'] for k, n in nouveaux.items()}}, meta)
     contradictions = [c | {'constat': clair} for c, clair in zip(contradictions, clairs) if clair]
     return {'registre': {e['cle']: registre[e['cle']] for e in elements}, 'nouveaux': nouveaux, 'contradictions': contradictions,
             'appels': appels, 'relus': len(a_revoir), 'a_classer': len(restes)}

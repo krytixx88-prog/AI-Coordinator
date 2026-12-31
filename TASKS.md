@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N87 : D65/S3, ne pas effacer un arbitrage distinct entre les mêmes sources
+
+- La déduplication des contradictions se faisait sur la seule paire de codes : elle masquait un second motif (limite puis confirmation, par exemple), ou une conclusion d'arbitrage divergente d'un constat d'évolution. Conserver les motifs, natures et conseils distincts même pour les mêmes sources ; retirer les doublons exacts et le renvoi générique déjà couvert par un constat détaillé, quel que soit leur ordre. Les sources continuent d'être nommées en clair. Aucun nouveau choix utilisateur inventé ni changement de décision historique.
+- **2/2 contre-exemples**, **379 identifiants comparés**, 374→376 réussites, 5→3 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense.
+
 ## Nuit 31 décembre — lot P0-N86 : D65, contrôler également les qualifications numériques explicites
 
 - Ne pas considérer 30 comme le même engagement si l'unité ou le signe explicite change (m/kg, V/A, −5/5 °C), ou si deux comparateurs symboliques s'opposent (≤/≥). Compléter le contrôle de N85 uniquement sur les unités techniques explicites reconnues et les valeurs comparables dans les énoncés ; accepter les graphies équivalentes (virgule/point, <=/≤, signe plus implicite). Les propositions encore non étayées restent à classer avec les mots exacts de leur source, pas de troisième appel. Ni conversion ni interprétation générale des unités/conditions textuelles revendiquée.
