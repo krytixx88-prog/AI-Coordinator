@@ -330,6 +330,11 @@ def merge_reports(
                 group_issues.append(f'junit_outcome_mismatch:{outcome}')
         if assigned_files and len(nodeids_map) == 0:
             group_issues.append('empty_group_report')
+        incomplete_nodeids = executed.get('incomplete_nodeids', [])
+        if not isinstance(incomplete_nodeids, list) or not all(isinstance(n, str) for n in incomplete_nodeids):
+            group_issues.append('invalid_incomplete_nodeids')
+        elif incomplete_nodeids:
+            group_issues.append(f'incomplete_nodeids:{len(incomplete_nodeids)}')
         if executed.get('collection_errors'):
             group_issues.append(f"collection_errors:{len(executed['collection_errors'])}")
 

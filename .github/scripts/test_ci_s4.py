@@ -250,6 +250,40 @@ class NodeidHelperTests(unittest.TestCase):
         self.assertEqual(payload['nodeid_count'], 2)
 
 
+    def _partial_recorder(self, phases, *, started=True, expected='unknown'):
+        rec = pytest_nodeid_helper.RunRecorder()
+        nid = 'test_a.py::test_partial'
+        if started:
+            rec.record_start(nid)
+        for when, outcome in phases:
+            rec.record_report(nid, when, outcome, 0.1)
+        payload = rec.build_payload(group='shard-1', exit_code=0, pytest_s=1.0)
+        self.assertIn(nid, payload['incomplete_nodeids'])
+        self.assertEqual(payload['nodeids'][nid]['outcome'], expected)
+        self.assertEqual(payload['outcomes']['passed'], 0)
+
+    def test_setup_only_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed')])
+
+    def test_started_without_reports_is_not_lost(self):
+        self._partial_recorder([])
+
+    def test_teardown_only_is_not_a_passing_test(self):
+        self._partial_recorder([('teardown', 'passed')])
+
+    def test_call_pass_without_teardown_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'passed')])
+
+    def test_call_without_start_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'passed'), ('teardown', 'passed')], started=False)
+
+    def test_unrecognized_call_outcome_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'unexpected'), ('teardown', 'passed')])
+
+    def test_known_failure_survives_partial_execution(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'failed')], expected='failed')
+
+
 class MergeJunitTests(unittest.TestCase):
     def _build_fixture(self, tmp: Path, *, timing_source: str = 'github_api_created_at'):
         manifest = {
@@ -335,6 +369,20 @@ class MergeJunitTests(unittest.TestCase):
                 'test_iso.py': 1.5,
                 'tests/test_s1.py': 5.0,
             })
+
+    def test_explicit_partial_execution_invalidates_matching_junit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            artifact = g2 / 'executed-shard-1.json'
+            data = json.loads(artifact.read_text())
+            data['incomplete_nodeids'] = ['tests/test_s1.py::test_b']
+            artifact.write_text(json.dumps(data))
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertTrue(any('incomplete_nodeids' in issue for issue in summary['incomplete_reports']))
 
     def test_detects_missing_report_and_missing_nodeid(self):
         with tempfile.TemporaryDirectory() as tmp:

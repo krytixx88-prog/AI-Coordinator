@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N60 : S4, aucune réussite de test inventée à partir d'une exécution interrompue
+
+- Huit contre-exemples : début sans rapport, setup seul, teardown seul, appel réussi sans teardown ou départ, issue inconnue, échec partiel conservé, JUnit cohérent en apparence mais exécution explicitement incomplète. Le collecteur de preuve conserve tous les identifiants démarrés, distingue les résultats connus des cas inconnus, enregistre les incomplets et ne compte un succès qu'après les phases attestées. Le consolidateur garde la cause et refuse une couverture intégrale ou une relance ciblée fondée sur une preuve partielle. Aucun changement de workflow/configuration ni de politique.
+- **8/8 ciblés** (0 avant), **125 identifiants comparés**, 117→125 réussites, zéro divergence restante. Essai pytest réel Linux avec 5 cas témoins : 1 réussite, 1 échec, 2 erreurs, 1 ignoré, aucun incomplet, identifiants JUnit concordants ; erreurs injectées intentionnellement. Windows à grouper après nº123.
+
 ## Nuit 31 décembre — lot P0-N59 : S4, la réussite distante requiert les stages de preuve réellement terminés
 
 - Dix contre-exemples : plan absent, test non exécuté/ignoré/mal attribué ou dupliqué, collecte de référence absente/dupliquée, fusion pas réellement terminée, rapport du groupe ou consolidé non publié. Un job vert ne suffit plus : une seule étape exacte du plan et son export, un test terminé par groupe matriciel unique et son export, exactement une collecte de référence réussie (les autres peuvent être ignorées volontairement), fusion de couverture et rapport final terminés. Réutilise les métadonnées GET existantes, aucune extension de droits, relance ni accès externe supplémentaire.

@@ -84,6 +84,7 @@ class RunRecorder:
         self.start_counts: dict[str, int] = {}
         self.duplicate_nodeids: list[str] = []
         self.collection_errors: list[str] = []
+        self.invalid_reports: set[str] = set()
 
     def record_start(self, raw_nodeid: str) -> None:
         # A collected item starts once; subtests can emit multiple call reports
@@ -96,7 +97,11 @@ class RunRecorder:
 
     def record_report(self, raw_nodeid: str, when: str, outcome: str, duration_s: float) -> None:
         nid = normalize_nodeid(raw_nodeid)
-        entry = self.entries.setdefault(nid, {'outcome': None, 'duration_s': 0.0})
+        entry = self.entries.setdefault(nid, {'outcome': None, 'duration_s': 0.0, 'phases': set()})
+        if when not in ('setup', 'call', 'teardown') or outcome not in ('passed', 'failed', 'skipped'):
+            self.invalid_reports.add(nid)
+            return
+        entry['phases'].add(when)
         entry['duration_s'] = round(entry['duration_s'] + max(0.0, float(duration_s or 0.0)), 6)
 
         if when == 'setup':
@@ -119,19 +124,26 @@ class RunRecorder:
     def build_payload(self, *, group: str, exit_code: int, pytest_s: float) -> dict:
         outcomes = {'passed': 0, 'failed': 0, 'errors': 0, 'skipped': 0}
         clean_entries: dict[str, dict] = {}
-        for nid in sorted(self.entries):
-            raw_outcome = self.entries[nid]['outcome'] or 'passed'
+        incomplete: list[str] = []
+        for nid in sorted(set(self.entries) | set(self.start_counts)):
+            entry = self.entries.get(nid, {})
+            raw = entry.get('outcome')
+            phases = entry.get('phases', set())
+            complete = (nid in self.start_counts and nid not in self.invalid_reports
+                        and raw is not None and 'setup' in phases and 'teardown' in phases
+                        and (raw != 'passed' or 'call' in phases))
+            if not complete:
+                incomplete.append(nid)
+            # Known failure, error or skip survives interrupted execution.
+            # Success, however, requires an actual completed test.
+            raw_outcome = raw if raw in ('failed', 'error', 'skipped') or complete else 'unknown'
             if raw_outcome == 'error':
                 outcomes['errors'] += 1
-            elif raw_outcome == 'failed':
-                outcomes['failed'] += 1
-            elif raw_outcome == 'skipped':
-                outcomes['skipped'] += 1
-            else:
-                outcomes['passed'] += 1
+            elif raw_outcome in outcomes:
+                outcomes[raw_outcome] += 1
             clean_entries[nid] = {
                 'outcome': raw_outcome,
-                'duration_s': round(self.entries[nid]['duration_s'], 6),
+                'duration_s': round(entry.get('duration_s', 0.0), 6),
             }
         total = len(clean_entries)
         return {
@@ -142,6 +154,7 @@ class RunRecorder:
             'outcomes': outcomes,
             'nodeids': clean_entries,
             'duplicate_nodeids': sorted(set(self.duplicate_nodeids)),
+            'incomplete_nodeids': incomplete,
             'collection_errors': sorted(set(self.collection_errors)),
             'exit_code': int(exit_code),
             'pytest_s': round(max(0.0, pytest_s), 3),
