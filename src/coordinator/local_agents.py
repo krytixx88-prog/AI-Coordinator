@@ -537,7 +537,7 @@ class OllamaAgent(Agent):
 
             return ''
 
-        forbidden = {'.git', '.env', '.venv', 'node_modules', 'vendor', 'dist', 'build',
+        forbidden = {'.git', '.env', '.venv', '.gradle', '.idea', '.kotlin', 'node_modules', 'vendor', 'dist', 'build',
 
                      '__pycache__', 'secrets', 'quarantaine'}
 
@@ -545,13 +545,13 @@ class OllamaAgent(Agent):
 
                     '.ps1', '.js', '.ts', '.tsx', '.jsx', '.rs', '.go', '.java',
 
-                    '.c', '.cc', '.cpp', '.h', '.hpp', '.csv', '.tsv'}
+                    '.c', '.cc', '.cpp', '.h', '.hpp', '.csv', '.tsv', '.kt', '.kts', '.gradle', '.xml'}
 
         # A sentence-ending dot is punctuation, not a second file extension.
         # Preserve mention order so the limited context never randomly drops the first file.
         mentions = re.finditer(
             r"""(?P<quote>["'])(?P<table>[^"'\r\n]+?\.(?:csv|tsv))(?P=quote)|"""
-            r'(?P<plain>(?<![\w.-])(?:[\w.-]+[\\/])*[\w.-]+\.(?:py|md|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx|rs|go|java|c|cc|cpp|h|hpp|csv|tsv)(?![\w-]|\.[\w.-]))',
+            r'(?P<plain>(?<![\w.-])(?:[\w.-]+[\\/])*[\w.-]+\.(?:py|md|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx|rs|go|java|c|cc|cpp|h|hpp|csv|tsv|kt|kts|gradle|xml)(?![\w-]|\.[\w.-]))',
             prompt, re.I)
         mentioned = dict.fromkeys(match.group('table') or match.group('plain') for match in mentions)
 

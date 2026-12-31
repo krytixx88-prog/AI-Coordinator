@@ -710,3 +710,35 @@ def test_classer_contradiction_must_cite_statement_or_explicit_comparison_in_bat
     else:
         with pytest.raises(AgentError, match='Contradiction hors des sources du lot'):
             classifier('Règles', data, exigences.SCHEMA, False)
+
+
+def test_ollama_reads_explicit_android_sources_and_manifests(tmp_path):
+    files = {
+        "app/src/main/Total.kt": "fun total(values: List<Int>) = values.sum()",
+        "app/build.gradle.kts": "android { compileSdk = 35 }",
+        "app/src/main/AndroidManifest.xml": '<manifest package="example.demo"/>',
+    }
+    for name, content in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    prompt = "Lis app/src/main/Total.kt, app/build.gradle.kts et app/src/main/AndroidManifest.xml."
+    context = OllamaAgent._bounded_context(tmp_path, prompt)
+    assert all(f"### {name}\n{content}" in context for name, content in files.items())
+
+
+def test_ollama_android_files_respect_scope_and_exclude_local_build_caches(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (tmp_path / "other.kt").write_text("EXTERNE", encoding="utf-8")
+    for folder in (".gradle", ".idea", ".kotlin", "build"):
+        target = root / folder
+        target.mkdir()
+        (target / "secret.xml").write_text("CACHE_PRIVE", encoding="utf-8")
+    (root / "script.gradle").write_text("plugins { id 'java' }", encoding="utf-8")
+    (root / "script.gradle.bak").write_text("FAUX_SCRIPT", encoding="utf-8")
+    context = OllamaAgent._bounded_context(
+        root, "Lis ../other.kt .gradle/secret.xml .idea/secret.xml .kotlin/secret.xml "
+              "build/secret.xml script.gradle et script.gradle.bak.")
+    assert "plugins { id 'java' }" in context
+    assert "EXTERNE" not in context and "CACHE_PRIVE" not in context and "FAUX_SCRIPT" not in context
