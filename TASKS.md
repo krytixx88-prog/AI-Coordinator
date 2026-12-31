@@ -1,5 +1,27 @@
 # Suivi
 
+## Bilan du développement nocturne P0 — 31 décembre 2026, 04 h 55
+
+Branche isolée `fix/nuit-p0-20261230`. **94 lots successifs, 549 nouveaux cas vérifiés**, 94 commits de lots. Dernière révision de code vérifiée sur GitHub : `1b8fbbaa8cd3ed4b9a20861c2313956ce0ec0220` (N94, arbre `ffc670748ad3361874400644e712f28c18a196a6`). Le présent bilan ne modifie que la documentation. Aucun frais engagé, aucun appel réel à un fournisseur IA, aucun changement de workflow/configuration, aucune fusion ni installation.
+
+### Corrections et preuves
+
+- D65/D68/S3 : contrôle de la couverture et du contenu exacts des exigences, contexte documentaire et alternatives préservés, ambiguïtés/relevés non établis signalés, reprises partielles sans répétition des preuves établies, attribution et comptabilisation des appels, même rejetés. La validation métier réelle des décisions et du corpus témoin 127/127 reste à faire.
+- S4/autocorrection : rapprochement individuel des tests collectés/exécutés et de leur état, trace CI liée à la révision et à la tentative, distinction échec nouveau/environnement/absence de preuve, repli et reprise ciblés, arrêt des répétitions stériles ; ne pas présenter un contrôle sans preuve comme réussi.
+- D66/S5 : respecter niveau de contrôle, budget et coût autorisés, même en repli ; conserver les preuves par version, expliquer les limites et les états dans l'interface. Les capacités des IA réelles ne sont pas démontrées par des agents simulés.
+
+**Windows nº131, recontrôle final ciblé sur N94 : 189/189**, zéro échec, erreur ou ignoré, couverture exacte `complete_coverage=True`, `junit_count_matches=True`, identité CI du SHA et de la tentative 1 vérifiée. Un runner Windows 2022, deux suites modifiées depuis N90 (`test_method.py`, `test_gui_coordination.py`), job rapport 163758646627, 466,0 s au total, 394,438 s pytest, 427,551 s job. Le scénario auparavant arrivé à la borne d'attente et resté en cours réussit (45,11 s pour son appel lors de ce passage). Ce résultat confirme le rétablissement du scénario, non une preuve rétrospective de sa cause intégrale. [Rapport Windows nº131](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52894911760).
+
+Sur la nuit : **21 exécutions Windows ciblées complètement vertes, 8 386 passages de tests réussis** (tests réexécutés comptés, pas 8 386 cas uniques). Exécutions nº107–117, 119–123, 125–128 et 131. Les échecs nº118 et nº124 ont été corrigés puis recontrôlés, nº129 est rétabli dans nº130 et l'unique échec nº130 dans nº131. Les preuves datées figurent dans les lots ci-dessous.
+
+Contrôle cumulé Linux N92 : 1 611 identifiants, 1 546 réussites, 52 échecs et 11 erreurs identiques au dernier état Linux connu par identifiant, 2 ignorés ; aucun écart négatif nouveau. Comparatif N94 : 390 identifiants, 350→351 réussites, 40→39 échecs connus Linux, aucun autre écart. Cela ne remplace pas le banc natif.
+
+### Suite recommandée et limites
+
+- La suite globale Windows à quatre runners n'a pas été lancée : la limite de validations ciblées et le risque de consommation imposent un accord explicite, ou une qualification complète locale sur le PC. Ne pas assimiler la preuve ciblée à une suite globale verte.
+- Banc MXC natif Windows 11 prévu à 08 h ; IA réelles et parcours d'usage, témoin 127/127 et G3 restent à qualifier. S1b (accord global) nécessite les prérequis S4 et cadrage ; S2 dépend de G3. Aucun élargissement ni nouveau chantier.
+- `developpement` `505c861251943c50a9b799b96e519b13630ad7cf`, `main` `09406bdaa52a1cde00af3789cf4511e72235d21a` et branche G3 `50c7c776c68d0176b182296783392c1d164bb680` vérifiées inchangées à 04 h 55. La candidate demeure isolée ; attendre les preuves et l'arbitrage d'intégration.
+
 ## Nuit 31 décembre — lot P0-N94 : qualification Windows, attendre réellement le worker des tests de mission
 
 - Windows nº130, N90 c4dfcf6474b1108902e5bb5da8fb7c310effb2eb : **501/502**, couverture exacte 502/502 et identité CI vérifiée. Le défaut d'affichage nº129 est corrigé : son test a réussi. Le seul échec est test_an_empty_folder_without_git_becomes_a_tested_project : worker toujours running à join(60), mission commencée, lot confié à l'agent simulé ; aucun défaut fonctionnel terminé constaté. Le runner entier a duré 553,6 s (pytest 455,73 s, job 496,171 s), nettement plus lent que nº129. Délai de synchronisation du test suspecté, pas une cause produit définitivement démontrée.
