@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N27 : S4, comparer chaque résultat JUnit à son identité réelle
+
+- Cinq contre-exemples : un résultat JUnit pouvait appartenir à un autre test que l'entrée du recorder, y compris inversion succès/échec avec compteurs identiques ; identifiant absent, étranger, dupliqué ou propriété ambiguë n'empêchaient pas le verdict de couverture.
+- Faire émettre par le collecteur existant la propriété JUnit portant le nodeid canonique exact (sans reconstruire à partir de classname/name). Le consolidateur compare identité, multiplicité et résultat à la carte d'exécution. En cas d'écart, refuser une preuve complète et la relance ciblée ; préserver le rapport des faits et les compteurs. Les anciens XML dépourvus de cette propriété ne prouvent pas cette comparaison et nécessitent une nouvelle mesure si elle est indispensable. Aucun changement de workflow, d'accès ou d'isolation.
+- **32/32 contrôles** du banc S4 (27/32 avant) ; **73/73 identifiants réels** du dépôt par collecteur, recorder, JUnit et consolidateur sur Linux, zéro échec/erreur/ignoré. Mini-pipeline avec classe unittest, paramètres distincts et témoin ignoré : 4/4 couverts avant/après, échec semé identifié exactement puis corrigé (2→3 réussis, un ignoré conservé). Test stdlib exact du job de plan également réussi. Aucun appel IA ; qualification Windows à réaliser avec le nouveau format et le lot N25–N27.
+
 ## Nuit 31 décembre — lot P0-N26 : S4, confronter le contenu et l'identité des artefacts
 
 - Huit contre-exemples sur le consolidateur S4 : les doublons dans la collecte réelle étaient masqués par le passage à un ensemble ; compteur discordant, mode/groupe de référence étranger, groupe d'exécution ou de chronométrage étranger, compte d'exécution incorrect et verdict d'exécution/chronométrage absent pouvaient produire un rapport entièrement couvert et réussi.

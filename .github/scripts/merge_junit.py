@@ -13,6 +13,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from pytest_nodeid_helper import JUNIT_NODEID_PROPERTY
+
 MAX_REPORT_BYTES = 64_000_000
 JUNIT_NAME_RE = re.compile(r'^junit-(.+)\.xml$')
 EXECUTED_NAME_RE = re.compile(r'^executed-(.+)\.json$')
@@ -21,6 +23,17 @@ TIMING_NAME_RE = re.compile(r'^timing-(.+)\.json$')
 
 def _nodeid_to_file(nodeid: str) -> str:
     return nodeid.split('::', 1)[0].replace('\\', '/').removeprefix('./')
+
+
+def _case_outcome(case: ET.Element) -> str:
+    tags = {child.tag for child in case}
+    if 'error' in tags:
+        return 'error'
+    if 'failure' in tags:
+        return 'failed'
+    if 'skipped' in tags:
+        return 'skipped'
+    return 'passed'
 
 
 def _parse_junit_file(path: Path) -> tuple[list[ET.Element], dict]:
@@ -33,15 +46,8 @@ def _parse_junit_file(path: Path) -> tuple[list[ET.Element], dict]:
     counts = {'tests': 0, 'passed': 0, 'failed': 0, 'errors': 0, 'skipped': 0, 'time_s': 0.0}
     for case in cases:
         counts['tests'] += 1
-        tags = {child.tag for child in case}
-        if 'error' in tags:
-            counts['errors'] += 1
-        elif 'failure' in tags:
-            counts['failed'] += 1
-        elif 'skipped' in tags:
-            counts['skipped'] += 1
-        else:
-            counts['passed'] += 1
+        outcome = _case_outcome(case)
+        counts['errors' if outcome == 'error' else outcome] += 1
         try:
             dur = max(0.0, float(case.get('time') or 0.0))
         except ValueError:
@@ -295,6 +301,25 @@ def merge_reports(
         for dup in executed.get('duplicate_nodeids') or []:
             if isinstance(dup, str):
                 duplicate_nodeids.add(dup)
+
+        junit_ids = {}
+        for case in cases:
+            props = [prop.get('value') for prop in case.findall('properties/property')
+                     if prop.get('name') == JUNIT_NODEID_PROPERTY]
+            if len(props) != 1 or not props[0]:
+                group_issues.append('missing_or_ambiguous_junit_nodeid')
+                continue
+            nid = props[0]
+            if nid in junit_ids:
+                group_issues.append('duplicate_junit_nodeid:' + nid)
+                continue
+            junit_ids[nid] = _case_outcome(case)
+        if set(junit_ids) != set(nodeids_map):
+            group_issues.append('junit_nodeid_set_mismatch')
+        for nid, outcome in junit_ids.items():
+            meta = nodeids_map.get(nid)
+            if isinstance(meta, dict) and meta.get('outcome') != outcome:
+                group_issues.append('junit_nodeid_outcome_mismatch:' + nid)
 
         total_executed_unique += len(nodeids_map)
         if junit_counts['tests'] != len(nodeids_map):

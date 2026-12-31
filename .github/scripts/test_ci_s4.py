@@ -26,6 +26,9 @@ def _write_junit(path: Path, cases: list[tuple[str, str, str]]) -> None:
     suite = ET.Element('testsuite', {'name': 'pytest', 'tests': str(len(cases))})
     for classname, name, status in cases:
         tc = ET.SubElement(suite, 'testcase', {'classname': classname, 'name': name, 'time': '0.1'})
+        props = ET.SubElement(tc, 'properties')
+        ET.SubElement(props, 'property', {'name': 'ai_coordinator_nodeid',
+                                         'value': classname.replace('.', '/') + '.py::' + name})
         if status == 'failed':
             ET.SubElement(tc, 'failure', {'message': 'boom'}).text = 'assert False'
         elif status == 'error':
@@ -486,6 +489,59 @@ class MergeJunitTests(unittest.TestCase):
 
     def test_missing_timing_verdict_is_not_a_success(self):
         self._contradictory_artifact('timing-shard-1.json', {'pytest_exit_code': None})
+
+    def test_junit_failure_must_match_exact_execution_nodeid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', 'passed'),
+                ('tests.test_s1', 'test_b', 'failed'),
+            ])
+            _write_executed(g2 / 'executed-shard-1.json', 'shard-1', {
+                'tests/test_s1.py::test_a[1.2]': {'outcome': 'failed', 'duration_s': 2.0},
+                'tests/test_s1.py::test_b': {'outcome': 'passed', 'duration_s': 3.0},
+            }, exit_code=1)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=1)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+
+    def _invalid_xml_nodeid(self, mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            xml_path = g2 / 'junit-shard-1.xml'
+            tree = ET.parse(xml_path)
+            cases = list(tree.iter('testcase'))
+            prop = cases[1].find('properties/property')
+            if mode == 'missing':
+                cases[1].remove(cases[1].find('properties'))
+            elif mode == 'duplicate':
+                prop.set('value', cases[0].find('properties/property').get('value'))
+            elif mode == 'unexpected':
+                prop.set('value', 'tests/test_s1.py::test_other')
+            elif mode == 'multiple':
+                ET.SubElement(cases[1].find('properties'), 'property',
+                              {'name': 'ai_coordinator_nodeid', 'value': 'tests/test_s1.py::test_other'})
+            tree.write(xml_path, encoding='utf-8')
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+
+    def test_missing_junit_identity_does_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('missing')
+
+    def test_duplicate_junit_identity_does_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('duplicate')
+
+    def test_unexpected_junit_identity_does_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('unexpected')
+
+    def test_multiple_junit_identity_properties_do_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('multiple')
 
 
 class WorkflowInvariantsTests(unittest.TestCase):

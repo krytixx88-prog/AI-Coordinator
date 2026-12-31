@@ -10,6 +10,8 @@ import sys
 import time
 from pathlib import Path
 
+JUNIT_NODEID_PROPERTY = 'ai_coordinator_nodeid'
+
 OUTCOME_PRIORITY = {
     'passed': 1,
     'skipped': 2,
@@ -185,6 +187,10 @@ def _run_tests(args: argparse.Namespace) -> int:
     recorder = RunRecorder()
 
     class _Plugin:
+        def pytest_collection_modifyitems(self, items) -> None:
+            for item in items:
+                item.user_properties.append((JUNIT_NODEID_PROPERTY, normalize_nodeid(item.nodeid)))
+
         def pytest_runtest_logstart(self, nodeid, location) -> None:
             recorder.record_start(nodeid)
 
