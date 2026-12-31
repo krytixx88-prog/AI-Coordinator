@@ -64,3 +64,19 @@ def test_table_with_redacted_secret_is_not_presented_as_complete(tmp_path):
     context = OllamaAgent._bounded_context(tmp_path, "Lis source.csv.")
     assert "NON TRANSMIS" in context
     assert secret not in context and "RESULTAT;" not in context
+
+
+def test_local_table_context_supplies_exact_deterministic_totals(tmp_path):
+    (tmp_path / "source.csv").write_text("nom;q;p\nA;2;125\nB;3;250\nC;1;900\n", encoding="utf-8")
+    (tmp_path / "source.tsv").write_text("nom\tq\tp\nD\t4\t75\nE\t2\t600\n", encoding="utf-8")
+    context = OllamaAgent._bounded_context(tmp_path, "Lis source.csv et source.tsv : q * p.")
+    assert '"q * p":"1900"' in context and '"q * p":"1500"' in context
+    assert '"q * p":"3400"' in context
+    assert '"lignes":5' in context and '"q":"12"' in context
+
+
+def test_no_combined_fact_when_one_named_file_was_omitted(tmp_path):
+    (tmp_path / "source.csv").write_text("nom;q;p\nA;2;125\n", encoding="utf-8")
+    (tmp_path / "source.tsv").write_text("nom\tq\tp\n" + "B\t2\t3\n" * 1000, encoding="utf-8")
+    context = OllamaAgent._bounded_context(tmp_path, "Lis source.csv et source.tsv : q * p.")
+    assert "NON TRANSMIS" in context and "Cumul arithm" not in context
