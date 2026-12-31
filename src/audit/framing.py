@@ -1170,7 +1170,21 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         if 'offered_tools' in synth_request:
             synth_rules += '\n tools: list T-id | utiliser|proposer|écarter | reason; use only offered validated tools.'
         synth_data = json.dumps(synth_request, ensure_ascii=False)
-        if len(synth_rules) + len(synth_data) > target_chars:
+        # The chunk size is the small initial context. Consolidation may use
+        # a larger *already supported* local window, without discarding notes
+        # or re-reading successful chunks. An explicit caller cap stays strict.
+        def fits_synthesis(candidate_rules):
+            if len(candidate_rules) + len(synth_data) <= target_chars:
+                return True
+            check = getattr(provider, 'can_fit_synthesis', None)
+            if max_input_chars is not None or not callable(check):
+                return False
+            try:
+                return check(candidate_rules, synth_data, schema) is True
+            except (OSError, ValueError, TypeError):
+                return False
+
+        if not fits_synthesis(synth_rules):
             # Never crop a verified list or the durable reference just to buy a
             # synthesis. Unknown evidence stays unknown, not an accepted plan.
             reason = ('référentiel ou preuves nécessaires hors budget de synthèse'
@@ -1179,7 +1193,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks), reason=reason)
         if snapshot is not None:
             extra = (CONTESTATION_RULES if method and method.get('items') else '') + COMPARISON_RULES
-            if len(synth_rules) + len(synth_data) + len(extra) <= target_chars:
+            if fits_synthesis(synth_rules + extra):
                 synth_rules += extra
         try:
             final_payload = _clean_snapshot_lists(_send(synth_rules, synth_data, schema))
@@ -1212,6 +1226,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             _notify_rejected('incomplete_synthesis_notes', last_raw)
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
                                          reason='synthèse non exhaustive ou redondante : ' + ', '.join(sorted(set(gaps))))
+        if len(synth_rules) + len(synth_data) > target_chars:
+            local_notes.append('Synthèse réalisée dans un contexte local adapté, sans relire les lots.')
         final_payload['assumptions'] = _dedupe_lines([*local_notes, *final_payload['assumptions']])
         if not missing and not final_payload['missing_sources']:
             completed_checkpoint = checkpoint

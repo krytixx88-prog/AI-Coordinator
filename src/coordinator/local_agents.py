@@ -351,6 +351,22 @@ class OllamaAgent(Agent):
 
 
 
+    def read_prompt_fits(self, prompt, schema=None):
+        """Check the exact read envelope, including system rules and schema.
+
+        The base context is an initial estimate, not the hardware ceiling.
+        No inference or change to the model's real context policy is needed.
+        """
+        from ai_provider import estimate_tokens
+
+        prompt = redact_secrets(prompt)
+        schema_tokens = estimate_tokens(json.dumps(schema, ensure_ascii=False)) if schema else 0
+        prompt_tokens = estimate_tokens(self.JSON_SYSTEM_RULES) + estimate_tokens(prompt)
+        plan = self._context_plan(self.model, self._hardware_profile(), READ,
+                                  prompt_tokens=prompt_tokens, schema_tokens=schema_tokens)
+        return (prompt_tokens <= plan['max_input_tokens']
+                and len(prompt) + len(self.JSON_SYSTEM_RULES) <= plan['max_input_chars'])
+
     def write_prompt_limit(self, prompt, schema=None):
         """Use exactly the adaptive plan of _run before the JSON patch call.
 

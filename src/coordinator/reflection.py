@@ -314,6 +314,13 @@ class _AgentProvider:
         self.context_budget = _local_context_budget(agent)
         self.compact_rules = bool(self.context_budget)
 
+    def can_fit_synthesis(self, rules, data, schema):
+        """Ask the local adapter for its exact hardware-bounded envelope."""
+        check = getattr(self.agent, 'read_prompt_fits', None)
+        if not self.context_budget or not callable(check):
+            return False
+        return check(rules + '\n\n--- DONNÉES ---\n' + data, schema) is True
+
     def structured(self, rules, data, schema):
         sent = rules + '\n\n--- DONNÉES ---\n' + data
         agent = self.agent

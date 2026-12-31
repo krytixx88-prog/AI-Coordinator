@@ -742,3 +742,79 @@ def test_ollama_android_files_respect_scope_and_exclude_local_build_caches(tmp_p
               "build/secret.xml script.gradle et script.gradle.bak.")
     assert "plugins { id 'java' }" in context
     assert "EXTERNE" not in context and "CACHE_PRIVE" not in context and "FAUX_SCRIPT" not in context
+
+@pytest.mark.parametrize('expansion,explicit_limit,missing,expected', [
+    (True, False, False, True),
+    (False, False, False, False),
+    (True, True, False, False),
+    (True, False, True, False),
+])
+def test_synthesis_uses_exact_adaptive_budget_without_repeating_extraction(
+        tmp_path, expansion, explicit_limit, missing, expected):
+    store = Store(tmp_path / 'state.db')
+    pid = store.add_project('AIC', 'owner/aic')
+    calls, checks = [], []
+
+    class AdaptiveLocal:
+        subscription = False
+        context_budget = {'max_input_chars': 1800}
+
+        def can_fit_synthesis(self, rules, data, schema):
+            checks.append((rules, json.loads(data), schema))
+            assert len(rules) + len(data) > self.context_budget['max_input_chars']
+            return expansion
+
+        def structured(self, rules, data, schema):
+            parsed = json.loads(data)
+            calls.append(parsed)
+            if 'chunk' in parsed:
+                ident = next(iter(parsed['sources']))
+                return json.dumps({
+                    'sources': [ident],
+                    'requirements': [f'Exigence {ident} : ' + 'preserver les donnees valides; ' * 35],
+                    'assumptions': [], 'exclusions': [], 'risks': [],
+                    'dependencies': [], 'questions': [],
+                    'missing_sources': ['preuve manquante'] if missing else [],
+                }, ensure_ascii=False)
+            notes = parsed['extracted']
+            return _framing_response(
+                sources=notes['sources'], requirements=notes['requirements'],
+                assumptions=notes['assumptions'], acceptance=['Controle fonctionnel'],
+                lots=['Corriger le calcul et verifier les tests.'])
+
+    sources = {'rev:a.md': 'ligne A\n' * 150, 'rev:b.md': 'ligne B\n' * 150}
+    analyze(store, pid, 'Corriger le calcul avec preuves', sources, [], AdaptiveLocal(),
+            max_input_chars=1800 if explicit_limit else None)
+    row = store.framings(pid)[0]['payload']
+    synth = [c for c in calls if 'extracted' in c]
+    chunks = [c for c in calls if 'chunk' in c]
+    assert chunks and len({json.dumps(c, sort_keys=True) for c in chunks}) == len(chunks)
+    assert bool(synth) is expected
+    assert bool(row['lots']) is expected
+    assert row['requirements']
+    if expected:
+        assert len(synth) == 1
+        assert set(row['requirements']) == set(synth[0]['extracted']['requirements'])
+        assert set(row['sources']) == set(synth[0]['sources_index'].values())
+        assert any('contexte local adapté' in note for note in row['assumptions'])
+    else:
+        assert not row['lots']
+    if explicit_limit or missing:
+        assert not checks
+
+
+def test_read_synthesis_exact_plan_respects_hardware_and_schema(monkeypatch, tmp_path):
+    from reflection import _AgentProvider
+    agent = OllamaAgent('qwen3.5:9b')
+    hw = {'cpu_threads': 8, 'ram_gb': 16.0, 'gpu_vram_gb': 8.0, 'gpu_vram_free_gb': 6.5}
+    monkeypatch.setattr(agent, '_hardware_profile', lambda: hw)
+    provider = _AgentProvider(agent, tmp_path, None)
+    rules = 'Regles de synthese.'
+    data = json.dumps({'notes': 'x' * 11150})
+    schema = {'type':'object', 'properties': {'lots': {'type': 'array'}}}
+    assert len(rules) + len(data) > provider.context_budget['max_input_chars']
+    assert provider.can_fit_synthesis(rules, data, schema)
+    huge_schema = {'description': 'x' * 150000}
+    assert not provider.can_fit_synthesis(rules, data, huge_schema)
+    hw['gpu_vram_free_gb'] = 0.5
+    assert not provider.can_fit_synthesis(rules, data, schema)

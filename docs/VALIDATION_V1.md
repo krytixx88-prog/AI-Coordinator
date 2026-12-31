@@ -1002,3 +1002,22 @@ Les trois contre-épreuves et le cas GUI initial réussissent.
 Preuves de l'échec et du correctif conservées dans les bancs isolés.
 La nouvelle recette Windows complète reste requise avant adoption
 car la protection concerne les données de tous les projets.
+
+### Synthese locale sur contexte adaptatif (31/12/2026, 23h50)
+
+La premiere demonstration Courses avait extrait les exigences en un appel
+local reel mais, malgre des notes completes, avait conserve une synthese
+sans lots : son referentiel et ses notes depassaient le contexte initial.
+Ce plafond n'etait pas le plafond materiel du modele. La synthese peut
+desormais utiliser le plan de contexte READ deja autorise par Ollama
+pour la consigne et le schema exacts, avec systeme, reserve de reponse et
+marge de securite. Les lots deja extraits ne sont ni relus ni tronques.
+Un plafond explicite de l'appelant, les preuves manquantes et l'echec du
+controle de contexte gardent le comportement prudent d'origine.
+Aucun autre fournisseur appele, aucune qualification de niveau modifiee.
+
+Deux contre-epreuves nouvelles echouaient avant correctif ; les trois
+contre-exemples conservaient le refus attendu. Les 178 tests cibles
+cadrage, contexte, sources et politiques passent apres correction en
+47,073 s. Cette recette est deterministe, aucun appel IA. La reprise
+mesuree du vrai cadrage local de la demande fictive est a verifier.
