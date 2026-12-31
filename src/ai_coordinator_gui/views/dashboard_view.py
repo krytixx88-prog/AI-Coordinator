@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -366,7 +367,12 @@ class DashboardView(QWidget):
         self._pilotage = QVBoxLayout(self.pilotage_box)
         self._pilotage.setContentsMargins(12, 12, 12, 12)
         self._pilotage.setSpacing(8)
-        self._pilotage.addWidget(label("Pilotage du projet", "sectionTitle"))
+        pilot_title = QHBoxLayout()
+        pilot_title.addWidget(label("Pilotage du projet", "sectionTitle"), 1)
+        self.actions_shortcut = link("Voir les actions ↓")
+        self.actions_shortcut.clicked.connect(lambda: zone.ensureWidgetVisible(self.actions_box, 0, 8))
+        pilot_title.addWidget(self.actions_shortcut)
+        self._pilotage.addLayout(pilot_title)
         self.mission_summary = label("", "subtitle")
         self.all_missions_btn = link("Toutes les missions")
         self.all_missions_btn.clicked.connect(lambda: self.navigate_requested.emit("missions"))
@@ -377,10 +383,17 @@ class DashboardView(QWidget):
         self.mission_summary_row = QWidget()
         summaries.setContentsMargins(0, 0, 0, 0)
         self.mission_summary_row.setLayout(summaries)
-        for widget in (self.blockers_row, self.point, self.progress_box, self.mission_summary_row,
-                       self.mission_box, self.related):
+        self.pilotage_details = QWidget()
+        self._details_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.pilotage_details)
+        self._details_layout.setContentsMargins(0, 0, 0, 0)
+        self._details_layout.setSpacing(12)
+        for widget in (self.progress_box, self.mission_box):
+            body.removeWidget(widget)
+            self._details_layout.addWidget(widget, 1)
+        for widget in (self.blockers_row, self.point, self.mission_summary_row, self.related):
             body.removeWidget(widget)
             self._pilotage.addWidget(widget)
+        self._pilotage.addWidget(self.pilotage_details)
         body.insertWidget(1, self.pilotage_box)
         self._body, self._order = body, ()
         self._pilotage_order = ()
@@ -400,14 +413,24 @@ class DashboardView(QWidget):
                 self._body.removeWidget(widget)
                 self._body.insertWidget(index, widget)
         # Interventions et mission active d'abord. En période calme, l'avancement est la référence.
-        inner = ("blockers_row", "point", "mission_summary_row", "mission_box", "progress_box", "related") if situation == "mission" else (
-            "blockers_row", "point", "progress_box", "mission_summary_row", "mission_box", "related")
+        inner = ("blockers_row", "point", "mission_summary_row", "pilotage_details", "related")
         if inner != self._pilotage_order:
             for index, name in enumerate(inner, 1):
                 widget = getattr(self, name)
                 self._pilotage.removeWidget(widget)
                 self._pilotage.insertWidget(index, widget)
             self._pilotage_order = inner
+        first = self.mission_box if situation == "mission" else self.progress_box
+        if self._details_layout.itemAt(0).widget() is not first:
+            self._details_layout.removeWidget(first)
+            self._details_layout.insertWidget(0, first, 1)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_details_layout"):
+            # Deux mesures côte à côte seulement quand chacune garde une largeur lisible.
+            self._details_layout.setDirection(QBoxLayout.Direction.LeftToRight if event.size().width() >= 880
+                                              else QBoxLayout.Direction.TopToBottom)
 
     # ---------------------------------------------------------------- demande
 
@@ -516,7 +539,7 @@ class DashboardView(QWidget):
 
         from .missions_view import ACTIVE
 
-        for widget in (self.actions_box, self.related):
+        for widget in (self.actions_box, self.related, self.actions_shortcut):
             widget.setVisible(data is not None)
         if data is None:
             self.objective.setText(self._description or "Objectif non défini.")
@@ -527,6 +550,7 @@ class DashboardView(QWidget):
             self.mission_box.hide()
             self.mission_summary.setText("Missions : état non disponible.")
             self.all_missions_btn.setEnabled(False)
+            self.all_missions_btn.hide()
             self._run_id = ""
             for row in (self.about_row, self.base_row, self.health_row):
                 row.hide()
@@ -593,6 +617,7 @@ class DashboardView(QWidget):
         self.mission_summary.setText("Missions : " + " · ".join(parts) if parts else
                                      "Aucune mission en attente d’action." if runs else "Aucune mission enregistrée pour ce projet.")
         self.all_missions_btn.setEnabled(bool(runs))
+        self.all_missions_btn.setVisible(bool(runs))
         # Une décision réelle passe avant une mission active ; les autres restent comptées.
         run = (next((r for r in active if r["state"] == "attention" or observed(r)[0] == "Votre décision est attendue"), None)
                or next((r for r in active if observed(r)[1] == "bloque"), None)
@@ -639,17 +664,25 @@ class DashboardView(QWidget):
                 state = "Présence dans le projet non établie"
             valeur = view["progress"] if run["state"] in ACTIVE else None
             # Le pourcentage dit ce qu'il mesure, comme dans Missions : jamais une réussite.
-            perimetre = f"\n{valeur} % : {view.get('progress_scope') or 'étapes terminées sur prévues'}" if valeur is not None else ""
+            perimetre = f"\n{view.get('progress_scope') or 'étapes terminées sur prévues'}" if valeur is not None else ""
+            etat_detail = "" if cadre == "Mission en cours" and state == "En cours" else f"  ·  {state}"
             self.mission_box.show_state(
                 cadre, valeur,
-                f"{title(run)}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
+                f"{title(run)}{etat_detail}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
                                                        if now["title"] and now["title"] != state else "") + perimetre, "Ouvrir la mission", now["live"],
                 TEINTES[fin["ton"]][1] if fin else presentation(sens)[2])
 
-        used = sum(t["utilisable"] for t in data["tools"])
-        self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else
-                               f"Outils du projet : {data['candidates']} à décider" if data["candidates"] else
-                               f"Outils du projet : {plural(used, 'actif')}" if used else "Outils du projet")
+        # Le catalogue distingue outils réellement exploités, prêts à servir et candidats.
+        used = sum(t.get("pertinence") == "déjà exploité" for t in data["tools"])
+        ready = sum(t.get("pertinence") == "prêt à servir" for t in data["tools"])
+        candidates = data["candidates"]
+        tool_parts = [text for count, text in (
+            (used, f"{used} déjà exploité{'s' if used > 1 else ''}"),
+            (ready, f"{ready} prêt{'s' if ready > 1 else ''} à servir"),
+            (candidates, f"{candidates} à examiner")) if count]
+        self.tools_btn.setText("Lecture des outils…" if data.get("partial") else "Outils : lecture impossible" if data["tools_error"]
+                               else "Outils du projet" + (" : " + " · ".join(tool_parts) if tool_parts else ""))
+        self.tools_btn.setEnabled(not data.get("partial"))
         self.tools_btn.setToolTip(data["tools_error"] or "")
 
     TONES = {"manque": "status_wait", "ecart": "status_alert"}
@@ -722,6 +755,14 @@ class DashboardView(QWidget):
         self.point.layout().setContentsMargins(*((12, 8, 12, 8) if famille else (0, 0, 0, 0)))
         self.next_label.setText(text)
         self.next_btn.setText(action)
+        if action and action not in ("Voir la structure",):
+            style = "PrimaryButton"
+        else:
+            style = "LinkButton"
+        if self.next_btn.objectName() != style:
+            self.next_btn.setObjectName(style)
+            self.next_btn.style().unpolish(self.next_btn)
+            self.next_btn.style().polish(self.next_btn)
         self.next_btn.setVisible(bool(action))
         self._next = handler
 

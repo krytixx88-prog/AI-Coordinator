@@ -224,3 +224,21 @@ def test_project_pilotage_highlights_pending_decision_and_distinguishes_mission_
     assert dashboard.mission_summary.text() == 'Aucune mission enregistrée pour ce projet.'
     assert dashboard.mission_box.isHidden()
     assert dashboard._run_id == ''
+
+
+def test_project_pilotage_distinguishes_used_ready_and_candidate_tools(dashboard, tmp_path):
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    data = _workspace_data()
+    data['tools'] = [{'utilisable': True, 'pertinence': 'déjà exploité'},
+                     {'utilisable': True, 'pertinence': 'prêt à servir'},
+                     {'utilisable': False, 'pertinence': 'pertinent'}]
+    data['candidates'] = 1
+    dashboard.update_workspace(data)
+    assert '1 déjà exploité' in dashboard.tools_btn.text()
+    assert '1 prêt à servir' in dashboard.tools_btn.text()
+    assert '1 à examiner' in dashboard.tools_btn.text()
+    assert 'actif' not in dashboard.tools_btn.text()
+    data['partial'] = True
+    dashboard.update_workspace(data)
+    assert 'Lecture' in dashboard.tools_btn.text()
+    assert not dashboard.tools_btn.isEnabled()
