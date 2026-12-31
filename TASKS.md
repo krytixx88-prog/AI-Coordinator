@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N46 : contrôle Windows nº118, aligner les dix scénarios historiques sur le référentiel approuvé
+
+- [Rapport Windows nº118](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52875799144) sur c5bba73 : **671/681 réussis**, couverture individuelle **681/681**, dix échecs, zéro erreur/ignoré (455,396 s job). Tous les échecs sont dans deux préparations de scénarios historiques du référentiel attendu : elles fournissaient une liste d'acceptation vide alors que les assertions demandaient la qualification de critères. Le contrôle N13 doit refuser un critère hors cadrage. La correction aligne les entrées de ces scénarios sur les critères qu'ils testent, sans modifier aucune assertion, aucune règle de contrôle ni code de production. Les comportements « réserve lorsque preuve impossible » et « correction lorsque vrai doute » sont conservés.
+- **10/10 ciblés** (0 avant), **286 identifiants comparés**, 274→284 réussites, 12→2 échecs Linux natifs préexistants, aucun autre changement. Retest Windows à effectuer avec N43–N46. Ce sont dix scénarios historiques réparés, pas dix contre-exemples fonctionnels nouveaux.
+
 ## Nuit 31 décembre — lot P0-N45 : autocorrection locale, appliquer les protections existantes avant lecture et écriture
 
 - Seize cas vérifiés : les deux chemins d'application des correctifs locaux pouvaient accepter un fichier réservé ou un chemin lié, ou conserver un chemin devenu invalide entre la réponse et la promotion. Réutiliser les fonctions centrales de protection et de détection des liens ; rejeter avant toute lecture, sollicitation du fournisseur ou écriture ; reconnaître les noms de sécurité existants sans différence de casse. Recontrôler le chemin avant chaque promotion, conserver les changements concurrents, restaurer uniquement les écritures antérieures de notre lot encore sous le chemin attendu. Aucune dilution des protections, aucun changement de l'enceinte ou de G3.

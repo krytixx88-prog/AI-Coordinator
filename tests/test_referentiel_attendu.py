@@ -1483,7 +1483,8 @@ def _judged(tmp_path, monkeypatch, criterion=REFUSED, commit=HEAD, **more):
     fake._repo = lambda _id: tmp_path
     fake._diff = lambda _run: ''
     fake.runs.event = lambda *_args: None
-    said = fake._sound('m', {'issues': [], 'criteria': [criterion], 'summary': '', 'verdict': 'changes'}, {'acceptance': []})
+    said = fake._sound('m', {'issues': [], 'criteria': [criterion], 'summary': '', 'verdict': 'changes'},
+                       {'acceptance': [criterion['criterion']]})
     fake.runs.row['review'] = {**said, 'commit': HEAD}
     return fake, said
 
@@ -1514,5 +1515,6 @@ def test_any_real_doubt_still_asks_for_a_correction(tmp_path, monkeypatch, more)
 def test_another_refused_criterion_is_still_corrected(tmp_path, monkeypatch):
     fake, _ = _judged(tmp_path, monkeypatch)
     other = {'criterion': 'Le total affiché est exact.', 'status': 'unmet', 'evidence': 'zéro'}
-    said = fake._sound('m', {'issues': [], 'criteria': [REFUSED, other], 'summary': '', 'verdict': 'changes'}, {'acceptance': []})
+    said = fake._sound('m', {'issues': [], 'criteria': [REFUSED, other], 'summary': '', 'verdict': 'changes'},
+                       {'acceptance': [REFUSED['criterion'], other['criterion']]})
     assert said['verdict'] == 'changes' and [c['status'] for c in said['criteria']] == ['unverified', 'unmet']
