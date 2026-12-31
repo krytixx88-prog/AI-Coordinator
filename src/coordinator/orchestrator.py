@@ -494,6 +494,14 @@ def incomplete_text(result):
                 if type(count) is int and count > 0:
                     parts.append(f'{count} {phrase}')
         return ', '.join(parts) or 'couverture individuelle non établie'
+    if result.get('status') == 'passed' and not verification_finished(result):
+        if result.get('enceinte'):
+            return 'isolation impossible, exécution non attestée'
+        if collected_only(result):
+            return 'collecte uniquement, tests non exécutés'
+        if result.get('droits'):
+            return 'accès nécessaire indisponible'
+        return 'résultat déclaré réussi, preuve contradictoire ou non établie'
     return cut_text(result)
 
 
@@ -513,7 +521,8 @@ def verification_finished(result):
     return (result.get('status') in ('passed', 'failed')
             and not any(result.get(key) for key in ('incomplet', 'enceinte', 'droits', 'non_verifies', 'origine_non_verifiee', 'comparaison_non_verifiee'))
             and not collected_only(result) and result.get('nature') != 'non_execute'
-            and (result.get('code') is None or (result.get('code') == 0) == (result.get('status') == 'passed')))
+            and (result.get('code') is None or type(result.get('code')) is int
+                 and (result.get('code') == 0) == (result.get('status') == 'passed')))
 
 
 def actual_command(result):
@@ -543,6 +552,8 @@ def _outcome(result):
             return 'échec de la collecte préalable, tests non exécutés'
         count = result.get('collected')
         return 'collecte préalable uniquement, tests non exécutés' + (f' ({count} trouvés)' if count else '')
+    if status == 'passed' and not verification_finished(result):
+        return 'vérification incomplète'
     return {'passed': 'réussi', 'failed': 'échec'}.get(status, 'sans conclusion')
 
 
@@ -1315,7 +1326,7 @@ def nature(result):
     if result.get('incomplet'):
         return 'non_execute'
     if result['status'] == 'passed':
-        return 'reussi'
+        return 'reussi' if verification_finished(result) else 'non_execute'
     if result.get('nouveaux'):
         return 'code'
     if result.get('enceinte') or result['status'] != 'failed' or re.search(r'errors? during collection', result.get('output', '')):
@@ -1391,7 +1402,8 @@ def check_facts(result):
     """Keep the scope and outcome across corrections, without copying output or timings."""
     facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee', 'droits', 'tool')
              if k in result}
-    kind = 'non_execute' if collected_only(result) or result.get('enceinte') else result.get('nature') or nature(result)
+    kind = ('non_execute' if collected_only(result) or result.get('enceinte')
+            or result.get('status') == 'passed' and not verification_finished(result) else result.get('nature') or nature(result))
     argv = result.get('argv') or result['command'].split()
     if kind == 'reussi' and (prefix := pytest_head(argv)):
         # A green suite, skipped tests or a collection do not prove an individual pass.
@@ -1734,6 +1746,8 @@ def verification_detail(run, results, *, before=False, skipped=''):
             lines.append('Ciblage impossible sur cette copie, commande générale conservée.')
         if any(r['status'] == 'timeout' or r.get('incomplet') for r in executed):
             lines.append('Suite entière interrompue, vérification incomplète.')
+        elif any(r['status'] == 'passed' and not verification_finished(r) for r in executed):
+            lines.append('Suite entière : preuve de réussite incomplète ou contradictoire.')
         elif len(executed) < len(project):
             lines.append('Certaines commandes n’ont pas pu exécuter les tests, vérification incomplète.')
     else:
@@ -4621,9 +4635,10 @@ class Orchestrator:
 
     @staticmethod
     def _cut(run):
-        """Tests stopped or with incomplete individual coverage: neither a success nor a defect to pay for."""
+        """Interrupted, incomplete or explicitly contradictory test success: no proof, no defect to pay for."""
         return [r for r in (run['tests'] or {}).get('results', [])
-                if not r.get('tool') and (r.get('incomplet') or timed_out(r) and not slower(r))]
+                if not r.get('tool') and (r.get('incomplet') or timed_out(r) and not slower(r)
+                    or r['status'] == 'passed' and not verification_finished(r))]
 
     @staticmethod
     def _incomplete(run):
@@ -4668,7 +4683,8 @@ class Orchestrator:
             old = before.get(r['command']) or {'status': 'passed'}
             if r['status'] == 'passed' or r.get('comparaison_non_verifiee') or (r.get('incomplet') and not r.get('tool')):
                 continue
-            if r.get('enceinte') or r.get('asked') and not r.get('failed') and (r['status'] == 'error' or r.get('droits')):
+            if (r.get('enceinte') or r['status'] == 'error' and r.get('code') is None
+                    or not r.get('failed') and (r.get('droits') or r.get('asked') and r['status'] == 'error')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
             if slower(r):
                 found.append(f'{r["command"]} échoue. Arrêtée après {r.get("duration_s") or TEST_TIMEOUT_S:.0f} s par la limite de '
@@ -4750,13 +4766,15 @@ class Orchestrator:
                 f'({", ".join(r["non_verifies"][:20])})'
                 for r in (run['tests'] or {}).get('results', []) if r.get('non_verifies') and r['status'] != 'passed' and not r.get('incomplet')] + [
                 f'{r["command"]} n’a pas pu aller au bout : '
-                + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
+                + ('elle demande un accès que la mission n’a pas.' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
-                if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')) and r['status'] != 'passed'
+                if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')
+                    or r['status'] == 'error' and r.get('code') is None or r.get('droits') and not r.get('failed')) and r['status'] != 'passed'
                 and not timed_out(r) and not r.get('incomplet') and not r.get('comparaison_non_verifiee')] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
                 if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r) and not r.get('incomplet') and not r.get('comparaison_non_verifiee')
+                and not (r['status'] == 'error' and r.get('code') is None or r.get('droits'))
                 and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     @staticmethod

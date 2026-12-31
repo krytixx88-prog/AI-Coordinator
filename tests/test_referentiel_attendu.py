@@ -1853,3 +1853,31 @@ def test_s4_mixed_proven_new_file_and_unknown_origin_keep_separate_causes(monkey
     assert 'nouveau démontré' in Service.anomalies(stub, run)[0][0]
     points = {name: kind for _, name, kind, _ in _check_points(check_facts(result))}
     assert points == {'test_a.py::unknown': 'a_etablir', 'test_b.py::new': 'code'}
+
+
+@pytest.mark.parametrize('bad', [
+    {'droits': True}, {'enceinte': True}, {'argv': [*ARGV, '--collect-only']},
+    {'nature': 'non_execute'}, {'code': 1}, {'code': False},
+])
+def test_s4_claimed_pass_with_explicit_contradiction_never_completes_delivery(tmp_path, bad):
+    import orchestrator
+    result = {**_done('passed', 1, output='2 passed in 0.1s'), **bad}
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    assert fake._cut(run) == [result] and fake._incomplete(run)
+    assert fake._failures(run) == [] and fake.check_only(run)
+    assert orchestrator.nature(result) == 'non_execute'
+    assert orchestrator.check_facts(result)['nature'] == 'non_execute'
+    assert orchestrator._outcome(result) != 'réussi'
+    assert 'arrêtée après' not in fake._incomplete(run)[0]
+
+
+@pytest.mark.parametrize('result', [
+    {'command': ' '.join(ARGV), 'status': 'error', 'code': None, 'output': 'executable introuvable'},
+    _done('failed', 1, output='accès refusé', droits=True),
+])
+def test_s4_unlaunched_or_access_blocked_command_is_reserve_not_paid_correction(tmp_path, result):
+    run = _cut_run('passed', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    assert fake._failures(run) == []
+    assert any('pas' in s for s in fake._reserves(run))

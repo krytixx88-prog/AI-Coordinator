@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N66 : S4/D67, recontrôler un succès contradictoire plutôt que déclarer une livraison
+
+- Huit contre-exemples : résultat dit réussi mais accès indisponible, enceinte impossible, collecte seule, nature non exécutée, code contradictoire ou booléen ; commande non lancée ou échec d'accès sans test nommé. Les premiers relèvent du verrou existant de vérification incomplète et d'une reprise sans IA si le contrôle est déjà approuvé ; les seconds constituent une réserve d'exécution et non un défaut à corriger. Les rapports et faits de télémétrie ne peuvent plus afficher une réussite contradictoire ni un faux délai dépassé. Aucun changement de fiabilite.py, de protection ou de workflow.
+- **8 nouveaux cas contrôlés**, **752 identifiants comparés**, 706→714 réussites, 46→38 échecs Linux natifs identiques, aucune autre divergence. Contrôles simulés, zéro appel fournisseur. Nº124 en cours sur N65.
+
 ## Nuit 31 décembre — lot P0-N65 : S4/autocorrection, ne pas qualifier de nouveau un échec nommé sans preuve sur l'origine
 
 - Sept cas : origine arrêtée, inaccessible, partielle, résultat silencieux, autres échecs historiques connus ou bloqués sans preuve du test considéré, résultat mixte (fichier réellement nouveau et comparaison inconnue). Le test échoué reste visible ; distinguer antérieur, bloqué, nouveau prouvé, instable et origine non vérifiée. Le critère de correction ne retient que les échecs nouveaux établis ; le rapport, les réserves, l'IHM et la télémétrie conservent les inconnues par identifiant. Même si un autre test est bloqué par l'enceinte, une réussite explicitement nommée et corroborée par les compteurs peut prouver ce seul test (pas son fichier entier). Aucun changement d'isolation ou de politique.
