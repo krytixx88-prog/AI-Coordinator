@@ -1159,3 +1159,61 @@ def test_different_request_is_not_discarded_by_partial_reprise_cache(desk, monke
     first = service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
     second = service.reflect(service.project, str(root), "Reprendre l'existant : priorités.")
     assert second != first and len(prompts) == 2
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_complete_reprise_cache_does_not_ignore_a_different_request(desk, approved):
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Point court\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    first = service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    if approved:
+        desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    second = service.reflect(service.project, str(root), "Reprendre l'existant : priorités uniquement.")
+    assert second != first and len(prompts) == 2
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_reprise_cache_does_not_bypass_a_new_strict_free_choice(desk, monkeypatch, partial):
+    import framing_sources
+    from agents import AgentError
+    root, prompts = desk.root, []
+    text = '# Suivi\n- Point court\n'
+    if partial:
+        text += '- ' + 'Exigence longue. ' * 100
+        original = framing_sources.relever
+        monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+            *args, **kwargs, max_chars=350))
+    (root / 'TASKS.md').write_text(text, encoding='utf-8')
+    paid = Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail']))
+    service = desk(paid)
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    assert desk.store.framings(service.project)[-1]['gratuit'] != 'exigence'
+    with pytest.raises(AgentError, match='Aucune IA payante'):
+        service.reflect(service.project, str(root), idea, choix_gratuit=(idea, 'exigence'))
+    assert len(prompts) == 1 and len(desk.store.framings(service.project)) == 1
+    assert desk.store.framings(service.project)[0]['id'] == first
+
+
+def test_reprise_records_new_free_choice_and_then_reuses_only_that_choice(desk):
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Point court\n', encoding='utf-8')
+    free = Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail']))
+    free.subscription = False
+    service = desk(free)
+    service.pool.set_enabled(free.id, True)
+    service.pool.set_coordinator(free.id)
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    second = service.reflect(service.project, str(root), idea, choix_gratuit=(idea, 'exigence'))
+    assert first != second and len(prompts) == 2
+    assert desk.store.framings(service.project)[-1]['gratuit'] == 'exigence'
+    assert service.reflect(service.project, str(root), idea, choix_gratuit=(idea, 'exigence')) == second
+    assert len(prompts) == 2

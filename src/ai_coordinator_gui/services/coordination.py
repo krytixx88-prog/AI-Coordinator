@@ -364,7 +364,13 @@ class CoordinationService(CoordinationReportsMixin):
             return None
         return reprise[1]
 
-    def _reprise_partielle(self, project_id: str, root: str, idea: str, reprise):
+    @staticmethod
+    def _meme_demande_reprise(cadrage: dict, idea: str, gratuit: str) -> bool:
+        # A document cache is not permission to reuse a different request
+        # or a framing approved under a different cost policy.
+        return cadrage.get("idea") == idea and (cadrage.get("gratuit") or "") == gratuit
+
+    def _reprise_partielle(self, project_id: str, root: str, idea: str, gratuit: str, reprise):
         """Local preflight: an incomplete draft is never a successful cache hit.
 
         Reuse it only for the identical request with no new readable evidence
@@ -375,7 +381,8 @@ class CoordinationService(CoordinationReportsMixin):
 
         manifeste, cadrage = reprise
         incomplets = manifeste.get("releve_incomplet")
-        if (not incomplets or cadrage["idea"] != idea or cadrage["payload"].get("missing_sources")):
+        if (not incomplets or not self._meme_demande_reprise(cadrage, idea, gratuit)
+                or cadrage["payload"].get("missing_sources")):
             return None, False
         etat = etat_sources(root, manifeste["inventaire"])
         if not etat["inchange"]:
@@ -580,11 +587,12 @@ class CoordinationService(CoordinationReportsMixin):
         if reprise:
             if parent_id is None:
                 dernier = self.reprise_inchangee(project_id, root)
-                if dernier is not None and not self._exigences_a_lire(project_id, root, dernier["id"]):
+                if (dernier is not None and self._meme_demande_reprise(dernier, idea, voeu)
+                        and not self._exigences_a_lire(project_id, root, dernier["id"])):
                     return dernier["id"]      # actualisation locale : aucun appel IA
             connue = self._reprise(project_id)
             if connue is not None and parent_id is None:
-                tentative, sans_progres = self._reprise_partielle(project_id, root, idea, connue)
+                tentative, sans_progres = self._reprise_partielle(project_id, root, idea, voeu, connue)
                 if sans_progres:
                     self._dire_reflexion("Relevé incomplet conservé : aucune ligne entière supplémentaire dans le budget actuel.")
                     return connue[1]["id"]

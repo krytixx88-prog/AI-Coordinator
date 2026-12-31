@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N36 : D65/D66, ne réutiliser un cadrage que pour la même demande et gratuité
+
+- Cinq contre-exemples : un résultat de reprise inchangée pouvait écraser une demande différente (proposition en attente ou approuvée). Un choix de gratuité stricte nouveau était ignoré par le cache complet ou partiel, qui renvoyait le cadrage d'une autre politique. Même avec IA gratuite disponible, la nouvelle politique ne s'enregistrait pas.
+- Réutiliser la vérification d'état des documents uniquement lorsque le texte exact de la demande et la préférence/contrainte de gratuité effective concordent. Les preuves documentaires valides peuvent servir de contexte à une nouvelle demande ; elles ne sont pas un accord ni une réponse à une autre intention. Le choix strict reste contrôlé par le sélecteur existant avant tout appel. Aucun contournement du refus de dépense.
+- **14/14 scénarios ciblés** (9 avant), cinq cas corrigés ; **199/199 contrôles voisins** avant/après. Histoire locale réelle et agents factices : aucun deuxième appel à l'agent payant simulé, refus si aucune ressource gratuite ; avec une ressource gratuite simulée, nouveau cadrage strict puis réutilisation de celui-ci seulement. Aucun fournisseur réel. N34–N36 à contrôler au prochain jalon Windows.
+
 ## Nuit 31 décembre — lot P0-N35 : D65/D68, éviter une reprise partielle stérile
 
 - Deux cas : une demande strictement identique sur un projet inchangé et un relevé incomplet dont aucune nouvelle ligne ne tenait dans le budget rappelait l'IA et créait un autre brouillon, que le précédent soit en attente ou approuvé.
