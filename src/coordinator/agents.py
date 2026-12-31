@@ -1980,7 +1980,8 @@ class AgentPool:
         gratuit = gratuit_strict(gratuit)
         settings = self.settings()
         return [a for a in self.agents.values()
-                if settings['enabled'][a.id] and a.id not in exclude and (a.can_write or not write)
+                if settings['enabled'][a.id] and a.id not in exclude and (a.models or a.key not in exclude)
+                and (a.can_write or not write)
                 and _known_access(a)
                 and (max(a.levels()) >= level or not strict_level and a.id == settings['coordinator']
                      or not write and self.proven(a, level))

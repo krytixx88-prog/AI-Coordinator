@@ -2826,6 +2826,10 @@ class Orchestrator:
                     choice = fb_choice  # primary may have recovered between the two selections
             if strict_level and choice is not None and choice.level < level:
                 choice = None
+            # Even an inconsistent selector must not call a rejected model/provider again
+            # in this attempt. Resume or a different model remains possible later.
+            if choice is not None and (choice.agent.key in out or choice.agent.id in out):
+                choice = None
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
                 eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu, **strict)

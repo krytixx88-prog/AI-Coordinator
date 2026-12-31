@@ -48,7 +48,7 @@ _SR_BLOCK = re.compile(
 
 _PREFIX_LINENO = re.compile(r"^\s*\d+:\s?")
 
-def _normalized_line_replace(content: str, search_blk: str, replace_blk: str) -> str | None:
+def _normalized_line_replace(content: str, search_blk: str, replace_blk: str, *, python: bool = False) -> str | None:
     """Fallback when a local model adds trailing spaces, CRLF or line-number prefixes; requires a unique match."""
     s_lines = [_PREFIX_LINENO.sub("", ln).rstrip() for ln in search_blk.splitlines()]
     while s_lines and not s_lines[0]:
@@ -62,6 +62,25 @@ def _normalized_line_replace(content: str, search_blk: str, replace_blk: str) ->
     norm_orig = [ln.rstrip() for ln in orig_lines]
     n = len(s_lines)
     hits = [i for i in range(len(norm_orig) - n + 1) if norm_orig[i:i + n] == s_lines]
+    if not hits and python:
+        # Models commonly insert spaces after commas or around an operator. Match
+        # exact Python lexical tokens, not text similarity, never change string
+        # literals, comments, operators, identifiers, indentation or line count.
+        import io
+        import tokenize
+
+        def tokens(lines):
+            try:
+                return [(t.type, t.string) for t in tokenize.generate_tokens(io.StringIO("\n".join(lines) + "\n").readline)
+                        if t.type not in (tokenize.ENDMARKER, tokenize.ENCODING)]
+            except (tokenize.TokenError, IndentationError, SyntaxError):
+                return None
+        expected = tokens(s_lines)
+        if expected is not None:
+            # Bound expensive lexical matching; large files instead need exact snippets.
+            if len(norm_orig) > 4000 or n > 100:
+                return None
+            hits = [i for i in range(len(norm_orig) - n + 1) if tokens(norm_orig[i:i + n]) == expected]
     if len(hits) != 1:
         return None
     idx = hits[0]
@@ -136,7 +155,7 @@ def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[s
         if content.count(search) > 1:
             return []
         updated = (content.replace(search, replacement, 1) if search in content
-                   else _normalized_line_replace(content, search, replacement))
+                   else _normalized_line_replace(content, search, replacement, python=target.suffix.lower() == ".py"))
         if updated is None or updated == content:
             return []
         pending[target] = updated

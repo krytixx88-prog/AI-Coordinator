@@ -471,3 +471,13 @@ def test_d66_damaged_journal_backup_is_not_duplicated_when_saving_fails(tmp_path
     p.record('bad', write=True, duration_s=1)
     assert len(list(tmp_path.glob('resultats-agents.json.abime-*'))) == 1
     assert p.observed('bad', True)[''] == (1, 1, 1)
+
+
+
+def test_explicit_local_model_that_failed_is_excluded(tmp_path, monkeypatch):
+    from agents import OllamaAgent
+    agent = OllamaAgent('qwen2.5-coder:7b')
+    monkeypatch.setattr(agent, 'status', lambda: AgentStatus('ready', 'test'))
+    p = pool(tmp_path, agent, chosen='ollama')
+    assert p.select(level=STANDARD, write=True).agent is agent
+    assert p.select(level=STANDARD, write=True, exclude=(agent.key,)) is None

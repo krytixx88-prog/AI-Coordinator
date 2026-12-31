@@ -382,7 +382,13 @@ class OllamaAgent(Agent):
 
 
 
+    @property
+    def key(self):
+        return f'{self.id}/{self.model}'
+
     def levels(self):
+        if not self.models:
+            return [self._level_for_name(self.model)]
 
         try:
 
@@ -521,6 +527,10 @@ class OllamaAgent(Agent):
                 candidates.append(path)
 
         if not candidates:
+            # A framing brief already carries its own general context. Only append
+            # specifically mentioned files which the brief itself did not contain.
+            if '--- DONNÉES ---' in prompt:
+                return ''
 
             for name in ('AGENTS.md', 'TASKS.md', 'README.md', 'docs/CAHIER_DES_CHARGES.md',
 
@@ -553,6 +563,9 @@ class OllamaAgent(Agent):
                 text = text[:3000]
 
                 block = f'### {path.relative_to(root).as_posix()}\n{text}'
+                # The actual bytes can be embedded as a source string in a JSON brief.
+                if text and (block in prompt or json.dumps(text, ensure_ascii=False)[1:-1] in prompt):
+                    continue
 
                 if used + len(block) > limit_chars:
 
@@ -604,9 +617,7 @@ class OllamaAgent(Agent):
 
         # Never duplicate local files already embedded by framing/reflection.
 
-        already_embedded = ('--- DONNÉES ---' in base_prompt
-
-                            or '[Fichiers locaux autorisés transmis comme contexte :]' in base_prompt)
+        already_embedded = '[Fichiers locaux autorisés transmis comme contexte :]' in base_prompt
 
         context_trimmed = False
 

@@ -482,3 +482,27 @@ def test_create_does_not_overwrite_foreign_file_after_race(tmp_path, monkeypatch
         _apply_local_search_replace(tmp_path, json.dumps(batch))
     assert existing.read_text(encoding="utf-8") == "x=0"
     assert (tmp_path / "new.py").read_text(encoding="utf-8") == "x=9"
+
+
+
+def test_python_format_spacing_equivalence_is_unique_and_keeps_tokens(tmp_path):
+    path = tmp_path / "calc.py"
+    path.write_text("def add(a,b):\n    return a-b\n", encoding="utf-8")
+    edit = {"file": "calc.py", "search": "def add(a, b):\n    return a - b", "replace": "def add(a, b):\n    return a + b"}
+    assert _apply_local_search_replace(tmp_path, json.dumps({"edits": [edit]})) == ["calc.py"]
+    assert path.read_text(encoding="utf-8") == "def add(a, b):\n    return a + b\n"
+    path.write_text("def add(a,b):\n    return a*b\n", encoding="utf-8")
+    assert not _apply_local_search_replace(tmp_path, json.dumps({"edits": [edit]}))
+    assert "a*b" in path.read_text(encoding="utf-8")
+    path.write_text("x = a-b\ny = a-b\nx = a-b\n", encoding="utf-8")
+    ambiguous = {"file": "calc.py", "search": "x = a - b", "replace": "x = a + b"}
+    assert not _apply_local_search_replace(tmp_path, json.dumps({"edits": [ambiguous]}))
+
+
+def test_python_format_match_does_not_change_literal_or_comment(tmp_path):
+    path = tmp_path / "calc.py"
+    path.write_text('x = "a+b" # actual\n', encoding="utf-8")
+    for wrong in ('x = "a + b" # actual', 'x = "a+b" # other'):
+        edit = {"file": "calc.py", "search": wrong, "replace": 'x = "new"'}
+        assert not _apply_local_search_replace(tmp_path, json.dumps({"edits": [edit]}))
+    assert path.read_text(encoding="utf-8") == 'x = "a+b" # actual\n'

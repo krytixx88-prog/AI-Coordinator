@@ -146,6 +146,29 @@ def test_ollama_skips_duplicate_bounded_context_on_framing_prompt(monkeypatch, t
     assert seen_prompts == [prompt]
 
 
+def test_ollama_write_with_brief_gets_actual_named_source_once(monkeypatch, tmp_path):
+    agent = OllamaAgent('qwen2.5-coder:7b')
+    monkeypatch.setattr(mxc, 'enabled', lambda: False)
+    monkeypatch.setattr(agent, '_hardware_profile', lambda: {'cpu_threads': 8, 'ram_gb': 16.0, 'gpu_vram_gb': 8.0})
+    content = 'def add(a,b):\n    return a-b\n'
+    (tmp_path / 'calc.py').write_text(content, encoding='utf-8')
+    prompts = []
+    class Provider:
+        last_usage = {'model': agent.model, 'input_tokens': 100, 'output_tokens': 5}
+        def __call__(self, _rules, prompt):
+            prompts.append(prompt)
+            return '{}'
+    monkeypatch.setattr(ai_provider, 'OpenAICompatibleProvider', lambda **kw: Provider())
+    brief = 'Corrige calc.py.\n\n--- DONNÉES ---\n' + json.dumps({'lot': 'Corriger calc.py'})
+    agent._run(brief, str(tmp_path), WRITE, None, 10, None)
+    assert content in prompts[0]
+    embedded = brief + '\n' + json.dumps({'calc.py':content}, ensure_ascii=False)
+    agent._run(embedded, str(tmp_path), WRITE, None, 10, None)
+    assert prompts[1] == embedded
+    assert agent.key == 'ollama/qwen2.5-coder:7b'
+    assert agent.levels() == [agents.STANDARD]
+
+
 def test_ollama_retries_with_higher_num_ctx_then_raises_context_limit_without_blacklisting(monkeypatch, tmp_path):
     calls = []
 
