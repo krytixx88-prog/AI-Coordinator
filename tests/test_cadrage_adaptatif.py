@@ -286,3 +286,34 @@ def test_le_niveau_garde_toute_la_filiation(confirmation):
     assert reflection.voeu_cadrage(store, "p", "OK, gère aussi le mot de passe.", "f2")[1] == ADVANCED
     rows[0]["reason"] = "Gère aussi le mot de passe."
     assert reflection.voeu_cadrage(store, "p", confirmation, "f2")[1] == ADVANCED
+
+
+@pytest.mark.parametrize('where', ['survey_tail', 'source_tail', 'unreadable'])
+def test_economic_documentary_consolidation_never_uses_truncated_safety_proof(tmp_path, world, where):
+    from framing_sources import relever
+    from workspace import RESUME, request
+    original = '# Suivi\n- Travail ordinaire.\n'
+    docs = {'TASKS.md': original.encode('utf-8')}
+    if where == 'survey_tail':
+        docs['TASKS.md'] = ('# Suivi\n- ' + 'Travail ordinaire. ' * 45 +
+                            'Ne jamais exposer le secret.').encode('utf-8')
+    elif where == 'source_tail':
+        docs['README.md'] = ('Documentation ordinaire. ' * 3000 +
+                             'Ne jamais exposer le secret.').encode('utf-8')
+    else:
+        docs['SPEC.md'] = b'\x00\xff'
+    for name, data in docs.items():
+        (world.root / name).write_bytes(data)
+    sh(world.root, 'add', '--', *docs)
+    sh(world.root, 'commit', '-m', 'safety proof beyond displayed budget')
+    survey = relever(world.root)
+    assert not any('secret' in e['texte'] for e in survey['elements'].values())
+    method = {'text': 'Référentiel ordinaire', 'items': [], 'releve': survey['elements'],
+              'releve_documents': survey['documents'], 'releve_revision': survey['revision']}
+    idea = request(RESUME)
+    pool = agent_economique(tmp_path, preuve=True)
+    with pytest.raises(reflection.SensitiveDocument, match='opération documentaire'):
+        reflection.reflect(world.store, world.project, world.root, idea, pool,
+                           choix_gratuit=(idea, 'exigence'), method=method, niveau_operation=STANDARD)
+    assert pool.agents['economique'].calls == []
+    assert not world.store.framings(world.project)

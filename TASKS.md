@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N33 : D65/D66, vérifier la sûreté sur les documents complets avant un niveau économique
+
+- Trois contre-exemples reproduits : un interdit de sécurité caché après la troncature du relevé, une règle sensible en fin de source partielle ou un document illisible pouvaient laisser conclure que la consolidation documentaire se prêtait au niveau standard, puis appeler l'IA économique.
+- Avant ce seul déclassement, vérifier le corpus documentaire courant figé dans Git, en lecture locale par lots via le cache existant et la définition SURETE commune. Une source illisible, trop volumineuse au regard de la limite existante ou une révision divergente ne prouve pas l'absence de règle sensible. Ne transmettre aucun contenu supplémentaire au fournisseur ; le refus revient au niveau avancé prévu, sous la contrainte de gratuité inchangée. Aucun appel de remplacement payant n'est autorisé par cette vérification.
+- **164/164 identifiants** (161 avant), dont **26/26** pour le cadrage adaptatif. Trois contre-exemples réels sur petits dépôts, agents factices jamais appelés ; témoin positif de consolidation documentaire ordinaire au niveau économique inchangé. Aucun fournisseur réel ni protection modifiée. Windows N30–N33 à grouper.
+
 ## Nuit 31 décembre — lot P0-N32 : D65/D68, garder une révision unique pendant la lecture et le cadrage
 
 - Six cas reproduits avec commits concurrents : la collecte relisait l'inventaire pour établir son état, une révision nouvelle pouvait fournir des sources à la copie d'une révision antérieure, ou le relevé précédent être transmis sous le nouveau HEAD. Les transitions relevé/classification et classification/cadrage pouvaient également mélanger des versions.

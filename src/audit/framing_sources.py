@@ -146,6 +146,47 @@ def _etat_sources(revision, documents, precedents):
             'disparus': disparus}
 
 
+def surete_documentaire(root, revision):
+    """True if sensitive, False only for a complete readable local corpus.
+
+    An outline or prompt budget cannot establish absence of a protection.
+    This is a local preflight only for a proposed downgrade in reasoning level.
+    No full document is sent to a provider here.
+    """
+    from exigences import SURETE
+    from local_history import MAX_FILE
+
+    try:
+        actuel, documents = inventaire(root)
+        if actuel != revision:
+            return None
+        if any(SURETE.search(c) for c in documents):
+            return True
+        lots, lot, taille = [], [], 0
+        for c in selection(documents):
+            oid, n = documents[c]
+            if n > MAX_FILE:
+                return None
+            if lot and (taille + n > MAX_FILE or len(lot) >= BLOBS_MAX // 2):
+                lots.append(lot)
+                lot, taille = [], 0
+            lot.append((oid, n))
+            taille += n
+        if lot:
+            lots.append(lot)
+        for lot in lots:
+            contenus = blobs(root, [oid for oid, _ in lot])
+            for oid, n in lot:
+                data = contenus[oid]
+                if len(data) != n or b'\x00' in data:
+                    return None
+                if SURETE.search(data.decode('utf-8-sig')):
+                    return True
+    except (OSError, ValueError, UnicodeError, KeyError, subprocess.SubprocessError):
+        return None
+    return False
+
+
 def extraire_structure(texte, *, max_chars=6000):
     """Deterministic outline of what a document already states structurally.
 

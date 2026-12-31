@@ -403,6 +403,10 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     revision = head(root)
     if any((method or {}).get(k) not in (None, revision) for k in ('releve_revision', 'source_revision')):
         raise ValueError('Le référentiel et la révision du projet divergent. Aucun appel de cadrage effectué.')
+    if niveau_operation is not None:
+        from framing_sources import surete_documentaire
+        if surete_documentaire(root, revision) is not False:
+            raise SensitiveDocument('Une opération documentaire sensible ou non vérifiable exige le niveau avancé.')
     choix = cadreur(pool, voeu, niveau_selection)
     parties = decomposition_locale(idea)
     if watch is not None and niveau_operation is not None:
