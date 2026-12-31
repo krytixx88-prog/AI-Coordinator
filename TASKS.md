@@ -1,5 +1,25 @@
 # Suivi
 
+## Qualification globale nº132 — traitement des cinq échecs (31 décembre 2026)
+
+[Rapport complet](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52924997028) sur la branche nocturne, révision `1cbd8c00784c2842e1218372c2a365a1561b87fd`, trace CI et couverture individuelle exactes, 2 329/2 329 identifiants ; **2 312 réussites, 5 échecs, 12 ignorés, zéro erreur**, 1 224,5 s global. GUI 158/158, shard-1 1 070/1 070. Cette qualification n'est pas verte. Guillaume a autorisé les corrections à 09 h 01 ; nouvelle branche isolée `fix/qualification-nuit-132` sans fusion.
+
+### Trois scénarios fonctionnels, corrigés sans toucher au produit
+
+- Critère contradictoire : `test_a_contradictory_criterion_goes_to_the_user_without_any_correction` présentait un critère inventé par le contrôleur, non approuvé dans le cadrage. La règle N13 refuse justement qu'un tel critère provoque correction/arbitrage. Fixture alignée sur le critère approuvé sans supprimer aucune assertion d'origine ; deux contre-épreuves de bout en bout avec exécution des vérifications simulée : si critère approuvé, attention et aucune correction ; sinon diagnostic du critère hors périmètre et aucune correction. 11/11 sur le banc Linux simulé (dont replay de l'ancien scénario), preuve native à recontrôler.
+- Reprise documentaire : `test_takeover_is_reused_only_for_itself_and_other_requests_read_everything` omettait les identifiants du relevé ; N38 refuse justement de réutiliser cette preuve incomplète. Le témoin retourne les lignes attribuées, conserve les mêmes assertions des appels et des IDs. Nouveau témoin négatif : reprise puis nouveau relevé si un ID a été omis. Les autres demandes lisent bien les sources brutes et les exigences approuvées sont conservées.
+- `test_requirements_are_read_once_then_only_what_changed_and_reach_the_missions` inventait un nombre « lecture 1 », rejeté par N85 ; libellé conforme au contenu des sources, couverture exacte. Même nombre d'appels attendu, uniquement les lignes modifiées relues et nouvelle règle courante 40 m transmise. L'ancienne règle de 42 m ne survit que sous le marqueur historique « texte non retrouvé dans la version courante, décision à vérifier » prévu N89 ; aucune assertion affaiblie.
+- Comparaison locale des quatre suites fiabilité, référentiel, critères et D65/D68 : 554→557 identifiants, 499→504 réussites, 46→44 échecs Linux natifs identiques, 2 erreurs Linux et 7 ignorés identiques. Les deux tests de reprise passent ; trois nouveaux témoins passent ; aucun résultat négatif nouveau et aucun ID supprimé. Suite orchestrator (fixture partagée) : 139 identifiants, 106 réussites, 33 échecs Linux natifs strictement identiques par ID avant/après. Aucune IA réelle ni dépense. Les changements sont exclusivement des tests ; aucune règle de sécurité ou de production modifiée.
+
+### Deux échecs d'isolation native, non résolus (diagnostic préalable confirmé)
+
+- `test_python_keeps_its_temporary_folders_children_and_pipes` : erreur Git 128 sur /dev/null, Git --version échoue aussi ; l'ouverture native de NUL en lecture/écriture par Python sans adaptation (-I -S) est refusée. `test_node_tests_without_package_json_are_found_and_run` : Node 22.24.0, libuv 1.51.0, délai 60 s dépassé avant chargement du test ; cause précise non établie.
+- Mêmes deux échecs sous Windows Server 2025, run 52845198702 (34/36 dont npm réussi, confinement vérifié). Diff des sources d'isolation et des tests à N94 vs 085e237 vide ; correctifs déjà intégrés. Six contrôles portables réussis sous Linux, 30 tests Windows ignorés par leur condition de plateforme ; pas de nouvelle preuve Windows. Aucune relaxation des protections, permutation de moteur, adaptation non sûre de NUL ou augmentation arbitraire du timeout. La compatibilité AppContainer Server reste ouverte.
+- Banc Windows 11 x64 MXC prévu sur le PC de Guillaume, prérequis, SHA moteur et isolation confirmés, copie jetable ; procédure dans la section « P0 — Compatibilité Windows native isolée » ci-dessous. Ne pas prétendre avoir corrigé ces deux échecs avant preuve. Le vrai comportement MXC reste à mesurer.
+
+### Recontrôle
+Revalidation Windows ciblée sur les quatre fichiers touchés (enclosure, orchestrator, reliability, review_criteria) : vérifier le résultat de chaque test historique et les témoins, aucune relance de suite globale sans accord séparé. Les deux échecs natifs historiques sont susceptibles de persister sur Server 2022 ; ne pas les masquer ni les considérer comme réussite. Code produit inchangé.
+
 ## Bilan du développement nocturne P0 — 31 décembre 2026, 04 h 55
 
 Branche isolée `fix/nuit-p0-20261230`. **94 lots successifs, 549 nouveaux cas vérifiés**, 94 commits de lots. Dernière révision de code vérifiée sur GitHub : `1b8fbbaa8cd3ed4b9a20861c2313956ce0ec0220` (N94, arbre `ffc670748ad3361874400644e712f28c18a196a6`). Le présent bilan ne modifie que la documentation. Aucun frais engagé, aucun appel réel à un fournisseur IA, aucun changement de workflow/configuration, aucune fusion ni installation.
