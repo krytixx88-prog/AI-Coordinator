@@ -570,3 +570,24 @@ def test_s4_relay_zero_delay_does_not_spam_plan_polling(case, monkeypatch):
     assert result['etat'] == 'github_in_progress' and elapsed == 300
     assert waits == [60, 120, 180, 240, 300]
     assert not case.calls
+
+
+def test_s4_pr_success_does_not_certify_local_head_without_checkout_trace(case, monkeypatch):
+    case.run.update(status='completed', conclusion='success', event='pull_request')
+    jobs = _successful_jobs(case)
+    monkeypatch.setattr(relay, '_get', lambda _: dict(total_count=len(jobs), jobs=jobs))
+    result = check(case)
+    assert result['etat'] == 'github_rapport_non_confirme'
+    assert result['resultat_github'] == 'success' and result['portee_github'] == 'fusion_pr'
+    assert result['raison'] == 'revision_fusion_pr_non_attestee'
+    assert not case.calls
+
+
+def test_s4_pr_failure_reports_merge_scope_without_attributing_a_local_defect(case, monkeypatch):
+    case.run.update(status='completed', conclusion='failure', event='pull_request')
+    monkeypatch.setattr(relay, '_get', lambda _: {'total_count': 1, 'jobs': [
+        dict(id=42, name='tests (isolated)', conclusion='failure',
+             steps=[dict(name='Tests (isolated)', conclusion='failure')])]})
+    result = check(case)
+    assert result['etat'] == 'github_failure' and result['portee_github'] == 'fusion_pr'
+    assert not result['diagnostic_distant']['correction_automatique'] and not case.calls

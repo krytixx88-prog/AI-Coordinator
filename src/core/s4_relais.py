@@ -301,6 +301,8 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
         if run.get('id') != number:
             raise ValueError('Exécution inattendue')
         info['attempt'] = run['run_attempt']
+        if run.get('event') == 'pull_request':
+            info['portee_github'] = 'fusion_pr'
         decision = decide(run, sha, time.time(), delay)
         # GitHub marks a workflow in progress as soon as its planning job starts.
         # Watch only a fully identified queue of not-yet-started Windows workers.
@@ -320,10 +322,21 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
         if decision == 'github_success':
             if run.get('event') not in ('push', 'pull_request') or not remote_report(number, info['attempt'], sha):
                 return 'github_rapport_non_confirme'
+            # The workflow uses checkout with its default ref. On a pull request,
+            # this tests GitHub's merge revision, not necessarily the local head.
+            # The read-only job API does not expose the new artifact's checkout trace.
+            if run['event'] == 'pull_request':
+                info.update(resultat_github='success', raison='revision_fusion_pr_non_attestee')
+                return 'github_rapport_non_confirme'
         return decision
 
     def outcome(decision, details=None, **extra):
         result = dict(details if details is not None else info, etat=decision, **extra)
+        if 'portee_github' in info:
+            result['portee_github'] = info['portee_github']
+        if decision == 'github_rapport_non_confirme' and info.get('resultat_github') == 'success':
+            result.update(resultat_github='success', raison_github=info['raison'])
+            result.setdefault('raison', info['raison'])
         if decision == 'github_failure':
             result['diagnostic_distant'] = remote_failure(number, info['attempt'], sha)
         return result

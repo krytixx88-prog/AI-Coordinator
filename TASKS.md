@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N69 : S4, distinguer la révision de fusion d'une PR du HEAD local
+
+- Le workflow actuel utilise checkout sans ref explicite : en événement pull_request, la révision testée est celle de fusion ([GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)). Un succès de couverture distant peut donc être réel sans attester le HEAD local ; conserver la réussite et la portée PR, mais ne pas déclarer la preuve locale confirmée tant que la trace du checkout N64 n'est pas rapprochée. Les échecs de PR restent séparés de l'attribution d'un défaut au projet local, sans changement de droits, de workflow ou d'intégration.
+- **2/2 ciblés** (0 avant), **157 identifiants comparés**, 155→157 réussites, zéro autre divergence. Banc Linux cumulatif exact N68 : 1499 cas, 1434 passés, 52 échecs, 11 erreurs, 2 ignorés ; chacun des 63 échecs/erreurs était déjà observé au dernier comparatif Linux, aucun nouveau. **Windows nº124 sur N65 : 837/842, cinq échecs**, couverture exacte et trace CI N64 vérifiée sur le SHA d82446b ; [rapport](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52884457957). Les cinq régressions Windows empêchent toute intégration ; priorité diagnostic et correction N70. N69 indépendant du défaut observé.
+
 ## Nuit 31 décembre — lot P0-N68 : S4, empêcher le départ payant sur une vérification initiale non établie
 
 - Dix contre-exemples : collecte déclarée réussie mais couverture manquante, enceinte/droits, code, nature, compte absent ou contradictoire ; vérification initiale non probante convertie en disponibilité ; liste ancienne de chargement incomplète utilisée pour inventer un test nouveau. La collecte doit établir un compte positif cohérent avant d'être dite prête ; une mesure incomplète déclenche la suspension initiale déjà existante avant tout appel IA, sauf accord sans preuve déjà enregistré. Les vrais échecs nommés ne rendent pas une commande utilisable indisponible ; une liste de collecte invalide ne prouve rien sur l'origine. Aucun changement de droits ou de workflow.
