@@ -679,3 +679,45 @@ acquittement. Aucun verdict de livraison ni autonomie complète.
 Le résultat fonctionnel et la sélection réellement efficace par relais
 sont démontrés ; les preuves de reprise et contrôle indépendant doivent
 être complétées sans abaisser le niveau requis.
+
+### Contre-épreuves individuelles de la couverture logique (31/12/2026)
+
+Le comparateur de qualification existant accepte désormais un corpus
+explicite de 1 à 6 mutations de fichiers Python suivis (nom, fichier,
+avant, apres, essais pytest identifiés) via :
+
+    python qualification/comparer.py DOSSIER_NEUF --projet COPIE --commit SHA --contrepreuves CORPUS.json
+
+Ce mode facultatif réutilise clones isolés, semis exacts, comparaison
+individuelle JUnit et exécution en enceinte. Il vérifie d'abord que les
+témoins passent sur la référence, puis essaie chaque mutation séparément
+sur le même commit. Le rapport distingue défaut détecté, survivant et
+résultat non concluant (collecte modifiée, erreur, preuve incomcomplète
+ou échecs hors témoins). Un survivant indique un risque de couverture,
+pas un défaut réel certain du code original. Il ne valide ni ne livre
+aucun projet, ne crée aucune mission automatiquement, n'installe aucun
+outil et ne modifie jamais la référence. Périmètre initial : Python et
+suite pytest reconnue ; autres écosystèmes non qualifiés.
+
+Recette réelle via cette commande sous MXC, sur la caisse fictive écrite
+par DeepSeek (sans modifier son implémentation) :
+- commit 020d4f6b70d9b52e5d907fe44ef4f0b2fe999692 : référence 29 tests
+  passés, 2/3 mutations détectées, 1 survivante ;
+- oracle indépendant original 3d2bf3509ff73a870e6acdd8129dfe655e996b68 :
+  référence 37 tests passés, encore 2/3 détectés ;
+- un test supplémentaire dans une copie d'oracle, commit
+  c5989a58c62b5d5d629c1f7cc6f719a21e16340b, vérifie les noms accentués
+  du stock : référence 38 tests passés, 3/3 mutations détectées.
+  Les trois défauts semés sont un plafond promotion erroné, un retrait
+  exact du stock refusé et un article accentué ignoré. Aucun appel IA,
+  aucune dépense, référence et premier oracle conservés intacts.
+  Il s'agit d'une preuve de couverture renforcée sur trois défauts,
+  pas d'une qualification avancée Q-G ni d'une livraison de la caisse.
+- Suite du comparateur : 36/36 tests réussis, dont 10 nouveaux cas
+  ciblés (détection, survie, collecte, sécurité des chemins, témoin
+  manquant, immuabilité et sortie isolée).
+
+Ne pas exécuter des mutations sur tout projet par défaut : choisir les
+contre-épreuves utiles aux exigences et aux risques, conserver le
+résultat dans les preuves du jalon. Cette fonction est un outil de
+qualification local, pas un nouveau mécanisme de revue parallèle.

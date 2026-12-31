@@ -14,6 +14,7 @@ Toutes les commandes détectées sont vérifiées dans chaque passage ; les fich
 identiques restent séquentiels dans les deux modes. Le lanceur est celui de ce dossier ; le code essayé est celui du commit.
 """
 import argparse
+import ast
 import json
 import os
 import re
@@ -23,7 +24,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
@@ -402,18 +403,172 @@ def comparer(projet, sortie, commit='HEAD', defauts=DEFAUTS, argv=None, ouvrir=E
     return resume
 
 
+
+# A small, explicit mutation corpus is a counterproof of tests, never a project
+# validation. Independent clones prevent one defect from hiding another.
+MAX_CONTREPREUVES = 6
+
+
+def _verifier_corpus(clone, defauts):
+    if not isinstance(defauts, list) or not 1 <= len(defauts) <= MAX_CONTREPREUVES:
+        raise ValueError(f'1 à {MAX_CONTREPREUVES} contre-épreuves explicites attendues')
+    traces = {}
+    for ligne in git(clone, 'ls-files', '-s', '-z').split(chr(0)):
+        if '\t' in ligne:
+            meta, nom = ligne.split('\t', 1)
+            traces[nom] = meta.split()[0]
+    noms = set()
+    for d in defauts:
+        if not isinstance(d, dict) or set(d) != {'nom', 'fichier', 'avant', 'apres', 'essais'}:
+            raise ValueError('Chaque contre-épreuve exige nom, fichier, avant, apres et essais')
+        if any(not isinstance(d[k], str) or not d[k].strip() for k in ('nom', 'fichier', 'avant', 'apres')):
+            raise ValueError('Contre-épreuve incomplète')
+        if len(d['nom']) > 120 or d['nom'] in noms:
+            raise ValueError('Nom trop long ou contre-épreuve en double')
+        noms.add(d['nom'])
+        nom = d['fichier']
+        rel = PurePosixPath(nom)
+        if (rel.is_absolute() or rel.as_posix() != nom or not rel.parts or '..' in rel.parts
+                or ':' in nom or chr(92) in nom or any(ord(c) < 32 for c in nom)
+                or any(c.lower() in ('.git', 'tests', 'test') for c in rel.parts[:-1])
+                or rel.suffix.lower() != '.py' or rel.name.lower() == 'conftest.py'
+                or rel.name.lower().startswith('test_') or rel.name.lower().endswith('_test.py')
+                or traces.get(nom) not in ('100644', '100755')):
+            raise ValueError(f'Source Python régulière et suivie requise : {nom}')
+        chemin = clone
+        for part in rel.parts:
+            chemin = chemin / part
+            if chemin.is_symlink() or getattr(chemin, 'is_junction', lambda: False)():
+                raise ValueError('Lien interdit dans la contre-épreuve')
+        if not chemin.is_file() or chemin.stat().st_size > 1_000_000:
+            raise ValueError('Source absente ou trop volumineuse')
+        avant, apres = d['avant'], d['apres']
+        if avant == apres or max(len(avant), len(apres)) > 4096:
+            raise ValueError('Remplacement absent, identique ou trop volumineux')
+        texte = chemin.read_bytes().decode('utf-8')
+        if texte.count(avant) != 1:
+            raise ValueError(f'Remplacement non unique : {d["nom"]}')
+        try:
+            ast.parse(texte)
+            ast.parse(texte.replace(avant, apres, 1))
+        except SyntaxError:
+            raise ValueError(f'Contre-épreuve syntaxiquement invalide : {d["nom"]}') from None
+        essais = d['essais']
+        if (not isinstance(essais, list) or not 1 <= len(essais) <= 16
+                or any(not isinstance(e, str) or not 3 <= len(e) <= 256 or '::' not in e
+                       or any(ord(c) < 32 for c in e) for e in essais)
+                or len(set(essais)) != len(essais)):
+            raise ValueError('Identifiants pytest des témoins requis, sans doublons')
+
+
+def _reference_contrepreuve(ref, defauts):
+    faits_ref = ref.get('individus')
+    return (ref.get('statut') == 'passed' and not ref.get('incomplet') and not ref.get('raison')
+            and isinstance(faits_ref, dict) and bool(faits_ref)
+            and all(etat in ('passed', 'skipped') for etat in faits_ref.values())
+            and all(faits_ref.get(e) == 'passed' for d in defauts for e in d['essais']))
+
+
+def _verdict_contrepreuve(ref, essai, temoins):
+    avant, apres = ref.get('individus'), essai.get('individus')
+    non_concluant = {'verdict': 'non concluant', 'temoins_echoues': [], 'echecs_nouveaux': []}
+    if not (_reference_contrepreuve(ref, [{'essais': temoins}])
+            and essai.get('statut') in ('passed', 'failed') and not essai.get('incomplet')
+            and not essai.get('raison') and isinstance(apres, dict) and avant.keys() == apres.keys()):
+        return {**non_concluant, 'raison': 'preuve incomplète, identifiants modifiés ou référence non probante'}
+    if any((etat != apres[nid] and not (etat == 'passed' and apres[nid] == 'failed'))
+           for nid, etat in avant.items()):
+        return {**non_concluant, 'raison': 'état non comparable (erreur, saut ou autre changement)'}
+    nouveaux = sorted(nid for nid in avant if avant[nid] == 'passed' and apres[nid] == 'failed')
+    temoins_echoues = sorted(set(nouveaux) & set(temoins))
+    if (bool(nouveaux) != (essai['statut'] == 'failed')
+            or essai.get('echecs') is None or sorted(essai['echecs']) != nouveaux):
+        return {**non_concluant, 'raison': 'identifiants des échecs non concordants'}
+    if temoins_echoues:
+        return {'verdict': 'détecté', 'temoins_echoues': temoins_echoues, 'echecs_nouveaux': nouveaux, 'raison': ''}
+    if not nouveaux:
+        return {'verdict': 'survit', 'temoins_echoues': [], 'echecs_nouveaux': [], 'raison': 'aucun témoin ne détecte le défaut'}
+    return {**non_concluant, 'echecs_nouveaux': nouveaux, 'raison': 'échecs nouveaux hors témoins déclarés'}
+
+
+def contrepreuves(projet, sortie, defauts, commit='HEAD', argv=None, ouvrir=Enclosure, suivre=print):
+    """Mesurer des défauts indépendants dans des clones isolés, sans livrer ni corriger le projet."""
+    projet, sortie = Path(projet).resolve(), Path(sortie).resolve()
+    if sortie.is_relative_to(projet):
+        raise ValueError('le dossier de sortie doit être hors du projet')
+    sortie.mkdir(parents=True, exist_ok=False)
+    resume = {'nature': 'contre-épreuves de tests, pas un verdict de livraison',
+              'commit': None, 'enceinte': 'mxc' if mxc.enabled() else 'appcontainer',
+              'reference': None, 'mutations': [], 'termine': False, 'erreur': None}
+    dossier = Path(tempfile.mkdtemp(prefix='contrepreuves-', dir=sortie))
+    arret = threading.Event()
+    try:
+        base = dossier / 'reference'
+        sha = resume['commit'] = cloner(projet, commit, base)
+        _verifier_corpus(base, defauts)
+        commandes = [argv] if argv else detect_commands(base)
+        if not commandes or not _app_pytest(commandes[0]):
+            raise ValueError('contre-épreuves disponibles uniquement pour une suite pytest reconnue')
+        commandes = [[str(w) for w in c] for c in commandes]
+        resume['commandes'] = commandes
+        ecrire(sortie, resume)
+        suivre('Contre-épreuves : vérification de la référence…')
+        ref = resume['reference'] = passage(ouvrir, base, commandes, 'serie', arret, coeurs=1)
+        if not _reference_contrepreuve(ref, defauts):
+            raise ValueError('référence non probante ou témoin non exécuté avec succès')
+        ecrire(sortie, resume)
+        for index, d in enumerate(defauts, 1):
+            suivre(f'Contre-épreuve {index}/{len(defauts)} : {d["nom"]}')
+            mutant = dossier / f'mutant-{index}'
+            if cloner(projet, sha, mutant) != sha:
+                raise ValueError('Révision de mutation divergente')
+            _verifier_corpus(mutant, [d])
+            sha_mutant = semer(mutant, [d])
+            if git(mutant, 'diff', '--name-only', sha, sha_mutant).splitlines() != [d['fichier']]:
+                raise ValueError('Modification inattendue dans le clone mutant')
+            p = passage(ouvrir, mutant, commandes, 'serie', arret, coeurs=1)
+            resultat = _verdict_contrepreuve(ref, p, d['essais'])
+            resume['mutations'].append({'nom': d['nom'], 'fichier': d['fichier'], 'sha': sha_mutant,
+                                        'temoins': d['essais'], 'preuve': p, **resultat})
+            ecrire(sortie, resume)
+        resume['termine'] = True
+    except Stopped:
+        resume['erreur'] = 'arrêt demandé'
+    except KeyboardInterrupt:
+        arret.set()
+        resume['erreur'] = 'arrêt demandé'
+        raise
+    except (OSError, RuntimeError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
+        resume['erreur'] = f'{type(exc).__name__} : {exc}'
+    finally:
+        compte = {v: sum(m['verdict'] == v for m in resume['mutations'])
+                  for v in ('détecté', 'survit', 'non concluant')}
+        resume['compteurs'] = compte
+        resume['tous_detectes'] = bool(resume['termine'] and len(resume['mutations']) > 0
+                                       and compte['détecté'] == len(resume['mutations']))
+        try:
+            if dossier.resolve().parent != sortie or dossier.is_symlink():
+                raise OSError('dossier temporaire divergent, conservé')
+            remove_tree(dossier)
+        except OSError as exc:
+            resume['nettoyage'] = f'dossier jetable conservé : {dossier} ({exc})'
+        ecrire(sortie, resume)
+    return resume
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('sortie', type=Path, nargs='?', help='dossier neuf, hors du projet')
     parser.add_argument('--projet', type=Path, default=RACINE)
     parser.add_argument('--commit', default='HEAD')
     parser.add_argument('--relais-s4', nargs='?', const=0, type=int, help='Suivre une validation GitHub du HEAD de ce dépôt')
+    parser.add_argument('--contrepreuves', type=Path, help='Manifeste JSON explicite de défauts indépendants, 1 à 6')
     parser.add_argument('--attente-s', type=int, default=int(OBJECTIF_S), help='Délai de file avant relais')
     a = parser.parse_args()
     if a.relais_s4 is not None:
         import sqlite3
         from s4_relais import relay
-        if a.sortie or a.projet != RACINE or a.commit != 'HEAD':
+        if a.sortie or a.projet != RACINE or a.commit != 'HEAD' or a.contrepreuves:
             parser.error('Le relais utilise le HEAD local et son dossier de preuves dédié.')
         try:
             result = relay(sys.modules[__name__], a.relais_s4, a.attente_s)
@@ -423,6 +578,17 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result.get('resultat', result['etat']) in ('local_reussi', 'github_success') else 2
     sortie = a.sortie or SORTIE / f'comparaison-{datetime.now():%Y%m%d-%H%M%S}'
+    if a.contrepreuves:
+        try:
+            if a.contrepreuves.stat().st_size > 64_000:
+                raise ValueError('Manifeste trop volumineux')
+            defauts = json.loads(a.contrepreuves.read_text(encoding='utf-8'))
+            resume = contrepreuves(a.projet, sortie, defauts, a.commit)
+        except (ValueError, FileExistsError, OSError) as exc:
+            parser.error(str(exc))
+        print(json.dumps({k: resume[k] for k in ('commit', 'enceinte', 'compteurs', 'tous_detectes', 'erreur')}, ensure_ascii=False))
+        print(f'Résumé : {Path(sortie).resolve() / "resume.json"}')
+        return 0 if resume['tous_detectes'] else 1
     try:
         resume = comparer(a.projet, sortie, a.commit)
     except (ValueError, FileExistsError) as exc:

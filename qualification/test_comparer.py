@@ -334,3 +334,67 @@ def test_failure_in_separate_command_keeps_full_proof(tmp_path, monkeypatch):
                for p in result['passages'])
     assert all(p['statut'] == 'failed' for p in result['passages'])
     assert result['fiabilite_intacte']  # equal detection is not a green test suite
+
+
+def test_contrepreuves_independantes_detectent_et_revelent_un_survivant(tmp_path):
+    racine = projet(tmp_path)
+    avant = etat(racine)
+    ouvrir, ouvertes = ouvreur(tmp_path)
+    survive = {**SEMES[0], 'nom': 'cas non couvert',
+               'apres': 'return 99 if a == 1 and b == 1 else a + b'}
+    sortie = tmp_path / 'contrepreuves'
+    resume = comparer.contrepreuves(racine, sortie, [SEMES[0], survive], argv=APP,
+                                      ouvrir=ouvrir, suivre=lambda _: None)
+    assert resume['erreur'] is None and resume['termine'], resume
+    assert [(m['nom'], m['verdict']) for m in resume['mutations']] == [('addition', 'détecté'), ('cas non couvert', 'survit')]
+    assert resume['compteurs'] == {'détecté': 1, 'survit': 1, 'non concluant': 0}
+    assert not resume['tous_detectes'] and len(ouvertes) == 3
+    assert len({m['sha'] for m in resume['mutations']}) == 2
+    assert etat(racine) == avant
+    assert {p.name for p in sortie.iterdir()} == {'resume.json'}
+
+
+@pytest.mark.parametrize('bad', [
+    {**SEMES[0], 'fichier': '../calc.py'},
+    {**SEMES[0], 'fichier': 'C:/calc.py'},
+    {**SEMES[0], 'fichier': 'test_calc.py'},
+    {**SEMES[0], 'fichier': 'absent.py'},
+    {**SEMES[0], 'avant': 'introuvable'},
+    {**SEMES[0], 'apres': 'return ('},
+])
+def test_contrepreuves_refusent_entree_non_sure_avant_execution(tmp_path, bad):
+    racine = projet(tmp_path)
+    avant = etat(racine)
+    ouvrir, ouvertes = ouvreur(tmp_path)
+    rapport = comparer.contrepreuves(racine, tmp_path / 'rapport', [bad], argv=APP, ouvrir=ouvrir, suivre=lambda _: None)
+    assert not rapport['termine'] and rapport['erreur'] and not ouvertes
+    assert not rapport['tous_detectes'] and etat(racine) == avant
+
+
+def test_contrepreuves_temoins_absents_ne_sont_pas_des_survivants(tmp_path):
+    racine = projet(tmp_path)
+    ouvrir, ouvertes = ouvreur(tmp_path)
+    d = {**SEMES[0], 'essais': ['test_calc.py::test_non_collecte']}
+    r = comparer.contrepreuves(racine, tmp_path / 'rapport', [d], argv=APP, ouvrir=ouvrir, suivre=lambda _: None)
+    assert not r['termine'] and 'témoin' in r['erreur'] and len(ouvertes) == 1 and not r['mutations']
+
+
+def test_contrepreuves_ne_confondent_pas_erreur_collecte_et_detection(tmp_path):
+    racine = projet(tmp_path)
+    ouvrir, ouvertes = ouvreur(tmp_path)
+    d = {**SEMES[0], 'avant': 'def add(a, b):', 'apres': 'raise RuntimeError("essai")\ndef add(a, b):'}
+    r = comparer.contrepreuves(racine, tmp_path / 'rapport', [d], argv=APP, ouvrir=ouvrir, suivre=lambda _: None)
+    assert r['termine'] and not r['tous_detectes'] and r['mutations'][0]['verdict'] == 'non concluant'
+    assert len(ouvertes) == 2
+
+
+def test_contrepreuves_sortie_exterieure_et_neuve(tmp_path):
+    racine = projet(tmp_path)
+    ouvrir, ouvertes = ouvreur(tmp_path)
+    with pytest.raises(ValueError, match='hors du projet'):
+        comparer.contrepreuves(racine, racine / 'rapport', [SEMES[0]], argv=APP, ouvrir=ouvrir)
+    sortie = tmp_path / 'existe'
+    sortie.mkdir()
+    with pytest.raises(FileExistsError):
+        comparer.contrepreuves(racine, sortie, [SEMES[0]], argv=APP, ouvrir=ouvrir)
+    assert not ouvertes
