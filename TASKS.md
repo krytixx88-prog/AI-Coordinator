@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N84 : D65, invalider une classification lorsque le contexte documentaire de la phrase change
+
+- La clé d'un énoncé pouvait rester la même alors que la rubrique (ou les intitulés d'un tableau) ou la phase de son document changeaient. L'ancienne classification, même une exclusion historique, continuait de couvrir le texte. Comparer source, mots, rubrique et phase connus de la lecture ; signaler un classement périmé comme non lu dans le contexte nouveau, sans reprendre ses anciens liens ou son exclusion comme preuve valide. Un simple décalage de ligne conserve la classification. Aucun changement de clé ni de G3.
+- **5/5 ciblés** (2 avant), **348 identifiants comparés**, 342→345 réussites, 6→3 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense.
+
 ## Nuit 31 décembre — lot P0-N83 : D65/Structure, séparer conservation documentaire et classement établi
 
 - Un texte gardé sous « À classer » pouvait être déclaré fonctionnellement conforme sur la seule preuve d'une mission liée et laisser afficher un pourcentage global. Distinguer les énoncés conservés mais encore à classer des documents non lus : garder le texte et son rattachement sans coût de relecture imposé, ne pas demander ni accepter une preuve présumée, montrer la conformité inconnue et la raison, suspendre le pourcentage global avec un libellé précis jusqu'au classement. Une vraie décision classée conserve sa preuve normale. Aucun changement de G3 ni politique.

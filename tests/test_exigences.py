@@ -552,3 +552,37 @@ def test_preserved_unclassified_statement_is_not_functionally_certified(placehol
         assert trace['restants'] == [e['texte']]
     else:
         assert phase.get('a_classer', 0) == 0 and len(calls) == 1
+
+
+@pytest.mark.parametrize('etat,change', [
+    ('exclue', 'section'), ('reprise', 'section'), ('reprise', 'phase'),
+    ('reprise', 'ligne'), ('exclue', 'ligne'),
+])
+def test_changed_statement_context_invalidates_old_classification_not_line_shift(etat, change):
+    old, = x.enonces('A.md', '## Origine\n\nVérifier cette valeur.', 'exigences')
+    new, = x.enonces('A.md', '\n\n## ' + ('Nouvelle rubrique' if change == 'section' else 'Origine')
+                    + '\n\nVérifier cette valeur.', 'architecture' if change == 'phase' else 'exigences')
+    assert old['cle'] == new['cle'] and old['ligne'] != new['ligne']
+    current = {old['cle']: old | {'etat': etat, 'cadrage': 'f', 'element': 'M1', 'autres': [],
+                               'liens': [{'element': 'M1', 'engagement': True, 'date': '2026-01-02'}],
+                               'motif': 'histoire', 'raison': 'Ancienne décision'}}
+    item = {'id': 'M1', 'state': 'terminé', 'text': 'Vérifier la valeur'}
+    calls = []
+
+    def proof(lien):
+        calls.append(lien)
+        return {'conformite': 'conforme', 'restants': []}
+
+    stale = change != 'ligne'
+    assert x.a_lire(new, current, {'M1'}) == stale
+    phase = x.couverture([new], current, [item], preuve=proof, dates={'f': '2026-01-01'})[new['phase']]
+    trace = phase['traces'][new['cle']]
+    if stale:
+        assert (phase['non_lus'], phase['exclus'], phase['gardes']) == (1, 0, 0)
+        assert trace['document'] == 'non lu' and trace['conformite'] == 'inconnue'
+        assert trace['restants'] == [new['texte']] and not calls
+        assert trace['decision'] == {}
+    elif etat == 'exclue':
+        assert phase['exclus'] == 1 and trace['document'] == 'exclue' and not calls
+    else:
+        assert phase['gardes'] == 1 and trace['conformite'] == 'conforme' and len(calls) == 1

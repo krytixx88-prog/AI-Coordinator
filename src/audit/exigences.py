@@ -751,11 +751,12 @@ def couverture(elements, courant, items, *, preuve=None, dates=None):
         c = sortie.setdefault(e['phase'], {'total': 0, 'gardes': 0, 'exclus': 0, 'non_lus': 0, 'a_lire': [], 'raisons': []})
         c['total'] += 1
         d = courant.get(e['cle'])
-        if d and d['etat'] == 'reprise' and a_classer.intersection((d['element'], *d.get('autres', ()))):
+        contexte_change = d is not None and _contexte_change(e, d)
+        if d and not contexte_change and d['etat'] == 'reprise' and a_classer.intersection((d['element'], *d.get('autres', ()))):
             c['a_classer'] = c.get('a_classer', 0) + 1
         if preuve is not None:
             liens = []
-            for lien in (d.get('liens', ()) if d and d['etat'] == 'reprise' else ()):
+            for lien in (d.get('liens', ()) if d and not contexte_change and d['etat'] == 'reprise' else ()):
                 ident = lien['element']
                 if ident not in lus:
                     lus[ident] = preuve(lien) if ident in connus and ident not in a_classer and lien.get('engagement') else {}
@@ -785,9 +786,10 @@ def couverture(elements, courant, items, *, preuve=None, dates=None):
             restants = list(dict.fromkeys(t for lien in liens for t in lien['restants']))
             c.setdefault('traces', {})[e['cle']] = e | {
                 'liens': liens, 'conformite': etat, 'contradiction': e['cle'] in conflits,
-                'document': (d or {}).get('etat', 'non lu'), 'cadrage': (d or {}).get('cadrage'),
-                'decision': {k: d[k] for k in ('attente', 'sauf', 'motif', 'raison', 'par') if k in (d or {})},
-                'restants': [] if etat == 'conforme' or d and d['etat'] == 'exclue' else restants or [e['texte']]}
+                'document': 'non lu' if contexte_change else (d or {}).get('etat', 'non lu'),
+                'cadrage': (d or {}).get('cadrage'),
+                'decision': {} if contexte_change else {k: d[k] for k in ('attente', 'sauf', 'motif', 'raison', 'par') if k in (d or {})},
+                'restants': [] if etat == 'conforme' or d and not contexte_change and d['etat'] == 'exclue' else restants or [e['texte']]}
         if a_lire(e, courant, connus):
             c['non_lus'] += 1
             ligne, ou = f"{e['source']} · {e['section'].split(' > ')[-1][:70]}", c['a_lire']
@@ -802,9 +804,16 @@ def couverture(elements, courant, items, *, preuve=None, dates=None):
     return sortie
 
 
+def _contexte_change(e, d):
+    # A stable text key is not proof that the same words still have the
+    # same meaning (section/table headings, phase). Line shifts alone never
+    # invalidate a classification.
+    return any(e[k] != d[k] for k in ('source', 'texte', 'section', 'phase') if k in e and k in d)
+
+
 def a_lire(e, courant, connus):
     d = courant.get(e['cle'])
-    return d is None or d['etat'] == 'reprise' and (
+    return d is None or _contexte_change(e, d) or d['etat'] == 'reprise' and (
         bool(d.get('rattachements_a_relire')) or any(
             ident not in connus for ident in (d['element'], *d.get('autres', ()))))
 
