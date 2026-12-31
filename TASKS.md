@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N82 : D65, conserver la date réelle d'une lecture héritée
+
+- Une version corrigée reprenant le registre de son parent attribuait le rattachement au nouveau cadrage, même si les mots de la décision avaient changé depuis la lecture. Garder la filiation d'origine séparément du cadrage courant (les références locales restent rejouées dans l'enfant) ; utiliser cette origine pour le contrôle de changement N74 et pour éviter de prouver rétroactivement une lecture. Les brouillons corrigés sont repérés par leur date de création lorsqu'elle est connue. Pas de relecture imposée si les mots sont inchangés, ni si l'enfant dispose de sa propre nouvelle preuve de classement.
+- **4/4 ciblés** (2 avant), **314 identifiants comparés**, 309→311 réussites, 5→3 échecs Linux natifs identiques, aucune autre divergence. Tests locaux, zéro appel fournisseur ni dépense.
+
 ## Nuit 31 décembre — lot P0-N81 : D65, ne pas appliquer une exception partielle non établie
 
 - Lorsqu'un énoncé était conservé mais assorti d'un « sauf », motif et appui de l'exclusion partielle disparaissaient. Préserver ces informations et soumettre l'exception au même contrôle local : raison vide, remplacement sans appui, ou protection normative classée partiellement historique/procédurale/exemple. Si elle reste non établie après deuxième lecture, conserver le texte entier sous « À classer », sans afficher une exception comme acquise. Les exclusions partielles justifiées et l'attente autorisée ne sont pas supprimées d'office.

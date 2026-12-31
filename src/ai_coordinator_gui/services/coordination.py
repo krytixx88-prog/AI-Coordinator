@@ -454,7 +454,12 @@ class CoordinationService(CoordinationReportsMixin):
                     if not registre_lisible(lu) or (apres.st_mtime_ns, apres.st_size) != cle[1:]:
                         raise ValueError("Registre illisible ou modifié en cours de lecture")
                     self._registres_lus[cle] = lu
-                trouves.append((cadrage["id"], self._registres_lus[cle]))
+                registre = self._registres_lus[cle]
+                if f["id"] != cadrage["id"]:
+                    # The child's references are replayed in the child, but
+                    # the original reading date/provenance is not rewritten.
+                    registre = {ident: d | {"cadrage_lecture": f["id"]} for ident, d in registre.items()}
+                trouves.append((cadrage["id"], registre))
                 break
         return trouves
 

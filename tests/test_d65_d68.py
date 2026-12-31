@@ -1343,3 +1343,32 @@ def test_d68_classification_checkpoints_survive_failed_registry_write_and_clear_
     monkeypatch.setattr(agents, 'keep', original)
     service._garder_exigences('p', 'f', {'registre': {}})
     assert registre.exists() and not lecture.exists() and not lots.exists()
+
+
+@pytest.mark.parametrize('modified', [False, True])
+@pytest.mark.parametrize('parent_approved', [False, True])
+def test_d65_inherited_registry_does_not_retimestamp_original_attachment(tmp_path, monkeypatch, modified, parent_approved):
+    from types import SimpleNamespace
+    import agents
+    import method
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    rows = [
+        {'id': 'f1', 'parent_id': None, 'decision': 'approved', 'decided_at': '2026-01-01', 'payload': {
+            'method': ['route | ajouter | - | Lire']}},
+        {'id': 'f2', 'parent_id': 'f1', 'decision': 'approved' if parent_approved else 'correction',
+         'created_at': '2026-01-02', 'decided_at': '2026-01-02', 'payload': {}},
+        {'id': 'f3', 'parent_id': 'f2', 'decision': 'approved', 'decided_at': '2026-01-03', 'payload': {
+            'method': ['route | modifier | M1 | Lire autrement'] if modified else []}},
+    ]
+    element = {'cle': 'e1', 'texte': 'Lire.', 'phase': 'exigences', 'source': 'a.md', 'section': '', 'ligne': 1}
+    service.store = SimpleNamespace(framings=lambda _: rows)
+    service._registre_path = lambda _p, fid: tmp_path / (fid + '.json')
+    service._registres_lus = {}
+    service._enonces = lambda *_: [element]
+    agents.keep(tmp_path / 'f2.json', {'e1': element | {'etat': 'reprise', 'cible': 'M1'}})
+    assert service._exigences_a_lire('project', 'repo') == ([element] if modified else [])
+    covered = service._couverture('project', method.reference(rows), 'repo', True, cadrages=rows)['exigences']
+    assert covered['non_lus'] == int(modified)
+    # A true new classification by f3 is different from inheriting its parent.
+    agents.keep(tmp_path / 'f3.json', {'e1': element | {'etat': 'reprise', 'cible': 'M1'}})
+    assert service._exigences_a_lire('project', 'repo') == []

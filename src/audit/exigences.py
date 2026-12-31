@@ -762,7 +762,7 @@ def couverture(elements, courant, items, *, preuve=None, dates=None):
                 if detail['conformite'] != 'inconnue':
                     # A later attachment cannot be proved retroactively. A criterion for one of several
                     # statements must not validate its neighbours just because they share an element.
-                    date = (dates or {}).get(d['cadrage'])
+                    date = (dates or {}).get(d.get('cadrage_lecture', d['cadrage']))
                     if dates is not None and (not date or not lien.get('date') or date > lien['date']):
                         detail.update(conformite='inconnue', raison='Rattachement non établi à la date de la mission.')
                     elif lien.get('partage') and not any(e['cle'] in t or e['texte'].casefold() == t.casefold()
@@ -805,10 +805,13 @@ def a_lire(e, courant, connus):
 
 
 def ordre_reference(framings):
-    # Same stable chronological replay as method.reference, including equal timestamps.
-    approved = sorted((f for f in framings if f['decision'] == 'approved'),
-                      key=lambda f: f['decided_at'])
-    return {f['id']: index for index, f in enumerate(approved)}
+    # Same stable decision order as method.reference. An inherited reading
+    # can also originate in a corrected draft, dated by its creation rather
+    # than by a later rejection/decision.
+    dated = [(f['decided_at'] if f['decision'] == 'approved' else f.get('created_at'), f['id'])
+             for f in framings]
+    chronological = sorted((pair for pair in dated if pair[0]), key=lambda pair: pair[0])
+    return {ident: index for index, (_, ident) in enumerate(chronological)}
 
 
 def _texte_change_apres(item, cadrage, ordre):
@@ -844,7 +847,7 @@ def attachees(registres, items, *, ordre=None):
                     liens[element] = (method.rattachement(par_id[element], par_id) if element in par_id
                                       else {'element': element, 'etat': 'inconnu'})
                 d['liens'].append(liens[element])
-                if element in par_id and _texte_change_apres(par_id[element], d['cadrage'], ordre):
+                if element in par_id and _texte_change_apres(par_id[element], d.get('cadrage_lecture', d['cadrage']), ordre):
                     d.setdefault('rattachements_a_relire', []).append(element)
                 sortie[element].append(d)
     for element, ds in sortie.items():
