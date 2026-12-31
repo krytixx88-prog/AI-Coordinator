@@ -280,7 +280,10 @@ class ProjectStore:
             git_branch=git_branch.strip() or old.git_branch,
             git_commit=git_commit.strip() or old.git_commit,
             git_remote=git_remote.strip() or old.git_remote,
-            coordination_id=old.coordination_id,
+            # Renaming or changing the kind must not lose the reference. A changed workspace
+            # is different: do not attach the previous dossier's evidence without verification.
+            coordination_id=old.coordination_id if (norm_dossier == self._normalize_location(old.root_path)
+                                                   and norm_config == self._normalize_location(old.config_path)) else "",
             kind=old.kind if kind is None else normalize_project_kind(kind),
             created_at=old.created_at,
             updated_at=_utc_now_iso(),

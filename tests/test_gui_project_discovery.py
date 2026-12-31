@@ -187,6 +187,8 @@ class ProjectStoreDiscoveryTests(unittest.TestCase):
         updated = self.store.update_project(rec.project_id, name=updated.name, kind="artifact")
         self.assertEqual((updated.kind, updated.coordination_id), ("artifact", "ref-existante"))
         self.assertEqual(self.store.load()[0][0].kind, "artifact")
+        changed = self.store.update_project(rec.project_id, name=updated.name, root_path=str(self.tmp / "autre"))
+        self.assertEqual((changed.kind, changed.coordination_id), ("artifact", ""))
         self.assertEqual(ProjectRecord.from_dict({"project_id": "old", "name": "Ancien"}).kind, "unspecified")
         self.assertEqual(ProjectRecord.from_dict({"project_id": "old", "name": "Ancien", "kind": "future"}).kind, "unspecified")
 
