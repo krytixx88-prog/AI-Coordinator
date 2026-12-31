@@ -1049,3 +1049,37 @@ deterministe sans inference. 1/5 contre-epreuves echouait avant correction
 et les quatre refus restaient prudents. Recette ciblee complete 205/205
 en 61,916 s, aucun echec ni skip. Reprise de la synthese seule sur les
 notes enregistrees a verifier en inference reelle, sans relire le lot.
+
+### Reprise reelle de synthese et reparation bornee de couverture (01/01/2027, 00h13)
+
+Le banc fictif a reutilise explicitement la reponse d'extraction obtenue
+en vrai au passage precedent (pas de nouvelle inference pour extraire).
+Un seul nouvel appel Qwen3.5:9b, 28,84 s, 0 euro, a produit un lot,
+trois criteres observables et les sept exigences exactes, aucune question
+ni source manquante. VRAM liberee entre les deux bancs : le contexte
+adaptatif complet tenait en 6144, le catalogue compact n'a donc pas ete
+utilise dans cet appel reel. Le compact reste une preuve deterministe.
+La source fictive et le projet original sont intacts, aucune mission.
+
+Le controle du JSON a revele deux donnees de plan mal formees : couverture
+"1 | lot 1 | suite", et etape "1 | standard | simple | budget.py | T1".
+Le lot et les criteres sont pertinents, mais la trace de couverture
+n'etait pas exploitable. Pour une synthese locale ordinaire de preuve
+complete, un seul lot et un seul fichier existant explicitement autorise
+dans la demande, le coordinateur peut maintenant demander une correction
+structuree des metadonnees uniquement. L'objet de reponse contient chaque
+R-id requis et une decision lot/regle/suite/partie avec reste explicite.
+Les exigences, le lot et les criteres acceptes ne sont pas reecrits.
+Le niveau standard et le chemin explicite sont controles par framed_plan.
+Ne jamais corriger ainsi une demande sensible ni une couverture deja
+valide; si la reponse manque ou contredit une ligne, ou si le contexte
+materiel est insuffisant, conserver l'avertissement. Les travaux futurs
+restent affiches; ce rattachement ne prouve pas leur execution.
+
+353 tests cibles (dont orchestrateur) reussis, zero echec/skip, 255,048 s.
+Le test supplementaire du vrai adaptateur avec reponses simulees reussit
+(une synthese, une correction de metadonnees, aucun appel repete).
+Preflight sur les donnees reelles : 2086 caracteres, plafond prudent
+5316 caracteres avec le schema structure, compatible meme VRAM faible.
+La reparation reelle des seules metadonnees reste a verifier, sans
+refaire la synthese. Aucun controle avance ni integration ne sont acquis.

@@ -904,3 +904,120 @@ def test_compact_catalogue_retains_authority_and_verified_notes(
         assert any('catalogue compact' in s.lower() for s in payload['assumptions'])
     if sensitive or explicit or missing:
         assert not any('colonnes' in c.get('offered_tools', {}) for c in checks)
+
+@pytest.mark.parametrize('bad,fit,scope,expected', [
+    ('', True, 'budget.py', True),
+    ('missing', True, 'budget.py', False),
+    ('conflict', True, 'budget.py', False),
+    ('future', True, 'budget.py', True),
+    ('', False, 'budget.py', False),
+    ('', True, 'autre.py', False),
+])
+def test_one_bounded_metadata_repair_keeps_plan_and_exact_requirements(
+        bad, fit, scope, expected):
+    from framing import _repair_bounded_synthesis_metadata, suivre
+    from orchestrator import framed_plan
+    payload = {'objective': 'Corriger le total', 'requirements': ['Calcul exact', 'Seul budget.py change'],
+               'lots': ['Corriger le calcul du total dans budget.py, multiplier quantité par prix.'],
+               'proposal': ['Une correction locale'], 'acceptance': ['Tests verts'],
+               'coverage': ['1 | lot 1 | suite'], 'etapes': ['1 | standard | simple | budget.py | T1'],
+               'questions': [], 'missing_sources': [], 'assumptions': [], 'exclusions': [], 'risks': []}
+    calls = []
+    def send(rules, data, schema):
+        calls.append(json.loads(data))
+        req = {'R1': {'kind': 'lot', 'remaining': ''}, 'R2': {'kind': 'règle', 'remaining': ''}}
+        if bad == 'missing':
+            del req['R2']
+        if bad == 'conflict':
+            req['R1']['remaining'] = 'Contradiction'
+        if bad == 'future':
+            req['R1'] = {'kind': 'suite', 'remaining': 'Calcul restant'}
+        return {'coverage': req}
+    result = _repair_bounded_synthesis_metadata(
+        payload, f'Corrige uniquement {scope} : le calcul.', None,
+        {'revision': 'abc', 'files': {'budget.py': 'x'}, 'absent': []},
+        lambda *_: fit, send)
+    assert bool(result) is expected
+    assert len(calls) <= 1
+    assert payload['coverage'] == ['1 | lot 1 | suite']  # original never rewritten
+    if expected:
+        assert result['requirements'] == payload['requirements']
+        assert result['lots'] == payload['lots'] and result['acceptance'] == payload['acceptance']
+        plan = framed_plan(result)
+        assert plan and plan[0]['files'] == ['budget.py'] and plan[0]['difficulty'] == 'standard'
+        future, gaps = suivre(result, result['coverage'])
+        assert not gaps
+        assert bool(future) is (bad == 'future')
+    if not fit or scope != 'budget.py':
+        assert not calls
+
+
+def test_metadata_repair_never_rewrites_valid_coverage_or_reopens_sensitive_task():
+    from framing import _repair_bounded_synthesis_metadata
+    base = {'objective': 'Corriger', 'requirements': ['Calcul exact'],
+            'lots': ['Corriger le calcul dans budget.py sur les entrées valides existantes.'],
+            'proposal': [], 'acceptance': ['Tests verts'], 'questions': [], 'missing_sources': [],
+            'assumptions': [], 'exclusions': [], 'risks': [], 'etapes': []}
+    snapshot = {'revision': 'abc', 'files': {'budget.py': 'x'}, 'absent': []}
+    def never(*args): raise AssertionError('No additional call')
+    assert _repair_bounded_synthesis_metadata(base | {'coverage': ['1 | lot 1']},
+        'Corrige uniquement budget.py : calcul.', None, snapshot, never, never) is None
+    assert _repair_bounded_synthesis_metadata(base | {'coverage': []},
+        'Corrige uniquement budget.py : paiement.', None, snapshot, never, never) is None
+
+def test_local_chunked_framing_repairs_only_metadata_via_real_adapter(tmp_path):
+    import framing
+    from reflection import _AgentProvider
+    from agents import AgentResult
+    from orchestrator import framed_plan
+
+    store = Store(tmp_path / 'state.db')
+    pid = store.add_project('P', 'repo', 'developpement')
+    phases = []
+
+    class Local(OllamaAgent):
+        def __init__(self):
+            super().__init__('qwen3.5:9b')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 1800}
+
+        def read_prompt_fits(self, prompt, schema=None):
+            return True
+
+        def run(self, prompt, **kwargs):
+            assert kwargs['mode'] == READ
+            req = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+            schema = kwargs['schema']
+            if 'chunk' in req:
+                phases.append('extraction')
+                cited = list(req['sources'])
+                p = {f: [] for f in framing.CHUNK_SCHEMA['required']}
+                p.update(sources=cited, requirements=['Exigence exacte ' + s for s in cited])
+            elif 'extracted' in req:
+                phases.append('synthesis')
+                p = {f: [] for f in schema['required']}
+                p.update(req['extracted'], objective='Corriger le total', acceptance=['Tests verts'],
+                         lots=['Corriger le calcul du total dans budget.py, multiplier quantité par prix.'],
+                         coverage=['1 | lot 1 | suite'], etapes=['1 | standard | simple | budget.py | T1'])
+            else:
+                phases.append('metadata')
+                assert set(req) == {'idea','requirements','lot','acceptance','proposal','exclusions','scope'}
+                p = {'coverage': {key: {'kind': 'lot', 'remaining': ''} for key in req['requirements']}}
+            return AgentResult(self.id, json.dumps(p, ensure_ascii=False), p, 0, 0, {}, self.model)
+
+    provider = _AgentProvider(Local(), tmp_path, None, gratuit='exigence')
+    fid = analyze(store, pid, 'Corrige uniquement budget.py : calcul.',
+                  {'abc:budget.py': 'a' * 1800, 'abc:test_budget.py': 'b' * 1800}, [],
+                  provider, snapshot={'revision':'abc','files':{'budget.py':'x','test_budget.py':'y'},'absent':[]},
+                  gratuit='exigence')
+    p = next(f['payload'] for f in store.framings(pid) if f['id']==fid)
+    assert phases.count('synthesis') == phases.count('metadata') == 1
+    assert phases[-2:] == ['synthesis','metadata']
+    assert p['requirements'] == ['Exigence exacte S1', 'Exigence exacte S2']
+    assert p['acceptance'] == ['Tests verts'] and len(p['lots']) == 1
+    assert p['etapes'] == ['1 | standard | budget.py | -']
+    assert framed_plan(p)[0]['files'] == ['budget.py']
+    assert any('Correspondance des exigences réparée' in note for note in p['assumptions'])
+    assert not any('à vérifier avant de valider' in note for note in p['assumptions'])
+    assert not store.missions(pid)
