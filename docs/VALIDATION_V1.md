@@ -9,7 +9,7 @@ validation et ne doivent pas être interprétées comme l'état actuel.
 
 | Axe | Preuve obtenue | Limite actuelle |
 |---|---|---|
-| Qualification globale Windows | Candidat 106eb83 : 2 449 tests réussis, 0 échec, 2 ignorés, 9 sous-tests réussis (1 498,49 s, code sortie 0). Candidat précédent 95342ac : 2 421 tests réussis. | Suite Windows standard ; aucune preuve suffisante de livraison autonome complexe ni d'installation. |
+| Qualification globale Windows | Candidat c446fd8 : 2479 tests réussis, 0 échec, 2 ignorés, 9 sous-tests réussis (1527.03 s, code sortie 0). Candidats précédents 46fbfe1 : 2 455 tests réussis ; 106eb83 : 2 449 réussis. | Suite Windows standard ; aucune preuve suffisante de livraison autonome complexe ni d'installation. |
 | Pilotage, ergonomie et cycle de vie | Tests ciblés, recette visuelle Qt des états et filtres sur profil fictif ; pourcentage conditionné au périmètre et preuves distinctes. | Pas une validation de tous les projets utilisateur, ni une version installée. |
 | IA locale et gratuite | Ollama qualifié pour cinq tâches de base sur cas bornés ; un petit travail livré avec contrôle DeepSeek indépendant borné et réserve d'intégration. | Aucun contrôleur local qualifié avancé ; pas d'assouplissement pour complexe/sensible. |
 | Autonomie de bout en bout | Minuteur : reprise native après fermeture prouvée, mais tests finaux et oracle en échec. Caisse : relais gratuit réel, 29 tests et oracle indépendant 8/8 réussis. | Caisse suspendue avant livraison faute de contrôle avancé indépendant ; démonstrations Q-A–Q-I intégrales : 0/2. |
