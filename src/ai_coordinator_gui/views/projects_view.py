@@ -47,9 +47,9 @@ class ProjectsView(QWidget):
         header = QHBoxLayout()
         t_box = QVBoxLayout()
         t_box.setSpacing(4)
-        title = QLabel("Changer de projet")
+        title = QLabel("Gérer les projets")
         title.setProperty("role", "pageTitle")
-        subtitle = QLabel("Le projet choisi devient actif dans Projet, Structure et Missions.")
+        subtitle = QLabel("Ouvrir, terminer, archiver ou rouvrir un projet sans perdre son historique.")
         subtitle.setProperty("role", "subtitle")
         t_box.addWidget(title)
         t_box.addWidget(subtitle)
@@ -99,7 +99,7 @@ class ProjectsView(QWidget):
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
-            ["Projet", "Type / branche", "Rapports", "État"]
+            ["Projet", "Type / branche", "Rapports", "Cycle de vie"]
         )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -128,6 +128,15 @@ class ProjectsView(QWidget):
         self._all_snapshots = tuple(snapshots)
         showing = self.filter.currentData()
         self._snapshots = [s for s in snapshots if showing == "all" or s.project.archived == (showing == "archived")]
+        # Qt can defer deletion of replaced cell widgets: hide them before rebuilding
+        # the list, especially when switching the archives filter.
+        self.table.blockSignals(True)
+        for row in range(self.table.rowCount()):
+            previous = self.table.cellWidget(row, 3)
+            if previous is not None:
+                previous.hide()
+                self.table.removeCellWidget(row, 3)
+        self.table.clearContents()
         self.table.setRowCount(len(self._snapshots))
         select_row = 0
         largeur_statut = 0
@@ -144,14 +153,15 @@ class ProjectsView(QWidget):
             rep_item = QTableWidgetItem("—" if snap.project.archived else str(snap.report_count))
             rep_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setItem(row_idx, 2, rep_item)
-            badge = StatusBadge(snap.display_status) if state == "active" else StatusBadge("unknown", custom_text=PROJECT_LIFECYCLE[state])
+            badge = StatusBadge("unknown", custom_text=PROJECT_LIFECYCLE[state])
             self.table.setCellWidget(row_idx, 3, badge)
             largeur_statut = max(largeur_statut, badge.sizeHint().width() + 16)
             self.table.setRowHeight(row_idx, 42)
 
         # Contrôles programmés facultatifs : sans eux, ces colonnes ne diraient rien
         self.table.setColumnHidden(2, not any(s.report_count for s in self._snapshots))
-        self.table.setColumnHidden(3, not any(s.project.config_path or s.project.lifecycle_state != "active" for s in self._snapshots))
+        self.table.setColumnHidden(3, False)
+        self.table.blockSignals(False)
         if largeur_statut:      # le libellé du badge n'est plus tronqué
             self.table.setColumnWidth(3, max(160, largeur_statut))
         if self._snapshots:
