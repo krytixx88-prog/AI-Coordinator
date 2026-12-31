@@ -1447,3 +1447,26 @@ def test_windows_crlf_stdout_mixed_original_results_prove_each_file():
               'output': 'PASSED test_a.py::fine\r\nFAILED test_a.py::old\r\n1 failed, 1 passed in 0.1s\r\n',
               'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py']}
     assert orchestrator._proofs(result, 'v') == {'test_a.py': ['echec', 'v']}
+
+
+
+def test_required_review_unavailable_keeps_provisional_report_without_delivery(world, monkeypatch):
+    from orchestrator import Suspended
+    writer = Scripted('writer', build=good)
+    chain, run_id = world(writer)
+    before = sh(world.root, 'rev-parse', 'HEAD')
+    def unavailable(*a, **k):
+        raise Suspended('Contrôle indépendant indisponible.')
+    monkeypatch.setattr(chain, '_review', unavailable)
+    assert chain.execute(run_id) == 'suspended'
+    run = world.runs.run(run_id)
+    assert run['head_sha'] != run['base_sha'] and run['review'] is None
+    assert run['tests']['commit'] == run['head_sha']
+    assert 'contrôle final requis' in run['message']
+    assert 'Rien n’est intégré' in run['message']
+    path = Path(run['report'])
+    report = path.read_text(encoding='utf-8')
+    assert 'Rapport provisoire' in report and 'Aucun contrôle final effectué' in report
+    assert 'Branche de travail privée (non livrée)' in report and 'Branche livrée' not in report
+    assert 'calc.py' in report
+    assert sh(world.root, 'rev-parse', 'HEAD') == before

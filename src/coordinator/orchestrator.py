@@ -2386,7 +2386,15 @@ class Orchestrator:
             if refusal:
                 return 'attention', refusal
             if not only:
-                self._review(run_id, payload, control)
+                try:
+                    self._review(run_id, payload, control)
+                except Suspended as exc:
+                    # Even when the required reviewer is unavailable, the user must
+                    # see the actual completed work and measured tests immediately.
+                    # Keep suspension and retry metadata; never deliver from this evidence.
+                    message = self._provisional_result(run_id, payload, str(exc))
+                    raise Suspended(message, exc.resume_at, passing=exc.passing,
+                                    waiting=exc.waiting, spoilt=exc.spoilt) from None
             run = self.runs.run(run_id)
             problems = self._forbidden(run) + self._problems(run)
             if only or (run['tools'] or {}).get('analyse_independante'):
@@ -2429,6 +2437,28 @@ class Orchestrator:
             return 'attention', ('Vérifications non concluantes : ' + clip(' '.join(reserves), 600)
                                  + ' Rien n’a été livré dans le projet.')
         return self._deliver(run_id, payload)
+
+    def _provisional_result(self, run_id, payload, cause):
+        run = self.runs.run(run_id)
+        checked = run.get('tests') or {}
+        if run['head_sha'] == run['base_sha'] or checked.get('commit') != run['head_sha']:
+            return cause
+        results = [r for r in checked.get('results', []) if not r.get('tool')]
+        if not results:
+            return cause
+        passed = sum(r['status'] == 'passed' and verification_finished(r) for r in results)
+        message = (f'Réalisation conservée sur la copie : {passed}/{len(results)} commandes de tests réussies. '
+                   f'Le contrôle final requis reste à effectuer. Rien n’est intégré au projet. {cause}')
+        try:
+            files = [f for f in self._git(self._repo(run_id), 'diff', '--name-only', '-z',
+                                         run['base_sha'], run['head_sha']).split('\0') if f]
+            path = self.home / 'rapports' / f'mission-{run_id[:8]}-provisoire.md'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.report(run_id, payload, files, provisional=message), encoding='utf-8')
+            self.runs.update_run(run_id, report=str(path))
+        except Exception as exc:
+            self.runs.event(run_id, f'Rapport provisoire non enregistré : {type(exc).__name__}. Le résultat de travail est conservé.')
+        return message
 
     def sweep(self):
         """Remove what a cut or a file still open left behind: copies nobody will read again, never unfinished work."""
@@ -5491,15 +5521,17 @@ class Orchestrator:
                 + (f'{thousands(sum(read))} lus (fichiers et mémoire compris)' if len(read) == len(calls)
                    else 'jetons lus non tous communiqués') + ' ; cadrage non compté')
 
-    def report(self, run_id, payload, files, *, forced=False):
+    def report(self, run_id, payload, files, *, forced=False, provisional=""):
         run, steps = self.runs.run(run_id), self.runs.steps(run_id)
         names = {i: a.label for i, a in self.pool.agents.items()} | {'local': 'AI Coordinator'}
         states = {'met': 'atteint', 'unmet': 'non atteint', 'unverified': 'non vérifié',
                   'contradictory': 'contradictoire dans le cadrage'}
         review = run['review'] or {}
+        if provisional and review.get('commit') != run['head_sha']:
+            review = {}  # an earlier review must never be shown as proof of this revision
         # First what was obtained and what stays open, then the proofs, then how it went (UX1, UX5).
         first, lines = [f'# {run["title"]}', '', payload['objective'], ''], ['', '## Repères', '',
-                 f'- Mission : {run_id}', f'- Branche livrée : `{run["branch"]}`',
+                 f'- Mission : {run_id}', f'- {"Branche de travail privée (non livrée)" if provisional else "Branche livrée"} : `{run["branch"]}`',
                  f'- Départ : `{run["base_branch"]}` à `{run["base_sha"][:12]}`',
                  f'- Résultat : `{run["head_sha"][:12]}`',
                  f'- Durée active : {elapsed(run) / 60:.1f} min', f'- Corrections : {run["corrections"]}']
@@ -5532,11 +5564,14 @@ class Orchestrator:
             if s['kind'] in ('development', 'analysis', 'correction') and (s['detail'] or {}).get('text'):
                 lines += [f'### {s["title"]}', '', s['detail']['text'], '']
         details, lines = lines, first
-        if forced:
+        if provisional:
+            lines += ['', '**Rapport provisoire - résultat non livré, contrôle final en attente.**', '', provisional]
+        elif forced:
             lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
         restants = sum(c['status'] != 'met' for c in review.get('criteria', []))
         bilan = f'{restants} critère(s) sans validation.' if restants else review.get('summary', '')
         lines += ['', '## Contrôle', '', bilan, '',
+                  'Aucun contrôle final effectué pour cette version.' if not review else
                   'Contrôle indépendant.' if review.get('independent') else
                   'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
                   'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
@@ -5544,6 +5579,8 @@ class Orchestrator:
         if found:
             lines += ['### Points relevés', ''] + [
                 f'- {i["file"]} : {i["description"]} ({"bloquant" if i["severity"] == "blocking" else "mineur"})' for i in found]
+        if provisional and not review:
+            lines += ['', '### Critères non encore contrôlés', ''] + [f'- {c}' for c in payload.get('acceptance', [])]
         if review.get('criteria'):
             lines += ['', '### Critères', ''] + [f'- {c["criterion"]} : **{states[c["status"]]}**. {c["evidence"]}'
                                                  for c in sorted(review['criteria'], key=lambda c: c['status'] == 'met')]
