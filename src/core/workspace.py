@@ -334,7 +334,7 @@ def compared(base, remote):
 
 
 SMALL, LARGE = 5, 40   # code files: below, tests are not asked for; from here, a written design is
-MANIFESTS = ('pyproject.toml', 'package.json', 'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'composer.json', 'Gemfile')
+MANIFESTS = ('pyproject.toml', 'package.json', 'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'composer.json', 'Gemfile')
 GUIDES = re.compile(r'^(README|AGENTS|CLAUDE|CONTRIBUTING)(\.(md|rst|txt|adoc))?$', re.I)
 
 
@@ -352,6 +352,16 @@ def _packages(root, names):
     places, count, needs = [], 0, []
     for name in [n for n in names if '/' not in n and (n in MANIFESTS or re.match(r'requirements.*\.txt$', n))]:
         listed = None
+        if name in ("build.gradle", "build.gradle.kts"):
+            path = Path(root) / name
+            try:
+                if path.is_file() and path.resolve(strict=True) == Path(root).resolve() / name:
+                    places.append(name)
+                else:
+                    places.append(f"{name} (illisible)")
+            except OSError:
+                places.append(f"{name} (illisible)")
+            continue
         try:
             text = (Path(root) / name).read_text(encoding='utf-8', errors='replace')
             if name == 'pyproject.toml':

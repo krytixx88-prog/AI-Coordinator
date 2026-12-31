@@ -28,9 +28,18 @@ SUFFIXES_INDICES = {
     ".ts": "typescript",
     ".tsx": "typescript",
     ".py": "python",
+    ".kt": "kotlin",
+    ".java": "java",
     ".md": "documentation",
 }
 DESCRIPTION_MAX = 200
+BUILD_CONFIGS = {
+    "build.gradle": "gradle",
+    "build.gradle.kts": "gradle",
+    "settings.gradle": "gradle",
+    "settings.gradle.kts": "gradle",
+    "pom.xml": "maven",
+}
 # Seul ce nom désigne une configuration de l'exécuteur AI Coordinator ; un
 # pyproject.toml ou un autres *.toml appartient au projet et ne doit jamais
 # être proposé comme configuration de l'exécuteur.
@@ -127,13 +136,17 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
         tags.add("git")
     tomls = tuple(str(p) for p in sorted(dossier.glob("*.toml")) if _local_file(p, dossier))
     configurations = tuple(p for p in tomls if Path(p).name in CONFIGS_EXECUTEUR)
-    configs_projet = tuple(p for p in tomls if Path(p).name not in CONFIGS_EXECUTEUR)
-    if tomls:
+    build_configs = tuple((dossier / name) for name in sorted(BUILD_CONFIGS)
+                          if _local_file(dossier / name, dossier))
+    tags.update(BUILD_CONFIGS[p.name] for p in build_configs)
+    configs_projet = tuple(p for p in tomls if Path(p).name not in CONFIGS_EXECUTEUR) + tuple(map(str, build_configs))
+    if tomls or build_configs:
         tags.add("configuration")
 
     branche = commit = distant = None
     nb_sources = 0
     langues: set[str] = set()
+    tracked_names: set[str] = set()
     try:
         from project_audit import inventory
 
@@ -141,6 +154,7 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
         commit = revision
         nb_sources = len(entrees)
         for entree in entrees:
+            tracked_names.add(entree.path.replace("\\", "/"))
             for suffixe, etiquette in SUFFIXES_INDICES.items():
                 if entree.path.lower().endswith(suffixe):
                     langues.add(etiquette)
@@ -167,6 +181,32 @@ def discover_project(dossier_brut: str | Path) -> ProjectDiscovery:
         if dials(dossier):
             avertissements.append("ce projet impose son propre programme pour joindre son dépôt distant. AI Coordinator ne "
                                   "l'utilisera que si vous demandez vous-même un envoi")
+    if "gradle" in tags:
+        # Gradle alone is not Android; a tracked Android manifest is stronger
+        # evidence. Without Git, check only the conventional in-scope paths,
+        # without following a symlink or junction to a different project.
+        android = any(name == "AndroidManifest.xml" or
+                      name.endswith("/src/main/AndroidManifest.xml")
+                      for name in tracked_names)
+        if not commit and not android:
+            for relative in ("AndroidManifest.xml", "app/src/main/AndroidManifest.xml"):
+                path = dossier / relative
+                try:
+                    if path.is_file() and path.resolve(strict=True) == path:
+                        android = True
+                        break
+                except OSError:
+                    continue
+        if android:
+            tags.add("android")
+        if any(("/src/test/" in "/" + name or "/src/androidTest/" in "/" + name)
+               and name.endswith((".java", ".kt")) for name in tracked_names):
+            tags.add("tests")
+        avertissements.append("Gradle détecté : contrôles Gradle/Android non qualifiés automatiquement. "
+                              "Aucun test ni build n'est exécuté lors de cette lecture.")
+    elif "maven" in tags:
+        avertissements.append("Maven détecté : contrôles Maven non qualifiés automatiquement. "
+                              "Aucun test ni build n'est exécuté lors de cette lecture.")
     tags |= langues
     return ProjectDiscovery(
         root_path=str(dossier),

@@ -950,6 +950,12 @@ class CoordinationService(CoordinationReportsMixin):
         if action_id == "tests":
             commands = self.commands(project_id, root)
             if commands == "auto":
+                technologies = set(self.technologies(root))
+                if technologies.intersection({"gradle", "maven"}):
+                    build = "Gradle" if "gradle" in technologies else "Maven"
+                    return "outil", {"status": "inconnu", "raison":
+                        f"{build} détecté : contrôle automatique non qualifié. "
+                        "Aucun test ni build exécuté ; les fichiers de tests ne prouvent pas leur réussite."}
                 return "outil", {"status": "inconnu", "raison": "Aucun test reconnu."}
             parsed = self.parse_commands(commands)
             mesure = self.last_measure(project_id, root)

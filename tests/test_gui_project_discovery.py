@@ -92,6 +92,87 @@ class DiscoveryTests(unittest.TestCase):
         self.assertGreater(found.source_count, 0)
         self.assertEqual(avant, _instantane(repo))      # aucun fichier créé ou modifié
 
+    def test_android_kotlin_gradle_is_recognized_without_running_project(self) -> None:
+        repo = self.tmp / "android-demo"
+        repo.mkdir()
+        _git(repo, "init")
+        files = {
+            "README.md": "# Courses\n",
+            "settings.gradle.kts": 'include(":app")\n',
+            "build.gradle.kts": 'plugins { id("com.android.application") apply false }\n',
+            "app/build.gradle.kts": 'plugins { id("com.android.application") }\n',
+            "app/src/main/AndroidManifest.xml": "<manifest />\n",
+            "app/src/main/java/demo/Total.kt": "fun total() = 0\n",
+            "app/src/test/java/demo/TotalTest.kt": "class TotalTest\n",
+        }
+        for name, content in files.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "Android fixture")
+        avant = _instantane(repo)
+        found = discover_project(repo)
+        self.assertTrue({"android", "gradle", "kotlin", "tests"} <= set(found.tags))
+        self.assertIn("kotlin", found.languages)
+        self.assertIn(str(repo / "build.gradle.kts"), found.project_configs)
+        self.assertEqual(found.config_candidates, ())
+        self.assertTrue(any("Gradle" in text and "contr" in text for text in found.warnings))
+        self.assertEqual(avant, _instantane(repo))
+        from workspace import foundations, traces
+        from ai_coordinator_gui.services.coordination import CoordinationService
+        technologies = CoordinationService.technologies(str(repo))
+        self.assertTrue({"android", "gradle", "kotlin"} <= set(technologies))
+        result = foundations(repo, traces(repo), technologies=technologies)
+        dependencies = next(row for row in result["rows"] if row[0] == "Dépendances")
+        self.assertIn("build.gradle.kts", dependencies[2])
+        from ai_coordinator_gui.app import build_viewmodel
+        vm = build_viewmodel(self.tmp / "profil" / "projects.json")
+        rec = vm.add_project(name="Android", root_path=str(repo), kind="software")
+        cid = vm.coordination_project_id(rec.project_id)
+        mode, report = vm.coordination.lancer_action_directe(cid, str(repo), "tests")
+        self.assertEqual((mode, report["status"]), ("outil", "inconnu"))
+        self.assertIn("Gradle", report["raison"])
+        self.assertIn("non", report["raison"])
+        self.assertEqual(vm.coordination.runs.runs(cid), [])
+        self.assertEqual(avant, _instantane(repo))
+
+    def test_plain_gradle_does_not_imply_android_or_kotlin_source(self) -> None:
+        repo = self.tmp / "gradle-jvm"
+        repo.mkdir()
+        (repo / "build.gradle.kts").write_text("plugins { java }\n", encoding="utf-8")
+        found = discover_project(repo)
+        self.assertIn("gradle", found.tags)
+        self.assertNotIn("android", found.tags)
+        self.assertNotIn("kotlin", found.languages)
+
+    def test_unversioned_android_conventional_layout_is_read_only(self) -> None:
+        repo = self.tmp / "android-local"
+        manifest = repo / "app/src/main/AndroidManifest.xml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("<manifest />", encoding="utf-8")
+        (repo / "settings.gradle").write_text("include ':app'", encoding="utf-8")
+        avant = _instantane(repo)
+        found = discover_project(repo)
+        self.assertTrue({"android", "gradle"} <= set(found.tags))
+        self.assertIsNone(found.git_commit)
+        self.assertEqual(avant, _instantane(repo))
+
+    def test_maven_java_is_not_an_android_project(self) -> None:
+        repo = self.tmp / "java"
+        repo.mkdir()
+        _git(repo, "init")
+        (repo / "pom.xml").write_text("<project />", encoding="utf-8")
+        (repo / "Main.java").write_text("class Main {}", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "Java fixture")
+        found = discover_project(repo)
+        self.assertTrue({"maven", "java"} <= set(found.tags))
+        self.assertIn("java", found.languages)
+        self.assertNotIn("android", found.tags)
+        self.assertEqual(found.config_candidates, ())
+        self.assertIn(str(repo / "pom.xml"), found.project_configs)
+
     def test_pyproject_is_never_proposed_as_executor_config(self) -> None:
         dossier = self.tmp / "ficsit-like"
         dossier.mkdir()

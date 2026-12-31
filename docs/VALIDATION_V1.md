@@ -21,6 +21,12 @@ FICSIT AI et Skàli restent intacts ; un pilote de développement réel
 prendra une source précisément délimitée, sur copie, et ne devra pas
 masquer les limites de qualification du coordinateur.
 
+## Démonstrations complémentaires du 31 décembre 2026
+
+- Cycle de vie réel du candidat 106eb83 : projet fictif avec trois assertions locales réussies, clôture par les vrais dialogues Qt (note obligatoire), modification bloquée après clôture, annulation puis confirmation de l'archivage, fermeture normale, relance dans un deuxième processus et réouverture pour évolution. Identité, référence de coordination, notes, brouillon et fichiers préservés ; aucune mission créée. Trois bases SQLite intègres après chacune des deux fermetures. Pas de mission historique exécutée dans ce scénario. Rapports du banc isolé de cycle de vie (archive.json, reopen.json).
+- Reconnaissance Android/Kotlin et Java/Maven : quatre échecs reproduits sur des dépôts fictifs, correction en lecture seule. La découverte identifie désormais Gradle, Kotlin, les fichiers de tests et le manifeste Android sans assimiler tout Gradle à Android. Le contrôle direct signale explicitement que les tests Gradle/Maven ne sont pas encore automatiquement qualifiés (cinquième échec reproduit puis corrigé). 194 tests ciblés réussis, 1 ignoré, zéro échec. Avant/après sur le même dépôt Android fictif : fichiers intacts.
+- Faisabilité Gradle/MXC : Gradle 8.13 et JDK 17 existants démarrent hors réseau dans l'enceinte avec prêt en lecture seule des deux distributions. Compilation Java principale possible, compilation des tests séparés échouée. Diagnostic indépendant : classe compilée lisible, chargement de classe possible, mais résolution Java de chemin réel refusée dans MXC (AccessDeniedException). Une variante JAR exécute trois assertions mais javac signale encore cette exception malgré son code de sortie nul ; ce n'est pas une validation complète. Ne pas assouplir les protections ni déclarer qualifiés Gradle, Android ou Maven. Aucun SDK/téléchargement, installation, coût supplémentaire ou projet réel modifié. Rapports locaux : preuve-gradle-mxc, preuve-gradle-mxc-diagnostic, preuve-javac-classpath, preuve-javac-jar.
+
 ## Qualification Ollama réelle du 29 décembre 2026
 
 | Capacité | Modèle | Résultat | Preuve |
