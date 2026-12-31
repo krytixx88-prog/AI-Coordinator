@@ -286,6 +286,7 @@ class MainWindow(QMainWindow):
     def _open_project(self, project_id: str | None, *, stay: bool = False) -> None:
         self.dashboard_view.keep_draft()
         self._vm.set_active_project(str(project_id) if project_id else None)
+        self.catalog_view.refresh()  # invalider immédiatement tout résultat du précédent projet
         self._sync_project_combo()
         self._montrer_puis_relire()
         if not stay:
@@ -415,6 +416,7 @@ class MainWindow(QMainWindow):
 
     def _open_quality_for_project(self, project_id: str) -> None:
         self._vm.set_active_project(project_id)
+        self.catalog_view.refresh()  # même changement de portée en passant par les vérifications
         self._sync_project_combo()
         self._montrer_puis_relire()
         self.navigate_to("quality")
