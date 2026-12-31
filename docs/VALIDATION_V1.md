@@ -537,3 +537,27 @@ Contrôle de non-régression du raccordement : 104 tests ciblés puis
 511 tests complémentaires et 3 tests IHM réussis ; banc reproductible
 dans qualification.controle_local (explicitement --run-live et SKU
 gratuit, pas de promotion automatique). Rapports bruts hors dépôt.
+
+#### Recette Windows du candidat 8c86747 et conformité de la gestion des projets
+
+Suite globale sur Windows, démarrée à 16h46 et terminée après 25 min 17 s :
+2 383 tests réussis, 1 ignoré, 9 sous-tests réussis, 1 échec.
+Le test historique `test_status_column_fits_the_badge` attendait encore
+la colonne de vérification masquée, alors que le choix UX appliqué le
+31/12 fait de cette colonne le « Cycle de vie », visible en permanence.
+Le test a été aligné sur l'exigence actuelle : en-tête, visibilité,
+libellé du badge actif et largeur suffisante, sans retirer le contrôle
+du sous-titre d'accueil. Les deux tests IHM concernés réussissent.
+Le bilan de la suite globale reste 1 échec historique recontrôlé ; aucune
+nouvelle suite intégrale verte n'est revendiquée sur le candidat enrichi.
+
+#### Matrice opérationnelle de ressources (décision du 31/12)
+
+Qualifier séparément : modèles locaux seuls ; gratuits distants avec relais
+local ; abonnement autorisé et disponible (sans supplément ni dépassement de
+seuil) ; limite de quota en cours de mission ; indisponibilité fournisseur ;
+aucune ressource suffisamment compétente. Distinguer choix du niveau,
+preuves, relais réel, persistance et résultat livré ou suspendu. Un cas
+local ou gratuit ne devient pas validé intégralement par l'ajout ultérieur
+d'un contrôleur d'abonnement. L'absence de ressource doit conserver le
+résultat et en expliquer la limite, sans fausse réussite.

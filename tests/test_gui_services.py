@@ -314,7 +314,7 @@ class TestExecutorAdapterIntegration(unittest.TestCase):
 
 class TestPySide6UISmoke(unittest.TestCase):
     @unittest.skipUnless(HAS_PYSIDE6, "PySide6 non installe dans cet environnement.")
-    def test_status_column_fits_the_badge(self) -> None:
+    def test_lifecycle_column_fits_the_visible_badge(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
         from ai_coordinator_gui.main_window import MainWindow
@@ -330,11 +330,14 @@ class TestPySide6UISmoke(unittest.TestCase):
             win.refresh_all()
             vue = win.projects_view
             self.assertEqual(vue.table.rowCount(), 1)
-            self.assertTrue(vue.table.isColumnHidden(3))   # rien de configuré : rien à dire
-            vue.table.setColumnHidden(3, False)
+            # Gestion des projets : le cycle de vie est désormais une information
+            # permanente, distincte du suivi de vérification du projet sélectionné.
+            self.assertEqual(vue.table.horizontalHeaderItem(3).text(), "Cycle de vie")
+            self.assertFalse(vue.table.isColumnHidden(3))
             badge = vue.table.cellWidget(0, 3)
             self.assertIsNotNone(badge)
-            self.assertEqual(badge.text(), "Vérifications non configurées")
+            from ai_coordinator_gui.models import PROJECT_LIFECYCLE
+            self.assertEqual(badge.text(), PROJECT_LIFECYCLE["active"])
             self.assertGreaterEqual(vue.table.columnWidth(3), badge.sizeHint().width())
             # L'accueil identifie le projet par son dossier, pas par un TOML.
             sous_titre = win.dashboard_view.hero_subtitle.text()
