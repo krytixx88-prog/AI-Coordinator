@@ -659,3 +659,23 @@ supplémentaire, aucun changement de projet. Sous MXC : reproduction et
 contre-épreuve configuration locale 2/2 ; contrôle élargi des enceintes
 et compatibilité Node 36 réussis, 2 exclus. La requalification de la
 mission doit refaire la preuve initiale, jamais la contourner.
+
+### Caisse Python — preuve fonctionnelle réelle, autonomie incomplète
+
+Version d'exécution ad975a641bbd328505b9922260b5afaa2a3d9282, projet
+fictif d0d392aa : recontrôle initial sous MXC réussi (collecte 1 test,
+compileall réussi). Panne 7B contrôlée ; réponse du 9B puis relais réel
+OpenCode/DeepSeek gratuit en écriture (97,97 s, coût déclaré 0).
+Deux lots éligibles groupés, huit fichiers fonctions et tests, commit
+privé 020d4f6b70d9b52e5d907fe44ef4f0b2fe999692. Deux commandes de
+vérification réussies ; oracle indépendant caché dans MXC : **8/8**
+réussis (commit preuve 3d2bf3509ff73a870e6acdd8129dfe655e996b68).
+Original intact, aucun dépôt distant, aucun frais.
+La mission reste suspendue : pas de contrôleur indépendant avancé
+gratuit disponible. Q-A, B, D et I acquis pour ce scénario multi-version ;
+Q-C, E, F, G, H non acquis. Le recontrôle initial a été déclenché par le
+banc après correction du logiciel, pas par l'utilisateur ni un faux
+acquittement. Aucun verdict de livraison ni autonomie complète.
+Le résultat fonctionnel et la sélection réellement efficace par relais
+sont démontrés ; les preuves de reprise et contrôle indépendant doivent
+être complétées sans abaisser le niveau requis.
