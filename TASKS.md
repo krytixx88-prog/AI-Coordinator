@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N45 : autocorrection locale, appliquer les protections existantes avant lecture et écriture
+
+- Seize cas vérifiés : les deux chemins d'application des correctifs locaux pouvaient accepter un fichier réservé ou un chemin lié, ou conserver un chemin devenu invalide entre la réponse et la promotion. Réutiliser les fonctions centrales de protection et de détection des liens ; rejeter avant toute lecture, sollicitation du fournisseur ou écriture ; reconnaître les noms de sécurité existants sans différence de casse. Recontrôler le chemin avant chaque promotion, conserver les changements concurrents, restaurer uniquement les écritures antérieures de notre lot encore sous le chemin attendu. Aucune dilution des protections, aucun changement de l'enceinte ou de G3.
+- **57/58 élargis** (41/58 avant), seize améliorations, mêmes identifiants ; le test historique G3 `test_lot1_autonomous_local_hooks` échoue identiquement dans les deux copies et reste hors chantier. Les tests d'autocorrection P0 sont 43/43. Vérification complémentaire locale réelle sur lien vers fichier fictif protégé : refus, octets intacts, aucun appel fournisseur. Windows N43–N45 à regrouper après nº118.
+
 ## Nuit 31 décembre — lot P0-N44 : S4/relais local, ne conserver que la preuve compatible avec la commande
 
 - Quatorze contre-exemples : tests ignorés/désélectionnés/attendus, retour contradictoire, accès refusé, autre commande, liste d'identités manquante ou étrangère, échecs dupliqués, cache sans correspondance commande/fichiers. Le relais local vérifie l'identité de la commande réellement exécutée, le code de retour, les compteurs d'exécution et, lorsque les fichiers sont explicitement nommés, les états prouvés par N41. Les mesures d'un échec exact restent réutilisables comme échec ; aucun résultat incomplet n'est enregistré comme succès. Ancien cache v2 sans preuve de commande non réutilisé (nouvelle clé v3). Aucun changement de priorité distante, des GitHub Actions, ni de confinement.

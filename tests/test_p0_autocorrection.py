@@ -183,3 +183,93 @@ def test_interruption_after_atomic_rename_restores_original(tmp_path, monkeypatc
                 lambda *_: "<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE",
                 contract_prompt="Fix", verify_fn=lambda p: pytest.fail("no proof after interruption"))
     assert target.read_bytes() == b"x = 0"
+
+
+@pytest.mark.parametrize('name', ['.env', '.ENV.production', '.gitmodules', '.gitattributes', '.github/workflows/test.yml'])
+def test_local_patch_batch_rejects_protected_paths_before_any_write(tmp_path, name):
+    good, protected = tmp_path / 'demo.py', tmp_path / name
+    protected.parent.mkdir(parents=True, exist_ok=True)
+    good.write_bytes(b'x = 0')
+    protected.write_bytes(b'x = 0')
+    edits = [{'file': rel, 'search': 'x = 0', 'replace': 'x = 1'} for rel in (good.name, name)]
+    assert not _apply_local_search_replace(tmp_path, json.dumps({'edits': edits}))
+    assert good.read_bytes() == protected.read_bytes() == b'x = 0'
+
+
+@pytest.mark.parametrize('name', ['.env', '.git/config', '.github/workflows/test.yml', 'MXC.PY', '.gitattributes'])
+def test_contract_heal_rejects_protected_paths_without_asking_provider(tmp_path, name):
+    protected = tmp_path / name
+    protected.parent.mkdir(parents=True, exist_ok=True)
+    protected.write_bytes(b'x = 0')
+    with pytest.raises(PermissionError):
+        run_contract_heal(tmp_path, name, lambda *_: pytest.fail('must not disclose protected content'),
+                          contract_prompt='Fix', verify_fn=lambda *_: pytest.fail('must not verify protected file'))
+    assert protected.read_bytes() == b'x = 0'
+
+
+@pytest.mark.parametrize('kind', ['lot', 'heal'])
+def test_local_corrections_never_follow_a_link_to_another_file(tmp_path, monkeypatch, kind):
+    import orchestrator
+    a = tmp_path / 'alias.py'
+    a.write_bytes(b'x = 0')
+    original = orchestrator.through_link
+    monkeypatch.setattr(orchestrator, 'through_link', lambda root, name: name == a.name or original(root, name))
+    if kind == 'lot':
+        assert not _apply_local_search_replace(tmp_path, json.dumps({'edits': [
+            {'file': a.name, 'search': 'x = 0', 'replace': 'x = 1'}]}))
+    else:
+        with pytest.raises((ValueError, PermissionError)):
+            run_contract_heal(tmp_path, a.name, lambda *_: pytest.fail('do not read alias'),
+                              contract_prompt='Fix', verify_fn=lambda *_: pytest.fail('do not write alias'))
+    assert a.read_bytes() == b'x = 0'
+
+
+@pytest.mark.parametrize('relative', ['absolute', 'traversal'])
+def test_contract_heal_only_accepts_a_clean_relative_path(tmp_path, relative):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    (tmp_path / 'sub').mkdir()
+    name = str(a) if relative == 'absolute' else 'sub/../a.py'
+    with pytest.raises(ValueError):
+        run_contract_heal(tmp_path, name, lambda *_: pytest.fail('never disclose an invalid target'),
+                          contract_prompt='Fix', verify_fn=lambda *_: pytest.fail('never write an invalid target'))
+    assert a.read_bytes() == b'x = 0'
+
+
+def test_contract_heal_rechecks_path_after_model_reply(tmp_path, monkeypatch):
+    import orchestrator
+    a = tmp_path / 'demo.py'
+    a.write_bytes(b'x = 0')
+    changed = False
+    original = orchestrator.through_link
+    monkeypatch.setattr(orchestrator, 'through_link', lambda root, name: changed or original(root, name))
+    def provider(*_):
+        nonlocal changed
+        changed = True
+        return patch(0, 1)
+    result = run_contract_heal(tmp_path, a.name, provider, contract_prompt='Fix',
+                               verify_fn=lambda *_: pytest.fail('link appeared during provider call'))
+    assert result['status'] == 'target_changed' and not result['verified'] and a.read_bytes() == b'x = 0'
+
+
+def test_local_patch_rechecks_each_path_before_write_and_restores_earlier_writes(tmp_path, monkeypatch):
+    import orchestrator
+    import orchestrator_local
+    from atomic_edit import TargetChanged
+    a, b = tmp_path / 'a.py', tmp_path / 'b.py'
+    a.write_bytes(b'x = 0')
+    b.write_bytes(b'x = 0')
+    changed = False
+    original = orchestrator.through_link
+    monkeypatch.setattr(orchestrator, 'through_link', lambda root, name: (changed and name == b.name) or original(root, name))
+    replace = orchestrator_local.replace_bytes
+    def change_after_first(target, before, after):
+        nonlocal changed
+        replace(target, before, after)
+        if target == a:
+            changed = True
+    monkeypatch.setattr(orchestrator_local, 'replace_bytes', change_after_first)
+    edits = [{'file': f.name, 'search': 'x = 0', 'replace': 'x = 1'} for f in (a, b)]
+    with pytest.raises(TargetChanged):
+        _apply_local_search_replace(tmp_path, json.dumps({'edits': edits}))
+    assert a.read_bytes() == b.read_bytes() == b'x = 0'

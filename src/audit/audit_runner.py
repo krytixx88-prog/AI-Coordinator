@@ -148,15 +148,29 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
     import json
     from hashlib import sha256
     from atomic_edit import replace_bytes, TargetChanged
+    from pathlib import PureWindowsPath
+    from orchestrator import protected, through_link
 
     if type(max_attempts) is not int or not 1 <= max_attempts <= 10:
         raise ValueError('Invalid attempt budget')
     root = Path(workspace_copy).resolve()
-    target = (root / target_relpath).resolve()
+    path = PureWindowsPath(str(target_relpath))
+    if (path.anchor or not path.parts or '..' in path.parts
+            or any(':' in p or p.endswith((' ', '.')) for p in path.parts)):
+        raise ValueError('Chemin cible relatif invalide')
+    relative = path.as_posix()
+    if protected(relative) or path.name.casefold() in {str(n).casefold() for n in protected_names}:
+        raise PermissionError(f'Fichier protege non modifiable automatiquement : {path.name}')
+    if through_link(root, relative):
+        raise ValueError('Cible liee non modifiable automatiquement')
+    target = (root / Path(*path.parts)).resolve()
     if not target.is_relative_to(root) or not target.is_file():
         raise ValueError('Cible hors de l espace de travail isole')
-    if target.name in protected_names:
-        raise PermissionError(f'Fichier protege MXC/Security non modifiable automatiquement : {target.name}')
+    if protected(target.relative_to(root).as_posix()) or target.name.casefold() in {str(n).casefold() for n in protected_names}:
+        raise PermissionError(f'Fichier protege non modifiable automatiquement : {target.name}')
+
+    def unchanged_path():
+        return not through_link(root, relative) and (root / Path(*path.parts)).resolve() == target
 
     baseline = target.read_bytes()
     encoding = 'utf-8-sig' if baseline.startswith(bytes.fromhex('efbbbf')) else 'utf-8'
@@ -170,7 +184,7 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
 
     for attempt in range(1, max_attempts + 1):
         conflict = {'status': 'target_changed', 'attempts': attempt, 'verified': False}
-        if target.read_bytes() != baseline:
+        if not unchanged_path() or target.read_bytes() != baseline:
             return conflict
         user_payload = (
             f'Fichier cible : {target_relpath}{nl}{nl}'
@@ -199,7 +213,7 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
             return {'status': 'oscillation_stopped', 'attempts': attempt, 'verified': False}
         seen_digests.add(digest)
 
-        if target.read_bytes() != baseline:
+        if not unchanged_path() or target.read_bytes() != baseline:
             return conflict
         proposed = candidate.encode(encoding)
         accepted, may_have_written = False, True
@@ -210,12 +224,12 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
                 may_have_written = False
                 return conflict
             ok, proof_output = verify_fn(target)
-            if target.read_bytes() != proposed:
+            if not unchanged_path() or target.read_bytes() != proposed:
                 return conflict
             accepted = ok is True
         finally:
             # Keep failed candidates only in memory for the next prompt.
-            if not accepted and may_have_written:
+            if not accepted and may_have_written and unchanged_path():
                 try:
                     replace_bytes(target, proposed, baseline)
                 except TargetChanged:

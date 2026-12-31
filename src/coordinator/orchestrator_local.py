@@ -73,6 +73,8 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
     """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
     if not text:
         return []
+    from orchestrator import protected, through_link
+
     root = Path(cwd).resolve()
     pairs = list(_SR_BLOCK.findall(text))
     if not pairs and "{" in text:
@@ -99,10 +101,12 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
     for rel_raw, search_blk, replace_blk in pairs:
         rel = rel_raw.strip()
         path = PureWindowsPath(rel)
-        if path.anchor or ".." in path.parts or ".git" in path.as_posix().lower().split("/") or not search_blk.strip():
+        if (path.anchor or not path.parts or ".." in path.parts or any(":" in p or p.endswith((" ", ".")) for p in path.parts)
+                or protected(path.as_posix()) or through_link(root, path.as_posix()) or not search_blk.strip()):
             return []
         target = (root / Path(*path.parts)).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
+        if (not target.is_relative_to(root) or not target.is_file()
+                or protected(target.relative_to(root).as_posix())):
             return []
         if target not in originals:
             originals[target] = target.read_bytes()
@@ -136,6 +140,8 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
     written = []
     try:
         for target, data in changes.items():
+            if through_link(root, target.relative_to(root).as_posix()) or target.resolve() != target:
+                raise TargetChanged("Chemin de la correction modifié")
             # Register before promotion so an interruption immediately after rename
             # still visits this file during rollback; unchanged files are left alone.
             written.append(target)
@@ -150,6 +156,8 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
         rollback_error = None
         for target in reversed(written):
             try:
+                if through_link(root, target.relative_to(root).as_posix()) or target.resolve() != target:
+                    continue
                 replace_bytes(target, changes[target], originals[target])
             except TargetChanged:
                 continue
