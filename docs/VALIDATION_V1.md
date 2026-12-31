@@ -874,3 +874,32 @@ se réduit toujours lorsque la VRAM libre est insuffisante ou le modèle
 plus borné. 115 tests ciblés réussis, aucun échec ni ignoré. Le véritable
 recontrôle de la mission suspendue reste nécessaire ; aucune livraison
 ni autonomie avancée n'est déduite d'un test de préparation seul.
+
+
+### Relais entre modèles Ollama qualifiés sur mission réelle (31/12/2026)
+
+Le pilote FICSIT repris a réellement envoyé le contrat complet à Qwen3.5:9b,
+puis obtenu une réponse non JSON après 185 s, sans fichier écrit ; le
+modèle suivant n'a pas été sélectionné. Un modèle Ollama installé
+manuellement a une fiche statique vide, ce qui excluait le fournisseur
+entier dès le rejet de la clé de ce modèle, malgré d'autres modèles
+locaux disponibles. Le relais d'écriture utilise maintenant uniquement
+les variantes locales de niveau requis au digest qualifié, en écartant
+les clés refusées et en préservant le premier modèle initial tant qu'il
+n'est pas en échec répété. Une exclusion du fournisseur reste entière.
+Aucun niveau avancé n'est attribué et la politique de contrôle ne change pas.
+
+Pour le modèle alternatif, le contrat exact continuait d'être trop long
+avec les consignes génériques. En cas de refus de budget avant appel,
+seul le texte fixe des règles internes d'écriture est reformulé plus
+succinctement ; le JSON de la demande, les exigences, décisions, fichiers
+et étape restent identiques. Le même plafond dynamique et les mêmes
+refus de compaction s'appliquent. Contre-épreuve déterministe de la vraie
+mission : Qwen2.5-coder:7b, budget 10 547 caractères, ancienne préparation
+refusée, nouvelle préparation 10 436 caractères, contrat inchangé.
+
+Tests ciblés : deux défauts des données synthétiques de test (identifiants
+d'appel non valides et taille artificielle mal calibrée) ont été corrigés
+sans changer le code ; les quatre nouveaux cas passent au recontrôle.
+Les anciens tests ciblés étaient verts. La reprise réelle et la suite
+Windows globale restent nécessaires avant adoption.

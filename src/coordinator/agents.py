@@ -1999,7 +1999,8 @@ class AgentPool:
         gratuit = gratuit_strict(gratuit)
         settings = self.settings()
         return [a for a in self.agents.values()
-                if settings['enabled'][a.id] and a.id not in exclude and (a.models or a.key not in exclude)
+                if settings['enabled'][a.id] and a.id not in exclude and (a.models or a.key not in exclude
+                    or write and callable(getattr(a, 'write_relay_variants', None)))
                 and (a.can_write or not write)
                 and _known_access(a)
                 and (max(a.levels()) >= level or not strict_level and a.id == settings['coordinator']
@@ -2284,7 +2285,17 @@ class AgentPool:
         for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit, strict_level=strict_level):
             state = self.status(agent.id)
             options = [(agent.levels()[0], agent)]
-            if agent.models:
+            local_relay = (write and not agent.models and callable(getattr(agent, 'write_relay_variants', None))
+                           and (agent.key in exclude or self.failing(agent.key, write=True) >= self.STREAK))
+            if local_relay:
+                options = agent.write_relay_variants(level)
+                if not options and agent.key not in exclude:
+                    options = [(agent.levels()[0], agent)]
+                options = [o for o in options if o[1].key not in exclude and _known_access(o[1])
+                           and (gratuit != 'exigence' or _free_agent(o[1]))]
+                if not options:
+                    continue
+            elif agent.models:
                 # A coordinator chosen below the level keeps its own best model.
                 local_capable = getattr(agent, 'local', False) and level <= STANDARD
                 options = agent.variants(level) or ((not write or local_capable) and self.proven(agent, level)) or (

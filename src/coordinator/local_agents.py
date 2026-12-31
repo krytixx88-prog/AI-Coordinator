@@ -498,6 +498,16 @@ class OllamaAgent(Agent):
                  if installed.get(name) == digest}
         return known if writers and all(name in known for name in writers) else {}
 
+    def write_relay_variants(self, level):
+        """Alternative local writers only if their exact model revision was qualified.
+
+        A dynamically installed model has no static model sheet, but rejecting
+        that one model must not disable every other proven local writer.
+        """
+        return [(got, variant) for got, variant in self.variants(level)
+                if variant.model in self.BOUNDED_REVIEW_DIGESTS
+                and self.verified_bounded_writers([variant.model])]
+
     def bounded_review_model(self, writers):
         # Same model under another name is not a second model; a changed
         # model revision must be qualified again, not trusted by its tag.
