@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N77 : D68, reprendre les seules feuilles manquantes de la classification documentaire
+
+- Dans la lecture documentaire fractionnée, la fermeture ou l'échec après une feuille valable rejouait tout le lot, y compris les parents refusés pour capacité. Enregistrer avec le mécanisme local atomique existant chaque feuille validée et le plan de fractionnement immédiatement, dans la reprise du projet ; empreinte du prompt, du schéma, du niveau et de la contrainte de gratuité exacts. Retrouver la même structure avant de renvoyer quoi que ce soit. Une reprise illisible est explicitement refusée ; seuls les lots manquants doivent être demandés. Ne supprimer les deux points de reprise qu'après enregistrement réussi du registre. Pas d'appel de classement supplémentaire.
+- **3/3 ciblés** (0 avant), **521 identifiants comparés**, 516→519 réussites, 5→2 échecs Linux natifs identiques, aucune autre divergence. Fractionnements préventif et réactif, annulation puis réouverture de la fonction, relecture complète sans appel, corruption refusée, et écriture de registre échouée testés avec agents factices. Coût externe nul. La qualification avec de vrais modèles et la mesure des rejets fournisseur de cette voie restent distinctes.
+
 ## Nuit 31 décembre — lot P0-N76 : D65/D68, ne pas masquer les qualifications longues dans la lecture
 
 - Les textes du référentiel transmis à la classification étaient coupés à 240 caractères ; les paires comparées et les abandons suspectés à 400. Une limite, une exception ou une décision de retrait en fin de texte était absente, et le cache réutilisait même une réponse après changement de cette fin. Transmettre et identifier le texte intégral de ces données, pas de qualification reconstruite à partir d'un extrait. Le fractionnement et les refus explicites de capacité restent actifs ; une analyse qui ne tient pas n'est pas déclarée complète.

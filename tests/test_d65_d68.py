@@ -1320,3 +1320,26 @@ def test_d65_pending_wording_does_not_invalidate_effective_attachment():
     attached, current = exigences.attachees(register, approved, ordre=ordre)
     assert exigences.a_lire(element, current, {'M1'})
     assert 'rattachement à confirmer' in '\n'.join(exigences.verbatim(attached, 'Lire', 500))
+
+
+def test_d68_classification_checkpoints_survive_failed_registry_write_and_clear_on_success(tmp_path, monkeypatch):
+    import agents
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    registre = tmp_path / 'registre.json'
+    lecture = tmp_path / 'lecture.json'
+    lots = tmp_path / 'lecture-lots.json'
+    lecture.write_text('{}', encoding='utf-8')
+    lots.write_text('{}', encoding='utf-8')
+    service._registre_path = lambda *_: registre
+    original = agents.keep
+
+    def fail(*_args, **_kwargs):
+        raise OSError('échec enregistrement simulé')
+
+    monkeypatch.setattr(agents, 'keep', fail)
+    with pytest.raises(OSError):
+        service._garder_exigences('p', 'f', {'registre': {}})
+    assert lecture.exists() and lots.exists() and not registre.exists()
+    monkeypatch.setattr(agents, 'keep', original)
+    service._garder_exigences('p', 'f', {'registre': {}})
+    assert registre.exists() and not lecture.exists() and not lots.exists()

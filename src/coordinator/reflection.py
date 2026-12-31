@@ -6,6 +6,7 @@ sizes are listed, with branches and worktrees, so that a cleanup can be framed.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import os
@@ -508,14 +509,34 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     return framing_id, agent.id
 
 
-def classer(pool, cancel=None, measures=None, gratuit=''):
+def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None):
     """One question per batch of statements, answered from its text alone, by whichever allowed agent is available.
 
     ``gratuit``: the user's wish; then a « strong » batch asks the advanced level, any other the common one.
     """
+    from agents import check_schema, keep_one, load_kept
+
     gratuit = gratuit_strict(gratuit)
+    path = Path(checkpoint) if checkpoint else None
 
     def demander(regles, donnees, schema, fort):
+        # The same exact prompt, schema and free/level constraints identify a
+        # reusable answer; store leaves and split plans before the next call.
+        if path is not None and path.is_symlink():
+            raise AgentError('failed', 'Point de reprise des lots non sûr.')
+        saved = load_kept(path) if path is not None else {}
+        if saved is None:
+            raise AgentError('failed', 'Point de reprise des lots illisible ; aucune réponse relancée.')
+
+        def key_for(batch):
+            identity = ['classification-lots-v1', regles, batch, schema, fort, gratuit]
+            return hashlib.sha256(json.dumps(identity, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+        def remember(key, record):
+            if path is not None:
+                keep_one(path, key, record)
+            saved[key] = record
+
         niveau = ADVANCED if fort else STANDARD
         demande = niveau if gratuit else ADVANCED
         premier = cadreur(pool, gratuit, demande).agent      # refused before anything is made
@@ -525,6 +546,10 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
                         or any(not isinstance(data[k], list) for k in schema['required']
                                if schema.get('properties', {}).get(k, {}).get('type') == 'array')):
                     raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
+                check_schema(data, schema)
+                refs = [element['ref'].strip() for element in data.get('elements', ())]
+                if any(not ref for ref in refs) or len(set(refs)) != len(refs):
+                    raise AgentError('failed', 'Références locales ambiguës dans un lot de documents.')
                 return data
 
             def _merge_batch(parts):
@@ -596,26 +621,49 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
                 return groups or [raw_data]
 
             def _ask_batch(selected_agent, batch_data, depth=0):
+                if cancel is not None and cancel.is_set():
+                    raise AgentError('cancelled', 'Réflexion interrompue.')
+                key = key_for(batch_data)
+                if key in saved:
+                    record = saved[key]
+                    if isinstance(record, dict) and record.get('kind') == 'answer':
+                        try:
+                            return _validate_batch(record.get('data'))
+                        except (AgentError, TypeError, KeyError, AttributeError) as exc:
+                            raise AgentError('failed', 'Point de reprise des lots : réponse enregistrée illisible.') from exc
+                    if (isinstance(record, dict) and record.get('kind') == 'split'
+                            and type(record.get('limit')) is int and record['limit'] > 0 and depth <= 5):
+                        parts = _split_batch_data(batch_data, record['limit'])
+                        if len(parts) > 1:
+                            return _merge_batch([_ask_batch(selected_agent, item, depth + 1) for item in parts])
+                    raise AgentError('failed', 'Point de reprise des lots : fractionnement illisible.')
+
                 envoye = regles + '\n\n--- DONNÉES ---\n' + batch_data
                 try:
                     result = appel_autorise(selected_agent, gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
                     measured(measures, envoye, result)
-                    return _validate_batch(result.data)
+                    response = _validate_batch(result.data)
+                    remember(key, {'kind': 'answer', 'data': response})
+                    return response
                 except AgentError as exc:
                     if exc.kind == 'context_limit' and depth < 5:
-                        halved = _split_batch_data(batch_data, max(400, len(batch_data) // 2))
+                        limit = max(400, len(batch_data) // 2)
+                        halved = _split_batch_data(batch_data, limit)
                         if len(halved) > 1:
+                            remember(key, {'kind': 'split', 'limit': limit})
                             return _merge_batch([_ask_batch(selected_agent, item, depth + 1) for item in halved])
                     raise
 
             def pose(a):
                 selected = a.written_once() if fort else a.lighter()
-                budget = _local_context_budget(selected)
-                if budget is not None:
-                    limit_chars = max(500, budget['max_input_chars'] - len(regles) - 64)
-                    parts = _split_batch_data(donnees, limit_chars)
-                    if len(parts) > 1:
-                        return _merge_batch([_ask_batch(selected, part) for part in parts])
+                key = key_for(donnees)
+                if key not in saved:
+                    budget = _local_context_budget(selected)
+                    if budget is not None:
+                        limit_chars = max(500, budget['max_input_chars'] - len(regles) - 64)
+                        parts = _split_batch_data(donnees, limit_chars)
+                        if len(parts) > 1:
+                            remember(key, {'kind': 'split', 'limit': limit_chars})
                 return _ask_batch(selected, donnees)
             data, _ = _call(pool, premier, pose, cancel,
                             select=lambda exclus: cadreur(pool, gratuit, demande, exclus).agent,

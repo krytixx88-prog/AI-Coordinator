@@ -442,3 +442,72 @@ def test_classer_split_cannot_hide_missing_leaf_fields(tmp_path, monkeypatch):
     with pytest.raises(AgentError, match='Réponse incomplète'):
         reflection.classer(pool, gratuit='exigence')('Règles', data, exigences.SCHEMA, False)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize('reactive', [False, True])
+def test_classer_reopens_only_unfinished_subbatches(tmp_path, reactive):
+    import inspect
+    import re
+    import exigences
+    import reflection
+
+    class BatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def __init__(self):
+            self.successes, self.rejections, self.calls = [], [], []
+            self.interrupt = True
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 100000 if reactive else 900, 'num_ctx': 4096, 'num_predict': 1024}
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+            rows = tuple(re.findall(r'(?m)^R(\d+) ', data['enonces']))
+            self.calls.append(rows)
+            if reactive and len(rows) > 3:
+                self.rejections.append(rows)
+                raise AgentError('context_limit', 'Réduire le lot')
+            if self.interrupt and self.successes:
+                raise AgentError('cancelled', 'Interruption simulée')
+            self.successes.append(rows)
+            payload = {'elements': [{'ref': '@x1', 'phase': 'exigences', 'texte': 'Groupe classé',
+                                     'ids': ', '.join('R' + i for i in rows)}],
+                       'rattachees': [], 'exclues': [], 'contradictions': []}
+            return json.dumps(payload, ensure_ascii=False), payload, 0.0, {'model': 'qwen3:8b'}
+
+    agent = BatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    path = tmp_path / 'lecture-lots.json'
+    data = json.dumps({'enonces': '\n'.join(f'R{i} ' + 'x'*140 for i in range(1, 13))})
+    # On the original version, exercise its actual no-checkpoint behavior.
+    kwargs = {'checkpoint': path} if 'checkpoint' in inspect.signature(reflection.classer).parameters else {}
+
+    def classify():
+        return reflection.classer(pool, gratuit='exigence', **kwargs)('Règles', data, exigences.SCHEMA, False)
+
+    with pytest.raises(AgentError, match='Interruption simulée'):
+        classify()
+    success, refused = set(agent.successes), set(agent.rejections)
+    assert success
+    at = len(agent.calls)
+    agent.interrupt = False
+    result = classify()
+    assert not (set(agent.calls[at:]) & (success | refused))
+    assert set(i for e in result['elements'] for i in e['ids'].split(', ')) == {f'R{i}' for i in range(1, 13)}
+    at = len(agent.calls)
+    assert classify() == result and len(agent.calls) == at
+
+    path.write_text('{', encoding='utf-8')
+    with pytest.raises(AgentError, match='Point de reprise'):
+        classify()
+    assert len(agent.calls) == at

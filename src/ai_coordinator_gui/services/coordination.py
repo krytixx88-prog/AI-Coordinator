@@ -745,8 +745,11 @@ class CoordinationService(CoordinationReportsMixin):
             return None
         # Avec un souhait, la plupart des lots sont lus au niveau courant : l'auteur noté est celui de ce niveau.
         agent = self.pool.coordinator(gratuit=gratuit, level=STANDARD).id
-        lecture = exigences.lire(restants, methode["items"], classer(self.pool, self._reflection, mesures, gratuit=gratuit),
-                                 self.data_dir / "reprises" / project_id / "lecture.json", dits=exigences.abandons(root))
+        checkpoint = self.data_dir / "reprises" / project_id / "lecture.json"
+        lecture = exigences.lire(restants, methode["items"],
+                                 classer(self.pool, self._reflection, mesures, gratuit=gratuit,
+                                         checkpoint=checkpoint.with_name("lecture-lots.json")),
+                                 checkpoint, dits=exigences.abandons(root))
         lignes, notes = exigences.lignes_methode(lecture), exigences.notes(lecture)
         methode["lignes"] = lignes
         methode["notes"] = [*notes, *methode.get("notes", [])]
@@ -761,6 +764,7 @@ class CoordinationService(CoordinationReportsMixin):
         path = self._registre_path(project_id, framing_id)
         keep(path, lecture["registre"])
         (path.parent / "lecture.json").unlink(missing_ok=True)
+        (path.parent / "lecture-lots.json").unlink(missing_ok=True)
 
     @staticmethod
     def _proposition_exigences(root: str, lecture: dict, methode: dict) -> dict:
