@@ -436,3 +436,56 @@ def test_reflection_refuses_survey_from_earlier_revision_before_call(world):
     with pytest.raises(ValueError, match='révision'):
         reflect(world.store, world.project, world.root, 'Demande', pool, method=method)
     assert not agent.calls and not world.store.framings(world.project)
+
+
+_EXPLICIT_WORK = (
+    "Complète les fonctions suivantes dans le projet existant. "
+    "1) ticket.py : ticket(lignes) reçoit les lignes en centimes et rend un texte, "
+    "une ligne par article suivie du total. "
+    "2) stock.py : retirer(nom, quantite) refuse un stock insuffisant sans le modifier. "
+    "3) export.py : exporter(lignes, chemin) écrit un CSV UTF-8 séparé par des points-virgules. "
+    "Chaque module a ses tests. Ne change pas caisse.py, uniquement les fichiers indiqués."
+)
+_GENERIC_DEMANDS = [
+    "Quelles sont les exigences spécifiques pour les fonctions ticket.py, stock.py et export.py ?",
+    "Quelles sont les limites et contraintes à respecter lors de l'implémentation de ces fonctions ?",
+    "Quelles sont les fonctionnalités attendues pour chaque module et comment elles devraient être testées ?",
+]
+
+
+def test_generic_empty_framing_is_rejected_for_relay(project):
+    store, pid = project
+    rejected = []
+    with pytest.raises(AgentError) as err:
+        analyze(store, pid, _EXPLICIT_WORK, {"spec": "Contrats connus."}, [],
+                lambda *_: response(sources=["S1"], questions=_GENERIC_DEMANDS),
+                on_rejected=rejected.append)
+    assert err.value.kind == "invalid"
+    assert rejected[-1]["reason"] == "redundant_generic_questions"
+    assert store.framings(pid) == []
+
+
+@pytest.mark.parametrize("idea,questions,lots,missing", [
+    ("Faire une caisse", _GENERIC_DEMANDS, [], []),
+    (_EXPLICIT_WORK, ["Faut-il arrondir les demi-centimes vers le haut ou vers zéro ?"], [], []),
+    (_EXPLICIT_WORK, ["Quelles sont les limites et contraintes de sécurité ?"], [], []),
+    (_EXPLICIT_WORK, _GENERIC_DEMANDS, ["Créer les modules."], []),
+    (_EXPLICIT_WORK, _GENERIC_DEMANDS, [], ["Contrat externe manquant"]),
+])
+def test_generic_rejection_keeps_genuine_questions_and_partial_evidence(idea, questions, lots, missing):
+    from framing import _redundant_questions_without_plan
+    assert not _redundant_questions_without_plan(idea, {"questions": questions, "lots": lots, "missing_sources": missing})
+
+
+def test_generic_empty_framing_relays_to_other_agent(world):
+    def frame(name):
+        def answer(cwd, prompt):
+            data = {field: [] for field in Store.FRAMING_FIELDS + ("proposal", "critique", "choices")}
+            data.update(objective="Contrats", acceptance=["Tests"], lots=["Modules et tests."] if name=="relais" else [],
+                        questions=[] if name=="relais" else _GENERIC_DEMANDS)
+            return data
+        return answer
+    agents = [Scripted(n, advanced=True, frame=frame(n)) for n in ("coord", "interdit", "relais")]
+    key, agent = reflect(world.store, world.project, world.root, _EXPLICIT_WORK, chosen(world, agents))
+    assert agent == "relais" and [a.calls for a in agents] == [["frame"], [], ["frame"]]
+    assert [f["id"] for f in world.store.framings(world.project)] == [key]

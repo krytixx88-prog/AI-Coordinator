@@ -628,3 +628,19 @@ Le deuxième cycle mécanique reste borné à deux corrections au total, et
 n'est possible que si la première correction mécanique est attestée par
 le journal. Le contrôle final initialement requis reste inchangé.
 15 tests ciblés réussis. Recontrôle réel du minuteur à effectuer.
+
+### Recette opérationnelle — cadrage vide et générique (31/12/2026)
+
+Le scénario fictif caisse Python porte quatre contrats de fichiers, des fonctions
+et limites exactes, des tests et une enceinte sans frais. Le premier cadrage
+Ollama a produit zéro lot et trois questions génériques déjà couvertes, à la
+suite d'une synthèse locale contrainte par le budget de contexte. Le scénario
+reste **non qualifié**. Aucun utilisateur fictif n'a répondu.
+Le correctif rejette cette **réponse** inutilisable pour déclencher le relais
+existant, uniquement pour une demande explicite à contrats multiples et si
+aucun lot ni question concrète ni source manquante ni choix ne sont présents.
+Le prompt exige une question portant sur une décision réellement non résolue.
+Ce n'est pas une suppression automatique des questions : les décisions réelles
+et preuves manquantes restent bloquantes. Tests ciblés : 60 réussis dans
+les suites cadrage et alternatives, puis 7/7 pour le rejet, contre-exemples
+et relais effectif en fixture. La démonstration réelle reste à reprendre.
