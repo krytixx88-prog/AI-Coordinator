@@ -1023,3 +1023,7 @@ Cinq lots isolés U1–U5 : rapport de santé par projet, synthèse et actions P
 ## QF9 / R5 — grande revue, lot confiance A1–A5 (31 décembre 2026)
 
 Suite à la grande revue de constitution des pages et des parcours, A1–A5 traités sur la branche UX isolée : cadrage des fondations/reprise, exactitude des preuves, portée et retours asynchrones de Vérifications et Outils, autorisations globales clarifiées sans migration. [Preuves, réserves et arbitrage de portée](docs/VALIDATION_V1.md#qf9--r5--lot-de-confiance-de-la-revue-finale-a1a5-31-décembre). Validation Windows ciblée à faire, intégration distincte. Préserver G3 et les protections ; aucun chantier redondant.
+
+## QF9 / R5 — grande revue, lot pilotage A7–A12 (31 décembre 2026)
+
+Corrections ciblées de la priorité Projet et des étapes, préparation des actions sans lancement, ergonomie de Structure et Demande, retours contextualisés, preuves d'essai outil et contraste des contrôles. [Preuves et limites](docs/VALIDATION_V1.md#qf9--r5--lot-pilotage-et-lisibilité-a7a12-31-décembre). 88 contrôles combinés réussis sous Linux/Qt hors écran ; qualification Windows et usage réel ouverts. A4 : décision de l'utilisateur, portée projet par défaut et globale explicite, décisions existantes préservées ; réalisation séparée. Aucune clôture de QF9/R5 ni fusion anticipée.
