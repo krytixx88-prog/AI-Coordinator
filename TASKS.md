@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N55 : S4/D67, la vérification à couverture incomplète bloque sans déclencher de correction
+
+- Sept cas : résultat non couvert (identifiants manquants ou étrangers) affiché comme réussi, considéré comme défaut métier, finition payante prématurée, reprise qui oubliait la commande, comparaison ou nouvel essai inutile, incident prétendument résolu par un résultat incomplet. Réutiliser la catégorie et le verrou D67 de vérification incomplète ; nommer le défaut de couverture et les constats partiels, ne pas les transformer en nouvel échec de code. Reprise limitée au recontrôle de la commande concernée sans IA si rien d'autre ne manque. Les vérifications réellement terminées et les contrôles historiques restent inchangés. Aucun changement de fiabilite.py, de protection, de workflow ou de G3.
+- **7/7 ciblés** (0 avant), **607 identifiants comparés**, 562→569 réussites, 45→38 échecs Linux natifs, aucune autre divergence. Un témoin historique de libellé rétabli sans changer son assertion. Contrôles simulés, zéro appel fournisseur.
+- [Windows nº121](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52879369703) sur 288368b : **575/575** réussis, couverture exacte, zéro erreur/ignoré (320,265 s job) ; N1–N52 contrôlés sur suites ciblées, N53–N55 à grouper.
+
 ## Nuit 31 décembre — lot P0-N54 : D66, le journal facultatif ne bloque ni ne fausse le choix d'une IA
 
 - Dix cas : clé illisible, série malformée, résultat/type/date/durée incohérents, double identité d'appel, sauvegarde interrompue. Le journal de performance facultatif ne doit pas faire tomber une sélection ni transformer des données ambiguës en compétence. Écarter seulement les séries compromises, conserver les autres, garder l'original exact avant toute réparation. Une sauvegarde qui échoue laisse l'original intact, une seule copie d'archive par contenu. Aucun fournisseur réel, aucune modification de protection ni de G3.

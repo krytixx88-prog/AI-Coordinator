@@ -1518,3 +1518,81 @@ def test_another_refused_criterion_is_still_corrected(tmp_path, monkeypatch):
     said = fake._sound('m', {'issues': [], 'criteria': [REFUSED, other], 'summary': '', 'verdict': 'changes'},
                        {'acceptance': [REFUSED['criterion'], other['criterion']]})
     assert said['verdict'] == 'changes' and [c['status'] for c in said['criteria']] == ['unverified', 'unmet']
+
+
+@pytest.mark.parametrize('status', ['passed', 'failed', 'error'])
+def test_s4_explicit_missing_test_results_never_become_a_success_or_code_defect(tmp_path, status):
+    import orchestrator
+    result = _done(status, 2, incomplet={'manquants': 1, 'etrangers': 2},
+                   output='1 passed in 0.1s', nouveaux=['test_a.py::x'] if status == 'failed' else [])
+    run = _cut_run('passed', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    assert fake._failures(run) == []
+    assert fake.check_only(run) and fake._cut(run) == [result]
+    assert len(fake._incomplete(run)) == 1 and 'manquant' in fake._incomplete(run)[0]
+    assert 'étranger' in fake._incomplete(run)[0] and orchestrator.nature(result) == 'non_execute'
+    assert 'incomplète' in orchestrator.outcome_text([result])
+    assert not fake.earlier_failures(run)[0]
+
+
+def test_s4_incomplete_test_result_locks_delivery_without_reviewer_or_paid_correction(tmp_path, monkeypatch):
+    import fiabilite
+    import orchestrator
+    from orchestrator import Control
+    result = _done('passed', 2, incomplet={'manquants': 1, 'etrangers': 0})
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]},
+                   review=_approved(issues=[{'severity': 'minor', 'file': 'calc.py', 'description': 'Détail.', 'fix': True}]))
+    fake = _engine(tmp_path, run)
+    fake._framing = lambda _id: {'payload': {}}
+    fake._prepare = lambda _run: tmp_path
+    fake._develop = lambda *args: None
+    fake._test = lambda *args: None
+    fake._refusal = lambda *args: None
+    fake._review = lambda *args: None
+    fake._correct = lambda *args, **kwargs: pytest.fail('pas de correction ni finition sur preuve incomplète')
+    fake._deliver = lambda *args, **kwargs: pytest.fail('livraison non validée interdite')
+    fake._step = lambda _id, kind=None, lot=None: {'id': 's', 'state': 'pending'}
+    fake._controls = lambda *_: []
+    state, msg = fake._deliver_all('m', Control())
+    assert state == 'attention' and 'vérification incomplète' in msg
+    monkeypatch.setattr(orchestrator, 'git', lambda *args: 'calc.py\0')
+    points = fake.reliability('m')
+    assert any(p['constat'] == fiabilite.INCOMPLETE for p in points)
+    assert not any(p['constat'] == 'Les tests réussissent sur la version livrée.' for p in points)
+    with pytest.raises(ValueError, match='Vérification incomplète'):
+        fake._let_through('m', 'Intégration bloquée.')
+
+
+def test_s4_resume_only_repeats_the_command_with_missing_test_results(tmp_path, monkeypatch):
+    from orchestrator import Control
+    other = [*ARGV, 'test_other.py']
+    missed = _done('error', 5, incomplet={'manquants': 1, 'etrangers': 0})
+    passed = {**_done('passed', 2), 'command': ' '.join(other)}
+    run = _cut_run('ready', tests={'commit': HEAD, 'reprise': True, 'results': [missed, passed]},
+                   review=_approved())
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('passed', 4))
+    results = fake._verify_in(None, run, tmp_path, [ARGV, other], [], Control(), None)
+    assert seen == [ARGV] and len(results) == 2 and passed in results
+    assert all(r['status'] == 'passed' and not r.get('incomplet') for r in results)
+
+
+def test_s4_partial_failed_result_does_not_trigger_origin_comparison_or_extra_same_run(tmp_path, monkeypatch):
+    from orchestrator import Control
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    incomplete = _done('failed', 2, failed=['test_a.py::x'], incomplet={'manquants': 1})
+    seen = _ran(monkeypatch, incomplete)
+    result, = fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert seen == [ARGV] and result['incomplet'] == {'manquants': 1}
+    assert not fake.checkouts and 'nouveaux' not in result
+
+
+def test_s4_retry_cannot_report_incomplete_second_attempt_as_successful_incident(tmp_path, monkeypatch):
+    from orchestrator import Control, outcome_text
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('error', 1), _done('passed', 2, incomplet={'manquants': 2}))
+    result = fake._sure(run, tmp_path, ARGV, Control(), None)
+    assert seen == [ARGV, ARGV] and result['incomplet'] == {'manquants': 2}
+    assert 'incident' not in result and 'incomplète' in outcome_text([result])

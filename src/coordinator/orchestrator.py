@@ -482,6 +482,20 @@ def cut_text(result):
     return f'arrêtée après {minutes()} avant la fin, cause non établie, aucun test en échec constaté'
 
 
+def incomplete_text(result):
+    """Missing or foreign test results cannot establish coverage of the planned suite."""
+    if result.get('incomplet'):
+        detail = result['incomplet']
+        parts = []
+        if isinstance(detail, dict):
+            for key, phrase in (('manquants', 'essai(s) au résultat manquant'), ('etrangers', 'résultat(s) étranger(s)')):
+                count = detail.get(key)
+                if type(count) is int and count > 0:
+                    parts.append(f'{count} {phrase}')
+        return ', '.join(parts) or 'couverture individuelle non établie'
+    return cut_text(result)
+
+
 def collected_only(result):
     argv = result.get('argv') or (result.get('command') or '').split()
     return result.get('status') == 'ready' or bool(pytest_head(argv) and set(argv) & {'--collect-only', '--co', '--collectonly'})
@@ -505,6 +519,8 @@ def actual_command(result):
 
 def _outcome(result):
     status = result['status']
+    if result.get('incomplet'):
+        return 'vérification incomplète'
     if result.get('enceinte') or status == 'error' and result.get('code') is None:
         return 'non lancée (isolation impossible)' if result.get('enceinte') else 'lancement impossible'
     if status == 'timeout':
@@ -531,8 +547,8 @@ def outcome_text(results):
         if grouped:
             lines.append(f'  En {grouped.get("nombre")} groupes parallèles : {grouped.get("essais")} essais collectés, '
                          f'durée murale {grouped.get("duree_murale") or 0:.0f} s')
-        if isinstance(r.get('incomplet'), dict):
-            lines.append(f'  Vérification incomplète : {r["incomplet"].get("manquants")} essai(s) collecté(s) sans résultat')
+        if r.get('incomplet'):
+            lines.append('  Vérification incomplète : ' + incomplete_text(r))
         if isinstance(r.get('conserves'), dict) and r['conserves']:
             versions = {}
             for name, version in sorted(r['conserves'].items()):
@@ -543,13 +559,15 @@ def outcome_text(results):
         lines.extend(r.get('comparaisons', []))
         if r.get('droits'):
             lines.append('  Demande un accès que les commandes d’une mission n’ont pas (réseau ou fichiers extérieurs)')
-        if r.get('nature') == 'non_execute' and r['status'] == 'failed':
+        if r.get('nature') == 'non_execute' and r['status'] == 'failed' and not r.get('incomplet'):
             lines.append('  Aucun test exécuté : arrêt dès le chargement, rien n’est prouvé')
         if 'incident' in r:
             lines.append('  A échoué une première fois, puis réussi sans changement')
         for key, words in KNOWN_FAILURES.items():
             if r.get(key):
-                if key == 'instables' and grouped:
+                if r.get('incomplet'):
+                    words = 'Constats partiels, comparaison non établie'
+                elif key == 'instables' and grouped:
                     words = 'Échouent en groupes parallèles mais réussissent relancés seuls'
                 lines.append(f'  {words} : {", ".join(r[key][:20])}')
     return '\n'.join(lines)
@@ -1284,6 +1302,8 @@ def nature(result):
     """What a check really says: 'reussi', 'code' (new failures), 'environnement' (the same failures on the original version,
     for want of an access, or stopped by the enclosure there: unverified), 'anterieur' (the same failures there),
     'non_execute' (nothing proven), 'a_etablir'."""
+    if result.get('incomplet'):
+        return 'non_execute'
     if result['status'] == 'passed':
         return 'reussi'
     if result.get('nouveaux'):
@@ -2318,7 +2338,7 @@ class Orchestrator:
                     self.runs.event(run_id, f'Aucune correction trouvée, résultat conservé pour votre décision : {exc}')
                     break
             finishing = self._finishing(run)
-            if not finishing or run['corrections']:   # once: the result is already deliverable
+            if not finishing or run['corrections'] or self._cut(run):   # never polish an incomplete verification
                 break
             try:
                 self._correct(run_id, payload, finishing, control, refused=False)
@@ -3560,9 +3580,9 @@ class Orchestrator:
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
                 result = self._sure(run, folder, words, control, watch, old, box, groups=not partial and _automatic(run))
-                if result['status'] == 'failed' and result.get('failed'):
+                if result['status'] == 'failed' and result.get('failed') and not result.get('incomplet'):
                     self._tell_apart(run, result, argv, old, control, watch)
-                if result['status'] == 'timeout':
+                if result['status'] == 'timeout' and not result.get('incomplet'):
                     self._origin(run, folder, words, old, result, control, watch)   # the whole suite would only stop too
                 elif partial and not result.get('nouveaux'):
                     trials.append(outcome_text([{**result, 'argv': words, 'partial': True}]))
@@ -3580,11 +3600,11 @@ class Orchestrator:
                 'Tests ajoutés à votre commande, qui ne couvre pas tous les fichiers modifiés : ' if argv in beyond else
                 'Vérification demandée par une IA sur une copie isolée : ') + ' '.join(argv)[:300])
             result = self._sure(run, folder, argv, control, watch, box=box)
-            if result['status'] == 'timeout':      # never measured before the mission: nothing to compare with
+            if result['status'] == 'timeout' and not result.get('incomplet'):      # never measured before the mission: nothing to compare with
                 self._origin(run, folder, argv, {}, result, control, watch)
-            if url:
+            if url and not result.get('incomplet'):
                 self._already_said(run, folder, argv, url, result, control, watch)
-            elif result['status'] == 'failed' and result.get('failed'):      # it was never measured before the mission: compared now
+            elif result['status'] == 'failed' and result.get('failed') and not result.get('incomplet'):      # it was never measured before the mission: compared now
                 self._tell_apart(run, result, argv, {}, control, watch)
             row = {**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True}
             results.append({**row, **_stamps(row, run['head_sha'], box, False)})
@@ -3691,9 +3711,9 @@ class Orchestrator:
         head_ = pytest_head(argv)
         words = [*head_, '-q', *(w for w in map(str, argv[len(head_):]) if w.startswith('--ignore=')), SAME_ROOT, *again]
         result = self._sure(run, folder, words, control, watch, old, box, groups=True)
-        if result['status'] == 'failed' and result.get('failed'):
+        if result['status'] == 'failed' and result.get('failed') and not result.get('incomplet'):
             self._tell_apart(run, result, argv, old, control, watch)
-        if result['status'] == 'timeout':
+        if result['status'] == 'timeout' and not result.get('incomplet'):
             self._origin(run, folder, words, old, result, control, watch)
         fresh = _proofs({**result, 'argv': words}, run['head_sha'])
         output = str(result.get('output') or '')
@@ -3746,11 +3766,13 @@ class Orchestrator:
     def _sure(self, run, folder, words, control, watch, old=None, box=None, groups=False):
         """One command; failed without naming a test, it is run once more: an incident is not a defect to pay for."""
         first = self._launch(run, folder, words, control, watch, box=box, groups=groups)
-        if first['status'] in ('passed', 'timeout') or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
+        if first.get('incomplet') or first['status'] in ('passed', 'timeout') or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
             return first       # stopped by the limit: the same limit would only stop it again
         usual = old and old['status'] == 'passed' and old.get('duration_s')      # a real endless loop must not cost as long twice
         limit = min(TEST_TIMEOUT_S, max(120, 10 * usual)) if usual else TEST_TIMEOUT_S
         again = self._launch(run, folder, words, control, watch, limit, box, groups)
+        if again.get('incomplet'):
+            return {**again, 'essais': ['Premier essai — ' + outcome_text([first])]}
         if again['status'] != 'passed':
             if again.get('failed'):
                 return {**again, 'essais': ['Premier essai — ' + outcome_text([first])]}
@@ -4508,13 +4530,14 @@ class Orchestrator:
 
     @staticmethod
     def _cut(run):
-        """Test commands stopped by the limit, no gap demonstrated: never a success, never a defect to pay for."""
-        return [r for r in (run['tests'] or {}).get('results', []) if timed_out(r) and not slower(r)]
+        """Tests stopped or with incomplete individual coverage: neither a success nor a defect to pay for."""
+        return [r for r in (run['tests'] or {}).get('results', [])
+                if not r.get('tool') and (r.get('incomplet') or timed_out(r) and not slower(r))]
 
     @staticmethod
     def _incomplete(run):
         """What stays locked while a verification could not go to its end, apart from the defects a correction addresses."""
-        return [f'{actual_command(r)} : vérification incomplète, {cut_text(r)}.' for r in Orchestrator._cut(run)]
+        return [f'{actual_command(r)} : vérification incomplète, {incomplete_text(r)}.' for r in Orchestrator._cut(run)]
 
     def check_only(self, run):
         """True when nothing is left but an incomplete verification of a version the control approved without a blocking point:
@@ -4552,7 +4575,7 @@ class Orchestrator:
         before, found = {r['command']: r for r in run['baseline'] or []}, []
         for r in (run['tests'] or {}).get('results', []):
             old = before.get(r['command']) or {'status': 'passed'}
-            if r['status'] == 'passed':
+            if r['status'] == 'passed' or (r.get('incomplet') and not r.get('tool')):
                 continue
             if r.get('enceinte') or r.get('asked') and not r.get('failed') and (r['status'] == 'error' or r.get('droits')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
@@ -4583,11 +4606,11 @@ class Orchestrator:
         ours = {f.replace('\\', '/').lower() for step in run['plan'] or [] for f in step.get('files') or []}
         said, missing = [], []
         for r in (run['tests'] or {}).get('results', []):
-            if r['status'] == 'passed':
+            if r['status'] == 'passed' and not r.get('incomplet'):
                 continue
             name = r.get('tool') or clip(re.sub(r'^.*[\\/]([^\\/ ]+)\.exe\b', r'\1', r['command']), 90)
             names = r.get('deja_avant') or []
-            if r.get('enceinte') or r['status'] != 'failed':
+            if r.get('incomplet') or r.get('enceinte') or r['status'] != 'failed':
                 missing.append(f'{name} : n’a pas pu aller au bout.')
             elif 'nouveaux' in r:
                 tests = [n for n in names if '::' in n]
@@ -4624,15 +4647,15 @@ class Orchestrator:
                 for c in (run['review'] or {}).get('criteria', []) if c.get('hors_enceinte')] + [
                 f'À prouver hors de l’enceinte, non vérifié car bloqué dès la version d’origine : {r["command"]} '
                 f'({", ".join(r["non_verifies"][:20])})'
-                for r in (run['tests'] or {}).get('results', []) if r.get('non_verifies') and r['status'] != 'passed'] + [
+                for r in (run['tests'] or {}).get('results', []) if r.get('non_verifies') and r['status'] != 'passed' and not r.get('incomplet')] + [
                 f'{r["command"]} n’a pas pu aller au bout : '
                 + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
                 if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')) and r['status'] != 'passed'
-                and not timed_out(r)] + [
+                and not timed_out(r) and not r.get('incomplet')] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
-                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r)
+                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r) and not r.get('incomplet')
                 and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     @staticmethod
