@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N51 : D66, afficher le niveau réellement choisi en cadrage et planification
+
+- Quatre cas : le coordinateur explicitement configuré sous le niveau avancé était annoncé comme avancé, y compris si son modèle courant n'était pas le meilleur du compte ; l'appel de planification enregistrait ce niveau fictif. Préserver ce choix pour le cadrage/planification, annoncer le niveau réellement déclaré du modèle courant, ou un niveau non établi avec classement prudent. Réutiliser la même sélection `lead` en planification, sans changer le modèle par défaut ou le choix explicite. Le contrôle/correction reste strict N50. Aucun fournisseur réel ni changement G3.
+- **4/4 ciblés** (0 avant), **395 identifiants comparés**, 367→371 réussites, 16→12 échecs Linux natifs, 10 erreurs et 2 ignorés identiques. Aucun autre changement.
+- [Windows nº120](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52878037897) sur 1611809 : **230/230** réussis, couverture exacte, zéro erreur/ignoré (307,101 s job). N1–N49 contrôlés sur leurs suites ciblées ; N50–N51 à regrouper.
+
 ## Nuit 31 décembre — lot P0-N50 : D66, aucun coordinateur sous le niveau requis ne contrôle ni ne corrige
 
 - Trois contre-exemples : le coordinateur choisi manuellement pouvait être appelé sous le niveau avancé d'un contrôle ou d'une correction et même primer un contrôleur compétent. Deux nouveaux témoins assurent la cohérence du calendrier (niveau exact, aucune relance automatique avec le seul coordinateur trop faible). La sélection stricte s'applique à ces deux rôles et à la préparation du contrôle indépendant, sans modifier la préférence explicite du coordinateur en cadrage/planification ni le repli local d'écriture bornée. L'attente enregistre le même niveau et les mêmes autorisations que la sélection. Aucun appel IA réel ni modification G3.

@@ -229,3 +229,39 @@ def test_review_resume_waits_for_a_competent_agent_even_if_low_coordinator_is_re
     chain.pool.status(high.id, refresh=True)
     assert desk.resume_due(now=now + 1) == [run_id] and started == [run_id]
     assert not chain.runs.calls(run_id)
+
+
+@pytest.mark.parametrize('level', [ECONOMY + 1, ADVANCED])
+def test_explicit_low_coordinator_reports_its_actual_level(tmp_path, level):
+    low = Candidate('local-low', False, local=True, advanced=False)
+    p = pool(tmp_path, low, chosen=low.id)
+    c = p.lead(level=level)
+    assert c.agent is low and c.level == ECONOMY and 'niveau' in c.reason.lower()
+
+
+def test_explicit_coordinator_reports_the_actual_current_model_not_its_best(tmp_path):
+    from agents import Model
+    class Family(Candidate):
+        models = (Model('low', ECONOMY, '', '', '', ''), Model('high', ADVANCED, '', '', '', ''))
+        model = 'low'
+    low = Family('local-family', False, local=True, advanced=True)
+    p = pool(tmp_path, low, chosen=low.id)
+    c = p.lead(level=ADVANCED)
+    assert c.agent.model == 'low' and c.level == ECONOMY
+    low.model = 'unknown'
+    c = p.lead(level=ADVANCED)
+    assert c.level == ECONOMY and 'non établi' in c.reason
+
+
+def test_planning_call_records_the_actual_level_of_the_explicit_coordinator(world):
+    from orchestrator import Control
+    low = Candidate('local-low', False, local=True, advanced=False)
+    chain, run_id = world(low)
+    chain.pool.set_enabled(low.id, True)
+    chain.pool.set_coordinator(low.id)
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'planning')
+    selected, _ = chain._ask(run_id, step, 'Préparer un plan', world.root, Control(),
+                              mode=READ, level=ADVANCED, coordinator=True)
+    assert selected is low
+    assert chain.runs.calls(run_id)[0]['level'] == ECONOMY
+    assert next(s for s in chain.runs.steps(run_id) if s['id'] == step['id'])['level'] == ECONOMY

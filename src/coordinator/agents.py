@@ -1983,10 +1983,24 @@ class AgentPool:
         """The user's choice, else the first available advanced agent; see ``lead`` for ``gratuit`` and ``level``."""
         return self.lead(exclude=exclude, gratuit=gratuit, level=level).agent
 
+    @staticmethod
+    def _current_choice(agent, level, reason):
+        """Describe the selected model, not the strongest model that account could offer."""
+        if agent.models:
+            current = next((m for m in agent.models if m.name == agent.model), None)
+            if current is None:
+                return Choice(agent, ECONOMY, reason + ' ; niveau du modèle courant non établi')
+            got = current.level
+        else:
+            got = max(agent.levels())
+        if got < level:
+            reason += f' ; niveau {LEVELS[got]} inférieur au niveau {LEVELS[level]} demandé'
+        return Choice(agent, got, reason)
+
     def lead(self, *, exclude=(), gratuit='', level=ADVANCED):
         """Who frames, plans or reads documents, with its level and why. No AI is asked.
 
-        Without a wish, the coordinator as always (``level`` unused). 'preference': a free agent allowed,
+        Without a wish, the coordinator as always; report the level of its actual model. 'preference': a free agent allowed,
         available and of ``level`` first, else the coordinator, saying why no free one fits. 'exigence': only
         free agents; none fits raises AgentError starting with ``EXIGENCE``. 'ambigu' is read as 'exigence'.
         A preferred free agent failing again and again gives way to an available coordinator that is not.
@@ -1994,16 +2008,19 @@ class AgentPool:
         gratuit = gratuit_strict(gratuit)
         if not gratuit:
             if level >= ADVANCED:
-                return Choice(self._coordinator(exclude), ADVANCED, 'coordinateur de la mission')
+                return self._current_choice(self._coordinator(exclude), level, 'coordinateur de la mission')
             settings = self.settings()
             chosen = settings['coordinator']
             if (chosen and chosen not in exclude and settings['enabled'][chosen]
                     and _known_access(self.agents[chosen]) and self.status(chosen).ready):
                 agent = self.agents[chosen]
-                got, agent = (agent.variants(level) or [(ADVANCED, agent)])[0]
-                return Choice(agent, got, 'votre coordinateur, au niveau que demande la tâche')
+                variants = agent.variants(level)
+                if variants:
+                    got, agent = variants[0]
+                    return Choice(agent, got, 'votre coordinateur, au niveau que demande la tâche')
+                return self._current_choice(agent, level, 'votre coordinateur')
             return (self.select(level=level, exclude=exclude)
-                    or Choice(self._coordinator(exclude), ADVANCED, 'coordinateur de la mission'))
+                    or self._current_choice(self._coordinator(exclude), level, 'coordinateur de la mission'))
         paid = tuple(a.id for a in self.agents.values() if not _free_agent(a))
         found = self.select(level=level, exclude=(*exclude, *paid), gratuit=gratuit)
         if found is not None and gratuit == 'preference' and self.failing(found.agent.key) >= self.STREAK:
@@ -2015,8 +2032,12 @@ class AgentPool:
                 motifs = self.motifs_gratuits(level=level, exclude=exclude)
                 if 'échecs répétés récemment' not in motifs:      # the failing one is a single model of the agent
                     motifs += f' ; {found.agent.label} : échecs répétés récemment avec ce modèle'
-                got, agent = (agent.variants(level) or [(max(agent.levels()), agent)])[0]
-                return Choice(agent, got, PREFERENCE_NON + motifs + ' ; coordinateur de la mission')
+                variants = agent.variants(level)
+                reason = PREFERENCE_NON + motifs + ' ; coordinateur de la mission'
+                if variants:
+                    got, agent = variants[0]
+                    return Choice(agent, got, reason)
+                return self._current_choice(agent, level, reason)
         if found is not None:
             return found
         if gratuit == 'exigence':
@@ -2026,8 +2047,12 @@ class AgentPool:
                              retry_at=min((s.retry_at for s in states if s.retry_at), default=None))
         why = PREFERENCE_NON + self.motifs_gratuits(level=level, exclude=exclude)
         agent = self._coordinator(exclude)
-        got, agent = (agent.variants(level) or [(max(agent.levels()), agent)])[0]
-        return Choice(agent, got, why + ' ; coordinateur de la mission')
+        variants = agent.variants(level)
+        reason = why + ' ; coordinateur de la mission'
+        if variants:
+            got, agent = variants[0]
+            return Choice(agent, got, reason)
+        return self._current_choice(agent, level, reason)
 
     def _coordinator(self, exclude=()):
         """The user's choice, else the first available advanced agent."""

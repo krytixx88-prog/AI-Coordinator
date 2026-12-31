@@ -2707,8 +2707,7 @@ class Orchestrator:
             used_local_fb = False
             try:
                 if coordinator and not failures:
-                    choice = (self.pool.lead(gratuit=voeu, level=level) if voeu else
-                              Choice(self.pool.coordinator(), ADVANCED, 'coordinateur de la mission'))
+                    choice = self.pool.lead(gratuit=voeu, level=level)
                 else:
                     ask = lambda *away: self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer,
                                                          exclude=(*out, *away), gratuit=voeu, **strict)
