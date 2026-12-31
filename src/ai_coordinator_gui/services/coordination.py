@@ -1905,6 +1905,10 @@ class CoordinationService(CoordinationReportsMixin):
         tests, review, head = run.get("tests"), run.get("review"), run.get("head_sha")
         if blocages or not head or not isinstance(tests, dict) or not isinstance(review, dict):
             return False
+        if review.get("analysis_unverified") or (
+                head == run.get("base_sha") and run.get("plan") and
+                all(s.get("changes_files") is False for s in run["plan"]) and not review.get("agent")):
+            return False
         results = tests.get("results")
         if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
             return False
@@ -2053,6 +2057,11 @@ class CoordinationService(CoordinationReportsMixin):
             node = file.pop()
             par_id[node["id"]] = node
             file += node["children"]
+        # Données de pilotage dérivées des mêmes feuilles, sans deuxième référentiel.
+        # Les nœuds parents, les missions et les phases ne sont pas recomptés.
+        for item in toutes:
+            if node := par_id.get(item["id"]):
+                node["pilotage"] = {"etat": item["state"], "version_courante": item["id"] not in tard}
         objectifs = {f["id"]: f["payload"].get("objective") for f in framings}
         for run in runs:
             mission = par_id.get(run["id"])
@@ -2081,7 +2090,17 @@ class CoordinationService(CoordinationReportsMixin):
         fiches = self._exigences_structure(registre, suivi, par_id)
         avancement["couverture"] = couverture
         avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
-        return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "a_classer": a_classer, "couverture": couverture,
+        constats = []
+        for run in sorted(runs, key=lambda r: r["created_at"], reverse=True):
+            if run["state"] != "delivered" or not self.analyse_seule(run):
+                continue
+            analyses = self.resultats_analyse(run)
+            if analyses:
+                constats.append({"id": run["id"], "titre": self.titre(run),
+                                 "texte": self.extrait_analyse(analyses[0]["texte"], 500)})
+            if len(constats) == 3:
+                break
+        return {"nodes": nodes, "analyses_recentes": constats, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "a_classer": a_classer, "couverture": couverture,
                 "exigences": fiches, "mission_presence": present, "mission_situations": situations,
                 "suivi_exigences": suivi, "sources_indisponibles": indisponibles, "ecarts_exigences": registre,
                 "done": prouvees, "total": len(steps), "past": past,
@@ -2090,6 +2109,8 @@ class CoordinationService(CoordinationReportsMixin):
                 "vision": next((method.short(method.separer(i["text"])[0], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "vision_full": next((method.sources_de(i["text"])[0].split(" Raison : ")[0] for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": method.nommer(prochaine["text"], 100) if prochaine else "",
+                "next_id": prochaine["id"] if prochaine else None,
+                "next_state": par_id[prochaine["id"]]["state"] if prochaine and prochaine["id"] in par_id else "",
                 "analysis": analysis, "empty": not items,
                 "incoherences": ecarts, "changes": changes, "waiting": waiting,
                 "perimees": sum(bool(i.get("relu")) and not i["relu"]["etat"] for i in items)}

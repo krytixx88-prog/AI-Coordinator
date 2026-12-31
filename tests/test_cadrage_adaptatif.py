@@ -91,6 +91,8 @@ def agent_economique(tmp_path, *, preuve):
 
 
 class AgentDocumentaire(AgentEconomique):
+    local = True
+
     def __init__(self):
         super().__init__()
         self.operations = []
@@ -146,7 +148,8 @@ def test_une_demande_complexe_explicitement_decomposee_utilise_la_competence_pro
     assert len(framed_plan(framing['payload'])) == 40
 
 
-def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economique(tmp_path, world):
+@pytest.mark.parametrize("politique", ["exigence", "pas_consigne"])
+def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economique(tmp_path, world, politique):
     from ai_coordinator_gui.services.coordination import CoordinationService
     from agents import load_kept
     from workspace import RESUME, request
@@ -184,7 +187,7 @@ def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economiq
         {'compact': (8, 10, 1)} if ident == agent.id and write in (None, False) else {})
 
     framing_id = service.reflect(
-        world.project, str(world.root), idea, choix_gratuit=(idea, 'exigence'))
+        world.project, str(world.root), idea, choix_gratuit=(idea, politique))
 
     framing = next(row for row in world.store.framings(world.project) if row['id'] == framing_id)
     registre = load_kept(service._registre_path(world.project, framing_id))
@@ -198,7 +201,8 @@ def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economiq
     assert agent.calls == ['compact', 'compact']
 
 
-def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_path, world):
+@pytest.mark.parametrize("politique", ["exigence", "pas_consigne"])
+def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_path, world, politique):
     from ai_coordinator_gui.services.coordination import CoordinationService
     from workspace import RESUME, request
 
@@ -217,8 +221,8 @@ def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_pa
     service.pool.observed = lambda ident, write=None: (
         {'compact': (8, 10, 1)} if ident == agent.id and write in (None, False) else {})
 
-    with pytest.raises(AgentError, match='Aucune IA payante'):
-        service.reflect(world.project, str(world.root), idea, choix_gratuit=(idea, 'exigence'))
+    with pytest.raises(AgentError, match='Aucune IA payante|Aucun coordinateur avancé'):
+        service.reflect(world.project, str(world.root), idea, choix_gratuit=(idea, politique))
 
     assert 'consolidation-cadrage' not in agent.operations
     assert all(call == 'compact' for call in agent.calls)

@@ -1237,6 +1237,45 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         raise ValueError('La réponse de l’IA est incomplète. Ne renvoyez pas la même demande telle quelle. Détail : ' + error)
     if snapshot is not None:
         cite_files(payload, refs, snapshot)
+    from workspace import action_of
+    action = action_of(idea)
+    # Une réponse de clarification ne transforme pas l'étude en exécution.
+    lineage = {f["id"]: f for f in store.framings(project_id)} if parent_id else {}
+    cursor, seen = parent_id, set()
+    proposition_seule = ("idee", "resultat_analyse")
+    while (action is None or action.id not in proposition_seule) and cursor in lineage and cursor not in seen:
+        seen.add(cursor)
+        parent = lineage[cursor]
+        antecedent = action_of(parent["idea"])
+        if antecedent is not None and antecedent.id in proposition_seule:
+            action = antecedent
+        cursor = parent.get("parent_id")
+    if action is not None and action.id in proposition_seule:
+        # Capturer/étudier une idée ne doit jamais préparer implicitement une
+        # exécution. Conserver les travaux proposés comme suggestions et
+        # faire évoluer le référentiel uniquement après accord de l'utilisateur.
+        future = payload.get("lots") or []
+        if future:
+            payload["proposal"] += [f"Travail futur proposé : {lot}" for lot in future]
+        payload["lots"] = []
+        if "etapes" in payload:
+            payload["etapes"] = []
+        propositions = []
+        from method import cible
+        for line in payload.get("method") or []:
+            fields = line.split("|", 3)
+            if len(fields) == 4:
+                phase, verb, target, wording = (part.strip() for part in fields)
+                if verb.lower() == "terminer":
+                    payload["assumptions"].append("Fin de travail non retenue : une idée ne constitue pas une preuve de réalisation.")
+                    continue
+                if cible(target)["ici"]:
+                    target = "; ".join(p.strip() for p in target.split(";") if p.strip().lower() != "ici") or "-"
+                    line = f"{phase} | {verb} | {target} | {wording}"
+            propositions.append(line)
+        if "method" in payload:
+            payload["method"] = propositions
+        payload["assumptions"].append("Proposition de référentiel : aucun fichier modifié, aucune mission proposée ; décision sur le référentiel uniquement.")
     suites, constats = suivre(payload, payload.pop('coverage', []))
     if 'choices' in payload:
         from decisions import settle as settle_choices

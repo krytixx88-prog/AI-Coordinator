@@ -628,3 +628,6 @@ Sans perte constatée : base verrouillée quelques secondes, fichiers en lecture
 1. **Demande de fusion n° 1.** Close le 27/12 par la publication de la 1.1.0 sur `main`, sur accord final de l'utilisateur.
 2. **Branche R2.** Conseil : demander à l'agent concerné de s'arrêter, puis reprendre ses tests au lot 3.
 3. **Agents à raccorder après Codex**, avec leurs conditions d'utilisation et de coût.
+
+### Recette utilisateur du 31 décembre 2026 — R5/R6
+Les décisions complémentaires sont consolidées dans [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md) et [UX_UI_V1.md](UX_UI_V1.md) : projet = objectif polyvalent ; outils directs à résultats adaptés séparés des missions de développement. Les constats d'essai (analyse sans diff dont le résultat était caché, repli documentaire incomplet, besoin de filtrage/rattachement d'idées) restent dans les chantiers R5/R6 et autonomie existants. Les correctifs testés et limites sont tracés dans TASKS.md ; la recette complète et la qualification des IA locales réelles ne sont pas acquises.

@@ -66,7 +66,19 @@ PURSUE = Action('poursuivre', 'Poursuivre ce chantier',
 CONSOLIDATE = Action('consolider', 'Corriger ces écarts du référentiel',
                      "traite seulement les écarts relevés ci-dessous. Pour chacun, dis avec une preuve si c'est le document, le "
                      "référentiel ou le code qui doit changer, puis propose la plus petite correction. N'audite pas le reste.\n\n")
-PREPARED = (*ACTIONS, FOUNDATIONS, RESUME, PURSUE, CONSOLIDATE)
+IDEA = Action('idee', 'Étudier une idée',
+              "analyse l'idée ci-dessous au regard du référentiel et des sources du projet. "
+              "Identifie son utilité, les doublons, son rattachement exact à une rubrique ou un chantier existant, "
+              "la priorité, les dépendances, les conséquences et les critères de validation. Propose les "
+              "modifications minimales du référentiel et de la feuille de route, sans inventer d'acquis. "
+              "N'écris aucun fichier et ne lance aucune mission : soumets d'abord la décision à l'utilisateur.\n\n")
+ANALYSIS_UPDATE = Action('resultat_analyse', "Actualiser la structure à partir d'une analyse",
+                         "reprends les constats sourcés de la mission ci-dessous et compare-les au référentiel actuel. "
+                         "Distingue les faits constatés, travaux réellement restants, réserves et inconnues. Propose "
+                         "le rattachement exact, la priorité et les modifications minimales du référentiel ; "
+                         "ne transforme pas une hypothèse en fait. Aucun fichier modifié, aucune mission proposée : "
+                         "soumettre les changements de référentiel à validation.\n\n")
+PREPARED = (*ACTIONS, FOUNDATIONS, RESUME, PURSUE, CONSOLIDATE, IDEA, ANALYSIS_UPDATE)
 
 
 def request(action):
@@ -261,6 +273,8 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
                         f'{phase} : ' + ', '.join(names) for phase, names in traces(root, 40).items())),
                     ('documents', lambda: _documents(root)), ('tests', lambda: _tests(root, measure))),
         'consolider': (),
+        'idee': (('documents', lambda: _documents(root)),),
+        'resultat_analyse': (('documents', lambda: _documents(root)),),
         'outils': (('recherche publique', lambda: _search(search)),),
     }[action.id]
     found = {'faits mesurés : technologies': ', '.join(technologies) or 'non reconnues'}
