@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N35 : D65/D68, éviter une reprise partielle stérile
+
+- Deux cas : une demande strictement identique sur un projet inchangé et un relevé incomplet dont aucune nouvelle ligne ne tenait dans le budget rappelait l'IA et créait un autre brouillon, que le précédent soit en attente ou approuvé.
+- Vérification locale du périmètre, révision, empreintes et lignes restantes ; si aucune nouvelle preuve de relevé ou exigence n'est disponible, conserver exactement le cadrage partiel précédent et son statut, annoncer l'absence de progression. Ne jamais le faire passer pour une reprise complète ni annuler les sources D68 bloquantes. Si de nouvelles lignes deviennent lisibles ou si la demande change, le parcours normal est préservé. Réutiliser le relevé de précontrôle pour un brouillon suivant lorsque le précédent a été approuvé.
+- **9/9 scénarios ciblés** (7 avant), deux cas corrigés, témoin positif de demande différente et reprise avec budget augmenté conservés ; **199/199 tests élargis** dans les deux copies. Histoire locale réelle et agents factices : aucune deuxième consommation sur la reprise stérile. Aucun appel IA réel ni modification de décision. N34–N35 à contrôler au prochain jalon Windows.
+
 ## Nuit 31 décembre — lot P0-N34 : D65/D68, séparer l'affichage abrégé de l'énoncé réellement transmis
 
 - Trois cas : une ligne longue devenait une preuve de relevé entièrement lue alors que son détail terminal avait disparu, y compris après correction de ce détail. Une ligne dépassant le budget pouvait être enregistrée parmi les éléments déjà couverts grâce à son seul aperçu.

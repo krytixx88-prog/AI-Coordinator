@@ -1121,3 +1121,41 @@ def test_reprise_transmits_changed_long_row_without_truncating_the_decisive_end(
     service.reflect(service.project, str(root), idea)
     assert 'Valeur de référence B.' in prompts[-1].split('"releve": "')[1].split('", "')[0]
     assert len(prompts) == 2
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_identical_partial_reprise_does_not_repay_when_no_new_row_can_fit(desk, monkeypatch, approved):
+    import framing_sources
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- ' + 'Exigence longue. ' * 100 + '\n- Point court\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+        *args, **kwargs, max_chars=350))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    if approved:
+        desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    assert service._lire_manifeste(service.project)['releve_incomplet'] == ['TASKS.md']
+    assert service.reprise_inchangee(service.project, str(root)) is None
+    again = service.reflect(service.project, str(root), idea)
+    assert again == first and len(prompts) == 1
+    assert service.reprise_inchangee(service.project, str(root)) is None  # never upgraded to complete proof
+    assert 'incomplet' in service.activite_reflexion.lower()
+
+
+def test_different_request_is_not_discarded_by_partial_reprise_cache(desk, monkeypatch):
+    import framing_sources
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- ' + 'Exigence longue. ' * 100 + '\n- Point court\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+        *args, **kwargs, max_chars=350))
+    first = service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    second = service.reflect(service.project, str(root), "Reprendre l'existant : priorités.")
+    assert second != first and len(prompts) == 2

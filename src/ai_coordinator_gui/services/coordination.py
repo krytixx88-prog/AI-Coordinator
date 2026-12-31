@@ -364,6 +364,31 @@ class CoordinationService(CoordinationReportsMixin):
             return None
         return reprise[1]
 
+    def _reprise_partielle(self, project_id: str, root: str, idea: str, reprise):
+        """Local preflight: an incomplete draft is never a successful cache hit.
+
+        Reuse it only for the identical request with no new readable evidence
+        at the current budget. The user's previous decision remains unchanged.
+        """
+        from framing_sources import etat_sources, relever
+        from reflection import head
+
+        manifeste, cadrage = reprise
+        incomplets = manifeste.get("releve_incomplet")
+        if (not incomplets or cadrage["idea"] != idea or cadrage["payload"].get("missing_sources")):
+            return None, False
+        etat = etat_sources(root, manifeste["inventaire"])
+        if not etat["inchange"]:
+            return None, False
+        connus = manifeste.get("releve", ())
+        lecture = relever(root, manifeste.get("sources", {}), connus=connus)
+        stable = (lecture["revision"] == etat["revision"] and not lecture["elements"]
+                  and set(lecture["laisses"]) == set(incomplets)
+                  and set(lecture["empreintes"]) == set(connus)
+                  and not self._exigences_a_lire(project_id, root, cadrage["id"])
+                  and head(root) == etat["revision"])
+        return lecture, stable
+
     def _registre_path(self, project_id: str, framing_id: str) -> Path:
         return self.data_dir / "reprises" / project_id / f"{framing_id}.json"
 
@@ -551,13 +576,20 @@ class CoordinationService(CoordinationReportsMixin):
             return self.store.add_framing(project_id, idea, repris, parent_id=parent_id, gratuit=voeu)
         self.refresh_history(root)
         reprise = self._est_reprise(project_id, idea, parent_id)
-        precedents, connus = None, []
+        precedents, connus, releve_preliminaire = None, [], None
         if reprise:
             if parent_id is None:
                 dernier = self.reprise_inchangee(project_id, root)
                 if dernier is not None and not self._exigences_a_lire(project_id, root, dernier["id"]):
                     return dernier["id"]      # actualisation locale : aucun appel IA
             connue = self._reprise(project_id)
+            if connue is not None and parent_id is None:
+                tentative, sans_progres = self._reprise_partielle(project_id, root, idea, connue)
+                if sans_progres:
+                    self._dire_reflexion("Relevé incomplet conservé : aucune ligne entière supplémentaire dans le budget actuel.")
+                    return connue[1]["id"]
+                if connue[1]["decision"] == "approved":
+                    releve_preliminaire = tentative
             if connue is not None and connue[1]["decision"] == "approved":
                 # Ce qui est validé figure déjà dans le référentiel transmis. Toute autre
                 # demande relit les documents : leur contenu n'est nulle part ailleurs.
@@ -582,7 +614,9 @@ class CoordinationService(CoordinationReportsMixin):
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
             from framing_sources import relever
 
-            releve = relever(root, precedents, connus=connus)
+            releve = (releve_preliminaire if releve_preliminaire
+                      and releve_preliminaire["revision"] == revision_method
+                      else relever(root, precedents, connus=connus))
             if releve["revision"] != revision_method or head(root) != revision_method:
                 raise ValueError("La révision du projet a changé pendant le relevé. Aucun appel de cadrage effectué.")
             methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
