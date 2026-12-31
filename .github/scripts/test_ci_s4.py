@@ -342,6 +342,119 @@ class MergeJunitTests(unittest.TestCase):
         _write_timing(g2 / 'timing-shard-1.json', 'shard-1', job_start=120.0, job_end=170.0, prep_s=12.0, pytest_s=38.0)
         return mpath, res, g1, g2
 
+    def _identity_fixture(self, tmp):
+        mpath, res, g1, g2 = self._build_fixture(tmp)
+        ident = {'repository': 'owner/project', 'run_id': 9, 'attempt': 2, 'revision': 'a' * 40}
+        for path in (mpath, g1 / 'expected-nodeids.json', g1 / 'executed-isolated.json', g2 / 'executed-shard-1.json'):
+            data = json.loads(path.read_text())
+            data['ci_identity'] = ident
+            path.write_text(json.dumps(data))
+        encoded = json.dumps(ident, sort_keys=True, separators=(',', ':'))
+        for path in (g1 / 'junit-isolated.xml', g2 / 'junit-shard-1.xml'):
+            tree = ET.parse(path)
+            for case in tree.iter('testcase'):
+                ET.SubElement(case.find('properties'), 'property', {'name': 'ai_coordinator_ci_identity', 'value': encoded})
+            tree.write(path, encoding='utf-8')
+        return mpath, res, g1, g2, ident
+
+    def _check_ci_identity(self, bad):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, g1, g2, ident = self._identity_fixture(p)
+            if bad in ('reference_attempt', 'execution_revision', 'missing_execution', 'other_repository', 'invalid_number'):
+                artifact = g1 / 'expected-nodeids.json' if bad == 'reference_attempt' else g2 / 'executed-shard-1.json'
+                data = json.loads(artifact.read_text())
+                if bad == 'reference_attempt':
+                    data['ci_identity']['attempt'] = 1
+                elif bad == 'execution_revision':
+                    data['ci_identity']['revision'] = 'b' * 40
+                elif bad == 'other_repository':
+                    data['ci_identity']['repository'] = 'other/project'
+                elif bad == 'invalid_number':
+                    data['ci_identity']['attempt'] = 2.0
+                else:
+                    del data['ci_identity']
+                artifact.write_text(json.dumps(data))
+            elif bad in ('junit_revision', 'missing_junit', 'duplicate_junit'):
+                path = g2 / 'junit-shard-1.xml'
+                tree = ET.parse(path)
+                props = next(tree.iter('testcase')).find('properties')
+                prop = next(x for x in props if x.get('name') == 'ai_coordinator_ci_identity')
+                if bad == 'junit_revision':
+                    prop.set('value', json.dumps(dict(ident, revision='b' * 40), sort_keys=True, separators=(',', ':')))
+                elif bad == 'missing_junit':
+                    props.remove(prop)
+                else:
+                    ET.SubElement(props, 'property', dict(prop.attrib))
+                tree.write(path, encoding='utf-8')
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertTrue(any('ci_identity' in x for x in summary['reference_collection_issues'] + summary['incomplete_reports']))
+
+    def test_ci_identity_rejects_reference_from_other_attempt(self):
+        self._check_ci_identity('reference_attempt')
+
+    def test_ci_identity_rejects_execution_from_other_revision(self):
+        self._check_ci_identity('execution_revision')
+
+    def test_ci_identity_rejects_execution_without_identity(self):
+        self._check_ci_identity('missing_execution')
+
+    def test_ci_identity_rejects_execution_from_other_repository(self):
+        self._check_ci_identity('other_repository')
+
+    def test_ci_identity_rejects_numerically_equal_but_invalid_attempt(self):
+        self._check_ci_identity('invalid_number')
+
+    def test_ci_identity_rejects_junit_from_other_revision(self):
+        self._check_ci_identity('junit_revision')
+
+    def test_ci_identity_rejects_junit_without_identity(self):
+        self._check_ci_identity('missing_junit')
+
+    def test_ci_identity_rejects_duplicate_junit_identity(self):
+        self._check_ci_identity('duplicate_junit')
+
+    def test_ci_identity_accepts_consistent_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _, ident = self._identity_fixture(p)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertTrue(summary['ok'])
+            self.assertTrue(summary['complete_coverage'])
+
+    def test_ci_identity_cannot_certify_artifacts_against_another_current_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _, ident = self._identity_fixture(p)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json',
+                                                 expected_identity=dict(ident, attempt=3))
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['ci_identity_verified'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+
+    def test_ci_identity_current_run_verifies_consistent_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _, ident = self._identity_fixture(p)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json',
+                                                 expected_identity=ident)
+            self.assertTrue(summary['ok'])
+            self.assertTrue(summary['ci_identity_verified'])
+            self.assertEqual(summary['ci_identity'], ident)
+
+    def test_ci_identity_current_run_rejects_legacy_unbound_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _ = self._build_fixture(p)
+            ident = {'repository': 'owner/project', 'run_id': 9, 'attempt': 2, 'revision': 'a' * 40}
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json',
+                                                 expected_identity=ident)
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['ci_identity_verified'])
+
     def test_clean_pass_verifies_exact_nodeids_and_global_timing(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

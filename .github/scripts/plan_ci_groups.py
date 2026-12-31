@@ -18,6 +18,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from pytest_nodeid_helper import ci_identity_from_env
+
 VALID_TEST_FILE = re.compile(r'^(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py$')
 VALID_REPO_SLUG = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
 EXCLUDED_DIRS = {'.git', '.github', '__pycache__', 'node_modules', 'dist', 'build', '.venv', 'venv', 'quarantaine'}
@@ -388,6 +390,9 @@ def main() -> int:
         plan_start_epoch=plan_start,
         run_timestamps=run_ts,
     )
+    identity = ci_identity_from_env(Path(args.root))
+    if identity is not None:
+        plan['ci_identity'] = identity
     Path(args.manifest).write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding='utf-8')
 
     matrix_include = [

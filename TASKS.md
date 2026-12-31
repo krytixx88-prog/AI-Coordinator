@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N64 : S4, liaison des preuves CI à leur dépôt, exécution, tentative et révision
+
+- Les rapports plan, collecte, exécution et propriétés JUnit ne portaient pas une identité commune vérifiable ; des artefacts mélangés pouvaient conserver les mêmes nodeids/états. L'identité GitHub (dépôt/run/tentative/SHA) est contrôlée contre le HEAD du checkout, propagée dans les producteurs et vérifiée contre celle du rapport final. Rapport non lié, identité contradictoire ou dupliquée : couverture/rejeu non qualifiés ; preuves connues conservées. Les artefacts de tentatives différentes ne sont pas assimilés sans preuve, même en relance partielle. Les anciens fixtures hors CI restent lisibles mais sans attestation d'identité ; la configuration du workflow, droits et protections sont inchangés.
+- **12/12 ciblés** (1 avant), **155 identifiants comparés**, 144→155 réussites, zéro autre divergence. Rejeu réel local plan→collecte→pytest→consolidation avec dépôt Git temporaire, environnement CI factice et timing simulé : un test 1/1 sur tentative 1, refus exact des mêmes artefacts sous tentative 2. Windows à qualifier après nº123.
+
 ## Nuit 31 décembre — lot P0-N63 : S4, continuité de la surveillance pendant la préparation de la validation Windows
 
 - Quatre cas : le relais quittait dès le départ du plan ou pendant l'intervalle avant apparition des jobs Windows, même lorsque la file apparaissait ensuite ; la surveillance doit rester bornée et un seuil zéro ne doit pas marteler l'API. Si seul le plan exact est visible, observer au plus cinq minutes à raison d'une lecture par minute sans compter ce délai comme attente de Windows ni déclencher de test local. Le compteur d'attente des jobs commence seulement à leur observation. Dès leur démarrage réel, la priorité distante reste inchangée. Aucun accès, frais ou workflow modifié.

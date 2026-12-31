@@ -6,11 +6,49 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 JUNIT_NODEID_PROPERTY = 'ai_coordinator_nodeid'
+JUNIT_CI_IDENTITY_PROPERTY = 'ai_coordinator_ci_identity'
+
+
+def valid_ci_identity(value):
+    return (isinstance(value, dict) and set(value) == {'repository', 'run_id', 'attempt', 'revision'}
+            and isinstance(value['repository'], str)
+            and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', value['repository']) is not None
+            and type(value['run_id']) is int and value['run_id'] > 0
+            and type(value['attempt']) is int and value['attempt'] > 0
+            and isinstance(value['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', value['revision']) is not None)
+
+
+def matching_ci_identity(value, expected):
+    return ((value is None and expected is None)
+            or (valid_ci_identity(value) and valid_ci_identity(expected) and value == expected))
+
+
+def ci_identity_from_env(root=None):
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return None
+    try:
+        identity = dict(repository=os.environ['GITHUB_REPOSITORY'], run_id=int(os.environ['GITHUB_RUN_ID']),
+                        attempt=int(os.environ['GITHUB_RUN_ATTEMPT']), revision=os.environ['GITHUB_SHA'])
+        checkout = subprocess.check_output(['git', '-C', str(root or Path.cwd()), 'rev-parse', 'HEAD'],
+                                           text=True, timeout=10).strip()
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+        raise ValueError('GitHub CI identity or checkout unavailable') from exc
+    if not valid_ci_identity(identity) or checkout != identity['revision']:
+        raise ValueError('GitHub CI identity or checkout inconsistent')
+    return identity
+
+
+def encode_ci_identity(identity):
+    return json.dumps(identity, sort_keys=True, separators=(',', ':'))
+
 
 OUTCOME_PRIORITY = {
     'passed': 1,
@@ -165,6 +203,7 @@ def _run_collect(args: argparse.Namespace) -> int:
     import pytest  # imported only on CI runners
 
     recorder = CollectRecorder()
+    identity = ci_identity_from_env()
 
     class _Plugin:
         def pytest_collection_finish(self, session) -> None:
@@ -187,6 +226,8 @@ def _run_collect(args: argparse.Namespace) -> int:
         exit_code=exit_code,
         collect_s=collect_s,
     )
+    if identity is not None:
+        payload['ci_identity'] = identity
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -198,11 +239,14 @@ def _run_tests(args: argparse.Namespace) -> int:
     import pytest  # imported only on CI runners
 
     recorder = RunRecorder()
+    identity = ci_identity_from_env()
 
     class _Plugin:
         def pytest_collection_modifyitems(self, items) -> None:
             for item in items:
                 item.user_properties.append((JUNIT_NODEID_PROPERTY, normalize_nodeid(item.nodeid)))
+                if identity is not None:
+                    item.user_properties.append((JUNIT_CI_IDENTITY_PROPERTY, encode_ci_identity(identity)))
 
         def pytest_runtest_logstart(self, nodeid, location) -> None:
             recorder.record_start(nodeid)
@@ -227,6 +271,8 @@ def _run_tests(args: argparse.Namespace) -> int:
     exit_code = int(pytest.main(pytest_args, plugins=[_Plugin()]))
     pytest_s = time.monotonic() - t0
     payload = recorder.build_payload(group=args.group, exit_code=exit_code, pytest_s=pytest_s)
+    if identity is not None:
+        payload['ci_identity'] = identity
     out_path = Path(args.executed_json)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')

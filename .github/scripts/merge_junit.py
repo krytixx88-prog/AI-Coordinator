@@ -13,7 +13,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from pytest_nodeid_helper import JUNIT_NODEID_PROPERTY
+from pytest_nodeid_helper import (JUNIT_NODEID_PROPERTY, JUNIT_CI_IDENTITY_PROPERTY, ci_identity_from_env,
+                                 encode_ci_identity, matching_ci_identity, valid_ci_identity)
 
 MAX_REPORT_BYTES = 64_000_000
 JUNIT_NAME_RE = re.compile(r'^junit-(.+)\.xml$')
@@ -122,6 +123,8 @@ def _load_reference_collection(results_dir: Path, manifest: dict) -> tuple[set[s
     raw_nodeids = ref.get('nodeids')
     if not isinstance(raw_nodeids, list) or not all(isinstance(n, str) for n in raw_nodeids):
         return None, issues + ['invalid_reference_nodeids'], 0.0
+    if not matching_ci_identity(ref.get('ci_identity'), manifest.get('ci_identity')):
+        issues.append('reference_ci_identity_mismatch')
     if ref.get('mode') != manifest.get('mode') or ref.get('collector_group') != manifest.get('reference_collector_group'):
         issues.append('reference_identity_mismatch')
     if len(set(raw_nodeids)) != len(raw_nodeids):
@@ -152,10 +155,13 @@ def merge_reports(
     *,
     report_start_epoch: float | None = None,
     now_epoch: float | None = None,
+    expected_identity: dict | None = None,
 ) -> dict:
     report_end = time.time() if now_epoch is None else now_epoch
     report_start = report_end if report_start_epoch is None else report_start_epoch
     manifest = _parse_json_file(manifest_path)
+    identity = manifest.get('ci_identity')
+    identity_valid = valid_ci_identity(identity)
     planned_groups = manifest['groups']
     planned_names = {g['name'] for g in planned_groups}
     planned_files = [f for g in planned_groups for f in g['files']]
@@ -171,6 +177,10 @@ def merge_reports(
     )
 
     expected_nodeids, ref_issues, ref_collect_s = _load_reference_collection(results_dir, manifest)
+    if identity is not None and not identity_valid:
+        ref_issues.append('invalid_plan_ci_identity')
+    if expected_identity is not None and not matching_ci_identity(expected_identity, identity):
+        ref_issues.append('plan_ci_identity_does_not_match_current_run')
 
     group_results: list[tuple[str, list[ET.Element], dict]] = []
     missing_reports: list[str] = []
@@ -250,6 +260,8 @@ def merge_reports(
             continue
 
         group_results.append((name, cases, junit_counts))
+        if not matching_ci_identity(executed.get('ci_identity'), identity):
+            group_issues.append('execution_ci_identity_mismatch')
         if executed.get('group') != name:
             group_issues.append('execution_group_mismatch')
         if timing.get('group') != name:
@@ -304,7 +316,12 @@ def merge_reports(
                 duplicate_nodeids.add(dup)
 
         junit_ids = {}
+        expected_property = [encode_ci_identity(identity)] if identity_valid else []
         for case in cases:
+            identity_props = [prop.get('value') for prop in case.findall('properties/property')
+                              if prop.get('name') == JUNIT_CI_IDENTITY_PROPERTY]
+            if identity_props != expected_property:
+                group_issues.append('junit_ci_identity_mismatch')
             props = [prop.get('value') for prop in case.findall('properties/property')
                      if prop.get('name') == JUNIT_NODEID_PROPERTY]
             if len(props) != 1 or not props[0]:
@@ -462,6 +479,8 @@ def merge_reports(
     retry_candidate_files = sorted({_nodeid_to_file(nid) for nid in failed_nodeids}) if retry_candidates_reliable else []
 
     summary = {
+        'ci_identity': identity if identity_valid else None,
+        'ci_identity_verified': bool(expected_identity is not None and identity_valid and complete_coverage),
         'nodeid_results': dict(sorted(nodeid_results.items())),
         'failed_nodeids': failed_nodeids,
         'retry_candidates_reliable': retry_candidates_reliable,
@@ -556,6 +575,9 @@ def format_markdown_summary(summary: dict) -> str:
         f"  - pytest max : {summary['runner_pytest_max_s']:.1f} s (cumulé : {summary['runner_pytest_sum_s']:.1f} s) · job runner max : {summary['runner_job_max_s']:.1f} s",
         f"  - attente avant `report` : {summary['wait_before_report_s']} s · consolidation : {summary['consolidation_s']:.1f} s",
     ]
+    if summary.get('ci_identity'):
+        ident = summary['ci_identity']
+        lines.insert(4, f"- **Trace CI** : run {ident['run_id']} · tentative {ident['attempt']} · révision `{ident['revision']}` · identité {'vérifiée' if summary.get('ci_identity_verified') else 'non vérifiée'}")
     for label, key in (
         ('Anomalies collecte référence', 'reference_collection_issues'),
         ('Rapports manquants', 'missing_reports'),
@@ -621,6 +643,7 @@ def main() -> int:
         Path(args.summary_json),
         Path(args.history_out) if args.history_out else None,
         report_start_epoch=rs_epoch,
+        expected_identity=ci_identity_from_env(),
     )
     md = format_markdown_summary(summary)
     print(md)
