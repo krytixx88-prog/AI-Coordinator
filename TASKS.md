@@ -1,5 +1,12 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N20 : S3a / I2-I3, contestation étayée sans changement tacite
+
+- Le cadrage existant invitait à respecter les décisions actives, mais ne proposait la remise en question que si la demande les contredisait. Une contestation signalée dans la critique pouvait être accompagnée d'une modification directe du référentiel ; aucune liaison vérifiée à la source ni dossier stable. Sept contre-exemples de cadrages simulés.
+- Dans le même appel de cadrage direct (complet ou compact), demander l'objection forte pour le travail significatif et un dossier seulement sur fait nouveau : M-id actif, source citée, motif rapporté, fait, alternative, coût/risque et retour arrière. Conserver le texte de la décision actuelle et la référence exacte. Une source non citée ou un dossier incomplet reste explicitement non étayé. Une contestation consultative ne crée pas de question. Si une mutation de cette décision est proposée, la conserver au diagnostic, la retirer des changements et exiger une révision explicite ; aucun bouton préexistant ne peut contourner ce verrou. Ne pas répéter le même fait/la même source simplement parce que la révision Git a changé ; une demande explicite révisée suit le parcours ordinaire.
+- **166 identifiants** comparés : 159 réussis et 7 échecs avant ; **166/166 après**. Trois témoins supplémentaires : cadrage courant un seul appel, décision explicitement révisée, ancien checkpoint de lots non repassé à cause du nouveau conseil de cadrage. Les preuves de lots exactes restent réutilisées. Le contenu sémantique du dossier et son utilité en usage réel ne sont pas prouvés par ces simulations ; le cadrage fractionné garde ses contrôles sans prétendre avoir exercé la contestation. Aucun nouvel appel réel, aucune modification durable ni protection appliquée par ce lot.
+- [Windows nº113](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52864701626) sur 6e12448 : **358/358**, couverture exacte, zéro erreur/ignoré. N1–N18 ont passé les jalons Windows ciblés ; N19–N20 restent à contrôler. S3b (comparaison structurée des alternatives) à traiter dans les champs existants, sans nouveau chantier.
+
 ## Nuit 31 décembre — lot P0-N19 : S3, refuser un choix ambigu sans inventer la décision
 
 - Quatre cas reproduits : deux recommandations incompatibles ou un bouton portant deux significations pouvaient être réduits silencieusement au premier choix ; une analyse sauvegardait alors un choix potentiellement différent du plan, ou des alternatives sans recommandation sous forme de boutons.

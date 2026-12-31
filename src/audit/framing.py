@@ -236,6 +236,103 @@ def suivre(payload, coverage):
     return [f'route | ajouter | - | Reste à faire : {s}' for s in suites], notes
 
 
+CONTESTATION_RULES = """
+For significant work, give the strongest objection to the request and proposed solution,
+and what evidence would lift it. If new cited evidence undermines an active M-id,
+put in critique: "Contestation | M-id | source ID | original reason | new fact |
+alternative | cost and risk | rollback". Keep the active decision: suggest its
+review, not a change or lots relying on it. Do not repeat without new evidence.
+Do not invent an objection, evidence or question for routine work.
+A previously requested change explicitly decided by the user follows the usual method.
+"""
+
+
+def _protect_contestations(payload, refs, method_items, prior_framings):
+    """Keep an evidence-linked challenge advisory until an explicit revision.
+
+    A source reference binds provenance, not semantic truth. Existing approved
+    decisions remain unchanged; an attempted modification of a challenged
+    element is held for an explicit new framing instead of executed implicitly.
+    """
+    from method import cible
+
+    active = {i['id']: i for i in method_items if i['state'] != 'retiré'}
+    questions = payload['questions']
+    cited = set(payload['sources'])
+    challenged, dossiers = set(), []
+    fields = ('Motif initial', 'Fait nouveau', 'Alternative', 'Coût et risque', 'Retour arrière')
+
+    def content(text, label):
+        return text.removeprefix(label + ' : ').strip()
+
+    def source_identity(reference):
+        # A new repository revision alone does not demonstrate a new fact in
+        # the same document. Require a changed factual claim or different source.
+        prefix, sep, path = reference.partition(':')
+        return path if sep and path and not path.startswith('//') else reference
+
+    past = set()
+    for row in prior_framings:
+        for line in row['payload'].get('critique') or ():
+            parts = [part.strip() for part in line.split('|', 7)]
+            if len(parts) == 8 and parts[0] == 'Contestation':
+                past.add((parts[1], source_identity(parts[2]), ' '.join(content(parts[4], 'Fait nouveau').split())))
+    for line in payload.get('critique') or ():
+        parts = [part.strip() for part in line.split('|', 7)]
+        if parts[0].lower() != 'contestation':
+            dossiers.append(line)
+            continue
+        target = parts[1].upper() if len(parts) > 1 else ''
+        if target in active:
+            challenged.add(target)
+        source = parts[2] if len(parts) > 2 else ''
+        # Relative file citations in a read-only snapshot were already
+        # normalized to F:path by cite_files. Do not accept uncited files.
+        if source not in cited:
+            source = 'F:' + re.sub(r':\d+(-\d+)?$', '', source.replace('\\', '/').removeprefix('./'))
+        reference = refs.get(source) if source in cited else None
+        if len(parts) != 8 or target not in active or not reference or not all(parts[3:]):
+            dossiers.append('Contestation non étayée, sans modification de décision : ' + line)
+            continue
+        values = [content(text, label) for label, text in zip(fields, parts[3:])]
+        if not all(values):
+            dossiers.append('Contestation non étayée, dossier incomplet : ' + line)
+            continue
+        identity = (target, source_identity(reference), ' '.join(values[1].split()))
+        if identity in past:
+            continue
+        past.add(identity)
+        current_text = active[target].get('text', '').replace('|', '/')
+        values[0] = (f'Décision en vigueur : {current_text} ; motif rapporté : {values[0]}'
+                     if current_text else values[0])
+        dossiers.append(' | '.join(['Contestation', target, reference,
+                                   *(f'{label} : {text}' for label, text in zip(fields, values))]))
+    payload['critique'] = dossiers
+    if not challenged:
+        return
+    kept, held = [], {}
+    for line in payload.get('method') or ():
+        parts = [part.strip() for part in line.split('|', 3)]
+        target = (cible(parts[2])['id'] or parts[2].upper()) if len(parts) == 4 else ''
+        if target in challenged and parts[1] in ('modifier', 'retirer', 'terminer'):
+            held.setdefault(target, []).append(line)
+        else:
+            kept.append(line)
+    payload['method'] = kept
+    for target, lines in held.items():
+        question = f'Souhaitez-vous maintenir la décision {target} ou demander une proposition de révision ?'
+        if question not in questions:
+            questions.append(question)
+        # No recommended button for the withheld change: it needs a new,
+        # explicit framing, not approval of a plan drafted for another choice.
+        if 'choices' in payload:
+            number = questions.index(question) + 1
+            payload['choices'] = [line for line in payload['choices']
+                                  if line.split(' | ', 1)[0] != f'Q{number}']
+        payload['assumptions'].append(f'Décision {target} conservée dans le référentiel ; changement proposé à arbitrer : '
+                                      + ' ; '.join(lines))
+
+
 def _remaining_routes(suites, items, changes):
     """Deduplicate only identical active requirements, not a substring or a
     reason for a modification/removal. Keep negation, restrictions and case.
@@ -574,6 +671,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             else:
                 from method import RULES as METHOD_RULES
                 rules += METHOD_RULES
+            if method.get('items'):
+                rules += CONTESTATION_RULES
             request_obj['project_method'] = method['text']
             if method.get('releve'):
                 from framing_sources import texte_releve
@@ -706,8 +805,12 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # Use the same atomic local persistence as the existing requirements reader.
         # This is not a cache of raw/rejected model replies. The request fingerprint
         # binds valid structured notes to the entire input, rules, policy and budget.
+        # The S3a advisory is used for the final framing, not for extraction
+        # of chunk notes. Their exact input and CHUNK_RULES are unchanged, so a
+        # pre-S3a valid checkpoint must not require those calls again.
+        extraction_scope_rules = rules.replace(CONTESTATION_RULES, '', 1) if CONTESTATION_RULES else rules
         scope = hashlib.sha256(json.dumps(
-            ["cadrage-lots-v1", data, rules, CHUNK_RULES, CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
+            ["cadrage-lots-v1", data, extraction_scope_rules, CHUNK_RULES, CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
             ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         checkpoint = (Path(store.path).parent / 'reprises' / str(project_id) / f'cadrage-lots-{scope}.json'
                       if re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)) else None)
@@ -1038,6 +1141,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         payload['method'] += _remaining_routes(suites, method.get('items', []), payload['method'])
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
         payload['assumptions'] += method.get('notes', [])
+        if any(line.split('|', 1)[0].strip().lower() == 'contestation' for line in payload.get('critique') or []):
+            _protect_contestations(payload, refs, method.get('items', []), store.framings(project_id))
     payload['assumptions'] += constats
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
