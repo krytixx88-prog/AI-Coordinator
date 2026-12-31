@@ -18,7 +18,7 @@ The idea is the task; docs only constrain it. Separate explicit requirements, im
 Do not invent tools, capabilities, evidence or tests. Never recommend rejected tools.
 Identify contradictions, risks, dependencies, alternatives and missing evidence.
 Questions: only real user decisions changing the outcome; otherwise []. Never ask broadly for requirements, constraints or tests already supplied; identify the specific unresolved choice.
-Acceptance: observable outcomes including failure cases. Stay at request scale.
+Acceptance: observable outcomes including failure cases. For a small correction, group result, preservation and test proof in up to three criteria if faithful. Do not drop distinct requirements; routine tools belong in tools.
 Inventory relevant existing code/tests in assumptions as EXISTING (with S-ID), PARTIAL, MISSING, or UNVERIFIED (mission|user).
 Preserve existing behavior. Lots address only evidenced gaps; empty lots if already done.
 For sources, return ONLY exact S-IDs (S1, S2, ...) from the current sources map.
@@ -76,6 +76,7 @@ Offer concrete alternatives when helpful. Never treat a guess or a recommendatio
 as authorization. Never ask the user to repeat already specified functions, constraints or tests. Ask about the concrete unresolved choice and its consequence instead. Keep dependent actions pending until clarified. Only unrelated,
 safe work may proceed. Use an empty questions list when no decision is needed.
 Acceptance must describe observable outcomes, including relevant failure cases.
+For a small one-file correction with existing tests, group equivalent conditions in up to three criteria: the result, preservation of existing behavior, and verification. Do not lose any distinct requirement; if more criteria are truly needed, keep them. Routine supplementary checks belong in tools, not duplicated as behavioral acceptance criteria unless the user specifically requires them.
 Stay at the scale of the request: a tolerance, precision, volume, limit, speed or robustness level the user did not ask
 for is not a requirement nor an acceptance criterion. When the work needs one, choose the plainest value that ordinary
 use of the request calls for, and record it in assumptions as your own choice. Prefer ordinary values in examples.

@@ -25,6 +25,52 @@ def test_simple_measured_repair_is_eligible(scenario):
     chain, run, makers, _ = scenario
     assert chain._bounded_review_scope(run, {'acceptance':['add fonctionne']}, makers)
 
+def _with_compileall(run):
+    from toolbox import BUILT_IN
+    argv = ["python", "-m", "compileall", "-q", "."]
+    run["tools"] = {"checks": [{"name": "compileall", "argv": argv, "url": BUILT_IN, "only": ".py"}]}
+    row = {"command": "python -m compileall -q .", "argv": argv, "tool": "compileall",
+           "status": "passed", "code": 0, "output": ""}
+    run["baseline"].append(dict(row))
+    run["tests"]["results"].append(dict(row))
+
+
+def test_bounded_review_accepts_passed_approved_compileall_as_supplement(scenario):
+    chain, run, makers, _ = scenario
+    _with_compileall(run)
+    assert chain._bounded_review_scope(run, {"acceptance": ["add fonctionne"]}, makers)
+
+
+@pytest.mark.parametrize("bad", ["failed", "incomplete", "unknown", "bad_argv", "not_approved",
+                                "no_baseline", "baseline_failed", "only_tool", "too_many_criteria"])
+def test_supplement_never_replaces_primary_proof_or_advanced_guard(scenario, bad):
+    chain, run, makers, _ = scenario
+    _with_compileall(run)
+    criteria = ["add fonctionne"]
+    row = run["tests"]["results"][-1]
+    if bad == "failed": row.update(status="failed", code=1)
+    if bad == "incomplete": row["incomplet"] = {"collecte": 1}
+    if bad == "unknown": row["tool"] = "mystery"
+    if bad == "bad_argv": row["argv"] = ["python", "-c", "print('x')"]
+    if bad == "not_approved": run["tools"]["checks"] = []
+    if bad == "no_baseline": run["baseline"].pop()
+    if bad == "baseline_failed": run["baseline"][-1].update(status="failed", code=1)
+    if bad == "only_tool": run["tests"]["results"].pop(0)
+    if bad == "too_many_criteria": criteria = ["one", "two", "three", "four"]
+    assert not chain._bounded_review_scope(run, {"acceptance": criteria}, makers)
+
+def test_mechanical_proof_counts_tests_not_compileall(scenario):
+    from orchestrator import bounded_mechanical_criteria
+    _, run, _, _ = scenario
+    _with_compileall(run)
+    criteria = ["Les tests existants passent"]
+    remaining, proven = bounded_mechanical_criteria(criteria, run["tests"]["results"])
+    assert not remaining and len(proven) == 1
+    assert proven[0]["evidence"].startswith("1 commande")
+    remaining, proven = bounded_mechanical_criteria(criteria, [run["tests"]["results"][-1]])
+    assert remaining == criteria and not proven
+
+
 @pytest.mark.parametrize('bad', ['tested_before','incomplete','different_commit','sensitive','large',
                                 'tests_changed','new_file','complex','unplanned','second_lot','no_criteria'])
 def test_scope_does_not_bypass_advanced_control(scenario, bad):

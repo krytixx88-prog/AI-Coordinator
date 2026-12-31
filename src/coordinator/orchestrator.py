@@ -202,14 +202,17 @@ def bounded_mechanical_criteria(criteria, results):
     exact = {'les tests existants réussissent', 'les tests existants passent',
              'les tests existants doivent passer', 'les tests existants doivent toujours passer',
              'tous les tests existants réussissent', 'tous les tests existants passent'}
-    verified = bool(results and all(not r.get('tool') and r.get('status') == 'passed'
-                    and _light_test_proof(r) and verification_finished(r) for r in results))
+    # The behavioural proof counts only actual tests, never a successful
+    # compiler/linter. The bounded scope separately checks supplemental tools.
+    primary = [r for r in results if not r.get('tool')]
+    verified = bool(primary and all(r.get('status') == 'passed'
+                    and _light_test_proof(r) and verification_finished(r) for r in primary))
     checked, remaining = [], []
     for criterion in criteria:
         normalized = ' '.join(criterion.casefold().rstrip('.').split())
         if verified and normalized in exact:
             checked.append({'criterion': criterion, 'status': 'met', 'evidence':
-                           f'{len(results)} commande(s) de tests réellement exécutée(s) et réussie(s), preuve enregistrée.'})
+                           f'{len(primary)} commande(s) de tests réellement exécutée(s) et réussie(s), preuve enregistrée.'})
         else:
             remaining.append(criterion)
     return remaining, checked
@@ -2172,6 +2175,35 @@ def _light_test_proof(result):
     known = result.get('deja_avant')
     return bool(names and isinstance(known, (list, tuple)) and all(isinstance(n, str) for n in known)
                 and names == set(known) and len(names) == counts.get('failed') and not result.get('nouveaux'))
+
+
+def _bounded_supplemental_checks(run):
+    """Only the measured built-in Python syntax check may supplement tests.
+    A declared tool does not qualify itself: both exact invocations must have
+    completed successfully, on baseline and result, with no uncertainty.
+    Unknown, refused or failing tools still require the stronger review.
+    """
+    from toolbox import BUILT_IN
+    after = [r for r in (run.get('tests') or {}).get('results', []) if r.get('tool')]
+    before = [r for r in (run.get('baseline') or []) if r.get('tool')]
+    if not after and not before:
+        return True
+    if len(after) != 1 or len(before) != 1:
+        return False
+    tools = run.get('tools') or {}
+    approved = [c for c in tools.get('checks', []) if c.get('name') == 'compileall'
+                and c.get('url') == BUILT_IN]
+    if (len(approved) != 1 or tools.get('blocked') or
+            'compileall' in (tools.get('forbidden') or [])):
+        return False
+    argv = approved[0].get('argv')
+    if not isinstance(argv, list) or len(argv) < 3 or argv[1:3] != ['-m', 'compileall']:
+        return False
+    return all(r.get('tool') == 'compileall' and r.get('argv') == argv
+               and r.get('status') == 'passed' and type(r.get('code')) is int
+               and r['code'] == 0 and verification_finished(r)
+               and not any(r.get(k) for k in ('failed', 'nouveaux', 'instables'))
+               for r in [*before, *after])
 
 
 def light_review(run, makers):
@@ -4549,10 +4581,12 @@ class Orchestrator:
                 or not 1 <= len(payload.get('acceptance') or []) <= 3
                 or SENSITIVE.search(self._wish(run) + ' ' + ' '.join(payload['acceptance']))):
             return False
-        results = (run.get('tests') or {}).get('results', [])
-        if (not results or any(r.get('tool') or r.get('status') != 'passed'
+        results = [r for r in (run.get('tests') or {}).get('results', []) if not r.get('tool')]
+        if (not results or any(r.get('status') != 'passed'
                     or not _light_test_proof(r) or not verification_finished(r) for r in results)
-                or not any(b.get('status') == 'failed' and b.get('failed') and not b.get('enceinte')
+                or not _bounded_supplemental_checks(run)
+                or not any(not b.get('tool') and b.get('status') == 'failed'
+                           and b.get('failed') and not b.get('enceinte')
                            and b.get('command') in {r['command'] for r in results}
                            for b in run.get('baseline') or [])):
             return False
