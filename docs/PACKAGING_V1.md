@@ -2,6 +2,14 @@
 
 **Statut : fabriqué et essayé sur ce poste le 23 décembre 2026, version 1.0.0. Logo A intégré ; choix définitif reporté après le 26 décembre.**
 
+## Candidat de recette local du 31 décembre 2026
+
+Code `95342ac`, documentation `bf2baaf` lors de la fabrication. PyInstaller 6.22.3, environnement existant, dossier autonome de 251 fichiers, moteur MXC embarqué identique à celui qualifié. SHA-256 de l'exécutable : `8ac395c62e7692c6d60be8d5507c6fbbeac3ee6efe0d09c705489637bb3ff1f1`.
+
+Suite Windows : 2 421 tests réussis, 0 échec, 1 ignoré, 9 sous-tests réussis. Point d'entrée de l'exécutable réel lancé hors écran, tableau de bord atteint en 1,94 s sur profil fictif et PATH limité à Windows ; trois bases SQLite intègres, projet fictif intact. Arrêt du seul processus d'essai hors écran, fermeture normale non testée. Preuves locales : `.local/fabrication-95342ac/manifest-portable.json` et `essai-portable/rapport.json`.
+
+Le lanceur `dist/Lancer recette isolee.cmd` isole le profil de démonstration. Aucun installateur exécuté, aucune migration de données réelles, aucun appel IA. Ce candidat portable ne constitue pas une version finale ni une qualification complète de l'autonomie.
+
 ## À chaque nouvelle version
 Condition de l'[accord sur QF8](VALIDATION_V1.md#risques-restants-de-mxc-acceptés-qf8) : refaire la mesure des canaux (`~/.ai-coordinator/qualification/cloture-v1/qf8/canaux.py`, sans IA) ; rejouer les attaques si MXC ou une grande version de Windows a changé.
 
