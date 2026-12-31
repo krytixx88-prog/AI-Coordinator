@@ -381,3 +381,73 @@ def test_d66_legacy_unversioned_observations_are_not_silently_deleted(tmp_path):
     p.record(a.key, write=True, duration_s=6)
     p.record(a.key, write=True, duration_s=8)
     assert p.observed(a.id, True)[''] == (2, 2, 7)
+
+
+@pytest.mark.parametrize('bad', [
+    {'broken': [{'ok': True, 'at': 1}]},
+    {'bad:write': None},
+    {'bad:write': [None]},
+    {'bad:write': [{'ok': 'true', 'at': 'fresh'}]},
+    {'bad:write': [{'ok': True, 'at': 'yesterday'}]},
+    {'bad:write': [{'ok': True, 'at': 10**30, 'duration_s': 1}]},
+    {'bad:write': [{'ok': True, 'at': 'fresh', 'duration_s': 'fast'}]},
+])
+def test_bad_observation_series_cannot_crash_d66_or_hide_good_peer(tmp_path, bad):
+    import time
+    p = pool(tmp_path, Candidate('bad', False), Candidate('good', False))
+    path = p.path.with_name('resultats-agents.json')
+    for rows in bad.values():
+        for row in rows or []:
+            if isinstance(row, dict) and row.get('at') == 'fresh':
+                row['at'] = time.time()
+    good = [{'ok': True, 'at': time.time(), 'duration_s': 3, 'model': '', 'why': ''}]
+    path.write_text(json.dumps({**bad, 'good:write': good}), encoding='utf-8')
+    assert p.observed('good', True)[''] == (1, 1, 3)
+    assert p.observed('bad', True) == {}
+    assert p.select(write=True) is not None
+    assert path.exists() and json.loads(path.read_text(encoding='utf-8')) == {**bad, 'good:write': good}
+
+
+def test_d66_quarantines_nested_corruption_without_losing_other_observations(tmp_path):
+    import time
+    p = pool(tmp_path, Candidate('bad', False), Candidate('good', False))
+    path = p.path.with_name('resultats-agents.json')
+    good = [{'ok': True, 'at': time.time(), 'duration_s': 3, 'model': '', 'why': ''}]
+    old = {'bad:write': [None], 'good:write': good}
+    path.write_text(json.dumps(old), encoding='utf-8')
+    p.record('bad', write=True, duration_s=6)
+    assert p.observed('bad', True)[''] == (1, 1, 6)
+    assert p.observed('good', True)[''] == (1, 1, 3)
+    preserved = list(tmp_path.glob('resultats-agents.json.abime-*'))
+    assert len(preserved) == 1 and json.loads(preserved[0].read_text(encoding='utf-8')) == old
+    p.record('bad', write=True, duration_s=7)
+    assert len(list(tmp_path.glob('resultats-agents.json.abime-*'))) == 1
+
+def test_d66_duplicate_identity_in_damaged_journal_is_not_two_successes(tmp_path):
+    import time
+    p = pool(tmp_path, Candidate('bad', False), Candidate('good', False))
+    path = p.path.with_name('resultats-agents.json')
+    row = {'ok': True, 'at': time.time(), 'duration_s': 1, 'attempt': ['r', 1, 2]}
+    path.write_text(json.dumps({'bad:write': [row, row], 'good:write': [{'ok': True, 'at': time.time(), 'duration_s': 3}]}),
+                    encoding='utf-8')
+    assert p.observed('bad', True) == {}
+    assert p.observed('good', True)[''] == (1, 1, 3)
+
+
+def test_d66_damaged_journal_backup_is_not_duplicated_when_saving_fails(tmp_path, monkeypatch):
+    import agents
+    p = pool(tmp_path, Candidate('bad', False))
+    path = p.path.with_name('resultats-agents.json')
+    old = b'{"bad:write":[null]}'
+    path.write_bytes(old)
+    original = agents.keep
+    monkeypatch.setattr(agents, 'keep', lambda *_a, **_k: (_ for _ in ()).throw(OSError('locked')))
+    p.record('bad', write=True, duration_s=1)
+    p.record('bad', write=True, duration_s=1)
+    assert path.read_bytes() == old
+    backups = list(tmp_path.glob('resultats-agents.json.abime-*'))
+    assert len(backups) == 1 and backups[0].read_bytes() == old
+    monkeypatch.setattr(agents, 'keep', original)
+    p.record('bad', write=True, duration_s=1)
+    assert len(list(tmp_path.glob('resultats-agents.json.abime-*'))) == 1
+    assert p.observed('bad', True)[''] == (1, 1, 1)

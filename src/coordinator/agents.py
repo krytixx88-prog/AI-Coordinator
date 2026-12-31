@@ -17,6 +17,7 @@ directory. Tests are run by the orchestrator, with commands the user approved.
 from __future__ import annotations
 
 import glob
+import hashlib
 import copy
 import json
 import math
@@ -1647,6 +1648,7 @@ class AgentPool:
         self.agents = {a.id: a for a in (agents if agents is not None else default_agents())}
         self._cache = {}
         self._allowed = None     # last permissions read
+        self._bad_results_noted = False
         self._lock = threading.RLock()
         for agent in self.agents.values():
             if isinstance(agent, ClaudeAgent):
@@ -1655,8 +1657,53 @@ class AgentPool:
     # What an agent did with real work. Quotas and outages say nothing about its competence.
     WORK_FAILURES = ('invalid', 'failed', 'timeout', 'output_limit')
 
+    @staticmethod
+    def _checked_results(raw):
+        """An optional performance journal must not stop work or manufacture evidence."""
+        def number(value):
+            if type(value) not in (int, float):
+                return False
+            try:
+                return math.isfinite(value) and value >= 0
+            except OverflowError:
+                return False
+
+        def valid_row(row):
+            if not isinstance(row, dict) or type(row.get('ok')) is not bool or not number(row.get('at')):
+                return False
+            if row['at'] > time.time() + 60:
+                return False
+            duration, model = row.get('duration_s'), row.get('model')
+            if duration is not None and not number(duration) or model is not None and not isinstance(model, str):
+                return False
+            attempt = row.get('attempt')
+            return (attempt is None or isinstance(attempt, list) and len(attempt) == 3
+                    and isinstance(attempt[0], str) and bool(attempt[0])
+                    and all(type(n) is int and n > 0 for n in attempt[1:]))
+
+        valid, bad, identities = {}, set(), {}
+        for key, rows in raw.items():
+            name, sep, kind = key.rpartition(':')
+            if not sep or not name.split('/')[0] or kind not in ('read', 'write') or not isinstance(rows, list) or not all(map(valid_row, rows)):
+                bad.add(key)
+                continue
+            valid[key] = [{**r, 'duration_s': r.get('duration_s'), 'model': r.get('model') or ''} for r in rows]
+            for row in valid[key]:
+                if row.get('attempt') is not None:
+                    identity = tuple(row['attempt'])
+                    if identity in identities:
+                        bad.update((key, identities[identity]))
+                    identities[identity] = key
+        # A damaged series cannot establish a streak or a qualification; valid peers remain usable.
+        return {key: rows for key, rows in valid.items() if key not in bad}, bool(bad)
+
     def _results(self):
-        return load_kept(self.path.with_name('resultats-agents.json')) or {}
+        raw = load_kept(self.path.with_name('resultats-agents.json')) or {}
+        results, bad = self._checked_results(raw)
+        if bad and not self._bad_results_noted:
+            telemetrie.note('fichier_illisible', fichier='resultats-agents.json', motif='observations invalides')
+        self._bad_results_noted = bad
+        return results
 
     def record(self, agent_id, *, write, duration_s=None, error=None, model='', attempt=None):
         """Keep the last ten outcomes of an agent, apart for reading and writing."""
@@ -1676,7 +1723,18 @@ class AgentPool:
 
     def _save_results(self, results):
         try:
-            keep(self.path.with_name('resultats-agents.json'), results, indent=1)
+            path = self.path.with_name('resultats-agents.json')
+            raw = load_kept(path)
+            if raw is not None and self._checked_results(raw)[1]:
+                # keep() already preserves malformed top-level JSON. Preserve valid JSON
+                # with damaged nested records too, before replacing only its usable series.
+                original = path.read_bytes()
+                archive = path.with_name(f'{path.name}.abime-{hashlib.sha256(original).hexdigest()}')
+                if not archive.exists() or archive.read_bytes() != original:
+                    archive.write_bytes(original)     # exactly one backup for a repeated failure to save
+                    if archive.read_bytes() != original:
+                        raise OSError('Sauvegarde du journal incomplète')
+            keep(path, results, indent=1)
         except OSError:
             pass  # a preference only, and already recorded: the mission does not depend on it
 

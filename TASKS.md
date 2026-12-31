@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N54 : D66, le journal facultatif ne bloque ni ne fausse le choix d'une IA
+
+- Dix cas : clé illisible, série malformée, résultat/type/date/durée incohérents, double identité d'appel, sauvegarde interrompue. Le journal de performance facultatif ne doit pas faire tomber une sélection ni transformer des données ambiguës en compétence. Écarter seulement les séries compromises, conserver les autres, garder l'original exact avant toute réparation. Une sauvegarde qui échoue laisse l'original intact, une seule copie d'archive par contenu. Aucun fournisseur réel, aucune modification de protection ni de G3.
+- **10/10 ciblés** (0 avant), **153 identifiants comparés**, 120→130 réussites, 20→10 échecs Linux natifs, 11 erreurs et 2 ignorés identiques, aucune autre divergence. Cas de corruption et sauvegarde interrompue sur fichiers temporaires réels. Windows après nº121.
+
 ## Nuit 31 décembre — lot P0-N53 : D66, isoler les observations d'une version effectivement identifiée
 
 - Trois contre-exemples : observations sans version attribuées à une version connue, promotion injustifiée (9/10 au lieu de 0/1), médiane faussée, série d'échecs de l'ancien modèle imputée au nouveau. Conserver l'ensemble du journal, mais ne compter une observation dans la compétence ou la vitesse d'une version connue que si elle porte cette version ; les historiques entièrement sans version gardent l'interprétation historique de l'agent configuré. L'évitement opérationnel s'arrête aux changements de version prouvés, les refus récents sans version restent des refus. Aucune notation G3 ni appel fournisseur réel.
