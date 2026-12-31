@@ -474,10 +474,28 @@ def test_d66_damaged_journal_backup_is_not_duplicated_when_saving_fails(tmp_path
 
 
 
-def test_explicit_local_model_that_failed_is_excluded(tmp_path, monkeypatch):
+@pytest.mark.parametrize('installed,qualified,wanted', [
+    (['qwen2.5-coder:7b'], ['qwen2.5-coder:7b'], None),
+    (['qwen2.5-coder:7b', 'qwen3.5:9b'], ['qwen2.5-coder:7b'], None),
+    (['qwen2.5-coder:7b', 'qwen3.5:9b'], ['qwen2.5-coder:7b', 'qwen3.5:9b'], 'qwen3.5:9b'),
+])
+def test_explicit_local_model_that_failed_is_excluded(tmp_path, monkeypatch, installed, qualified, wanted):
     from agents import OllamaAgent
     agent = OllamaAgent('qwen2.5-coder:7b')
     monkeypatch.setattr(agent, 'status', lambda: AgentStatus('ready', 'test'))
+    # The test must not depend on models or qualified digests actually installed
+    # on the Windows host. Distinguish no relay, unqualified relay, qualified relay.
+    monkeypatch.setattr(agent, 'offers', lambda: installed)
+    monkeypatch.setattr(agent, 'verified_bounded_writers',
+                        lambda names: {n: 'verified' for n in names} if all(n in qualified for n in names) else {})
     p = pool(tmp_path, agent, chosen='ollama')
     assert p.select(level=STANDARD, write=True).agent is agent
-    assert p.select(level=STANDARD, write=True, exclude=(agent.key,)) is None
+    result = p.select(level=STANDARD, write=True, exclude=(agent.key,))
+    if wanted is None:
+        assert result is None
+    else:
+        assert result.agent.model == wanted and result.agent.key != agent.key
+        assert result.level == STANDARD
+        assert p.select(level=STANDARD, write=True, exclude=(agent.key, result.agent.key)) is None
+    assert p.select(level=STANDARD, write=True, exclude=(agent.id,)) is None
+    assert p.select(level=ADVANCED, write=True, strict_level=True, exclude=(agent.key,)) is None

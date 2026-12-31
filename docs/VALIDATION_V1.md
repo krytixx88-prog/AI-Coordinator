@@ -947,3 +947,34 @@ World, import reel, appel 3 coordonnees et appel sans autorise. Le premier
 contrat de creation est conserve, aucun abaissement du controle. La suite
 ciblee combinee reussit 242 tests sans echec. Il reste a qualifier la suite
 Windows et la capacite de correction/livraison reelle d'une autre mission.
+
+### Recette de correction mesuree (31/12/2026, 23h07)
+
+Sur un projet fictif distinct, le banc avait trois tests verts. Le premier
+patch volontairement erroné a introduit deux regressions mesurees sur les
+tests existants. La vraie correction automatique par Qwen3.5:9b a ete
+selectionnee par Orchestrator et realisee en 12,25 s (un appel, 0 euro).
+Les trois tests sont redevenus verts, sans changement des tests ni de la
+source originale, et un oracle cache independant a verifie 80 combinaisons
+et la compatibilite initiale. La correction est conservee sur la copie ;
+le controle final avance reste obligatoire et indisponible : mission
+suspendue, aucune livraison complete, aucune integration. La premiere
+ecriture etait une injection de defaut du banc, pas une inference reelle.
+Preuve commit candidat fictif 918b31b, base d2dd61b ; journal et preuve
+conserves dans le banc de recette externe. Cela qualifie la boucle de
+correction sur regression mesuree, pas l'autonomie complexe de bout en bout.
+
+### Test de relais D66 independant de la machine (31/12/2026, 23h18)
+
+La suite globale cdace55 a reproduit une assertion ancienne : lorsqu'un
+modele local explicite est exclu, le test attendait None, tout en laissant
+le code decouvrir les vrais modeles et qualifications installes sur le PC.
+Le nouveau relais, valide par la recette reelle, choisit au contraire un
+autre modele qualifie sans reutiliser la cle exclue. L'assertion est
+desormais exercee dans trois situations deterministes : aucun pair,
+pair non qualifie, pair qualifie. Dans tous les cas l'exclusion du
+fournisseur reste stricte, la double exclusion arrete le relais et le
+niveau avance ne peut pas etre abaisse. Le test original reste rejoue
+avec son sens exact (aucun autre modele disponible). Aucun code
+applicatif n'est modifie. L'execution globale d'origine reste intacte ;
+les resultats finaux seront reunis avec le recontrole de ce seul test.
