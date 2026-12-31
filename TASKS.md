@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N39 : autocorrection, ne pas confondre répétition et stagnation prouvée
+
+- Neuf contre-exemples : le rapprochement de descriptions par similarité ignorait le fichier, le sens/casse, la nature, les troncatures, les relectures de même révision, l'absence de révision et les données de contrôle incohérentes. Le dernier compte seul pouvait faire dire que chaque correction avait échoué à progresser.
+- Calculer les identités exactes des constats bloquants sur des révisions distinctes, sans déduire d'une description tronquée ou d'un contrôle illisible. Dédupliquer les constats et n'annoncer de nouveaux points sans progression que si les trois contrôles distincts et les deux transitions l'établissent. Réutiliser les véritables révisions avant correction du journal historique lorsqu'elles existent ; le changement d'approche sur un point réellement répété est conservé. Ne pas augmenter le nombre de relances ni modifier le mécanisme de mémoire G3.
+- **14/14 ciblés** (5 avant) ; **268 identifiants comparés**, 256 réussis et 12 échecs avant, 265 réussis et 3 échecs après, neuf améliorations, trois échecs Linux natifs inchangés. Témoins historiques de répétition, nouveau point, amélioration et ancien journal préservés. Aucun fournisseur réel. N39 Windows à regrouper après nº117.
+
 ## Nuit 31 décembre — lot P0-N38 : D65/S5, reprendre les lignes omises par l'analyse sans répéter les autres
 
 - Deux cas : le manifeste considérait déjà couvertes les lignes simplement envoyées, même lorsqu'une réponse structurée en omettait une ou proposait une référence de méthode rejetée. Une nouvelle demande inchangée pouvait dès lors retourner cette proposition comme si sa couverture était complète.

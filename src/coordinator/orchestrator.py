@@ -8,7 +8,6 @@ observed fact; the run can be suspended, resumed or stopped at any time.
 from __future__ import annotations
 
 import ast
-import difflib
 import functools
 import hashlib
 import json
@@ -3995,7 +3994,14 @@ class Orchestrator:
         if run['controls'] is not None:
             return run['controls']
         step = next((s for s in self.runs.steps(run['id']) if s['kind'] == 'correction'), None)
-        past = [{'commit': '', 'agent': '', 'verdict': 'changes', 'constats': [{'severity': '', 'file': '', 'description': t} for t in d['constats']]}
+        def ancien_constat(t):
+            if not isinstance(t, str):
+                return {'severity': 'blocking', 'file': '', 'description': ''}
+            fichier, sep, desc = t.partition(' : ')
+            return {'severity': 'blocking', 'file': fichier if sep else '',
+                    'description': desc if sep else t}
+        past = [{'commit': d.get('avant', ''), 'agent': '', 'verdict': 'changes',
+                 'constats': [ancien_constat(t) for t in d['constats']]}
                 for d in ((step or {}).get('detail') or {}).get('defauts', [])]
         review = run['review'] or {}
         if review.get('agent') and review.get('commit') == run['head_sha']:
@@ -4196,17 +4202,43 @@ class Orchestrator:
             return False
 
     def stalled(self, run):
-        """Why another round is not reasonable, from the controls alone, or ''."""
+        """Why another round is not reasonable, from separately identified controls."""
         controls = self._controls(run)
         if (run['review'] or {}).get('verdict') != 'changes' or len(controls) < 2:
             return ''
-        blocking = [[c['description'] for c in k['constats'] if c['severity'] != 'minor'] for k in controls]
-        if any(difflib.SequenceMatcher(None, new, old).ratio() > .8 for new in blocking[-1] for old in blocking[-2]):
+
+        def points(control):
+            if not isinstance(control, dict) or control.get('verdict') != 'changes' or not control.get('commit'):
+                return None
+            ids = set()
+            for item in control.get('constats', ()):
+                if not isinstance(item, dict):
+                    return None
+                if item.get('severity') == 'minor':
+                    continue
+                fichier, desc, nature = item.get('file', ''), item.get('description', ''), item.get('nature') or ''
+                if (not isinstance(fichier, str) or not isinstance(desc, str) or not isinstance(nature, str) or not desc.strip()
+                        or 'caractères non repris]' in desc or 'caractères non repris]' in fichier
+                        or not (fichier.strip() or desc.startswith('Critère non atteint : '))):
+                    return None
+                ids.add((fichier.strip(), ' '.join(desc.split()), nature))
+            return ids or None
+
+        def distinct(rounds):
+            revisions = [c.get('commit') for c in rounds if isinstance(c, dict)]
+            return (len(revisions) == len(rounds) and all(isinstance(r, str) and r for r in revisions)
+                    and len(set(revisions)) == len(revisions))
+
+        derniers = controls[-2:]
+        a, b = map(points, derniers)
+        if not distinct(derniers) or a is None or b is None:
+            return ''
+        if a & b:
             return 'un même point revient après sa correction.'
-        if len(controls) > 2 and len(blocking[-1]) >= len(blocking[-2]):
-            return 'chaque correction laisse la place à un nouveau point.'
-        if len(controls) > 2 and controls[-2]['agent'] == '' and blocking[-1]:       # an earlier release did not keep their weight
-            return 'chaque correction laisse la place à un nouveau point.'
+        if len(controls) > 2 and distinct(controls[-3:]):
+            avant = points(controls[-3])
+            if avant is not None and not avant & a and len(b) >= len(a) >= len(avant):
+                return 'chaque correction laisse la place à un nouveau point.'
         return ''
 
     def resume_plan(self, run_id):

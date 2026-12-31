@@ -1586,3 +1586,54 @@ def test_direct_action_uses_saved_personal_command(tmp_path, monkeypatch):
     service.measure_tests = lambda *a: pytest.fail('valid proof rerun')
     assert service.lancer_action_directe('p', root, 'tests') == ('mission', 'r')
     assert made[-1][0] == [SUGGEREE + ['-k', 'rapide']]
+
+
+def _stalled_controls(*rows):
+    chain = object.__new__(orchestrator.Orchestrator)
+    return chain.stalled({'controls': list(rows), 'review': {'verdict': 'changes'}})
+
+
+def _control_round(revision, *points):
+    return {'commit': revision, 'agent': 'judge', 'verdict': 'changes', 'constats': list(points)}
+
+
+def _blocking(text, file='calc.py', nature='resultat_faux'):
+    return {'severity': 'blocking', 'file': file, 'description': text, 'nature': nature}
+
+
+@pytest.mark.parametrize('previous,current', [
+    (_blocking('Le total est faux.', 'first.py'), _blocking('Le total est faux.', 'second.py')),
+    (_blocking('Le calcul autorise une entrée invalide.'), _blocking('Le calcul interdit une entrée invalide.')),
+    (_blocking('Le fichier DATA.csv est absent.'), _blocking('Le fichier data.csv est absent.')),
+    (_blocking('Même description.', nature='resultat_faux'), _blocking('Même description.', nature='protection')),
+    (_blocking('Même extrait.\n[… 30 caractères non repris]'), _blocking('Même extrait.\n[… 30 caractères non repris]')),
+])
+def test_stagnation_requires_exact_point_identity(previous, current):
+    assert not _stalled_controls(_control_round('a', previous), _control_round('b', current))
+
+
+def test_repeated_review_on_same_revision_is_not_a_correction():
+    point = _blocking('Le total est faux.')
+    assert not _stalled_controls(_control_round('a', point), _control_round('a', point))
+
+
+def test_no_stagnation_claim_without_two_distinct_known_revisions():
+    point = _blocking('Le total est faux.')
+    assert not _stalled_controls(_control_round('', point), _control_round('b', point))
+
+
+def test_exact_repeated_point_on_successive_revisions_requests_new_approach():
+    point = _blocking('Le total est faux.')
+    assert 'un même point' in _stalled_controls(_control_round('a', point), _control_round('b', point))
+
+
+def test_last_count_alone_does_not_prove_all_corrections_failed_to_progress():
+    assert not _stalled_controls(_control_round('a', _blocking('A'), _blocking('B'), _blocking('C')),
+                                 _control_round('b', _blocking('D')),
+                                 _control_round('c', _blocking('E')))
+
+
+def test_malformed_control_cannot_prove_stagnation_or_crash_the_diagnostic():
+    assert not _stalled_controls(None, _control_round('b', _blocking('Un point')))
+    assert not _stalled_controls(_control_round('a', _blocking('Un point')),
+                                 _control_round('b', _blocking('Un point', nature=['invalide'])))
