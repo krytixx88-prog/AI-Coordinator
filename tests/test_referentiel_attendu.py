@@ -881,7 +881,8 @@ def _livree_hors(**change):
     return _livree(**{'head_sha': 'def', 'accepted': {'commit': 'def', 'reserves': [RESERVE], 'at': 1.0}, **change})
 
 
-PROUVEE = {'review': {'verdict': 'approved', 'criteria': [{'criterion': 'export CSV', 'status': 'met'}]}, 'accepted': None}
+PROUVEE = {'review': {'commit': 'def', 'verdict': 'approved', 'criteria': [{'criterion': 'export CSV', 'status': 'met'}]},
+           'tests': {'commit': 'def', 'results': [{'command': 'pytest', 'status': 'passed'}]}, 'accepted': None}
 
 
 def test_d66b_a_presence_not_verifiable_is_never_proven_accepted_nor_green(monkeypatch):
@@ -1714,3 +1715,61 @@ def test_s4_tool_error_return_is_not_a_comparable_count(tmp_path):
                    tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF}]})
     assert tool_cause(run, result)[0] != 'code'
     assert _engine(tmp_path, run)._failures(run) == []
+
+
+@pytest.mark.parametrize('bad', [
+    {'incomplet': {'manquants': 1}},
+    {'enceinte': True},
+    {'droits': True},
+    {'argv': [*ARGV, '--collect-only']},
+    {'nature': 'non_execute'},
+])
+def test_s4_ui_never_shows_a_complete_success_on_unverified_result(tmp_path, bad):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _done('passed', 1, output='2 passed in 0.1s', **bad)
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, _anciens={}, agent_label=str, verification=Service.verification)
+    assert not Service.zero_blocage(run, 0)
+    assert not Service._echecs(stub, run)[0]
+    control = Service.controle(stub, run)
+    assert control['verifications'] == 0 and control['tests'] is None
+    assert Service.anomalies(stub, run)
+    assert fake._verdict(run, result) != 'réussi'
+
+
+def test_s4_ui_zero_blockage_cannot_be_green_for_a_missing_test_revision():
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    run = _fini(tests={'results': [_done('passed', 2)]})
+    assert not Service.zero_blocage(run, 0)
+
+
+def test_s4_ui_uses_same_unknown_tool_comparison_as_correction(tmp_path):
+    import toolbox
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = {'status': 'failed', 'code': 1, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], 'status': 'failed', 'droits': True, 'output': 'Found 3 errors.'}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF, 'argv': ['ruff', 'check', '.']}]})
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, verification=Service.verification)
+    assert 'non établie' in fake._verdict(run, result)
+    assert 'déjà présent' not in Service.anomalies(stub, run)[0][0]
+
+
+def test_s4_ui_accepts_a_complete_current_success(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _done('passed', 1, output='2 passed in 0.1s')
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, _anciens={}, agent_label=str, verification=Service.verification)
+    assert Service.zero_blocage(run, 0) and Service._echecs(stub, run)[0]
+    assert Service.controle(stub, run)['verifications'] == 1
+    assert not Service.anomalies(stub, run) and fake._verdict(run, result) == 'réussi'
+
+@pytest.mark.parametrize('which, version', [('review', None), ('review', BASE), ('tests', BASE)])
+def test_s4_ui_proof_requires_current_test_and_review_versions(which, version):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    run = _fini()
+    run[which]['commit'] = version
+    stub = SimpleNamespace(_echecs=lambda r: (True, []))
+    assert Service._proven(stub, run) == 'à vérifier'

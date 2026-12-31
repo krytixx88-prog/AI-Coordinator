@@ -1167,19 +1167,26 @@ class CoordinationService(CoordinationReportsMixin):
         if not isinstance(criteria, list) or not isinstance(results, list):
             return "à vérifier"
         real = [t for t in results if isinstance(t, dict) and not t.get("tool")]
-        clean = (review.get("verdict") == "approved" and real and all(isinstance(c, dict) and c.get("status") == "met" for c in criteria)
+        clean = (run.get("head_sha") and tests.get("commit") == review.get("commit") == run["head_sha"]
+                 and review.get("verdict") == "approved" and real and all(isinstance(c, dict) and c.get("status") == "met" for c in criteria)
                  and self._echecs(run)[0])
         return "prouvé" if clean else "à vérifier"
 
     def _echecs(self, run: dict) -> tuple:
         """(aucun échec dû à la mission, ce qui le montre ou ce qui manque), relu une fois par version."""
+        from orchestrator import verification_finished
+
         tests = run.get("tests")
         results = tests.get("results") if isinstance(tests, dict) else None
         if not isinstance(results, list) or not all(isinstance(t, dict) and t.get("status") for t in results):
             return False, ["Résultats de vérification illisibles."]
+        if not run.get("head_sha") or tests.get("commit") != run["head_sha"] or not results:
+            return False, ["Version vérifiée non établie."]
+        if any(not verification_finished(t) for t in results):
+            return False, ["Vérification incomplète ou non établie."]
         if all(t["status"] == "passed" for t in results):
             return True, []
-        cle = (run.get("id"), run.get("head_sha"))
+        cle = (run.get("id"), run.get("head_sha"), getattr(self.runs, "proof_changes", {}).get(run["id"]))
         if cle not in self._anciens:
             try:       # la liste des missions ne porte pas les textes des tests
                 entier = self.runs.run(run["id"])
@@ -1312,7 +1319,7 @@ class CoordinationService(CoordinationReportsMixin):
 
     def ecarts_mission(self, run_id: str) -> dict:
         """Le registre et son cache nécessitent la mission complète, uniquement à l'ouverture de son détail."""
-        from orchestrator import actual_command, launched
+        from orchestrator import actual_command, verification_finished
 
         try:
             run = self.runs.run(run_id)
@@ -1324,7 +1331,7 @@ class CoordinationService(CoordinationReportsMixin):
             if not lu["illisibles"] and version and version.strip() and tests.get("commit") == version:
                 resultats = tests.get("results", [])
                 reussies = {actual_command(r) for r in resultats if r.get("status") == "passed"
-                            and r.get("nature", "reussi") == "reussi" and launched(r)}
+                            and r.get("nature", "reussi") == "reussi" and verification_finished(r)}
                 reussies.difference_update(actual_command(r) for r in resultats if r.get("status") == "failed")
             rapproche = self.rapprochement(run)
             return {**lu, "version": version, "reussies": len(reussies),
@@ -1767,9 +1774,11 @@ class CoordinationService(CoordinationReportsMixin):
         results = tests.get("results")
         if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
             return False
+        from orchestrator import verification_finished
+
         reels = [r for r in results if not r.get("tool")]
-        complet = bool(reels) and all(r.get("status") in ("passed", "failed") and not r.get("partial") for r in results)
-        a_jour = tests.get("commit") in (None, head) and review.get("commit") == head
+        complet = bool(reels) and all(verification_finished(r) and not r.get("partial") for r in results)
+        a_jour = tests.get("commit") == head and review.get("commit") == head
         return complet and a_jour and review.get("verdict") in ("approved", "changes")
 
     @staticmethod
@@ -2530,14 +2539,14 @@ class CoordinationService(CoordinationReportsMixin):
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""
-        from orchestrator import launched
+        from orchestrator import launched, verification_finished
 
         review = run["review"] or {}
         results = [r for r in (run["tests"] or {}).get("results") or [] if launched(r)]
-        reussis = max((int(n) for r in results for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)   # une suite peut en contenir une autre
+        reussis = max((int(n) for r in results if verification_finished(r) for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)   # une suite peut en contenir une autre
         issues = review.get("issues", [])
         criteres = review.get("criteria", [])
-        return {"tests": reussis or None, "verifications": sum(r["status"] == "passed" for r in results), "lancees": len(results),
+        return {"tests": reussis or None, "verifications": sum(r["status"] == "passed" and verification_finished(r) for r in results), "lancees": len(results),
                 "bloquants": sum(i["severity"] == "blocking" for i in issues), "remarques": [i for i in issues if i["severity"] != "blocking"],
                 "graves": [i for i in issues if i["severity"] == "blocking"], "resume": review.get("summary", ""),
                 "remplis": [c for c in criteres if c["status"] == "met"], "ouverts": [c for c in criteres if c["status"] != "met"],
@@ -2568,17 +2577,17 @@ class CoordinationService(CoordinationReportsMixin):
 
     def anomalies(self, run: dict) -> list[tuple[str, str, str]]:
         """[(ce que c'est, commande et verdict, teinte)] : une seule source pour la synthèse et pour le volet « Anomalies »."""
-        from orchestrator import slower, timed_out
+        from orchestrator import slower, timed_out, verification_finished
 
         found = []
         for r in (run["tests"] or {}).get("results", []):
-            if r["status"] == "passed":
+            if r["status"] == "passed" and verification_finished(r):
                 continue
             verdict = self.engine._verdict(run, r)
             ancien = verdict.startswith("aucun")
             quoi = "déjà présent avant la mission, rien de plus" if ancien else (
                 "plus lent que la version d'origine, écart démontré" if slower(r) else
-                "vérification incomplète, cause non établie" if timed_out(r) else
+                "vérification incomplète, cause non établie" if timed_out(r) or not verification_finished(r) or "non établie" in verdict else
                 "nouveau, apparu pendant la mission" if r.get("nouveaux") or "de plus" in verdict else "échec, origine non établie")
             found.append((f"{self.verification(run, r)} : {quoi}.", f"{self.engine.shown_command(run, r)} : {verdict}", "text_secondary" if ancien else "status_alert"))
         return found

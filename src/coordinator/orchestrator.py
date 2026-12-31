@@ -508,6 +508,14 @@ def launched(result):
             and (result.get('status') in ('passed', 'failed', 'timeout') or result.get('code') is not None))
 
 
+def verification_finished(result):
+    """An explicit incomplete or unverified check never establishes success."""
+    return (result.get('status') in ('passed', 'failed')
+            and not any(result.get(key) for key in ('incomplet', 'enceinte', 'droits', 'non_verifies', 'comparaison_non_verifiee'))
+            and not collected_only(result) and result.get('nature') != 'non_execute'
+            and (result.get('code') is None or (result.get('code') == 0) == (result.get('status') == 'passed')))
+
+
 def actual_command(result):
     # Older related checks and pytest probes use the general command as the key for comparison and resume.
     if result.get('argv'):
@@ -1723,7 +1731,7 @@ def verification_detail(run, results, *, before=False, skipped=''):
     elif automatic:
         if choice and choice['portee'] != 'entiere':
             lines.append('Ciblage impossible sur cette copie, commande générale conservée.')
-        if any(r['status'] == 'timeout' for r in executed):
+        if any(r['status'] == 'timeout' or r.get('incomplet') for r in executed):
             lines.append('Suite entière interrompue, vérification incomplète.')
         elif len(executed) < len(project):
             lines.append('Certaines commandes n’ont pas pu exécuter les tests, vérification incomplète.')
@@ -4672,11 +4680,12 @@ class Orchestrator:
         ours = {f.replace('\\', '/').lower() for step in run['plan'] or [] for f in step.get('files') or []}
         said, missing = [], []
         for r in (run['tests'] or {}).get('results', []):
-            if r['status'] == 'passed' and not r.get('incomplet'):
+            if r['status'] == 'passed' and verification_finished(r):
                 continue
             name = r.get('tool') or clip(re.sub(r'^.*[\\/]([^\\/ ]+)\.exe\b', r'\1', r['command']), 90)
             names = r.get('deja_avant') or []
-            if r.get('incomplet') or r.get('enceinte') or r['status'] != 'failed':
+            if (r.get('incomplet') or r.get('enceinte') or collected_only(r) or r.get('nature') == 'non_execute'
+                    or r['status'] != 'failed' or r.get('droits') and not r.get('non_verifies') or r.get('comparaison_non_verifiee')):
                 missing.append(f'{name} : n’a pas pu aller au bout.')
             elif 'nouveaux' in r:
                 tests = [n for n in names if '::' in n]
@@ -5205,18 +5214,24 @@ class Orchestrator:
         """What a check said, understandable without the report, which stays on this PC."""
         if result.get('enceinte') or collected_only(result) or result['status'] == 'error' and result.get('code') is None:
             return _outcome(result)
+        if result.get('incomplet'):
+            return 'vérification incomplète, ' + incomplete_text(result)
+        if result.get('comparaison_non_verifiee'):
+            return 'comparaison avec la version d’origine non établie'
         if result['status'] == 'passed':
-            return 'réussi'
+            return 'réussi' if verification_finished(result) else 'non vérifié, exécution non établie'
         if timed_out(result):
             return cut_text(result)
         if result.get('nouveaux'):
             return 'échec : ' + ', '.join(result['nouveaux'][:5])
         if result.get('tool'):
-            old = next((r for r in run['baseline'] or [] if r['command'] == result['command']), {})
-            url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == result['tool']), None)
-            now, then = findings(url, result['output']), findings(url, old.get('output', ''))
-            if now is not None and then is not None:
-                return f'{now - then} remarque(s) de plus qu’avant ce travail' if now > then else 'aucune remarque de plus qu’avant ce travail'
+            cause, increase = tool_cause(run, result)
+            if cause == 'anterieur':
+                return 'aucune remarque de plus qu’avant ce travail'
+            if cause == 'code' and increase is not None and increase > 0:
+                return f'{increase} remarque(s) de plus qu’avant ce travail'
+            if cause in ('a_etablir', 'environnement', 'non_execute'):
+                return 'comparaison avec la version d’origine non établie'
         elif result.get('non_verifies'):
             return 'non vérifié, bloqué par l’enceinte dès la version d’origine : ' + ', '.join(result['non_verifies'][:5])
         elif result.get('deja_avant'):

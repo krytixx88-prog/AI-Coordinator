@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N58 : S4/D66, ne plus afficher de validation verte sans preuve complète et sur la bonne version
+
+- Dix contre-exemples : résultat déclaré réussi mais explicitement incomplet, bloqué par l'enceinte/les droits, collecte seule ou non exécuté, preuve sans version ou dépassée ; comparaison inconnue d'un outil présentée comme historique. Une règle de fin de vérification partagée alimente preuve, zéro blocage, comptage, anomalies et verdict ; l'antériorité est relue lorsque les preuves changent. Les contrôles et les tests doivent porter sur la version présentée. Aucun changement de protection ou de seuil métier.
+- **11/11 ciblés** (1 avant), **810 identifiants comparés**, 759→769 réussites, 51→41 échecs Linux natifs identiques, aucune autre divergence. Trois fixtures historiques positives munies de leur version de preuve, assertions intactes. Contrôles simulés, zéro appel fournisseur. Windows nº122 (N56) : [673/673](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52880891588), couverture individuelle exacte, zéro erreur ou ignoré, 434,2 s global. N57-N58 à qualifier ensemble sur Windows.
+
 ## Nuit 31 décembre — lot P0-N57 : S4/autocorrection, ne pas inventer une comparaison d'origine des outils
 
 - Douze contre-exemples : le contrôle d'origine d'un outil pouvait être indisponible, incomplet, bloqué, illisible ou avec code d'erreur, mais son compte de remarques était supposé zéro. Même un retour zéro ayant explicitement annoncé des remarques pouvait être assimilé à une absence de remarque. Réutiliser les compteurs établis et vérifications d'état pour les outils demandés ou prévus ; conserver les constats et une réserve quand l'antériorité est inconnue, sans correction aveugle. Exception étroite : les fichiers explicitement nommés dans une commande Ruff simple sont tous nouveaux si Git et leur présence le prouvent, donc leurs remarques sont nouvelles. Aucune hypothèse pour des cibles ambiguës ni modification de protection.

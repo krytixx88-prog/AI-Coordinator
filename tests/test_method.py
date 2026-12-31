@@ -217,11 +217,11 @@ def test_a_mission_closed_because_its_work_is_already_there_is_judged_on_its_pro
     desk = _bureau(monkeypatch)
     desk.engine.integrated = lambda run_id: 'Intégré dans dev'
     run = _livree(state='cancelled', accepted=None)
-    run['review'] = {'verdict': 'approved', 'criteria': [{'criterion': 'c', 'status': 'met'}]}
-    run['tests'] = {'results': [{'command': 'pytest', 'status': 'passed'}]}
+    run['review'] = {'commit': 'abc', 'verdict': 'approved', 'criteria': [{'criterion': 'c', 'status': 'met'}]}
+    run['tests'] = {'commit': 'abc', 'results': [{'command': 'pytest', 'status': 'passed'}]}
     reference, tree, etapes = _vue(desk, run)
     assert reference['items'][0]['state'] == 'terminé' and etapes['M1']['children'][0]['state'] == 'Dans le projet, prouvée'
-    run['tests'] = {'results': [{'command': 'pytest', 'status': 'failed'}]}
+    run['tests'] = {'commit': 'abc', 'results': [{'command': 'pytest', 'status': 'failed'}]}
     reference, tree, etapes = _vue(desk, run)
     assert reference['items'][0]['state'] == 'à vérifier' and etapes['M1']['children'][0]['state'] == 'Dans le projet, à vérifier'
     desk.engine.integrated = lambda run_id: ''
@@ -905,7 +905,8 @@ def test_reserves_count_only_for_this_exact_version_and_nothing_blocking(monkeyp
 def test_a_proven_mission_stays_proven_with_or_without_an_agreement(monkeypatch):
     desk = _bureau(monkeypatch, lambda r: ([], []))
     for accord in ({'commit': 'abc', 'reserves': [], 'at': 1.0}, None):
-        run = _livree(accepted=accord, review={'verdict': 'approved', 'criteria': [{'criterion': 'x', 'status': 'met'}]})
+        run = _livree(accepted=accord, review={'commit': 'abc', 'verdict': 'approved', 'criteria': [{'criterion': 'x', 'status': 'met'}]},
+                      tests={'commit': 'abc', 'results': [{'command': 'pytest', 'status': 'passed'}]})
         assert desk._issue(run) == 'prouvé'
         etape = _vue(desk, run)[2]['M1']
         assert (etape['state'], etape['value']) == ('Prouvé par une mission', 100)
