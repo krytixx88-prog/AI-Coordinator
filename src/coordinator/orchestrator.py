@@ -267,6 +267,44 @@ def failed_tests(output):
     return sorted(set(names)) if names and len(names) == expected else None
 
 
+def isolated_passes(result, selected):
+    """Exact selected pytest cases proven to have passed, or None without a complete result.
+
+    A test missing from the list of failures might have been skipped, not
+    collected, blocked or left unexecuted. Counters and identities must agree.
+    """
+    status, wanted = result.get('status'), set(selected)
+    if (status not in ('passed', 'failed') or not wanted or len(wanted) != len(selected)
+            or any(not isinstance(n, str) or '::' not in n for n in selected)
+            or result.get('enceinte') or result.get('droits') or result.get('incomplet')
+            or collected_only(result)):
+        return None
+    if result.get('code') is not None and result['code'] != (0 if status == 'passed' else 1):
+        return None
+    totals = TOTAL.findall(result.get('output') or '')
+    if not totals:
+        return None
+    counts = {}
+    for part in totals[-1].split(', '):
+        match = re.fullmatch(r'(\d+) (\w+)', part.strip())
+        if not match:
+            return None
+        name = match[2].rstrip('s')
+        if name in counts:
+            return None
+        counts[name] = int(match[1])
+    if any(n for k, n in counts.items() if k not in ('passed', 'failed', 'warning')):
+        return None
+    failed = result.get('failed') or []
+    if not isinstance(failed, (list, tuple)) or any(not isinstance(n, str) for n in failed):
+        return None
+    names = set(failed)
+    if (len(names) != len(failed) or not names <= wanted or counts.get('failed', 0) != len(names)
+            or counts.get('passed', 0) + len(names) != len(wanted) or bool(names) != (status == 'failed')):
+        return None
+    return wanted - names
+
+
 def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, box=None, root=None):
     """Run approved commands on a throwaway copy, confined by Windows itself: the code they start may come from an AI.
 
@@ -3647,8 +3685,11 @@ class Orchestrator:
             alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
             if alone:
                 result.setdefault('comparaisons', []).append('Relance isolée — ' + outcome_text([alone]))
-            unstable = left if alone.get('status') == 'passed' else (
-                sorted(set(left) - set(alone['failed'])) if alone.get('status') == 'failed' and alone.get('failed') else [])
+            passes = isolated_passes(alone, left) if alone else None
+            if alone and passes is None:
+                result.setdefault('comparaisons', []).append(
+                    'Relance isolée : succès individuel non établi, les échecs initiaux restent à traiter.')
+            unstable = sorted(passes or ())
         elif not head_ and old.get('status') != 'failed':
             known, unstable = set(), []
         else:

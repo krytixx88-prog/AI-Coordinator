@@ -1241,3 +1241,50 @@ def test_what_each_test_file_proved_is_read_only_from_complete_results():
     assert orchestrator._proofs({**named, 'failed': None}, 'v') == {}
     assert orchestrator._proofs({'argv': APP, 'status': 'passed'}, 'v') == {}   # the whole suite, files unknown
     assert orchestrator._proofs({**named, 'status': 'error', 'incomplet': {'manquants': 1}}, 'v') == {}
+
+
+@pytest.mark.parametrize('isolated', [
+    {'status': 'passed', 'output': '2 skipped in 0.1s'},
+    {'status': 'passed', 'output': '1 passed, 1 skipped in 0.1s'},
+    {'status': 'passed', 'output': '1 passed in 0.1s'},
+    {'status': 'passed', 'output': '2 passed, 1 deselected in 0.1s'},
+    {'status': 'passed', 'output': '2 passed in 0.1s', 'droits': True},
+    {'status': 'passed', 'output': '2 passed in 0.1s', 'code': 1},
+    {'status': 'failed', 'failed': ['test_a.py::test_x'], 'output': '1 failed, 1 skipped in 0.1s', 'code': 1},
+    {'status': 'failed', 'failed': ['test_other.py::test_z'], 'output': '1 failed, 1 passed in 0.1s', 'code': 1},
+    {'status': 'failed', 'failed': ['test_a.py::test_x'], 'output': '', 'code': 1},
+])
+def test_isolated_rerun_does_not_invent_passed_failures(tmp_path, monkeypatch, isolated):
+    (tmp_path / 'test_a.py').write_text('def test_x(): pass\ndef test_y(): pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    failed = ['test_a.py::test_x', 'test_a.py::test_y']
+    supplied_commands(monkeypatch, {'status': 'passed', 'output': '2 passed in 0.1s'}, isolated)
+    result = {'status': 'failed', 'failed': failed}
+    engine._tell_apart(run, result, APP, {'status': 'ready'}, Control(), None)
+    assert result['instables'] == [] and result['nouveaux'] == failed
+
+
+@pytest.mark.parametrize('isolated,unstable', [
+    ({'status': 'passed', 'output': '2 passed, 1 warning in 0.1s'}, ['test_a.py::test_x', 'test_a.py::test_y']),
+    ({'status': 'failed', 'failed': ['test_a.py::test_x'], 'output': '1 failed, 1 passed in 0.1s', 'code': 1},
+     ['test_a.py::test_y']),
+])
+def test_isolated_rerun_proves_exact_selected_passes(tmp_path, monkeypatch, isolated, unstable):
+    (tmp_path / 'test_a.py').write_text('def test_x(): pass\ndef test_y(): pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    failed = ['test_a.py::test_x', 'test_a.py::test_y']
+    supplied_commands(monkeypatch, {'status': 'passed', 'output': '2 passed in 0.1s'}, isolated)
+    result = {'status': 'failed', 'failed': failed}
+    engine._tell_apart(run, result, APP, {'status': 'ready'}, Control(), None)
+    assert result['instables'] == unstable
+    assert result['nouveaux'] == sorted(set(failed) - set(unstable))
+
+
+def test_collection_failure_is_not_an_individual_test_pass(tmp_path, monkeypatch):
+    (tmp_path / 'test_a.py').write_text('def test_x(): pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    supplied_commands(monkeypatch, {'status': 'passed', 'output': '1 passed in 0.1s'},
+                       {'status': 'passed', 'output': '1 passed in 0.1s'})
+    result = {'status': 'failed', 'failed': ['test_a.py']}
+    engine._tell_apart(run, result, APP, {'status': 'ready'}, Control(), None)
+    assert result['instables'] == [] and result['nouveaux'] == ['test_a.py']

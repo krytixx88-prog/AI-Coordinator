@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N40 : S4/autocorrection, ne pas qualifier d'instable un échec non retesté avec succès
+
+- Dix contre-exemples : une relance isolée sans résultat individuel complet (tests ignorés, nombre de réussites incorrect, désélection, accès refusé, code de retour contradictoire, échec d'identité étrangère ou simple échec de collecte) pouvait faire disparaître les échecs initiaux de la liste des points à traiter.
+- Exiger une relance des nodeids exacts, des compteurs cohérents, l'ensemble complet des échecs nommés et l'absence de résultats manquants ou non exécutés. Une preuve incomplète ne montre aucune réussite individuelle ; les échecs précédents restent visibles. Ne pas lancer un essai supplémentaire. Les succès individuels réellement établis conservent le diagnostic d'instabilité, et les défauts nouveaux restent corrigeables. Deux fixtures positives historiques ont reçu le vrai compte de réussites/échecs qu'elles représentaient ; assertions intactes.
+- **15/15 ciblés** (5 avant) ; **533 identifiants comparés**, 475 réussis et 58 échecs avant, 485 réussis et 48 échecs après, dix améliorations, 48 échecs Linux natifs préexistants inchangés. Aucun fournisseur réel ni protection modifiée. Windows N39–N40 à grouper après nº117.
+
 ## Nuit 31 décembre — lot P0-N39 : autocorrection, ne pas confondre répétition et stagnation prouvée
 
 - Neuf contre-exemples : le rapprochement de descriptions par similarité ignorait le fichier, le sens/casse, la nature, les troncatures, les relectures de même révision, l'absence de révision et les données de contrôle incohérentes. Le dernier compte seul pouvait faire dire que chaque correction avait échoué à progresser.

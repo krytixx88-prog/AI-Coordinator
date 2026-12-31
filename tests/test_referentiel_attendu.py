@@ -1432,7 +1432,8 @@ def test_a_real_earlier_failure_stays_earlier_and_a_new_one_stays_a_defect(monke
     for origin in (_done('passed', 3.0, output='4 passed in 1.0s\n'), WALLED):
         run = _cut_run(commands=[])
         fake = _asking(tmp_path, run, PYTEST)
-        _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin, _failing('test_a.py::broken'))
+        _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin,
+             {**_failing('test_a.py::broken'), 'output': '1 failed, 1 passed in 1.0s'})
         found = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
         assert found['nouveaux'] == ['test_a.py::broken'] and found['nature'] == 'code'
 

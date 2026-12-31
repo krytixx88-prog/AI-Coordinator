@@ -1232,7 +1232,8 @@ def test_selection_compares_only_the_late_tests_present_on_each_version(tmp_path
     engine._advance('r', root, 'apres')
     old, new, unstable = 'test_lecteur.py::test_old', 'test_new.py::test_new', 'test_new.py::test_series'
     seen = supplied(monkeypatch, {'status': 'failed', 'failed': [old, new, unstable]},
-                    {'status': 'failed', 'failed': [old]}, {'status': 'failed', 'failed': [new]})
+                    {'status': 'failed', 'failed': [old]},
+                    {'status': 'failed', 'failed': [new], 'output': '1 failed, 1 passed in 0.1s'})
     result, = verify(engine, run, root)
     assert seen[0][1][-4:] == ['test_calc.py', 'test_lecteur.py', 'test_new.py', 'test_other.py']
     assert seen[1:] == [(origin, [*SUGGEREE, '--rootdir=.', 'test_lecteur.py']),
