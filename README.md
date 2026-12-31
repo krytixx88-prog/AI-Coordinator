@@ -8,12 +8,11 @@ agents IA, avec vos abonnements existants et sans dépense supplémentaire.
    Git doit être installé. Pour le développement : `Lancer AI Coordinator.cmd` ou `installer.ps1`.
 2. Dans **Agents IA**, vérifiez qu'un agent avancé est disponible. Claude : `claude auth login`.
    Codex : connexion dans l'application Codex.
-3. Dans **Projet**, cliquez sur **Ajouter** : importez un dossier existant, avec ou sans Git, ou créez un projet.
-4. Décrivez ce que vous voulez, ou choisissez une des huit actions, puis envoyez. Répondez aux questions et
-   confirmez : rien ne commence avant.
+3. Dans **Projet**, cliquez sur **Ajouter** : importez un dossier existant, avec ou sans Git, ou créez un projet en choisissant le type de résultat (logiciel, livrable ou opération réelle).
+4. Décrivez le résultat attendu pour préparer une intervention à confirmer. Les outils rapides ouvrent directement leurs écrans et leurs résultats, sans créer de mission automatique.
    Pour faire contrôler puis livrer un travail déjà fait dans une branche Git, écrivez « Reprends la branche … ».
-5. Suivez la mission et récupérez le résultat dans **Missions** ; l'avancement prouvé est dans **Structure**.
-   **Outils** réunit les outils du projet et la veille.
+5. Suivez les interventions dans **Missions** et les étapes, preuves et travaux restants dans **Structure**. **Outils** réunit les outils du projet et la veille.
+6. Dans **Gérer**, déclarez le projet terminé pour sa version actuelle, avec son résultat et ses réserves éventuelles. Archivez-le sans supprimer ses fichiers ni ses historiques ; retrouvez-le dans **Archives** et rouvrez-le pour une évolution ultérieure.
 
 Votre projet ne change pas avant la livraison : le résultat arrive dans une branche séparée, ou reste en
 attente de votre accord si le projet n'utilise pas Git.

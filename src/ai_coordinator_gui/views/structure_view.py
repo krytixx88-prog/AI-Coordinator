@@ -543,8 +543,12 @@ class StructureView(QWidget):
         from ..models import PROJECT_KINDS, PROJECT_PHASE_LABELS
 
         kind = getattr(project, "kind", "unspecified")
+        previous_lifecycle = getattr(self, "_lifecycle_state", "active")
+        self._lifecycle_state = getattr(project, "lifecycle_state", "active")
+        closed = self._lifecycle_state != "active"
+        self.add_idea_btn.setVisible(not closed)
         kind_label = " · " + PROJECT_KINDS[kind] if kind in PROJECT_PHASE_LABELS else ""
-        self.title.setText(f"Projet actif · {project.name}{kind_label}" if project else "Aucun projet actif")
+        self.title.setText(f"{'Projet terminé (déclaré)' if closed else 'Projet actif'} · {project.name}{kind_label}" if project else "Aucun projet actif")
         if data and kind in PROJECT_PHASE_LABELS:
             labels = PROJECT_PHASE_LABELS[kind]
             # Changer uniquement les intitulés de présentation, pas l'identité ni les preuves du référentiel.
@@ -638,7 +642,8 @@ class StructureView(QWidget):
         if data.get("couverture") == "incomplete" and not data.get("manquent") and not data.get("a_classer"):
             manques = ""  # absence de source ou d'un ancien énoncé
         self.next_row.setVisible(bool(data.get("next")))
-        self.next_btn.setVisible(bool(self._next_id))
+        self.next_btn.setVisible(bool(self._next_id) and not closed)
+        self.next_row.setVisible(not closed)
         self.next_label.setText(f"Prochaine étape : {data['next']}" +
                                 (f" · {data['next_state']}" if data.get("next_state") else "") if data.get("next") else "")
         lignes = [manques] if manques else []
@@ -683,7 +688,10 @@ class StructureView(QWidget):
                 # Le résultat reste accessible directement, sans pousser l'arbre sous de longs extraits.
                 # La mission d'analyse affiche déjà le texte complet ouvert.
                 self.analyses.set_expanded(False)
-        if data["waiting"]:
+        if closed:
+            self._notice("Projet déclaré terminé : preuves et historique conservés. Rouvrez-le pour une évolution.",
+                         "Gérer le projet", lambda: self.navigate_requested.emit("projects"))
+        elif data["waiting"]:
             self._notice(f"Une proposition attend votre réponse : {plural(data['proposed'], 'élément')} à confirmer."
                          if data["proposed"] else "Une proposition attend votre réponse.",
                          "Ouvrir la proposition", lambda: self.navigate_requested.emit("scoping"),
@@ -724,7 +732,7 @@ class StructureView(QWidget):
         else:
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])
-        changed = project.project_id != self._project
+        changed = project.project_id != self._project or previous_lifecycle != self._lifecycle_state
         ouverture_connue = bool(av.get("ouvertes"))
         devenue_actionnable = ouverture_connue and not self._known_open
         self._known_open = ouverture_connue
@@ -914,7 +922,7 @@ class StructureView(QWidget):
         self._expand_text()
 
     def _ajouter_idee(self, node=None) -> None:
-        if not self._project:
+        if not self._project or getattr(self, "_lifecycle_state", "active") != "active":
             return
         cible = f"{node['label']} — {node['state']}" if node else "le projet actif"
         texte, ok = QInputDialog.getMultiLineText(
@@ -988,7 +996,7 @@ class StructureView(QWidget):
             column.addWidget(state)
             # Une action prépare la demande existante, avec l'élément concerné ;
             # aucun appel IA avant l'envoi, aucune modification avant confirmation.
-            cartes = self._actions_pour(node)[:2]
+            cartes = self._actions_pour(node)[:2] if getattr(self, "_lifecycle_state", "active") == "active" else []
             contexte = f"Élément concerné : {node['label']} ({node['state']}). "
             for carte in cartes:
                 card = ActionCard(carte["icon"], carte["title"], carte["detail"])
@@ -1028,8 +1036,8 @@ class StructureView(QWidget):
                 column.addSpacing(8)
                 column.addWidget(button)
             # Une idée contextualisée ne crée ni exigence ni mission d'office.
-            if node["id"].startswith("M") or node["id"] in ("vision", "exigences", "architecture", "route",
-                                                           "developpement", "qualite", "livraison"):
+            if getattr(self, "_lifecycle_state", "active") == "active" and (node["id"].startswith("M") or node["id"] in ("vision", "exigences", "architecture", "route",
+                                                           "developpement", "qualite", "livraison")):
                 ajout = link("Ajouter une idée ici")
                 ajout.clicked.connect(lambda _checked=False, cible=node: self._ajouter_idee(cible))
                 column.addWidget(ajout)

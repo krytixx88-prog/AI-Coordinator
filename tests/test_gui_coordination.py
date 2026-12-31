@@ -2619,6 +2619,41 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("ne jamais considérer une preuve documentaire", self.prompts[-1])
         self.assertFalse((folder / ".git").exists())
 
+    def test_projet_termine_archive_puis_rouvert_sans_perdre_reference(self) -> None:
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+        from ai_coordinator_gui.services.project_store import ProjectStoreError
+        project = self.vm.get_active_project()
+        cid = self.vm.coordination_project_id(project.project_id)
+        service = self.vm.coordination
+        with patch.object(service.runs, "runs", return_value=[{"state": "running"}]):
+            with self.assertRaises(ProjectStoreError):
+                self.vm.transition_lifecycle(project.project_id, "completed", "Trop tôt")
+        projects = self.win.projects_view
+        self.win.navigate_to("projects")
+        with patch.object(QInputDialog, "getMultiLineText", return_value=("Version livrée, évolution future possible", True)):
+            projects._on_lifecycle()
+        self.assertEqual(self.vm.get_active_project().lifecycle_state, "completed")
+        self.assertEqual(self.vm.get_active_project().coordination_id, cid)
+        self.assertTrue(self.win.dashboard_view.intent_card.isHidden())
+        with self.assertRaises(ProjectStoreError):
+            self.vm.poursuivre_cadrage(project.project_id, "Nouvelle demande")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            projects._on_lifecycle()
+        self.assertIsNone(self.vm.get_active_project())
+        self.assertEqual(projects.table.rowCount(), 0)
+        self.assertTrue(self.vm.list_projects()[0].archived)
+        projects.filter.setCurrentIndex(projects.filter.findData("archived"))
+        self.assertEqual(projects.table.rowCount(), 1)
+        self.assertIn("Rouvrir", projects.open_btn.text())
+        with patch.object(QInputDialog, "getMultiLineText", return_value=("Ajouter un nouvel export", True)):
+            projects._on_open()
+        reopened = self.vm.get_active_project()
+        self.assertEqual(reopened.project_id, project.project_id)
+        self.assertEqual(reopened.coordination_id, cid)
+        self.assertEqual([e.state for e in reopened.lifecycle], ["completed", "archived", "active"])
+        self.assertEqual(reopened.lifecycle[-1].note, "Ajouter un nouvel export")
+        self.assertEqual(self.prompts, [])
+
     def test_diagnostic_pc_respecte_la_portee_et_ne_cree_pas_de_mission(self) -> None:
         from pc_diagnostic import project_scope
 

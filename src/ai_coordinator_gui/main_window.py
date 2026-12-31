@@ -224,7 +224,17 @@ class MainWindow(QMainWindow):
             self.scoping_view.rouvrir()
         self.navigate_to(page_key)
 
+    def _lifecycle_allows_work(self) -> bool:
+        project = self._vm.get_active_project()
+        if project is not None and project.lifecycle_state != "active":
+            self.statusBar().showMessage("Projet terminé : rouvrez-le dans Gérer pour une évolution.", 6000)
+            self.navigate_to("projects")
+            return False
+        return True
+
     def _submit(self, text: str) -> None:
+        if not self._lifecycle_allows_work():
+            return
         self.navigate_to("scoping")
         if self.scoping_view.soumettre(text, self.dashboard_view.politique.choix()):
             self.dashboard_view.set_draft("")
@@ -232,6 +242,8 @@ class MainWindow(QMainWindow):
             self.dashboard_view.politique.lire("")
 
     def _prepare_text(self, text: str) -> None:
+        if not self._lifecycle_allows_work():
+            return
         self.navigate_to("scoping")
         self.scoping_view.preparer_texte(text)
 
@@ -242,6 +254,8 @@ class MainWindow(QMainWindow):
         # Un outil rapide n'appelle jamais le parcours de cadrage à sa place.
         # L'alternative explicite ou une action Structure prépare une demande.
         if not (auto_launch and any(action.id == action_id for action in ACTIONS)):
+            if not self._lifecycle_allows_work():
+                return
             self.navigate_to("scoping")
             self.scoping_view.preparer(action_id, idea, auto_launch=False, politique=choix)
             return
@@ -338,6 +352,8 @@ class MainWindow(QMainWindow):
             self._reread(quiet=True)
 
     def _open_cleanup(self) -> None:
+        if not self._lifecycle_allows_work():
+            return
         project = self._vm.get_active_project()
         if project is not None and self._vm.coordination is not None:
             CleanupDialog(self._vm.coordination, project.root_path, self).exec()
@@ -446,11 +462,11 @@ class MainWindow(QMainWindow):
         self._updating_combo = True
         try:
             self.project_combo.clear()
-            projects = self._vm.list_projects()
+            projects = [r for r in self._vm.list_projects() if not r.archived]
             active_id = self._vm.active_project_id
             active_idx = -1
             for idx, rec in enumerate(projects):
-                self.project_combo.addItem(rec.name, rec.project_id)
+                self.project_combo.addItem(rec.name + (" · Terminé" if rec.lifecycle_state == "completed" else ""), rec.project_id)
                 if rec.project_id == active_id:
                     active_idx = idx
             if not projects:

@@ -178,6 +178,32 @@ class ProjectStoreDiscoveryTests(unittest.TestCase):
         maj = self.store.update_project(rec.project_id, name="P2")
         self.assertEqual((maj.config_path, maj.owner), (str(self.tmp / "e.toml"), "Equipe"))
 
+    def test_project_lifecycle_roundtrip_preserves_history_draft_and_files(self) -> None:
+        folder = self.tmp / "project"
+        folder.mkdir()
+        (folder / "preuve.txt").write_text("preuve initiale", encoding="utf-8")
+        rec = self.store.add_project(name="P", root_path=str(folder))
+        self.store.set_coordination_id(rec.project_id, "ref")
+        self.store.save_intent_draft(rec.project_id, "Idée à reprendre")
+        with self.assertRaises(ProjectStoreError):
+            self.store.transition_lifecycle(rec.project_id, "archived", "jamais terminé")
+        with self.assertRaises(ProjectStoreError):
+            self.store.transition_lifecycle(rec.project_id, "completed", "")
+        self.store.transition_lifecycle(rec.project_id, "completed", "Résultat livré ; évolution ultérieure", facts=("Preuve déclarée",))
+        self.store.transition_lifecycle(rec.project_id, "archived", "Archivage choisi")
+        archived = self.store.load()[0][0]
+        self.assertTrue(archived.archived)
+        self.assertIsNone(self.store.get_last_selected_project_id())
+        reopened = self.store.transition_lifecycle(rec.project_id, "active", "Nouvelle fonction")
+        self.assertEqual([event.state for event in reopened.lifecycle], ["completed", "archived", "active"])
+        self.assertEqual(reopened.lifecycle[0].facts, ("Preuve déclarée",))
+        self.assertEqual(reopened.coordination_id, "ref")
+        self.assertEqual(self.store.get_intent_draft(rec.project_id), "Idée à reprendre")
+        self.assertEqual((folder / "preuve.txt").read_text(encoding="utf-8"), "preuve initiale")
+        self.assertEqual(self.store.get_last_selected_project_id(), rec.project_id)
+        self.assertEqual(ProjectRecord.from_dict(reopened.to_dict()), reopened)
+        self.assertEqual(ProjectRecord.from_dict({"project_id": "old", "name": "Ancien"}).lifecycle_state, "active")
+
     def test_kind_persists_without_losing_existing_reference(self) -> None:
         rec = self.store.add_project(name="Opération", root_path=str(self.tmp / "preuve"),
                                      kind="operation", description="Diagnostiquer sans modifier")

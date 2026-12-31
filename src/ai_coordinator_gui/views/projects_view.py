@@ -5,6 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
+    QInputDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -16,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import PROJECT_KINDS, ProjectLiveSnapshot, normalize_project_kind
+from ..models import PROJECT_KINDS, PROJECT_LIFECYCLE, ProjectLiveSnapshot, normalize_project_kind
 from ..services.project_store import ProjectStoreError
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.collapsible_panel import CollapsibleTechPanel
@@ -36,6 +38,7 @@ class ProjectsView(QWidget):
         super().__init__()
         self._vm = viewmodel
         self._snapshots: list[ProjectLiveSnapshot] = []
+        self._all_snapshots: tuple[ProjectLiveSnapshot, ...] = ()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 24, 16)
@@ -66,6 +69,12 @@ class ProjectsView(QWidget):
         self.open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_btn.clicked.connect(self._on_open)
         toolbar.addWidget(self.open_btn)
+        self.lifecycle_btn = QPushButton("Déclarer terminé")
+        self.lifecycle_btn.clicked.connect(self._on_lifecycle)
+        toolbar.addWidget(self.lifecycle_btn)
+        self.reopen_btn = QPushButton("Rouvrir pour évolution")
+        self.reopen_btn.clicked.connect(self._on_reopen)
+        toolbar.addWidget(self.reopen_btn)
         self.edit_btn = QPushButton("Modifier")
         self.edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.edit_btn.clicked.connect(self._on_edit)
@@ -79,6 +88,12 @@ class ProjectsView(QWidget):
         toolbar.addWidget(self.edit_btn)
         toolbar.addWidget(self.remove_btn)
         toolbar.addStretch()
+        self.filter = QComboBox()
+        self.filter.addItem("Projets suivis", "current")
+        self.filter.addItem("Archives", "archived")
+        self.filter.addItem("Tous les projets", "all")
+        self.filter.currentIndexChanged.connect(lambda *_: self.set_snapshots(self._all_snapshots))
+        toolbar.addWidget(self.filter)
         toolbar.addWidget(self.inspect_btn)
         layout.addLayout(toolbar)
 
@@ -110,30 +125,33 @@ class ProjectsView(QWidget):
         if current is not None:
             selected_id = current.project.project_id
 
-        self._snapshots = list(snapshots)
+        self._all_snapshots = tuple(snapshots)
+        showing = self.filter.currentData()
+        self._snapshots = [s for s in snapshots if showing == "all" or s.project.archived == (showing == "archived")]
         self.table.setRowCount(len(self._snapshots))
         select_row = 0
         largeur_statut = 0
         for row_idx, snap in enumerate(self._snapshots):
             if snap.project.project_id == selected_id:
                 select_row = row_idx
+            state = snap.project.lifecycle_state
             self.table.setItem(row_idx, 0, QTableWidgetItem(snap.project.name))
             branche = (snap.project.git_branch or snap.git_branch
                        or snap.validation.branch or "—")
             kind = normalize_project_kind(snap.project.kind)
             result_type = PROJECT_KINDS[kind] if kind != "unspecified" else ""
             self.table.setItem(row_idx, 1, QTableWidgetItem(result_type or branche))
-            rep_item = QTableWidgetItem(str(snap.report_count))
+            rep_item = QTableWidgetItem("—" if snap.project.archived else str(snap.report_count))
             rep_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setItem(row_idx, 2, rep_item)
-            badge = StatusBadge(snap.display_status)
+            badge = StatusBadge(snap.display_status) if state == "active" else StatusBadge("unknown", custom_text=PROJECT_LIFECYCLE[state])
             self.table.setCellWidget(row_idx, 3, badge)
             largeur_statut = max(largeur_statut, badge.sizeHint().width() + 16)
             self.table.setRowHeight(row_idx, 42)
 
         # Contrôles programmés facultatifs : sans eux, ces colonnes ne diraient rien
         self.table.setColumnHidden(2, not any(s.report_count for s in self._snapshots))
-        self.table.setColumnHidden(3, not any(s.project.config_path for s in self._snapshots))
+        self.table.setColumnHidden(3, not any(s.project.config_path or s.project.lifecycle_state != "active" for s in self._snapshots))
         if largeur_statut:      # le libellé du badge n'est plus tronqué
             self.table.setColumnWidth(3, max(160, largeur_statut))
         if self._snapshots:
@@ -147,11 +165,18 @@ class ProjectsView(QWidget):
         return None
 
     def _update_button_states(self) -> None:
-        has_sel = self._selected_snapshot() is not None
-        self.open_btn.setEnabled(has_sel)
-        self.edit_btn.setEnabled(has_sel)
-        self.remove_btn.setEnabled(has_sel)
-        self.inspect_btn.setEnabled(has_sel)
+        snap = self._selected_snapshot()
+        state = snap.project.lifecycle_state if snap else ""
+        self.open_btn.setText("Rouvrir pour évolution" if state == "archived" else "Ouvrir ce projet")
+        self.open_btn.setEnabled(bool(snap))
+        self.edit_btn.setEnabled(state == "active")
+        self.remove_btn.setEnabled(state == "active")
+        self.inspect_btn.setEnabled(state == "active")
+        for button in (self.edit_btn, self.remove_btn, self.inspect_btn):
+            button.setVisible(state == "active")
+        self.lifecycle_btn.setVisible(state in ("active", "completed"))
+        self.lifecycle_btn.setText("Archiver le projet" if state == "completed" else "Déclarer terminé")
+        self.reopen_btn.setVisible(state == "completed")
 
     def _update_detail_panel(self) -> None:
         self._update_button_states()
@@ -164,6 +189,13 @@ class ProjectsView(QWidget):
             "Type de résultat": PROJECT_KINDS[normalize_project_kind(snap.project.kind)],
             "Dossier du projet": snap.project.root_path or snap.project.location or "Non renseigné",
         }
+        if snap.project.lifecycle:
+            details["Cycle de vie"] = "\n\n".join(
+                f"{PROJECT_LIFECYCLE[event.state]} · {event.at[:10]} : {event.note}" +
+                ("\n" + "\n".join(event.facts) if event.facts else "") for event in snap.project.lifecycle)
+        if snap.project.archived:
+            self.tech_panel.set_entries(details)
+            return
         if snap.project.git_branch:
             details["Branche Git détectée"] = snap.project.git_branch
         if snap.project.git_commit:
@@ -197,10 +229,61 @@ class ProjectsView(QWidget):
             details["Erreur de configuration"] = snap.validation.error or "Invalide"
         self.tech_panel.set_entries(details)
 
+    def _on_lifecycle(self) -> None:
+        from ..workers import apart
+        snap = self._selected_snapshot()
+        if not snap:
+            return
+        project = snap.project
+        if project.lifecycle_state == "active":
+            try:
+                facts = apart(lambda: self._vm.lifecycle_context(project.project_id))
+            except (ValueError, RuntimeError) as exc:
+                QMessageBox.warning(self, "Projet pas prêt à être clôturé", str(exc))
+                return
+            prompt = ("Déclarer le projet terminé pour sa version actuelle. Ce n'est pas une validation automatique. "
+                      "Confirmez le résultat obtenu et précisez les réserves ou évolutions différées, s'il y en a.\n\n" + "\n".join(facts))
+            note, ok = QInputDialog.getMultiLineText(self, "Déclarer le projet terminé", prompt)
+            if not ok or not note.strip():
+                return
+            state = "completed"
+        elif project.lifecycle_state == "completed":
+            if QMessageBox.question(self, "Archiver le projet", "Masquer ce projet de la liste des travaux suivis ? "
+                                    "Ses fichiers, preuves et historiques restent intacts et vous pourrez le rouvrir.") != QMessageBox.StandardButton.Yes:
+                return
+            state, note = "archived", "Archivé à la demande de l'utilisateur."
+        else:
+            return
+        try:
+            apart(lambda: self._vm.transition_lifecycle(project.project_id, state, note))
+        except (ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Transition refusée", str(exc))
+            return
+        self.projects_changed.emit()
+
+    def _on_reopen(self) -> None:
+        snap = self._selected_snapshot()
+        if not snap or snap.project.lifecycle_state == "active":
+            return
+        note, ok = QInputDialog.getMultiLineText(self, "Rouvrir pour évolution", "Votre nouveau besoin ou évolution (facultatif). Les acquis et décisions précédents sont conservés.")
+        if not ok:
+            return
+        try:
+            self._vm.transition_lifecycle(snap.project.project_id, "active", note.strip() or "Reprise pour évolution.")
+        except (ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Réouverture refusée", str(exc))
+            return
+        self.filter.setCurrentIndex(self.filter.findData("current"))
+        self.projects_changed.emit()
+        self.project_opened.emit(snap.project.project_id)
+
     def _on_open(self) -> None:
         snap = self._selected_snapshot()
         if snap is not None:
-            self.project_opened.emit(snap.project.project_id)
+            if snap.project.archived:
+                self._on_reopen()
+            else:
+                self.project_opened.emit(snap.project.project_id)
 
     def _on_edit(self) -> None:
         snap = self._selected_snapshot()

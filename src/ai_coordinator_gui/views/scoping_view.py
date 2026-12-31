@@ -1157,6 +1157,7 @@ class ScopingView(QWidget):
         """Sans Git, propose un historique privé ; le dossier du projet ne change pas."""
         service, root = self._vm.coordination, self._projet.root_path
         try:
+            self._vm.require_active_lifecycle(self._projet.project_id)
             if service.versioned(root):
                 return True
             if QMessageBox.question(
@@ -1321,6 +1322,7 @@ class ScopingView(QWidget):
 
     def _valider(self) -> None:
         try:
+            self._vm.require_active_lifecycle(self._projet.project_id)
             self._vm.coordination.validate(self._dernier["id"], self._projet.coordination_id,
                                            self.commandes_edit.text(), self._prerempli())
         except (ValueError, OSError) as exc:
@@ -1336,6 +1338,7 @@ class ScopingView(QWidget):
             self._valider()
             return
         try:
+            self._vm.require_active_lifecycle(self._projet.project_id)
             run_id = self._vm.coordination.confirm(
                 self._dernier["id"], self._projet.coordination_id, self._projet.root_path,
                 self.commandes_edit.text(), self._prerempli())

@@ -69,6 +69,8 @@ class CoordinatorViewModel:
         return self._active_project_id
 
     def set_active_project(self, project_id: str | None) -> None:
+        if project_id and any(r.project_id == project_id and r.archived for r in self.project_store.load()[0]):
+            return  # archive selectable only through explicit reopening
         self._active_project_id = project_id
         self.project_store.set_last_selected_project_id(project_id)
 
@@ -81,17 +83,18 @@ class CoordinatorViewModel:
     def list_projects(self) -> list[ProjectRecord]:
         records, warn = self.project_store.load()
         self._last_store_warning = warn
-        if not records:
+        selectable = [r for r in records if not r.archived]
+        if not selectable:
             self._active_project_id = None
-            return []
+            return records
         if self._active_project_id is None:
             remembered = self.project_store.get_last_selected_project_id()
-            if remembered and any(r.project_id == remembered for r in records):
+            if remembered and any(r.project_id == remembered for r in selectable):
                 self._active_project_id = remembered
             else:
-                self._active_project_id = records[0].project_id
-        elif all(r.project_id != self._active_project_id for r in records):
-            self._active_project_id = records[0].project_id
+                self._active_project_id = selectable[0].project_id
+        elif all(r.project_id != self._active_project_id for r in selectable):
+            self._active_project_id = selectable[0].project_id
         return records
 
     def get_active_project(self) -> ProjectRecord | None:
@@ -152,6 +155,7 @@ class CoordinatorViewModel:
         git_remote: str = "",
         kind: str | None = None,
     ) -> ProjectRecord:
+        self.require_active_lifecycle(project_id)
         return self.project_store.update_project(
             project_id,
             name=name,
@@ -168,8 +172,56 @@ class CoordinatorViewModel:
 
     def remove_project(self, project_id: str) -> None:
         self.project_store.remove_project(project_id)
-        remaining = self.list_projects()
+        remaining = [r for r in self.list_projects() if not r.archived]
         self._active_project_id = remaining[0].project_id if remaining else None
+
+    def lifecycle_context(self, project_id: str) -> tuple[str, ...]:
+        """No new IA call. Completed is a user's declaration, not a proof of 100% completion."""
+        rec = self._projet(project_id)
+        if not self.coordination or not rec.coordination_id:
+            return ("Aucune qualification de mission enregistrée pour ce projet.",)
+        from method import ACTIVE, PAST, ACCEPTE, plus_tard
+        service = self.coordination
+        runs = service.runs.runs(rec.coordination_id)
+        if any(run["state"] in ACTIVE for run in runs):
+            raise ProjectStoreError("Des missions sont encore actives, suspendues ou en attente. Résolvez-les avant de terminer le projet.")
+        if any(service.planned_control(run["id"]) for run in runs):
+            raise ProjectStoreError("Un contrôle complémentaire est encore prévu ou en cours. Terminez-le ou annulez-le avant la clôture.")
+        proposals = service.store.framings(rec.coordination_id)
+        if proposals and proposals[-1]["decision"] is None:
+            raise ProjectStoreError("Une proposition attend encore une décision. Traitez-la avant de terminer le projet.")
+        ref = service.method(rec.coordination_id, runs=runs, affichage=True)
+        route = [item for item in ref["items"] if item["phase"] == "route" and item["state"] != "retiré"]
+        parents = {item.get("parent") for item in route if item.get("parent")}
+        later = plus_tard(ref["items"])
+        leaves = [item for item in route if item["id"] not in parents and item["id"] not in later]
+        done = sum(item["state"] in (PAST, ACCEPTE, "terminé") for item in leaves)
+        pending = sum(run["state"] == "delivered" and service._dans_le_projet(run) is not True and not service.analyse_seule(run) for run in runs)
+        facts = [f"{done}/{len(leaves)} étapes répertoriées de la version courante annoncées réalisées ou acceptées ; {len(leaves)-done} restantes.",
+                 f"{pending} livraison(s) dont la présence dans le projet reste à vérifier ou intégrer.",
+                 "Ces compteurs ne prouvent pas à eux seuls la conformité ou l'exhaustivité."]
+        return tuple(facts)
+
+    def transition_lifecycle(self, project_id: str, state: str, note: str) -> ProjectRecord:
+        facts = self.lifecycle_context(project_id) if state in ("completed", "archived") else ()
+        record = self.project_store.transition_lifecycle(project_id, state, note, facts=facts)
+        if state == "active":
+            self.set_active_project(project_id)
+        else:
+            self.list_projects()  # archive switches active selection safely
+        return record
+
+    def require_active_lifecycle(self, project_id: str) -> None:
+        if self._projet(project_id).lifecycle_state != "active":
+            raise ProjectStoreError("Ce projet est terminé ou archivé. Rouvrez-le pour une évolution.")
+
+    def require_run_lifecycle(self, run_id: str) -> None:
+        if self.coordination is None:
+            return
+        run = self.coordination.runs.run(run_id)
+        owners = [p for p in self.list_projects() if p.coordination_id and p.coordination_id == run.get("project_id")]
+        if owners and all(p.lifecycle_state != "active" for p in owners):
+            raise ProjectStoreError("Projet terminé ou archivé. Rouvrez-le avant de modifier cette mission.")
 
     def refresh_dashboard(self) -> DashboardSummary:
         records = self.list_projects()
@@ -182,6 +234,10 @@ class CoordinatorViewModel:
         total_reports = 0
 
         for rec in records:
+            if rec.archived:
+                snapshots.append(ProjectLiveSnapshot(project=rec, validation=ConfigValidationResult(
+                    valid=False, config_path=rec.config_path, error="Projet archivé : aucune lecture du dossier.")))
+                continue
             snap = self.executor_adapter.inspect_project(rec)
             snapshots.append(snap)
             if snap.validation.valid:
@@ -202,7 +258,7 @@ class CoordinatorViewModel:
         unavailable_count = len(modules) - available_count
 
         return DashboardSummary(
-            total_projects=len(records),
+            total_projects=sum(not r.archived for r in records),
             valid_configs=valid_configs,
             passed_projects=passed_projects,
             failed_or_alert_projects=failed_or_alert,
@@ -296,6 +352,7 @@ class CoordinatorViewModel:
                         parent_id: str | None = None) -> str:
         """Génère un brouillon de cadrage via framing.py ; aucune mission créée."""
         store = self._store_cadrage()
+        self.require_active_lifecycle(project_id)
         coordination_id = self.coordination_project_id(project_id)
         provider = provider if provider is not None else self.fournisseur_cadrage()
         from framing import analyze
@@ -312,6 +369,7 @@ class CoordinatorViewModel:
         """
         if self.coordination is None:
             raise RuntimeError("La coordination n'est pas disponible.")
+        self.require_active_lifecycle(project_id)
         rec = self._projet(project_id)
         if not rec.root_path:
             raise ValueError("Aucun dossier de projet enregistré pour ce projet.")
@@ -343,7 +401,12 @@ class CoordinatorViewModel:
 
     def creer_missions_cadrage(self, framing_id: str) -> list[str]:
         """Crée les missions en attente d'un cadrage approuvé, une seule fois."""
-        return self._store_cadrage().create_framing_missions(framing_id)
+        store = self._store_cadrage()
+        for project in self.list_projects():
+            if project.lifecycle_state != "active" and project.coordination_id:
+                if any(f["id"] == framing_id for f in store.framings(project.coordination_id)):
+                    self.require_active_lifecycle(project.project_id)
+        return store.create_framing_missions(framing_id)
 
     def save_intent_draft(self, project_id: str | None, text: str) -> IntentDraftResult:
         cleaned = text.strip()
@@ -399,6 +462,9 @@ class CoordinatorViewModel:
     ) -> ExecutorActionResult:
         for rec in self.list_projects():
             if rec.project_id == project_id:
+                if rec.lifecycle_state != "active":
+                    return ExecutorActionResult(ok=False, action=action, status="error", exit_code=1,
+                                                message="Rouvrez ce projet pour une évolution.", errors=("Projet terminé ou archivé.",))
                 if not rec.config_path:
                     return ExecutorActionResult(
                         ok=False, action=action, status="config_error", exit_code=1,

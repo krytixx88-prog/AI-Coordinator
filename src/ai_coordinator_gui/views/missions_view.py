@@ -888,7 +888,17 @@ class MissionsView(QWidget):
             return box.exec() == yes
         return QMessageBox.question(self, title, text, yes | no, no) == yes   # Entrée ne donne jamais un accord
 
+    def _can_change_mission(self, run_id=None) -> bool:
+        try:
+            self._vm.require_run_lifecycle(run_id or self._run_id)
+        except (ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Projet clôturé", str(exc))
+            return False
+        return True
+
     def _agir(self, action) -> bool:
+        if not self._can_change_mission():
+            return False
         try:
             action()
         except (ValueError, RuntimeError) as exc:
@@ -954,6 +964,8 @@ class MissionsView(QWidget):
         return done
 
     def _integrer(self) -> None:
+        if not self._can_change_mission():
+            return
         from orchestrator import STABLE, Control
 
         engine, run_id = self._vm.coordination.engine, self._run_id
@@ -984,12 +996,16 @@ class MissionsView(QWidget):
 
     def _publier(self) -> None:
         """Lit d'abord ce qui partirait en plus de la mission, puis demande l'accord en le disant."""
+        if not self._can_change_mission():
+            return
         engine, run_id = self._vm.coordination.engine, self._run_id
         self.deep_text.setText("Comparaison avec le dépôt distant.")
         self._deep_runner.start(lambda: engine.carried(run_id), lambda also: self._envoyer(run_id, also), self.deep_text.setText)
         self._tick()
 
     def _envoyer(self, run_id: str, also: dict) -> None:
+        if not self._can_change_mission(run_id):
+            return
         engine = self._vm.coordination.engine
         run = self._vm.coordination.runs.run(run_id)
         self.deep_text.setText("")
@@ -1017,6 +1033,8 @@ class MissionsView(QWidget):
         return self._deep_runner.shutdown() and self._trust_runner.shutdown()
 
     def _approfondir(self) -> None:
+        if not self._can_change_mission():
+            return
         service, run_id = self._vm.coordination, self._run_id
         self.deep_text.setText("Recherche d'une autre IA disponible.")
         self._deep_runner.start(lambda: service.controle_possible(run_id), lambda found: self._proposer_controle(run_id, *found),
@@ -1030,6 +1048,8 @@ class MissionsView(QWidget):
 
     def _proposer_controle(self, run_id: str, ready: list, why: str, offer: tuple | None) -> None:
         self.deep_text.setText("")
+        if not self._can_change_mission(run_id):
+            return
         if not ready:
             service, planned = self._vm.coordination, self._vm.coordination.planned_control(run_id)
             if planned:
@@ -1053,7 +1073,7 @@ class MissionsView(QWidget):
         """Relecture par une autre IA, déjà autorisée par l'utilisateur, maintenant ou au retour d'un forfait."""
         from orchestrator import Control
 
-        if self._deep_runner.busy():
+        if self._deep_runner.busy() or not self._can_change_mission(run_id):
             return
         service = self._vm.coordination
 

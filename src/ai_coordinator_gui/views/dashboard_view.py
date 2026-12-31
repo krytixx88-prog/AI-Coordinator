@@ -259,6 +259,9 @@ class DashboardView(QWidget):
             card.clicked.connect(lambda _checked=False, k=key: self.add_requested.emit(k))
         self.empty_box = CardGrid(list(self.empty_cards.values()), steps=((560, 2), (0, 1)))
         col.addWidget(self.empty_box)
+        self.archives_btn = link("Gérer mes projets et archives")
+        self.archives_btn.clicked.connect(lambda: self.navigate_requested.emit("projects"))
+        col.addWidget(self.archives_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.body = QWidget()
         body = QVBoxLayout(self.body)
@@ -558,6 +561,7 @@ class DashboardView(QWidget):
                        self.project_combo, self.place, self.quick_actions):
             widget.setVisible(present)
         self.empty_box.setVisible(not present)
+        self.archives_btn.setVisible(not present)
         self.hero_title.setVisible(not present)
         if not present:
             if self._health_scope is not None:
@@ -570,7 +574,8 @@ class DashboardView(QWidget):
         self.pc_diagnostic_btn.setVisible(getattr(project, "kind", "unspecified") == "operation")
         self._description = project.description
         self._project_kind = normalize_project_kind(getattr(project, "kind", "unspecified"))
-        self.caption.setText("PROJET ACTIF" + (" · " + PROJECT_KINDS[self._project_kind] if self._project_kind != "unspecified" else ""))
+        self._lifecycle_state = getattr(project, "lifecycle_state", "active")
+        self.caption.setText(("PROJET TERMINÉ (DÉCLARÉ)" if self._lifecycle_state == "completed" else "PROJET ACTIF") + (" · " + PROJECT_KINDS[self._project_kind] if self._project_kind != "unspecified" else ""))
         branch = project.git_branch or snap.validation.branch
         self._project_root = str(project.root_path or project.location or "")
         # La clé contient l'identité ET le dossier ; même ID avec dossier corrigé = autre lecture.
@@ -588,8 +593,8 @@ class DashboardView(QWidget):
             self.politique.oublier()
             self.set_draft(home.saved_intent_draft)
             self._lire_politique()
-        self.intent_card.setVisible(home.scoping_available)
-        self.request_shortcut.setVisible(home.scoping_available)
+        self.intent_card.setVisible(home.scoping_available and self._lifecycle_state == "active")
+        self.request_shortcut.setVisible(home.scoping_available and self._lifecycle_state == "active")
         self.blockers_row.setVisible(bool(home.blockers))
         blockers_key = (self._health_scope, tuple((b.title, b.detail, b.target_view) for b in home.blockers))
         if blockers_key != getattr(self, "_blockers_key", None):
@@ -745,6 +750,12 @@ class DashboardView(QWidget):
                         else "Aucune étape n'est définie.", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
 
+        if getattr(self, "_lifecycle_state", "active") == "completed" and not active:
+            self._point("Projet déclaré terminé. Les acquis et réserves précédents restent consultables.",
+                        "Archiver ou rouvrir", lambda: self.navigate_requested.emit("projects"))
+            self.preparation.hide()
+        else:
+            self.preparation.show()
         run = run or (pending[0] if pending else unknown[0] if unknown else runs[0] if runs else None)
         self.mission_box.setVisible(run is not None)
         if run is None:

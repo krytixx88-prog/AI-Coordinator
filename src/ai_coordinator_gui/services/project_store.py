@@ -12,7 +12,7 @@ import time
 from typing import Any
 import uuid
 
-from ..models import ProjectRecord, normalize_project_kind
+from ..models import LIFECYCLE_TRANSITIONS, ProjectLifecycleEvent, ProjectRecord, normalize_project_kind
 
 
 class ProjectStoreError(ValueError):
@@ -127,7 +127,7 @@ class ProjectStore:
         try:
             records, raw = self._ouvrir()
             drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
-            clean_id = project_id if project_id and any(r.project_id == project_id for r in records) else None
+            clean_id = project_id if project_id and any(r.project_id == project_id and not r.archived for r in records) else None
             self._write_raw(records, last_selected_project_id=clean_id, intent_drafts=drafts)
         except ProjectStoreError:
             pass   # noté dans la télémétrie si l'écriture a échoué
@@ -285,6 +285,7 @@ class ProjectStore:
             coordination_id=old.coordination_id if (norm_dossier == self._normalize_location(old.root_path)
                                                    and norm_config == self._normalize_location(old.config_path)) else "",
             kind=old.kind if kind is None else normalize_project_kind(kind),
+            lifecycle=old.lifecycle,
             created_at=old.created_at,
             updated_at=_utc_now_iso(),
         )
@@ -295,6 +296,30 @@ class ProjectStore:
             intent_drafts=drafts,
         )
         return updated
+
+    def transition_lifecycle(self, project_id: str, state: str, note: str, *, facts=()) -> ProjectRecord:
+        """Append one explicit decision; never delete the project, references or mission history."""
+        note = note.strip()
+        if not note:
+            raise ProjectStoreError("Indiquez le résultat, la raison ou l'évolution prévue.")
+        records, raw = self._ouvrir()
+        last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
+        drafts = raw.get("intent_drafts") if isinstance(raw, dict) and isinstance(raw.get("intent_drafts"), dict) else {}
+        for index, record in enumerate(records):
+            if record.project_id != project_id:
+                continue
+            if state not in LIFECYCLE_TRANSITIONS[record.lifecycle_state]:
+                raise ProjectStoreError("Transition de projet non autorisée.")
+            event = ProjectLifecycleEvent(state, _utc_now_iso(), note, tuple(str(f) for f in facts))
+            result = replace(record, lifecycle=(*record.lifecycle, event), updated_at=event.at)
+            records[index] = result
+            if state == "archived" and last_id == project_id:
+                last_id = next((r.project_id for r in records if not r.archived), None)
+            if state == "active":
+                last_id = project_id
+            self._write_raw(records, last_selected_project_id=last_id, intent_drafts=drafts)
+            return result
+        raise ProjectStoreError("Projet introuvable.")
 
     def set_coordination_id(self, project_id: str, coordination_id: str | None) -> None:
         """Retient l'identifiant du projet dans le Store de cadrage, sans copier ses données."""

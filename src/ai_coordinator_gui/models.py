@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,43 @@ def normalize_project_kind(value) -> str:
     return value if isinstance(value, str) and value in PROJECT_KINDS else "unspecified"
 
 
+PROJECT_LIFECYCLE = {"active": "En cours", "completed": "Terminé (déclaré)", "archived": "Archivé"}
+LIFECYCLE_TRANSITIONS = {"active": {"completed"}, "completed": {"archived", "active"}, "archived": {"active"}}
+
+
+@dataclass(frozen=True)
+class ProjectLifecycleEvent:
+    state: str
+    at: str
+    note: str
+    facts: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict:
+        return {"state": self.state, "at": self.at, "note": self.note, "facts": list(self.facts)}
+
+
+def _lifecycle_events(raw) -> tuple[ProjectLifecycleEvent, ...]:
+    if not isinstance(raw, list):
+        return ()
+    events, state = [], "active"
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("state"), str) or item["state"] not in LIFECYCLE_TRANSITIONS[state]:
+            return ()  # a damaged history does not silently declare the project completed
+        when, note = item.get("at"), item.get("note")
+        try:
+            datetime.fromisoformat(when)
+        except (ValueError, TypeError):
+            return ()
+        if not isinstance(note, str) or not note.strip():
+            return ()
+        facts = item.get("facts", [])
+        if not isinstance(facts, list) or not all(isinstance(f, str) for f in facts):
+            return ()
+        state = item["state"]
+        events.append(ProjectLifecycleEvent(state, when, note, tuple(facts)))
+    return tuple(events)
+
+
 @dataclass(frozen=True)
 class ProjectRecord:
     """Projet enregistré localement par son dossier, ou une configuration externe (compatibilité)."""
@@ -87,6 +125,15 @@ class ProjectRecord:
     created_at: str = ""
     updated_at: str = ""
     kind: str = "unspecified"
+    lifecycle: tuple[ProjectLifecycleEvent, ...] = ()
+
+    @property
+    def lifecycle_state(self) -> str:
+        return self.lifecycle[-1].state if self.lifecycle else "active"
+
+    @property
+    def archived(self) -> bool:
+        return self.lifecycle_state == "archived"
 
     @property
     def location(self) -> str:
@@ -109,6 +156,7 @@ class ProjectRecord:
             "git_remote": self.git_remote,
             "coordination_id": self.coordination_id,
             "kind": normalize_project_kind(self.kind),
+            "lifecycle": [event.to_dict() for event in self.lifecycle],
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -134,6 +182,7 @@ class ProjectRecord:
             git_remote=str(raw.get("git_remote", "")).strip(),
             coordination_id=str(raw.get("coordination_id", "")).strip(),
             kind=normalize_project_kind(raw.get("kind")),
+            lifecycle=_lifecycle_events(raw.get("lifecycle")),
             created_at=str(raw.get("created_at", "")).strip(),
             updated_at=str(raw.get("updated_at", "")).strip(),
         )
