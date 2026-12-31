@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N70 : N124/Windows, reconnaître les identifiants réussis dans les sorties CRLF
+
+- Le contrôle Windows nº124 a mis en évidence cinq régressions réelles après N65 : des tests corrects sur l'origine n'étaient plus attestés, donc les corrections attendues n'avaient pas lieu. Cause reproductible localement : le parseur des lignes PASSED attendait la fin LF directement après l'identifiant, et rejetait CRLF ; le même motif servait aux réussites directes dans un résultat contenant un échec d'accès. Accepter le retour chariot de fin de ligne, sans changer l'identifiant, les critères de preuve, les corrections ni les assertions historiques. Vérification réelle Windows encore indispensable pour confirmer la cause des cinq échecs.
+- **4/4 ciblés** (0 avant), **772 identifiants comparés**, 730→734 réussites, 42→38 échecs Linux natifs identiques, aucune autre divergence. Les quatre cas reproduisent les sorties Windows et les deux parcours de comparaison. Relancer sur Windows les suites des cinq échecs, plus les suites des lots indépendants N66–N69 ; ne pas intégrer tant que la preuve réelle n'est pas rétablie.
+
 ## Nuit 31 décembre — lot P0-N69 : S4, distinguer la révision de fusion d'une PR du HEAD local
 
 - Le workflow actuel utilise checkout sans ref explicite : en événement pull_request, la révision testée est celle de fusion ([GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)). Un succès de couverture distant peut donc être réel sans attester le HEAD local ; conserver la réussite et la portée PR, mais ne pas déclarer la preuve locale confirmée tant que la trace du checkout N64 n'est pas rapprochée. Les échecs de PR restent séparés de l'attribution d'un défaut au projet local, sans changement de droits, de workflow ou d'intégration.

@@ -315,7 +315,7 @@ def _named_test_files(argv):
 def _serial_file_states(result, files):
     """Only explicit pytest identities count: a quiet summary alone cannot prove every named file."""
     output = result.get('output') or ''
-    passed = re.findall(r'^PASSED ([^\r\n]+)$', output, re.M)
+    passed = re.findall(r'^PASSED ([^\r\n]+)\r?$', output, re.M)
     failed = result.get('failed') or []
     if not isinstance(failed, (list, tuple)) or any(not isinstance(n, str) for n in failed):
         return None
@@ -4049,7 +4049,7 @@ class Orchestrator:
             # A wall on a failing case is not evidence that the whole file passed.
             # Other cases can be proven only by their explicit PASSED identities,
             # with a complete agreeing count and never by absence from failures.
-            passed = re.findall(r'^PASSED ([^\r\n]+)$', first.get('output') or '', re.M)
+            passed = re.findall(r'^PASSED ([^\r\n]+)\r?$', first.get('output') or '', re.M)
             if passed and all('::' in n and n.split('::')[0] in present for n in passed):
                 all_ids = [*passed, *sorted(names)]
                 measured_passes = isolated_passes({**first, 'droits': False}, all_ids)

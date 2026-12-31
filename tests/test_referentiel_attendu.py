@@ -2005,3 +2005,20 @@ def test_s4_corrupted_original_collection_does_not_prove_a_test_is_new(monkeypat
     result = _failing(name)
     fake._tell_apart(run, result, PYTEST, old, orchestrator.Control(), None)
     assert len(seen) == 2 and result['origine_non_verifiee'] == [name] and not result['nouveaux']
+
+
+@pytest.mark.parametrize('wall', [False, True])
+def test_s4_windows_crlf_origin_can_prove_a_named_new_failure(monkeypatch, tmp_path, wall):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    if wall:
+        origin = {**WALLED, 'output': 'PASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n' + WALLED['output']}
+    else:
+        origin = _done('passed', 3.0, output='PASSED test_a.py::old\nPASSED test_a.py::broken\n2 passed in 0.1s\n')
+    origin = {**origin, 'output': origin['output'].replace('\n', '\r\n')}
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin,
+         {**_failing('test_a.py::broken'), 'output': '1 failed, 1 passed in 0.1s'})
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['nouveaux'] == ['test_a.py::broken']
+    assert not result.get('origine_non_verifiee')

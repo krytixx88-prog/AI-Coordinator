@@ -1434,3 +1434,16 @@ def test_review_does_not_downgrade_on_a_proof_from_an_old_revision():
     run = {'plan': [spec(0)], 'corrections': 0, 'head_sha': 'v2',
            'tests': {'commit': 'v1', 'results': [{'status': 'passed', 'code': 0, 'output': '2 passed in 0.1s'}]}}
     assert not orchestrator.light_review(run, [{'level': orchestrator.STANDARD}])
+
+
+def test_windows_crlf_stdout_names_passed_tests_without_guessing():
+    result = {'status': 'passed', 'code': 0, 'output': 'PASSED test_a.py::x\r\n1 passed in 0.1s\r\n',
+              'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py']}
+    assert orchestrator._proofs(result, 'v') == {'test_a.py': ['reussi', 'v']}
+
+
+def test_windows_crlf_stdout_mixed_original_results_prove_each_file():
+    result = {'status': 'failed', 'code': 1, 'failed': ['test_a.py::old'],
+              'output': 'PASSED test_a.py::fine\r\nFAILED test_a.py::old\r\n1 failed, 1 passed in 0.1s\r\n',
+              'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py']}
+    assert orchestrator._proofs(result, 'v') == {'test_a.py': ['echec', 'v']}
