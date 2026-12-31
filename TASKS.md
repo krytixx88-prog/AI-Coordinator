@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N24 : S4, repérer le stade d'échec distant avant toute correction
+
+- Le relais ne fournissait que le verdict GitHub global. Compléter le diagnostic en réutilisant la liste des jobs de la tentative exacte, en lecture seule : regrouper les étapes défaillantes de préparation, planification, collecte, exécution de tests ou preuve de couverture ; identifier les étapes inconnues et incidents d'infrastructure sans les assimiler à des défauts de code. Conserver la preuve locale isolée si l'échec distant arrive en fin de mesure.
+- Vérifier le nombre, l'identité et l'état terminal des jobs, la tentative et l'exécution lorsqu'elles figurent dans les réponses. Liste partielle, incohérente ou inaccessible : aucun diagnostic affirmatif. Même une liste complète reste une preuve partielle (pas de cause de test ni de correctif déduit). La sortie structurée du relais indique explicitement correction automatique = faux ; ni modification d'accès/CI, ni IA, ni relance automatique.
+- **74/74 identifiants** comparés après contre 65/74 avant, neuf cas de diagnostic/contre-épreuves absents avant, aucune autre divergence. Tests en dépôt Git isolé, données GitHub factices, zéro appel réseau dans ces tests. La récupération de JUnit/logs et la qualification de la boucle de correction complète restent à faire ; contrôle Windows groupé N19–N24.
+
 ## Nuit 31 décembre — lot P0-N23 : rendre les dossiers S3 lisibles dans le cadrage
 
 - Deux contre-exemples : les lignes de contestation/comparaison structurées restaient enfouies en texte à séparateurs, sans présentation lisible des décisions en vigueur et voies écartées.

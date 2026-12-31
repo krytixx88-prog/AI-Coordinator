@@ -22,6 +22,7 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(comparer, 'RACINE', root)
     monkeypatch.setattr(comparer, 'SORTIE', tmp_path / 'qualification')
     monkeypatch.setattr(relay, 'detect_commands', lambda _: [[sys.executable, '-m', 'pytest', '-q']])
+    monkeypatch.setattr(relay, '_get', lambda _: {'jobs': [], 'total_count': 0})
     run = dict(id=9, head_sha=sha, path='.github/workflows/validation.yml',
                status='queued', run_attempt=1, event='push', created_at='2026-01-01T10:00:00Z')
     calls = []
@@ -214,3 +215,85 @@ def test_failure_with_missing_names_is_not_reusable_proof(case):
     case.result.update(status='failed', output='2 failed in 0.1s', failed=['test_example.py::test_ok'])
     first = check(case)
     assert first['etat'] == 'local_non_valide' and 'preuve' not in first
+
+def test_remote_failure_groups_verified_job_steps_without_guessing_code_defects(case, monkeypatch):
+    case.run.update(status='completed', conclusion='failure')
+    jobs = [
+        dict(id=1, name='plan', conclusion='success', steps=[]),
+        dict(id=2, name='tests (isolated)', conclusion='failure',
+             steps=[dict(name='Dependencies', conclusion='failure')]),
+        dict(id=3, name='tests (targeted)', conclusion='failure',
+             steps=[dict(name='Tests (targeted)', conclusion='failure')]),
+        dict(id=4, name='report', conclusion='failure',
+             steps=[dict(name='Merge JUnit reports and verify exact nodeid coverage', conclusion='failure')]),
+    ]
+    seen = []
+    def get(url):
+        seen.append(url)
+        return {'total_count': len(jobs), 'jobs': jobs}
+    monkeypatch.setattr(relay, '_get', get)
+    result = check(case)
+    assert result['etat'] == 'github_failure' and not case.calls
+    diag = result['diagnostic_distant']
+    assert diag['etat'] == 'partiel' and not diag['correction_automatique']
+    assert {g['cause'] for g in diag['groupes']} == {
+        'preparation', 'tests_a_diagnostiquer', 'preuve_de_couverture'}
+    assert {p['job_id'] for g in diag['groupes'] for p in g['points']} == {2, 3, 4}
+    assert len(seen) == 1 and '/attempts/1/jobs?' in seen[0]
+
+
+@pytest.mark.parametrize('bad', ['partial', 'unavailable', 'wrong_run'])
+def test_unverified_remote_failure_detail_never_becomes_a_diagnosis(case, monkeypatch, bad):
+    case.run.update(status='completed', conclusion='failure')
+    def get(_):
+        if bad == 'unavailable':
+            raise OSError('indisponible')
+        return {'total_count': 2 if bad == 'partial' else 1, 'jobs': [
+            dict(id=2, run_id=99 if bad == 'wrong_run' else 9, name='tests (targeted)', conclusion='failure',
+                 steps=[dict(name='Tests (targeted)', conclusion='failure')])]}
+    monkeypatch.setattr(relay, '_get', get)
+    result = check(case)
+    assert result['etat'] == 'github_failure' and not case.calls
+    diag = result['diagnostic_distant']
+    assert diag['etat'] == ('indisponible' if bad == 'unavailable' else 'incomplet')
+    assert not diag['groupes'] and not diag['correction_automatique']
+
+
+def test_remote_failure_after_local_success_retains_remote_diagnosis_and_local_proof(case, monkeypatch):
+    def launch(*args):
+        case.calls.append('local')
+        case.run.update(status='completed', conclusion='failure')
+        return [case.result]
+    monkeypatch.setattr(relay, 'run_commands', launch)
+    monkeypatch.setattr(relay, '_get', lambda _: {'total_count': 1, 'jobs': [
+        dict(id=42, name='tests (targeted)', conclusion='failure',
+             steps=[dict(name='Tests (targeted)', conclusion='failure')])]})
+    result = check(case)
+    assert result['etat'] == 'github_failure' and result['resultat_local'] == 'local_reussi'
+    assert Path(result['preuve']).exists()
+    assert result['diagnostic_distant']['groupes'][0]['cause'] == 'tests_a_diagnostiquer'
+    assert not result['diagnostic_distant']['correction_automatique']
+
+
+@pytest.mark.parametrize('bad', ['duplicate_id', 'wrong_attempt', 'nonterminal'])
+def test_remote_failure_rejects_unreconciled_job_list(case, monkeypatch, bad):
+    case.run.update(status='completed', conclusion='failure')
+    job = dict(id=2, run_attempt=1, name='plan', conclusion='failure', steps=[
+        dict(name='Plan deterministic test groups (4 total runners by default)', conclusion='failure')])
+    other = dict(job, id=2 if bad == 'duplicate_id' else 3,
+                 run_attempt=2 if bad == 'wrong_attempt' else 1,
+                 conclusion=None if bad == 'nonterminal' else 'failure')
+    monkeypatch.setattr(relay, '_get', lambda _: {'total_count': 2, 'jobs': [job, other]})
+    diag = check(case)['diagnostic_distant']
+    assert diag == dict(etat='incomplet', correction_automatique=False, groupes=[])
+
+
+def test_unknown_step_and_runner_failure_are_not_code_diagnoses(case, monkeypatch):
+    case.run.update(status='completed', conclusion='failure')
+    monkeypatch.setattr(relay, '_get', lambda _: {'total_count': 2, 'jobs': [
+        dict(id=2, name='tests (targeted)', conclusion='failure',
+             steps=[dict(name='Unknown step', conclusion='failure')]),
+        dict(id=3, name='tests (isolated)', conclusion='timed_out', steps=[])]})
+    diag = check(case)['diagnostic_distant']
+    assert diag['etat'] == 'partiel' and not diag['correction_automatique']
+    assert {g['cause'] for g in diag['groupes']} == {'non_etabli', 'infrastructure_ou_preparation'}

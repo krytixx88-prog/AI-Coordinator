@@ -62,6 +62,66 @@ def remote_report(number, attempt):
                     for step in j.get('steps', [])))
 
 
+
+def remote_failure(number, attempt):
+    """Describe verified failed CI stages, never infer a code defect from a job."""
+    result = dict(etat='incomplet', correction_automatique=False, groupes=[])
+    if type(number) is not int or number <= 0 or type(attempt) is not int or attempt <= 0:
+        return result
+    try:
+        data = _get(f'{API}/{number}/attempts/{attempt}/jobs?per_page=100')
+    except (OSError, ValueError, TypeError, KeyError):
+        return dict(result, etat='indisponible')
+    if not isinstance(data, dict):
+        return result
+    rows, total = data.get('jobs'), data.get('total_count')
+    if not isinstance(rows, list) or type(total) is not int or not total or len(rows) != total:
+        return result
+    ids, groups = set(), {}
+    for job in rows:
+        if not isinstance(job, dict):
+            return result
+        jid, name, conclusion = job.get('id'), job.get('name'), job.get('conclusion')
+        if (type(jid) is not int or jid <= 0 or jid in ids or not isinstance(name, str) or not name
+                or job.get('run_id', number) != number or job.get('run_attempt', attempt) != attempt
+                or conclusion not in ('success', 'failure', 'cancelled', 'skipped', 'timed_out', 'neutral',
+                                      'action_required', 'startup_failure', 'stale')):
+            return result
+        ids.add(jid)
+        if conclusion in ('success', 'skipped', 'neutral'):
+            continue
+        steps = job.get('steps', [])
+        if not isinstance(steps, list) or any(
+                not isinstance(step, dict) or not isinstance(step.get('name'), str) for step in steps):
+            return result
+        failed = [step for step in steps if step.get('conclusion') == 'failure']
+        if conclusion != 'failure' or not failed:
+            failed = [dict(name=None, conclusion=conclusion)]
+        for step in failed:
+            label = step['name']
+            cause = 'non_etabli'
+            if conclusion != 'failure':
+                cause = 'infrastructure_ou_preparation'
+            elif name == 'plan' and label == 'Plan deterministic test groups (4 total runners by default)':
+                cause = 'planification'
+            elif name.startswith('tests (') and label:
+                if label in ('Dependencies', 'Windows diagnostic', 'Source launcher smoke (no user data)',
+                             'Configure Git for temporary test repositories'):
+                    cause = 'preparation'
+                elif label == 'Reference full collection (nodeid baseline)':
+                    cause = 'collecte'
+                elif label.startswith('Tests ('):
+                    cause = 'tests_a_diagnostiquer'
+            elif name == 'report' and label == 'Merge JUnit reports and verify exact nodeid coverage':
+                cause = 'preuve_de_couverture'
+            groups.setdefault(cause, []).append(dict(job_id=jid, job=name, etape=label,
+                                                      conclusion=step['conclusion']))
+    if groups:
+        return dict(result, etat='partiel', groupes=[dict(cause=cause, points=points)
+                                                    for cause, points in groups.items()])
+    return result
+
+
 def idle(home):
     db = home / 'missions.db'
     if not db.exists():
@@ -157,12 +217,18 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
                 return 'github_rapport_non_confirme'
         return decision
 
+    def outcome(decision, details=None, **extra):
+        result = dict(details if details is not None else info, etat=decision, **extra)
+        if decision == 'github_failure':
+            result['diagnostic_distant'] = remote_failure(number, info['attempt'])
+        return result
+
     decision = state()
     while decision == 'attente':
         sleep(min(60, max(1, delay)))
         decision = state()
     if decision != 'local':
-        return dict(info, etat=decision)
+        return outcome(decision)
     dest = engine.SORTIE / 'relais-s4'
     dest.mkdir(parents=True, exist_ok=True)
     with verrou_checkpoint(dest / 'pc'):
@@ -190,7 +256,7 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
             # Close the race during cloning BEFORE returning cached evidence, too.
             decision = state()
             if decision != 'local':
-                return dict(info, etat=decision)
+                return outcome(decision)
             if engine.git(root, 'rev-parse', 'HEAD') != sha or not idle(home):
                 return dict(info, etat='pc_occupe_ou_revision_modifiee')
             if path.exists():
@@ -203,7 +269,7 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
             start = time.monotonic()
             results, interrupted = guarded(clone, commands, state, home)
             if interrupted:
-                return dict(info, etat=interrupted, local_interrompu=True)
+                return outcome(interrupted, local_interrompu=True)
             facts = [engine.faits(r) for r in results]
             kinds = [_proof_kind(f) if not f.get('incomplet') and not r.get('enceinte')
                      and (f['statut'] != 'passed' or not r.get('failed')) else None
@@ -228,8 +294,8 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
             except (OSError, sqlite3.Error, ValueError, KeyError):
                 decision = 'etat_indisponible'
             if decision != 'local':
-                return dict(report, etat=decision, resultat_local=report['etat'], local_termine=True,
-                            attempt=info['attempt'])
+                return outcome(decision, report, resultat_local=report['etat'], local_termine=True,
+                               attempt=info['attempt'])
             if engine.git(root, 'rev-parse', 'HEAD') != sha:
                 return dict(report, etat='pc_occupe_ou_revision_modifiee', resultat_local=report['etat'],
                             local_termine=True)
