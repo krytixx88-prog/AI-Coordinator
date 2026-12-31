@@ -790,3 +790,32 @@ ni dégradation du contrôle avancé. Les trois échecs historiques ont
 passé le recontrôle ciblé. Six contre-exemples de contrats invalides et
 un cas avec véritable planification simulée complètent les tests.
 Contrôle élargi en cours sur la branche regroupant les correctifs.
+
+
+### Contrôles réels du catalogue — cache de compilation isolé (31/12/2026, 21h50)
+
+Sur une copie fictive avec un secret de test unique, `compileall` puis
+Gitleaks signalait le fichier source et le `.pyc` généré dans le même
+contrôle. Le comparateur de décompte pouvait considérer la deuxième
+occurrence comme un nouveau défaut, alors qu'elle était produite par le
+contrôle lui-même. Le correctif redirige uniquement le cache de la
+commande intégrée exacte `compileall` vers les fichiers temporaires
+privés de l'enceinte. Il conserve les commandes autorisées et rapportées,
+les autres commandes et le périmètre complet de Gitleaks ; aucun
+changement aux protections ou aux fichiers du projet d'origine.
+
+Preuves Windows MXC : quatre projets fictifs, seize résultats conformes
+(compileall, Ruff, Bandit et Gitleaks). Projet sain : aucun défaut ;
+erreurs Python semées : Ruff et Bandit les détectent ; secret source :
+une seule occurrence ; secret présent seulement dans un binaire `.pyc`
+préexistant : toujours une occurrence. Empreintes du contenu source,
+commits et arguments approuvés inchangés. Aucun vrai secret ni appel IA.
+
+Non-régression ciblée : 250 réussites sur 251, dont huit nouveaux tests.
+Le seul échec de comparaison d'anciens tests pytest a été reproduit à
+l'identique sur les deux versions lorsque le dossier de recette était
+imbriqué dans un dépôt Git. Le même test, inchangé, a réussi sur chacune
+hors dépôt Git ; pas de régression attribuable à ce correctif. Ce défaut
+initial reste documenté ; la suite Windows complète doit être exécutée
+dans un banc indépendant avant adoption. La version portable précédente
+reste intacte ; aucun projet utilisateur ou dépôt distant n'a été changé.

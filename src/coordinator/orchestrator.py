@@ -469,6 +469,19 @@ def _serial_file_states(result, files):
     return {'essais': len(ids), 'etats': states} if set(states) == set(files) else None
 
 
+def _isolated_compileall(argv, box):
+    """The catalogue's syntax check must not generate duplicate findings in the project.
+
+    Redirect only its exact built-in command to the enclosure's private temporary area.
+    Other Python commands and existing project artifacts remain untouched.
+    """
+    expected = ['-m', 'compileall', *toolbox.CHECKERS[toolbox.BUILT_IN][4]]
+    if list(argv[1:]) != expected or toolbox.checker_url(argv) != toolbox.BUILT_IN:
+        return argv
+    cache = box.own / 'temp' / 'compileall-cache'
+    return [argv[0], '-X', 'pycache_prefix=' + str(cache), *argv[1:]]
+
+
 def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, box=None, root=None, guard=None):
     """Run approved commands on a throwaway copy, confined by Windows itself: the code they start may come from an AI.
 
@@ -494,6 +507,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
         # Report passed identities as well, without another collection or execution.
         files = _named_test_files(argv) if not tool else []
         actual = [*argv[:argv.index(SAME_ROOT)], '-rpfEsxX', *argv[argv.index(SAME_ROOT):]] if files else argv
+        actual = _isolated_compileall(actual, box)
 
         def launch(**how):
             if guard:
