@@ -1,5 +1,26 @@
 # Matrice de conformité V1
 
+## Situation du candidat local — 31 décembre 2026
+
+Les résultats ci-dessous distinguent la validation technique du moteur,
+les essais réels des ressources IA et l'aboutissement opérationnel.
+Les sections datées qui suivent sont conservées comme historique de
+validation et ne doivent pas être interprétées comme l'état actuel.
+
+| Axe | Preuve obtenue | Limite actuelle |
+|---|---|---|
+| Qualification globale Windows | Révision dd5793d : 2 410 tests réussis, 3 échecs, 1 ignoré ; les trois échecs d'origine ont passé le recontrôle ciblé. Correctifs réunis dans le candidat 95342ac. | Nouvelle suite globale en cours sur ce candidat, non déclarée verte avant résultat. |
+| Pilotage, ergonomie et cycle de vie | Tests ciblés, recette visuelle Qt des états et filtres sur profil fictif ; pourcentage conditionné au périmètre et preuves distinctes. | Pas une validation de tous les projets utilisateur, ni une version installée. |
+| IA locale et gratuite | Ollama qualifié pour cinq tâches de base sur cas bornés ; un petit travail livré avec contrôle DeepSeek indépendant borné et réserve d'intégration. | Aucun contrôleur local qualifié avancé ; pas d'assouplissement pour complexe/sensible. |
+| Autonomie de bout en bout | Minuteur : reprise native après fermeture prouvée, mais tests finaux et oracle en échec. Caisse : relais gratuit réel, 29 tests et oracle indépendant 8/8 réussis. | Caisse suspendue avant livraison faute de contrôle avancé indépendant ; démonstrations Q-A–Q-I intégrales : 0/2. |
+| Qualité des tests | Contre-épreuves réelles de trois défauts sur la caisse : 2/3 détectés, puis 3/3 après ajout d'un test Unicode sur une copie d'oracle. | Preuve de couverture limitée à ces défauts ; aucune livraison automatique. |
+| Opération PC | Diagnostic réel en lecture seule : 16 domaines, 48 constats, 3 analyses bloquées. | Résultat partiel, aucun nettoyage réel. |
+
+Candidat isolé, sans publication nouvelle ni installation. Les projets
+FICSIT AI et Skàli restent intacts ; un pilote de développement réel
+prendra une source précisément délimitée, sur copie, et ne devra pas
+masquer les limites de qualification du coordinateur.
+
 ## Qualification Ollama réelle du 29 décembre 2026
 
 | Capacité | Modèle | Résultat | Preuve |
@@ -12,7 +33,7 @@
 
 Configuration testée : RTX 4060 Laptop 8 Go, i9-13980HX, 16 Go RAM, Ollama 0.40.26, contexte 4096, num_predict borné. Le trafic Ollama passe par MXC avec une route loopback unique. Aucun Claude, Codex, appel facturé ou changement FICSIT AI. Mesures détaillées : `.local/qualification-ollama-20261229.json`.
 
-**Référence actuelle : [qualification finale](#qualification-finale-du-produit)**, 25 décembre 2026, mise à jour le 26, version 1.1.0rc15. Suite : [programme de clôture](#essais-de-lutilisateur-pour-la-v1).
+**Référence historique : [qualification finale](#qualification-finale-du-produit)**, 25 décembre 2026, mise à jour le 26, version 1.1.0rc15. Suite : [programme de clôture](#essais-de-lutilisateur-pour-la-v1).
 
 ## Consolidation du 29 décembre 2026
 

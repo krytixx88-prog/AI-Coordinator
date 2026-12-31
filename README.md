@@ -1,21 +1,34 @@
 # AI Coordinator
 
-Application Windows qui transforme une demande libre en travail réalisé, testé et contrôlé par plusieurs
-agents IA, avec vos abonnements existants et sans dépense supplémentaire.
+Application Windows pour piloter un projet, préparer et réaliser des interventions testées et contrôlées
+par des agents IA, ou utiliser directement des outils de diagnostic et d'opération. Elle exploite
+les ressources locales, gratuites et les abonnements que vous autorisez, sans dépense supplémentaire
+autorisée par défaut. Une livraison n'est pas déclarée validée lorsque les preuves exigées manquent.
 
 ## Démarrer
 1. Lancez l'installateur `AI-Coordinator-…-Installation.exe`, puis ouvrez **AI Coordinator** depuis le Bureau.
-   Git doit être installé. Pour le développement : `Lancer AI Coordinator.cmd` ou `installer.ps1`.
-2. Dans **Agents IA**, vérifiez qu'un agent avancé est disponible. Claude : `claude auth login`.
-   Codex : connexion dans l'application Codex.
-3. Dans **Projet**, cliquez sur **Ajouter** : importez un dossier existant, avec ou sans Git, ou créez un projet en choisissant le type de résultat (logiciel, livrable ou opération réelle).
+   Git est nécessaire aux interventions de développement utilisant un dépôt, pas à la définition de tout projet.
+   Pour le développement d’AI Coordinator : `Lancer AI Coordinator.cmd` ou `installer.ps1`.
+2. Dans **Agents IA**, vérifiez les ressources autorisées disponibles. Claude : `claude auth login` ;
+   Codex : connexion dans l'application Codex. Un contrôle avancé indépendant reste exigé pour les travaux
+   standards, complexes ou sensibles ; une réparation simple, bornée et prouvée peut suivre le contrôle limité prévu, avec réserve.
+   Si le niveau requis manque, le résultat reste consultable mais suspendu avant livraison.
+3. Dans **Projet**, cliquez sur **Ajouter** : importez le dossier exact du projet existant, avec ou sans Git,
+   ou créez un projet selon le type de résultat (logiciel, livrable ou opération réelle).
+   Évitez un dossier parent contenant des projets distincts, clés ou sauvegardes.
 4. Décrivez le résultat attendu pour préparer une intervention à confirmer. Les outils rapides ouvrent directement leurs écrans et leurs résultats, sans créer de mission automatique.
    Pour faire contrôler puis livrer un travail déjà fait dans une branche Git, écrivez « Reprends la branche … ».
 5. Suivez les interventions dans **Missions** et les étapes, preuves et travaux restants dans **Structure**. **Outils** réunit les outils du projet et la veille.
 6. Dans **Gérer**, déclarez le projet terminé pour sa version actuelle, avec son résultat et ses réserves éventuelles. Archivez-le sans supprimer ses fichiers ni ses historiques ; retrouvez-le dans **Archives** et rouvrez-le pour une évolution ultérieure.
 
-Votre projet ne change pas avant la livraison : le résultat arrive dans une branche séparée, ou reste en
-attente de votre accord si le projet n'utilise pas Git.
+Pour une intervention de développement, le travail reste dans une copie isolée ; la livraison et
+l'intégration dans le projet de référence sont distinctes. Les réserves ou preuves manquantes sont
+visibles avant la décision. Les outils directs ont leur propre périmètre et annoncent ou prévisualisent
+les opérations qui nécessitent un accord avant action.
+
+L'avancement distingue les étapes déclarées dans vos documents, les preuves réelles, les travaux à
+réaliser, à vérifier, à clarifier ou bloqués. Un pourcentage n'est affiché que si le périmètre recensé
+est complet. Voir [état de qualification et preuves](docs/VALIDATION_V1.md) pour les limites mesurées.
 
 ## Documentation
 [Coordination](docs/COORDINATION.md) · [Connexions aux agents](docs/CONNEXIONS_AGENTS.md) ·
