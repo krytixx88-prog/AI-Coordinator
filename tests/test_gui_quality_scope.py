@@ -180,3 +180,36 @@ def test_two_checkouts_keep_independent_measures_even_with_same_project_id():
     assert check_finding(CoordinationService.checks(service, "P", root_b))["etat"] == CRITICAL
     assert check_finding(CoordinationService.checks(service, "P", "/new"))["etat"] == UNKNOWN
     assert check_finding(CoordinationService.checks(service, "P", root_a))["etat"] == FINE
+
+
+def test_measured_checkout_keeps_proof_and_does_not_replace_a_newer_command():
+    key = CoordinationService._measurement_key
+    measured, saved = {}, [[ARGS[0], ARGS[1]]]
+    newer = ["pytest", "test_new.py"]
+
+    def engine_measure(root, parsed, stop, watch):
+        if root == "/a":
+            # A choice saved while the original test is running must take priority.
+            saved[:] = [newer]
+        return measure([RESULT | {"argv": parsed[0], "command": " ".join(parsed[0])}])
+
+    def remember(project, commands, personal):
+        saved[:] = commands
+
+    service = NS(parse_commands=CoordinationService.parse_commands,
+                 _measurement_key=key,
+                 _measurement_root=CoordinationService._measurement_root,
+                 _measurement_commands=CoordinationService._measurement_commands,
+                 _reflection=NS(clear=lambda:None), refresh_history=lambda root:None,
+                 _personnelle=lambda *a:True, _saved_commands=lambda project:([list(x) for x in saved], True),
+                 engine=NS(measure=engine_measure), _remember=remember,
+                 _save=lambda name, k, value: measured.__setitem__(k, value),
+                 _read=lambda name: measured if name == "mesures.json" else {},
+                 version=lambda root:(SHA, "dev"), commands=lambda *a:" ".join(saved[0]))
+    CoordinationService.measure_tests(service, "P", "/a", "pytest test_a.py")
+    assert saved == [newer]
+    assert check_finding(CoordinationService.checks(service, "P", "/a"))["etat"] == STALE
+    CoordinationService.measure_tests(service, "P", "/b", "pytest test_new.py")
+    assert check_finding(CoordinationService.checks(service, "P", "/b"))["etat"] == FINE
+    assert measured[key("P", "/a")]["requested_commands"] == [ARGS]
+    assert measured[key("P", "/b")]["requested_commands"] == [newer]
