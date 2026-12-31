@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -20,7 +21,7 @@ from .scoping_view import sans_balises
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import jauge, quotas
+from ..widgets.facts import aide_pedagogique, jauge, quotas
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 
@@ -56,30 +57,35 @@ class AgentsView(QWidget):
         title.setProperty("role", "pageTitle")
         head.addWidget(title, 1)
         layout.addLayout(head)
-        line = QHBoxLayout()
-        line.addWidget(QLabel("Coordinateur principal"))
+        self.policy_grid = QGridLayout()
+        self.policy_grid.setHorizontalSpacing(12)
+        self.policy_grid.setVerticalSpacing(8)
+        self.coordinator_label = QLabel("Coordinateur principal")
         self.coordinator = QComboBox()
         self.coordinator.setToolTip("L'IA qui réfléchit à vos demandes et répartit le travail. "
                                     "« Automatique » choisit la meilleure disponible.")
         # Le thème fixe une largeur minimale qui l'emporte sur setMinimumWidth.
-        self.coordinator.setStyleSheet("QComboBox { min-width: 360px; }")
+        self.coordinator.setStyleSheet("QComboBox { min-width: 280px; }")
+        self.coordinator.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.coordinator.setMinimumContentsLength(24)
         self.coordinator.activated.connect(self._coordinateur)
-        line.addWidget(self.coordinator)
-        line.addSpacing(16)
-        line.addWidget(QLabel("Arrêt des abonnements à"))
+        self.seuil_label = QLabel("Arrêt des abonnements à")
         self.seuil = QComboBox()
         for libelle, valeur in (("Aucun seuil", None), ("50 % utilisés", 0.5), ("70 % utilisés", 0.7), ("90 % utilisés", 0.9)):
             self.seuil.addItem(libelle, valeur)
         self.seuil.setToolTip("Au-delà, plus aucun appel à cet abonnement : une autre IA autorisée prend le relais, sinon le "
                               "travail attend. Une consommation non communiquée n'est jamais devinée.")
         self.seuil.activated.connect(self._seuiller)
-        line.addWidget(self.seuil)
-        line.addStretch()
-        layout.addLayout(line)
+        self._policy_wide = None
+        self._arrange_policy(False)
+        layout.addLayout(self.policy_grid)
         self.message = QLabel("")
         self.message.setProperty("role", "muted")
         self.message.setWordWrap(True)
         layout.addLayout(beside(self.message, self._runner))
+        layout.addWidget(aide_pedagogique("Comprendre les quotas et le relais",
+                                        "Si un abonnement atteint votre seuil, une autre IA adaptée et autorisée peut prendre le relais. Sans solution autorisée, le travail attend ; aucune consommation inconnue n'est inventée.",
+                                        ouverte=False))
         self.zone = QScrollArea()
         self.zone.setWidgetResizable(True)
         self.zone.setFrameShape(QFrame.Shape.NoFrame)
@@ -105,6 +111,29 @@ class AgentsView(QWidget):
             self.refresh_btn.setEnabled(False)
             self.diagnostic.hide()
             self.coordinator.setEnabled(False)
+
+    def _arrange_policy(self, wide: bool) -> None:
+        if wide == self._policy_wide:
+            return
+        self._policy_wide = wide
+        for widget in (self.coordinator_label, self.coordinator, self.seuil_label, self.seuil):
+            self.policy_grid.removeWidget(widget)
+        for column in range(4):
+            self.policy_grid.setColumnStretch(column, 0)
+        self.policy_grid.addWidget(self.coordinator_label, 0, 0)
+        self.policy_grid.addWidget(self.coordinator, 0, 1)
+        self.policy_grid.addWidget(self.seuil_label, 0 if wide else 1, 2 if wide else 0)
+        self.policy_grid.addWidget(self.seuil, 0 if wide else 1, 3 if wide else 1)
+        self.policy_grid.setColumnStretch(1, 1)
+        if wide:
+            self.policy_grid.setColumnStretch(3, 1)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_policy_wide"):
+            widths = sum(w.minimumSizeHint().width() for w in (
+                self.coordinator_label, self.coordinator, self.seuil_label, self.seuil))
+            self._arrange_policy(event.size().width() >= max(860, widths + 76))
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)

@@ -27,7 +27,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.health_row import HealthRow
 from pathlib import Path
 from ..workers import TaskRunner
-from ..widgets.facts import TEINTES, longueur, poser_etat
+from ..widgets.facts import TEINTES, aide_pedagogique, longueur, poser_etat
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse
 
@@ -327,6 +327,10 @@ class DashboardView(QWidget):
             self.action_buttons[action.id] = button
         self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)))
         actions.addWidget(self.actions_grid)
+        actions.addWidget(aide_pedagogique(
+            "Préparer une action sans lancer",
+            "Un clic sur une carte lance le cadrage. Pour modifier la demande avant l’envoi, ouvrez le menu de la carte (clic droit ou touche Menu) et choisissez « Préparer sans lancer ».",
+            ouverte=False))
         body.addWidget(self.actions_box)
 
         self.mission_box, self.progress_box = Progress("missions"), Progress("structure")

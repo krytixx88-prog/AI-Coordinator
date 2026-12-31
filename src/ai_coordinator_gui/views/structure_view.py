@@ -375,7 +375,7 @@ class StructureView(QWidget):
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         foot = QHBoxLayout()
-        self.phases, self.steps = label("", "subtitle", wrap=False), label("", "subtitle", wrap=False)
+        self.phases, self.steps = label("", "subtitle"), label("", "subtitle")
         foot.addWidget(self.phases, 1)
         foot.addWidget(self.steps)
         card.addWidget(self.progress)
@@ -393,6 +393,7 @@ class StructureView(QWidget):
         card.addWidget(self.ecarts)
         # Ce qui revient d'une mission à l'autre dans ce projet : cité, et retirable.
         self.lecons = DisclosureRow("Enseignements des missions")
+        self.lecons.hide()
         card.addWidget(self.lecons)
         layout.addWidget(self.summary)
 
@@ -442,7 +443,7 @@ class StructureView(QWidget):
         layout.addWidget(
             aide_pedagogique(
                 "Comment lire la structure",
-                "Distingue ce qui est simplement d?clar? dans vos documents de ce qui est r?ellement prouv? par des tests. S?lectionnez un ?l?ment ? gauche pour inspecter ses preuves.",
+                "Distinguez ce qui est déclaré dans vos documents de ce qui est réellement prouvé par les vérifications. Sélectionnez un élément à gauche pour consulter ses preuves.",
             )
         )
         layout.addWidget(self.content, 1)
@@ -482,6 +483,7 @@ class StructureView(QWidget):
             self.figure.setText(plural(av["total"], "étape") + " répertoriée" + "s" * (av["total"] > 1))
             self.bar.setVisible(False)
         else:
+            self.progress.setText("Avancement du projet")
             self.figure.setText("Inconnu")
             self.bar.setVisible(False)
         settled = sum(node["state"] in RENSEIGNEES for node in data["nodes"])      # par l'état, jamais par la couleur

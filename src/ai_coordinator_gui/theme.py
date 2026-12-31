@@ -35,6 +35,11 @@ PALETTE = {
     "accent_hover": "#A8C7EC",
     "accent_pressed": "#789FCE",
     "accent_soft": "#2C3A4C",
+    # Cyan réservé à l'aide contextualisée QF9 (jamais un état ni une action principale).
+    "help_bg": "#1E2A32",
+    "help_border": "#355263",
+    "help_accent": "#89C8E6",
+    "help_text": "#B8C7D4",
     # États sobres — palette sémantique commune (PILOTAGE_INTELLIGENT, section 3)
     "status_ok": "#78C6A0",
     "status_alert": "#E47878",

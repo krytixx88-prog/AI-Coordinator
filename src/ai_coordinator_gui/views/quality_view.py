@@ -28,7 +28,7 @@ from ..models import ProjectLiveSnapshot, ReportSummary
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import constat, text as fait
+from ..widgets.facts import aide_pedagogique, constat, text as fait
 from ..widgets.status_badge import StatusBadge
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -74,6 +74,9 @@ class QualityView(QWidget):
         self.status_badge = StatusBadge("unknown")
         header.addWidget(self.status_badge)
         layout.addLayout(header)
+        layout.addWidget(aide_pedagogique("Comprendre les vérifications",
+                                        "Un test réussi prouve ce qu’il a contrôlé sur la version testée. Une vérification non exécutée ou une version ancienne ne démontre pas la conformité actuelle.",
+                                        ouverte=False))
 
         # Bandeau de suspension (visible uniquement sur pause réelle)
         self.suspend_banner = QFrame()

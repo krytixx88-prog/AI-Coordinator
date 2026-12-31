@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMes
 
 from ..theme import PALETTE
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import chiffres, vider
+from ..widgets.facts import aide_pedagogique, chiffres, vider
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 from .scoping_view import sans_balises
@@ -87,15 +87,29 @@ class CatalogView(QWidget):
         self._presence = QTimer(self)   # une installation se finit dans sa fenêtre : la page le voit d'elle-même
         self._presence.setInterval(3000)
         self._presence.timeout.connect(self._guetter)
-        layout = QVBoxLayout(self)
+        # À petite hauteur, les widgets conservent leurs tailles lisibles ; la page défile
+        # au lieu de laisser la table, le conseil et les commandes se chevaucher.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        page_zone = QScrollArea()
+        page_zone.setWidgetResizable(True)
+        page_zone.setFrameShape(QScrollArea.Shape.NoFrame)
+        page_zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        canvas = QWidget()
+        layout = QVBoxLayout(canvas)
         layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(12)
+        page_zone.setWidget(canvas)
+        outer.addWidget(page_zone)
         title = QLabel("Outils")
         title.setProperty("role", "pageTitle")
         layout.addWidget(title)
         intro = _label("Le coordinateur dit ce qui sert à ce projet et pourquoi ; vous décidez.")
         intro.setToolTip("Un outil autorisé et présent est lancé quand une mission modifie des fichiers qu'il sait contrôler.")
         layout.addWidget(intro)
+        layout.addWidget(aide_pedagogique("Comprendre l’état d’un outil",
+                                        "Un outil pertinent n’est pas nécessairement installé ou autorisé. Les essais servent à prouver son utilité sur une copie de votre projet.",
+                                        ouverte=False))
         self.status = _label()
         layout.addLayout(beside(self.status, self._runner))
         self.tree = _tree(["Outil", "Pour ce projet", "Votre décision", "Sur ce PC", "Rôle"], [170, 120, 110, 110])
@@ -122,6 +136,7 @@ class CatalogView(QWidget):
         zone.setWidgetResizable(True)
         zone.setFrameShape(QScrollArea.Shape.NoFrame)
         zone.setWidget(self.details)
+        zone.setMinimumHeight(96)
         layout.addWidget(zone, 2)
 
         self.comment = QLineEdit()

@@ -242,6 +242,7 @@ class ScopingView(QWidget):
         self._debut = 0
         self._sujet = self._activity = self._echec = self._envoye = self._suite = ""
         self._annulee = False
+        self._aides: dict[str, bool] = {}
         self._choix: dict[int, str] = {}
         self._boutons_choix: dict[int, dict[str, QPushButton]] = {}
         self._notes: dict[int, QLabel] = {}
@@ -598,8 +599,9 @@ class ScopingView(QWidget):
         column.addWidget(prevu)
         column.addWidget(
             aide_pedagogique(
-                "Ex?cution isol?e et r?versible",
-                "Le coordinateur a analys? le projet en lecture seule. Au lancement, une branche d?di?e est cr??e : vos fichiers actuels et la branche principale restent intacts.",
+                "Exécution isolée et réversible",
+                "Le coordinateur a analysé le projet en lecture seule. Au lancement, une branche dédiée est créée : vos fichiers actuels et la branche principale restent intacts.",
+                memoire=self._aides,
             )
         )
         risks = payload.get("risks") or []

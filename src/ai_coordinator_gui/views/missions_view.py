@@ -26,7 +26,7 @@ from ..services.coordination import CoordinationService
 from ..theme import PALETTE, etat_etape, presentation, sens_situation
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import TEINTES, Synthese, chiffres, constat, pastille, poser_etat, text as fait, vider
+from ..widgets.facts import TEINTES, Synthese, aide_pedagogique, chiffres, constat, pastille, poser_etat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..workers import TaskRunner, apart
@@ -271,6 +271,9 @@ class MissionsView(QWidget):
         self.heading = label("", "subtitle")
         layout.addWidget(self.heading)
         layout.addWidget(label("Pilotage des missions", "pageTitle"))
+        layout.addWidget(aide_pedagogique("Comprendre la livraison et l’intégration",
+                                        "Une mission livrée a un résultat disponible, mais il n’est pas forcément dans votre projet. L’intégration est distincte et reste soumise aux contrôles et accords prévus.",
+                                        ouverte=False))
 
         self.numbers = QWidget()
         numbers = QHBoxLayout(self.numbers)
