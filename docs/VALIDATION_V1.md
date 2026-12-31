@@ -737,3 +737,19 @@ inventée, et la citation ne prouve pas une lecture exhaustive.
 contre-exemples de références contradictoires. Le rapport réel antérieur
 reste inchangé ; cette correction sera à démontrer lors d'un nouveau
 cadrage utile, pas en répétant inutilement la mission de recette.
+
+### Recette globale standard du candidat dd5793d (31/12/2026, 18h20)
+
+2 410 tests réussis, 3 échecs, 1 ignoré, 9 sous-tests réussis
+(1 500,74 s). Deux causes identifiées : un lot déjà transcrit exactement
+dans les consignes du plan était répété dans les lots confirmés ; une
+nouvelle possibilité de réparation mécanique accédait aux exigences
+d'un cadrage absent/incomplet avant de vérifier ce prérequis. Le
+correctif déduplique uniquement la reproduction verbatim et conserve
+au contraire le texte exact séparé si le plan reformule ou cite le lot
+avec ajout. Un contrat absent ou mal formé interdit la réparation
+anticipée : le parcours ordinaire reste appliqué, sans nouveau droit
+ni dégradation du contrôle avancé. Les trois échecs historiques ont
+passé le recontrôle ciblé. Six contre-exemples de contrats invalides et
+un cas avec véritable planification simulée complètent les tests.
+Contrôle élargi en cours sur la branche regroupant les correctifs.

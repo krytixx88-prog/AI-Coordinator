@@ -1470,3 +1470,27 @@ def test_required_review_unavailable_keeps_provisional_report_without_delivery(w
     assert 'Branche de travail privée (non livrée)' in report and 'Branche livrée' not in report
     assert 'calc.py' in report
     assert sh(world.root, 'rev-parse', 'HEAD') == before
+
+
+def test_reformulated_plan_retains_exact_confirmed_lot(world):
+    prompts = []
+    def build(cwd, prompt):
+        data, _ = json.JSONDecoder().raw_decode(prompt.split('\n\n--- DONNÉES ---\n', 1)[1])
+        prompts.append(data)
+        if 'calc.py' in data['etape']['files']:
+            good(cwd, prompt)
+        if 'notes.md' in data['etape']['files']:
+            (cwd / 'notes.md').write_text('add additionne.\n', encoding='utf-8')
+    # A model's plan contains the original as a quote, but adds its own
+    # instruction: the immutable contract must still appear separately.
+    planned = "Réécrire add. Source citée : " + LOT
+    dev = Scripted('dev', build=build, plan=[step(0, instructions=planned),
+                    step(1, files=('notes.md',), depends=(0,), instructions='Documenter add.')])
+    other = Scripted('reviewer')
+    chain, run_id = world(dev, other, lots=(LOT, OTHER))
+    assert chain.execute(run_id) == 'delivered'
+    assert 'plan' in dev.calls
+    data = prompts[0]
+    assert LOT in data['lots_confirmes']
+    assert planned in data['etape']['instructions']
+    assert data['demande'] == 'idée'

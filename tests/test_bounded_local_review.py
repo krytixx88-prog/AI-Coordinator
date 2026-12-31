@@ -314,3 +314,15 @@ def test_structured_local_compaction_does_not_truncate_essential_contract(tmp_pa
     prompt='Règles\n\n--- DONNÉES ---\n'+json.dumps({'demande':'x'*9000})
     with pytest.raises(AgentError,match='essentielles'):
         _compact_prompt_for_local(tmp_path,prompt,4000)
+
+
+@pytest.mark.parametrize('payload', [{}, {'requirements': []}, {'acceptance': ['x']},
+                                     {'requirements': None, 'acceptance': ['x']},
+                                     {'requirements': [None], 'acceptance': ['x']},
+                                     {'requirements': [], 'acceptance': 'x'}])
+def test_mechanical_repair_refuses_missing_or_malformed_contract(scenario, payload):
+    chain, run, makers, git = scenario
+    run['baseline'] = [dict(command='pytest', status='passed', code=0, output='1 passed in 0.02s')]
+    run['tests']['results'] = [dict(command='pytest', status='failed', code=1, output='1 failed in 0.01s', failed=['test_add'])]
+    chain._repo = lambda _: pytest.fail('Aucune réparation autorisée sans contrat lisible')
+    assert chain._mechanical_repair_scope(run, payload) == ((), None)

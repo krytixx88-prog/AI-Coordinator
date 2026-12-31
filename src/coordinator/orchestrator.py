@@ -294,7 +294,8 @@ du code existant. Limite-toi aux fichiers prévus sauf nécessité, que tu expli
 Fais seulement `etape` ; le cadrage décrit toute la mission : applique ce qu'il dit de cette étape et ses règles
 générales. cadrage.decisions : choix de l'utilisateur, qui priment sur toute autre phrase du cadrage.
 La demande originale contient les exigences exactes, notamment exemples, cas limites et interdictions de
-dépendances. Si une consigne de planification les reformule mal, respecte l'exigence originale, et
+dépendances. lots_confirmes reprend le texte des lots validés sauf lorsqu'il figure déjà intégralement
+dans etape.instructions. Si la planification les reformule mal, respecte l'exigence originale, et
 ne produis pas de tests qui entérinent une erreur de reformulation.
 Deux sources du projet se contredisent : si une preuve citable (code, historique, essai daté) les
 départage et que le périmètre le permet, corrige celle qui a tort en citant la preuve ; sinon ne
@@ -3411,7 +3412,11 @@ class Orchestrator:
         # A plan is an allocation of the approved work, not a rewrite of the
         # user's requirements. Retain the exact source for the allocated lots.
         assigned = {spec['lot'], *spec.get('with', ())}
-        exact = [payload['lots'][i] for i in sorted(assigned) if 0 <= i < len(payload['lots'])]
+        plan_texts = {item['lot']: item['instructions'] for item in run['plan']}
+        exact = [payload['lots'][i] for i in sorted(assigned) if 0 <= i < len(payload['lots'])
+                 and not (plan_texts.get(i) == payload['lots'][i] and payload['lots'][i] in spec['instructions'])]
+        # A lot copied verbatim into the allocated step already carries its
+        # whole approved text. Only reformulated/omitted lots need repeating.
         rules = BUILD_RULES if spec['changes_files'] else ANALYSIS_RULES
         prompt = rules + self._brief(brief, demande=self._wish(run), lots_confirmes=exact, etape=spec, etapes_terminees=notes)
         # Leave room for local formatting. A reminder must not displace task instructions.
@@ -4450,7 +4455,13 @@ class Orchestrator:
         failed = [r for r in checked.get('results', []) if r.get('status') != 'passed']
         if not failed:
             return (), None
-        if (run.get('corrections', 0) >= MAX_CORRECTIONS or adopted(payload) or not run.get('plan') or len(run['plan']) > 5
+        # A legacy, incomplete or unreadable framing does not authorize an
+        # early repair. Let the ordinary review/refusal path handle it.
+        if (not isinstance(payload, dict) or any(
+                not isinstance(payload.get(key), list) or any(not isinstance(v, str) for v in payload[key])
+                for key in ('requirements', 'acceptance'))):
+            return (), None
+        if (run.get('corrections', 0) >= MAX_CORRECTIONS or not run.get('plan') or len(run['plan']) > 5 or adopted(payload)
                 or checked.get('commit') != run['head_sha']
                 or _plan_floor(run, tested=True) >= ADVANCED
                 or SENSITIVE.search(self._wish(run) + ' ' + ' '.join(payload['acceptance']))
