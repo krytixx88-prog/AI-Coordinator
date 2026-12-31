@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N72 : D65, invalider une reprise documentaire lorsque le référentiel approuvé évolue
+
+- Cinq contre-exemples : décision approuvée ailleurs avec documents identiques, proposition partielle devenue périmée, manifeste parent réutilisé à tort pour un descendant corrigé sans son propre manifeste (en attente ou approuvé), ancien manifeste sans preuve du référentiel. Fingerprint des décisions approuvées externes au cadrage, enregistré avec le manifeste et revalidé avant cache complet/partiel ; l'approbation du cadrage lui-même et une autre proposition encore en attente ne déclenchent pas de relecture. Le manifeste ne certifie que son cadrage exact ; les sources approuvées encore valides restent réutilisables pour un nouveau cadrage si les décisions ont évolué. Aucun changement de G3 ou de politique.
+- **6/6 ciblés** (1 avant), **254 identifiants comparés**, 246→251 réussites, 8→3 échecs Linux natifs identiques, zéro autre divergence. Fixture historique positive munie de la preuve de référence qu'elle représentait ; assertions intactes. Contrôles simulés, zéro appel fournisseur. Témoin utilisateur figé de 127 énoncés toujours non disponible dans ce banc.
+
 ## Nuit 31 décembre — lot P0-N71 : S4, regroupement des diagnostics CI prouvés sans attribution de cause hasardeuse
 
 - Les résultats structurés nommaient les tests en échec mais pas leurs diagnostics communs. Consolider par empreinte exacte du type, issue et message JUnit concordant avec l'exécution ; ne pas recopier le message brut, ne pas regrouper les cas sans diagnostic ou d'issues différentes, préserver les observations partielles sans les certifier. L'empreinte atteste une ressemblance de diagnostic, **pas** une cause racine ni une autorisation de correction automatique. Aucun changement de workflow/configuration ni de droits.

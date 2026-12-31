@@ -307,6 +307,21 @@ class CoordinationService(CoordinationReportsMixin):
         return hashlib.sha256("\0".join((framing.RULES, framing.SNAPSHOT_RULES, method.RULES, method.TAKEOVER,
                                          workspace.RESUME.request)).encode()).hexdigest()[:16]
 
+    @staticmethod
+    def _empreinte_reference(rows: list, hors: str) -> str | None:
+        """Approved decisions are immutable; the draft's own approval is not new external context."""
+        import hashlib
+        import json
+
+        if not isinstance(rows, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in rows):
+            return None
+        ids = [f["id"] for f in rows]
+        if len(set(ids)) != len(ids):
+            return None
+        approuves = [(f["id"], f.get("decided_at")) for f in rows
+                     if f["id"] != hors and f.get("decision") == "approved"]
+        return hashlib.sha256(json.dumps(approuves, ensure_ascii=False).encode()).hexdigest()
+
     def _ecrire_manifeste(self, project_id: str, sources: dict,
                           inventaire: dict | None = None, cadrage: str = "",
                           releve: list[str] = (), releve_incomplet: list[str] = (),
@@ -314,28 +329,33 @@ class CoordinationService(CoordinationReportsMixin):
         from agents import keep
 
         try:
+            reference = self._empreinte_reference(self.store.framings(project_id), cadrage)
+        except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
+            reference = None   # the sources remain useful, but a complete cache hit is not established
+        try:
             keep(self._manifeste_path(project_id), {
                 "sources": sources, "sources_version": 2, "inventaire": inventaire or sources, "cadrage": cadrage,
+                "reference_stamp": reference,
                 "releve": list(releve), "releve_incomplet": list(releve_incomplet),
                 "releve_omis": list(releve_omis), "contrat": self._contrat(), "date": time.time()})
         except OSError:
             pass   # noté dans la télémétrie : la prochaine reprise relira tout, rien n'est perdu
 
     def _reprise(self, project_id: str) -> tuple[dict, dict] | None:
-        """(manifeste, cadrage) de la dernière reprise, dans sa version la plus récente."""
+        """(manifest, draft) with exact lineage; a child's proof cannot come from its parent."""
         manifeste = self._lire_manifeste(project_id)
         if not manifeste or manifeste.get("contrat") != self._contrat():
             return None
         rows = self.store.framings(project_id)
-        found = next((f for f in rows if f["id"] == manifeste.get("cadrage")), None)
-        while found is not None:
-            suite = next((f for f in rows if f["parent_id"] == found["id"]), None)
-            if suite is None:
-                break
-            found = suite
-        if found is None or found["decision"] in ("rejected", "correction"):
+        reference = self._empreinte_reference(rows, manifeste.get("cadrage"))
+        if reference is None:
             return None
-        return manifeste, found
+        found = next((f for f in rows if f["id"] == manifeste.get("cadrage")), None)
+        if (found is None or found["decision"] in ("rejected", "correction")
+                or any(f.get("parent_id") == found["id"] for f in rows)):
+            return None     # a newer revision needs its own manifest, including after interrupted saving
+        stable = bool(manifeste.get("reference_stamp")) and manifeste["reference_stamp"] == reference
+        return {**manifeste, "_reference_inchangee": stable}, found
 
     def _documents_changes(self, project_id: str, root: str) -> int:
         """Documents modifiés depuis la dernière reprise, y compris par une mission intégrée."""
@@ -355,7 +375,7 @@ class CoordinationService(CoordinationReportsMixin):
         from framing_sources import etat_sources
 
         reprise = self._reprise(project_id)
-        if (reprise is None or reprise[1]["payload"].get("missing_sources")
+        if (reprise is None or not reprise[0].get("_reference_inchangee") or reprise[1]["payload"].get("missing_sources")
                 or reprise[0].get("releve_incomplet") or reprise[0].get("releve_omis")
                 or any(str(n).startswith(("Relevé incomplet", "Oublié par l'analyse"))
                        for n in reprise[1]["payload"].get("assumptions", ()))):
@@ -383,7 +403,7 @@ class CoordinationService(CoordinationReportsMixin):
 
         manifeste, cadrage = reprise
         incomplets = manifeste.get("releve_incomplet")
-        if (not incomplets or manifeste.get("releve_omis")
+        if (not manifeste.get("_reference_inchangee") or not incomplets or manifeste.get("releve_omis")
                 or ("releve_omis" not in manifeste and any(str(n).startswith("Oublié par l'analyse")
                     for n in cadrage["payload"].get("assumptions", ())))
                 or not self._meme_demande_reprise(cadrage, idea, gratuit)

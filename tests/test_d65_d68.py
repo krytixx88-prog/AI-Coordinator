@@ -228,7 +228,7 @@ def test_d65_incomplete_reprise_is_not_reused_as_unchanged(monkeypatch):
     import framing_sources
     monkeypatch.setattr(framing_sources, 'etat_sources', lambda *_: {'inchange': True})
     row = {'id': 'draft', 'payload': {'missing_sources': ['rev:b.md : lot 2 non analysé']}}
-    service._reprise = lambda *_: ({'inventaire': {'a.md': 'oid'}}, row)
+    service._reprise = lambda *_: ({'inventaire': {'a.md': 'oid'}, '_reference_inchangee': True}, row)
     assert service.reprise_inchangee('p', 'repo') is None
     row['payload']['missing_sources'] = []
     assert service.reprise_inchangee('p', 'repo') is row
@@ -1186,3 +1186,67 @@ def test_d65_incompatible_exclusion_reasons_do_not_count_as_coverage():
     said = '\n'.join(notes_releve(['route | écarter | R1 | Déjà couvert',
                                     'route | écarter | R1 | Hors périmètre'], releve))
     assert '1 oubliée' in said and 'contradictoire' in said
+
+
+def _reprise_cache_service(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import framing_sources
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    service.data_dir = tmp_path
+    service._contrat = lambda: 'contract'
+    rows = [
+        {'id': 'decision', 'parent_id': None, 'decision': 'approved', 'payload': {}},
+        {'id': 'draft', 'parent_id': None, 'decision': None, 'payload': {'missing_sources': []}},
+    ]
+    service.store = SimpleNamespace(framings=lambda _project: rows)
+    service._ecrire_manifeste('p', {'a.md': 'oid'}, cadrage='draft')
+    monkeypatch.setattr(framing_sources, 'etat_sources', lambda *_: {'inchange': True})
+    return service, rows
+
+
+def test_d65_approved_ref_change_invalidates_cached_reprise_even_if_documents_same(tmp_path, monkeypatch):
+    service, rows = _reprise_cache_service(tmp_path, monkeypatch)
+    assert service.reprise_inchangee('p', 'repo') is rows[1]
+    rows.append({'id': 'new-decision', 'parent_id': None, 'decision': 'approved', 'payload': {}})
+    assert service.reprise_inchangee('p', 'repo') is None
+
+
+def test_d65_pending_unrelated_draft_and_own_approval_do_not_invalidate_reference(tmp_path, monkeypatch):
+    service, rows = _reprise_cache_service(tmp_path, monkeypatch)
+    rows.append({'id': 'unrelated', 'parent_id': None, 'decision': None, 'payload': {}})
+    rows[1]['decision'] = 'approved'
+    assert service.reprise_inchangee('p', 'repo') is rows[1]
+
+
+@pytest.mark.parametrize('decision', [None, 'approved'])
+def test_d65_manifest_of_parent_cannot_certify_unrecorded_corrected_child(tmp_path, monkeypatch, decision):
+    service, rows = _reprise_cache_service(tmp_path, monkeypatch)
+    rows[1]['decision'] = 'correction'
+    rows.append({'id': 'child', 'parent_id': 'draft', 'decision': decision, 'payload': {'missing_sources': []}})
+    assert service.reprise_inchangee('p', 'repo') is None
+    service._ecrire_manifeste('p', {'a.md': 'oid'}, cadrage='child')
+    assert service.reprise_inchangee('p', 'repo') is rows[2]
+
+
+def test_d65_partial_reprise_does_not_ignore_changed_approved_reference(tmp_path, monkeypatch):
+    import framing_sources
+    import reflection
+    service, rows = _reprise_cache_service(tmp_path, monkeypatch)
+    rows[1].update(idea='Reprendre', gratuit='')
+    service._ecrire_manifeste('p', {'a.md': 'oid'}, cadrage='draft', releve=['old'], releve_incomplet=['a.md'])
+    monkeypatch.setattr(framing_sources, 'etat_sources', lambda *_: {'inchange': True, 'revision': 'rev'})
+    monkeypatch.setattr(framing_sources, 'relever', lambda *_args, **_kw: {'revision': 'rev', 'elements': {}, 'laisses': ['a.md'], 'empreintes': ['old']})
+    monkeypatch.setattr(reflection, 'head', lambda _: 'rev')
+    service._exigences_a_lire = lambda *_: []
+    assert service._reprise_partielle('p', 'repo', 'Reprendre', '', service._reprise('p'))[1]
+    rows.append({'id': 'new-decision', 'parent_id': None, 'decision': 'approved', 'payload': {}})
+    assert not service._reprise_partielle('p', 'repo', 'Reprendre', '', service._reprise('p'))[1]
+
+
+def test_d65_legacy_manifest_without_reference_stamp_does_not_certify_unchanged(tmp_path, monkeypatch):
+    service, rows = _reprise_cache_service(tmp_path, monkeypatch)
+    from agents import keep
+    manifest = service._lire_manifeste('p')
+    manifest.pop('reference_stamp', None)
+    keep(service._manifeste_path('p'), manifest)
+    assert service.reprise_inchangee('p', 'repo') is None
