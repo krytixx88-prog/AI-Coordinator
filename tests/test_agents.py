@@ -327,8 +327,10 @@ def test_ollama_discovers_models_and_transmits_bounded_local_context(monkeypatch
     ('AI provider timed out', {}, 'timeout'),
     ('AI provider response too large', {}, 'output_limit')])
 def test_ollama_preserves_provider_error_types_and_deadlines(monkeypatch, message, headers, kind):
+    refused_at = []
     class FailedProvider:
         def __call__(self, *args):
+            refused_at.append(time.time())
             raise ai_provider.ProviderError(message, **headers)
 
         def structured(self, *args):
@@ -341,7 +343,8 @@ def test_ollama_preserves_provider_error_types_and_deadlines(monkeypatch, messag
         OllamaAgent('model')._run('prompt', '.', 'read', None, 10, None)
     assert caught.value.kind == kind
     if kind == 'quota':
-        assert caught.value.reset_at == pytest.approx(before + 30, abs=1)
+        assert caught.value.reset_at == pytest.approx(refused_at[0] + 30, abs=1)
+        assert before + 30 <= caught.value.reset_at <= time.time() + 30
 
 
 def test_process_input_output_and_cancel():
@@ -598,3 +601,15 @@ def test_the_computer_stays_awake_only_while_a_tool_works():
     with Awake():
         assert asked()
     assert not asked()
+
+
+
+def test_ollama_reads_file_before_sentence_dot_and_windows_separator(tmp_path):
+    from agents import OllamaAgent
+    (tmp_path / "calc.py").write_text("return a - b", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "other.py").write_text("return a + b", encoding="utf-8")
+    context = OllamaAgent._bounded_context(tmp_path, r"Lis calc.py. Ensuite lis src\other.py.")
+    assert "return a - b" in context and "return a + b" in context
+    assert context.index("calc.py") < context.index("src/other.py")
+    assert "return a - b" not in OllamaAgent._bounded_context(tmp_path, "Lis calc.py.bak.")

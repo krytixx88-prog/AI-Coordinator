@@ -69,3 +69,29 @@ def replace_bytes(path, expected, data):
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+
+def create_bytes(path, data):
+    """Publish an entirely staged new file without ever replacing an existing target.
+
+    A hard link is an atomic, exclusive creation on the same filesystem; an unsupported
+    filesystem fails closed. The caller owns an isolated workspace.
+    """
+    path = Path(path)
+    if os.path.lexists(path):
+        raise TargetChanged("Le fichier à créer existe déjà")
+    fd, name = tempfile.mkstemp(prefix=".aic-create-", suffix=".tmp", dir=path.parent)
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        if temporary.write_bytes(data) != len(data):
+            raise OSError("Écriture partielle de la création")
+        with temporary.open("r+b") as out:
+            os.fsync(out.fileno())
+        try:
+            os.link(temporary, path)
+        except FileExistsError as exc:
+            raise TargetChanged("Le fichier à créer existe déjà") from exc
+    finally:
+        temporary.unlink(missing_ok=True)

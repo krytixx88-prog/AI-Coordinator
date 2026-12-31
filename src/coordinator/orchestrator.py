@@ -2890,11 +2890,7 @@ class Orchestrator:
                 effective_schema = schema
                 if getattr(agent, 'local', False) and mode == WRITE and schema is None:
                     effective_schema = _LOCAL_EDITS_SCHEMA
-                    sent = (
-                        "INSTRUCTION OBLIGATOIRE DE FORMAT : Réponds uniquement avec le schéma JSON demandé "
-                        '({"edits": [{"file": "chemin/relatif.py", "search": "lignes exactes actuelles", "replace": "nouvelles lignes"}], "no_changes": false}). '
-                        "Copie les lignes exactes du fichier dans 'search' (sans numéros de ligne).\n\n" + sent
-                    )
+                    sent = _local_write_prompt(sent)
                 if getattr(agent, 'local', False) and len(sent) > 11000:
                     sent = _compact_prompt_for_local(cwd, sent, max_chars=11000)
                 result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event)
@@ -2905,9 +2901,9 @@ class Orchestrator:
                 if restore_settings(cwd, settings):
                     raise AgentError('invalid', 'Réglages Git de la copie modifiés : travail refusé, réglages remis.')
                 if mode == WRITE and getattr(agent, 'local', False):
-                    if patched := _apply_local_search_replace(cwd, result.text):
+                    if patched := _apply_local_search_replace(cwd, result.text, allowed_paths=scope if used_local_fb else None):
                         self.runs.event(run_id, f'Patch local appliqué par {name} sur : {", ".join(patched)[:300]}')
-                if mode == WRITE and (gone := remove_asked(cwd, result.text)):
+                if mode == WRITE and not getattr(agent, 'local', False) and (gone := remove_asked(cwd, result.text)):
                     self.runs.event(run_id, f'Supprimés de la copie à la demande de {name} : {", ".join(gone)[:300]}')
                 if used_local_fb:
                     outside_scope = {f.replace('\\', '/') for f in self._changes(cwd)} - set(scope)
@@ -5822,6 +5818,7 @@ from orchestrator_local import (
     _adapt_pytest_for_enclosure,
     _apply_local_search_replace,
     _LOCAL_EDITS_SCHEMA,
+    _local_write_prompt,
     _compact_prompt_for_local,
     next_ready_queued_runs,  # noqa: F401
 )

@@ -1,8 +1,9 @@
 import ast
 """Local execution helpers: enclosure pytest adaptation, VRAM prompt compaction, deterministic SEARCH/REPLACE & JSON patch application, and continuous queue chaining."""
 import re
+import os
 from pathlib import Path, PureWindowsPath
-from atomic_edit import replace_bytes, TargetChanged, edit_object, edit_value
+from atomic_edit import replace_bytes, create_bytes, TargetChanged, edit_object, edit_value
 
 
 def next_ready_queued_runs(orchestrator, project_id=None):
@@ -74,26 +75,30 @@ def _local_edit_data(text):
         raw = text[text.find("{"):text.rfind("}") + 1]
     data = edit_object(raw)
     edits = edit_value(data, "edits", "corrections", default=[])
+    creates = data.get("creates", [])
     no_changes = data.get("no_changes", False)
-    if type(no_changes) is not bool or not isinstance(edits, list) or (no_changes and edits):
+    if type(no_changes) is not bool or not isinstance(edits, list) or not isinstance(creates, list) or (no_changes and (edits or creates)):
         raise ValueError("Proposition locale contradictoire")
-    return no_changes, edits
+    return no_changes, edits, creates
 
 
-def _apply_local_search_replace(cwd, text: str) -> list[str]:
+def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[str]:
     """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
     if not text:
         return []
     from orchestrator import protected, through_link
+    from agents import AgentError
 
     root = Path(cwd).resolve()
     pairs = list(_SR_BLOCK.findall(text))
+    creates = []
+    allowed = None if allowed_paths is None else {str(path).replace("\\", "/") for path in allowed_paths}
     structured = text.lstrip().lower().startswith(("{", "[", "```json"))
     if structured or not pairs and "{" in text:
         if pairs:
             return []       # Malformed JSON wrapper is not a second, valid patch format.
         try:
-            _, edits = _local_edit_data(text)
+            _, edits, creates = _local_edit_data(text)
             for item in edits:
                 if not isinstance(item, dict):
                     return []
@@ -112,9 +117,11 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
     for rel_raw, search_blk, replace_blk in pairs:
         rel = rel_raw.strip()
         path = PureWindowsPath(rel)
-        if (path.anchor or not path.parts or ".." in path.parts or any(":" in p or p.endswith((" ", ".")) for p in path.parts)
+        if (path.anchor or not path.parts or ".." in path.parts or path.is_reserved() or any(":" in p or p.endswith((" ", ".")) for p in path.parts)
                 or protected(path.as_posix()) or through_link(root, path.as_posix()) or not search_blk.strip()):
             return []
+        if allowed is not None and path.as_posix() not in allowed:
+            raise AgentError("invalid", "Relais local : modifications hors périmètre : " + path.as_posix())
         target = (root / Path(*path.parts)).resolve()
         if (not target.is_relative_to(root) or not target.is_file()
                 or protected(target.relative_to(root).as_posix())):
@@ -134,6 +141,33 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
             return []
         pending[target] = updated
 
+    # File creation has a separate, explicit field: no empty SEARCH heuristic, no overwrite.
+    for item in creates:
+        if not isinstance(item, dict) or set(item) != {"file", "content"}:
+            return []
+        name, content = item["file"], item["content"]
+        if not isinstance(name, str) or not name.strip() or not isinstance(content, str):
+            return []
+        path = PureWindowsPath(name.strip())
+        rel = path.as_posix()
+        if (path.anchor or not path.parts or ".." in path.parts or path.is_reserved()
+                or any(":" in q or q.endswith((" ", ".")) for q in path.parts)
+                or protected(rel) or through_link(root, rel)):
+            return []
+        if allowed is not None and rel not in allowed:
+            raise AgentError("invalid", "Relais local : modifications hors périmètre : " + rel)
+        target = (root / Path(*path.parts)).resolve()
+        if not target.is_relative_to(root) or target in originals or os.path.lexists(target) or protected(target.relative_to(root).as_posix()):
+            return []
+        # Every existing ancestor must be a directory; no file/directory conflicts in a batch.
+        if any(parent.exists() and not parent.is_dir() for parent in target.parents if parent.is_relative_to(root)):
+            return []
+        originals[target] = None
+        pending[target] = content
+        names[target] = rel
+    if any(a != b and a in b.parents for a in originals for b in originals):
+        return []
+
     # Validate the final state of every file before writing the first one.
     changes = {}
     for target, updated in pending.items():
@@ -143,21 +177,37 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
             except SyntaxError:
                 return []
         raw = originals[target]
-        if b"\r\n" in raw:
+        if raw is not None and b"\r\n" in raw:
             updated = updated.replace("\n", "\r\n")
-        data = updated.encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
+        data = updated.encode("utf-8-sig" if raw is not None and raw.startswith(b"\xef\xbb\xbf") else "utf-8")
         if data != raw:
             changes[target] = data
-    written = []
+    written, new_dirs = [], []
     try:
         for target, data in changes.items():
             if through_link(root, target.relative_to(root).as_posix()) or target.resolve() != target:
                 raise TargetChanged("Chemin de la correction modifié")
             # Register before promotion so an interruption immediately after rename
             # still visits this file during rollback; unchanged files are left alone.
+            if originals[target] is None:
+                missing = []
+                parent = target.parent
+                while parent != root and not parent.exists():
+                    missing.append(parent)
+                    parent = parent.parent
+                for directory in reversed(missing):
+                    if through_link(root, directory.relative_to(root).as_posix()):
+                        raise TargetChanged("Dossier de création modifié")
+                    directory.mkdir()  # exclusive; another writer's directory is never removed
+                    new_dirs.append(directory)
+                if through_link(root, target.relative_to(root).as_posix()) or target.resolve() != target:
+                    raise TargetChanged("Chemin de la création modifié")
             written.append(target)
             try:
-                replace_bytes(target, originals[target], data)
+                if originals[target] is None:
+                    create_bytes(target, data)
+                else:
+                    replace_bytes(target, originals[target], data)
             except TargetChanged:
                 written.pop()  # no promotion occurred; this change belongs to another writer
                 raise
@@ -169,11 +219,22 @@ def _apply_local_search_replace(cwd, text: str) -> list[str]:
             try:
                 if through_link(root, target.relative_to(root).as_posix()) or target.resolve() != target:
                     continue
-                replace_bytes(target, changes[target], originals[target])
+                if originals[target] is None:
+                    if target.is_file() and target.read_bytes() == changes[target]:
+                        target.unlink()
+                else:
+                    replace_bytes(target, changes[target], originals[target])
             except TargetChanged:
                 continue
             except OSError as exc:
                 rollback_error = exc
+        for directory in reversed(new_dirs):
+            # Never recursively delete a folder that might now contain someone else's work.
+            if directory.is_dir() and not through_link(root, directory.relative_to(root).as_posix()):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
         if rollback_error is not None:
             raise OSError("Restauration du lot local incomplète") from rollback_error
         raise
@@ -228,6 +289,8 @@ _LOCAL_EDITS_SCHEMA = {
                 },
             },
         },
+        "creates": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                    "required": ["file", "content"], "properties": {"file": {"type": "string"}, "content": {"type": "string"}}}},
         "no_changes": {"type": "boolean"},
     },
 }
@@ -238,7 +301,17 @@ def _is_local_no_changes(text: str) -> bool:
     if not text or "{" not in text:
         return False
     try:
-        no_changes, edits = _local_edit_data(text)
-        return no_changes and not edits
+        no_changes, edits, creates = _local_edit_data(text)
+        return no_changes and not edits and not creates
     except (ValueError, TypeError):
         return False
+
+
+
+def _local_write_prompt(prompt: str) -> str:
+    return ("INSTRUCTION OBLIGATOIRE DE FORMAT : réponds uniquement avec le schéma JSON demandé "
+            '({"edits": [{"file": "chemin/relatif.py", "search": "lignes exactes actuelles", "replace": "nouvelles lignes"}], '
+            '"creates": [{"file": "nouveau.py", "content": "contenu complet"}], "no_changes": false}). '
+            "Utilise edits pour les fichiers existants, creates uniquement pour un nouveau fichier inexistant. "
+            "Copie les lignes exactes dans search (sans numéros de ligne). N'utilise pas creates pour écraser un fichier. "
+            "Si aucune modification nécessaire : listes vides et no_changes true.\n\n" + prompt)

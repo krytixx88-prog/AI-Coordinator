@@ -259,89 +259,70 @@ for aid in selected:
     with tempfile.TemporaryDirectory(prefix=f"aic-qual-{aid}-", dir=mxc.folder()) as tmp:
         repo = build_fixture(Path(tmp))
 
-        def identifies_bug(text):
-            folded = " ".join(str(text).casefold().split())
-            return any(term in folded for term in (
-                "a - b", "a-b", "soustrait", "soustraction", "subtract", "subtraction"
-            ))
+        # Exact, machine-checked facts avoid a false negative on synonyms and a false
+        # positive when a free-text answer mentions both correct and wrong operators.
+        operator = {"type": "string", "enum": ["+", "-", "*", "/"]}
+        def operator_schema(*extra):
+            props = {"actual_operator": operator, "required_operator": operator}
+            if "fichier" in extra:
+                props["fichier"] = {"type": "string"}
+            if "bloquant" in extra:
+                props["bloquant"] = {"type": "boolean"}
+            return {"type": "object", "additionalProperties": False,
+                    "required": list(props), "properties": props}
+
+        def correct_operators(data):
+            return isinstance(data, dict) and data.get("actual_operator") == "-" and data.get("required_operator") == "+"
 
         def do_lecture():
             result = agent.run(
-                "Lis calc.py et indique en une phrase le bug trouve. Ne modifie aucun fichier.",
-                cwd=repo, mode="read", timeout=120,
+                "Lis calc.py. Pour add(a,b), indique l'opérateur effectivement écrit et l'opérateur requis par l'addition. Ne modifie rien.",
+                cwd=repo, mode="read", schema=operator_schema(), timeout=120,
             )
-            text, cost, usage = result.text, result.cost, result.usage
-            return {
-                "validated": identifies_bug(text),
-                "len": len(text),
-                "cost": cost,
-                "usage": usage,
-                "sample": text[:200],
-            }
+            return {"validated": correct_operators(result.data), "data": result.data,
+                    "cost": result.cost, "usage": result.usage}
 
         def do_cadrage():
-            schema = {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["bug", "fichier"],
-                "properties": {"bug": {"type": "string"}, "fichier": {"type": "string"}},
-            }
             result = agent.run(
-                "Analyse calc.py et rends uniquement l'objet JSON demande decrivant le bug.",
-                cwd=repo, mode="read", schema=schema, timeout=120,
+                "La fonction add(a,b) doit additionner les deux nombres. Analyse le fichier calc.py, identifie le fichier à corriger et les opérateurs réel et requis. Ne modifie rien.",
+                cwd=repo, mode="read", schema=operator_schema("fichier"), timeout=120,
             )
-            text, data, cost, usage = result.text, result.data, result.cost, result.usage
-            bug = data.get("bug", "") if isinstance(data, dict) else ""
-            path = data.get("fichier", "") if isinstance(data, dict) else ""
-            return {
-                "validated": identifies_bug(bug) and Path(path).name == "calc.py",
-                "structured": isinstance(data, dict),
-                "data": data,
-                "cost": cost,
-                "usage": usage,
-            }
+            data = result.data or {}
+            return {"validated": correct_operators(data) and Path(data.get("fichier", "")).name == "calc.py",
+                    "structured": isinstance(result.data, dict), "data": data, "cost": result.cost, "usage": result.usage}
 
         def do_controle():
-            schema = {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["defaut", "bloquant"],
-                "properties": {"defaut": {"type": "string"}, "bloquant": {"type": "boolean"}},
-            }
             result = agent.run(
-                "Controle le code de calc.py. Indique si le retour a - b est un defaut bloquant.",
-                cwd=repo, mode="read", schema=schema, timeout=120,
+                "Contrôle calc.py indépendamment. Le contrat add(a,b) exige la somme des deux paramètres. Indique les opérateurs réel et requis et si l'écart est bloquant.",
+                cwd=repo, mode="read", schema=operator_schema("bloquant"), timeout=120,
             )
-            text, data, cost, usage = result.text, result.data, result.cost, result.usage
-            defect = data.get("defaut", "") if isinstance(data, dict) else ""
-            blocking = data.get("bloquant") if isinstance(data, dict) else False
-            return {
-                "validated": blocking is True and identifies_bug(defect),
-                "detected": blocking is True,
-                "cost": cost,
-                "usage": usage,
-                "sample": text[:200],
-            }
+            data = result.data or {}
+            return {"validated": correct_operators(data) and data.get("bloquant") is True,
+                    "detected": data.get("bloquant") is True, "data": data, "cost": result.cost, "usage": result.usage}
 
         entry["stages"]["lecture"] = run_stage("lecture", do_lecture)
         entry["stages"]["cadrage"] = run_stage("cadrage", do_cadrage)
         entry["stages"]["controle"] = run_stage("controle", do_controle)
 
         if entry["can_write"]:
+            def write_exact(prompt, names):
+                if not getattr(agent, "local", False):
+                    return agent.run(prompt, cwd=repo, mode="write", timeout=120)
+                # Local models return patches rather than operating the filesystem themselves.
+                # Exercise the actual production format and atomic apply mechanism, bounded to the fixture.
+                from orchestrator_local import _LOCAL_EDITS_SCHEMA, _apply_local_search_replace, _local_write_prompt
+                result = agent.run(_local_write_prompt(prompt), cwd=repo, mode="write", schema=_LOCAL_EDITS_SCHEMA, timeout=120)
+                _apply_local_search_replace(repo, result.text, allowed_paths=names)
+                return result
+
             def do_dev():
-                result = agent.run(
-                    "Cree un fichier note_qual.txt contenant exactement OK_DEV.",
-                    cwd=repo, mode="write", timeout=120,
-                )
+                result = write_exact("Crée un nouveau fichier note_qual.txt contenant exactement OK_DEV (sans saut de ligne).", ("note_qual.txt",))
                 text, cost, usage = result.text, result.cost, result.usage
                 created = (repo / "note_qual.txt").is_file() and (repo / "note_qual.txt").read_text(encoding="utf-8") == "OK_DEV"
                 return {"validated": created, "created": created, "cost": cost, "usage": usage}
 
             def do_correction():
-                result = agent.run(
-                    "Corrige add(a, b) dans calc.py pour qu'il retourne a + b.",
-                    cwd=repo, mode="write", timeout=120,
-                )
+                result = write_exact("Corrige uniquement add(a,b) dans calc.py pour respecter son contrat d'addition.", ("calc.py",))
                 text, cost, usage = result.text, result.cost, result.usage
                 content = (repo / "calc.py").read_text(encoding="utf-8")
                 import ast
@@ -349,7 +330,9 @@ for aid in selected:
                 function = next((node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "add"), None)
                 returned = function.body[-1] if function and function.body else None
                 fixed = (
-                    isinstance(returned, ast.Return)
+                    len(tree.body) == 1 and function is not None and len(function.body) == 1
+                    and [a.arg for a in function.args.args] == ["a", "b"]
+                    and isinstance(returned, ast.Return)
                     and isinstance(returned.value, ast.BinOp)
                     and isinstance(returned.value.op, ast.Add)
                     and isinstance(returned.value.left, ast.Name)

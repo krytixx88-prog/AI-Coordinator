@@ -504,15 +504,17 @@ class OllamaAgent(Agent):
 
                     '.c', '.cc', '.cpp', '.h', '.hpp'}
 
-        mentioned = set(re.findall(r'(?<![\w.-])(?:[\w.-]+/)*[\w.-]+\.(?:py|md|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx|rs|go|java|c|cc|cpp|h|hpp)(?![\w.-])',
-
-                                   prompt, re.I))
+        # A sentence-ending dot is punctuation, not a second file extension.
+        # Preserve mention order so the limited context never randomly drops the first file.
+        mentioned = dict.fromkeys(re.findall(
+            r'(?<![\w.-])(?:[\w.-]+[\\/])*[\w.-]+\.(?:py|md|txt|json|toml|ya?ml|ini|ps1|js|ts|tsx|jsx|rs|go|java|c|cc|cpp|h|hpp)(?![\w-]|\.[\w.-])',
+            prompt, re.I))
 
         candidates = []
 
         for raw in mentioned:
 
-            path = (root / raw).resolve()
+            path = (root / raw.replace("\\", "/")).resolve()
 
             if path.is_relative_to(root):
 

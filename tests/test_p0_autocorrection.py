@@ -403,3 +403,82 @@ def test_a_different_patch_after_one_invalid_reply_can_still_succeed(tmp_path):
     result = run_contract_heal(tmp_path, a.name, provider, contract_prompt='Fix',
                                verify_fn=lambda p: (p.read_bytes() == b'x = 1', 'proof'), bandit_router=router)
     assert result['verified'] and result['attempts'] == 2 and outcomes == [('local-test', 'correction', True)]
+
+
+
+def test_local_create_and_edit_in_one_validated_batch(tmp_path):
+    existing = tmp_path / "existing.py"
+    existing.write_text("x = 0", encoding="utf-8")
+    result = _apply_local_search_replace(tmp_path, json.dumps({
+        "edits": [{"file": "existing.py", "search": "x = 0", "replace": "x = 1"}],
+        "creates": [{"file": "new_folder/module.py", "content": "def double(x):\n    return x * 2\n"}],
+        "no_changes": False}))
+    assert result == ["existing.py", "new_folder/module.py"]
+    assert existing.read_text(encoding="utf-8") == "x = 1"
+    assert (tmp_path / "new_folder/module.py").read_text(encoding="utf-8").endswith("return x * 2\n")
+
+
+@pytest.mark.parametrize("name,content", [("existing.py", "x = 1"), ("../escape.py", "x = 1"),
+    (".git/config", "x=1"), (".env", "SECRET=x"), (".github/workflows/ci.yml", "x"),
+    ("NUL.py", "x=1"), ("new.py", "def invalid("), ("existing.py/nested.py", "x=1")])
+def test_invalid_creation_does_not_apply_other_edits(tmp_path, name, content):
+    existing = tmp_path / "existing.py"
+    existing.write_text("x = 0", encoding="utf-8")
+    result = _apply_local_search_replace(tmp_path, json.dumps({
+        "edits": [{"file": "existing.py", "search": "x = 0", "replace": "x = 1"}],
+        "creates": [{"file": name, "content": content}], "no_changes": False}))
+    assert not result and existing.read_text(encoding="utf-8") == "x = 0"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["existing.py"]
+
+
+def test_create_with_no_changes_or_duplicate_targets_is_refused(tmp_path):
+    item = {"file": "new.py", "content": "x=1"}
+    for batch in ({"creates": [item], "no_changes": True}, {"creates": [item,item], "no_changes": False},
+                  {"creates": [item, {"file": "new.py/nested.py", "content": "x=2"}]}):
+        assert not _apply_local_search_replace(tmp_path, json.dumps(batch))
+        assert not list(tmp_path.iterdir())
+
+
+def test_create_outside_local_relay_scope_is_refused_before_any_write(tmp_path):
+    from agents import AgentError
+    existing = tmp_path / "existing.py"
+    existing.write_text("x=0", encoding="utf-8")
+    batch = {"edits": [{"file": "existing.py", "search": "x=0", "replace": "x=1"}],
+             "creates": [{"file": "outside.py", "content": "x=2"}]}
+    with pytest.raises(AgentError, match="hors périmètre"):
+        _apply_local_search_replace(tmp_path, json.dumps(batch), allowed_paths=("existing.py",))
+    assert existing.read_text(encoding="utf-8") == "x=0"
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_local_creation_interruption_rolls_back_edits_and_empty_directories(tmp_path, monkeypatch):
+    existing = tmp_path / "existing.py"
+    existing.write_text("x=0", encoding="utf-8")
+    link = os.link
+    def interrupted(source, dest):
+        link(source, dest)
+        raise OSError("after publication")
+    monkeypatch.setattr(os, "link", interrupted)
+    batch = {"edits": [{"file": "existing.py", "search": "x=0", "replace": "x=1"}],
+             "creates": [{"file": "new/nested.py", "content": "x=2"}]}
+    with pytest.raises(OSError):
+        _apply_local_search_replace(tmp_path, json.dumps(batch))
+    assert existing.read_text(encoding="utf-8") == "x=0"
+    assert not (tmp_path / "new").exists()
+
+
+def test_create_does_not_overwrite_foreign_file_after_race(tmp_path, monkeypatch):
+    import orchestrator_local
+    from atomic_edit import TargetChanged
+    existing = tmp_path / "existing.py"
+    existing.write_text("x=0", encoding="utf-8")
+    def race(target, data):
+        target.write_text("x=9", encoding="utf-8")
+        raise TargetChanged("another writer")
+    monkeypatch.setattr(orchestrator_local, "create_bytes", race)
+    batch = {"edits": [{"file": "existing.py", "search": "x=0", "replace": "x=1"}],
+             "creates": [{"file": "new.py", "content": "x=2"}]}
+    with pytest.raises(TargetChanged):
+        _apply_local_search_replace(tmp_path, json.dumps(batch))
+    assert existing.read_text(encoding="utf-8") == "x=0"
+    assert (tmp_path / "new.py").read_text(encoding="utf-8") == "x=9"
