@@ -157,3 +157,70 @@ def test_stopped_or_stale_health_report_cannot_drive_project_actions(dashboard, 
     assert 'périmée' in dashboard.health_row.meta_label.text()
     assert not dashboard._cursors['nettoyage']['direct_cleanup']
     assert not any('100 %' in c['detail'] for c in dashboard._cursors.values())
+
+
+def _workspace_data(*, runs=(), presence=None, situations=None, av=None, coverage='indisponible', waiting=False, next_step=''):
+    avancement = {'projet_pct': None, 'pct_affiche': None, 'total': 0, 'prouvees': 0, 'historiques': 0,
+                  'acceptees': 0, 'ouvertes': 0, 'a_tester': 0, 'inconnues': 0} | (av or {})
+    return {'structure': {'vision': '', 'vision_full': '', 'found': True, 'empty': not bool(avancement['total']),
+                           'avancement': avancement, 'couverture': coverage, 'manquent': 0, 'a_classer': 0,
+                           'waiting': waiting, 'next': next_step, 'total': avancement['total'],
+                           'mission_presence': presence or {}, 'mission_situations': situations or {}},
+            'runs': list(runs), 'base': {'branch': '', 'nature': '', 'readme': '', 'rows': []},
+            'partial': False, 'tools': [], 'tools_error': '', 'candidates': 0}
+
+
+def test_project_pilotage_groups_real_indicators_and_preserves_unknown_progress(dashboard, tmp_path):
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    dashboard.update_workspace(_workspace_data())
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.progress_box)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.point)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.mission_box)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.blockers_row)
+    assert dashboard.progress_box.value.text() == 'Inconnu'
+    assert dashboard.progress_box.bar.isHidden()
+    assert dashboard._order.index('actions_box') < dashboard._order.index('health_row')
+
+    av = {'projet_pct': 100, 'pct_affiche': None, 'total': 3, 'prouvees': 1, 'historiques': 2}
+    dashboard.update_workspace(_workspace_data(av=av, coverage='incomplete'))
+    assert dashboard.progress_box.bar.isHidden()
+    assert 'Pourcentage suspendu' in dashboard.progress_box.detail.text()
+    assert 'prouvées' not in dashboard.next_label.text()
+    av['pct_affiche'] = 100
+    dashboard.update_workspace(_workspace_data(av=av, coverage='complete'))
+    assert dashboard.progress_box.bar.value() == 100
+    assert dashboard.progress_box.value.text() == '100 %'
+    assert 'vérifiée par une mission' in dashboard.progress_box.detail.text()
+
+
+def test_project_pilotage_highlights_pending_decision_and_distinguishes_mission_presence(dashboard, tmp_path):
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    runs = [{'id': 'r', 'title': 'Mission active', 'state': 'running'},
+            {'id': 'd', 'title': 'Mission à arbitrer', 'state': 'attention'},
+            {'id': 'q', 'title': 'Mission en file', 'state': 'queued'},
+            {'id': 'l', 'title': 'Livrée non intégrée', 'state': 'delivered'},
+            {'id': 'i', 'title': 'Livrée intégrée', 'state': 'delivered'},
+            {'id': 'u', 'title': 'Livrée à vérifier', 'state': 'delivered'}]
+    def overview(ident):
+        run = next(r for r in runs if r['id'] == ident)
+        return {'run': run, 'now': {'kind': 'decision' if ident == 'd' else 'execution',
+                                    'action': 'Répondre' if ident == 'd' else 'Aucune',
+                                    'title': 'Décision' if ident == 'd' else 'Travail', 'live': ident == 'r', 'lines': []},
+                'progress': 50, 'progress_scope': 'étapes terminées sur prévues'}
+    dashboard.update_workspace(_workspace_data(runs=runs, presence={'l': False, 'i': True, 'u': None},
+                                               situations={'r': ('En cours', 'actif'), 'd': ('Votre décision est attendue', 'vigilance'),
+                                                           'q': ('En attente', 'neutre')}), overview=overview)
+    said = dashboard.mission_summary.text()
+    for part in ('1 en cours', '1 en attente', '1 décision attendue', '1 à intégrer', '1 présence à vérifier'):
+        assert part in said
+    assert dashboard._run_id == 'd'
+    assert 'arbitrer' in dashboard.mission_box.detail.text()
+    # Persisted running without a live signal is not advertised as active.
+    dashboard.update_workspace(_workspace_data(runs=[runs[0]], situations={'r': ('En attente', 'neutre')}), overview=overview)
+    assert 'en cours' not in dashboard.mission_summary.text()
+    assert '1 en attente' in dashboard.mission_summary.text()
+    # The current project's counters, not a stale global history.
+    dashboard.update_workspace(_workspace_data())
+    assert dashboard.mission_summary.text() == 'Aucune mission enregistrée pour ce projet.'
+    assert dashboard.mission_box.isHidden()
+    assert dashboard._run_id == ''

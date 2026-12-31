@@ -1969,11 +1969,12 @@ class CoordinationService(CoordinationReportsMixin):
         couvert, ecarts, registre = self._suivi_g3(project_id, lecture, items, runs, framings, listing, reread)
         # Présence d'une livraison : True, False ou None (non vérifiable, dit par une marque explicite).
         present = {r["id"]: self._dans_le_projet(r) for r in runs if r["state"] == "delivered"}
+        situations = {r["id"]: self._etat(r) for r in runs if r["state"] in method.ACTIVE}
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
                                         "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"])),
                                         "dans_projet": present.get(r["id"]) is True,
                                         method.PRESENCE_NON_VERIFIABLE: r["id"] in present and present[r["id"]] is None,
-                                        **dict(zip(("etat", "sens"), self._etat(r)))} for r in runs], self._proven, framings, lot_title,
+                                        **dict(zip(("etat", "sens"), situations.get(r["id"], (None, None))))} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)
@@ -2010,7 +2011,7 @@ class CoordinationService(CoordinationReportsMixin):
         avancement["couverture"] = couverture
         avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
         return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "a_classer": a_classer, "couverture": couverture,
-                "exigences": fiches,
+                "exigences": fiches, "mission_presence": present, "mission_situations": situations,
                 "suivi_exigences": suivi, "sources_indisponibles": indisponibles, "ecarts_exigences": registre,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,

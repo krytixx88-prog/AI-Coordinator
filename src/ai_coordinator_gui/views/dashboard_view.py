@@ -360,17 +360,36 @@ class DashboardView(QWidget):
         self.tools_btn.clicked.connect(self.tools_requested)
         related.addWidget(self.tools_btn)
         related.addStretch()
-        body.addWidget(self.related)
+        # Une seule synthèse de pilotage au-dessus de la demande, alimentée par les mêmes registres.
+        self.pilotage_box = QFrame()
+        self.pilotage_box.setObjectName("Card")
+        self._pilotage = QVBoxLayout(self.pilotage_box)
+        self._pilotage.setContentsMargins(12, 12, 12, 12)
+        self._pilotage.setSpacing(8)
+        self._pilotage.addWidget(label("Pilotage du projet", "sectionTitle"))
+        self.mission_summary = label("", "subtitle")
+        self.all_missions_btn = link("Toutes les missions")
+        self.all_missions_btn.clicked.connect(lambda: self.navigate_requested.emit("missions"))
+        summaries = QHBoxLayout()
+        summaries.setSpacing(12)
+        summaries.addWidget(self.mission_summary, 1)
+        summaries.addWidget(self.all_missions_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.mission_summary_row = QWidget()
+        summaries.setContentsMargins(0, 0, 0, 0)
+        self.mission_summary_row.setLayout(summaries)
+        for widget in (self.blockers_row, self.point, self.progress_box, self.mission_summary_row,
+                       self.mission_box, self.related):
+            body.removeWidget(widget)
+            self._pilotage.addWidget(widget)
+        body.insertWidget(1, self.pilotage_box)
         self._body, self._order = body, ()
+        self._pilotage_order = ()
 
     # Ce qui compte d'abord, selon la situation réelle ; les mêmes blocs, jamais de nouveaux.
     ORDERS = {
-        "mission": ("request_card", "mission_box", "blockers_row", "point", "intent_card", "progress_box",
-                    "about_row", "base_row", "health_row", "actions_box", "related"),
-        "nouveau": ("request_card", "blockers_row", "point", "intent_card", "about_row", "base_row", "health_row",
-                    "actions_box", "progress_box", "mission_box", "related"),
-        "calme": ("request_card", "blockers_row", "point", "intent_card", "progress_box", "actions_box",
-                  "about_row", "base_row", "health_row", "mission_box", "related")}
+        "mission": ("request_card", "pilotage_box", "intent_card", "actions_box", "health_row", "about_row", "base_row"),
+        "nouveau": ("request_card", "pilotage_box", "intent_card", "actions_box", "base_row", "about_row", "health_row"),
+        "calme": ("request_card", "pilotage_box", "intent_card", "actions_box", "about_row", "base_row", "health_row")}
 
     def _arrange(self, situation: str) -> None:
         order = self.ORDERS[situation]
@@ -380,6 +399,15 @@ class DashboardView(QWidget):
                 widget = getattr(self, name)
                 self._body.removeWidget(widget)
                 self._body.insertWidget(index, widget)
+        # Interventions et mission active d'abord. En période calme, l'avancement est la référence.
+        inner = ("blockers_row", "point", "mission_summary_row", "mission_box", "progress_box", "related") if situation == "mission" else (
+            "blockers_row", "point", "progress_box", "mission_summary_row", "mission_box", "related")
+        if inner != self._pilotage_order:
+            for index, name in enumerate(inner, 1):
+                widget = getattr(self, name)
+                self._pilotage.removeWidget(widget)
+                self._pilotage.insertWidget(index, widget)
+            self._pilotage_order = inner
 
     # ---------------------------------------------------------------- demande
 
@@ -468,16 +496,19 @@ class DashboardView(QWidget):
             self._lire_politique()
         self.intent_card.setVisible(home.scoping_available)
         self.blockers_row.setVisible(bool(home.blockers))
-        self.blockers_row.set_title(f"Blocages ({len(home.blockers)})", meta="À examiner",
-                                    meta_color=PALETTE["status_alert"])
-        self.blockers_row.clear_body()
-        for blocker in home.blockers:
-            self.blockers_row.body_layout.addWidget(label(f"{blocker.title}. {blocker.detail}"))
-            button = link("Examiner")
-            button.clicked.connect(lambda _checked=False, view=blocker.target_view:
-                                   self.suggestion_triggered.emit(view, ""))
-            self.blockers_row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
-        self.blockers_row.set_expanded(bool(home.blockers))
+        blockers_key = (self._health_scope, tuple((b.title, b.detail, b.target_view) for b in home.blockers))
+        if blockers_key != getattr(self, "_blockers_key", None):
+            self._blockers_key = blockers_key
+            self.blockers_row.set_title(f"Blocages ({len(home.blockers)})", meta="À examiner",
+                                        meta_color=PALETTE["status_alert"])
+            self.blockers_row.clear_body()
+            for blocker in home.blockers:
+                self.blockers_row.body_layout.addWidget(label(f"{blocker.title}. {blocker.detail}"))
+                button = link("Examiner")
+                button.clicked.connect(lambda _checked=False, view=blocker.target_view:
+                                       self.suggestion_triggered.emit(view, ""))
+                self.blockers_row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+            self.blockers_row.set_expanded(bool(home.blockers))
 
     def update_workspace(self, data: dict | None, title=lambda run: run["title"], overview=None, verdict=None) -> None:
         """Avancement, mission et outils, lus dans les registres réels."""
@@ -489,8 +520,16 @@ class DashboardView(QWidget):
             widget.setVisible(data is not None)
         if data is None:
             self.objective.setText(self._description or "Objectif non défini.")
-            for widget in (self.next_label, self.next_btn, self.mission_box, self.progress_box):
-                widget.hide()
+            self.progress_box.show_state("Avancement du projet", None, "Référentiel non disponible.", "Voir la structure")
+            self.progress_box.value.setText("Inconnu")
+            self.progress_box.show()
+            self.point.hide()
+            self.mission_box.hide()
+            self.mission_summary.setText("Missions : état non disponible.")
+            self.all_missions_btn.setEnabled(False)
+            self._run_id = ""
+            for row in (self.about_row, self.base_row, self.health_row):
+                row.hide()
             return
         tree, runs = data["structure"], data["runs"]
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
@@ -509,17 +548,56 @@ class DashboardView(QWidget):
             self._fondations(tree, base)
             self._last_tree, self._last_base, self._last_tools_err = tree, base, data.get('tools_error') or ''
         self._apply_cursors()
-        # Même chiffre que Structure. Ce que disent les documents et ce qu'une mission a vérifié restent séparés.
-        # Le pourcentage n'apparaît qu'une fois la couverture complète ; sinon les étapes répertoriées et les manques.
-        self.progress_box.setVisible(av["projet_pct"] is not None)
-        if av["projet_pct"] is not None:
-            montre, manques = av.get("pct_affiche"), manques_texte(tree)
-            self.progress_box.show_state(
-                "Avancement du projet" if montre is not None else "Étapes répertoriées", montre,
-                f"Sur {plural(av['total'], 'étape')} : {comptes_texte(av)}." + (f"\n{manques}." if manques else ""),
-                "Voir la structure", famille="warning" if tree.get("couverture") == "incomplete" else "")
+        # Même mesure que Structure, y compris lorsque le périmètre est inconnu ou incomplet.
+        montre = av.get("pct_affiche")
+        manques = manques_texte(tree)
+        self.progress_box.show()
+        if av.get("projet_pct") is not None:
+            heading = ("Avancement du projet" if av["prouvees"] else "Avancement déclaré par vos documents") if montre is not None else "Étapes répertoriées"
+            detail = f"Sur {plural(av['total'], 'étape')} : {comptes_texte(av)}."
+            if av.get("ouvertes"):
+                detail += f" {plural(av['ouvertes'], 'étape')} ouverte{'s' if av['ouvertes'] > 1 else ''}."
+            if av.get("a_tester"):
+                detail += f" {plural(av['a_tester'], 'étape')} à tester ou intégrer."
+            if manques:
+                detail += f"\n{manques}."
+            self.progress_box.show_state(heading, montre, detail, "Voir la structure",
+                                         famille="warning" if tree.get("couverture") == "incomplete" else "")
+            if montre is None:
+                self.progress_box.value.setText("Inconnu")
+        else:
+            self.progress_box.show_state("Avancement du projet", None,
+                                         "Aucune feuille de route validée ou périmètre mesurable.", "Voir la structure")
+            self.progress_box.value.setText("Inconnu")
 
-        run = next((r for r in runs if r["state"] == "running"), None) or next((r for r in runs if r["state"] in ACTIVE), None)
+        # Présence Git déjà mesurée dans Structure, pas de deuxième lecture ni d'indicateur inventé.
+        presence = tree.get("mission_presence") or {}
+        pending = [r for r in runs if r["state"] == "delivered" and presence.get(r["id"]) is False]
+        unknown = [r for r in runs if r["state"] == "delivered" and presence.get(r["id"]) is None]
+        situations = tree.get("mission_situations") or {}
+        # Une mission enregistrée "running" peut ne plus émettre de signe d'activité.
+        # Réutiliser la situation observée de Structure, jamais la seule valeur du registre.
+        active = [r for r in runs if r["state"] in ACTIVE]
+        observed = lambda r: situations.get(r["id"], (None, None))
+        decision_ids = {r["id"] for r in active if observed(r)[0] == "Votre décision est attendue" or r["state"] == "attention"}
+        blocked_ids = {r["id"] for r in active if r["id"] not in decision_ids and observed(r)[1] == "bloque"}
+        live_ids = {r["id"] for r in active if r["id"] not in decision_ids | blocked_ids and observed(r)[1] == "actif"}
+        live, decisions, blocked = len(live_ids), len(decision_ids), len(blocked_ids)
+        waiting = len(active) - live - decisions - blocked
+        parts = [text for count, text in (
+            (live, f"{live} en cours"), (waiting, f"{waiting} en attente"),
+            (decisions, f"{decisions} décision{'s' if decisions > 1 else ''} attendue{'s' if decisions > 1 else ''}"),
+            (blocked, f"{blocked} bloquée{'s' if blocked > 1 else ''}"),
+            (len(pending), f"{len(pending)} à intégrer"), (len(unknown), f"{len(unknown)} présence{'s' if len(unknown) > 1 else ''} à vérifier"))
+            if count]
+        self.mission_summary.setText("Missions : " + " · ".join(parts) if parts else
+                                     "Aucune mission en attente d’action." if runs else "Aucune mission enregistrée pour ce projet.")
+        self.all_missions_btn.setEnabled(bool(runs))
+        # Une décision réelle passe avant une mission active ; les autres restent comptées.
+        run = (next((r for r in active if r["state"] == "attention" or observed(r)[0] == "Votre décision est attendue"), None)
+               or next((r for r in active if observed(r)[1] == "bloque"), None)
+               or next((r for r in active if observed(r)[1] == "actif"), None)
+               or next(iter(active), None))
         self.point.setVisible(run is None or tree["waiting"])   # la mission en cours est déjà l'étape à suivre
         self._arrange("mission" if run is not None else "nouveau" if tree["empty"] and not runs else "calme")
         if tree["waiting"]:
@@ -537,12 +615,15 @@ class DashboardView(QWidget):
             self._point(f"Prochaine étape : {tree['next']}", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
         else:
-            self._point("Toutes les étapes validées sont prouvées." if tree["total"]
+            self._point("Aucune étape ouverte sur le périmètre répertorié." if av.get("total") and av.get("ouvertes") == 0 and tree.get("couverture") == "complete"
+                        else "Prochaine étape à préciser dans le référentiel." if av.get("total")
                         else "Aucune étape n'est définie.", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
 
-        run = run or (runs[0] if runs else None)
+        run = run or (pending[0] if pending else unknown[0] if unknown else runs[0] if runs else None)
         self.mission_box.setVisible(run is not None)
+        if run is None:
+            self._run_id = ""
         if run is not None:
             self._run_id = run["id"]
             view = overview(run["id"])
@@ -551,6 +632,11 @@ class DashboardView(QWidget):
             fin = verdict(view["run"]) if verdict else None      # la même conclusion que dans Missions, jamais une autre couleur
             if fin:
                 state = fin["titre"]
+            if run in pending:
+                cadre = "Livraison à intégrer"
+            elif run in unknown:
+                cadre = "Livraison à vérifier"
+                state = "Présence dans le projet non établie"
             valeur = view["progress"] if run["state"] in ACTIVE else None
             # Le pourcentage dit ce qu'il mesure, comme dans Missions : jamais une réussite.
             perimetre = f"\n{valeur} % : {view.get('progress_scope') or 'étapes terminées sur prévues'}" if valeur is not None else ""
@@ -563,9 +649,8 @@ class DashboardView(QWidget):
         used = sum(t["utilisable"] for t in data["tools"])
         self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else
                                f"Outils du projet : {data['candidates']} à décider" if data["candidates"] else
-                               f"Outils du projet : {plural(used, 'actif')}")
-        if data["tools_error"]:
-            self.tools_btn.setToolTip(data["tools_error"])
+                               f"Outils du projet : {plural(used, 'actif')}" if used else "Outils du projet")
+        self.tools_btn.setToolTip(data["tools_error"] or "")
 
     TONES = {"manque": "status_wait", "ecart": "status_alert"}
 
