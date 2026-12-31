@@ -843,6 +843,37 @@ def _findings(out, note, done, own, versioned, tracked, plural, size_text):
     return rows
 
 
+def check_finding(checks):
+    """Dernière mesure enregistrée : la même preuve pour Projet et Santé, jamais un taux de conformité."""
+    from orchestrator import verification_finished
+
+    checks = checks or {}
+    measure = checks.get("measure")
+    if not isinstance(measure, dict) or not measure:
+        return _finding("Qualité", UNKNOWN, "Aucune mesure de tests enregistrée")
+    revision = measure.get("commit")
+    current = bool(isinstance(revision, str) and revision and checks.get("current") is True
+                   and checks.get("commit") == revision)
+    if not current:
+        return _finding("Qualité", STALE, "Dernière mesure sur " + (
+            f"la révision {revision[:12]}, différente ou non confirmée" if isinstance(revision, str) and revision
+            else "une révision non établie"), action="tests")
+    entries = measure.get("results")
+    if not isinstance(entries, list) or not entries:
+        return _finding("Qualité", PARTIAL, f"Résultat non établi · révision {revision[:12]}", action="tests")
+    established = [r for r in entries if isinstance(r, dict) and verification_finished(r)]
+    passed = sum(r["status"] == "passed" for r in established)
+    failed = [r.get("command", "Commande non renseignée") for r in established if r["status"] == "failed"]
+    unknown = len(entries) - len(established)
+    said = f"{passed}/{len(entries)} commandes réussies · révision {revision[:12]}"
+    if failed:
+        said += f" · {len(failed)} en échec"
+    if unknown:
+        said += f" · {unknown} résultat{'s' if unknown > 1 else ''} non établi{'s' if unknown > 1 else ''}"
+    return _finding("Qualité", CRITICAL if failed else PARTIAL if unknown else FINE, said, failed,
+                    action="tests" if failed or unknown else "")
+
+
 def carried(known, found):
     """Structure and quality, taken from what the application already established; nothing is measured twice.
 
@@ -861,14 +892,7 @@ def carried(known, found):
             text += f" ; {plural(tree['changes'], 'document')} changé{'s' if tree['changes'] > 1 else ''} depuis la dernière reprise"
         rows = [_finding('Structure', ADVICE if gaps else STALE if tree['changes'] else FINE, text, gaps, action='structure' if gaps or tree['changes'] else '',
                          missing=[] if known.get('suivi') else ['changement des documents'])]
-    measure = (checks or {}).get('measure')
-    if not measure:
-        rows.append(_finding('Qualité', UNKNOWN, 'Aucun résultat de tests connu'))
-    else:
-        failed = [r['command'] for r in measure['results'] if r['status'] != 'passed']
-        said = 'Tests en échec' if failed else 'Tests réussis'
-        rows.append(_finding('Qualité', CRITICAL if failed else FINE, said, failed, action='tests' if failed else '') if checks['current'] else
-                    _finding('Qualité', STALE, said + ' sur une version plus ancienne', failed, action='tests'))
+    rows.append(check_finding(checks))
     return rows
 
 
@@ -988,6 +1012,18 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
                               "context": f"\nConstat Qualité : {qr.get('texte', '')}"}
             elif st in (FINE, "ok") and not qr.get("non vérifié"):
                 c["tests"] = {"state": "ok", "detail": "Contrôles connus réussis", "direct_cleanup": False, "context": ""}
+    # Une mesure est attachée à la révision testée, pas à l'avancement des chantiers.
+    quality = (base or {}).get("qualite")
+    if isinstance(quality, dict):
+        state = quality.get("etat")
+        c["tests"] = {
+            "state": "ok" if state == FINE else "alert" if state == CRITICAL else
+                     "warning" if state in (STALE, PARTIAL) else "neutral",
+            "detail": ("Derniers contrôles réussis" if state == FINE else "Contrôles en échec" if state == CRITICAL else
+                       "Mesure à actualiser" if state == STALE else "Preuve incomplète" if state == PARTIAL else "Couverture et fiabilité"),
+            "direct_cleanup": False,
+            "context": f"\nVérifications : {quality.get('texte', '')}" if state in (CRITICAL, STALE, PARTIAL) else "",
+        }
     return c
 
 def main(argv):

@@ -242,3 +242,21 @@ def test_project_pilotage_distinguishes_used_ready_and_candidate_tools(dashboard
     dashboard.update_workspace(data)
     assert 'Lecture' in dashboard.tools_btn.text()
     assert not dashboard.tools_btn.isEnabled()
+
+
+def test_project_pilotage_exposes_exact_verification_summary_without_inventing_percentage(dashboard, tmp_path):
+    from health import check_finding
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    data = _workspace_data()
+    check = {'commit': 'a' * 40, 'current': True, 'measure': {'commit': 'a' * 40,
+                'results': [{'command': 'pytest', 'status': 'passed', 'code': 0}]}}
+    data['base']['qualite'] = check_finding(check)
+    dashboard.update_workspace(data)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.quality_summary)
+    assert '1/1' in dashboard.quality_summary.text() and 'aaaaaaaaaaaa' in dashboard.quality_summary.text()
+    assert dashboard.action_buttons['tests']._st == 'ok'
+    assert dashboard.action_buttons['code']._st != 'ok'
+    data['partial'] = True
+    dashboard.update_workspace(data)
+    assert 'lecture' in dashboard.quality_summary.text().lower()
+    assert dashboard.action_buttons['tests']._st != 'ok'

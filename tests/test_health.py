@@ -15,8 +15,10 @@ from health import ADVICE, CRITICAL, FINE, NONE, PARTIAL, STALE, UNKNOWN, report
 from test_orchestrator import sh
 
 NOISE = bytes(range(256)) * 40
+# Ce témoin représente une mesure connue et rattachée à une révision, pas une réussite sans identité.
 KNOWN = {'structure': {'empty': False, 'incoherences': (), 'changes': 0}, 'suivi': True,
-         'checks': {'measure': {'results': [{'command': 'pytest', 'status': 'passed'}]}, 'current': True}}
+         'checks': {'commit': 'a' * 40, 'measure': {'commit': 'a' * 40, 'results': [
+             {'command': 'pytest', 'status': 'passed', 'code': 0}]}, 'current': True}}
 
 
 def write(root, files):
@@ -397,3 +399,26 @@ def test_project_cursors_preserve_limits_of_partial_and_current_reports():
     assert all('100 %' not in row['detail'] for row in result.values())
     tree = {'empty': False, 'total': 3, 'couverture': 'incomplete', 'avancement': {'total': 3}, 'a_classer': 2}
     assert project_cursors(found=found, tree=tree)['documentation']['state'] != 'ok'
+
+
+def test_measured_check_summary_distinguishes_proof_incomplete_and_previous_version():
+    from health import check_finding, FINE, CRITICAL, PARTIAL, STALE, UNKNOWN, project_cursors
+    same = {'commit': 'a' * 40, 'current': True}
+    result = {'command': 'pytest -q', 'status': 'passed', 'code': 0}
+    assert check_finding({})['etat'] == UNKNOWN
+    assert check_finding({'current': True, 'measure': {'results': [result]}})['etat'] == STALE
+    assert check_finding(same | {'measure': {'commit': 'a' * 40, 'results': []}})['etat'] == PARTIAL
+    good = check_finding(same | {'measure': {'commit': 'a' * 40, 'results': [result]}})
+    assert good['etat'] == FINE and '1/1' in good['texte'] and 'aaaaaaaaaaaa' in good['texte']
+    for contrary in (result | {'code': 1}, result | {'incomplet': {'manquants': 1}},
+                     result | {'command': 'pytest --collect-only'}, result | {'status': 'timeout'}):
+        row = check_finding(same | {'measure': {'commit': 'a' * 40, 'results': [contrary]}})
+        assert row['etat'] == PARTIAL
+        assert 'non établi' in row['texte']
+    failed = check_finding(same | {'measure': {'commit': 'a' * 40, 'results': [result | {'status': 'failed', 'code': 1}]}})
+    assert failed['etat'] == CRITICAL
+    old = check_finding(same | {'measure': {'commit': 'b' * 40, 'results': [result]}})
+    assert old['etat'] == STALE
+    cursors = project_cursors(base={'qualite': good})
+    assert cursors['tests']['state'] == 'ok' and cursors['code']['state'] != 'ok'
+    assert project_cursors(base={'qualite': old})['tests']['state'] != 'ok'

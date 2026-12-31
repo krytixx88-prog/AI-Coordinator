@@ -387,6 +387,15 @@ class DashboardView(QWidget):
         self.mission_summary_row = QWidget()
         summaries.setContentsMargins(0, 0, 0, 0)
         self.mission_summary_row.setLayout(summaries)
+        self.quality_summary = label("", "subtitle")
+        self.quality_btn = link("Voir les vérifications")
+        self.quality_btn.clicked.connect(lambda: self.navigate_requested.emit("quality"))
+        self.quality_row = QWidget()
+        quality = QHBoxLayout(self.quality_row)
+        quality.setContentsMargins(0, 0, 0, 0)
+        quality.setSpacing(12)
+        quality.addWidget(self.quality_summary, 1)
+        quality.addWidget(self.quality_btn, 0, Qt.AlignmentFlag.AlignTop)
         self.pilotage_details = QWidget()
         self._details_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.pilotage_details)
         self._details_layout.setContentsMargins(0, 0, 0, 0)
@@ -398,6 +407,7 @@ class DashboardView(QWidget):
             body.removeWidget(widget)
             self._pilotage.addWidget(widget)
         self._pilotage.addWidget(self.pilotage_details)
+        self._pilotage.addWidget(self.quality_row)
         body.insertWidget(1, self.pilotage_box)
         self._body, self._order = body, ()
         self._pilotage_order = ()
@@ -417,7 +427,7 @@ class DashboardView(QWidget):
                 self._body.removeWidget(widget)
                 self._body.insertWidget(index, widget)
         # Interventions et mission active d'abord. En période calme, l'avancement est la référence.
-        inner = ("blockers_row", "point", "mission_summary_row", "pilotage_details", "related")
+        inner = ("blockers_row", "point", "mission_summary_row", "pilotage_details", "quality_row", "related")
         if inner != self._pilotage_order:
             for index, name in enumerate(inner, 1):
                 widget = getattr(self, name)
@@ -553,6 +563,8 @@ class DashboardView(QWidget):
             self.point.hide()
             self.mission_box.hide()
             self.mission_summary.setText("Missions : état non disponible.")
+            self.quality_summary.setText("Vérifications : état non disponible.")
+            self.quality_summary.setStyleSheet(f"color: {PALETTE['text_muted']};")
             self.all_missions_btn.setEnabled(False)
             self.all_missions_btn.hide()
             self._run_id = ""
@@ -675,6 +687,14 @@ class DashboardView(QWidget):
                 f"{title(run)}{etat_detail}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
                                                        if now["title"] and now["title"] != state else "") + perimetre, "Ouvrir la mission", now["live"],
                 TEINTES[fin["ton"]][1] if fin else presentation(sens)[2])
+
+        from health import CRITICAL, FINE, PARTIAL, STALE
+        quality = {} if data.get("partial") else base.get("qualite") or {}
+        q_state = quality.get("etat")
+        self.quality_summary.setText("Vérifications : " + ("lecture en cours…" if data.get("partial") else
+                                     quality.get("texte") or "aucune mesure enregistrée."))
+        tone = "status_ok" if q_state == FINE else "status_alert" if q_state == CRITICAL else "status_wait" if q_state in (STALE, PARTIAL) else "text_muted"
+        self.quality_summary.setStyleSheet(f"color: {PALETTE[tone]};")
 
         # Le catalogue distingue outils réellement exploités, prêts à servir et candidats.
         used = sum(t.get("pertinence") == "déjà exploité" for t in data["tools"])

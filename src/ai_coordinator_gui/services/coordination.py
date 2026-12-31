@@ -1780,9 +1780,11 @@ class CoordinationService(CoordinationReportsMixin):
         from .project_discovery import discover_project
 
         try:
+            from health import check_finding
             seen = discover_project(root)
-            base = foundations(root, found, self.technologies(root), tools, self.checks(project_id, root), tree)
-            return base | {"readme": seen.description}
+            checks = self.checks(project_id, root)
+            base = foundations(root, found, self.technologies(root), tools, checks, tree)
+            return base | {"readme": seen.description, "qualite": check_finding(checks)}
         except (ValueError, OSError):   # dossier absent ou illisible : dit tel quel
             return foundations(root, found) | {"readme": ""}
 
