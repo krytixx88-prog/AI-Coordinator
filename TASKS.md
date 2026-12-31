@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N48 : autocorrection locale, arrêter une proposition invalide répétée
+
+- Deux contre-exemples : le même patch statiquement invalide sur le même code consommait tout le budget de relances, et un cycle des candidats valides ne rendait aucun résultat au routeur de modèles. Détecter la répétition exacte par empreintes sans conserver les réponses brutes ; arrêter en deux tentatives plutôt que sept dans le scénario reproduit. Un nouveau patch après un refus reste possible ; un échec avéré de recherche de correction est enregistré une seule fois, un conflit externe n'est pas attribué au modèle. Aucune augmentation du budget ni modification G3.
+- **3/3 ciblés** (1 avant), **65/65 autocorrection P0**, **80 identifiants comparés**, 77→79 réussites, 3→1 échecs (seul historique G3 inchangé). Fournisseurs factices, zéro appel IA réel. Windows à grouper après nº119.
+
 ## Nuit 31 décembre — lot P0-N47 : autocorrection locale, refuser une proposition JSON ambiguë en entier
 
 - Dix-sept cas : contradiction entre absence de changement et éditions, alias incompatibles, clés dupliquées, tableau pris pour un objet, JSON cassé interprété comme des blocs bruts ; format JSON clôturé valide à nouveau accepté par les deux chemins. Centraliser la lecture stricte de JSON et la résolution des anciens alias dans le module de correction atomique. Conserver les anciens champs compatibles et la suppression explicite ; ne jamais appliquer une partie d'une proposition ambiguë ni solliciter le vérificateur sur elle. Le détecteur « aucune modification » utilise la même interprétation. Aucun changement de G3, de politique ni d'agent.

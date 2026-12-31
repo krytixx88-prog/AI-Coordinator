@@ -358,3 +358,48 @@ def test_valid_fenced_json_still_works_for_both_formats(tmp_path):
     reply = '```json\n' + json.dumps({'patch': patch(0, 1)}) + '\n```'
     result = heal(a, [reply], lambda p: (p.read_bytes() == b'x = 1', 'proof'))
     assert result['verified']
+
+
+def test_repeated_invalid_patch_stops_before_spending_the_entire_budget(tmp_path):
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    calls, outcomes = [], []
+    from types import SimpleNamespace
+    router = SimpleNamespace(record_outcome=lambda model, role, success: outcomes.append((model, role, success)))
+    def provider(*args):
+        calls.append(args)
+        return patch(9, 1)
+    provider.model = 'local-test'
+    result = run_contract_heal(tmp_path, a.name, provider, contract_prompt='Fix', max_attempts=7,
+                               verify_fn=lambda *_: pytest.fail('invalid patch should never run'), bandit_router=router)
+    assert not result['verified'] and result['status'] == 'oscillation_stopped' and len(calls) == 2
+    assert outcomes == [('local-test', 'correction', False)] and a.read_bytes() == b'x = 0'
+
+
+def test_valid_patch_cycle_reports_one_failed_model_outcome(tmp_path):
+    from types import SimpleNamespace
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    replies, outcomes = iter([patch(0, 1), patch(1, 0)]), []
+    def provider(*_):
+        return next(replies)
+    provider.model = 'local-test'
+    router = SimpleNamespace(record_outcome=lambda model, role, success: outcomes.append((model, role, success)))
+    result = run_contract_heal(tmp_path, a.name, provider, contract_prompt='Fix',
+                               verify_fn=lambda *_: (False, 'failed'), bandit_router=router)
+    assert result['status'] == 'oscillation_stopped' and not result['verified']
+    assert outcomes == [('local-test', 'correction', False)] and a.read_bytes() == b'x = 0'
+
+
+def test_a_different_patch_after_one_invalid_reply_can_still_succeed(tmp_path):
+    from types import SimpleNamespace
+    a = tmp_path / 'a.py'
+    a.write_bytes(b'x = 0')
+    replies, outcomes = iter([patch(9, 1), patch(0, 1)]), []
+    def provider(*_):
+        return next(replies)
+    provider.model = 'local-test'
+    router = SimpleNamespace(record_outcome=lambda model, role, success: outcomes.append((model, role, success)))
+    result = run_contract_heal(tmp_path, a.name, provider, contract_prompt='Fix',
+                               verify_fn=lambda p: (p.read_bytes() == b'x = 1', 'proof'), bandit_router=router)
+    assert result['verified'] and result['attempts'] == 2 and outcomes == [('local-test', 'correction', True)]

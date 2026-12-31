@@ -175,11 +175,17 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
     encoding = 'utf-8-sig' if baseline.startswith(bytes.fromhex('efbbbf')) else 'utf-8'
     original = current_text = baseline.decode(encoding)
     seen_digests = {sha256(original.encode('utf-8')).hexdigest()}
+    invalid_replies = set()
     feedback = ''
     last_failed_code = ''
     last_error_sig = ''
     hints = episode_store.format_prompt_hints(f'{target_relpath} {contract_prompt}') if episode_store else ''
     nl = chr(10)
+
+    def not_verified(status, count, reason=None):
+        if bandit_router is not None:
+            bandit_router.record_outcome(getattr(provider, 'model', 'unknown'), role, success=False)
+        return {'status': status, 'attempts': count, 'verified': False, **({'reason': reason} if reason else {})}
 
     for attempt in range(1, max_attempts + 1):
         conflict = {'status': 'target_changed', 'attempts': attempt, 'verified': False}
@@ -206,11 +212,19 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
                 ast.parse(candidate, filename=target.name)
         except (ValueError, SyntaxError) as exc:
             feedback = f'Echec validation statique : {type(exc).__name__}: {exc}'
+            # The same invalid proposal against the same source cannot make progress.
+            # Keep only hashes, never expand the prompt or repeat all remaining paid attempts.
+            identity = (sha256(current_text.encode('utf-8')).hexdigest(),
+                        sha256(raw_reply.encode('utf-8', errors='surrogatepass')).hexdigest()
+                        if isinstance(raw_reply, str) else type(raw_reply).__name__)
+            if identity in invalid_replies:
+                return not_verified('oscillation_stopped', attempt, 'repeated_invalid_patch')
+            invalid_replies.add(identity)
             continue
 
         digest = sha256(candidate.encode('utf-8')).hexdigest()
         if digest in seen_digests:
-            return {'status': 'oscillation_stopped', 'attempts': attempt, 'verified': False}
+            return not_verified('oscillation_stopped', attempt, 'repeated_candidate')
         seen_digests.add(digest)
 
         if not unchanged_path() or target.read_bytes() != baseline:
@@ -246,6 +260,4 @@ def run_contract_heal(workspace_copy, target_relpath, provider, *,
         last_error_sig = tail.splitlines()[-1] if tail.strip() else 'AssertionError'
         feedback = f'Echec de la preuve objective :{nl}{tail}'
 
-    if bandit_router is not None:
-        bandit_router.record_outcome(getattr(provider, 'model', 'unknown'), role, success=False)
-    return {'status': 'exhausted', 'attempts': max_attempts, 'verified': False}
+    return not_verified('exhausted', max_attempts)
