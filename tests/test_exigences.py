@@ -586,3 +586,41 @@ def test_changed_statement_context_invalidates_old_classification_not_line_shift
         assert phase['exclus'] == 1 and trace['document'] == 'exclue' and not calls
     else:
         assert phase['gardes'] == 1 and trace['conformite'] == 'conforme' and len(calls) == 1
+
+
+@pytest.mark.parametrize('second_value', [30, 50])
+def test_invented_numeric_limit_rechecked_and_never_proposed_as_approved_requirement(second_value):
+    e, = lu('Le détour doit rester au maximum à 30 m.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        value = 50 if len(calls) == 1 else second_value
+        return rep(elements=[('@x1', 'exigences', f'Détour limité à {value} m.', 'R1')],
+                   rattachees=[('M1', 'R1')])
+
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Contrôler le détour.'}]
+    lecture = x.lire([e], items, demander)
+    assert len(calls) == 2 and '50' in calls[1]['doutes']['R1']['doute']
+    lignes = x.lignes_methode(lecture)
+    assert all('50' not in line for line in lignes)
+    assert 'M1' in x.cibles(lecture['registre'][e['cle']])
+    if second_value == 30:
+        assert lecture['a_classer'] == 0 and any('30 m' in line for line in lignes)
+    else:
+        assert lecture['a_classer'] == 1 and any(x.CLASSER in line for line in lignes)
+    assert lecture['registre'][e['cle']]['texte'] == e['texte']
+    assert not x.inventees(lecture)
+
+
+def test_supported_numeric_limit_keeps_single_classification_call():
+    e, = lu('Le détour doit rester au maximum à 30 m.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(1)
+        return rep(elements=[('@x1', 'exigences', 'Détour limité à 30 m.', 'R1')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 1 and lecture['a_classer'] == 0
+    assert '30 m' in x.lignes_methode(lecture)[0]

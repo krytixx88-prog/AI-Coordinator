@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N85 : D65, empêcher une valeur numérique inventée de devenir une exigence proposée
+
+- Le contrôle local des nombres inventés n'affichait qu'une remarque après avoir proposé une nouvelle règle (30 m source, proposition 50 m). Réutiliser ce contrôle avant la seconde lecture, avec le motif exact. Si le nombre reste non étayé, ne pas proposer la formulation inventée : garder l'énoncé source sous « À classer » avec ses autres rattachements valides. Une correction qui reprend 30 m reste proposée, une valeur exacte n'entraîne aucun appel supplémentaire. Les propositions orphelines non livrées ne génèrent plus de faux avertissements.
+- **3/3 ciblés** (1 avant), **372 identifiants comparés**, 367→369 réussites, 5→3 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense. Vérification numérique locale, pas une preuve sémantique ou d'unité exhaustive.
+
 ## Nuit 31 décembre — lot P0-N84 : D65, invalider une classification lorsque le contexte documentaire de la phrase change
 
 - La clé d'un énoncé pouvait rester la même alors que la rubrique (ou les intitulés d'un tableau) ou la phase de son document changeaient. L'ancienne classification, même une exclusion historique, continuait de couvrir le texte. Comparer source, mots, rubrique et phase connus de la lecture ; signaler un classement périmé comme non lu dans le contexte nouveau, sans reprendre ses anciens liens ou son exclusion comme preuve valide. Un simple décalage de ligne conserve la classification. Aucun changement de clé ni de G3.

@@ -475,6 +475,20 @@ def en_clair(constats, elements, connus):
     return sortie
 
 
+def _doutes_chiffres(elements, registre, nouveaux):
+    # Reuse the local figure check before proposing a new reference, not
+    # merely as a warning after accepting its wording. Each source stays whole.
+    documente = {e['cle']: registre[e['cle']] | {'texte': e['texte'], 'section': e['section']}
+                 for e in elements if e['cle'] in registre}
+    invalides = inventees({'registre': documente, 'nouveaux': nouveaux})
+    doutes_ = {}
+    for cle_, d in documente.items():
+        valeurs = sorted({v for cible in cibles(d) for v in invalides.get(cible, ())})
+        if valeurs:
+            doutes_[cle_] = 'valeurs inventées dans la proposition : ' + ', '.join(valeurs)
+    return invalides, doutes_
+
+
 def lire(elements, items, demander, avancement=None, deja=None, dits=()):
     """Classify every statement; ``demander(regles, donnees, schema, fort)`` asks one AI. Each answered batch is saved at once.
 
@@ -503,6 +517,9 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
         contradictions += poser(REGLES, lot, sensible)
     textes = {**connus, **{k: n['texte'] for k, n in nouveaux.items()}, **{e['cle']: e['texte'] for e in elements}}
     premier = doutes(elements, registre, textes)
+    _, chiffres = _doutes_chiffres(elements, registre, nouveaux)
+    for cle_, raison in chiffres.items():
+        premier[cle_] = ' ; '.join(filter(None, (premier.get(cle_), raison)))
     a_revoir = [e for e in elements if e['cle'] in premier]
     paires = [[f'{numeros[a["cle"]]} {a["texte"]}', f'{numeros[b["cle"]]} {b["texte"]}'] for a, b in rapprochements(elements)]
     douteux = [f'{ref} {nouveaux[ref]["texte"]} // {d["source"]}:{d["ligne"]} {d["texte"]}' for ref, d in suspects(nouveaux, dits)]
@@ -517,7 +534,8 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
     # exclusion. A still-doubtful exclusion becomes work to classify.
     textes = {**connus, **{k: n['texte'] for k, n in nouveaux.items()}, **{e['cle']: e['texte'] for e in elements}}
     derniers_doutes = doutes(elements, registre, textes)
-    restes = [e for e in elements if e['cle'] not in registre or
+    invalides, chiffres = _doutes_chiffres(elements, registre, nouveaux)
+    restes = [e for e in elements if e['cle'] not in registre or e['cle'] in chiffres or
               ((registre[e['cle']]['etat'] == 'exclue' or 'sauf' in registre[e['cle']])
                and e['cle'] in derniers_doutes)]
     par_section = defaultdict(list)
@@ -527,8 +545,15 @@ def lire(elements, items, demander, avancement=None, deja=None, dits=()):
         ref = f'@e{len(nouveaux) + 1}'
         nouveaux[ref] = {'phase': groupe[0]['phase'], 'texte': f'{CLASSER} : {section.split(" > ")[-1].replace("|", "/")}'[:160]}
         for e in groupe:
-            raison = derniers_doutes.get(e['cle'], 'classement non établi')
-            registre[e['cle']] = {'etat': 'reprise', 'cible': ref, 'raison': raison}
+            cle_ = e['cle']
+            raison = ' ; '.join(filter(None, (derniers_doutes.get(cle_), chiffres.get(cle_)))) or 'classement non établi'
+            # A different valid target of this statement must not vanish
+            # just because one proposed numerical summary was invalid.
+            autres = ([c for c in cibles(registre[cle_]) if c not in invalides]
+                       if cle_ in chiffres and cle_ not in derniers_doutes else [])
+            registre[cle_] = {'etat': 'reprise', 'cible': ref, 'raison': raison}
+            if autres:
+                registre[cle_]['aussi'] = autres
     for e in elements:
         registre[e['cle']] |= {k: e[k] for k in ('cle', 'source', 'ligne', 'section', 'phase', 'texte', 'revision', 'oid', 'empreinte') if k in e}
     clairs = en_clair([c['constat'] for c in contradictions], elements, {**connus, **{k: n['texte'] for k, n in nouveaux.items()}})
@@ -608,7 +633,8 @@ def inventees(resultat):
         for cible in cibles(d):
             dits[cible] += ' ' + d['texte'] + ' ' + d['section']
     nombres = lambda t: {n.replace(',', '.') for n in re.findall(r'\d+(?:[.,]\d+)?', re.sub(r'(?<=\d)[   ](?=\d{3}\b)', '', t))}
-    return {ref: sorted(perdus) for ref, n in resultat['nouveaux'].items() if (perdus := nombres(n['texte']) - nombres(dits[ref]))}
+    return {ref: sorted(perdus) for ref, n in resultat['nouveaux'].items()
+            if ref in dits and (perdus := nombres(n['texte']) - nombres(dits[ref]))}
 
 
 def rapprochements(elements, limite=25):
