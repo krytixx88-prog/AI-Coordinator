@@ -1123,3 +1123,25 @@ enchaînement automatique avec reponses simulees. Ce resultat qualifie
 le cadrage et la reparation du format sur ce cas borne, pas la
 realisation du code ni une livraison autonome complexe. La validation
 Windows combinee du candidat et le controle avance restent distincts.
+
+### Qualification Windows combinee et candidat portable (01/01/2027, 00h49)
+
+Code exact teste : `088b6bcbf6f4448dbcd20c20fbe08121331c2e83`.
+Suite standard complete lancee sur le PC Windows, banc independant :
+2552 entrees JUnit dont 2550 reussies, 0 echec, 0 erreur, 2 exclusions
+normales (creation de liens symboliques non autorisee sur le poste).
+Duree 1679,427 s ; exitcode 0. Preuves locales :
+`.local/recette-globale-088b6bc-standard/{gate.txt,pytest.log,junit.xml,exitcode.txt}`.
+Aucun affaiblissement de test. L'avertissement de format JUnit est non bloquant.
+
+Le portable PyInstaller 6.22.3 a ete fabrique a partir de ce meme code,
+251 fichiers manifestes ; SHA256 de l'executable :
+`b1bb1b1206d42fda2ceaf8afa32771f28a37c2ff4fb65f74562e6d3884510117`.
+Moteur MXC embarque identique au moteur qualifie. Ouverture hors ecran
+sur profil fictif : tableau de bord 0,86 s, projet fictif conserve,
+3 bases SQLite integrales, aucun appel ni mission. Arret du seul processus ;
+fermeture normale non testee. Preuves : banc portable local, dossier
+`.local/fabrication-088b6bc/`, manifeste et rapport essai-portable.
+Aucune installation ni publication, references utilisateur intactes.
+Le candidat portable reste une recette isolee, pas une certification
+complete de l'autonomie avancee, de tous les fournisseurs ou de FICSIT en jeu.
