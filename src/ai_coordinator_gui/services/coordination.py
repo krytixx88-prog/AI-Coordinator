@@ -738,7 +738,7 @@ class CoordinationService(CoordinationReportsMixin):
         ``gratuit`` : votre souhait d'une IA gratuite, lu dans vos seuls messages."""
         import exigences
         from agents import STANDARD
-        from reflection import classer
+        from reflection import classer, rejection_handler
 
         restants = self._exigences_a_lire(project_id, root)
         if not restants:
@@ -748,7 +748,8 @@ class CoordinationService(CoordinationReportsMixin):
         checkpoint = self.data_dir / "reprises" / project_id / "lecture.json"
         lecture = exigences.lire(restants, methode["items"],
                                  classer(self.pool, self._reflection, mesures, gratuit=gratuit,
-                                         checkpoint=checkpoint.with_name("lecture-lots.json")),
+                                         checkpoint=checkpoint.with_name("lecture-lots.json"),
+                                         on_rejected=rejection_handler(self.data_dir, project_id, mesures, self._dire_reflexion)),
                                  checkpoint, dits=exigences.abandons(root))
         lignes, notes = exigences.lignes_methode(lecture), exigences.notes(lecture)
         methode["lignes"] = lignes

@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N78 : D68, comptabiliser les appels rejetés de classification documentaire
+
+- Dans la voie de classification, les réponses rejetées par l'adaptateur (schéma, volume) ou la fusion locale (références ambiguës) n'étaient pas enregistrées comme rejets ; un refus de contexte fractionné était absent des mesures. Réutiliser le journal de cadrage existant, une entrée par tentative, puis marquer l'entrée exacte comme rejetée sans la compter deux fois. Une mesure fournisseur disponible reste exacte ; une tentative refusée sans mesure garde tokens/coût inconnus, jamais zéro estimé. Diagnostic séparé avec seules métadonnées, sans corps, consigne ou secret. Annulation, refus d'accès ou relai gardent le parcours existant.
+- **3/3 ciblés** (0 avant), **628 identifiants comparés**, 623→626 réussites, 5→2 échecs Linux natifs identiques, aucune autre divergence. SQLite réel, agents factices, zéro appel fournisseur ni dépense. Les tentatives internes propres à un fournisseur restent mesurées seulement selon ses données disponibles.
+- **Windows nº126, N74 a41e0dd2927acc6226948789fce87266845cc698 : 388/388**, identité de couverture exacte et trace CI vérifiée, zéro échec/erreur/ignoré. 266,8 s global; 194,246 s pytest; 227,716 s job. [Rapport](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52887749833) 163733760143. N1–N74 qualifiés sur suites ciblées ; N75–N78 à qualifier ensemble. Aucun déploiement.
+
 ## Nuit 31 décembre — lot P0-N77 : D68, reprendre les seules feuilles manquantes de la classification documentaire
 
 - Dans la lecture documentaire fractionnée, la fermeture ou l'échec après une feuille valable rejouait tout le lot, y compris les parents refusés pour capacité. Enregistrer avec le mécanisme local atomique existant chaque feuille validée et le plan de fractionnement immédiatement, dans la reprise du projet ; empreinte du prompt, du schéma, du niveau et de la contrainte de gratuité exacts. Retrouver la même structure avant de renvoyer quoi que ce soit. Une reprise illisible est explicitement refusée ; seuls les lots manquants doivent être demandés. Ne supprimer les deux points de reprise qu'après enregistrement réussi du registre. Pas d'appel de classement supplémentaire.

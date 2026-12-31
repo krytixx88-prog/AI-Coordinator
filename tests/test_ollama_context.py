@@ -511,3 +511,58 @@ def test_classer_reopens_only_unfinished_subbatches(tmp_path, reactive):
     with pytest.raises(AgentError, match='Point de reprise'):
         classify()
     assert len(agent.calls) == at
+
+
+@pytest.mark.parametrize('kind', ['invalid', 'duplicate', 'context_limit'])
+def test_classer_rejected_call_is_counted_once_with_exact_or_unknown_cost(tmp_path, kind):
+    import inspect
+    import exigences
+    import framing
+    import reflection
+    from run_store import RunStore
+
+    class BatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 100000, 'num_ctx': 4096, 'num_predict': 1024}
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            if kind == 'context_limit':
+                raise AgentError('context_limit', 'Réduire le lot')
+            payload = {'elements': [], 'rattachees': [], 'exclues': [], 'contradictions': []}
+            if kind == 'invalid':
+                payload.pop('contradictions')
+            else:
+                example = {'ref': '@x1', 'phase': 'exigences', 'texte': 'Groupe classé', 'ids': 'R1'}
+                payload['elements'] = [example, example]
+            return json.dumps(payload, ensure_ascii=False), payload, 0.0, {'input_tokens': 77, 'output_tokens': 11, 'model': 'demo'}
+
+    agent = BatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    runs = RunStore(tmp_path / 'runs.db')
+    log = runs.begin_framing_calls('p')
+    data = json.dumps({'enonces': 'R1 Une seule exigence'})
+    kwargs = ({'on_rejected': reflection.rejection_handler(tmp_path, 'p', log)}
+              if 'on_rejected' in inspect.signature(reflection.classer).parameters else {})
+    with pytest.raises(AgentError):
+        reflection.classer(pool, measures=log, gratuit='exigence', **kwargs)('Règles', data, exigences.SCHEMA, False)
+    rows = runs.pending_framing_calls('p')
+    assert len(rows) == 1 and rows[0]['rejected'] == 1
+    if kind == 'context_limit':
+        assert rows[0]['cost'] is None and rows[0]['tokens_in'] is None and rows[0]['tokens_out'] is None
+    else:
+        assert (rows[0]['cost'], rows[0]['tokens_in'], rows[0]['tokens_out']) == (0.0, 77, 11)
+    rejected = framing.rejected_costs(tmp_path, 'p')
+    assert rejected['appels'] == 1
+    assert rejected['inconnus']['cost'] == int(kind == 'context_limit')
+    assert rejected['connus']['tokens_in'] == (0 if kind == 'context_limit' else 77)

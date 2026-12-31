@@ -147,8 +147,11 @@ def local_state(root, limit=60, seconds=15):
 def measured(measures, sent, result):
     """What one framing call really cost, as the agent reports it; nothing is guessed."""
     if measures is not None:
-        measures.append({'agent': result.agent_id, 'model': result.model, 'duration_s': result.duration_s, 'sent_chars': len(sent),
-                         'usage': result.usage or {}, 'cost': result.cost})
+        measure = {'agent': result.agent_id, 'model': result.model, 'duration_s': result.duration_s, 'sent_chars': len(sent),
+                   'usage': result.usage or {}, 'cost': result.cost}
+        measures.append(measure)
+        return measure
+    return None
 
 
 SHORT_IDEA = 1500     # beyond, a request holds enough parts to deserve full reflection
@@ -379,6 +382,31 @@ class SensitiveDocument(ValueError):
     """A newly read sensitive source requires the advanced level."""
 
 
+def rejection_handler(directory, project_id, measures, watch=None):
+    """Common metadata-only rejection journal for framing and document classification."""
+    def rejected(event):
+        from framing import archive_rejected
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)):
+            return
+        measure = event['measure'] if 'measure' in event else measures[-1] if measures else None
+        mark = getattr(measures, 'mark_rejected', None)
+        if callable(mark) and measure is not None:
+            try:
+                mark(measure)
+            except (OSError, sqlite3.Error):
+                if watch:
+                    watch("Le rejet n’a pas pu être distingué dans les appels du cadrage.")
+        try:
+            archive_rejected(directory, project_id, event['reason'].split(':')[0],
+                             event.get('raw'), max_answer=event.get('max_answer'), metadata_only=True,
+                             measure=measure, response_length=event.get('length'))
+        except OSError:
+            if watch:
+                watch("Diagnostic du rejet non enregistré sur ce PC.")
+
+    return rejected
+
+
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
             facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None,
             niveau_operation=None):
@@ -461,25 +489,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     if measures is None:
         measures = []
 
-    def rejected(event):
-        from framing import archive_rejected
-        if not re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)):
-            return
-        measure = event['measure'] if 'measure' in event else measures[-1] if measures else None
-        mark = getattr(measures, 'mark_rejected', None)
-        if callable(mark) and measure is not None:
-            try:
-                mark(measure)
-            except (OSError, sqlite3.Error):
-                if watch:
-                    watch("Le rejet n’a pas pu être distingué dans les appels du cadrage.")
-        try:
-            archive_rejected(Path(store.path).parent, project_id, event['reason'].split(':')[0],
-                             event['raw'], max_answer=event['max_answer'], metadata_only=True,
-                             measure=measure, response_length=event.get('length'))
-        except OSError:
-            if watch:
-                watch("Diagnostic du rejet non enregistré sur ce PC.")
+    rejected = rejection_handler(Path(store.path).parent, project_id, measures, watch)
 
     if head(root) != revision:
         raise ValueError('La révision du projet a changé pendant la préparation. Aucun appel de cadrage effectué.')
@@ -509,7 +519,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     return framing_id, agent.id
 
 
-def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None):
+def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on_rejected=None):
     """One question per batch of statements, answered from its text alone, by whichever allowed agent is available.
 
     ``gratuit``: the user's wish; then a « strong » batch asks the advanced level, any other the common one.
@@ -639,13 +649,29 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None):
                     raise AgentError('failed', 'Point de reprise des lots : fractionnement illisible.')
 
                 envoye = regles + '\n\n--- DONNÉES ---\n' + batch_data
+                start = time.monotonic()
+                result = measure = None
                 try:
                     result = appel_autorise(selected_agent, gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
-                    measured(measures, envoye, result)
+                    measure = measured(measures, envoye, result)
                     response = _validate_batch(result.data)
                     remember(key, {'kind': 'answer', 'data': response})
                     return response
                 except AgentError as exc:
+                    if result is not None or exc.kind in ('invalid', 'output_limit', 'context_limit'):
+                        # A response rejected after schema/semantic validation
+                        # already has one ledger row; never append it twice.
+                        if measure is None:
+                            measure = {'agent': selected_agent.id, 'model': '', 'duration_s': time.monotonic() - start,
+                                       'usage': {}, 'cost': None, **getattr(exc, 'answer_measure', {}),
+                                       'sent_chars': len(envoye)}
+                            if measures is not None:
+                                measures.append(measure)
+                        if on_rejected is not None:
+                            raw = getattr(result, 'text', None)
+                            on_rejected({'reason': 'classification_' + exc.kind, 'raw': None,
+                                         'length': len(raw) if isinstance(raw, str) else getattr(exc, 'answer_length', None),
+                                         'measure': measure})
                     if exc.kind == 'context_limit' and depth < 5:
                         limit = max(400, len(batch_data) // 2)
                         halved = _split_batch_data(batch_data, limit)
