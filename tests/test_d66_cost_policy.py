@@ -156,3 +156,76 @@ def test_d66_local_fallback_prompt_does_not_follow_the_next_cloud_agent(world, m
     assert agent is recovered and len(local_prompts) == len(recovered_prompts) == 1
     assert local_prompts[0].count('Mode relais local autonome') == 1
     assert 'Mode relais local autonome' not in recovered_prompts[0]
+
+
+@pytest.mark.parametrize('kind,write', [('review',False), ('correction',True)])
+def test_d66_chosen_low_coordinator_cannot_bypass_the_required_step_level(world, kind, write):
+    from orchestrator import Control, Suspended
+    from agents import WRITE
+    low = Candidate('local-low', False, local=True, advanced=False)
+    chain, run_id = world(low)
+    chain.pool.set_enabled(low.id, True)
+    chain.pool.set_coordinator(low.id)
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == kind)
+    with pytest.raises(Suspended) as stopped:
+        chain._ask(run_id, step, 'Contrôle ou correction exigeant', world.root, Control(),
+                   mode=WRITE if write else READ, level=ADVANCED)
+    assert not chain.runs.calls(run_id)
+    assert stopped.value.waiting and chain.pool.select(**stopped.value.waiting) is None
+
+
+def test_d66_chosen_low_coordinator_does_not_hide_competent_reviewer(world):
+    from orchestrator import Control
+    low = Candidate('local-low', False, local=True, advanced=False)
+    high = Candidate('local-high', False, local=True, advanced=True)
+    chain, run_id = world(low, high)
+    chain.pool.set_enabled(low.id, True)
+    chain.pool.set_enabled(high.id, True)
+    chain.pool.set_coordinator(low.id)
+    step = next(s for s in world.runs.steps(run_id) if s['kind'] == 'review')
+    chosen, _ = chain._ask(run_id, step, 'Contrôle indépendant', world.root, Control(),
+                           mode=READ, level=ADVANCED, prefer=low.id)
+    assert chosen is high and [c['agent'] for c in chain.runs.calls(run_id)] == [high.id]
+
+def test_strict_selection_and_wait_timer_do_not_include_underlevel_coordinator(tmp_path):
+    import time
+    low = Candidate('local-low', False, local=True, advanced=False, ready=False)
+    high = Candidate('local-high', False, local=True, advanced=True, ready=False)
+    then = time.time() + 600
+    low.state = AgentStatus('quota', 'low', reset_at=then, retry_at=then)
+    high.state = AgentStatus('quota', 'high', reset_at=then + 60, retry_at=then + 60)
+    p = pool(tmp_path, low, high, chosen=low.id)
+    assert p.next_reset(level=ADVANCED, strict_level=True) == then + 60
+    assert p.next_retry(level=ADVANCED, strict_level=True) == then + 60
+    assert p.eligible(level=ADVANCED, strict_level=True) == [high]
+    low.state = AgentStatus('ready', 'low')
+    p.status(low.id, refresh=True)
+    assert p.select(level=ADVANCED, strict_level=True) is None
+    assert p.select_with_local_fallback(level=ADVANCED, write=True, strict_level=True) == (None, False)
+    assert p.select(level=ADVANCED).agent is low   # explicit legacy coordinator preference still available
+
+
+def test_review_resume_waits_for_a_competent_agent_even_if_low_coordinator_is_ready(world, monkeypatch):
+    import time
+    from test_reliability import service
+    low = Candidate('local-low', False, local=True, advanced=False)
+    high = Candidate('local-high', False, local=True, advanced=True, ready=False)
+    now = time.time()
+    high.state = AgentStatus('quota', 'high', reset_at=now + 600)
+    chain, run_id = world(low, high)
+    chain.pool.set_enabled(low.id, True)
+    chain.pool.set_enabled(high.id, True)
+    chain.pool.set_coordinator(low.id)
+    chain.runs.update_run(run_id, state='suspended', auto_resume=True, resume_at=now - 1,
+                          waiting={'level': ADVANCED, 'write': False, 'strict_level': True})
+    desk = service(world, chain)
+    desk._balaye = True
+    monkeypatch.setattr(chain, 'settle', lambda *_: None)
+    started = []
+    monkeypatch.setattr(desk, 'start', lambda run, **_: started.append(run))
+    assert desk.resume_due(now=now) == [] and started == []
+    assert chain.runs.run(run_id)['resume_at'] == pytest.approx(now + 660)
+    high.state = AgentStatus('ready', 'high')
+    chain.pool.status(high.id, refresh=True)
+    assert desk.resume_due(now=now + 1) == [run_id] and started == [run_id]
+    assert not chain.runs.calls(run_id)

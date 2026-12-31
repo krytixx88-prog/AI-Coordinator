@@ -2695,6 +2695,9 @@ class Orchestrator:
                            and step['kind'] == 'development' and not SENSITIVE.search(self._wish(run)))
         # Only a requirement narrows who may come back: a preference never makes a mission wait.
         wanted = {'gratuit': voeu} if voeu == 'exigence' else {}
+        strict_level = step['kind'] in ('review', 'correction')
+        strict = {'strict_level': True} if strict_level else {}
+        needed = {'level': level, 'write': mode == WRITE, **wanted, **strict}
         kept = self._spare(run_id) if mode == WRITE else ()
         complex_task = level >= ADVANCED
         left = self._step_by_id(run_id, step['id'])['partial']
@@ -2708,14 +2711,14 @@ class Orchestrator:
                               Choice(self.pool.coordinator(), ADVANCED, 'coordinateur de la mission'))
                 else:
                     ask = lambda *away: self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer,
-                                                         exclude=(*out, *away), gratuit=voeu)
+                                                         exclude=(*out, *away), gratuit=voeu, **strict)
                     choice = (ask(*kept) if kept else None) or ask()      # the last judge writes only if nobody else can
             except AgentError as exc:
                 allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
                 if allow_local_fb and level > ECONOMY and voeu != 'exigence' and not kept and exc.kind in ('quota', 'unavailable'):
                     choice, used_local_fb = self.pool.select_with_local_fallback(
                         level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu,
-                        allow_lower=allow_lower
+                        allow_lower=allow_lower, **strict
                     )
                     if used_local_fb and not allow_lower:
                         choice = None
@@ -2723,18 +2726,20 @@ class Orchestrator:
                     choice = None
                 if choice is None:
                     raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
-                                    waiting={'level': level, 'write': mode == WRITE, **wanted}) from None
+                                    waiting=needed) from None
             allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
             if allow_local_fb and choice is None and level > ECONOMY and not kept and ('quota' in kinds or 'unavailable' in kinds) and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
                 fb_choice, used_local_fb = self.pool.select_with_local_fallback(
                     level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu,
-                    allow_lower=allow_lower
+                    allow_lower=allow_lower, **strict
                 )
                 if fb_choice is not None and (not used_local_fb or allow_lower):
                     choice = fb_choice  # primary may have recovered between the two selections
+            if strict_level and choice is not None and choice.level < level:
+                choice = None
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
-                eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu)
+                eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu, **strict)
                 if not failures:
                     tried = ' '.join(
                         f'{a.label} : {self.pool.status(a.id).detail}' for a in eligible)
@@ -2744,14 +2749,16 @@ class Orchestrator:
                     message = self.pool.refus_gratuit(level=level, write=mode == WRITE, avoid=avoid, exclude=out) + (
                         f' Essais : {tried}' if failures else '')
                 retry_at = self.pool.next_retry(
-                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu)
+                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
+                    **({'level': level, **strict} if strict_level else {}))
                 reset_at = self.pool.next_reset(
-                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu)
+                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
+                    **({'level': level, **strict} if strict_level else {}))
                 if retry_at and (not reset_at or retry_at < reset_at):
                     message += ' Reprise fournisseur au plus tôt le ' + time.strftime(
                         '%d/%m/%Y à %H:%M', time.localtime(retry_at)) + '.'
                 # Work found unusable would be refused again: asked once more, then only a missing agent is worth waiting for.
-                need = {'level': level, 'write': mode == WRITE, **wanted}
+                need = needed
                 spoilt = bool(kinds & set(self.pool.WORK_FAILURES))
                 waiting = None if spoilt or 'unread' in kinds else need
                 if not reset_at and 'transient' in kinds:
@@ -3985,7 +3992,7 @@ class Orchestrator:
         """The only competent agent that wrote nothing here, if there is only one: kept for the final control."""
         builders = self._builders(run_id)
         voeu = self._voeu(self.runs.run(run_id))[0]
-        strangers = [a.id for a in self.pool.eligible(level=ADVANCED, gratuit=voeu)
+        strangers = [a.id for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True)
                      if a.id not in builders and self.pool.status(a.id).ready]
         return tuple(strangers) if builders and len(strangers) == 1 else ()
 
@@ -4010,8 +4017,8 @@ class Orchestrator:
         # Whoever checks is a level above whoever wrote, up to the most advanced.
         level = review_level(run, makers)
         voeu = self._voeu(run)[0]
-        if (level == STANDARD and light_review(run, makers) and self.pool.select(level=level, gratuit=voeu) is None
-                and (voeu == 'exigence' or not self.pool.eligible(level=level, gratuit=voeu))):
+        if (level == STANDARD and light_review(run, makers) and self.pool.select(level=level, gratuit=voeu, strict_level=True) is None
+                and (voeu == 'exigence' or not self.pool.eligible(level=level, gratuit=voeu, strict_level=True))):
             level = ECONOMY      # said below: never silent, never for sensitive, untested or corrected work
             self.runs.event(run_id, 'Contrôle au niveau économique : aucune IA autorisée de niveau courant n’est '
                                     'disponible, et le travail est modeste, non sensible et vérifié par ses tests.')
@@ -4022,7 +4029,7 @@ class Orchestrator:
             resumes=[(s['detail'] or {}).get('text', '') for s in steps if s['lot'] is not None])
         # Everybody wrote something: at least, not whoever wrote last.
         final = next((s['agent'] for s in reversed(makers) if s['kind'] == 'correction'), makers[-1]['agent'] if makers else '')
-        elder = next((a.id for a in self.pool.eligible(level=level) if a.id in builders and a.id != final), '')
+        elder = next((a.id for a in self.pool.eligible(level=level, strict_level=True) if a.id in builders and a.id != final), '')
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control, prefer=elder,
                                       schema=REVIEW_SCHEMA, avoid=tuple(builders), level=level,
@@ -4642,7 +4649,7 @@ class Orchestrator:
         level = min(ADVANCED, (last['level'] or ADVANCED) + refused) if last else ADVANCED
         kept = self._spare(run_id)
         fresh = last and number > 1 and any(a.id not in (last['agent'], *kept) and self.pool.status(a.id).ready
-                                            for a in self.pool.eligible(write=True, level=level, gratuit=self._voeu(run)[0]))
+                                            for a in self.pool.eligible(write=True, level=level, gratuit=self._voeu(run)[0], strict_level=True))
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, repo, control, mode=WRITE, level=level,
                                       prefer=last['agent'] if last and not fresh else '',
@@ -4841,7 +4848,7 @@ class Orchestrator:
         """(agents able to check this result without having built it, why nobody can)."""
         builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
         voeu = self._voeu(self.runs.run(run_id))[0]       # a required free agent: nobody paid is counted
-        others = [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu) if a.id not in builders]
+        others = [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders]
         ready = [a for a in others if self.pool.status(a.id).ready]
         why = ' '.join(f'{a.label} : {self.pool.status(a.id).detail}' for a in others)
         return ready, '' if ready else (
@@ -4852,7 +4859,7 @@ class Orchestrator:
         """(agent, time) of the first competent stranger whose plan comes back at a known date, else None."""
         builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
         voeu = self._voeu(self.runs.run(run_id))[0]
-        back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED, gratuit=voeu) if a.id not in builders
+        back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders
                 and self.pool.status(a.id).state == 'quota' and self.pool.status(a.id).reset_at]
         return min(((a, at) for at, a in back), key=lambda pair: pair[1], default=None)
 

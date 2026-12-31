@@ -2280,7 +2280,7 @@ class CoordinationService(CoordinationReportsMixin):
                 for agent in self.pool.eligible(**need):
                     self.pool.status(agent.id, refresh=True)
             if due and self.pool.select(**need) is None:
-                reset = self.pool.next_reset(gratuit=need.get("gratuit", ""))     # IA gratuite exigée : seules elles comptent
+                reset = self.pool.next_reset(**need)     # Même niveau et mêmes autorisations que la mission en attente.
                 self.runs.update_run(run["id"], resume_at=reset + 60 if reset and reset > now else None)
                 if not reset or reset <= now:
                     self.runs.event(run["id"], "Aucune IA disponible pour l'instant. La mission repartira dès qu'une IA "

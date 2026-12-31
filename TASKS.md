@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N50 : D66, aucun coordinateur sous le niveau requis ne contrôle ni ne corrige
+
+- Trois contre-exemples : le coordinateur choisi manuellement pouvait être appelé sous le niveau avancé d'un contrôle ou d'une correction et même primer un contrôleur compétent. Deux nouveaux témoins assurent la cohérence du calendrier (niveau exact, aucune relance automatique avec le seul coordinateur trop faible). La sélection stricte s'applique à ces deux rôles et à la préparation du contrôle indépendant, sans modifier la préférence explicite du coordinateur en cadrage/planification ni le repli local d'écriture bornée. L'attente enregistre le même niveau et les mêmes autorisations que la sélection. Aucun appel IA réel ni modification G3.
+- **5/5 ciblés** (0 avant), **432 identifiants comparés**, 369→374 réussites, 51→46 échecs Linux natifs, 10 erreurs et 2 ignorés identiques ; aucun autre changement. Témoins historiques du repli D66, coût et sélection préservés. Sélection et reprise simulées, Git temporaire réel. Windows à grouper après nº120.
+- [Windows nº119](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52877150880) sur 0b4a81c : **584/584** réussis, couverture exacte, zéro erreur/ignoré et les dix échecs historiques nº118 résolus (303,493 s job).
+
 ## Nuit 31 décembre — lot P0-N49 : D66, réflexion de contrôle allégée uniquement après preuve réelle
 
 - Treize contre-exemples : résultat sans essai exécuté, ignoré/désélectionné/attendu, retour contradictoire, enceinte/droits/incomplétude, simple collecte, échec sans antériorité prouvée, mauvais commit. Ils pouvaient faire considérer un travail comme testé et diminuer le niveau du contrôle. N'autoriser l'allègement que pour un travail modeste et non sensible, sans correction, avec preuve d'exécution positive sur sa révision ; les seuls échecs antérieurs nommés, cohérents avec les compteurs et sans blocage, restent admis. Une preuve absente ne change pas le niveau exigé. Aucun appel IA réel ni modification du mécanisme G3 ; aucun ajout de contrôle.

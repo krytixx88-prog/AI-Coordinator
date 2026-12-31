@@ -1886,7 +1886,7 @@ class AgentPool:
                     except OSError:
                         pass
 
-    def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit=''):
+    def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit='', strict_level=False):
         """Allowed agents able to do this, available or not. Nobody is probed here.
 
         ``gratuit``: the user's wish read by ``voeu_gratuit``; 'exigence' (or 'ambigu') keeps only agents without a
@@ -1897,7 +1897,7 @@ class AgentPool:
         return [a for a in self.agents.values()
                 if settings['enabled'][a.id] and a.id not in exclude and (a.can_write or not write)
                 and _known_access(a)
-                and (max(a.levels()) >= level or a.id == settings['coordinator']
+                and (max(a.levels()) >= level or not strict_level and a.id == settings['coordinator']
                      or not write and self.proven(a, level))
                 and (gratuit != 'exigence' or _free_agent(a))]
 
@@ -1910,16 +1910,18 @@ class AgentPool:
         return [(STANDARD, o) for _, o in agent.variants(ECONOMY)
                 if (r := seen.get(o.key.partition('/')[2])) and r[1] >= self.ENOUGH and r[0] >= self.PROVEN * r[1]]
 
-    def next_reset(self, *, write=False, complex_task=False, gratuit=''):
+    def next_reset(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
+                  self.eligible(write=write, level=level if level is not None else ADVANCED if complex_task else ECONOMY,
+                                gratuit=gratuit, strict_level=strict_level)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
-    def next_retry(self, *, write=False, complex_task=False, gratuit=''):
+    def next_retry(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
         """Earliest provider retry deadline among currently enabled agents."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
+                  self.eligible(write=write, level=level if level is not None else ADVANCED if complex_task else ECONOMY,
+                                gratuit=gratuit, strict_level=strict_level)]
         return min((s.retry_at for s in states if s.retry_at), default=None)
 
     def motifs_gratuits(self, *, level=ADVANCED, write=False, avoid=(), exclude=()):
@@ -2075,12 +2077,13 @@ class AgentPool:
         return False
 
     def select_with_local_fallback(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer="", gratuit="",
-                                   allow_lower=True):
+                                   allow_lower=True, strict_level=False):
         """Primary selection; if cloud agents are out of quota, fall back to bounded local/free execution (Lot N2)."""
-        primary = self.select(level=level, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit=gratuit)
+        primary = self.select(level=level, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit=gratuit,
+                              strict_level=strict_level)
         if primary is not None:
             return primary, False
-        if allow_lower and write and level > ECONOMY:
+        if allow_lower and not strict_level and write and level > ECONOMY:
             # A bounded writing fallback is not a licence to choose a remote
             # subscription, relax a cost requirement, or lower a reviewer's level.
             outside = tuple(a.id for a in self.agents.values() if not a.local or not _free_agent(a))
@@ -2096,11 +2099,11 @@ class AgentPool:
                 return Choice(fallback.agent, fallback.level, why), True
         return None, False
 
-    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit=''):
+    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit='', strict_level=False):
         """Best allowed agent and model with the facts behind the choice, or None. No AI is asked.
 
         ``level`` is the least competence accepted, never lowered; only the coordinator the user
-        chose may be below it. ``exclude`` holds agents, or single models (``Agent.key``), already
+        chose may be below it, unless ``strict_level`` is required. ``exclude`` holds agents, or single models (``Agent.key``), already
         ruled out; ``avoid`` and ``prefer`` are preferences. In order: no repeated failures at this
         kind of work, not avoided, already at work on it, no stronger than needed, user's choice,
         clearly more successful at this kind of work, plan not nearly spent, free, then the fastest
@@ -2114,14 +2117,14 @@ class AgentPool:
         gratuit = gratuit_strict(gratuit)
         chosen = self.settings()['coordinator']
         found, away = [], []
-        for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit):
+        for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit, strict_level=strict_level):
             state = self.status(agent.id)
             options = [(agent.levels()[0], agent)]
             if agent.models:
                 # A coordinator chosen below the level keeps its own best model.
                 local_capable = getattr(agent, 'local', False) and level <= STANDARD
                 options = agent.variants(level) or ((not write or local_capable) and self.proven(agent, level)) or (
-                    agent.variants(max(agent.levels())) if max(agent.levels()) < level else [])
+                    agent.variants(max(agent.levels())) if not strict_level and max(agent.levels()) < level else [])
                 options = [o for o in options if o[1].key not in exclude and _known_access(o[1])
                            and (gratuit != 'exigence' or _free_agent(o[1]))]
                 if not options:
