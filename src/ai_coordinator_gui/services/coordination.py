@@ -2093,6 +2093,8 @@ class CoordinationService(CoordinationReportsMixin):
         steps = [i for i in feuilles if i["state"] != method.PAST]
         en_attente = [i for i in feuilles if i["state"] in ("à tester", "à vérifier", "à intégrer", method.NON_VERIFIABLE)]
         avancement["a_tester"] = len(en_attente)
+        from collections import Counter
+        avancement["par_etat"] = dict(Counter(i["state"] for i in feuilles))
         prochaine = method.next_step(items)
         last, analysis = (framings[-1] if framings else None), ""
         if last is not None:

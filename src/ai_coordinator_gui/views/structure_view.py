@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStyledItemDelegate,
     QTreeWidget,
     QTreeWidgetItem,
@@ -25,7 +26,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import aide_pedagogique, chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
 from ..workers import TaskWorker
-from .dashboard_view import label, link, manques_texte
+from .dashboard_view import label, link, manques_texte, travail_texte
 from .scoping_view import sans_balises
 
 # Chaque état garde son libellé ; sa teinte et son icône viennent de la règle commune du thème (D66) :
@@ -360,6 +361,7 @@ class StructureView(QWidget):
         self._nodes: list[dict] | None = None
         self._parts = None
         self._project = None
+        self._known_open = None
         self._next_id = None
         self._couverture = "indisponible"
         self._analyses = None
@@ -402,32 +404,39 @@ class StructureView(QWidget):
         self.phases, self.steps = label("", "subtitle"), label("", "subtitle")
         foot.addWidget(self.phases)
         foot.addWidget(self.steps)
-        card.addWidget(self.progress)
-        card.addWidget(self.figure)
-        card.addSpacing(4)
+        heading = QHBoxLayout()
+        heading.addWidget(self.figure, 1)
+        heading.addWidget(self.progress)
+        card.addLayout(heading)
         card.addWidget(self.bar)
+        self.compact_work = label("", "subtitle")
+        card.addWidget(self.compact_work)
         # Déclaré, à essayer, vérifié : trois choses différentes, jamais additionnées à l'écran.
         self.parts = QVBoxLayout()
-        card.addLayout(self.parts)
-        card.addLayout(foot)
+        self.proof_details = DisclosureRow("Détail des preuves et de la couverture")
+        self.proof_details.body_layout.addLayout(self.parts)
+        self.proof_details.body_layout.addLayout(foot)
         self.next_row = QWidget()
         next_layout = QHBoxLayout(self.next_row)
         next_layout.setContentsMargins(0, 4, 0, 4)
         self.next_label = label("", "cardTitle")
-        self.next_btn = link("Voir le chantier")
+        self.next_btn = QPushButton("Voir le chantier")
+        self.next_btn.setObjectName("PrimaryButton")
         self.next_btn.clicked.connect(self._voir_prochaine)
         next_layout.addWidget(self.next_label, 1)
         next_layout.addWidget(self.next_btn)
         card.addWidget(self.next_row)
+        self.coverage_short = label("", "subtitle")
+        card.addWidget(self.coverage_short)
         self.analysis = label("", "muted")
-        card.addWidget(self.analysis)
+        self.proof_details.body_layout.addWidget(self.analysis)
         self.ecarts = DisclosureRow("Incohérences à consolider")
         self.ecarts.hide()
-        card.addWidget(self.ecarts)
-        # Ce qui revient d'une mission à l'autre dans ce projet : cité, et retirable.
+        self.proof_details.body_layout.addWidget(self.ecarts)
         self.lecons = DisclosureRow("Enseignements des missions")
         self.lecons.hide()
-        card.addWidget(self.lecons)
+        self.proof_details.body_layout.addWidget(self.lecons)
+        card.addWidget(self.proof_details)
         self.analyses = DisclosureRow("Constats récents d’analyse")
         self.analyses.hide()
         card.addWidget(self.analyses)
@@ -468,9 +477,11 @@ class StructureView(QWidget):
         tools.addWidget(self.expand_btn)
         content.addLayout(tools)
         filtres = QHBoxLayout()
-        filtres.addWidget(label("Afficher", "subtitle"))
+        filtres.addWidget(label("Afficher", "subtitle"), 0)
         self.work_filter = QComboBox()
         self.work_filter.setAccessibleName("Filtrer les travaux du projet")
+        self.work_filter.setMinimumWidth(255)
+        self.work_filter.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         for titre, code in (
             ("Tout le référentiel", "all"),
             ("Travaux restants (version en cours)", "remaining"),
@@ -482,10 +493,11 @@ class StructureView(QWidget):
         ):
             self.work_filter.addItem(titre, code)
         self.work_filter.currentIndexChanged.connect(self._filter_work)
-        filtres.addWidget(self.work_filter)
+        filtres.addWidget(self.work_filter, 0)
         self.filter_info = label("", "subtitle")
         self.filter_info.hide()
-        filtres.addWidget(self.filter_info, 1)
+        filtres.addWidget(self.filter_info)
+        filtres.addStretch(1)
         content.addLayout(filtres)
         columns = QHBoxLayout()
         columns.setSpacing(16)
@@ -502,7 +514,7 @@ class StructureView(QWidget):
         self.detail.setMinimumWidth(288)
         columns.addWidget(self.detail, 3)
         content.addLayout(columns, 1)
-        layout.addWidget(
+        self.proof_details.body_layout.addWidget(
             aide_pedagogique(
                 "Comment lire la structure",
                 "Distinguez ce qui est déclaré dans vos documents de ce qui est réellement prouvé par les vérifications. Sélectionnez un élément à gauche pour consulter ses preuves.",
@@ -526,11 +538,19 @@ class StructureView(QWidget):
         self._bottom.setVisible(data is None)
         if data is None:
             self._nodes = None
+            self._known_open = None
             self._notice("Aucun projet actif." if project is None else
                          "La structure n'est pas disponible pour ce projet : son dossier n'est pas renseigné.",
                          "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
             return
         av = data.get("avancement") or {}
+        self.compact_work.setText(travail_texte(av))
+        coverage = data.get("couverture")
+        self.coverage_short.setText("Périmètre incomplet : seules les étapes recensées sont affichées."
+                                    if coverage == "incomplete" else
+                                    "Périmètre non mesuré : aucune progression globale supposée."
+                                    if coverage != "complete" else "")
+        self.coverage_short.setVisible(coverage != "complete")
         projet = av.get("projet_pct")
         # Le pourcentage n'existe que sur un périmètre explicite : les étapes
         # feuilles du référentiel, acquis historiques justifiés compris. Les
@@ -545,7 +565,7 @@ class StructureView(QWidget):
         elif projet is not None:
             # Des sections fondatrices ne sont citées par aucune étape, ou la couverture n'est pas mesurée :
             # un pourcentage dirait un périmètre complet. Les étapes répertoriées et les manques le remplacent.
-            self.progress.setText("Étapes répertoriées")
+            self.progress.setText("Périmètre connu")
             self.figure.setText(plural(av["total"], "étape") + " répertoriée" + "s" * (av["total"] > 1))
             self.bar.setVisible(False)
         else:
@@ -629,7 +649,9 @@ class StructureView(QWidget):
                     bouton = link("Voir le résultat et les suites")
                     bouton.clicked.connect(lambda _checked=False, ident=a["id"]: self.mission_requested.emit(ident))
                     self.analyses.body_layout.addWidget(bouton)
-                self.analyses.set_expanded(True)
+                # Le résultat reste accessible directement, sans pousser l'arbre sous de longs extraits.
+                # La mission d'analyse affiche déjà le texte complet ouvert.
+                self.analyses.set_expanded(False)
         if data["waiting"]:
             self._notice(f"Une proposition attend votre réponse : {plural(data['proposed'], 'élément')} à confirmer."
                          if data["proposed"] else "Une proposition attend votre réponse.",
@@ -658,8 +680,7 @@ class StructureView(QWidget):
                          "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data.get("perimees"):
             n = data["perimees"]
-            self._notice(f"{plural(n, 'élément')} du référentiel cite{'nt' * (n > 1)} un document modifié depuis, sans état écrit "
-                         "clairement. Le dernier état connu est gardé, et rien n'est compté comme fait par supposition.",
+            self._notice(f"{plural(n, 'élément')} à actualiser : document source modifié, dernier état connu conservé.",
                          "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data.get("manquent"):
             self._notice(f"{plural(data['manquent'], 'section')} de vos documents fondateurs "
@@ -670,9 +691,13 @@ class StructureView(QWidget):
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])
         changed = project.project_id != self._project
-        if changed:
+        ouverture_connue = bool(av.get("ouvertes"))
+        devenue_actionnable = ouverture_connue and not self._known_open
+        self._known_open = ouverture_connue
+        if changed or devenue_actionnable:
             self.work_filter.blockSignals(True)
-            self.work_filter.setCurrentIndex(0)
+            cible = "remaining" if av.get("ouvertes") else "all"
+            self.work_filter.setCurrentIndex(self.work_filter.findData(cible))
             self.work_filter.blockSignals(False)
         if data["nodes"] == self._nodes and not changed:
             if ancienne_couverture != self._couverture:
@@ -682,7 +707,7 @@ class StructureView(QWidget):
             return
         opened = set() if changed else {self._node(i)["id"] for i in self._items()
                                         if i.isExpanded()}
-        current = None if changed or self.tree.currentItem() is None else self._node(self.tree.currentItem())["id"]
+        current = None if changed or devenue_actionnable or self.tree.currentItem() is None else self._node(self.tree.currentItem())["id"]
         self._project, self._nodes = project.project_id, data["nodes"]
         self.tree.clear()
         for node in self._nodes:
@@ -695,6 +720,15 @@ class StructureView(QWidget):
         if self.tree.currentItem() is None:
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self._filter_work()
+        if (changed or devenue_actionnable) and self._next_id:
+            choix = next((i for i in self._items() if self._node(i)["id"] == self._next_id and not i.isHidden()), None)
+            if choix is not None:
+                parent = choix.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+                self.tree.setCurrentItem(choix)
+                self.tree.scrollToItem(choix)
         self._expand_text()
 
     def _montrer_lecons(self, lu: dict | None) -> None:
@@ -804,6 +838,7 @@ class StructureView(QWidget):
             for item in items:
                 item.setHidden(False)
             self.filter_info.hide()
+            self._expand_text()
             return
         def correspond(p):
             if not p:
@@ -857,14 +892,14 @@ class StructureView(QWidget):
         self.action_requested.emit("idee", f"{contexte}\n\nIdée de l'utilisateur : {texte.strip()}")
 
     def _all_open(self) -> bool:
-        return all(i.isExpanded() for i in self._items() if i.childCount())
+        return all(i.isExpanded() for i in self._items() if i.childCount() and not i.isHidden())
 
     def _toggle_all(self) -> None:
         self.tree.collapseAll() if self._all_open() else self.tree.expandAll()
         self._expand_text()
 
     def _expand_text(self) -> None:
-        self.expand_btn.setVisible(any(i.childCount() for i in self._items()))
+        self.expand_btn.setVisible(any(i.childCount() and not i.isHidden() for i in self._items()))
         self.expand_btn.setText("Tout replier" if self._all_open() else "Tout déplier")
 
     @staticmethod
@@ -917,6 +952,17 @@ class StructureView(QWidget):
             state = label(node["state"])
             state.setStyleSheet(f"color: {PALETTE[teinte_de(node)[1]]};")
             column.addWidget(state)
+            # Une action prépare la demande existante, avec l'élément concerné ;
+            # aucun appel IA avant l'envoi, aucune modification avant confirmation.
+            cartes = self._actions_pour(node)[:2]
+            contexte = f"Élément concerné : {node['label']} ({node['state']}). "
+            for carte in cartes:
+                card = ActionCard(carte["icon"], carte["title"], carte["detail"])
+                idee = node.get("contexte", contexte)
+                card.clicked.connect(lambda _checked=False, cle=carte["action"], idee=idee:
+                                     self.action_requested.emit(cle, idee))
+                column.addSpacing(8)
+                column.addWidget(card)
             if fiches := node.get("exigences"):
                 column.addWidget(label("Conformité fonctionnelle · " + bilan_exigences(fiches)))
                 suivi = DisclosureRow("Exigences et preuves")
@@ -929,12 +975,16 @@ class StructureView(QWidget):
                 column.addWidget(label(sans_balises(node["objectif"]) if node["objectif"] else "Objectif non enregistré."))
                 self._ecarts_mission = EcartsMission(self._lire_ecarts, node["id"])
                 column.addWidget(self._ecarts_mission)
-            for caption, text in node["lines"]:
-                column.addSpacing(8)
-                column.addWidget(label(caption, "muted"))
-                value = label(sans_balises(text))
+            preuves = DisclosureRow("Sources et historique")
+            for caption, texte in node["lines"]:
+                if caption == "Contenu" and sans_balises(texte).strip() == node["label"].strip():
+                    continue
+                target = preuves.body_layout if caption in ("Sources", "Origine et décisions", "Preuve d’origine") else column
+                target.addSpacing(4)
+                target.addWidget(label(caption, "muted"))
+                value = label(sans_balises(texte))
                 value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-                column.addWidget(value)
+                target.addWidget(value)
             for number, run_id in enumerate(node["runs"], 1):
                 button = QPushButton("Ouvrir la mission" + (f" {number}" if len(node["runs"]) > 1 else ""))
                 button.setObjectName("SoftButton")
@@ -943,22 +993,13 @@ class StructureView(QWidget):
                 button.clicked.connect(lambda _checked=False, key=run_id: self.mission_requested.emit(key))
                 column.addSpacing(8)
                 column.addWidget(button)
-            # Une action prépare la demande existante, avec l'élément concerné ;
-            # aucun appel IA avant l'envoi, aucune modification avant confirmation.
-            cartes = self._actions_pour(node)[:2]
-            contexte = f"Élément concerné : {node['label']} ({node['state']}). "
-            for carte in cartes:
-                card = ActionCard(carte["icon"], carte["title"], carte["detail"])
-                idee = node.get("contexte", contexte)
-                card.clicked.connect(lambda _checked=False, cle=carte["action"], idee=idee:
-                                     self.action_requested.emit(cle, idee))
-                column.addSpacing(8)
-                column.addWidget(card)
             # Une idée contextualisée ne crée ni exigence ni mission d'office.
             if node["id"].startswith("M") or node["id"] in ("vision", "exigences", "architecture", "route",
                                                            "developpement", "qualite", "livraison"):
                 ajout = link("Ajouter une idée ici")
                 ajout.clicked.connect(lambda _checked=False, cible=node: self._ajouter_idee(cible))
                 column.addWidget(ajout)
+            if preuves.body_layout.count():
+                column.addWidget(preuves)
         column.addStretch()
         self.detail.setWidget(body)

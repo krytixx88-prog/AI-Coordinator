@@ -1990,7 +1990,7 @@ class CoordinationGuiTests(unittest.TestCase):
             data = service.structure(key, root=str(self.root))
             view.update_structure(self.vm.get_active_project(), data)
             view.tree.setCurrentItem(next(i for i in view._items() if view._node(i)["id"] == ident))
-            suivi, = view.detail.widget().findChildren(DisclosureRow)
+            suivi = next(r for r in view.detail.widget().findChildren(DisclosureRow) if r._title == "Exigences et preuves")
             suivi.set_expanded(True)
             return "\n".join(w.text() for w in suivi.body_widget.findChildren(QLabel))
 

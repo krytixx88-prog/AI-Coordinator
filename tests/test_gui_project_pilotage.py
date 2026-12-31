@@ -112,8 +112,9 @@ def test_small_screen_shortcuts_and_visible_keyboard_preparation(projet):
     assert visible(first)
     first_key = next(k for k, card in projet.action_buttons.items() if card is first)
     assert first.hasFocus()
-    QTest.keyClick(first, Qt.Key.Key_Tab)
-    assert projet.prepare_buttons[first_key].hasFocus()
+    assert not projet.prepare_buttons[first_key].isVisible()
+    projet.preparation.set_expanded(True)
+    QApplication.processEvents()
     calls = []
     projet.action_prepared.connect(lambda k, c: calls.append(('prepare', k)))
     projet.action_requested.connect(lambda k, c: calls.append(('direct', k)))

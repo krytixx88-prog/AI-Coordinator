@@ -92,6 +92,25 @@ def comptes_texte(av: dict) -> str:
             f"{plural(av.get('acceptees', 0), 'intégrée')} avec réserves acceptées")
 
 
+def travail_texte(av: dict) -> str:
+    """Résumé non redondant des feuilles sur le périmètre connu.
+    Les réserves, déclarations et validations restent distinctes ; les inconnues ne deviennent pas du fait."""
+    from method import plural
+    etats = av.get("par_etat") or {}
+    verifier, inconnues = av.get("a_tester", 0), av.get("inconnues", 0)
+    bloques, suspendus = etats.get("bloqué", 0), etats.get("suspendu", 0)
+    poursuivre = max(0, av.get("ouvertes", 0) - verifier - inconnues - bloques - suspendus)
+    compte = [(poursuivre, f"{poursuivre} à poursuivre"),
+              (verifier, f"{verifier} à tester ou intégrer"),
+              (bloques, plural(bloques, "bloquée")),
+              (suspendus, plural(suspendus, "suspendue")),
+              (inconnues, f"{inconnues} à clarifier"),
+              (av.get("prouvees", 0), plural(av.get("prouvees", 0), "vérifiée") + " par une mission"),
+              (av.get("historiques", 0), plural(av.get("historiques", 0), "réalisée") + " selon vos documents"),
+              (av.get("acceptees", 0), plural(av.get("acceptees", 0), "intégrée") + " avec réserves")]
+    return " · ".join(t for n, t in compte if n) or "Aucune étape connue."
+
+
 def cadre_mission(run: dict, now: dict) -> tuple[str, str, str]:
     """(titre du cadre, libellé, sens) de la mission montrée : une mission active est dite par
     CoordinationService.etat_situation, comme Structure et Missions ; « Mission en cours » seulement si le sens est actif."""
@@ -263,7 +282,7 @@ class DashboardView(QWidget):
         point = QHBoxLayout(self.point)
         point.setContentsMargins(0, 0, 0, 0)
         point.setSpacing(16)
-        self.next_label = label("", "subtitle")
+        self.next_label = label("", "cardTitle")
         self.next_btn = link()
         self.next_btn.clicked.connect(lambda: self._next())
         point.addWidget(self.next_label, 1)
@@ -279,7 +298,7 @@ class DashboardView(QWidget):
         card = QVBoxLayout(self.intent_card)
         card.setContentsMargins(16, 16, 16, 16)
         card.setSpacing(8)
-        card.addWidget(label("Que souhaitez-vous réaliser ?", "sectionTitle"))
+        card.addWidget(label("Quel résultat souhaitez-vous obtenir ?", "sectionTitle"))
         self.intent_frame = QFrame()
         self.intent_frame.setObjectName("InputFrame")
         inside = QVBoxLayout(self.intent_frame)
@@ -345,9 +364,15 @@ class DashboardView(QWidget):
             alternative.setAccessibleName(f"Préparer sans lancer : {action.label}")
             alternative.clicked.connect(prepare.trigger)
             self.prepare_buttons[action.id] = alternative
-        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)),
-                                     alternatives={b: self.prepare_buttons[k] for k, b in self.action_buttons.items()})
+        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)))
         actions.addWidget(self.actions_grid)
+        # Le choix d'une vraie intervention reste accessible, sans huit liens répétitifs sous les cartes.
+        self.preparation = DisclosureRow("Préparer une mission à partir d'un outil")
+        for action in ACTIONS:
+            button = self.prepare_buttons[action.id]
+            button.setText(f"Préparer : {action.label}")
+            self.preparation.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        actions.addWidget(self.preparation)
         body.addWidget(self.actions_box)
 
         self.mission_box, self.progress_box = Progress("missions"), Progress("structure")
@@ -583,6 +608,7 @@ class DashboardView(QWidget):
             self._point_is_priority = False
             self.objective.setText(self._description or "Objectif non défini.")
             self.progress_box.show_state("Avancement du projet", None, "Référentiel non disponible.", "Voir la structure")
+            self.progress_box.open_btn.show()
             self.progress_box.value.setText("Inconnu")
             self.progress_box.show()
             self.point.hide()
@@ -619,17 +645,13 @@ class DashboardView(QWidget):
         self.progress_box.show()
         if av.get("projet_pct") is not None:
             heading = ("Avancement recensé du projet" if av["prouvees"] or av.get("acceptees") else "Avancement déclaré par vos documents") if montre is not None else "Étapes répertoriées"
-            detail = f"Sur {plural(av['total'], 'étape')} : {comptes_texte(av)}."
-            if av.get("ouvertes"):
-                detail += f" {plural(av['ouvertes'], 'étape')} ouverte{'s' if av['ouvertes'] > 1 else ''}."
-            if av.get("a_tester"):
-                detail += f" {plural(av['a_tester'], 'étape')} à tester ou intégrer."
+            detail = travail_texte(av)
             if manques:
-                detail += f"\n{manques}."
+                detail += "\nPérimètre incomplet : seules les étapes connues sont affichées, pas de pourcentage global."
             self.progress_box.show_state(heading, montre, detail, "Voir la structure",
                                          famille="warning" if tree.get("couverture") == "incomplete" else "")
             if montre is None:
-                self.progress_box.value.setText("Inconnu")
+                self.progress_box.value.setText(f"{av['total']} étapes connues")
         else:
             self.progress_box.show_state("Avancement du projet", None,
                                          "Aucune feuille de route validée ou périmètre mesurable.", "Voir la structure")
@@ -659,6 +681,7 @@ class DashboardView(QWidget):
                                      "Aucune mission en attente d’action." if runs else "Aucune mission enregistrée pour ce projet.")
         self.all_missions_btn.setEnabled(bool(runs))
         self.all_missions_btn.setVisible(bool(runs))
+        self.mission_summary_row.setVisible(bool(runs))
         # Une décision, un blocage et une livraison non intégrée restent visibles malgré les activités parallèles.
         decision = next((r for r in active if r["id"] in decision_ids), None)
         obstacle = next((r for r in active if r["id"] in blocked_ids), None)
@@ -668,6 +691,7 @@ class DashboardView(QWidget):
         run = decision or obstacle or running or (pending[0] if pending else None) or (unknown[0] if unknown else None) or next(iter(active), None)
         self.point.show()
         self._point_is_priority = bool(decision or tree["waiting"] or obstacle or pending or unknown)
+        self.progress_box.open_btn.setVisible(not (tree.get("next") and run is None and not self._point_is_priority))
         self._arrange("mission" if run is not None else "nouveau" if tree["empty"] and not runs else "calme")
         if decision:
             self._point(f"Votre décision est attendue : {title(decision)}.", "Ouvrir la décision",
@@ -698,7 +722,7 @@ class DashboardView(QWidget):
             self._point("Le référentiel du projet reste à établir.", "Établir les fondations",
                         lambda: self.action_requested.emit("fondations", ""))
         elif tree["next"]:
-            self._point(f"Prochaine étape : {tree['next']}", "Voir la structure",
+            self._point(f"Prochaine étape : {tree['next']}", "Voir le chantier",
                         lambda: self.navigate_requested.emit("structure"))
         else:
             self._point("Aucune étape ouverte sur le périmètre répertorié." if av.get("total") and av.get("ouvertes") == 0 and tree.get("couverture") == "complete"

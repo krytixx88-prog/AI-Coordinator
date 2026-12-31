@@ -184,7 +184,8 @@ def test_project_pilotage_groups_real_indicators_and_preserves_unknown_progress(
     av = {'projet_pct': 100, 'pct_affiche': None, 'total': 3, 'prouvees': 1, 'historiques': 2}
     dashboard.update_workspace(_workspace_data(av=av, coverage='incomplete'))
     assert dashboard.progress_box.bar.isHidden()
-    assert 'Pourcentage suspendu' in dashboard.progress_box.detail.text()
+    assert 'Périmètre incomplet' in dashboard.progress_box.detail.text()
+    assert dashboard.progress_box.value.text() == '3 étapes connues'
     assert 'prouvées' not in dashboard.next_label.text()
     av['pct_affiche'] = 100
     dashboard.update_workspace(_workspace_data(av=av, coverage='complete'))
