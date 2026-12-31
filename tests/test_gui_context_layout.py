@@ -1,0 +1,128 @@
+"""Structure et Demande lisibles à la taille minimale ; navigation réelle, agent simulé."""
+from pathlib import Path
+import os
+import pytest
+pytest.importorskip("PySide6")
+from PySide6.QtCore import QPoint
+from ai_coordinator_gui.theme import build_stylesheet
+import test_gui_coordination as parcours
+
+
+@pytest.fixture
+def gui():
+    case = parcours.CoordinationGuiTests()
+    case.setUp()
+    case.win.setStyleSheet(build_stylesheet())
+    try:
+        yield case
+    finally:
+        case.doCleanups()
+
+
+def settle(gui, width, height):
+    gui.win.resize(width, height)
+    for _ in range(8):
+        gui.app.processEvents()
+    assert gui.win.width() == width and gui.win.height() == height
+
+
+def capture(gui, name):
+    directory = os.environ.get("AIC_CONTEXT_CAPTURES")
+    if directory:
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
+        assert gui.win.grab().save(str(path / (name + ".png")))
+
+
+def inside(widget, parent):
+    return parent.rect().contains(widget.rect().translated(widget.mapTo(parent, QPoint())))
+
+
+@pytest.mark.parametrize("width,height", [(960,640), (1240,800)])
+def test_structure_full_summary_and_long_detail_reachable(gui, width, height):
+    gui.win.navigate_to("structure")
+    v = gui.win.structure_view
+    service, project = gui.vm.coordination, gui.vm.get_active_project()
+    data = service.structure(project.coordination_id, root=project.root_path)
+    data["analysis"] = " ".join(["Analyse détaillée sans preuve de réalisation."] * 18)
+    data["nodes"][0]["lines"] = [("Preuve exhaustive", " ".join(["Information complète et vérifiable."] * 100) + " FIN_DE_PREUVE")]
+    v.update_structure(project, data)
+    settle(gui, width, height)
+    assert project.name in v.title.text()
+    assert v.steps.text() == "Aucune feuille de route validée"
+    assert v.steps.height() >= v.steps.heightForWidth(v.steps.width())
+    assert v.analysis.height() >= v.analysis.heightForWidth(v.analysis.width())
+    assert v.tree.height() >= 260 and v.detail.height() >= 260
+    capture(gui, f"A9-structure-synthese-{width}x{height}")
+    v.page_scroll.verticalScrollBar().setValue(v.page_scroll.verticalScrollBar().maximum())
+    gui.app.processEvents()
+    v.tree.setCurrentItem(v.tree.topLevelItem(0))
+    gui.app.processEvents()
+    assert inside(v.tree, v.page_scroll.viewport())
+    assert v.detail.verticalScrollBar().maximum() > 0
+    v.detail.verticalScrollBar().setValue(v.detail.verticalScrollBar().maximum())
+    gui.app.processEvents()
+    from PySide6.QtWidgets import QLabel
+    end = next(label for label in v.detail.widget().findChildren(QLabel) if "FIN_DE_PREUVE" in label.text())
+    assert end.height() >= end.heightForWidth(end.width())
+    assert end.mapTo(v.detail.viewport(), end.rect().bottomLeft()).y() <= v.detail.viewport().height()
+    capture(gui, f"A9-structure-preuves-{width}x{height}")
+
+
+@pytest.mark.parametrize("width,height", [(960,640),(1240,800)])
+def test_demande_decision_accessible_and_confirmation_preserved(gui,width,height):
+    gui.questions = ["Quel nom garder ?"]
+    gui._avec_choix(objective=" ".join(["Clarifier le fonctionnement sans modifier le périmètre."] * 25))
+    gui.win.navigate_to("scoping")
+    gui.envoyer("Rends add plus claire")
+    v=gui.view
+    settle(gui,width,height)
+    assert len(gui.prompts)==1
+    assert v.zone.viewport().height() >= 100
+    assert v.decision_btn.isVisible() and "à prendre" in v.decision_btn.text()
+    assert inside(v.decision_btn, v) and inside(v.idee_edit,v) and inside(v.confirmer_btn,v)
+    assert not v.confirmer_btn.isEnabled()
+    v.decision_btn.click()
+    gui.app.processEvents()
+    cadre=v._cadres[1]
+    assert 0 <= cadre.mapTo(v.zone.viewport(),QPoint()).y() < 15
+    capture(gui,f"A9-demande-decision-{width}x{height}")
+    button=v._boutons_choix[1]["Garder le nom"]
+    button.click()
+    assert v.confirmer_btn.isEnabled() and v._choix[1]=="Garder le nom"
+    assert len(gui.prompts)==1 and gui.vm.coordination.runs.runs()==[]
+    v.idee_edit.setPlainText("Autre réponse libre")
+    assert not v.confirmer_btn.isEnabled()
+    v.idee_edit.clear()
+    assert v.confirmer_btn.isEnabled()
+    v.tests_prets.setText(" ".join(["Vérification indisponible sur ce poste."]*40)+" FIN_CONDITIONS")
+    v.tests_prets.show()
+    v.conditions.show()
+    settle(gui,width,height)
+    assert inside(v.confirmer_btn,v) and inside(v.idee_edit,v)
+    assert v.conditions.verticalScrollBar().maximum()>0
+    v.conditions.verticalScrollBar().setValue(v.conditions.verticalScrollBar().maximum())
+    gui.app.processEvents()
+    assert v.tests_prets.mapTo(v.conditions.viewport(),v.tests_prets.rect().bottomLeft()).y() <= v.conditions.viewport().height()
+    capture(gui,f"A9-demande-confirmation-{width}x{height}")
+
+
+def test_verifications_returns_to_actual_entry_and_keeps_project(gui):
+    w=gui.win
+    project=gui.vm.active_project_id
+    w.navigate_to("dashboard")
+    w.dashboard_view.quality_btn.click()
+    assert w._page=="quality" and w.sidebar._buttons["dashboard"].isChecked()
+    assert w.back_btn.text().strip().startswith("Projet")
+    w.back_btn.click()
+    assert w._page=="dashboard" and gui.vm.active_project_id==project
+    w.navigate_to("settings")
+    w.navigate_to("quality")
+    assert w.sidebar._buttons["settings"].isChecked()
+    w.back_btn.click()
+    assert w._page=="settings"
+    w.navigate_to("projects")
+    w.projects_view.open_quality_requested.emit(project)
+    assert w._page=="quality" and w.sidebar._buttons["dashboard"].isChecked()
+    w.back_btn.click()
+    assert w._page=="projects" and gui.vm.active_project_id==project

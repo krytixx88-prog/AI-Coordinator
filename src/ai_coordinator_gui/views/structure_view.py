@@ -131,7 +131,11 @@ class ReferenceTree(QTreeWidget):
         painter.setFont(font)
         # Un objectif dit sur quoi porte sa barre : ses sous-étapes prouvées sur ses sous-étapes (method.perimetre).
         shown = node["state"] + (f" · {node.get('perimetre') or self.resume(node)}" if depth and node["children"] else "")
-        state_width = painter.fontMetrics().horizontalAdvance(shown)
+        state_width = painter.fontMetrics().horizontalAdvance(shown) + 2
+        limit = max(0, int((rect.right() - left - 12) * .55))
+        if state_width > limit:
+            shown = painter.fontMetrics().elidedText(shown, Qt.TextElideMode.ElideRight, limit)
+            state_width = limit
         right = rect.right() - 12
         painter.setPen(QColor(PALETTE[color]))
         painter.drawText(QRectF(right - state_width, line.top(), state_width + 1, line.height()),
@@ -140,7 +144,7 @@ class ReferenceTree(QTreeWidget):
             font.setWeight(QFont.Weight.DemiBold)
             painter.setFont(font)
         painter.setPen(QColor(PALETTE["text_primary"]))
-        room = right - state_width - 16 - left
+        room = max(0, right - state_width - 16 - left)
         painter.drawText(QRectF(left, line.top(), room, line.height()), Qt.AlignmentFlag.AlignVCenter,
                          painter.fontMetrics().elidedText(node["label"], Qt.TextElideMode.ElideRight, int(room)))
         if value is not None:
@@ -363,6 +367,20 @@ class StructureView(QWidget):
         head.addWidget(self.title)
         head.addWidget(label("Structure du projet", "pageTitle"))
         layout.addLayout(head)
+        # La synthèse et le référentiel restent consultables même dans une fenêtre
+        # courte ou avec des preuves/documentations longues. L'arbre et son détail
+        # gardent une vraie surface de lecture et leurs propres défilements.
+        self.page_scroll = QScrollArea()
+        self.page_scroll.setWidgetResizable(True)
+        self.page_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.page_scroll.setAccessibleName("Structure du projet : synthèse et référentiel")
+        page = QWidget()
+        self.page_scroll.setWidget(page)
+        layout.addWidget(self.page_scroll, 1)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setSpacing(12)
 
         # Avancement : seulement ce que la feuille de route et les missions prouvent
         self.summary = QFrame()
@@ -374,9 +392,10 @@ class StructureView(QWidget):
         self.figure = label("", "figure")
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
-        foot = QHBoxLayout()
+        foot = QVBoxLayout()
+        foot.setSpacing(2)
         self.phases, self.steps = label("", "subtitle"), label("", "subtitle")
-        foot.addWidget(self.phases, 1)
+        foot.addWidget(self.phases)
         foot.addWidget(self.steps)
         card.addWidget(self.progress)
         card.addWidget(self.figure)
@@ -429,6 +448,7 @@ class StructureView(QWidget):
         columns = QHBoxLayout()
         columns.setSpacing(16)
         self.tree = ReferenceTree()
+        self.tree.setMinimumHeight(260)
         self.tree.currentItemChanged.connect(lambda current, _old: self._show(current))
         self.tree.itemExpanded.connect(lambda _item: self._expand_text())
         self.tree.itemCollapsed.connect(lambda _item: self._expand_text())
@@ -444,6 +464,7 @@ class StructureView(QWidget):
             aide_pedagogique(
                 "Comment lire la structure",
                 "Distinguez ce qui est déclaré dans vos documents de ce qui est réellement prouvé par les vérifications. Sélectionnez un élément à gauche pour consulter ses preuves.",
+                ouverte=False,
             )
         )
         layout.addWidget(self.content, 1)
@@ -453,7 +474,7 @@ class StructureView(QWidget):
     def update_structure(self, project, data: dict | None) -> None:
         from method import RENSEIGNEES, plural
 
-        self.title.setText(project.name if project else "Aucun projet")
+        self.title.setText(f"Projet actif · {project.name}" if project else "Aucun projet actif")
         self._lire_ecarts = data.get("ecarts_mission") if data else None
         for widget in (self.content, self.summary):
             widget.setVisible(data is not None)
@@ -673,7 +694,8 @@ class StructureView(QWidget):
         item = QTreeWidgetItem([node["label"]])
         item.setData(0, NODE, node)
         item.setData(0, Qt.ItemDataRole.AccessibleTextRole, f"{node['label']}, {node['state']}")
-        item.setToolTip(0, node["label"])
+        item.setToolTip(0, f"{node['label']}\n{node['state']}" +
+                        (f" · {node.get('perimetre') or self.tree.resume(node)}" if node["children"] else ""))
         for child in node["children"]:
             item.addChild(self._item(child))
         return item

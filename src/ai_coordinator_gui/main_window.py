@@ -50,6 +50,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._vm = viewmodel
         self._page = "dashboard"
+        self._quality_parent = "settings"
         self._seen: object = None
         self._workspace: tuple[str, dict | None] = ("", None)
         self._latest_summary: DashboardSummary | None = None
@@ -88,7 +89,7 @@ class MainWindow(QMainWindow):
         self.back_btn.setObjectName("GhostButton")
         self.back_btn.setIcon(icon("retour", PALETTE["text_secondary"], 14))
         self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.back_btn.clicked.connect(lambda: self.navigate_to(PARENTS[self._page]))
+        self.back_btn.clicked.connect(lambda: self.navigate_to(self._quality_parent if self._page == "quality" else PARENTS[self._page]))
         tb.addWidget(self.back_btn)
         tb.addStretch()
         content_col.addWidget(self.top_bar)
@@ -197,15 +198,18 @@ class MainWindow(QMainWindow):
             return
         if self._page == "dashboard" and page_key != "dashboard":
             self.dashboard_view.keep_draft()
+        if page_key == "quality" and self._page != "quality":
+            self._quality_parent = self._page if self._page in ("dashboard", "projects", "settings") else "settings"
         self._page = page_key
         telemetrie.note("page", page=page_key)
         self.stack.setCurrentWidget(widget)
-        self.sidebar.set_active_page(page_key)
+        self.sidebar.set_active_page(self._quality_parent if page_key == "quality" else page_key)
         if page_key in ("dashboard", "structure") and self._latest_summary is not None:
             self._update_workspace(reread=False)
         self.top_bar.setVisible(page_key in SUB_PAGES)
         if page_key in SUB_PAGES:
-            parent = "Projet" if PARENTS[page_key] == "dashboard" else "Paramètres"
+            parent_key = self._quality_parent if page_key == "quality" else PARENTS[page_key]
+            parent = "Projet" if parent_key == "dashboard" else "Changer de projet" if parent_key == "projects" else "Paramètres"
             self.back_btn.setText(f"  {parent}  /  {SUB_PAGES[page_key]}")
 
     def _on_suggestion_triggered(self, target_view: str, action_id: str) -> None:
