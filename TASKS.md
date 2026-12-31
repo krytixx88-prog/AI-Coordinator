@@ -1019,3 +1019,7 @@ Le lot D66, déjà documenté comme clôturé, est intégré après vérificatio
 ## QF9 / R5 — conformité UX/UI, 31 décembre 2026
 
 Cinq lots isolés U1–U5 : rapport de santé par projet, synthèse et actions Projet, densité responsive, harmonisation des autres écrans, indicateurs de tests liés à leur preuve. [Écarts, preuve comparative et réserves](docs/VALIDATION_V1.md#qf9--r5--conformité-uxui-31-décembre-2026). 15 nouveaux témoins réussis ; 544 → 559 cas comparés, 19 échecs et 3 ignorés préexistants inchangés. Aucun appel IA. Qualification Windows ciblée et utilisation réelle à réaliser avant clôture ; aucune fusion dans developpement ni modification de G3.
+
+## QF9 / R5 — grande revue, lot confiance A1–A5 (31 décembre 2026)
+
+Suite à la grande revue de constitution des pages et des parcours, A1–A5 traités sur la branche UX isolée : cadrage des fondations/reprise, exactitude des preuves, portée et retours asynchrones de Vérifications et Outils, autorisations globales clarifiées sans migration. [Preuves, réserves et arbitrage de portée](docs/VALIDATION_V1.md#qf9--r5--lot-de-confiance-de-la-revue-finale-a1a5-31-décembre). Validation Windows ciblée à faire, intégration distincte. Préserver G3 et les protections ; aucun chantier redondant.
