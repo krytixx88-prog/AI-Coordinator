@@ -475,8 +475,11 @@ class CoordinationService(CoordinationReportsMixin):
         import method
 
         rows = self.store.framings(project_id)
-        items = method.reference([f | {"decision": "approved", "decided_at": f["decided_at"] or "9"} if f["id"] == aussi else f for f in rows])
-        _, courant = exigences.attachees(self._registres(project_id, aussi), items)
+        reference_rows = [f | {"decision": "approved", "decided_at": f["decided_at"] or "9"}
+                          if f["id"] == aussi else f for f in rows]
+        items = method.reference(reference_rows)
+        _, courant = exigences.attachees(self._registres(project_id, aussi), items,
+                                         ordre=exigences.ordre_reference(reference_rows))
         connus = {i["id"] for i in items if i["state"] != "retiré"}
         return [e for e in self._enonces(root) if exigences.a_lire(e, courant, connus)]
 
@@ -538,10 +541,11 @@ class CoordinationService(CoordinationReportsMixin):
         if not root or not items and (runs is None or not project_id):
             return None
         try:
-            _, courant = exigences.attachees(self._registres(project_id), items)
-            elements = self._enonces(root, relire)
             if cadrages is None:
                 cadrages = self.store.framings(project_id)
+            _, courant = exigences.attachees(self._registres(project_id), items,
+                                             ordre=exigences.ordre_reference(cadrages))
+            elements = self._enonces(root, relire)
             preuve = None
             if runs is not None:
                 preuve = self._preuves_exigences(project_id, getattr(elements, "revision", ""), runs, cadrages)
@@ -1485,7 +1489,7 @@ class CoordinationService(CoordinationReportsMixin):
         if registres:
             import exigences
 
-            exige, _ = exigences.attachees(registres, items)
+            exige, _ = exigences.attachees(registres, items, ordre=exigences.ordre_reference(framings))
             for item in items:
                 item["enonces"] = exige.get(item["id"], [])
         return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),

@@ -1266,3 +1266,57 @@ def test_d65_service_reclassifies_statement_when_secondary_decision_retired(monk
     service._enonces = lambda _: [element]
     monkeypatch.setattr(method, 'reference', lambda *_: items)
     assert service._exigences_a_lire('project', 'repo') == [element]
+
+
+@pytest.mark.parametrize('action, target, wording, expected', [
+    ('modifier', 'M1', 'Lire autrement', True),
+    ('modifier', 'M2', 'Écrire autrement', True),
+    ('modifier', 'M1', 'Lire', False),
+    ('terminer', 'M1', 'Lecture terminée', False),
+])
+def test_d65_changed_reference_wording_reclassifies_only_affected_document_attachment(monkeypatch, action, target, wording, expected):
+    from types import SimpleNamespace
+    import method
+    service = object.__new__(_load_coordination_service(monkeypatch))
+    rows = [
+        {'id': 'f1', 'decision': 'approved', 'decided_at': '2026-01-01', 'payload': {'method': [
+            'route | ajouter | - | Lire', 'route | ajouter | - | Écrire']}},
+        {'id': 'f2', 'decision': 'approved', 'decided_at': '2026-01-02', 'payload': {}},
+        # Same timestamp: stable row order still distinguishes the later decision.
+        {'id': 'f3', 'decision': 'approved', 'decided_at': '2026-01-02', 'payload': {'method': [
+            f'route | {action} | {target} | {wording}']}},
+    ]
+    element = {'cle': 'e1', 'texte': 'Lire et écrire.', 'phase': 'exigences', 'source': 'a.md', 'section': ''}
+    service.store = SimpleNamespace(framings=lambda _: rows)
+    service._registres = lambda *_: [('f2', {'e1': {'etat': 'reprise', 'cible': 'M1', 'aussi': ['M2']}})]
+    service._enonces = lambda *_: [element]
+    assert service._exigences_a_lire('project', 'repo') == ([element] if expected else [])
+    covered = service._couverture('project', method.reference(rows), 'repo', True, cadrages=rows)['exigences']
+    assert covered['non_lus'] == int(expected) and covered['gardes'] == int(not expected)
+    # A new classification under the changed same reference is current.
+    service._registres = lambda *_: [('f3', {'e1': {'etat': 'reprise', 'cible': 'M1', 'aussi': ['M2']}})]
+    assert service._exigences_a_lire('project', 'repo') == []
+
+
+def test_d65_pending_wording_does_not_invalidate_effective_attachment():
+    import exigences
+    import method
+    rows = [
+        {'id': 'f1', 'decision': 'approved', 'decided_at': '2026-01-01', 'payload': {
+            'method': ['route | ajouter | - | Lire']}},
+        {'id': 'f2', 'decision': 'approved', 'decided_at': '2026-01-02', 'payload': {}},
+        {'id': 'f3', 'decision': 'approved', 'decided_at': '2026-01-03', 'payload': {
+            'method': ['route | modifier | M1 | Lire autrement']}},
+    ]
+    element = {'cle': 'e1', 'texte': 'Lire.', 'phase': 'exigences', 'source': 'a.md', 'section': '', 'ligne': 1}
+    register = [('f2', {'e1': element | {'etat': 'reprise', 'cible': 'M1'}})]
+    ordre = exigences.ordre_reference(rows)
+    pending = method.reference(rows, lambda f: 'à intégrer' if f == 'f3' else None)
+    assert pending[0]['text'] == 'Lire'
+    attached, current = exigences.attachees(register, pending, ordre=ordre)
+    assert not exigences.a_lire(element, current, {'M1'})
+    assert 'rattachement à confirmer' not in '\n'.join(exigences.verbatim(attached, 'Lire', 500))
+    approved = method.reference(rows)
+    attached, current = exigences.attachees(register, approved, ordre=ordre)
+    assert exigences.a_lire(element, current, {'M1'})
+    assert 'rattachement à confirmer' in '\n'.join(exigences.verbatim(attached, 'Lire', 500))

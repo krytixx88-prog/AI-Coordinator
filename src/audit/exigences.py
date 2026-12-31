@@ -740,6 +740,8 @@ def couverture(elements, courant, items, *, preuve=None, dates=None):
                 if ident not in lus:
                     lus[ident] = preuve(lien) if ident in connus and lien.get('engagement') else {}
                 detail = {'conformite': 'inconnue', 'restants': []} | lien | lus[ident]
+                if ident in d.get('rattachements_a_relire', ()):
+                    detail.update(conformite='inconnue', raison='Texte de la décision modifié depuis ce rattachement.')
                 if detail['conformite'] != 'inconnue':
                     # A later attachment cannot be proved retroactively. A criterion for one of several
                     # statements must not validate its neighbours just because they share an element.
@@ -780,11 +782,33 @@ def couverture(elements, courant, items, *, preuve=None, dates=None):
 
 def a_lire(e, courant, connus):
     d = courant.get(e['cle'])
-    return d is None or d['etat'] == 'reprise' and any(
-        ident not in connus for ident in (d['element'], *d.get('autres', ())))
+    return d is None or d['etat'] == 'reprise' and (
+        bool(d.get('rattachements_a_relire')) or any(
+            ident not in connus for ident in (d['element'], *d.get('autres', ()))))
 
 
-def attachees(registres, items):
+def ordre_reference(framings):
+    # Same stable chronological replay as method.reference, including equal timestamps.
+    approved = sorted((f for f in framings if f['decision'] == 'approved'),
+                      key=lambda f: f['decided_at'])
+    return {f['id']: index for index, f in enumerate(approved)}
+
+
+def _texte_change_apres(item, cadrage, ordre):
+    if not ordre or cadrage not in ordre:
+        return False
+    attachment = ordre[cadrage]
+    traces = [t for t in item.get('history', ()) if t.get('action') in ('ajouter', 'modifier')
+              and t.get('framing') in ordre and not t.get('sans_suite') and isinstance(t.get('text'), str)]
+    current = item.get('text')
+    effective = next((t for t in reversed(traces) if t['text'] == current), None)
+    if effective is None or ordre[effective['framing']] <= attachment:
+        return False
+    previous = next((t for t in reversed(traces) if ordre[t['framing']] <= attachment), None)
+    return previous is None or previous['text'] != current
+
+
+def attachees(registres, items, *, ordre=None):
     """{element id: [statements]} from the registers of approved framings, oldest first: {framing id: register}."""
     import method
     par_id = {i['id']: i for i in items}
@@ -803,6 +827,8 @@ def attachees(registres, items):
                     liens[element] = (method.rattachement(par_id[element], par_id) if element in par_id
                                       else {'element': element, 'etat': 'inconnu'})
                 d['liens'].append(liens[element])
+                if element in par_id and _texte_change_apres(par_id[element], d['cadrage'], ordre):
+                    d.setdefault('rattachements_a_relire', []).append(element)
                 sortie[element].append(d)
     for element, ds in sortie.items():
         liens[element]['partage'] = len(ds) > 1
@@ -817,6 +843,8 @@ def verbatim(attachees_, idea, place):
     gardes, laisses = defaultdict(list), 0
     for i, d in sorted(tous, key=poids, reverse=True):
         ligne = f'{dit(d)} [{d["source"]}:{d["ligne"]}]'
+        if i in d.get('rattachements_a_relire', ()):
+            ligne += ' (rattachement à confirmer : décision modifiée)'
         if len(ligne) + 6 <= place:
             gardes[i].append(ligne)
             place -= len(ligne) + 6

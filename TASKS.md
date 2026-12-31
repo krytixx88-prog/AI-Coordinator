@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N74 : D65, réexaminer un rattachement lorsque le texte effectif de la décision change
+
+- La référence active pouvait garder le même identifiant malgré un changement de texte, et faussement conserver une lecture ancienne. Comparer les traces de rédaction du référentiel dans leur ordre stable (y compris les dates identiques), au cadrage qui a réellement classé chaque énoncé. Texte effectif modifié sur lien principal ou secondaire : lecture à renouveler, rattachement et conformité à confirmer ; une simple progression, une rédaction identique ou un texte seulement prévu n'annule pas une lecture. Les mots des documents restent visibles. Aucune modification du mécanisme G3.
+- **5/5 ciblés**, **299 identifiants comparés**, 293→296 réussites, 6→3 échecs Linux natifs identiques, aucune autre divergence. Tests simulés, zéro appel fournisseur.
+- **Qualification Windows nº125, N70 d97b5023afc2618cc48b2e3077b2f5f6e115f08a : 757/757**, identité de couverture exacte et trace CI vérifiée, zéro échec/erreur/ignoré. 533,9 s depuis départ, 456,72 s pytest, 497,35 s job. Les cinq régressions véritables du nº124 sont corrigées ; N1–N70 qualifiés sur suites ciblées, N71–N74 à qualifier ensemble. [Exécution nº125](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52886122050), rapport 163730308596. Ni suite Windows intégrale actuelle ni installation réelle revendiquées.
+
 ## Nuit 31 décembre — lot P0-N73 : D65, conserver les énoncés dont une décision de rattachement a disparu ou est retirée
 
 - Quatre cas : lien secondaire inconnu, élément principal retiré, élément secondaire retiré, service qui ne reclassait pas un énoncé en cas de retrait secondaire. La couverture documentaire et la reprise vérifient tous les rattachements encore actifs, non le seul premier ; un lien manquant exige une autre lecture, sans réintroduire d'office le travail retiré. Une exclusion explicite validée reste une décision, pas une absence de preuve. Aucune modification du mécanisme G3 ni de décisions historiques.
