@@ -267,6 +267,81 @@ def _compact_prompt_for_local(cwd, prompt: str, max_chars: int = 11000) -> str:
     if len(prompt) <= max_chars:
         return prompt
     root = Path(cwd).resolve()
+    marker = "\n\n--- DONNÉES ---\n"
+    if marker in prompt:
+        # Keep the actual contract, problem and current assignment together.
+        # The old line-window fallback could retain only the JSON format
+        # instruction and code fragments, discarding the user's requirements.
+        import json
+        from agents import AgentError
+        rules, raw = prompt.split(marker, 1)
+        try:
+            raw = raw.lstrip()
+            data, end = json.JSONDecoder().raw_decode(raw)
+            if not isinstance(data, dict):
+                raise ValueError('données non structurées')
+        except (ValueError, TypeError) as exc:
+            raise AgentError('output_limit', 'Contexte local : données structurées non récupérables, travail refusé.') from exc
+        tail = raw[end:].strip()
+        secondary = {'tests', 'tests_apres', 'tests_avant', 'difference', 'referentiel',
+                     'etapes_terminees', 'controle', 'historique', 'resumes'}
+        # Preserve unknown keys as well: a future task's constraints must not
+        # disappear because the compressor does not recognize their name.
+        core = {k: v for k, v in data.items() if k not in secondary}
+        def render(obj):
+            return rules + marker + json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
+        note = "\n\n[Contexte secondaire réduit ; les exigences exactes ci-dessus sont conservées. Lire les fichiers réels et ne rien inventer.]"
+        if len(render(core)) + len(note) > max_chars:
+            raise AgentError('output_limit', 'Contexte local : exigences essentielles trop longues ; découpage ou autre IA nécessaire.')
+        # Actual failures before supplemental test output; preserve head and tail
+        # of each verdict, which include expected/actual values and tracebacks.
+        def excerpt(value, limit):
+            value = str(value)
+            if len(value) <= limit:
+                return value
+            return value[:limit//2] + "\n[extrait omis]\n" + value[-limit//2:]
+        def try_add(key, value):
+            proposal = {**core, key: value}
+            if len(render(proposal)) + len(note) <= max_chars:
+                core[key] = value
+                return True
+            return False
+        for key in ('tests', 'tests_apres', 'tests_avant'):
+            rows=data.get(key)
+            if isinstance(rows,list):
+                ordered=sorted((r for r in rows if isinstance(r,dict)),key=lambda r:r.get('status')=='passed')
+                trimmed=[{**{k:r[k] for k in ('command','status','code','asked','failed','nouveaux','nature') if k in r},
+                          'output':excerpt(r.get('output',''),1800)} for r in ordered[:5]]
+                added = try_add(key,trimmed)
+                if not added and key == 'tests' and core.get('defauts'):
+                    failures = [r for r in trimmed if r.get('status') != 'passed']
+                    if failures and not try_add(key, [{**r,'output':excerpt(r.get('output',''),1000)}
+                                                        for r in failures]):
+                        raise AgentError('output_limit', 'Contexte local : faits d’échec non conservables, découpage requis.')
+        # Exact source filenames are retained even if the secondary diff won't fit.
+        paths=[]
+        spec=data.get('etape') or {}
+        if isinstance(spec,dict):
+            paths.extend(spec.get('files') or [])
+        difference=data.get('difference') or ''
+        if isinstance(difference,str):
+            paths.extend(b for _, b in re.findall(r'(?m)^diff --git a/(.+?) b/(.+?)$',difference))
+        names=[p for p in dict.fromkeys(paths) if isinstance(p,str) and not Path(p).is_absolute()
+               and '..' not in Path(p).parts and (root/p).resolve().is_relative_to(root)]
+        if names:
+            try_add('fichiers_concernes',names[:12])
+        for key,limit in (('difference',2800),('referentiel',1600),('etapes_terminees',1000),('controle',750),
+                          ('historique',750),('resumes',750)):
+            if key in data:
+                value=data[key]
+                if isinstance(value,str):
+                    value=excerpt(value,limit)
+                else:
+                    value=excerpt(json.dumps(value,ensure_ascii=False),limit)
+                try_add(key,value)
+        if tail:
+            try_add('relais_precedent',excerpt(tail,1600))
+        return render(core) + note
     header = prompt.split("\n\n", 2)[0]
     refs = _LINE_REF.findall(prompt)
     if not refs:

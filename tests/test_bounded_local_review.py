@@ -285,3 +285,32 @@ def test_measured_regression_can_be_corrected_before_missing_advanced_review(wor
     assert run['tests']['results'][0]['status']=='passed'
     assert not run['review'] and sh(world.root,'rev-parse','HEAD')==before
     assert 'contrôle' in run['message']
+
+def test_structured_local_compaction_keeps_exact_request_and_failed_tests(tmp_path):
+    import json
+    from orchestrator_local import _compact_prompt_for_local
+    (tmp_path/'duree.js').write_text('return 0;',encoding='utf-8')
+    data={'demande':'65 secondes donne 1:05 ; aucune dépendance.',
+          'cadrage':{'requirements':['Pas d’heures sous une heure.'],'acceptance':['0:00 si vide.']},
+          'etape':{'files':['duree.js'],'instructions':'Réparer le format'},
+          'defauts':['duree.test.js:5 attendu 1:12'],
+          'tests':[{'command':'npm test','status':'failed','code':1,
+                    'output':'Expected 1:12, received 0:01:12\n'+'e'*8000}],
+          'difference':'diff --git a/duree.js b/duree.js\n'+'x'*18000}
+    prompt='Format JSON obligatoire.\n\nRègles de réalisation.\n\n--- DONNÉES ---\n'+json.dumps(data,ensure_ascii=False)
+    compact=_compact_prompt_for_local(tmp_path,prompt,4000)
+    assert len(compact)<=4000
+    assert 'Format JSON obligatoire' in compact and 'Règles de réalisation' in compact
+    _,payload=compact.split('\n\n--- DONNÉES ---\n',1)
+    kept,_=json.JSONDecoder().raw_decode(payload)
+    assert kept['demande']==data['demande'] and kept['cadrage']==data['cadrage']
+    assert kept['defauts']==data['defauts'] and 'Expected 1:12' in kept['tests'][0]['output']
+
+
+def test_structured_local_compaction_does_not_truncate_essential_contract(tmp_path):
+    import json
+    from agents import AgentError
+    from orchestrator_local import _compact_prompt_for_local
+    prompt='Règles\n\n--- DONNÉES ---\n'+json.dumps({'demande':'x'*9000})
+    with pytest.raises(AgentError,match='essentielles'):
+        _compact_prompt_for_local(tmp_path,prompt,4000)

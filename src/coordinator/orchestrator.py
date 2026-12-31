@@ -4450,7 +4450,7 @@ class Orchestrator:
         failed = [r for r in checked.get('results', []) if r.get('status') != 'passed']
         if not failed:
             return (), None
-        if (run.get('corrections') or adopted(payload) or not run.get('plan') or len(run['plan']) > 5
+        if (run.get('corrections', 0) >= MAX_CORRECTIONS or adopted(payload) or not run.get('plan') or len(run['plan']) > 5
                 or checked.get('commit') != run['head_sha']
                 or _plan_floor(run, tested=True) >= ADVANCED
                 or SENSITIVE.search(self._wish(run) + ' ' + ' '.join(payload['acceptance']))
@@ -4512,6 +4512,19 @@ class Orchestrator:
             total += int(parts[0]) + int(parts[1])
             scope.append(path)
         makers = [s for s in self.runs.steps(run['id']) if s['kind'] == 'development' and s['state'] == 'completed']
+        if run.get('corrections'):
+            # No repeat after a normal advanced review correction; the second
+            # attempt is only a continuation of the recorded mechanical repair.
+            correction_step = next((st for st in self.runs.steps(run['id']) if st['kind']=='correction'), None)
+            recorded = (correction_step.get('detail') or {}).get('defauts', []) if correction_step else []
+            # Older candidates logged this exact event before recording the
+            # explicit flag. Accept only the actual persisted mechanical trace.
+            migrated = any(e.get('message') == 'Défaut mesuré par les tests existants : correction ciblée avant '
+                           'le contrôle final indisponible. Niveau final inchangé.'
+                           for e in self.runs.events(run['id'])) if recorded and hasattr(self.runs,'events') else False
+            if (not recorded or not isinstance(recorded[-1],dict)
+                    or not (recorded[-1].get('mecanique') is True or migrated)):
+                return (), None
         if (not makers or any(not s.get('level') or s['level'] >= ADVANCED or (s.get('detail') or {}).get('unplanned') for s in makers)
                 or not 1 <= total <= 200):
             return (), None
@@ -5375,6 +5388,7 @@ class Orchestrator:
             tests = run.get('tests') or {}
             correction = {'correction': nth, 'constats': [clip(p, 500) for p in problems[:20]],
                           'avant': base, 'apres': sha, 'fichiers': files,
+                          **({'mecanique': True} if mechanical else {}),
                           **({'exigences': linked} if linked else {}),
                           'resultats': [check_facts(dict(r, nature=tool_cause(run, r)[0])
                                                    if r.get('tool') and not r.get('nature') else r)

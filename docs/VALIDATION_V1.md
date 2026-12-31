@@ -609,3 +609,22 @@ non prévu ou déjà corrigé, et régression corrigée avant attente de
 relecture avancée. Réexamen opérationnel du même résultat nécessaire ;
 une démonstration ayant changé de révision n'est pas revendiquée comme
 qualification intégrale.
+
+#### Conservation du contrat lors de la compression de contexte (17h31)
+
+La première correction ciblée a bien été exécutée puis testée, mais n'a pas
+résolu le défaut. L'examen du mecanisme local a révélé que la réduction
+de contexte en présence de références de lignes pouvait ne conserver
+que l'en-tête (instructions de format JSON) et des extraits de code,
+en perdant la demande et les contraintes approuvées.
+
+La compression des messages structurés conserve désormais les règles,
+la demande, tous les champs contractuels connus et inconnus, les critères,
+le lot, les défauts et les preuves essentielles. Seuls les éléments
+secondaires sont réduits ; si le contrat ou les faits d'échec ne tiennent
+pas, l'appel est refusé avec un motif de contexte afin de permettre un
+découpage ou un relais, jamais une écriture fondée sur une consigne amputée.
+Le deuxième cycle mécanique reste borné à deux corrections au total, et
+n'est possible que si la première correction mécanique est attestée par
+le journal. Le contrôle final initialement requis reste inchangé.
+15 tests ciblés réussis. Recontrôle réel du minuteur à effectuer.
