@@ -367,3 +367,30 @@ def test_collection_state_and_sources_share_the_same_pinned_inventory(checkout, 
     assert result['revision'] == result['etat']['revision']
     assert result['etat']['courants']['TASKS.md'] == result['manifeste']['TASKS.md']['oid']
     assert list(result['sources'].values()) == ['Avant']
+
+
+def test_survey_transmits_full_long_row_when_it_fits_existing_budget(checkout):
+    import framing_sources as f
+    long = 'Exigence longue. ' * 35 + 'Détail décisif à conserver.'
+    _commit(checkout, {'TASKS.md': '# Suivi\n- ' + long})
+    result = f.relever(checkout)
+    item = next(e for e in result['elements'].values() if e['genre'] == 'item')
+    assert item['texte'].endswith('…')  # UI remains compact
+    assert long in f.texte_releve(result['elements'])
+    assert not result['laisses']
+
+
+def test_survey_does_not_confirm_a_long_row_that_did_not_fit(checkout):
+    import framing_sources as f
+    long = 'Exigence longue. ' * 100 + 'Détail décisif.'
+    _commit(checkout, {'TASKS.md': '# Suivi\n- ' + long + '\n- Point court'})
+    initial = f.relever(checkout, max_chars=350)
+    assert 'TASKS.md' in initial['laisses']
+    assert [e['texte'] for e in initial['elements'].values()] == ['Suivi', 'Point court']
+    known = initial['empreintes']
+    previous = {c: oid for c, (oid, _) in f.inventaire(checkout)[1].items()}
+    again = f.relever(checkout, previous, connus=known, max_chars=350)
+    assert not again['elements'] and again['laisses'] == ['TASKS.md']
+    resumed = f.relever(checkout, previous, connus=known, max_chars=4000)
+    assert not resumed['laisses'] and long in f.texte_releve(resumed['elements'])
+    assert 'Point court' not in f.texte_releve(resumed['elements'])

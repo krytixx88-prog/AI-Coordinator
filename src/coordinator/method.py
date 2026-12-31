@@ -220,8 +220,9 @@ TAKEOVER = """
 releve is the application's own survey of the project's documents: headings, table rows, steps and
 bullets, each with an id such as R12, in document order; the title rows (#) give the section. The survey
 already did the searching: answer from it directly, without opening files, except one that settles a
-contradiction. releve_incomplet names documents of which only secondary prose was left out: the
-application tells the user, do not open them. Account for every R line:
+contradiction. releve_incomplet names documents with unread rows, which may contain essential
+requirements. The application tells the user. Never infer complete coverage of these documents;
+consult the available source if necessary, or mark the missing evidence explicitly. Account for every R line:
 - taken: in the target of the method line that carries it, add its ids: "@k3 ; dans @k ; à tester ; R12, R40".
   The same chantier described in several places is one method line carrying all its ids. The application
   adds the exact source itself: write no source in brackets for these lines;

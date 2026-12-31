@@ -311,7 +311,7 @@ def empreinte(element):
 
 
 def _cle_document_releve(chemin):
-    return 'releve-v3:' + hashlib.sha256(chemin.encode()).hexdigest()[:24] + ':'
+    return 'releve-v4:' + hashlib.sha256(chemin.encode()).hexdigest()[:24] + ':'
 
 
 def _identifier_releve(chemin, texte):
@@ -452,7 +452,7 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
     complets = set(coeur) | set(suivis) | entiers
     connus_par_document = {}
     for ident in connus:
-        if isinstance(ident, str) and ident.startswith('releve-v3:'):
+        if isinstance(ident, str) and ident.startswith('releve-v4:'):
             prefixe = ident.rsplit(':', 1)[0] + ':'
             connus_par_document.setdefault(prefixe, set()).add(ident)
 
@@ -460,7 +460,7 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
         scope = 'entier' if chemin in complets else sorted(ancres.get(chemin, ()))
         preuve = json.dumps([chemin, documents[chemin][0], scope, sorted(ids)],
                             ensure_ascii=False, separators=(',', ':'))
-        return 'couverture-releve-v1:' + hashlib.sha256(preuve.encode()).hexdigest()
+        return 'couverture-releve-v2:' + hashlib.sha256(preuve.encode()).hexdigest()
 
     candidats_docs = list(dict.fromkeys((*coeur, *ordre)))
     caches = {}
@@ -496,14 +496,18 @@ def relever(root, precedents=None, *, max_chars=RELEVE_MAX, connus=()):
         for e in candidats:
             if (chemin, e['ligne']) in vus or empreinte(e) in connus:
                 continue
-            texte = ' '.join(e['texte'].split())
+            integral = e['texte']
+            # Display may be shortened, the evidence sent to the framing may
+            # not. Only complete rows earn an identity in the active manifest.
+            if len(integral) + 12 > reste:
+                continue
+            reste -= len(integral) + 12
+            texte = ' '.join(integral.split())
             limite = RELEVE_ETAT if e.get('suivi') else RELEVE_ENTREE
             texte = texte if len(texte) <= limite else texte[:limite].rsplit(' ', 1)[0] + '…'
-            if len(texte) + 12 > reste:
-                break
-            reste -= len(texte) + 12
             vus.add((chemin, e['ligne']))
-            trouves.append({**e, 'texte': texte, 'source': chemin})
+            trouves.append({**e, 'texte': texte, 'source': chemin,
+                            **({'texte_integral': integral} if texte != integral else {})})
     rang = {c: n for n, c in enumerate(dict.fromkeys(c for c, _ in passes))}
     trouves.sort(key=lambda e: (rang[e['source']], e['ligne']))
     elements = {f'R{n}': e for n, e in enumerate(trouves, 1)}
@@ -525,7 +529,7 @@ def texte_releve(elements):
             courant = src
             lignes.append(f'== {courant}')
         niv = e.get('niveau', 0)
-        lignes.append(f"{ident} {'#' * niv + ' ' if niv else ''}{e.get('texte', '')}")
+        lignes.append(f"{ident} {'#' * niv + ' ' if niv else ''}{e.get('texte_integral', e.get('texte', ''))}")
     return '\n'.join(lignes)
 
 

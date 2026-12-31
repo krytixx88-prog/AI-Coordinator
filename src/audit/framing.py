@@ -767,6 +767,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             if method.get('releve') or method.get('releve_incomplet'):
                 request_obj['releve_incomplet'] = names(method.get('releve_incomplet', []),
                                                         limit=20 if use_compact else 60)
+                if method.get('releve_incomplet') and (use_compact or not method.get('releve')):
+                    rules += '\nreleve_incomplet: unread rows may be essential; do not infer coverage. Mark missing evidence.'
         data = json.dumps(request_obj, ensure_ascii=False)
     # These S3 suggestions must not by themselves turn an otherwise usable
     # single request into paid extra work or a partial chunked result.
@@ -1148,6 +1150,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                             'Use existing exact M-ids; do not claim a finished step without proof.')
         if 'releve' in synth_request:
             synth_rules += '\nreleve: account for every supplied R-id exactly; distinguish missing evidence.'
+        if synth_request.get('releve_incomplet'):
+            synth_rules += '\nreleve_incomplet: unread rows may be essential; never infer complete coverage.'
         if 'offered_tools' in synth_request:
             synth_rules += '\n tools: list T-id | utiliser|proposer|écarter | reason; use only offered validated tools.'
         synth_data = json.dumps(synth_request, ensure_ascii=False)

@@ -1103,3 +1103,21 @@ def test_reprise_refuses_changed_revision_after_classification_before_cadrage(de
     with pytest.raises(ValueError, match='révision'):
         service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
     assert not desk.store.framings(service.project) and not prompts
+
+
+def test_reprise_transmits_changed_long_row_without_truncating_the_decisive_end(desk):
+    root, prompts = desk.root, []
+    path = root / 'TASKS.md'
+    prefix = 'Exigence longue. ' * 35
+    path.write_text('# Suivi\n- ' + prefix + 'Valeur de référence A.', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    assert 'Valeur de référence A.' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    path.write_text('# Suivi\n- ' + prefix + 'Valeur de référence B.', encoding='utf-8')
+    service.reflect(service.project, str(root), idea)
+    assert 'Valeur de référence B.' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert len(prompts) == 2

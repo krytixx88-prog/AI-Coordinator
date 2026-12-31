@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N34 : D65/D68, séparer l'affichage abrégé de l'énoncé réellement transmis
+
+- Trois cas : une ligne longue devenait une preuve de relevé entièrement lue alors que son détail terminal avait disparu, y compris après correction de ce détail. Une ligne dépassant le budget pouvait être enregistrée parmi les éléments déjà couverts grâce à son seul aperçu.
+- Conserver l'affichage concis, transmettre la ligne intégrale sous son identifiant lorsque celle-ci tient dans le budget de relevé déjà prévu. Si elle ne tient pas, ne pas la déclarer connue ; poursuivre les autres lignes et signaler le document incomplet, éligible à la collecte existante. Les consignes de cadrage direct/compact et de synthèse n'affirment plus que les lignes manquantes sont secondaires. Versionner le marqueur de couverture, les anciennes preuves basées sur une troncature ne sont pas assimilées aux preuves intégrales.
+- **199/199 tests élargis** (197 avant) ; **22/22 scénarios ciblés** (19 avant, recouvrement avec les deux tests sources), trois cas corrigés. Mini-projet avec historique réel et réponse factice : le suffixe modifié est effectivement reçu, aucun doublon de ligne courte à la reprise. Une ligne entière dépassant le budget reste explicitement incomplète ; aucune qualification de sa lecture ni appel IA réel. Nouveau lot indépendant à inclure au prochain jalon Windows ; N30–N33 dans nº116.
+
 ## Nuit 31 décembre — lot P0-N33 : D65/D66, vérifier la sûreté sur les documents complets avant un niveau économique
 
 - Trois contre-exemples reproduits : un interdit de sécurité caché après la troncature du relevé, une règle sensible en fin de source partielle ou un document illisible pouvaient laisser conclure que la consolidation documentaire se prêtait au niveau standard, puis appeler l'IA économique.
