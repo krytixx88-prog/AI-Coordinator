@@ -4262,10 +4262,20 @@ class Orchestrator:
         if not other and run['review'] is not None and run['review'].get('commit') == run['head_sha']:
             return
         if run['head_sha'] == run['base_sha']:
-            self.runs.update_run(run_id, review={'commit': run['head_sha'], 'verdict': 'approved',
-                                                 'issues': [], 'criteria': [], 'agent': '',
-                                                 'summary': 'Analyse seule, aucun fichier modifié.',
-                                                 'independent': False})
+            lecture = bool(run.get('plan')) and all(s.get('changes_files') is False for s in run['plan'])
+            # Aucun diff n'est pas une preuve que les conclusions de lecture
+            # répondent aux exigences. Ne pas inventer un contrôle ni une
+            # correction de code pour une mission qui ne doit pas écrire.
+            review = {'commit': run['head_sha'], 'verdict': 'approved',
+                      'issues': [], 'criteria': [
+                          {'criterion': c, 'status': 'unverified', 'evidence': 'Conclusion non relue indépendamment.'}
+                          for c in payload['acceptance']] if lecture else [],
+                      'agent': '', 'summary': ('Analyse enregistrée, conclusions non contrôlées.'
+                                               if lecture else 'Aucun fichier modifié.'),
+                      'independent': False}
+            if lecture:
+                review['analysis_unverified'] = True
+            self.runs.update_run(run_id, review=review)
             self.runs.update_step(self._step(run_id, 'review')['id'], state='skipped')
             return
         # A second reading may not be done by the same reviewer: its title is earned again.

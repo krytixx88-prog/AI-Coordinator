@@ -66,7 +66,11 @@ ATTENDU = {'prévu': 'pas encore livrée', 'à intégrer': 'en attente d’inté
 def cible(target):
     """What the third field of a line says; ``inconnu`` keeps what was not understood."""
     lu = {'id': None, 'repere': None, 'ici': False, 'dans': None, 'apres': None, 'etat': None,
-          'preuve': '', 'priorite': '', 'plus_tard': False, 'inconnu': [], 'releve': [], 'simple': ';' not in target and '@' not in target and not re.match(r'\s*R\d', target)}
+          'preuve': '', 'priorite': '', 'plus_tard': False, 'inconnu': [], 'releve': [],
+          # Un rattachement, une priorité ou une dépendance seuls restent des
+          # métadonnées structurées, même sans point-virgule ni repère local.
+          'simple': ';' not in target and '@' not in target and not re.match(
+              r'\s*(?:R\d|dans\b|apr[èe]s\b|preuve\b|priorit[eé]\b|plus tard\b)', target, re.I)}
     for part in filter(None, (p.strip() for p in target.split(';'))):
         mot, _, reste = part.partition(' ')
         mot, bas = mot.lower().rstrip(':'), part.lower()
@@ -1045,11 +1049,16 @@ def outline(items, runs, proven, framings=(), title=lambda text: text, progress=
             last = max((r for r in runs if r['state'] == 'delivered'), key=lambda r: r['created_at'], default=None)
             if last is not None:
                 done = [t for t in (last['tests'] or {}).get('results', []) if not t.get('tool')]
-                verdict = (last['review'] or {}).get('verdict')
+                review = last['review'] or {}
+                verdict = review.get('verdict')
+                analyse = bool(review.get('analysis_unverified') or (
+                    last.get('base_sha') and last.get('base_sha') == last.get('head_sha')
+                    and last.get('plan') and all(s.get('changes_files') is False for s in last['plan'])
+                    and not review.get('agent')))
                 lines += [('Tests automatisés', f"{plural(sum(t['status'] == 'passed' for t in done), 'commande réussie')} "
                            f'sur {len(done)}, dernière livraison' if done else 'Aucun lancé à la dernière livraison'),
-                          ('Contrôle du résultat', {'approved': 'Approuvé', 'changes': 'Corrections demandées'}.get(
-                              verdict, 'Non réalisé'))]
+                          ('Contrôle du résultat', 'Conclusions de l’analyse non contrôlées' if analyse else
+                           {'approved': 'Approuvé', 'changes': 'Corrections demandées'}.get(verdict, 'Non réalisé'))]
             lines.append(('Validation réelle', 'Non enregistrée : elle vous revient, en utilisant le résultat.'))
         gone = [i for i in items if i['phase'] == key and i['state'] == 'retiré']
         if gone:

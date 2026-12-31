@@ -117,3 +117,9 @@ Appliquer [PILOTAGE_INTELLIGENT.md](PILOTAGE_INTELLIGENT.md), sections 3, 5 et 6
 
 ## Fondements permanents
 Appliquer [UX1–UX10](FONDEMENTS_IHM.md) à toute évolution et revue de conformité ; identité graphite et références validées conservées.
+
+## Additif UX — 31 décembre : outils opérationnels et projets polyvalents
+
+La clarification utilisateur dans [PILOTAGE_INTELLIGENT](PILOTAGE_INTELLIGENT.md) prime sur les descriptions antérieures du clic direct. Les cartes d'actions rapides ouvrent des outils à rôle/portée précis, pas une mission automatique. Réutiliser les vues dédiées existantes (tests, nettoyage, catalogue) et les mécanismes d'analyse/rapport ; adapter le contenu du résultat à l'outil : contrôles mesurés et échecs pour Tests, éléments et aperçu des actions pour Nettoyage, état et décisions pour Dépôt, constats sourcés et limites pour Audit/Code/Documentation, mesures et hypothèses pour Optimisation, pertinence et autorisations pour Recherche d'outils. Une action globale sur le PC est explicitement distinguée de l'action sur le projet ; l'aperçu et les consentements existants restent obligatoires.
+
+Structure reste le centre de pilotage d'un objectif, quel que soit son type. Une vue filtrée ne masque pas un état inconnu ni la couverture incomplète. Les idées se formulent en langage naturel, avec rattachement proposé et décision avant modification. Le résultat d'analyse se lit directement dans l'écran et demeure consultable depuis Structure ; n'afficher aucune réussite des conclusions lorsque seul le code préexistant a été testé. Préserver le design graphique, les composants et les états, sans nouveau moteur parallèle.

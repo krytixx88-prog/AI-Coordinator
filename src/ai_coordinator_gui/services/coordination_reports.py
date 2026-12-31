@@ -134,11 +134,12 @@ class CoordinationReportsMixin:
 
         elif ecarts:
 
-            action = "Aucune intervention obligatoire. Si l'écart avec votre demande vous gêne, faites-en une nouvelle demande."
+            action = "Votre décision d'intégration reste attendue. Si l'écart avec votre demande vous gêne, faites-en une nouvelle demande."
 
         else:
 
-            action = "Aucune intervention nécessaire avant d'intégrer." if verifier else "Aucune intervention nécessaire."
+            action = ("Aucune correction bloquante. Votre décision d'intégration reste attendue."
+                      + (" Des points restent à vérifier à l'usage." if verifier else ""))
 
         zero = self.zero_blocage(run, n) and not attente      # le vert exige les trois faits, jamais le seul décompte
 
@@ -153,6 +154,35 @@ class CoordinationReportsMixin:
                               f"{plural(len(c['constats']), 'constat')}." for k, c in enumerate(self.engine._controls(run), 1)]}
 
 
+
+    @staticmethod
+    def analyse_seule(run: dict) -> bool:
+        plan = run.get("plan") or []
+        return bool(run.get("base_sha") and run.get("head_sha") == run["base_sha"]
+                    and plan and all(isinstance(s, dict) and s.get("changes_files") is False for s in plan))
+
+    def resultats_analyse(self, run: dict) -> list[dict]:
+        """Restitutions effectivement conservées, jamais une déduction du seul état Git."""
+        from agents import redact_secrets
+        return [{"titre": s["title"], "texte": redact_secrets(s["detail"]["text"])}
+                for s in self.runs.steps(run["id"])
+                if s["kind"] == "analysis" and s["state"] == "completed"
+                and isinstance(s.get("detail"), dict)
+                and isinstance(s["detail"].get("text"), str) and s["detail"]["text"].strip()]
+
+    @staticmethod
+    def extrait_analyse(texte: str, limite: int = 1500) -> str:
+        """Extrait fidèle : préférer les conclusions, limites et travaux restants déjà nommés.
+        Le texte complet reste disponible, sans synthèse inventée ni nouvel appel IA."""
+        titres = list(re.finditer(r"(?m)^\s*#{1,6}\s+([^\n]+)$", texte))
+        sections = [texte[t.start():titres[n+1].start() if n+1 < len(titres) else len(texte)].strip()
+                    for n,t in enumerate(titres)
+                    if re.search(r"lacune|r[ée]serve|limite|conclusion|recommandation|restant|suite|priorit", t.group(1), re.I)]
+        extrait = "\n\n".join(sections) if sections else texte.strip()
+        if len(extrait) > limite:
+            coupe = extrait.rfind("\n", 0, limite)
+            extrait = extrait[:coupe if coupe > limite//2 else limite].rstrip() + "\n… (texte complet disponible)"
+        return extrait
 
     def synthese(self, run: dict, trust: dict | None = None) -> dict | None:
 
@@ -175,6 +205,16 @@ class CoordinationReportsMixin:
         if run["state"] != "delivered":
 
             return None
+
+        if self.analyse_seule(run):
+            analyses = self.resultats_analyse(run)
+            relu = bool((run.get("review") or {}).get("agent"))
+            return {"ton": "status_wait" if not relu or not analyses else "text_secondary",
+                    "titre": "Analyse terminée, sans modification" if analyses else "Analyse sans résultat enregistré",
+                    "resultat": "Les constats sont présentés ci-dessous. Aucun fichier modifié." if analyses else "Aucun constat exploitable n'a été conservé.",
+                    "points": [] if relu else [("Les conclusions n'ont pas fait l'objet d'un contrôle indépendant.", "status_wait")],
+                    "volet": "Résultat de l’analyse",
+                    "suite": "Consultez les constats et préparez leur rattachement à Structure." if analyses else "Vérifiez le déroulement de la mission avant de considérer la demande satisfaite."}
 
         if run["base_sha"] and run["head_sha"] == run["base_sha"]:      # deux références absentes ne disent pas « sans changement »
 

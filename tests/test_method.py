@@ -110,6 +110,22 @@ def test_real_hierarchy_from_method_lines():
     assert any(caption == 'Sous-chantiers' for caption, _ in parent['lines'])
 
 
+def test_une_metadonnee_de_feuille_de_route_seule_n_est_pas_perdue():
+    first = _cadrage(["route | ajouter | - | Parent"])
+    items = method.reference([first])
+    propose = ["route | ajouter | dans M1 | Enfant",
+               "route | ajouter | après M1 | Dépendant",
+               "route | ajouter | plus tard | Futur",
+               "route | ajouter | priorité 2 | Prioritaire"]
+    kept, refused = method.settle(propose, items)
+    assert not refused and kept == propose
+    suite = method.reference([first, _cadrage(kept, "f2", "2026-01-02T00:00:00+00:00")])
+    assert suite[1]["parent"] == "M1"
+    assert suite[2]["depends"] == ("M1",)
+    assert suite[3]["id"] in method.plus_tard(suite)
+    assert suite[4]["priority"] == 2
+
+
 def _objectif(issues, parent_cible='@g2', avant=()):
     """G2 et ses sous-étapes : une déjà réalisée, une ouverte, puis une mission par issue, rattachée par « ici ; dans M1 »."""
     cadrages = [_cadrage([f'route | ajouter | {parent_cible} | G2 : pilotage', *avant], 'f0')]

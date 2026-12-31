@@ -822,6 +822,13 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(groupes, {"À vérifier": 1, "Remarques": 1, "Corrigé pendant la mission": 3})
         self.assertTrue(vue["phrase"].startswith("Aucun blocage. 3 corrections faites automatiquement"), vue["phrase"])
         self.assertIn("nouvelle demande", vue["action"])
+        self.assertIn("décision d'intégration reste attendue", vue["action"])
+        sans_ecart = {**relu, "review": {**relu["review"], "issues": []}}
+        action = lire(sans_ecart, fini)[0]["action"]
+        self.assertIn("Aucune correction bloquante", action)
+        self.assertIn("décision d'intégration reste attendue", action)
+        self.assertIn("vérifier à l'usage", action)
+        self.assertNotIn("Aucune intervention nécessaire", action)
         self.assertFalse(any(g["ouvert"] for g in vue["groupes"]))
         self.assertEqual(vue["groupes"][1]["lignes"][0]["dit"], mineur["description"])                  # « Aucune : … » n'apprend rien
         retenu = {**relu, "review": {**relu["review"], "issues": [grave], "criteria": []}}
@@ -2009,7 +2016,9 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.navigate_to("structure")
         view._toggle_all()
         # Un prérequis inachevé passe avant ce qui l'attend, même déclaré prioritaire.
-        self.assertIn("Prochaine étape : Étape ouverte", view.analysis.text())
+        self.assertIn("Prochaine étape : Étape ouverte", view.next_label.text())
+        view.next_btn.click()
+        self.assertEqual(view._node(view.tree.currentItem())["id"], "M2")
         item = next(i for i in view._items() if view._node(i)["id"] == "M3")
         view.tree.setCurrentItem(item)
         lignes = dict(view._node(item)["lines"])
@@ -2025,6 +2034,127 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Élément M3 : Étape prioritaire", texte)
         self.assertIn("Prérequis : M2", texte)
         self.assertEqual(len(self.prompts), avant)  # prépare seulement : aucun appel IA
+
+    def test_structure_filtre_les_travaux_connus_sans_perdre_leur_parent_et_prepare_une_idee(self):
+        from workspace import RESUME, request
+        from PySide6.QtWidgets import QPushButton
+
+        service = self.vm.coordination
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        payload = {field: [] for field in service.store.FRAMING_FIELDS}
+        payload.update(objective="Reprise structurée", acceptance=["Chaque état est relié à sa source."], method=[
+            "vision | ajouter | - | But",
+            "route | ajouter | @parent | Chantier",
+            "route | ajouter | @done ; dans @parent ; acquis | Fait [calc.py]",
+            "route | ajouter | @open ; dans @parent ; à réaliser | À faire",
+            "route | ajouter | @check ; dans @parent ; à tester | À tester",
+            "route | ajouter | @blocked ; dans @parent ; bloqué | Bloqué",
+            "route | ajouter | @unknown ; dans @parent ; non précisé | Inconnu",
+            "route | ajouter | @later ; dans @parent ; à réaliser ; plus tard | Ensuite"])
+        framing = service.store.add_framing(key, request(RESUME), payload)
+        service.store.decide_framing(framing, "approved", "Moi", "ok")
+        view = self.win.structure_view
+        self.win._update_workspace()
+        self.win.navigate_to("structure")
+        def visibles(code):
+            view.work_filter.setCurrentIndex(view.work_filter.findData(code))
+            return {view._node(i)["id"] for i in view._items() if not i.isHidden()}
+        self.assertTrue({"developpement", "M2", "M4", "M5", "M6", "M7"} <= visibles("remaining"))
+        self.assertFalse({"M3", "M8"} & visibles("remaining"))
+        self.assertTrue({"developpement", "M2", "M5"} <= visibles("check"))
+        self.assertNotIn("M4", visibles("check"))
+        self.assertTrue({"M2", "M6"} <= visibles("blocked"))
+        self.assertTrue({"M2", "M3"} <= visibles("done"))
+        self.assertTrue({"M2", "M7"} <= visibles("unknown"))
+        self.assertTrue({"M2", "M8"} <= visibles("later"))
+        self.assertTrue({"vision", "M3", "M8"} <= visibles("all"))
+        item = next(i for i in view._items() if view._node(i)["id"] == "M4")
+        view.tree.setCurrentItem(item)
+        before = len(self.prompts)
+        before_framings = len(service.store.framings(key))
+        button = next(b for b in view.detail.widget().findChildren(QPushButton) if b.text() == "Ajouter une idée ici")
+        with patch("ai_coordinator_gui.views.structure_view.QInputDialog.getMultiLineText",
+                   return_value=("Améliorer la lisibilité de l'étape.", True)):
+            button.click()
+        texte = self.view.idee_edit.toPlainText()
+        self.assertTrue(texte.startswith("Étudier une idée"))
+        self.assertIn("Élément du référentiel M4", texte)
+        self.assertIn("Améliorer la lisibilité de l'étape.", texte)
+        self.assertEqual(len(self.prompts), before)
+        self.assertEqual(len(service.store.framings(key)), before_framings)
+        self.assertEqual(service.runs.runs(key), [])
+        self.win.navigate_to("structure")
+        with patch("ai_coordinator_gui.views.structure_view.QInputDialog.getMultiLineText", return_value=("", False)):
+            view.add_idea_btn.click()
+        self.assertIs(self.win.stack.currentWidget(), view)
+
+    def test_analyse_sans_diff_rend_les_constats_visibles_et_rattaches_au_projet(self):
+        import json
+        from PySide6.QtWidgets import QLabel, QPushButton
+        service = self.vm.coordination
+        project = self.vm.get_active_project()
+        key = self.vm.coordination_project_id(project.project_id)
+        payload = {field: [] for field in service.store.FRAMING_FIELDS}
+        payload.update(objective="Retrouver le plan", acceptance=["Les lacunes sont identifiées."], lots=["Analyse"])
+        fid = service.store.add_framing(key, "Retrouver le plan", payload)
+        service.store.decide_framing(fid, "approved", "Moi", "ok")
+        head = self.sh(self.root, "rev-parse", "HEAD").strip()
+        ident = "analyse-resultat"
+        service.runs.create({
+            "id": ident, "project_id": key, "framing_id": fid, "title": "Bilan",
+            "root": str(self.root), "state": "delivered", "message": "Analyse terminée. Aucun fichier modifié.",
+            "base_branch": "developpement", "base_sha": head, "head_sha": head, "branch": "aic/analyse",
+            "commands": "[]", "created_at": 1000.0, "finished_at": 1001.0,
+            "plan": json.dumps([{"lot": 0, "title":"Bilan", "changes_files":False}]),
+            "review": json.dumps({"commit":head, "verdict":"approved", "issues":[], "criteria":[], "agent":"", "independent":False})},
+            [{"position":0, "kind":"analysis", "title":"Bilan", "state":"completed", "agent":"chef",
+              "detail":json.dumps({"text":"## Lacunes et réserves\n- Huit domaines restent sans règles.\n## Conclusion\nLe document historique est absent."})}])
+        run = service.runs.run(ident)
+        self.assertIn("Analyse terminée", service.synthese(run)["titre"])
+        self.assertIn("pas fait l'objet", service.synthese(run)["points"][0][0])
+        self.assertFalse(service.zero_blocage(run | {"tests": {"commit": head, "results": []}}, 0))
+        data = service.structure(key, root=str(self.root))
+        self.assertEqual(data["analyses_recentes"][0]["id"], ident)
+        self.assertIn("Huit domaines", data["analyses_recentes"][0]["texte"])
+        self.win._update_workspace()
+        self.win._open_mission(ident)
+        mission = self.win.missions_view
+        labels = "\n".join(l.text() for l in mission.result.findChildren(QLabel) if not l.isHidden())
+        self.assertIn("Huit domaines restent sans règles", labels)
+        self.assertIn("ne valident pas les conclusions", labels)
+        avant = len(self.prompts)
+        bouton = next(b for b in mission.result.findChildren(QPushButton) if b.text() == "Préparer la mise à jour de Structure")
+        bouton.click()
+        self.assertIn("Huit domaines", self.view.idee_edit.toPlainText())
+        self.assertEqual(len(self.prompts), avant)
+
+    def test_idee_contextuelle_approuvee_reste_un_travail_futur_sans_mission(self):
+        from workspace import IDEA, request
+        service = self.vm.coordination
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        payload = {field: [] for field in service.store.FRAMING_FIELDS}
+        payload.update(objective="Fondations", acceptance=["Le but est établi."],
+                       method=["vision | ajouter | - | But", "route | ajouter | - | Chantier"])
+        parent = service.store.add_framing(key, "Fondations", payload)
+        service.store.decide_framing(parent, "approved", "Moi", "ok")
+        base = self.agent.frame
+        self.agent.frame = lambda c, p: base(c, p) | {
+            "questions": [], "method": ["route | ajouter | ici ; dans M2 | Amélioration",
+                                         "route | terminer | M2 | Travail réalisé"],
+        }
+        demande = request(IDEA) + "Élément du référentiel M2 : Chantier. Idée : améliorer le résultat."
+        ident = service.reflect(key, str(self.root), demande)
+        cadrage = next(f for f in service.store.framings(key) if f["id"] == ident)
+        self.assertEqual(cadrage["payload"]["lots"], [])
+        self.assertTrue(any("Travail futur proposé" in p for p in cadrage["payload"]["proposal"]))
+        self.assertFalse(any("terminer" in p for p in cadrage["payload"]["method"]))
+        self.assertEqual(len(service.method(key)["items"]), 2)
+        service.validate(ident, key, "")
+        items = service.method(key)["items"]
+        self.assertEqual(items[-1]["parent"], "M2")
+        self.assertEqual(items[-1]["state"], "ouvert")
+        self.assertEqual(items[1]["state"], "ouvert")
+        self.assertEqual(service.runs.runs(key), [])
 
     def _missions_terminees(self, key: str, debut: int, n: int, said: str) -> None:
         """Missions terminées simulées dans missions.db, chacune avec une correction qui dit ``said``."""

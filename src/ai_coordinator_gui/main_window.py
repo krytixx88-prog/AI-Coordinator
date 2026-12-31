@@ -136,6 +136,7 @@ class MainWindow(QMainWindow):
         # une action contextualisée (notamment la reprise) prépare une demande modifiable.
         self.dashboard_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
         self.structure_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
+        self.missions_view.analysis_requested.connect(self._preparer_resultat_analyse)
         for view in (self.dashboard_view, self.structure_view):
             view.mission_requested.connect(self._open_mission)
         self.structure_view.reference_requested.connect(self._open_reference)
@@ -276,6 +277,22 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Action interrompue : {err}")
 
         self._direct_runner.start(work, done, fail)
+
+    def _preparer_resultat_analyse(self, run_id: str) -> None:
+        service, project = self._vm.coordination, self._vm.get_active_project()
+        if service is None or project is None:
+            return
+        run = service.runs.run(run_id)
+        if run is None or run["project_id"] != project.coordination_id or not service.analyse_seule(run):
+            return
+        resultats = service.resultats_analyse(run)
+        if not resultats:
+            return
+        texte = "\n\n".join(f"{r['titre']}\n{r['texte']}" for r in resultats)
+        if len(texte) > 6000:
+            texte = texte[:6000] + "\n[Extrait incomplet : consulter le rapport entier avant validation.]"
+        contexte = f"Mission {run_id}, version {run['head_sha']} (constats à vérifier) :\n{texte}"
+        self._prepare_action("resultat_analyse", contexte, auto_launch=False)
 
     def _add_project(self, mode: str = "") -> None:
         dialog = AddProjectDialog(self._vm, mode, self)

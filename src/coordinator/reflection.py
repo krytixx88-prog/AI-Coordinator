@@ -549,7 +549,26 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
 
         niveau = ADVANCED if fort else STANDARD
         demande = niveau if gratuit else ADVANCED
-        premier = cadreur(pool, gratuit, demande).agent      # refused before anything is made
+
+        def choisir(exclus=()):
+            try:
+                # Preserve the normal policy and the level required for a sensitive batch.
+                return cadreur(pool, gratuit, demande, exclus).agent
+            except AgentError as exc:
+                if gratuit or fort or exc.kind not in ("unavailable", "quota", "auth"):
+                    raise
+                # Automatic policy previously blocked even ordinary, independently
+                # verifiable document batches. Only an enabled free local agent
+                # with evidence for STANDARD reading can take this bounded work.
+                hors_local = tuple(a.id for a in pool.agents.values()
+                                   if not a.local or a.subscription is not False)
+                relais = pool.select(level=STANDARD, gratuit="exigence", strict_level=True,
+                                     exclude=(*exclus, *hors_local))
+                if relais is None:
+                    raise
+                return relais.agent
+
+        premier = choisir()  # refused before anything is made if no competent relay
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
             def _validate_batch(data, batch_data=None):
                 if (not isinstance(data, dict) or set(schema['required']) - set(data)
@@ -739,8 +758,7 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                             remember(key, {'kind': 'split', 'limit': limit_chars})
                 return _ask_batch(selected, donnees)
             data, _ = _call(pool, premier, pose, cancel,
-                            select=lambda exclus: cadreur(pool, gratuit, demande, exclus).agent,
-                            refus=_refus(pool, gratuit, level=niveau))
+                            select=choisir, refus=_refus(pool, gratuit, level=niveau))
         if not isinstance(data, dict) or set(schema['required']) - set(data):
             raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
         return data

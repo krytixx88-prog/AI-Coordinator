@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from method import plural
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
@@ -55,7 +55,7 @@ def etat_mission(run: dict, integree: bool) -> str:
     Deux références absentes n'établissent pas une absence de changement (même règle que method.outline)."""
     if run["state"] == "delivered":
         if run["base_sha"] and run["head_sha"] == run["base_sha"]:
-            return "Sans changement"
+            return "Analyse terminée" if CoordinationService.analyse_seule(run) else "Sans changement"
         return "Intégrée" if integree else RUN_STATES["delivered"]
     if run["state"] == "cancelled" and integree:
         return "Déjà dans le projet"
@@ -249,6 +249,7 @@ class StepRow(QWidget):
 
 class MissionsView(QWidget):
     """Exécution et interventions : docs/UX_UI_V1.md."""
+    analysis_requested = Signal(str)
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
@@ -737,7 +738,28 @@ class MissionsView(QWidget):
         combien = lambda *titres: sum(len(g["lignes"]) for g in bilan["groupes"] if g["titre"] in titres)
         ouverts, remarques = combien("À régler", "En cours de correction", "Resté ouvert"), combien("Remarques")      # les mêmes comptes que la phrase
         vider(self.result_layout)
-        self.result_layout.addWidget(chiffres([
+        analyse = service.analyse_seule(run)
+        analyses = service.resultats_analyse(run) if analyse else []
+        if analyse:
+            self.result_layout.addWidget(fait("Résultat de l’analyse", "sectionTitle"))
+            for a in analyses:
+                self.result_layout.addWidget(fait(a["titre"], "cardTitle"))
+                self.result_layout.addWidget(fait(sans_balises(service.extrait_analyse(a["texte"]))))
+                complet = DisclosureRow("Texte complet de l'analyse")
+                complet.body_layout.addWidget(fait(sans_balises(a["texte"])))
+                self.result_layout.addWidget(complet)
+            if analyses:
+                actualiser = QPushButton("Préparer la mise à jour de Structure")
+                actualiser.setObjectName("SoftButton")
+                actualiser.clicked.connect(lambda _checked=False, ident=run["id"]: self.analysis_requested.emit(ident))
+                self.result_layout.addWidget(actualiser, 0, Qt.AlignmentFlag.AlignLeft)
+            self.result_layout.addWidget(fait(
+                f"Vérifications techniques avant l'analyse : {found['verifications']}/{found['lancees']} réussies."
+                if found["lancees"] else "Aucune vérification technique enregistrée avant l'analyse.", "subtitle"))
+            if not (run.get("review") or {}).get("agent"):
+                self.result_layout.addWidget(fait("Les vérifications techniques ne valident pas les conclusions de l'analyse.", "subtitle"))
+        else:
+            self.result_layout.addWidget(chiffres([
             (f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
             (f"{found['verifications']}/{found['lancees']}", "Vérifications réussies", "status_ok" if found["verifications"] == found["lancees"] else "status_alert")
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
