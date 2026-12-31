@@ -1103,3 +1103,23 @@ Aucun changement des validateurs qui conservent les restants.
 107/107 tests cibles reussis, 12,842 s, zero echec. Le nouvel essai
 reel refait uniquement cette petite correspondance, pas les travaux
 de synthese ou d'extraction.
+
+### Recontrole reel positif de la correspondance (01/01/2027, 00h15)
+
+Sur la meme synthese reelle enregistree (aucun appel d'extraction ou de
+synthese repete), la consigne clarifiee a produit la correspondance exacte
+des sept exigences au lot 1. Aucun restant ni manque formel. Le plan
+deterministe est valide : budget.py uniquement, niveau standard, aucune
+dependance de lot. Les exigences, le lot et les trois criteres de
+reussite sont inchanges ; source et synthese originales intactes.
+Un appel de correction Qwen3.5:9b en lecture MXC, 6,22 s, 0 euro,
+2600 caracteres, contexte 4096 sous plafond VRAM 0,3 Go.
+
+Preuve distincte du premier essai partiel : etat.json metadata_ready,
+journal, reponse et resultat des metadonnees, exitcode 0 dans le banc
+de rejeu 95b70d4. Les essais reels reutilisent les reponses precedentes
+par le banc ; le test d'integration de l'adaptateur a verifie leur
+enchaînement automatique avec reponses simulees. Ce resultat qualifie
+le cadrage et la reparation du format sur ce cas borne, pas la
+realisation du code ni une livraison autonome complexe. La validation
+Windows combinee du candidat et le controle avance restent distincts.
