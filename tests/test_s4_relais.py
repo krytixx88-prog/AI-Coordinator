@@ -436,3 +436,94 @@ def test_remote_success_accepts_one_reference_collector_and_all_groups(case, mon
     monkeypatch.setattr(relay, '_get', lambda _: dict(total_count=len(jobs), jobs=jobs))
     assert check(case)['etat'] == 'github_success'
     assert not case.calls
+
+
+def _queued_windows_jobs(case):
+    return [
+        dict(id=1, name='plan', status='completed', conclusion='success', run_id=9,
+             run_attempt=case.run['run_attempt'], head_sha=case.run['head_sha'], steps=[]),
+        dict(id=2, name='tests (isolated)', status='queued', conclusion=None, run_id=9,
+             run_attempt=case.run['run_attempt'], head_sha=case.run['head_sha'], steps=[]),
+        dict(id=3, name='tests (shard-1)', status='queued', conclusion=None, run_id=9,
+             run_attempt=case.run['run_attempt'], head_sha=case.run['head_sha'], steps=[]),
+    ]
+
+
+def _watch_queued(case, monkeypatch, jobs, *, delay=120, on_sleep=lambda seconds: None):
+    case.run.update(status='in_progress')
+    elapsed = [0]
+    def get(_):
+        rows = jobs()
+        return dict(total_count=len(rows), jobs=rows)
+    def sleep(seconds):
+        elapsed[0] += seconds
+        on_sleep(elapsed[0])
+    monkeypatch.setattr(relay, '_get', get)
+    monkeypatch.setattr(relay.time, 'monotonic', lambda: elapsed[0])
+    result = relay.relay(comparer, 9, delay, read=lambda _: case.run, sleep=sleep)
+    return result, elapsed[0]
+
+
+def test_s4_relay_waits_for_real_windows_jobs_even_when_workflow_is_running(case, monkeypatch):
+    result, elapsed = _watch_queued(case, monkeypatch, lambda: _queued_windows_jobs(case))
+    assert result['etat'] == 'local_reussi' and elapsed == 120
+    assert len(case.calls) == 1
+
+
+def test_s4_relay_does_not_repeat_wait_across_new_attempt(case, monkeypatch):
+    def rerun(elapsed):
+        if elapsed == 60:
+            case.run['run_attempt'] = 2
+    result, elapsed = _watch_queued(case, monkeypatch, lambda: _queued_windows_jobs(case), on_sleep=rerun)
+    assert result['etat'] == 'local_reussi' and elapsed == 180
+    assert len(case.calls) == 1
+
+
+@pytest.mark.parametrize('bad', ['worker_running', 'worker_completed', 'plan_running', 'missing_status', 'wrong_attempt'])
+def test_s4_relay_never_starts_local_when_windows_queue_not_proved(case, monkeypatch, bad):
+    def jobs():
+        rows = _queued_windows_jobs(case)
+        if bad == 'worker_running':
+            rows[1]['status'] = 'in_progress'
+        elif bad == 'worker_completed':
+            rows[1].update(status='completed', conclusion='success')
+        elif bad == 'plan_running':
+            rows[0].update(status='in_progress', conclusion=None)
+        elif bad == 'missing_status':
+            rows[2].pop('status')
+        elif bad == 'wrong_attempt':
+            rows[2]['run_attempt'] = 2
+        return rows
+    result, elapsed = _watch_queued(case, monkeypatch, jobs)
+    assert result['etat'] == 'github_in_progress' and elapsed == 0
+    assert not case.calls
+
+
+def test_s4_relay_stops_waiting_if_cloud_worker_starts(case, monkeypatch):
+    started = [False]
+    def jobs():
+        rows = _queued_windows_jobs(case)
+        if started[0]:
+            rows[1]['status'] = 'in_progress'
+        return rows
+    result, elapsed = _watch_queued(case, monkeypatch, jobs, on_sleep=lambda _: started.__setitem__(0, True))
+    assert result['etat'] == 'github_in_progress' and elapsed == 60
+    assert not case.calls
+
+
+def test_s4_relay_retains_local_proof_if_window_worker_starts_during_tests(case, monkeypatch):
+    started = [False]
+    def jobs():
+        rows = _queued_windows_jobs(case)
+        if started[0]:
+            rows[1]['status'] = 'in_progress'
+        return rows
+    def launch(*args):
+        case.calls.append('local')
+        started[0] = True
+        return [{'argv': args[1][0][0], **case.result}]
+    monkeypatch.setattr(relay, 'run_commands', launch)
+    result, elapsed = _watch_queued(case, monkeypatch, jobs)
+    assert elapsed == 120 and result['etat'] == 'github_in_progress'
+    assert result['resultat_local'] == 'local_reussi' and Path(result['preuve']).exists()
+    assert len(case.calls) == 1

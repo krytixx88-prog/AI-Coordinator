@@ -50,7 +50,7 @@ def decide(run, sha, now, delay):
     return 'local' if now - since.timestamp() >= delay else 'attente'
 
 
-def _remote_jobs(number, attempt, sha=None):
+def _remote_jobs(number, attempt, sha=None, *, terminal=True):
     """Reconcile the job list for precisely this run and attempt."""
     if type(number) is not int or number <= 0 or type(attempt) is not int or attempt <= 0:
         return 'incomplet', []
@@ -64,6 +64,8 @@ def _remote_jobs(number, attempt, sha=None):
     if not isinstance(rows, list) or type(total) is not int or total <= 0 or len(rows) != total:
         return 'incomplet', []
     ids = set()
+    conclusions = ('success', 'failure', 'cancelled', 'skipped', 'timed_out', 'neutral',
+                   'action_required', 'startup_failure', 'stale')
     for job in rows:
         if not isinstance(job, dict):
             return 'incomplet', []
@@ -71,9 +73,14 @@ def _remote_jobs(number, attempt, sha=None):
         if (type(jid) is not int or jid <= 0 or jid in ids or not isinstance(name, str) or not name
                 or job.get('run_id', number) != number or job.get('run_attempt', attempt) != attempt
                 or (sha is not None and job.get('head_sha', sha) != sha)
-                or job.get('status', 'completed') != 'completed'
-                or conclusion not in ('success', 'failure', 'cancelled', 'skipped', 'timed_out', 'neutral',
-                                      'action_required', 'startup_failure', 'stale')):
+                or (not terminal and job.get('run_id') != number)):
+            return 'incomplet', []
+        state = job.get('status', 'completed' if terminal else None)
+        if state == 'completed':
+            if conclusion not in conclusions:
+                return 'incomplet', []
+        elif (terminal or state not in ('queued', 'pending', 'waiting', 'requested', 'in_progress')
+              or conclusion is not None):
             return 'incomplet', []
         ids.add(jid)
         steps = job.get('steps', [])
@@ -81,6 +88,30 @@ def _remote_jobs(number, attempt, sha=None):
                 not isinstance(step, dict) or not isinstance(step.get('name'), str) for step in steps):
             return 'incomplet', []
     return 'complet', rows
+
+
+def _queued_windows(number, attempt, sha):
+    """Only a complete live job list proves that no Windows worker has started."""
+    status, rows = _remote_jobs(number, attempt, sha, terminal=False)
+    if status != 'complet':
+        return None
+    jobs = {j['name']: j for j in rows}
+    plan = jobs.get('plan')
+    if (len(jobs) != len(rows) or not plan or plan['status'] != 'completed'
+            or plan['conclusion'] != 'success'):
+        return None
+
+    def queued(job):
+        return (job['status'] in ('queued', 'pending') and job.get('conclusion') is None
+                and all(step.get('status') in ('queued', 'pending') and step.get('conclusion') is None
+                        for step in job.get('steps', [])))
+
+    workers = [j for n, j in jobs.items() if n.startswith('tests (')]
+    if (not workers or any(n not in ('plan', 'report') and not n.startswith('tests (') for n in jobs)
+            or not all(queued(j) for j in workers)
+            or ('report' in jobs and not queued(jobs['report']))):
+        return None
+    return (attempt, tuple(sorted(j['id'] for j in workers)))
 
 
 def remote_report(number, attempt, sha=None):
@@ -257,13 +288,25 @@ def relay(engine, number, delay, read=read_run, sleep=time.sleep):
         if not number:
             return dict(commit=sha, etat='aucune_validation_correspondante')
     info = dict(commit=sha, run=number)
+    queue_key, queue_since = None, None
 
     def state():
+        nonlocal queue_key, queue_since
         run = read(number)
         if run.get('id') != number:
             raise ValueError('Exécution inattendue')
         info['attempt'] = run['run_attempt']
         decision = decide(run, sha, time.time(), delay)
+        # GitHub marks a workflow in progress as soon as its planning job starts.
+        # Watch only a fully identified queue of not-yet-started Windows workers.
+        if decision == 'github_in_progress':
+            waiting = _queued_windows(number, info['attempt'], sha)
+            if waiting is not None:
+                now = time.monotonic()
+                if waiting != queue_key:
+                    queue_key, queue_since = waiting, now
+                return 'local' if now - queue_since >= delay else 'attente'
+        queue_key, queue_since = None, None
         if decision == 'github_success':
             if run.get('event') not in ('push', 'pull_request') or not remote_report(number, info['attempt'], sha):
                 return 'github_rapport_non_confirme'

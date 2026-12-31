@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N62 : S4, reconnaître l'attente de machines même lorsque le workflow est en cours
+
+- Le workflow passe en cours dès le plan ; le relais quittait alors même si tous ses jobs Windows attendaient encore. Après preuve du plan réussi et d'une liste complète de jobs de la même tentative, le relais observe la file des seuls workers non démarrés, attend le seuil configuré, puis applique la préparation locale existante. Nouvelle tentative ou liste modifiée réinitialise le délai ; job démarré, résultat distant ou donnée incertaine garde la priorité. Le résultat local isolé est conservé si un worker démarre entre deux lectures ; ni nouvelle permission, ni relance, annulation ou modification des protections.
+- **9/9 ciblés** (5 avant), **139 identifiants comparés**, 135→139 réussites, zéro autre divergence. Tests avec Git temporaire réel, états GitHub et exécution confinée simulés ; mesure réelle de la file et banc local Windows/MXC non qualifiés. ROADMAP précis. Windows à grouper après nº123.
+
 ## Nuit 31 décembre — lot P0-N61 : S4, codes pytest incompatibles avec une relance ciblée fiable
 
 - Cinq contre-exemples : échec effectivement observé mais interruption (code 2), erreur interne (3), retour succès malgré un échec, ou désaccord entre retour enregistré et mesure de temps. La couverture individuelle reste disponible, les échecs nommés restent visibles, mais les candidats de relance et le remplacement des mesures historiques sont refusés quand les retours ne corroborent pas les états observés. Résumé structuré et lisible des contradictions ; aucun changement de workflow/configuration ni de protection.
