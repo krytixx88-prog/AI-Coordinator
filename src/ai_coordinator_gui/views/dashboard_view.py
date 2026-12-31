@@ -71,7 +71,13 @@ def manques_texte(tree: dict) -> str:
 
     if tree.get("couverture") == "incomplete":
         n = tree.get("manquent") or 0
-        return f"Pourcentage suspendu : {plural(n, 'section')} de vos documents fondateurs non citée{'s' * (n > 1)} par aucun élément"
+        a_classer = tree.get("a_classer") or 0
+        motifs = []
+        if n:
+            motifs.append(f"{plural(n, 'section')} de vos documents fondateurs non citée{'s' * (n > 1)} par aucun élément")
+        if a_classer:
+            motifs.append(f"{plural(a_classer, 'énoncé')} conservé{'s' * (a_classer > 1)} mais encore à classer")
+        return "Pourcentage suspendu : " + (" ; ".join(motifs) or "couverture de vos documents incomplète")
     if tree.get("couverture") == "indisponible":
         return "Pourcentage suspendu : couverture de vos documents non mesurée"
     return ""

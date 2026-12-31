@@ -526,3 +526,29 @@ def test_unproven_partial_exception_cannot_weaken_security_requirement(motif, pa
     assert lecture['a_classer'] == 1 and regle['etat'] == 'reprise'
     assert regle['texte'] == e['texte'] and not regle.get('sauf')
     assert lecture['nouveaux'][regle['cible']]['texte'].startswith(x.CLASSER)
+
+
+@pytest.mark.parametrize('placeholder', [False, True])
+def test_preserved_unclassified_statement_is_not_functionally_certified(placeholder):
+    e, = lu('Le document impose de vérifier la valeur.')
+    item = {'id': 'M1', 'state': 'terminé',
+            'text': 'À classer : Limites' if placeholder else 'Vérifier la valeur'}
+    current = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': [], 'texte': e['texte'],
+                         'section': e['section'], 'cadrage': 'f',
+                         'liens': [{'element': 'M1', 'engagement': True, 'date': '2026-01-02'}]}}
+    calls = []
+
+    def proof(lien):
+        calls.append(lien)
+        return {'conformite': 'conforme', 'restants': []}
+
+    phase = x.couverture([e], current, [item], preuve=proof, dates={'f': '2026-01-01'})[e['phase']]
+    trace = phase['traces'][e['cle']]
+    assert phase['gardes'] == 1 and phase['non_lus'] == 0
+    assert trace['conformite'] == ('inconnue' if placeholder else 'conforme')
+    if placeholder:
+        assert phase['a_classer'] == 1 and not calls
+        assert 'classement' in trace['liens'][0]['raison'].lower()
+        assert trace['restants'] == [e['texte']]
+    else:
+        assert phase.get('a_classer', 0) == 0 and len(calls) == 1

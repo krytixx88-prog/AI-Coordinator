@@ -1789,7 +1789,8 @@ class CoordinationService(CoordinationReportsMixin):
         """« complete », « incomplete » ou « indisponible » : une mesure absente ou illisible n'est jamais une couverture complète."""
         if not isinstance(couvert, dict):
             return "indisponible"
-        return "incomplete" if manquent or any(c.get("sources_indisponibles") for c in couvert.values()) else "complete"
+        return "incomplete" if manquent or any(c.get("sources_indisponibles") or c.get("a_classer")
+                                              for c in couvert.values()) else "complete"
 
     @staticmethod
     def pourcentage_affiche(projet_pct: int | None, couverture: str) -> int | None:
@@ -1968,6 +1969,7 @@ class CoordinationService(CoordinationReportsMixin):
                 par_id[ecart["element"]]["lines"].insert(1, ("À consolider", ecart["detail"]))
                 ecart["titre"] = par_id[ecart["element"]]["label"]
         manquent = sum(c["non_lus"] for c in (couvert or {}).values())
+        a_classer = sum(c.get("a_classer", 0) for c in (couvert or {}).values())
         couverture = self.etat_couverture(couvert, manquent)
         suivi, indisponibles = None, None
         if couvert is not None:
@@ -1979,7 +1981,7 @@ class CoordinationService(CoordinationReportsMixin):
         fiches = self._exigences_structure(registre, suivi, par_id)
         avancement["couverture"] = couverture
         avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
-        return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "couverture": couverture,
+        return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "a_classer": a_classer, "couverture": couverture,
                 "exigences": fiches,
                 "suivi_exigences": suivi, "sources_indisponibles": indisponibles, "ecarts_exigences": registre,
                 "done": prouvees, "total": len(steps), "past": past,

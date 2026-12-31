@@ -516,8 +516,8 @@ class StructureView(QWidget):
         ecarts = data.get("incoherences") or ()
         sources = data.get("sources_indisponibles") or []
         manques = manques_texte(data) if projet is not None else ""
-        if data.get("couverture") == "incomplete" and not data.get("manquent"):
-            manques = ""  # absence de source ou d'un ancien énoncé, pas « 0 section non citée »
+        if data.get("couverture") == "incomplete" and not data.get("manquent") and not data.get("a_classer"):
+            manques = ""  # absence de source ou d'un ancien énoncé
         lignes = ([manques] if manques else []) + ([f"Prochaine étape : {data['next']}"] if data.get("next") else [])
         if "exigences" in data:
             etat = {"complete": "complète sur les documents lus", "incomplete": "incomplète",

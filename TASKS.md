@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N83 : D65/Structure, séparer conservation documentaire et classement établi
+
+- Un texte gardé sous « À classer » pouvait être déclaré fonctionnellement conforme sur la seule preuve d'une mission liée et laisser afficher un pourcentage global. Distinguer les énoncés conservés mais encore à classer des documents non lus : garder le texte et son rattachement sans coût de relecture imposé, ne pas demander ni accepter une preuve présumée, montrer la conformité inconnue et la raison, suspendre le pourcentage global avec un libellé précis jusqu'au classement. Une vraie décision classée conserve sa preuve normale. Aucun changement de G3 ni politique.
+- **3/3 ciblés** (1 avant), **434 identifiants comparés** (411→414 réussites, 22→19 échecs Linux, 1 ignoré identique). Deux contre-exemples corrigés, dix-neuf échecs Linux historiques inchangés. Un témoin de cadence Qt fluctuant (9 battements au lieu de >10 sur l'origine) repasse sur les deux versions isolées : non attribué au correctif. Aucune régression ; durée 113,09→109,79 s (pas une mesure de gain). Aucun appel fournisseur ou dépense.
+- **Windows nº128, N81 79cc4322d28f4ff27f0cdd54fbaafd6166f02217 : 283/283**, couverture individuelle et identité CI vérifiées, zéro échec/erreur/ignoré. 115,6 s global; 43,829 s pytest; 78,742 s job. [Rapport](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52889371895) 163738075963. N1–N81 qualifiés ciblés, N82–N83 à grouper.
+
 ## Nuit 31 décembre — lot P0-N82 : D65, conserver la date réelle d'une lecture héritée
 
 - Une version corrigée reprenant le registre de son parent attribuait le rattachement au nouveau cadrage, même si les mots de la décision avaient changé depuis la lecture. Garder la filiation d'origine séparément du cadrage courant (les références locales restent rejouées dans l'enfant) ; utiliser cette origine pour le contrôle de changement N74 et pour éviter de prouver rétroactivement une lecture. Les brouillons corrigés sont repérés par leur date de création lorsqu'elle est connue. Pas de relecture imposée si les mots sont inchangés, ni si l'enfant dispose de sa propre nouvelle preuve de classement.

@@ -1372,3 +1372,16 @@ def test_d65_inherited_registry_does_not_retimestamp_original_attachment(tmp_pat
     # A true new classification by f3 is different from inheriting its parent.
     agents.keep(tmp_path / 'f3.json', {'e1': element | {'etat': 'reprise', 'cible': 'M1'}})
     assert service._exigences_a_lire('project', 'repo') == []
+
+
+def test_d65_unclassified_retained_requirements_suspend_percentage_without_claiming_unread(monkeypatch):
+    cls = _load_coordination_service(monkeypatch)
+    from ai_coordinator_gui.views.dashboard_view import manques_texte
+
+    state = cls.etat_couverture({'exigences': {'non_lus': 0, 'a_classer': 2}}, 0)
+    assert state == 'incomplete'
+    assert cls.pourcentage_affiche(100, state) is None
+    said = manques_texte({'couverture': state, 'manquent': 0, 'a_classer': 2})
+    assert '2 énoncés' in said and 'à classer' in said
+    assert '0 section' not in said
+    assert cls.etat_couverture({'exigences': {'non_lus': 0, 'a_classer': 0}}, 0) == 'complete'

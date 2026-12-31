@@ -744,20 +744,25 @@ def preuves_missions(project_id, revision, runs, cadrages):
 def couverture(elements, courant, items, *, preuve=None, dates=None):
     """Counts stay documentary. With a proof reader, keep one functional trace per statement, even with several targets."""
     connus, sortie = {i['id'] for i in items if i.get('state') != 'retiré'}, {}
+    a_classer = {i['id'] for i in items if i['id'] in connus and (i.get('text') or '').startswith(CLASSER + ' :')}
     conflits = {cle for groupe in getattr(elements, 'contradictions', ()) for cle in groupe}
     lus = {}
     for e in elements:
         c = sortie.setdefault(e['phase'], {'total': 0, 'gardes': 0, 'exclus': 0, 'non_lus': 0, 'a_lire': [], 'raisons': []})
         c['total'] += 1
         d = courant.get(e['cle'])
+        if d and d['etat'] == 'reprise' and a_classer.intersection((d['element'], *d.get('autres', ()))):
+            c['a_classer'] = c.get('a_classer', 0) + 1
         if preuve is not None:
             liens = []
             for lien in (d.get('liens', ()) if d and d['etat'] == 'reprise' else ()):
                 ident = lien['element']
                 if ident not in lus:
-                    lus[ident] = preuve(lien) if ident in connus and lien.get('engagement') else {}
+                    lus[ident] = preuve(lien) if ident in connus and ident not in a_classer and lien.get('engagement') else {}
                 detail = {'conformite': 'inconnue', 'restants': []} | lien | lus[ident]
-                if ident in d.get('rattachements_a_relire', ()):
+                if ident in a_classer:
+                    detail.update(conformite='inconnue', raison='Classement de cet énoncé non établi.')
+                elif ident in d.get('rattachements_a_relire', ()):
                     detail.update(conformite='inconnue', raison='Texte de la décision modifié depuis ce rattachement.')
                 if detail['conformite'] != 'inconnue':
                     # A later attachment cannot be proved retroactively. A criterion for one of several
