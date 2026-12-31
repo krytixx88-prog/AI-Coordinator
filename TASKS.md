@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N56 : S4/D67, ne pas déduire un ralentissement d'une référence non exécutée
+
+- Dix contre-exemples : original rapide mais tests ignorés/désélectionnés, sans compte rendu, retour contradictoire, couverture incomplète ou accès bloqué, ancien cache sans preuve, durée négative ou booléenne. Le résultat rapide d'origine ne permet une recherche de ralentissement que s'il prouve une exécution positive de la commande (pytest/unittest : compte rendu de réussite réelle, sans restriction) et une durée cohérente. Ancienne mesure positive sans preuve réexaminée une fois ; une mesure sans preuve ne devient pas un écart de durée et n'est pas rejouée stérilement. Réutiliser les critères de preuve N49 ; libellé explicite de la limite. Aucun changement de G3 ni politique.
+- **24/24 ciblés** (14 avant, dont les témoins historiques de mesure positive), **608 identifiants comparés**, 560→570 réussites, 48→38 échecs Linux natifs identiques, aucun autre changement. Fixtures positives historiques munies des preuves qu'elles représentaient, assertions intactes. Contrôles simulés, zéro appel fournisseur. Windows à grouper après nº121.
+
 ## Nuit 31 décembre — lot P0-N55 : S4/D67, la vérification à couverture incomplète bloque sans déclencher de correction
 
 - Sept cas : résultat non couvert (identifiants manquants ou étrangers) affiché comme réussi, considéré comme défaut métier, finition payante prématurée, reprise qui oubliait la commande, comparaison ou nouvel essai inutile, incident prétendument résolu par un résultat incomplet. Réutiliser la catégorie et le verrou D67 de vérification incomplète ; nommer le défaut de couverture et les constats partiels, ne pas les transformer en nouvel échec de code. Reprise limitée au recontrôle de la commande concernée sans IA si rien d'autre ne manque. Les vérifications réellement terminées et les contrôles historiques restent inchangés. Aucun changement de fiabilite.py, de protection, de workflow ou de G3.

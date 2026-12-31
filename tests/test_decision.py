@@ -1296,7 +1296,7 @@ def test_selection_preserves_the_proof_needed_for_a_slowdown(tmp_path, monkeypat
     run['commands'] = [command]
     engine._start_selection(run, {}, tmp_path)
     run.update(head_sha='apres', baseline=[{'command': ' '.join(command), 'status': 'passed'}])
-    seen = supplied(monkeypatch, {'status': 'timeout'}, {'status': 'passed', 'duration_s': duration})
+    seen = supplied(monkeypatch, {'status': 'timeout'}, {'status': 'passed', 'code': 0, 'duration_s': duration, 'output': f'Ran 3 tests in {duration}s\nOK'})
     result, = verify(engine, run, tmp_path)
     assert seen == [(tmp_path, command)] * 2 and result['origine']['base'] == 'base'
     assert orchestrator.slower(result) is slower

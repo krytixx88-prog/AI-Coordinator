@@ -264,7 +264,7 @@ def test_without_a_full_success_before_nothing_runs_on_the_original_and_nothing_
 
 
 @pytest.mark.parametrize('origin, gap', [
-    (_done('passed', 150.0), True), (_done('passed', 600.0), False), (_done('passed', 700.0), False),
+    (_done('passed', 150.0, output='2 passed in 150.0s'), True), (_done('passed', 600.0, output='2 passed in 600.0s'), False), (_done('passed', 700.0, output='2 passed in 700.0s'), False),
     (_done('timeout'), False), (_done('failed', 3.0), False)])
 def test_only_an_original_passing_in_less_than_half_the_limit_shows_a_gap(monkeypatch, tmp_path, origin, gap):
     from orchestrator import Control
@@ -374,7 +374,7 @@ def test_the_original_measure_survives_a_stop_later_in_the_series(monkeypatch, t
     step = {'id': 't', 'kind': 'tests', 'lot': None, 'detail': None}
     fake.runs.steps = lambda _id: [step]
     fake.runs.update_step = lambda _id, **fields: step.update(fields)
-    _ran(monkeypatch, _done('timeout'), _done('passed', 700.0), Stopped())
+    _ran(monkeypatch, _done('timeout'), _done('passed', 700.0, output='2 passed in 700.0s'), Stopped())
     with pytest.raises(Stopped):
         fake._verify_in(None, run, tmp_path, [ARGV, other], [], Control(), None)
     fake.checkouts.clear()
@@ -384,7 +384,7 @@ def test_the_original_measure_survives_a_stop_later_in_the_series(monkeypatch, t
 
 
 def test_the_correction_is_told_the_measured_duration_and_the_limit(tmp_path):
-    cut = {**_done('timeout', 1205.0), 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    cut = {**_done('timeout', 1205.0), 'origine': {'status': 'passed', 'duration_s': 150.0, 'reussite_prouvee': True}}
     run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]})
     failures = _engine(tmp_path, run)._failures(run)
     assert len(failures) == 1 and all(w in failures[0] for w in ('1205 s', '1200 s', '150 s'))
@@ -392,7 +392,7 @@ def test_the_correction_is_told_the_measured_duration_and_the_limit(tmp_path):
 
 def test_the_decision_shows_the_comparison_when_the_gap_is_demonstrated(tmp_path):
     from ai_coordinator_gui.services.coordination import CoordinationService as Service
-    cut = {**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    cut = {**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': 150.0, 'reussite_prouvee': True}}
     run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]}, review=_approved())
     fake = _engine(tmp_path, run)
     stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
@@ -425,7 +425,7 @@ def test_a_stop_is_said_with_minutes_from_the_limit_and_never_as_an_earlier_fail
     run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]})
     assert orchestrator.minutes() == f'{orchestrator.TEST_TIMEOUT_S / 60:g} minutes' == '20 minutes'
     assert CUT in outcome_text([cut]) and Orchestrator._verdict(run, cut) == CUT and Orchestrator._reserves(run) == []
-    fast = {**cut, 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    fast = {**cut, 'origine': {'status': 'passed', 'duration_s': 150.0, 'reussite_prouvee': True}}
     assert 'la version d’origine réussit en 150 s' in outcome_text([fast]) and '150 s' in Orchestrator._verdict(run, fast)
 
 
@@ -1596,3 +1596,45 @@ def test_s4_retry_cannot_report_incomplete_second_attempt_as_successful_incident
     result = fake._sure(run, tmp_path, ARGV, Control(), None)
     assert seen == [ARGV, ARGV] and result['incomplet'] == {'manquants': 2}
     assert 'incident' not in result and 'incomplète' in outcome_text([result])
+
+@pytest.mark.parametrize('bad', [
+    _done('passed', 1.0, output='2 skipped in 0.1s'),
+    _done('passed', 1.0, output='1 passed, 1 skipped in 0.1s'),
+    _done('passed', 1.0, output='1 passed, 1 deselected in 0.1s'),
+    _done('passed', 1.0, output=''),
+    {**_done('passed', 1.0, output='1 passed in 0.1s'), 'code': 1},
+    _done('passed', 1.0, output='1 passed in 0.1s', incomplet={'manquants': 1}),
+    _done('passed', 1.0, output='1 passed in 0.1s', droits=True),
+])
+def test_s4_no_slowdown_claim_from_unproved_fast_original(tmp_path, monkeypatch, bad):
+    import orchestrator
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('timeout'), bad)
+    result, = fake._verify_in(None, run, tmp_path, [ARGV], [], orchestrator.Control(), None)
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    assert len(seen) == 2 and not orchestrator.slower(result)
+    assert fake._failures(run) == [] and fake._incomplete(run)
+    assert result['origine']['reussite_prouvee'] is False
+    assert 'sans preuve' in result['cause']
+
+
+def test_s4_old_fast_measure_with_no_execution_proof_is_remeasured_once(tmp_path, monkeypatch):
+    import orchestrator
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    old = {'status': 'passed', 'duration_s': 1.0, 'base': BASE, 'words': ' '.join(ARGV), 'cadre': orchestrator._print(ARGV)}
+    run['tests'] = {'commit': HEAD, 'results': [{**_done('timeout'), 'origine': old}]}
+    seen = _ran(monkeypatch, _done('timeout'), _done('passed', 1.0, output='1 skipped in 0.1s'))
+    result, = fake._verify_in(None, run, tmp_path, [ARGV], [], orchestrator.Control(), None)
+    assert seen == [ARGV, ARGV] and not orchestrator.slower(result)
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    seen = _ran(monkeypatch, _done('timeout'))
+    again, = fake._verify_in(None, run, tmp_path, [ARGV], [], orchestrator.Control(), None)
+    assert seen == [ARGV] and not orchestrator.slower(again)
+
+
+@pytest.mark.parametrize('duration', [-1, True, float('nan'), float('inf')])
+def test_s4_slowdown_declines_invalid_original_duration(duration):
+    from orchestrator import slower
+    assert not slower({**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': duration, 'reussite_prouvee': True}})

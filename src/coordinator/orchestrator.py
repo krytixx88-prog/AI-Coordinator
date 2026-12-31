@@ -471,8 +471,9 @@ def slower(result):
     """Stopped by the limit while the original version passes in less than half of it: the only demonstrated gap."""
     origin = result.get('origine') or {}
     took = origin.get('duration_s')
-    return (timed_out(result) and origin.get('status') == 'passed' and isinstance(took, (int, float))
-            and took < TEST_TIMEOUT_S / 2)
+    return (timed_out(result) and not result.get('incomplet') and origin.get('status') == 'passed'
+            and origin.get('reussite_prouvee') is True and type(took) in (int, float)
+            and 0 <= took < TEST_TIMEOUT_S / 2)
 
 
 def cut_text(result):
@@ -3476,7 +3477,8 @@ class Orchestrator:
         """A command stopped by the limit: the same words once on the original version, only when it passed in full before.
 
         Only a clear gap is a defect; anything else leaves the cause unknown, said as such to the user and to the agents."""
-        if (old or {}).get('status') == 'passed':
+        if ((old or {}).get('status') == 'passed' and not old.get('incomplet')
+                and not old.get('enceinte') and not old.get('droits') and not collected_only(old)):
             said = ' '.join(map(str, words))
             step = self._step(run['id'], 'tests')
             detail = (step or {}).get('detail') or {}
@@ -3485,21 +3487,32 @@ class Orchestrator:
                         if isinstance(o, dict)]
             cadre = _print(words)
             same = [o for o in measured if o.get('base') == run['base_sha'] and o.get('words') == said and not o.get('enceinte')]
-            known = next((o for o in same if o.get('cadre') == cadre), None)
+            known = next((o for o in same if o.get('cadre') == cadre
+                          and (o.get('status') != 'passed' or type(o.get('reussite_prouvee')) is bool)), None)
             if known is not None:
                 result.setdefault('comparaisons', []).append(
                     f'Sur la version d’origine ({run["base_sha"][:7]}), mesure déjà faite avec la même commande et le même '
                     'environnement : non relancée.')
             else:
-                moved = f' (mesurée à nouveau, environnement différent : {_what_moved(same[-1].get("cadre"), cadre)})' if same else ''
+                same_env = any(o.get('cadre') == cadre for o in same)
+                moved = (' (mesurée à nouveau, preuve précédente incomplète)' if same_env else
+                         f' (mesurée à nouveau, environnement différent : {_what_moved(same[-1].get("cadre"), cadre)})' if same else '')
                 try:
                     self._checkout(run['id'], run['base_sha'])
                     first = run_commands(folder, [(words, None)], control.event, watch)[0]      # its own walls, as in _already_said
                     result['comparaisons'] = [f'Sur la version d’origine{moved} — ' + outcome_text([first])]
                 finally:
                     self._checkout(run['id'], run['head_sha'])
+                # A successful exit can mean no test executed, skipped tests, or an incomplete coverage report.
+                # Known test runners must actually prove positive execution; other approved commands must have
+                # completed without a restriction, contradiction or failure.
+                complete = (first['status'] == 'passed' and first.get('code') == 0
+                            and not any(first.get(k) for k in ('enceinte', 'droits', 'incomplet', 'failed'))
+                            and not collected_only(first))
+                if pytest_head(words) or 'unittest' in words:
+                    complete = complete and _light_test_proof({**first, 'argv': words})
                 known = {'base': run['base_sha'], 'words': said, 'cadre': cadre, 'status': first['status'],
-                         'duration_s': first.get('duration_s'),
+                         'duration_s': first.get('duration_s'), 'reussite_prouvee': bool(complete),
                          **({'enceinte': True} if first.get('enceinte') else {})}      # not run at all: tried again next time
                 if step and not known.get('enceinte'):      # kept at once: a later stop of the series must not lose it
                     detail = (self._step(run['id'], 'tests') or {}).get('detail') or {}
@@ -3508,6 +3521,8 @@ class Orchestrator:
         took = (result.get('origine') or {}).get('duration_s')
         state = {'passed': 'réussie', 'failed': 'en échec', 'timeout': 'arrêtée elle aussi par la limite'}.get(
             (result.get('origine') or {}).get('status'), 'non terminée')
+        if state == 'réussie' and (result.get('origine') or {}).get('reussite_prouvee') is not True:
+            state = 'sortie réussie sans preuve complète d’exécution'
         then = (f' Version d’origine ({run["base_sha"][:7]}) : {state}'
                 + (f' en {took:.0f} s.' if isinstance(took, (int, float)) else '.')) if result.get('origine') else ''
         result['cause'] = (f'Arrêtée par la limite de {TEST_TIMEOUT_S:.0f} s ({minutes()}) avant la fin.{then} '

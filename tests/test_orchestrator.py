@@ -1163,7 +1163,7 @@ def test_an_original_measure_is_reused_only_with_the_same_fingerprint(tmp_path, 
     engine, run = grouped_engine(tmp_path), grouped_run()
     engine._step = lambda *a, **k: None
     run['baseline'] = [{'command': ' '.join(APP), 'status': 'passed', 'duration_s': 100.0}]
-    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed'})
+    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed in 100.0s'})
     first, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
     assert len(seen) == 2 and first['origine']['cadre'] == orchestrator._print(APP)
     later = {**run, 'tests': json.loads(json.dumps({'commit': run['head_sha'], 'results': [first]})), 'head_sha': 'c' * 40}
@@ -1172,7 +1172,7 @@ def test_an_original_measure_is_reused_only_with_the_same_fingerprint(tmp_path, 
     assert len(seen) == 1 and again['origine'] == later['tests']['results'][0]['origine']
     assert any('mesure déjà faite' in c for c in again['comparaisons'])
     monkeypatch.setattr(orchestrator.mxc, 'enabled', lambda: True)
-    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed'})
+    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed in 100.0s'})
     moved, = engine._verify_in(None, later, tmp_path, [APP], [], Control(), None)
     assert len(seen) == 2 and 'environnement différent : mode d’enceinte' in moved['comparaisons'][0]
 
