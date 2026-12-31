@@ -333,7 +333,7 @@ def _serial_file_states(result, files):
     return {'essais': len(ids), 'etats': states} if set(states) == set(files) else None
 
 
-def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, box=None, root=None):
+def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, box=None, root=None, guard=None):
     """Run approved commands on a throwaway copy, confined by Windows itself: the code they start may come from an AI.
 
     ``planned`` pairs each argv with a catalogue tool or None; ``box`` is an enclosure already open on this folder.
@@ -341,7 +341,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
     if box is None:
         try:
             with Enclosure(folder, root) as own:
-                return run_commands(folder, planned, stop_event, watch, limit, own)
+                return run_commands(folder, planned, stop_event, watch, limit, own, guard=guard) if guard else run_commands(folder, planned, stop_event, watch, limit, own)
         except NoWalls as exc:
             return [not_run(argv, tool, exc) for argv, tool in planned]
     results = []
@@ -360,6 +360,8 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
         actual = [*argv[:argv.index(SAME_ROOT)], '-rpfEsxX', *argv[argv.index(SAME_ROOT):]] if files else argv
 
         def launch(**how):
+            if guard:
+                guard(argv, tool)  # just before each process, including a retry after the enclosure opened
             real, env = box.command(actual, **how)
             done = run_allowlisted_command(
                 CommandSpec(id=f'verification-{index + 1}', argv=tuple(real), timeout_s=limit, env_extra=tuple(env.items())),
@@ -2162,6 +2164,7 @@ class Orchestrator:
         self.home = Path(home) if home else self.work.parent
         self.former = (self.home / 'travail', *map(Path, former))
         self._rapproches = {}       # (mission, its version) -> last reconciliation, its HEAD and when it was read
+        self.catalogue_decisions = None  # optional provider installed by CoordinationService
         self.requirement_gaps = None     # project evidence supplied by the service that reads the approved registers
 
     # ------------------------------------------------------------ creation
@@ -2341,6 +2344,11 @@ class Orchestrator:
         """``only``: a resume announced as the verification alone, without any AI, whatever it finds."""
         run = self.runs.run(run_id)
         payload = self._framing(run['framing_id'])['payload']
+        policy = self._tool_policy(run)
+        if policy is not None:
+            self._still_authorized(run, [(c['argv'], c['name']) for c in self._checks(run)])
+            payload = {**payload, 'tools': toolbox.current_choices((run['tools'] or {}).get('choices', payload.get('tools', [])),
+                                                                    policy.values(), run['root'])}
         repo = self._prepare(run)
         run = self._start_selection(self.runs.run(run_id), payload, repo)
         if run['baseline'] is None and (run['commands'] or self._checks(run)):
@@ -2558,7 +2566,8 @@ class Orchestrator:
                 result['partial'] = True
             if not result.get('tool'):
                 result.update(_stamps(result, run.get('base_sha'), box, False))     # own=False: only the fingerprint
-        return results + (run_commands(folder, tools, control.event, watch, box=box) if tools else [])
+        tools = self._still_authorized(run, tools)
+        return results + (self._run_catalogue_checks(run, folder, tools, control, watch, box) if tools else [])
 
     def _watch(self, step_id):
         """Record what a step really does, at most once a second, from any thread."""
@@ -3434,6 +3443,41 @@ class Orchestrator:
     def _checks(run):
         return (run['tools'] or {}).get('checks', [])
 
+    def _tool_policy(self, run):
+        if getattr(self, "catalogue_decisions", None) is None:
+            return None
+        return {r['url_canonique']: r for r in self.catalogue_decisions(run['project_id'])}
+
+    def _allowed_argv(self, run, argv, policy=None):
+        if getattr(self, "catalogue_decisions", None) is None:
+            return True
+        url = toolbox.checker_url(argv)
+        if url is None:
+            return True
+        policy = self._tool_policy(run) if policy is None else policy
+        return policy.get(url, {}).get('statut') == 'valide'
+
+    def _still_authorized(self, run, tools):
+        if getattr(self, "catalogue_decisions", None) is None or not tools:
+            return tools
+        policy = self._tool_policy(run)
+        checks = {c['name']: c.get('url') for c in self._checks(run)}
+        blocked = [name for _, name in tools if policy.get(checks.get(name), {}).get('statut') != 'valide']
+        if blocked:
+            raise Suspended('Contrôle prévu non exécuté : autorisation absente ou retirée pour ce projet (' +
+                            ', '.join(blocked) + '). Revoyez Outils avant de reprendre ; aucun résultat n’est déclaré acquis.')
+        return tools
+
+    def _require_tool_command(self, run, words):
+        if not self._allowed_argv(run, words):
+            raise Suspended(f"Contrôle non exécuté : commande non autorisée pour ce projet ({words[0]}). Revoyez Outils.")
+
+    def _run_catalogue_checks(self, run, folder, tools, control, watch, box):
+        options = {}
+        if getattr(self, "catalogue_decisions", None) is not None:
+            options['guard'] = lambda argv, name: self._still_authorized(run, [(argv, name)])
+        return run_commands(folder, tools, control.event, watch, box=box, **options)
+
     def _alerts(self, run):
         """Facts a reviewer must look at, measured from the difference itself."""
         repo, alerts = self._repo(run['id']), []
@@ -3457,17 +3501,22 @@ class Orchestrator:
     def _forbidden(self, run):
         return self._forbidden_in(run, self._repo(run['id']))
 
-    @staticmethod
-    def _forbidden_in(run, where):
+    def _forbidden_in(self, run, where):
         """Dependencies added although the user rejected them in the catalogue."""
-        refused = (run['tools'] or {}).get('forbidden', [])
-        if not refused or run['base_sha'] == run['head_sha']:
+        policy = self._tool_policy(run)
+        refused = (run['tools'] or {}).get('forbidden', []) if policy is None else [
+            t['nom'].split('/')[-1] for t in policy.values() if t['statut'] == 'rejete']
+        unauthorised = [] if policy is None else [t['nom'].split('/')[-1] for t in policy.values()
+                                               if t['statut'] in ('candidat', 'evalue') and t['url_canonique'] != toolbox.BUILT_IN]
+        if not (refused or unauthorised) or run['base_sha'] == run['head_sha']:
             return []
         lines = git(where, 'diff', '--no-ext-diff', '--no-textconv', '--unified=0', run['base_sha'], run['head_sha'],
                           '--', '*requirements*.txt', '*pyproject.toml', '*setup.cfg', '*setup.py',
                           '*package.json', '*Cargo.toml', '*go.mod', '*.csproj').splitlines()
         added = [l[1:].lower() for l in lines if l.startswith('+') and not l.startswith('+++')]
-        return [f'Dépendance refusée dans le catalogue : {name}.' for name in refused
+        return [f'Dépendance {reason} : {name}.' for names, reason in ((refused, 'refusée dans le catalogue'),
+                                                                      (unauthorised, 'non autorisée pour ce projet'))
+                for name in sorted(set(names))
                 if any(re.search(r'(?<![\w-])' + re.escape(name.lower()) + r'(?![\w-])', l) for l in added)]
 
     def _checkout(self, run_id, sha):
@@ -3486,7 +3535,11 @@ class Orchestrator:
             commands = _targeted(folder, commands, (run['tools'] or {}).get('selection'))
             enclosed = os.environ.get('AI_COORDINATOR_ENCEINTE', '').strip().lower() != 'aucune'
             commands = [_adapt_pytest_for_enclosure(folder, argv, enclosed) for argv in commands]
-        return commands, [(check['argv'], check['name']) for check in self._checks(run)]
+        policy = self._tool_policy(run)
+        for argv in commands:
+            if not self._allowed_argv(run, argv, policy):
+                raise Suspended(f"Contrôle non exécuté : commande non autorisée pour ce projet ({argv[0]}). Revoyez Outils.")
+        return commands, self._still_authorized(run, [(check['argv'], check['name']) for check in self._checks(run)])
 
     def _verify(self, run, control, watch):
         """Check the changed version at the retained scope, then compare failures with the origin."""
@@ -3506,7 +3559,11 @@ class Orchestrator:
         mine = next((argv[0] for argv in commands if 'python' in Path(argv[0]).stem.lower()), None) or next(
             (str(p) for p in (Path(run['root']) / d / 'Scripts/python.exe' for d in ('.venv', 'venv')) if p.is_file()), 'python')
         found = []
+        policy = self._tool_policy(run)
         for argv in asked_commands(self.runs.steps(run['id'])):
+            if not self._allowed_argv(run, argv, policy):
+                self.runs.event(run['id'], f"Vérification non lancée : {argv[0]} non autorisé pour ce projet.")
+                continue
             argv, url = toolbox.asked(argv, run['root'])
             argv = [mine if argv[0] == 'python' else argv[0], *argv[1:]]
             if argv not in commands and argv not in [a for a, _ in found]:
@@ -3551,6 +3608,7 @@ class Orchestrator:
             return
         try:
             self._checkout(run['id'], run['base_sha'])
+            self._require_tool_command(run, argv)
             first = run_commands(folder, [(argv, None)], control.event, watch)[0]      # its own walls: these hold the other version
             result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
         finally:
@@ -3593,6 +3651,7 @@ class Orchestrator:
                          f' (mesurée à nouveau, environnement différent : {_what_moved(same[-1].get("cadre"), cadre)})' if same else '')
                 try:
                     self._checkout(run['id'], run['base_sha'])
+                    self._require_tool_command(run, words)
                     first = run_commands(folder, [(words, None)], control.event, watch)[0]      # its own walls, as in _already_said
                     result['comparaisons'] = [f'Sur la version d’origine{moved} — ' + outcome_text([first])]
                 finally:
@@ -3675,6 +3734,8 @@ class Orchestrator:
         legacy = _provenance(run) == 'inconnue'
         choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
         for argv in commands:
+            if not self._allowed_argv(run, argv):
+                raise Suspended(f'Contrôle non exécuté : commande non autorisée pour ce projet ({argv[0]}). Revoyez Outils.')
             if again is not None and ' '.join(argv) not in again:
                 continue
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
@@ -3703,6 +3764,9 @@ class Orchestrator:
                 results.append({**row, **_stamps(row, run['head_sha'], box, _automatic(run) and not partial)})
                 break
         for argv, url in asked:
+            if not self._allowed_argv(run, argv):
+                self.runs.event(run['id'], f'Vérification non lancée : {argv[0]} non autorisé pour ce projet.')
+                continue
             if again is not None and ' '.join(argv) not in again:
                 continue
             self.runs.event(run['id'], (
@@ -3721,10 +3785,12 @@ class Orchestrator:
         if not tools or again is not None:
             return results
         files = self._git(folder, 'diff', '--name-only', run['base_sha'], run['head_sha']).splitlines()
-        useful = [t for t, check in zip(tools, self._checks(run)) if any(f.endswith(check.get('only', '')) for f in files)]
+        by_name = {check['name']: check for check in self._checks(run)}
+        tools = self._still_authorized(run, tools)
+        useful = [t for t in tools if any(f.endswith(by_name[t[1]].get('only', '')) for f in files)]
         for argv, name in (t for t in tools if t not in useful):
             self.runs.event(run['id'], f'{name} non lancé : aucun fichier concerné n’a été modifié.')
-        return results + (run_commands(folder, useful, control.event, watch, box=box) if useful else [])
+        return results + (self._run_catalogue_checks(run, folder, useful, control, watch, box) if useful else [])
 
     def _kept(self, run, folder, argv, box):
         """After a correction outside a milestone, the application's own pytest command with the same words and the same
@@ -3874,11 +3940,15 @@ class Orchestrator:
 
     def _sure(self, run, folder, words, control, watch, old=None, box=None, groups=False):
         """One command; failed without naming a test, it is run once more: an incident is not a defect to pay for."""
+        if not self._allowed_argv(run, words):
+            raise Suspended(f"Contrôle non exécuté : commande non autorisée pour ce projet ({words[0]}). Revoyez Outils.")
         first = self._launch(run, folder, words, control, watch, box=box, groups=groups)
         if first.get('incomplet') or first['status'] in ('passed', 'timeout') or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
             return first       # stopped by the limit: the same limit would only stop it again
         usual = old and old['status'] == 'passed' and old.get('duration_s')      # a real endless loop must not cost as long twice
         limit = min(TEST_TIMEOUT_S, max(120, 10 * usual)) if usual else TEST_TIMEOUT_S
+        if not self._allowed_argv(run, words):
+            raise Suspended(f'Contrôle non exécuté : commande non autorisée pour ce projet ({words[0]}). Revoyez Outils.')
         again = self._launch(run, folder, words, control, watch, limit, box, groups)
         if again.get('incomplet'):
             return {**again, 'essais': ['Premier essai — ' + outcome_text([first])]}
@@ -4026,7 +4096,9 @@ class Orchestrator:
         if not again:
             self.runs.event(run['id'], f'{len(failed)} essai(s) en échec : {len(present)} fichier(s) relancés sur la version '
                                        'd’origine pour distinguer les défauts nouveaux.')
-        first = first or run_commands(folder, [(words, None)], control.event, watch)[0]
+        if first is None:
+            self._require_tool_command(run, words)
+            first = run_commands(folder, [(words, None)], control.event, watch)[0]
         said = first.get('texte') or outcome_text([first])
         result.setdefault('comparaisons', []).append(f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said)
         names = _origin_names(first, present)
@@ -4062,13 +4134,14 @@ class Orchestrator:
             known.update(names & failed)
         return {n for n in focus - known - blocked - explicit_passes if n.split('::')[0] not in verified}
 
-    def measure(self, root, commands, stop_event, watch=None):
+    def measure(self, root, commands, stop_event, watch=None, *, guard=None):
         """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""
         if watch:
             watch('Copie du projet')
         try:
             with self._copy(root) as (sha, folder):
-                results = run_commands(folder, [(argv, None) for argv in commands], stop_event, watch, root=root)
+                options = {"guard": guard} if guard else {}
+                results = run_commands(folder, [(argv, None) for argv in commands], stop_event, watch, root=root, **options)
         except Stopped:
             raise RuntimeError('Tests interrompus.') from None
         return {'commit': sha, 'at': time.time(), 'results': results}
@@ -4101,6 +4174,7 @@ class Orchestrator:
     def _test(self, run_id, control):
         run = self.runs.run(run_id)
         step = self._step(run_id, 'tests')
+        self._still_authorized(run, [(c['argv'], c['name']) for c in self._checks(run)])
         recorded = run['tests'] or {}
         same_measure = recorded.get('commit') == run['head_sha'] and bool(recorded)
         recheck = same_measure and recorded.get('reprise')

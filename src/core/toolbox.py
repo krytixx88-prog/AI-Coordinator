@@ -122,6 +122,18 @@ def command(url, root):
     return [found, *args] if found else None
 
 
+def checker_url(argv):
+    """Recognise a known checker even if absent, invoked by path or with Python -m."""
+    if not argv:
+        return None
+    name = str(argv[0]).replace('\\', '/').rsplit('/', 1)[-1].lower()
+    name = re.sub(r'\.(exe|com|bat|cmd|ps1)$', '', name)
+    if re.fullmatch(r'python[0-9.]*|py', name) and '-m' in argv:
+        at = argv.index('-m') + 1
+        name = argv[at].lower() if at < len(argv) else ''
+    return next((u for u, c in CHECKERS.items() if c[3] == name), None)
+
+
 def asked(argv, root):
     """(command, catalogue address) of a check asked by an agent: a catalogue tool is the one ``command`` would run, wherever it is.
 
@@ -300,9 +312,9 @@ def fit(tool, technologies, texts, trial=None, runs=None, root=None):
 def offers(catalogue, project_id, root, technologies, every=False):
     """Bounded tools relevant to this project, refused ones included so they stay refused."""
     technologies = {t.lower() for t in technologies}
-    linked = {t['id'] for t in catalogue.outils_projet(project_id)}
     found = []
-    for tool in catalogue.lister():
+    for tool in catalogue.decisions(project_id):
+        linked = bool(tool['projet_lie'])
         checker = CHECKERS.get(tool['url_canonique'])
         wanted = checker[2] if checker else None
         text = f'{tool["usage"] or ""} {tool["categorie"] or ""}'.lower()
@@ -310,7 +322,7 @@ def offers(catalogue, project_id, root, technologies, every=False):
                    or any(t in text.split() for t in technologies))
         # Nothing recognised yet, as in a new project: every known checker can be weighed.
         possible = checker is not None and not technologies
-        if not every and tool['id'] not in linked and not matches and not possible and tool['statut'] != 'rejete':
+        if not every and not linked and not matches and not possible and tool['statut'] != 'rejete':
             continue
         argv = command(tool['url_canonique'], root)
         found.append({
@@ -321,7 +333,10 @@ def offers(catalogue, project_id, root, technologies, every=False):
             'licence': tool['licence'], 'couts': tool['couts'],
             'compatible_windows': tool['compatible_windows'], 'present': argv is not None,
             'utilisable': argv is not None and tool['statut'] == 'valide',
-            'lie_au_projet': tool['id'] in linked, 'adapte': bool(matches)})
+            'lie_au_projet': linked, 'adapte': bool(matches),
+            'portee_decision': tool['portee_decision'], 'decision_projet': tool['decision_projet'],
+            'decision_globale': tool['decision_globale'], 'raison_projet': tool['raison_projet'],
+            'raison_globale': tool['raison_globale']})
     found.sort(key=lambda t: (not t['utilisable'], t['decision_utilisateur'] != 'rejete',
                               not t['lie_au_projet'], t['nom'].lower()))
     return found if every else found[:MAX_OFFERS]
@@ -352,21 +367,51 @@ def settle(choices, offered):
     return list(settled.values())
 
 
-def mission_tools(payload, catalogue, root):
+def current_choices(choices, rows, root):
+    """Revalidate stored choices; never silently promote a former proposal to a use."""
+    names = {}
+    for tool in rows:
+        names.setdefault(tool['nom'], []).append(tool)
+    settled = {}
+    for line in choices:
+        parts = [p.strip() for p in line.split('|', 2)]
+        if len(parts) != 3:
+            continue
+        name, decision, reason = parts
+        candidates = names.get(name, [])
+        if len(candidates) != 1:
+            continue
+        tool = candidates[0]
+        if tool['statut'] == 'rejete':
+            decision, reason = REFUSE, 'Refusé dans le catalogue pour ce projet. ' + (tool['justification'] or '')
+        elif decision == USE and (tool['statut'] != 'valide' or not command(tool['url_canonique'], root)):
+            decision, reason = PROPOSE, 'À valider pour ce projet et vérifier sa disponibilité ; aucun usage autorisé.'
+        elif decision not in (USE, PROPOSE, REFUSE):
+            continue
+        settled.setdefault(name, f'{name} | {decision} | {reason}')
+    return list(settled.values())
+
+
+def mission_tools(payload, catalogue, root, project_id=None):
     """What a confirmed framing makes the mission run, and what it must never add."""
-    tools = {t['nom']: t for t in catalogue.lister()}
+    rows = catalogue.decisions(project_id)
+    tools = {t['nom']: t for t in rows}
+    choices = current_choices(payload.get('tools', []), rows, root)
+    approved = {line.split('|', 2)[0].strip() for line in choices if line.split('|', 2)[1].strip() == USE}
+    requested = {line.split('|', 2)[0].strip() for line in payload.get('tools', [])
+                 if len(line.split('|', 2)) == 3 and line.split('|', 2)[1].strip() == USE}
+    blocked = sorted(requested - approved)
     checks = []
-    for line in payload.get('tools', []):
+    for line in choices:
         name, decision, _ = (p.strip() for p in line.split('|', 2))
-        tool = tools.get(name)
-        # Checked again: the user may have changed the catalogue since the framing.
-        if decision == USE and tool and tool['statut'] == 'valide':
+        tool = tools[name]
+        if decision == USE and tool['statut'] == 'valide':
             argv = command(tool['url_canonique'], root)
             if argv:
                 checks.append({'name': name, 'argv': argv, 'url': tool['url_canonique'],
                                'only': '.py' if CHECKERS[tool['url_canonique']][2] else ''})
-    return {'checks': checks, 'choices': payload.get('tools', []),
-            'forbidden': sorted(t['nom'].split('/')[-1] for t in tools.values() if t['statut'] == 'rejete')}
+    return {'checks': checks, 'choices': choices, 'blocked': blocked,
+            'forbidden': sorted({t['nom'].split('/')[-1] for t in rows if t['statut'] == 'rejete'})}
 
 
 def searches(technologies):

@@ -46,6 +46,7 @@ class CoordinationService(CoordinationReportsMixin):
                                    home=self.data_dir, former=(mxc.BASE / "travail",))     # MXC a pu être activé puis retiré
         self.engine.requirement_gaps = self.ecarts_exigences
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
+        self.engine.catalogue_decisions = lambda project_id: self.catalogue().decisions(project_id)
         self._active: dict[str, tuple] = {}
         self._starting = threading.Lock()   # une reprise automatique et un clic ne lancent qu'une fois
         self._distants: dict[str, tuple] = {}       # réponse du dépôt distant par dossier
@@ -884,6 +885,7 @@ class CoordinationService(CoordinationReportsMixin):
         if not demandees or demandees == [["auto"]]:
             return None
         try:
+            self._check_tool_commands(project_id, demandees)
             pret = self.engine.prepare(root, demandees, self._reflection)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, NoWalls, Stopped):
             return None                   # rien d'affirmé : la mission fera cette vérification elle-même
@@ -968,13 +970,17 @@ class CoordinationService(CoordinationReportsMixin):
         existing = self.runs.run_for_framing(framing_id)
         if existing:
             return existing["id"]
+        self._check_tool_commands(project_id, parsed)
         from toolbox import mission_tools
 
         rows = {f["id"]: f for f in self.store.framings(project_id)}
         try:
-            tools = mission_tools(rows[framing_id]["payload"], self.catalogue(), root)
+            tools = mission_tools(rows[framing_id]["payload"], self.catalogue(), root, project_id)
         except (sqlite3.Error, OSError) as exc:
             raise ValueError(f"Liste des outils illisible : {exc}") from None
+        if tools["blocked"]:
+            raise ValueError("Contrôle prévu non autorisé ou indisponible : " + ", ".join(tools["blocked"]) +
+                             ". Revoyez Outils ou faites actualiser la proposition avant de confirmer.")
         if rows[framing_id]["decision"] is None:
             if not rows[framing_id]["payload"]["lots"]:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
@@ -1664,16 +1670,31 @@ class CoordinationService(CoordinationReportsMixin):
         # Fichier occupé : refus, plutôt qu'effacer les autres entrées. Fichier abîmé : mis de côté.
         keep_one(self.data_dir / name, key, value, indent=1)
 
-    def measure_tests(self, project_id: str, root: str, commands: str, watch=None) -> dict:
+    def _check_tool_commands(self, project_id, commands, *, explicit=False):
+        from toolbox import checker_url
+
+        urls = {checker_url(argv) for argv in commands} - {None}
+        if urls:
+            decisions = {r["url_canonique"]: r["statut"] for r in self.catalogue().decisions(project_id)}
+            allowed = {url for url, status in decisions.items() if status == "valide" or explicit and status != "rejete"}
+            if urls - allowed:
+                raise ValueError("Un outil de vérification n'est pas autorisé pour ce projet. Revoyez la décision dans Outils.")
+
+    def measure_tests(self, project_id: str, root: str, commands: str, watch=None, *, explicit=False) -> dict:
         """Lance sur une copie les tests que l'utilisateur vient d'approuver ; aucune IA."""
         parsed = self.parse_commands(commands)
         if not parsed:
             raise ValueError("Aucune commande de tests indiquée.")
+        self._check_tool_commands(project_id, parsed, explicit=explicit)
         self._reflection.clear()
         self.refresh_history(root)
         personnelle = self._personnelle(project_id, root, parsed, None)     # avant la mesure, qui peut changer la suggestion
         saved_before = self._saved_commands(project_id)
-        measure = self.engine.measure(root, parsed, self._reflection, watch)
+        self._check_tool_commands(project_id, parsed, explicit=explicit)
+        from toolbox import checker_url
+        options = ({"guard": lambda argv, _tool: self._check_tool_commands(project_id, [argv], explicit=explicit)}
+                   if any(checker_url(argv) for argv in parsed) else {})
+        measure = self.engine.measure(root, parsed, self._reflection, watch, **options)
         measure["requested_commands"] = parsed
         measure["root"] = self._measurement_root(root)
         # A newer explicit command choice made during this measurement wins.
@@ -2127,7 +2148,7 @@ class CoordinationService(CoordinationReportsMixin):
             if every:
                 row["veille"] = self.watched(catalogue).get(row["id"], {})
                 row["installable"] = toolbox.INSTALLERS.get(row["url"])
-                before, now = decided.get(row["url"]) or {}, self._context(row, technologies)
+                before, now = decided.get(f"{project_id}:{row['url']}") or decided.get(row["url"]) or {}, self._context(row, technologies)
                 row["change"] = [f"{name} : {before['contexte'][name]} → {value}" for name, value in now.items()
                                  if value and before.get("projet") == project_id
                                  and before["contexte"].get(name) not in (None, value)]
@@ -2183,7 +2204,16 @@ class CoordinationService(CoordinationReportsMixin):
                 "veille": c.get("mesures") or {}, "licence": None, "couts": None, "raison": None, "installable": None, "change": [],
                 "version_installee": None, "nouveau": True, "compatible_windows": None,
                 "evaluation": self._read("evaluations-outils.json").get(f"{project_id}:{c['url']}")} for c in found]
-        return new + self._tools(project_id, root, every=True)
+        known = self._tools(project_id, root, every=True)
+        from catalogue import url_canonique
+        urls = {url_canonique(row["url"]) for row in known}
+        unique = []
+        for row in new:
+            canonique = url_canonique(row["url"])
+            if canonique not in urls:
+                unique.append(row)
+                urls.add(canonique)
+        return unique + known
 
     def evaluate_tool(self, project_id: str, root: str, url: str, client=None) -> dict:
         """Analyse d'un outil pour ce projet : faits publics, faits locaux, essai sur une copie. Aucune IA."""
@@ -2191,6 +2221,8 @@ class CoordinationService(CoordinationReportsMixin):
         from veille import ClientGitHub, QuotaEpuise, _mesures_depot, depot_a_lire
 
         tool = next(t for t in self.tool_choices(project_id, root) if t["url"] == url)
+        if tool["decision_utilisateur"] == "rejete":
+            raise ValueError("Outil refusé pour ce projet ; reconsidérez d’abord la décision.")
         catalogue, repo, notes, unread = self.catalogue(), depot_a_lire(url), {}, ""
         if repo:
             try:
@@ -2272,10 +2304,12 @@ class CoordinationService(CoordinationReportsMixin):
         return next((t for t in tools if t["present"] and t["installable"] and not t["evaluation"]
                      and t["decision_utilisateur"] != "rejete" and t["pertinence"] in (toolbox.READY, toolbox.FIT)), None)
 
-    def install_tool(self, root: str, url: str) -> str | None:
+    def install_tool(self, root: str, url: str, *, project_id: str | None = None) -> str | None:
         """Après l'accord de l'utilisateur : installe à part du projet, puis vérifie que l'outil répond."""
         import toolbox
 
+        if any(t["url_canonique"] == url and t["statut"] == "rejete" for t in self.catalogue().decisions(project_id)):
+            raise ValueError("Outil refusé ; reconsidérez d’abord la décision.")
         kind, what = toolbox.INSTALLERS[url]
         if kind == "winget":
             self._visible(what)
@@ -2313,8 +2347,10 @@ class CoordinationService(CoordinationReportsMixin):
         self._save("recherches.json", project_id, report)
         return report
 
-    def decide_tool(self, project_id: str, url: str, decision: str, reason: str = "", root: str = "") -> None:
-        """Décision de l'utilisateur : ``candidat`` (ajouter), ``valide`` ou ``rejete``."""
+    def decide_tool(self, project_id: str, url: str, decision: str, reason: str = "", root: str = "", *, global_scope: bool = False) -> None:
+        """Décision locale par défaut ; l'interface confirme séparément une décision globale."""
+        if decision not in ("candidat", "valide", "rejete"):
+            raise ValueError("Décision inconnue.")
         catalogue = self.catalogue()
         report = self.last_search(project_id) or {"candidats": []}
         found = next((c for c in report["candidats"] if c["url"] == url), None)
@@ -2330,15 +2366,16 @@ class CoordinationService(CoordinationReportsMixin):
             tool = catalogue.outil_par_url(url)
             for criterion, value in (found.get("evaluation") or {}).items():
                 catalogue.evaluer(tool["id"], criterion, value["note"], value["justification"])
-        if decision != "candidat":
-            words = {"valide": "Autorisé", "rejete": "Refusé"}.get(decision, "Décidé") + " par l'utilisateur"
+        words = {"valide": "Autorisé", "rejete": "Refusé", "candidat": "À reconsidérer"}[decision] + " par l'utilisateur"
+        if global_scope:
             catalogue.modifier(tool["id"], statut=decision, justification=reason.strip() or words)
-        elif tool["statut"] in ("valide", "rejete"):   # décision reprise à zéro, à sa demande
-            catalogue.modifier(tool["id"], statut="candidat", justification="À reconsidérer, à la demande de l'utilisateur")
+            catalogue.associer(tool["id"], project_id)
+        else:
+            catalogue.decider_projet(tool["id"], project_id, decision, reason.strip() or words)
         technologies = self.technologies(root) if root else ()
-        self._save("decisions-outils.json", url, {"projet": project_id, "decision": decision, "at": time.time(), "contexte":
+        key = url if global_scope else f"{project_id}:{url}"
+        self._save("decisions-outils.json", key, {"projet": project_id, "decision": decision, "at": time.time(), "contexte":
                    self._context({"veille": self.watched(catalogue).get(tool["id"])}, technologies) if root else {}})
-        catalogue.associer(tool["id"], project_id)
         if found is not None:
             report["candidats"].remove(found)
             self._save("recherches.json", project_id, report)

@@ -128,7 +128,7 @@ class QualityView(QWidget):
         self.tests_save_btn.setToolTip("Les prochaines missions les lanceront. Rien ne s'exécute maintenant.")
         self.tests_save_btn.clicked.connect(self._save_tests)
         self.tests_run_btn = QPushButton("Lancer maintenant")
-        self.tests_run_btn.setToolTip("Valide puis lance ces tests sur une copie temporaire du projet, sans IA.")
+        self.tests_run_btn.setToolTip("Valide la commande et lance un essai ponctuel sur une copie, sans IA. Aucun refus d’outil n’est contourné et aucune autorisation d’outil n’est accordée aux missions.")
         self.tests_run_btn.clicked.connect(self._run_tests)
         buttons.addWidget(self.tests_run_btn)
         self.tests_stop_btn = QPushButton("Arrêter")
@@ -438,7 +438,7 @@ class QualityView(QWidget):
         self._update_test_editor(checks["commands"] if known else "")
         self.tests_edit.setPlaceholderText("Commande de tests, par exemple : python -m pytest -q")
         self.tests_state.setText(
-            "Le coordinateur les lance et les analyse dans chaque mission, avant la livraison." if checks["approved"] and known else
+            "Le coordinateur les lance dans les missions, sous réserve des autorisations des outils concernés." if checks["approved"] and known else
             "Reconnus dans le projet. Le coordinateur les lancera dans les missions que vous confirmez." if known else
             "Aucun test reconnu. Une mission lancera ceux qu'elle aura créés.")
         measure = checks["measure"]
@@ -554,7 +554,7 @@ class QualityView(QWidget):
                 self._doing = doing
         self._test_owner, self._test_requested = owner, text
         self._doing, self._since["tests"] = "Préparation", time.monotonic()
-        if self._tests.start(lambda: self._vm.coordination.measure_tests(key, project.root_path, text, heard),
+        if self._tests.start(lambda: self._vm.coordination.measure_tests(key, project.root_path, text, heard, explicit=True),
                              lambda _measure: done(), done):
             self._show_tests()
             self._clock.start()

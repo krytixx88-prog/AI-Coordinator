@@ -111,7 +111,7 @@ class CatalogView(QWidget):
         title = QLabel("Outils")
         title.setProperty("role", "pageTitle")
         layout.addWidget(title)
-        self.intro = _label("Vos décisions d'autoriser ou de refuser sont globales (tous vos projets).")
+        self.intro = _label("Les autorisations concernent ce projet par défaut. Les choix globaux sont distincts et confirmés.")
         self.intro.setToolTip("Une autorisation globale n'installe ni n'intègre l'outil au projet ; seules les missions concernées pourront l'utiliser.")
         layout.addWidget(self.intro)
         layout.addWidget(aide_pedagogique("Comprendre l’état d’un outil",
@@ -119,7 +119,7 @@ class CatalogView(QWidget):
                                         ouverte=False))
         self.status = _label()
         layout.addLayout(beside(self.status, self._runner))
-        self.tree = _tree(["Outil", "Pour ce projet", "Décision globale", "Sur ce PC", "Rôle"], [170, 120, 110, 110])
+        self.tree = _tree(["Outil", "Pour ce projet", "Décision ici", "Sur ce PC", "Rôle"], [170, 120, 110, 110])
         self.tree.setMinimumHeight(136)               # plusieurs lignes, même dans la plus petite fenêtre
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
@@ -155,11 +155,11 @@ class CatalogView(QWidget):
                 ("evaluer", "Évaluer pour ce projet", "Lit les faits publics de l'outil et, s'il est présent, l'essaie sur une "
                  "copie du projet. Gratuit, sans IA ; votre projet n'est pas modifié.", self._evaluer),
                 ("installer", "Installer", "Installe la version officielle à part du projet, après votre confirmation.", self._installer),
-                ("valide", "Autoriser globalement", "Le coordinateur pourra utiliser cet outil dans les missions de tous vos projets quand il est pertinent. N'installe ni n'intègre rien.",
+                ("valide", "Autoriser pour ce projet", "Le coordinateur pourra utiliser cet outil dans les missions de ce projet seulement. N’installe ni n’intègre rien.",
                  lambda: self._decide("valide")),
-                ("rejete", "Refuser globalement", "L'outil ne sera ni proposé ni ajouté dans aucun de vos projets. Vous pourrez revenir sur ce choix.",
+                ("rejete", "Refuser pour ce projet", "Bloque l’utilisation dans ce projet, même si une autorisation globale existe.",
                  lambda: self._decide("rejete")),
-                ("candidat", "Reconsidérer globalement", "Lève votre refus pour tous vos projets : le coordinateur pourra de nouveau proposer cet outil, sans autorisation automatique.",
+                ("candidat", "Reconsidérer ici", "Suspend la décision pour ce projet, sans autorisation automatique ni modification des choix globaux.",
                  lambda: self._decide("candidat")),
                 ("integrer", "Intégrer au projet", "Prépare une demande que vous relisez avant l'envoi. "
                  "La modification passe ensuite par une mission.", self._integrer)):
@@ -169,6 +169,18 @@ class CatalogView(QWidget):
             row.addWidget(button)
             self.buttons[key] = button
         layout.addLayout(row)
+        self.global_choices = DisclosureRow("Décisions globales · tous les projets")
+        global_row = FlowLayout()
+        self.global_buttons = {}
+        for decision, caption in (("valide", "Autoriser globalement"), ("rejete", "Refuser globalement"),
+                                  ("candidat", "Reconsidérer globalement")):
+            button = QPushButton(caption)
+            button.setToolTip("S'applique à tous les projets, sauf restriction locale. Confirmation explicite requise.")
+            button.clicked.connect(lambda _checked=False, d=decision: self._decide(d, global_scope=True))
+            global_row.addWidget(button)
+            self.global_buttons[decision] = button
+        self.global_choices.body_layout.addLayout(global_row)
+        layout.addWidget(self.global_choices)
 
         self.diagnostic = DisclosureRow("Diagnostic avancé")
         self.watch_btn = QPushButton("Relire les informations publiques")
@@ -201,7 +213,7 @@ class CatalogView(QWidget):
         scope = (id(service), project.project_id, project.root_path) if project else None
         name = (getattr(project, "name", None) or project.project_id) if project else None
         intro = ((f"Projet : {name}. " if name else "") +
-                 "Vos décisions d'autoriser ou de refuser sont globales (tous vos projets).")
+                 "Les autorisations concernent ce projet par défaut. Les choix globaux sont distincts et confirmés.")
         if self.intro.text() != intro:
             self.intro.setText(intro)
         if scope == self._scope:
@@ -315,11 +327,12 @@ class CatalogView(QWidget):
         for tool in tools:
             row = QTreeWidgetItem([
                 tool["nom"], place(tool),
-                DECISIONS[tool["decision_utilisateur"]] + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
+                DECISIONS[tool["decision_utilisateur"]] + {"globale": " · global", "projet": " · ici"}.get(tool.get("portee_decision"), "") + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
                 presence(tool), sans_balises(tool["usage"] or "")])
             row.setData(0, DATA, tool)
             row.setToolTip(1, sans_balises(tool["analyse"] or ""))
             row.setToolTip(4, sans_balises(tool["usage"] or ""))
+            row.setToolTip(2, row.text(2))
             for column, tone in ((1, PERTINENCE.get(tool["pertinence"])), (3, "status_ok" if tool["present"] else "text_muted")):
                 row.setForeground(column, QColor(PALETTE[tone or "text_muted"]))
             self.tree.addTopLevelItem(row)
@@ -400,14 +413,22 @@ class CatalogView(QWidget):
         self.watch_btn.setEnabled(self._scope is not None and not self._runner.busy())
         decision = tool["decision_utilisateur"] if tool else ""
         study = tool["evaluation"] if tool else None
-        shown = {"evaluer": bool(tool) and not tool.get("automatique"), "installer": bool(tool and tool["installable"] and not tool["present"]
+        local = tool.get("decision_projet") if tool else None
+        glob = tool.get("decision_globale", "candidat") if tool else None
+        shown = {"evaluer": bool(tool) and not tool.get("automatique") and decision != "rejete", "installer": bool(tool and tool["installable"] and not tool["present"]
                                                          and decision != "rejete" and tool["pertinence"] != "non nécessaire"),
-                 "valide": decision in ("candidat", "evalue"), "rejete": bool(tool) and decision != "rejete",
-                 "candidat": decision == "rejete",
+                 "valide": bool(tool) and glob != "rejete" and decision in ("candidat", "evalue"),
+                 "rejete": bool(tool) and local != "rejete" and glob != "rejete",
+                 "candidat": bool(tool) and glob != "rejete" and (local in ("valide", "rejete") or decision == "valide"),
                  "integrer": bool(study and decision != "rejete" and tool["pertinence"] in ("pertinent", "à évaluer"))}
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
             button.setEnabled(ready and shown[key])
+        self.global_choices.setVisible(bool(tool))
+        global_visible = {"valide": glob in ("candidat", "evalue"), "rejete": glob != "rejete", "candidat": glob in ("valide", "rejete")}
+        for key, button in self.global_buttons.items():
+            button.setVisible(bool(tool) and global_visible[key])
+            button.setEnabled(ready and bool(tool) and global_visible[key])
         self.comment.setVisible(bool(tool))
         self.comment.setEnabled(ready)
         if tool is None:
@@ -427,7 +448,10 @@ class CatalogView(QWidget):
             lines += [f"{CRITERIA.get(key, key)} : {sans_balises(value['justification'] or '')}" for key, value in study["criteres"].items()]
         if tool["change"]:
             lines += ["", "Depuis votre décision : " + sans_balises(" ; ".join(tool["change"])) + "."]
-        lines += ["", f"Votre décision globale (tous les projets) : {DECISIONS[decision].lower()}" + (f" ({tool['raison']})" if decision in ("valide", "rejete") and tool["raison"] else ""),
+        scope = {"globale": "globale", "projet": "projet", "aucune": "aucune décision"}.get(tool.get("portee_decision"), "aucune décision")
+        lines += ["", f"Décision effective ici : {DECISIONS[decision].lower()} ({scope})" + (f" ({tool['raison']})" if tool.get("raison") else ""),
+                  f"Choix de ce projet : {DECISIONS[local].lower() if local else 'aucun choix spécifique'}" + (f" ({tool['raison_projet']})" if tool.get("raison_projet") else ""),
+                  f"Choix global (tous les projets) : {DECISIONS[glob].lower()}" + (f" ({tool['raison_globale']})" if tool.get("raison_globale") else ""),
                   f"Sur ce PC : {'présent' if tool['present'] else 'absent'}" + (f", version {tool['version_installee']}" if tool["version_installee"] else "")
                   + (f" · version publiée : {seen['version_observee']}" if seen.get("version_observee") else ""),
                   " · ".join(f"{name} : {value}" for name, value in (
@@ -481,22 +505,32 @@ class CatalogView(QWidget):
             return
 
         def work() -> str:
-            got = service.install_tool(root, tool["url"])
+            got = service.install_tool(root, tool["url"], project_id=project)
             if not got:
                 return "Suivez l'installation dans sa fenêtre. Cette page se mettra à jour d'elle-même."
             service.evaluate_tool(project, root, tool["url"])
             return f"{tool['nom']} {got} est installé, répond et vient d'être essayé sur une copie du projet."
         self._agir(f"Installation puis essai de {tool['nom']}…", work, (project, root), generation)
 
-    def _decide(self, decision: str) -> None:
+    def _decide(self, decision: str, *, global_scope: bool = False) -> None:
         selected = self._selection()
-        if selected is None or decision not in ("valide", "rejete", "candidat") or not self.buttons[decision].isEnabled():
+        buttons = self.global_buttons if global_scope else self.buttons
+        if selected is None or decision not in ("valide", "rejete", "candidat") or not buttons[decision].isEnabled():
             return
         tool, (project, root), generation, service = selected
         words = self.comment.text().strip()
-
+        if global_scope:
+            effect = {"valide": "Autorise cet outil dans tous les projets, présents et futurs, sauf décisions locales restrictives. Rien n'est installé ou intégré.",
+                      "rejete": "Bloque cet outil dans tous les projets, même ceux qui l'avaient autorisé.",
+                      "candidat": "Retire la décision globale. Les choix locaux explicites restent applicables ; aucune nouvelle autorisation n'est donnée."}[decision]
+            if QMessageBox.question(self, f"Décision globale : {tool['nom']}", effect + "\n\nConfirmer pour tous les projets ?") != QMessageBox.StandardButton.Yes:
+                return
+            self._synchroniser()
+            if generation != self._generation or not self._action_disponible():
+                self.refresh()
+                return
         def work() -> str:
-            service.decide_tool(project, tool["url"], decision, words, root)
+            service.decide_tool(project, tool["url"], decision, words, root, **({"global_scope": True} if global_scope else {}))
             return ""
         if self._agir("", work, (project, root), generation):
             self.comment.clear()

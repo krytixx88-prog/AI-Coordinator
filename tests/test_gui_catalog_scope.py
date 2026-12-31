@@ -70,17 +70,18 @@ class Service:
             if t["url"] == url:
                 t["evaluation"] = {"at": 1.0, "texte": f"évalué pour {project}", "criteres": {}}
 
-    def install_tool(self, root, url):
+    def install_tool(self, root, url, *, project_id=None):
         self.calls.append(("installation", root, url))
         return "9.0"
 
-    def decide_tool(self, project, url, decision, words, root):
+    def decide_tool(self, project, url, decision, words, root, *, global_scope=False):
         self.calls.append(("décision", project, root, url, decision, words))
-        # Mimer le stockage global existant, sans inventer une autorisation par projet.
-        for rows in self.rows.values():
+        for rows in self.rows.values() if global_scope else [self.rows[project]]:
             for t in rows:
                 if t["url"] == url:
                     t["decision_utilisateur"] = decision
+                    t["portee_decision"] = "globale" if global_scope else "projet"
+                    t["decision_globale" if global_scope else "decision_projet"] = decision
 
     def integration_request(self, tool):
         self.calls.append(("préparation", tool["url"]))
@@ -251,11 +252,11 @@ def test_catalog_visible_global_choice_does_not_change_permissions_implicitly(ca
     _app, page, service, switch, _block, settled = catalog
     service.rows["B"] = [tool("outil-A")]
     intro = "\n".join(label.text() for label in page.findChildren(QLabel))
-    assert "globales (tous vos projets)" in intro
-    assert page.tree.headerItem().text(2) == "Décision globale"
-    assert "globale (tous les projets)" in page.details.text()
-    assert "globalement" in page.buttons["valide"].text()
-    assert "globalement" in page.buttons["rejete"].text()
+    assert "ce projet par défaut" in intro
+    assert page.tree.headerItem().text(2) == "Décision ici"
+    assert "Choix global (tous les projets)" in page.details.text()
+    assert "pour ce projet" in page.buttons["valide"].text()
+    assert "pour ce projet" in page.buttons["rejete"].text()
     # Un changement de projet et une veille représentée n'accordent aucun droit.
     switch("B")
     settled()
@@ -267,7 +268,16 @@ def test_catalog_visible_global_choice_does_not_change_permissions_implicitly(ca
     page.buttons["valide"].click()
     settled()
     assert service.calls.count(("décision", "B", "B-racine", "https://example.invalid/outil-A", "valide", "un choix explicite")) == 1
-    assert service.rows["A"][0]["decision_utilisateur"] == service.rows["B"][0]["decision_utilisateur"] == "valide"
+    assert service.rows["A"][0]["decision_utilisateur"] == "candidat"
+    assert service.rows["B"][0]["decision_utilisateur"] == "valide"
+    page.global_choices.set_expanded(True)
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+        page.global_buttons["valide"].click()
+    assert service.rows["A"][0]["decision_utilisateur"] == "candidat"
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        page.global_buttons["valide"].click()
+        settled()
+    assert service.rows["A"][0]["decision_utilisateur"] == "valide"
     assert not any(c[0] in ("installation", "préparation") for c in service.calls)
 
 

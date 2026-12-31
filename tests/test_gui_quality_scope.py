@@ -203,6 +203,7 @@ def test_measured_checkout_keeps_proof_and_does_not_replace_a_newer_command():
                  _reflection=NS(clear=lambda:None), refresh_history=lambda root:None,
                  _personnelle=lambda *a:True, _saved_commands=lambda project:([list(x) for x in saved], True),
                  engine=NS(measure=engine_measure), _remember=remember,
+                 _check_tool_commands=lambda *a, **k: CoordinationService._check_tool_commands(service, *a, **k),
                  _save=lambda name, k, value: measured.__setitem__(k, value),
                  _read=lambda name: measured if name == "mesures.json" else {},
                  version=lambda root:(SHA, "dev"), commands=lambda *a:" ".join(saved[0]))

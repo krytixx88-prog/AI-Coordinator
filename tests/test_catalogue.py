@@ -21,7 +21,7 @@ def test_persists_across_reopen(tmp_path):
 
 def test_schema_version_and_tables(cat):
     with sqlite3.connect(cat.path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 3
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {'tools', 'tool_projects', 'evaluations',
             'veille_cache', 'veille_journal', 'veille_collectes'} <= tables
@@ -70,7 +70,7 @@ def test_real_v1_database_migrates_and_keeps_all_data(tmp_path):
     assert reopened.evaluations('x')['utilite']['note'] == 4
     assert reopened.historique('x') == []
     with sqlite3.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 3
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {'veille_cache', 'veille_journal', 'veille_collectes'} <= tables
 
@@ -133,7 +133,7 @@ def test_project_links_without_business_data(cat):
     with sqlite3.connect(cat.path) as db:
         columns = [r[1] for r in db.execute('PRAGMA table_info(tool_projects)')]
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert columns == ['tool_id', 'project_id']       # aucune copie du nom du projet
+    assert columns == ['tool_id', 'project_id', 'decision', 'justification', 'date_decision']       # aucune copie du nom du projet
     assert 'projects' not in tables
 
 

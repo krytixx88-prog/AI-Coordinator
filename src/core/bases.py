@@ -12,7 +12,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-NEWEST = {'coordinator.db': 4, 'missions.db': 5, 'catalogue.db': 2}      # structures this version knows
+NEWEST = {'coordinator.db': 4, 'missions.db': 5, 'catalogue.db': 3}      # structures this version knows
 DAYS, WEEKS = 7, 4          # copies kept: the seven latest days, then one for each of four older weeks
 DAMAGED, NEWER, BUSY, REFUSED = 'abimee', 'recente', 'occupee', 'inaccessible'
 
