@@ -1145,3 +1145,28 @@ fermeture normale non testee. Preuves : banc portable local, dossier
 Aucune installation ni publication, references utilisateur intactes.
 Le candidat portable reste une recette isolee, pas une certification
 complete de l'autonomie avancee, de tous les fournisseurs ou de FICSIT en jeu.
+
+### Contexte des sources du cadrage : raccord mural FICSIT (01/01/2027)
+
+Le lot reel local sur extrait a genere le seul fichier autorise, mais
+l'import ResultatRapide etait faux et 11 tests nouveaux ont echoue.
+L'application a suspendu la livraison, sans integration ni appel payant.
+Qwen3.5:9b : un appel 59,05 s, 0 euro. Oracle independant refuse a la
+collecte. L'extrait et la reference sont intacts. Cause reproduite sans
+IA : le brief omet les sources et les noms courts des modules ne sont
+pas resolus a leur emplacement. Le contexte de declarations etait vide.
+
+Correction isolee du candidat portable qualifie : pour la creation
+Python locale seulement, reprendre les references relatives explicitement
+associees au cadrage (revision:chemin ou chemin), filtrer les chemins
+proteges, liens, URL, chemins absolus, caches, etc. AST non execute,
+fonctions mentionnees et types de retour/element avant imports, extrait
+Python borne du contrat Markdown explicite ; redaction existante et
+plafond VRAM final maintenus. Aucun changement de contexte distant.
+Meme cadrage : 0 -> 2533 caracteres, trois signatures essentielles,
+ResultatRapide, Step et contrat exact transmis. Avec la reference locale
+Diagnostic ajoutee au banc, 2592 caracteres. 165 essais cibles creation
+et orchestrateur, zero echec/erreur, 211,097 s, exitcode 0.
+Preuve `.local/validation-contexte/{pytest.log,junit.xml,exitcode.txt}`.
+Le rejeu reel reste a faire ; ne pas assimiler a une livraison FICSIT ou
+a la qualification globale du nouveau code. Portable 088b6bc intact.

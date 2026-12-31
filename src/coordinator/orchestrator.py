@@ -3133,7 +3133,10 @@ class Orchestrator:
                     effective_schema = _local_creation_schema(create_path) if create_path else _LOCAL_EDITS_SCHEMA
                     sent = _local_write_prompt(sent, create_path=create_path)
                 if getattr(agent, 'local', False):
-                    source_context = _creation_python_context(cwd, sent, create_path=create_path) if create_path else ''
+                    source_refs = (self._framing(run['framing_id'])['payload'].get('sources', ())
+                                   if create_path else ())
+                    source_context = _creation_python_context(cwd, sent, create_path=create_path,
+                                                               source_refs=source_refs, limit=2600 if source_refs else 1800) if create_path else ''
                     try:
                         sent = _prepare_local_prompt_for_model(ready, mode, cwd, sent, effective_schema, source_context=source_context)
                     except AgentError as exc:

@@ -103,3 +103,37 @@ def test_creation_context_includes_referenced_alias_and_exact_call_shapes(tmp_pa
     restricted = _creation_python_context(tmp_path, "Implement open_wall with World; engine.py.",
                                           create_path="package/new_file.py")
     assert "allow=True" not in restricted
+
+
+def test_approved_framing_paths_supply_compact_real_contract(tmp_path):
+    from orchestrator_local import _creation_python_context
+    pkg = tmp_path / 'pkg'
+    pkg.mkdir()
+    (pkg/'passages.py').write_text('def open_wall(world, index, *, allowed=False):\n    return world\n', encoding='utf-8')
+    (pkg/'fast.py').write_text('class Result:\n    path: list | None\n    pads: list\n'
+        'def trace(world, start, end, *, budget=5.0) -> Result:\n    return Result()\n', encoding='utf-8')
+    (pkg/'engine.py').write_text('class World:\n    boxes: list\n    ignored: str\n'
+        'def check(world, p0, h0, p1, h1, *, port0=False, port1=False):\n    return True\n', encoding='utf-8')
+    (tmp_path/'CONTRACT_NEW.md').write_text('API\n```python\ndef new(world, start, end, *, allowed=False): ...\n```\n',encoding='utf-8')
+    raw='Use open_wall, trace and check. Implement pkg/new.py according to CONTRACT_NEW.md.'
+    refs=['abcdef1:pkg/passages.py','abcdef1:pkg/fast.py','abcdef1:pkg/engine.py','abcdef1:CONTRACT_NEW.md']
+    assert _creation_python_context(tmp_path,raw,create_path='pkg/new.py') == ''
+    ctx=_creation_python_context(tmp_path,raw,create_path='pkg/new.py',source_refs=refs)
+    assert 'def open_wall(world, index, *, allowed=False)' in ctx
+    assert 'def trace(world, start, end, *, budget=5.0) -> Result' in ctx
+    assert 'class Result:' in ctx and 'path: list | None' in ctx
+    assert 'def check(world, p0, h0, p1, h1, *, port0=False, port1=False)' in ctx
+    assert 'def new(world, start, end, *, allowed=False): ...' in ctx
+    assert len(ctx) <= 1800
+
+
+def test_approved_sources_reject_absolute_url_traversal_and_protected(tmp_path):
+    from orchestrator_local import _creation_python_context
+    (tmp_path/'secrets').mkdir()
+    (tmp_path/'secrets'/'hidden.py').write_text('def check():\n    return "SECRET"\n',encoding='utf-8')
+    (tmp_path/'local.py').write_text('def check():\n    return "LOCAL"\n',encoding='utf-8')
+    refs=['https://example.test/local.py','../../local.py','C:/local.py','abcdef1:secrets/hidden.py',
+          'abcdef1:../local.py','abcdef1:local.py.bak']
+    assert _creation_python_context(tmp_path,'Use check',source_refs=refs,create_path='new.py')==''
+    ctx=_creation_python_context(tmp_path,'Use check',source_refs=['abcdef1:local.py'],create_path='new.py')
+    assert 'def check()' in ctx and 'LOCAL' not in ctx and 'SECRET' not in ctx

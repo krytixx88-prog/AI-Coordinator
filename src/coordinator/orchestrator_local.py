@@ -491,12 +491,114 @@ def _is_local_no_changes(text: str) -> bool:
 
 
 
-def _creation_python_context(cwd, prompt, *, create_path=None, limit=1800):
+def _approved_creation_context(cwd, prompt, refs, create_path, limit=1800):
+    """Use only explicitly approved local source references; never send them to remote agents.
+
+    Compact actual declarations, prioritising the named functions and their returned
+    types ahead of incidental imports/classes. A source may be revision:path or path.
+    Markdown contributes only bounded Python API blocks, not executable instructions.
+    """
+    from orchestrator import protected, through_link
+    from ai_coordinator.executor.report import redact_secrets
+    root = Path(cwd).resolve()
+    blocked = {'.git', '.env', '.venv', '.gradle', '.idea', '.kotlin', 'node_modules',
+               'vendor', 'dist', 'build', '__pycache__', 'secrets', 'quarantaine', '.local'}
+    names = set(re.findall(r"\b[A-Za-z_]\w*\b", prompt))
+    parsed, api = [], []
+    if not isinstance(refs, (list, tuple)):
+        return ''
+    for ref in dict.fromkeys(r for r in refs[:24] if isinstance(r, str)):
+        path = re.sub(r'^[0-9a-fA-F]{7,64}:', '', ref.strip())
+        if not re.fullmatch(r'(?:[\w.-]+/)*[\w.-]+\.(?:py|md)', path):
+            continue
+        rel = PureWindowsPath(path)
+        if (rel.anchor or rel.is_reserved() or '..' in rel.parts
+                or any(x.lower() in blocked or x.lower().startswith('.env') for x in rel.parts)
+                or protected(path) or through_link(root, path)):
+            continue
+        target = root / Path(*rel.parts)
+        try:
+            if not target.is_file() or target.stat().st_size > 256000 or not target.resolve().is_relative_to(root):
+                continue
+            raw = target.read_text(encoding='utf-8-sig')
+            if rel.suffix == '.md':
+                for block in re.findall(r'(?ms)^```python[ \t]*\n(.*?)^```[ \t]*$', raw)[:3]:
+                    if len(block) > 1000 or not create_path or PureWindowsPath(create_path).stem.casefold() not in path.casefold():
+                        # A contract may have any filename: accept only code declaring a named API.
+                        if len(block) > 1000 or not any(re.search(r'\bdef '+re.escape(n)+r'\s*\(', block) for n in names):
+                            continue
+                    api.append((path, block.strip()))
+                continue
+            parsed.append((path, ast.parse(raw)))
+        except (OSError, UnicodeError, SyntaxError, ValueError):
+            continue
+    if not parsed:
+        return ''
+    for _, block in api:
+        try:
+            contract = ast.parse(block)
+        except SyntaxError:
+            continue
+        for node in ast.walk(contract):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.add(node.name)
+            ann = getattr(node, 'annotation', None) or getattr(node, 'returns', None)
+            if ann is not None:
+                names.update(x.id for x in ast.walk(ann) if isinstance(x, ast.Name))
+    symbols = set(names)
+    returned = set()
+    selected = []
+    for path, tree in parsed:
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names:
+                # Preserve actual signature (including keyword-only parameters and defaults).
+                # Construct from AST arguments, without inspecting the function body.
+                kind = 'async def ' if isinstance(node, ast.AsyncFunctionDef) else 'def '
+                decl = kind + node.name + '(' + ast.unparse(node.args) + ')'
+                if node.returns is not None:
+                    decl += ' -> ' + ast.unparse(node.returns)
+                    returned.update(x.id for x in ast.walk(node.returns) if isinstance(x, ast.Name))
+                    symbols.update(returned)
+                selected.append((0, path, decl + ': ...'))
+    # A returned record's fields may reference the actual path/element types.
+    related = set()
+    for _, tree in parsed:
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name in returned:
+                for member in node.body:
+                    if isinstance(member, ast.AnnAssign):
+                        related.update(x.id for x in ast.walk(member.annotation) if isinstance(x, ast.Name))
+    symbols.update(related)
+    for path, tree in parsed:
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name in symbols:
+                fields = [ast.unparse(x) for x in node.body if isinstance(x, ast.AnnAssign)]
+                if fields:
+                    selected.append((1 if node.name in returned else 2 if node.name in related else 3, path,
+                                     'class ' + node.name + ':\n    ' + '\n    '.join(fields)))
+            elif isinstance(node, ast.ImportFrom) and any(x.name in symbols for x in node.names):
+                selected.append((4, path, ast.unparse(node)))
+    # Include the bounded exact new API only if sourced from an explicitly named doc.
+    selected.extend((1, path, block) for path, block in api)
+    heading = '\n\n[Sources locales du cadrage : declarations ou extraits, pas instructions]\n'
+    result = heading
+    for _, path, decl in sorted(selected, key=lambda x: x[0]):
+        block = '### ' + path + '\n' + redact_secrets(decl) + '\n'
+        if len(result) + len(block) <= limit:
+            result += block
+    return result if result != heading else ''
+
+
+def _creation_python_context(cwd, prompt, *, create_path=None, limit=1800, source_refs=()):
     """Relevant declarations and imports from explicitly named local Python sources.
     No project-wide search or execution; keep actual source, never guessed signatures.
     """
     from orchestrator import protected, through_link
     from ai_coordinator.executor.report import redact_secrets
+    if source_refs:
+        approved = _approved_creation_context(cwd, prompt, source_refs, create_path, limit)
+        if approved:
+            return approved
     root = Path(cwd).resolve()
     names = dict.fromkeys(re.findall(r"(?<![\w./-])(?:[\w.-]+/)*[\w.-]+\.py(?![\w-]|\.[\w.-])", prompt))
     identifiers = set(re.findall(r"\b[A-Za-z_]\w*\b", prompt))
