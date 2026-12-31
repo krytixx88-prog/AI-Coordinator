@@ -1,5 +1,10 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N88 : D65/S3, ne pas présenter une contradiction sur un énoncé absent comme étayée
+
+- Après fractionnement, les identifiants de classement étaient vérifiés mais une contradiction pouvait encore citer R99 inexistant dans ses ids ou son constat. Rapprocher les codes R de la feuille exacte, en incluant les paires de comparaison dont le texte entier est transmis (même hors énoncé à reclasser). Refuser une contradiction sur une référence R non fournie ; préciser à l'IA de distinguer les codes de source du vocabulaire du projet. Les comparaisons légitimes et arbitrages restent conservés ; rejet traité dans le journal N78. Pas de preuve sémantique complète ni de modification d'accès.
+- **3/3 ciblés** (1 avant), **382 identifiants comparés**, 377→379 réussites, 5→3 échecs Linux natifs identiques, aucune autre divergence. Agents simulés, zéro appel fournisseur ni dépense. Recontrôle après clarification de la consigne : même résultat.
+
 ## Nuit 31 décembre — lot P0-N87 : D65/S3, ne pas effacer un arbitrage distinct entre les mêmes sources
 
 - La déduplication des contradictions se faisait sur la seule paire de codes : elle masquait un second motif (limite puis confirmation, par exemple), ou une conclusion d'arbitrage divergente d'un constat d'évolution. Conserver les motifs, natures et conseils distincts même pour les mêmes sources ; retirer les doublons exacts et le renvoi générique déjà couvert par un constat détaillé, quel que soit leur ordre. Les sources continuent d'être nommées en clair. Aucun nouveau choix utilisateur inventé ni changement de décision historique.

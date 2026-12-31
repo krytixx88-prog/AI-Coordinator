@@ -647,3 +647,43 @@ def test_classer_rejects_classification_of_statement_from_another_split(tmp_path
     data = json.dumps({'enonces': '\n'.join(f'R{i} ' + 'x'*140 for i in range(1, 13))})
     with pytest.raises(AgentError, match='hors du lot'):
         reflection.classer(pool, gratuit='exigence')('Règles', data, exigences.SCHEMA, False)
+
+
+@pytest.mark.parametrize('ids,constat,valid', [
+    ('R1,R99', 'R1 contredit R99.', False),
+    ('R1', 'R1 contredit R99.', False),
+    ('R1,R2', 'R1 contredit R2.', True),
+])
+def test_classer_contradiction_must_cite_statement_or_explicit_comparison_in_batch(tmp_path, ids, constat, valid):
+    import exigences
+    import reflection
+
+    class BatchAgent(agents.Agent):
+        id, label = 'ollama', 'Ollama simulé'
+        local = True
+        subscription = False
+        can_write = False
+        models = (agents.Model('qwen3:8b', agents.STANDARD, '', '', '', ''),)
+
+        def status(self):
+            return agents.AgentStatus('ready', 'ok')
+
+        def context_budget(self, mode=READ):
+            return {'max_input_chars': 100000, 'num_ctx': 4096, 'num_predict': 1024}
+
+        def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+            payload = {'elements': [], 'rattachees': [], 'exclues': [], 'contradictions': [
+                {'ids': ids, 'constat': constat, 'nature': 'arbitrage', 'conseil': 'Vérifier.'}]}
+            return json.dumps(payload, ensure_ascii=False), payload, 0.0, {'model': 'qwen3:8b'}
+
+    agent = BatchAgent()
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    pool.set_coordinator('ollama')
+    data = json.dumps({'enonces': 'R1 Une obligation', 'a_comparer': [['R1 Une obligation', 'R2 Autre obligation']]})
+    classifier = reflection.classer(pool, gratuit='exigence')
+    if valid:
+        assert classifier('Règles', data, exigences.SCHEMA, False)['contradictions'][0]['ids'] == ids
+    else:
+        with pytest.raises(AgentError, match='Contradiction hors des sources du lot'):
+            classifier('Règles', data, exigences.SCHEMA, False)

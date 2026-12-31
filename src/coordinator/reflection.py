@@ -572,6 +572,20 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                         if any(set(_ids(entry['ids'])) - allowed
                                for field in ('elements', 'rattachees', 'exclues') for entry in data.get(field, ())):
                             raise AgentError('failed', 'Le classement désigne un énoncé hors du lot.')
+                        # A comparison may legitimately cite another statement
+                        # only when that pair and its full text were supplied
+                        # in this sub-batch. Source codes are evidence, not free
+                        # identifiers the model can invent in a conflict.
+                        comparisons = source.get('a_comparer', ())
+                        available = set(allowed)
+                        for pair in comparisons if isinstance(comparisons, list) else ():
+                            for statement in pair if isinstance(pair, list) else ():
+                                match = re.match(r'^R[0-9]+(?=\s)', statement) if isinstance(statement, str) else None
+                                if match:
+                                    available.add(match.group())
+                        if any((set(_ids(c['ids'])) | set(_ids(c['constat']))) - available
+                               for c in data.get('contradictions', ())):
+                            raise AgentError('failed', 'Contradiction hors des sources du lot.')
                 return data
 
             def _merge_batch(parts):
