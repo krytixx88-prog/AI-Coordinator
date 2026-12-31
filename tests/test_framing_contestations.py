@@ -148,3 +148,102 @@ def test_contestation_prompt_does_not_invalidate_existing_chunk_proofs(tmp_path,
     analyze(Store(store.path), pid, 'Demande', sources, [], provider, snapshot=snapshot,
             method=method, max_input_chars=3800, chunk_sources=True)
     assert not calls
+
+
+def test_fractionated_snapshot_synthesis_receives_reference_and_can_hold_contestation(tmp_path):
+    import framing
+    store = Store(tmp_path / 'c.db')
+    pid = store.add_project('P', 'repo', 'developpement')
+    method = {'text': 'M1 Architecture en fichier local, motif hors ligne.',
+              'items': [{'id': 'M1', 'state': 'ouvert', 'phase': 'architecture',
+                         'text': 'Fichier local : fonctionnement hors ligne.'}], 'notes': [], 'lignes': []}
+    snapshot = {'revision': 'abc', 'files': {'a.md': 'x', 'b.md': 'y'}, 'absent': []}
+    sources = {'abc:a.md': 'a' * 1800, 'abc:b.md': 'b' * 1800}
+    tools = [{'name': 'Linter', 'utilisable': False}]
+    synthesis = []
+    def provider(rules, data):
+        req = json.loads(data)
+        if 'chunk' in req:
+            cited = list(req['sources'])
+            notes = {f: [] for f in framing.CHUNK_SCHEMA['required']}
+            notes.update(sources=cited, requirements=['Exigence ' + x for x in cited])
+            return json.dumps(notes)
+        synthesis.append((rules, req))
+        p = {f: [] for f in req['fields']}
+        p.update(req['extracted'])
+        p.update(objective='Plan', acceptance=['Vérifier'], lots=['Modifier le stockage.'],
+                 method=['architecture | modifier | M1 | Remplacer le fichier'],
+                 critique=[DOSSIER])
+        return json.dumps(p)
+    fid = analyze(store, pid, 'Améliorer le projet', sources, [], provider, snapshot=snapshot,
+                  method=method, tools=tools, compact_rules=True, max_input_chars=5200,
+                  chunk_sources=True)
+    assert len(synthesis) == 1
+    rules, request = synthesis[0]
+    assert request['project_method'] == method['text'] and request['offered_tools'] == {'T1': tools[0]}
+    assert 'Contestation' in rules and 'Voie |' in rules
+    p = next(row['payload'] for row in store.framings(pid) if row['id'] == fid)
+    assert not p['method'] and any('M1' in q for q in p['questions'])
+    with pytest.raises(ValueError):
+        store.decide_framing(fid, 'approved', 'moi', 'ok')
+
+
+def test_fractionated_synthesis_does_not_buy_plan_without_room_for_reference(tmp_path):
+    import framing
+    store = Store(tmp_path / 'c.db')
+    pid = store.add_project('P', 'repo', 'developpement')
+    method = {'text': 'Règle essentielle. ' * 600, 'items': [], 'lignes': [], 'notes': []}
+    snapshot = {'revision': 'abc', 'files': {}, 'absent': []}
+    sources = {'abc:a.md': 'a' * 1500, 'abc:b.md': 'b' * 1500}
+    calls = []
+    def provider(rules, data):
+        req = json.loads(data)
+        calls.append(req)
+        if 'chunk' in req:
+            cited = list(req['sources'])
+            p = {f: [] for f in framing.CHUNK_SCHEMA['required']}
+            p.update(sources=cited, requirements=['Exigence ' + x for x in cited])
+            return json.dumps(p)
+        p = {f: [] for f in req['fields']}
+        p.update(req['extracted'])
+        p.update(objective='Plan non cadré', acceptance=['OK'], lots=['Plan.'])
+        return json.dumps(p)
+    fid = analyze(store, pid, 'Demande', sources, [], provider, snapshot=snapshot,
+                  method=method, compact_rules=True, max_input_chars=4500, chunk_sources=True)
+    assert calls and all('chunk' in r for r in calls)
+    payload = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert not payload['lots'] and set(payload['requirements']) == {'Exigence S1', 'Exigence S2'}
+    assert any('référentiel' in line for line in payload['assumptions'])
+
+
+def test_fractionated_takeover_keeps_the_exact_survey_and_its_limits(tmp_path):
+    import framing
+    store = Store(tmp_path / 'c.db')
+    pid = store.add_project('P', 'repo', 'developpement')
+    method = {'text': 'Référentiel', 'items': [], 'lignes': [], 'notes': [],
+              'releve': {'R1': {'source': 'docs/a.md', 'ligne': 7, 'texte': 'Conserver les accents',
+                                 'genre': 'puce'}},
+              'releve_incomplet': ['docs/b.md']}
+    snapshot = {'revision': 'abc', 'files': {}, 'absent': []}
+    sources = {'abc:a.md': 'a' * 2000, 'abc:b.md': 'b' * 2000}
+    synth = []
+    def provider(rules, data):
+        req = json.loads(data)
+        if 'chunk' in req:
+            d = {f: [] for f in framing.CHUNK_SCHEMA['required']}
+            d.update(sources=list(req['sources']))
+            return json.dumps(d)
+        synth.append(req)
+        p = {f: [] for f in req['fields']}
+        p.update(req['extracted'])
+        p.update(objective='Référentiel', acceptance=['Vérifier'], method=[
+            'exigences | ajouter | R1 | Conserver les accents'])
+        return json.dumps(p)
+    fid = analyze(store, pid, "Reprendre l'existant", sources, [], provider, snapshot=snapshot,
+                  method=method, compact_rules=True, max_input_chars=5200, chunk_sources=True)
+    assert len(synth) == 1
+    assert synth[0]['releve'] == '== docs/a.md\nR1 Conserver les accents'
+    assert synth[0]['releve_incomplet'] == ['docs/b.md']
+    p = next(r['payload'] for r in store.framings(pid) if r['id'] == fid)
+    assert any('Conserver les accents [docs/a.md:7]' in line for line in p['method'])
+    assert any('docs/b.md' in line for line in p['assumptions'])

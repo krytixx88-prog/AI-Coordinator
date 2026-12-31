@@ -1133,13 +1133,34 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         if snapshot is not None:
             synth_request['revision'] = snapshot['revision']
             synth_request['conversation'] = conversation(store, project_id, parent_id)
+            # A local synthesis must not invent method/Tool changes without
+            # the same approved reference and offered capabilities. Keep them
+            # complete, or preserve the extraction instead of buying a plan
+            # with missing prerequisites.
+            for field in ('project_method', 'releve', 'releve_incomplet', 'offered_tools'):
+                if field in request_obj:
+                    synth_request[field] = request_obj[field]
         synth_rules = (COMPACT_RULES + (COMPACT_SNAPSHOT_RULES if snapshot is not None else '')
                        + '\n' + CONSOLIDATION_RULES)
+        if 'project_method' in synth_request:
+            synth_rules += ('\nRespect active decisions. method: phase | ajouter|modifier|retirer|terminer | target | text. '
+                            'Use existing exact M-ids; do not claim a finished step without proof.')
+        if 'releve' in synth_request:
+            synth_rules += '\nreleve: account for every supplied R-id exactly; distinguish missing evidence.'
+        if 'offered_tools' in synth_request:
+            synth_rules += '\n tools: list T-id | utiliser|proposer|écarter | reason; use only offered validated tools.'
         synth_data = json.dumps(synth_request, ensure_ascii=False)
         if len(synth_rules) + len(synth_data) > target_chars:
-            # Never crop a verified list just to buy another synthesis. The old
-            # alias between synth_request and deduped also cropped the fallback.
-            return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks))
+            # Never crop a verified list or the durable reference just to buy a
+            # synthesis. Unknown evidence stays unknown, not an accepted plan.
+            reason = ('référentiel ou preuves nécessaires hors budget de synthèse'
+                      if any(k in synth_request for k in ('project_method', 'offered_tools', 'releve'))
+                      else 'plafond de contexte atteint à la synthèse')
+            return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks), reason=reason)
+        if snapshot is not None:
+            extra = (CONTESTATION_RULES if method and method.get('items') else '') + COMPARISON_RULES
+            if len(synth_rules) + len(synth_data) + len(extra) <= target_chars:
+                synth_rules += extra
         try:
             final_payload = _clean_snapshot_lists(_send(synth_rules, synth_data, schema))
         except _RejectedAnswer:

@@ -1,5 +1,11 @@
 # Suivi
 
+## Nuit 31 décembre — lot P0-N22 : D65/D68 et S3 sur cadrages fractionnés
+
+- Trois contre-exemples : la synthèse après fractionnement ne recevait plus le référentiel durable, les outils proposés ou le relevé exact et ses limites ; elle pouvait acheter une réponse et construire un plan sans le contexte nécessaire. Les instructions S3a/b n'étaient pas présentes dans ce parcours.
+- Réutiliser exactement le référentiel, le relevé, ses limites et les outils présents dans la demande originale, sans réduire les preuves. Si ce contexte ne tient pas dans le budget de synthèse, préserver les notes extraites et l'expliquer sans appeler une IA pour un plan incomplet. Insérer les conseils S3a/b seulement lorsque le passage de synthèse déjà prévu dispose de la place, jamais par un appel supplémentaire ; la vérification des sources, l'arbitrage des changements et le veto des protections restent en place.
+- Comparaison **181 identifiants** (178 réussis + 3 échecs avant ; **181/181 après**). Simulations : contestation en synthèse retenue pour arbitrage, outils/référentiel et relevé exact transmis, plan sans contexte suffisant refusé sans appel. Aucun appel IA réel ni nouvelle dépense ; la validité sémantique du dossier et son usage réel restent à qualifier. N19–N22 à regrouper sur Windows.
+
 ## Nuit 31 décembre — lot P0-N21 : S3b / I4, comparer les voies et garder les raisons
 
 - Le cadrage gardait les choix des questions mais pas une comparaison explicite des voies lorsque l'utilisateur n'avait pas à arbitrer immédiatement. Une réponse partielle/contradictoire pouvait annoncer une option retenue sans voie de référence ni preuve. Onze contre-exemples simulés, dont le risque que les seules consignes d'amélioration fassent dépasser inutilement le contexte d'une demande.
