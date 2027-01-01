@@ -169,7 +169,9 @@ def test_explicit_successive_missions_cannot_be_collapsed_into_lots(tmp_path, co
     fid=analyze(store,pid,idea,{'abc:README.md':'Projet fictif'},[],provider,
                 snapshot={'revision':'abc','files':{'a.py':'x','b.py':'y'},'absent':[]},
                 method={'text':'','items':[]},compact_rules=True)
-    p=store.framings(pid)[0]['payload']
+    row=store.framings(pid)[0]
+    assert row['id'] == fid
+    p=row['payload']
     assert 'Separate missions, not lots' in rules_seen[0]
     if covered:
         assert p['lots']==['Corriger a.py.']

@@ -191,10 +191,10 @@ def bounded_review_facts(diff, before, after):
     def excerpt(value):
         return value if len(value) <= 4000 else value[:1700] + '\n[... extrait omis ...]\n' + value[-2000:]
     facts = {'D1': diff}
-    for prefix, rows in (('B', before), ('T', after)):
+    for evidence_tag, rows in (('B', before), ('T', after)):
         for index, row in enumerate(rows or [], 1):
             if not row.get('tool'):
-                facts[f'{prefix}{index}'] = (f"État enregistré : {row.get('status', 'inconnu')} ; code : {row.get('code')}.\n"
+                facts[f'{evidence_tag}{index}'] = (f"État enregistré : {row.get('status', 'inconnu')} ; code : {row.get('code')}.\n"
                                               + excerpt((row.get('output') or '').replace('\r\n', '\n')))
     return facts
 
@@ -6806,7 +6806,7 @@ from orchestrator_local import (
     _creation_python_context,
     _local_creation_schema,
     _validate_local_creation,
-    _compact_prompt_for_local,
+    _compact_prompt_for_local as _compact_prompt_for_local,  # compatibility export
     _prepare_local_prompt_for_model,
     next_ready_queued_runs,  # noqa: F401
 )

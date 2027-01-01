@@ -628,8 +628,6 @@ class DashboardView(QWidget):
 
     def update_workspace(self, data: dict | None, title=lambda run: run["title"], overview=None, verdict=None) -> None:
         """Avancement, mission et outils, lus dans les registres réels."""
-        from method import plural
-
         from .missions_view import ACTIVE
 
         for widget in (self.actions_box, self.related, self.actions_shortcut):

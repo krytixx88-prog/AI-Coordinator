@@ -59,7 +59,9 @@ def test_chunked_current_scope_retains_original_and_exact_next(tmp_path):
     fid = analyze(store, pid, IDEA, {'abc:README.md':'Projet fictif et protection.\n'*80}, [], Local(),
                   snapshot={'revision':'abc','files':{'a.py':'x','b.py':'y','test_a.py':'z'},'absent':[]},
                   method={'text':'','items':[]},compact_rules=True)
-    payload = store.framings(pid)[0]['payload']
+    row = store.framings(pid)[0]
+    assert row['id'] == fid
+    payload = row['payload']
     assert any('chunk' in call for call in seen) and any('extracted' in call for call in seen)
     assert all(call['idea'] == CURRENT and call['original_goal_context'] == IDEA for call in seen)
     assert suites(payload) == [NEXT] and payload['lots'] == ['Corriger a.py.']

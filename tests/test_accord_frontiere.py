@@ -7,7 +7,7 @@ import pytest
 from test_enchainement import Chef, _cadrage, _relecteur, bureau, objectif  # noqa:F401
 
 
-def test_withdrawal_after_lookup_before_run_creation(objectif, monkeypatch):
+def test_withdrawal_after_lookup_before_run_creation(objectif, monkeypatch):  # noqa: F811 - imported pytest fixture
     service, first, second_frame, objective, started = _prepare(objectif, monkeypatch)
     original = service._poursuivre
     happened = []
@@ -26,8 +26,8 @@ def test_withdrawal_after_lookup_before_run_creation(objectif, monkeypatch):
     assert 'Vous avez arrêté' in service.dit_objectif(service.runs.run(first))
 
 
-def _prepare(objectif, monkeypatch):
-    service = objectif(Chef(), _relecteur())
+def _prepare(factory, monkeypatch):
+    service = factory(Chef(), _relecteur())
     started = []
     monkeypatch.setattr(service, 'start', lambda rid: started.append(rid))
     first_frame = service.store.add_framing(service.projet, 'Calc puis x', _cadrage('Calc', ['Écrire x.py']))
@@ -38,7 +38,7 @@ def _prepare(objectif, monkeypatch):
     return service, first, second, goal, started
 
 
-def test_withdrawal_wins_before_launch_lock(objectif, monkeypatch):
+def test_withdrawal_wins_before_launch_lock(objectif, monkeypatch):  # noqa: F811 - imported pytest fixture
     service, first, second, goal, started = _prepare(objectif, monkeypatch)
     ready, proceed = threading.Event(), threading.Event()
     old = service._personnelle
@@ -64,7 +64,7 @@ def test_withdrawal_wins_before_launch_lock(objectif, monkeypatch):
     assert 'Vous avez arrêté' in service.dit_objectif(service.runs.run(first))
 
 
-def test_launch_wins_reports_no_successful_withdrawal(objectif, monkeypatch):
+def test_launch_wins_reports_no_successful_withdrawal(objectif, monkeypatch):  # noqa: F811 - imported pytest fixture
     service, first, second, goal, started = _prepare(objectif, monkeypatch)
     inside, withdraw_called, proceed = threading.Event(), threading.Event(), threading.Event()
     old = service.engine.create
@@ -93,7 +93,7 @@ def test_launch_wins_reports_no_successful_withdrawal(objectif, monkeypatch):
     assert 'Vous avez arrêté' not in service.dit_objectif(service.runs.run(first))
 
 
-def test_wrong_agreement_is_not_approval(objectif, monkeypatch):
+def test_wrong_agreement_is_not_approval(objectif, monkeypatch):  # noqa: F811 - imported pytest fixture
     service, first, second, goal, started = _prepare(objectif, monkeypatch)
     with pytest.raises(ValueError):
         service.confirm(second, service.projet, str(service.racine), 'auto', accord='not-the-agreement')

@@ -1,4 +1,3 @@
-from pathlib import Path
 from unittest.mock import patch
 import subprocess
 
@@ -13,7 +12,7 @@ from ai_coordinator_gui.widgets.dialogs import ProjectDialog
 
 @pytest.fixture
 def vm(tmp_path):
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])  # keep the Qt application alive
     model = CoordinatorViewModel(project_store=ProjectStore(tmp_path / "registre.json"))
     yield model
 

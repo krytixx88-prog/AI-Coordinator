@@ -1,6 +1,4 @@
 """Document clues remain local, literal, provisional and bounded."""
-from pathlib import Path
-import pytest
 from workspace import roadmap_preview
 
 
