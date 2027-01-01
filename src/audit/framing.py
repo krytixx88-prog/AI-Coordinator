@@ -1194,7 +1194,21 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     new_top_level += 1
                     top_charged = True
             try:
-                parsed = cached if reuse else _send(CHUNK_RULES, body, CHUNK_SCHEMA)
+                # Constrain the actual structured response to this lot's IDs.
+                # Previously the schema accepted any string (including a path
+                # or a citation from another lot), leaving the entire note
+                # unusable. The reference validator below still fails closed.
+                # Valid checkpoints keep their old evidence contract and keys.
+                schema = CHUNK_SCHEMA
+                if chunk_evidence:
+                    schema = {**CHUNK_SCHEMA, 'properties': {
+                        **CHUNK_SCHEMA['properties'],
+                        'sources': {'type': 'array', 'items': {
+                            'type': 'string', 'enum': list(chunk_evidence)}}}}
+                citation_rule = ('\nThe sources array must contain the exact keys of the sources object, '
+                                 'not paths or source text. Cite at least one key for any notes; '
+                                 'if nothing is relevant, leave all note arrays empty.')
+                parsed = cached if reuse else _send(CHUNK_RULES + citation_rule, body, schema)
             except _RejectedAnswer:
                 note_missing(chunk_evidence, idx_label, 'réponse inutilisable')
                 return

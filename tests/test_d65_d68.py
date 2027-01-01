@@ -1415,3 +1415,37 @@ def test_d65_framing_keeps_current_words_without_stale_exception_and_cites_missi
     assert 'contexte documentaire modifié' in result and 'Ancienne exception' not in result
     assert 'La sauvegarde doit rester activée.' in result and 'dernière lecture' in result
     assert f'La limite est de 30 m. [C.md:{shifted["ligne"]}]' in result
+
+def test_chunk_schema_constrains_exact_current_ids_without_changing_checkpoint(tmp_path):
+    store = coordinator.Store(tmp_path / 'test.db')
+    pid = store.add_project('Test', str(tmp_path))
+    sources = {f'rev:{c}.md': c * 1500 for c in 'abc'}
+    calls = []
+    incomplete = True
+
+    class Structured:
+        subscription = False
+
+        def structured(self, rules, data, schema):
+            request = json.loads(data)
+            if 'chunk' in request:
+                allowed = list(request['sources'])
+                assert schema['properties']['sources']['items']['enum'] == allowed
+                assert 'sources' in rules and 'exact keys' in rules
+                calls.extend(allowed)
+                if incomplete and allowed == ['S2']:
+                    return _chunk_reply('S2', sources=['S999'])
+                return _chunk_reply(allowed[0])
+            final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
+            final.update(objective='Plan complet', **request['extracted'])
+            return json.dumps(final)
+
+    framing.analyze(store, pid, 'Identique', sources, [], Structured(),
+                    max_input_chars=2800, chunk_sources=True)
+    assert calls == ['S1', 'S2', 'S3']
+    assert 'enum' not in framing.CHUNK_SCHEMA['properties']['sources']['items']
+    calls.clear()
+    incomplete = False
+    framing.analyze(coordinator.Store(store.path), pid, 'Identique', sources, [], Structured(),
+                    max_input_chars=2800, chunk_sources=True)
+    assert calls == ['S2']  # only rejected lot retried; valid notes are reused
