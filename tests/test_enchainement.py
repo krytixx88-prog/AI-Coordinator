@@ -334,6 +334,64 @@ def test_sans_ia_disponible_la_suite_attend_et_le_dit_puis_abandonne_sur_un_vrai
     assert service.runs.run(premiere)['tools']['objectif']['fin'] is True
 
 
+def test_le_suivi_du_cadrage_suivant_accepte_la_fin_d_activite(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from ai_coordinator_gui.services.objectifs import ObjectifsMixin
+    import reflection
+
+    monkeypatch.setattr(reflection, "voeu_cadrage", lambda *a, **k: ("", 1))
+    saved, events = [], []
+
+    class Service(ObjectifsMixin):
+        def __init__(self):
+            self._init_objectifs()
+            self.store = SimpleNamespace(framings=lambda project_id: saved)
+            self.runs = SimpleNamespace(event=lambda run_id, message: events.append(message))
+
+        @contextmanager
+        def _dossier_de(self, run):
+            yield run["root"]
+
+        def reflect(self, project_id, root, idea, **kwargs):
+            self._dire_reflexion("lecture ordinaire")
+            self._dire_reflexion(None)  # StreamFollower releases the current activity.
+            self._dire_reflexion(reflection.SANS_AVANCEE + " : relais")
+            saved.append({"idea": idea})
+
+    service = Service()
+    run = {"id": "mission", "project_id": "projet", "root": "dossier"}
+    objectif = {"accord": "accord", "reste": ["test"], "total": 2, "demande": "test", "gratuit": ""}
+    assert service._cadrer_suite(run, objectif) == saved[0]
+    assert events == [reflection.SANS_AVANCEE + " : relais"]
+
+
+def test_un_defaut_interne_de_cadrage_est_trace_et_borne():
+    from types import SimpleNamespace
+    from ai_coordinator_gui.services.objectifs import ObjectifsMixin, ESSAIS, ATTENTE_S
+
+    objectif = {"reste": ["test"], "essais": 0}
+    run = {"tools": {"objectif": objectif}}
+
+    class Service(ObjectifsMixin):
+        def __init__(self):
+            self.runs = SimpleNamespace(run=lambda run_id: run)
+
+        def _cadrer_suite(self, run, objectif):
+            raise AttributeError("activite invalide")
+
+        def _note_objectif(self, run_id, dit, **changes):
+            objectif.update(changes, dit=dit)
+
+    service = Service()
+    for i in range(ESSAIS):
+        service._suivante("mission")
+        assert "AttributeError: activite invalide" in objectif["dit"]
+        if i < ESSAIS - 1:
+            assert objectif["a"] >= time.time() + ATTENTE_S - 1
+    assert objectif["fin"] is True
+
+
 def test_seules_les_parties_reellement_a_venir_sont_proposees():
     assert suites({'method': ['route | ajouter | - | Reste à faire : B', 'route | ajouter | ici | A', 'route | ajouter | - | C',
                               'regles | ajouter | - | R', 'route | ajouter | plus tard | D', 'route | terminer | M1 | E',

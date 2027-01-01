@@ -215,7 +215,7 @@ class ObjectifsMixin:
         # Même service, mais son propre arrêt : annuler une demande à l'écran ne touche pas la suite, ni l'inverse.
         atelier = copy.copy(self)
         atelier._reflection, atelier.essai_avant = self._arret_suite, False
-        atelier._dire_reflexion = lambda dit: self.runs.event(run["id"], dit) if dit.startswith(SANS_AVANCEE) else None
+        atelier._dire_reflexion = lambda dit: self.runs.event(run["id"], dit) if dit and dit.startswith(SANS_AVANCEE) else None
         atelier._adoption = lambda *args: None        # une branche nommée par la demande d'origine est déjà reprise
         with self._dossier_de(run) as root:
             atelier.reflect(project_id, root, idea, choix_gratuit=choix, partie=objectif["reste"][0])
@@ -265,6 +265,9 @@ class ObjectifsMixin:
             return self._reessayer(run_id, str(exc), exc.reset_at or exc.retry_at, exc.kind in ("quota", "unavailable", "transient"))
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
             return self._reessayer(run_id, str(exc) or type(exc).__name__, None, False)
+        except Exception as exc:
+            # Une erreur interne ne doit pas faire mourir le fil et relancer sans diagnostic chaque minute.
+            return self._reessayer(run_id, f"{type(exc).__name__}: {exc}", None, False)
         neuves = [s for s in suites(payload) if s not in objectif["reste"]]
         self._note_objectif(run_id, f"Mission suivante lancée seule : {partie}", fin=True)
         if neuves:
