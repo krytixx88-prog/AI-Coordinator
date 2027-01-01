@@ -194,6 +194,8 @@ class MainWindow(QMainWindow):
             telemetrie.note("interface_lente", page=self._page, retard_s=round(late, 2))
 
     def navigate_to(self, page_key: str) -> None:
+        if page_key == "quality":
+            self.quality_view.montrer_contexte("")
         widget = self._pages.get(page_key)
         if widget is None:
             return
@@ -254,6 +256,17 @@ class MainWindow(QMainWindow):
             return
         if action_id == "reprise_detail":
             action_id = "reprise"
+        if action_id == "tests" and not auto_launch:
+            # Depuis Structure : action directe, sans mission ni appel IA. On garde l'étape
+            # et on dit que la suite du projet ne qualifie pas l'étape à elle seule.
+            project = self._vm.get_active_project()
+            if project is None or not self._lifecycle_allows_work():
+                return
+            self._open_quality_for_project(project.project_id)
+            etape = idea.strip() or "Étape sélectionnée dans Structure."
+            self.quality_view.montrer_contexte(
+                f"{etape}\nTests du projet : preuve du chantier non établie par ces seuls résultats.")
+            return
         choix = self.dashboard_view.politique.choix()
         # Un outil rapide n'appelle jamais le parcours de cadrage à sa place.
         # L'alternative explicite ou une action Structure prépare une demande.
@@ -456,6 +469,7 @@ class MainWindow(QMainWindow):
         self.navigate_to("missions")
 
     def _open_quality_for_project(self, project_id: str) -> None:
+        self.quality_view.montrer_contexte("")
         self._vm.set_active_project(project_id)
         self.catalog_view.refresh()  # même changement de portée en passant par les vérifications
         self._sync_project_combo()
