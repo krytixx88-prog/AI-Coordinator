@@ -578,11 +578,15 @@ class CoordinationReportsMixin:
 
             if run["resume_at"]:
 
+                from orchestrator import CLOSED
+
                 when = time.strftime("%d/%m à %H:%M", time.localtime(run["resume_at"]))
 
                 dit, entier = self.abrege(run)
 
-                return {"kind": "attente", "title": f"Reprise automatique le {when}", "live": False, "action": "Aucune", "entier": entier,
+                when = "Reprend seule, application ouverte" if run["message"] == CLOSED else f"Reprise automatique le {when}"
+
+                return {"kind": "attente", "title": when, "live": False, "action": "Aucune", "entier": entier,
 
                         "lines": [dit, "L'application doit rester ouverte. Aucun crédit payant ne sera utilisé."]}
 
@@ -1090,7 +1094,7 @@ class CoordinationReportsMixin:
 
             if thread.is_alive():
 
-                control.suspend()
+                control.suspend(closing=True)
 
         deadline = time.monotonic() + timeout_s
 

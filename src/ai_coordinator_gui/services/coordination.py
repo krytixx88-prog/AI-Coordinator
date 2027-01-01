@@ -65,7 +65,8 @@ class CoordinationService(CoordinationReportsMixin):
         import local_history
 
         local_history.HOME = self.data_dir / "historiques"
-        self.runs.recover()
+        for run_id in self.runs.recover():      # coupées à l'instant : les pauses plus anciennes gardent leur état
+            self.runs.update_run(run_id, resume_at=self.engine.reopening(self.runs.run(run_id)))
 
     def sauver_bases(self) -> None:
         """Une copie vérifiée par jour des bases qui ont changé ; après un échec, nouvel essai une heure plus tard."""
@@ -2429,7 +2430,7 @@ class CoordinationService(CoordinationReportsMixin):
     def resume_due(self, now: float | None = None) -> list[str]:
         """Reprend les missions dont le forfait est revenu, jamais avec des crédits payants."""
         from agents import ADVANCED
-        from orchestrator import next_try
+        from orchestrator import CLOSED, next_try
 
         now = now if now is not None else time.time()
         if not self._balaye:
@@ -2467,7 +2468,10 @@ class CoordinationService(CoordinationReportsMixin):
             if run["state"] != "suspended" or not run["auto_resume"] or self.executing(run["id"]):
                 continue
             need, due = run["waiting"], run["resume_at"] and run["resume_at"] <= now
-            if not due:
+            rouverte = due and run["message"] == CLOSED      # aucune IA n'a manqué : le moteur choisit, comme au départ
+            if rouverte:
+                pass
+            elif not due:
                 # Une autre IA autorisée et assez compétente peut revenir avant l'heure prévue, ou sans heure connue.
                 if not need or now < (next_try(run) or float("inf")) or self.pool.select(**need) is None:
                     continue
@@ -2476,7 +2480,7 @@ class CoordinationService(CoordinationReportsMixin):
                 need = need or {"level": ADVANCED}
                 for agent in self.pool.eligible(**need):
                     self.pool.status(agent.id, refresh=True)
-            if due and self.pool.select(**need) is None:
+            if due and not rouverte and self.pool.select(**need) is None:
                 reset = self.pool.next_reset(**need)     # Même niveau et mêmes autorisations que la mission en attente.
                 self.runs.update_run(run["id"], resume_at=reset + 60 if reset and reset > now else None)
                 if not reset or reset <= now:
@@ -2485,7 +2489,8 @@ class CoordinationService(CoordinationReportsMixin):
                                     "Aucune IA disponible : la reprise vous revient.")
                 continue
             self.runs.update_run(run["id"], resumes=run["resumes"] + 1, resumed_at=now)
-            self.runs.event(run["id"], "Agent de nouveau disponible : reprise automatique.")
+            self.runs.event(run["id"], "Application rouverte : la mission reprend seule, le travail terminé est conservé." if rouverte
+                            else "Agent de nouveau disponible : reprise automatique.")
             self.start(run["id"], alone=True)
             resumed.append(run["id"])
         return resumed
