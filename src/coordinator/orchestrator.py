@@ -4771,7 +4771,102 @@ class Orchestrator:
         level = max(_plan_floor(run, tested=True), max(s['level'] for s in makers))
         return tuple(scope), level
 
-    def _bounded_review_scope(self, run, payload, makers):
+    @staticmethod
+    def _bounded_origin_candidates(run):
+        """A small, exactly measured pytest command, whose origin was only collected."""
+        tests = run.get('tests') or {}
+        if tests.get('commit') != run.get('head_sha'):
+            return
+        for index, before in enumerate(run.get('baseline') or ()):
+            if (before.get('status') != 'ready' or before.get('code') != 0
+                    or any(before.get(k) for k in ('tool','asked','partial','enceinte','droits','incomplet','failed','non_verifies','origine_non_verifiee','comparaison_non_verifiee'))):
+                continue
+            collected = before.get('argv')
+            selected = before.get('charges')
+            if (not isinstance(collected, list) or not all(isinstance(w,str) for w in collected)
+                    or collected[-1:] != ['--collect-only'] or not isinstance(selected,list)
+                    or not 1 <= len(selected) <= 60 or before.get('collected') != len(selected)
+                    or any(not isinstance(n,str) or '::' not in n for n in selected)
+                    or len(set(selected)) != len(selected)):
+                continue
+            words = collected[:-1]
+            head = pytest_head(words)
+            if not head or before.get('command') != ' '.join(words):
+                continue
+            # Only ordinary file/whole-suite invocations; options selecting a
+            # subset, load-only modes or arbitrary extra commands are excluded.
+            tail = [w.replace('\\','/') for w in words[len(head):]
+                    if w not in ('-q','-v',SAME_ROOT)]
+            if any(not w.endswith('.py') or w.startswith(('-', '@','/')) or PureWindowsPath(w).drive
+                   or '..' in PurePosixPath(w).parts for w in tail):
+                continue
+            files = {n.split('::')[0] for n in selected}
+            if tail and not files <= {w.removeprefix('./') for w in tail}:
+                continue
+            stamp = before.get('empreinte')
+            if (not isinstance(stamp,list) or len(stamp)!=len(SETTING_PARTS)
+                    or any(v is None for v in stamp) or stamp != _print(words)):
+                continue
+            after = [r for r in tests.get('results',[]) if r.get('command') == before['command']
+                     and r.get('argv') == words]
+            if len(after)!=1:
+                continue
+            after=after[0]
+            if (after.get('empreinte')!=stamp or after.get('status')!='passed'
+                    or after.get('code')!=0 or not verification_finished(after)
+                    or any(after.get(k) for k in ('tool','asked','partial','conserves','reutilise','reused'))
+                    or isolated_passes(after,selected)!=set(selected)):
+                continue
+            key={'base':run['base_sha'],'head':run['head_sha'],'argv':words,'empreinte':stamp}
+            yield index, before, selected, files, key
+
+    def _bounded_review_baseline(self, run):
+        """Retain the original collection; add only complete measured red evidence for this exact head."""
+        rows=list(run.get('baseline') or [])
+        for _, before, selected, _, key in self._bounded_origin_candidates(run):
+            proof=before.get('origine_bornee') or {}
+            result=proof.get('result') or {}
+            if (proof.get('key')==key and result.get('argv')==key['argv']
+                    and result.get('empreinte')==key['empreinte'] and result.get('status')=='failed'
+                    and result.get('code')==1 and verification_finished(result)
+                    and isolated_passes(result,selected) is not None and _origin_names(result)):
+                rows.append(result)
+        return rows
+
+    def _bounded_origin_probe(self, run, control, watch):
+        """Replay once on the exact origin in the isolated verification checkout, never the project."""
+        candidates=list(self._bounded_origin_candidates(run))
+        if not candidates or any((before.get('origine_bornee') or {}).get('key')==key
+                                for _,before,_,_,key in candidates):
+            return False
+        index,before,selected,files,key=candidates[0]
+        words=key['argv']
+        self._require_tool_command(run,words)
+        self.runs.event(run['id'],'Mesure du test initial sur la version de départ, avant décision de relecture bornée.')
+        try:
+            folder=self._checkout(run['id'],run['base_sha'])
+            if not all(_test_path(folder,f) for f in files):
+                return False
+            with Enclosure(folder,run['root']) as box:
+                if _print(words,box)!=key['empreinte']:
+                    return False
+                result=self._launch(run,folder,words,control,watch,limit=min(TEST_TIMEOUT_S,90),box=box)
+                row={**result,'argv':words,'command':' '.join(words)}
+                row.update(_stamps(row,run['base_sha'],box,False))
+        except NoWalls:
+            row={'status':'error','argv':words,'command':' '.join(words),'enceinte':True}
+        finally:
+            self._checkout(run['id'],run['head_sha'])
+        baseline=list(run['baseline'])
+        baseline[index]={**before,'origine_bornee':{'key':key,'result':row}}
+        self.runs.update_run(run['id'],baseline=baseline)
+        measured={**run,'baseline':baseline}
+        red=len(self._bounded_review_baseline(measured))>len(baseline)
+        self.runs.event(run['id'], 'Échec initial reproduit : preuve rouge/verte enregistrée.'
+                        if red else 'Mesure initiale non concluante pour un défaut : contrôle avancé conservé.')
+        return red
+
+    def _bounded_review_scope(self, run, payload, makers, *, require_origin=True):
         # Fail closed: one ordinary regression repair with existing tests,
         # exact test evidence, a small actual diff, and no test edits.
         if (not light_review(run, makers) or len(run.get('plan') or []) != 1
@@ -4782,10 +4877,10 @@ class Orchestrator:
         if (not results or any(r.get('status') != 'passed'
                     or not _light_test_proof(r) or not verification_finished(r) for r in results)
                 or not _bounded_supplemental_checks(run)
-                or not any(not b.get('tool') and b.get('status') == 'failed'
+                or require_origin and not any(not b.get('tool') and b.get('status') == 'failed'
                            and b.get('failed') and not b.get('enceinte')
                            and b.get('command') in {r['command'] for r in results}
-                           for b in run.get('baseline') or [])):
+                           for b in self._bounded_review_baseline(run))):
             return False
         repo = self._repo(run['id'])
         rows = self._git(repo, 'diff', '--numstat', '--no-renames',
@@ -4822,7 +4917,7 @@ class Orchestrator:
         """
         repo = self._repo(run['id'])
         entries = self._git(repo, 'ls-tree', '-r', '--name-only', '-z', run['head_sha']).split('\0')
-        results = [*(run['baseline'] or []), *((run['tests'] or {}).get('results') or [])]
+        results = [*self._bounded_review_baseline(run), *((run['tests'] or {}).get('results') or [])]
         logs = '\n'.join(str(r.get('output', '')) + '\n' + str(r.get('failed', '')) for r in results).replace('\\', '/')
         facts = {}
         for path in entries:
@@ -4885,7 +4980,7 @@ class Orchestrator:
         fixed_review = None
         bounded_independent = False
         local_criteria, machine_criteria = [], []
-        if (not other and level == ADVANCED and self._bounded_review_scope(run, payload, makers)
+        if (not other and level == ADVANCED and self._bounded_review_scope(run, payload, makers, require_origin=False)
                 and self.pool.select(level=ADVANCED, gratuit=voeu, strict_level=True) is None):
             local_criteria, machine_criteria = bounded_mechanical_criteria(payload['acceptance'],
                 (run['tests'] or {}).get('results', []))
@@ -4894,6 +4989,15 @@ class Orchestrator:
                 bounded_independent = fixed_review is not None
             if fixed_review is None and local_criteria:
                 fixed_review = self.pool.bounded_local_review(makers)
+            if fixed_review is not None and not self._bounded_review_scope(run,payload,makers):
+                # The preflight deliberately omitted only the red baseline.
+                # A reviewer may be considered only after a real regression
+                # is proved on the exact origin in the same environment.
+                self._bounded_origin_probe(run,control,self._watch(step['id']))
+                run=self.runs.run(run_id)
+                if not self._bounded_review_scope(run,payload,makers):
+                    fixed_review=None
+                    bounded_independent=False
             if fixed_review is not None:
                 level = fixed_review.level
                 self.runs.event(run_id, INDEPENDENT_BOUNDED_RESERVE if bounded_independent else LOCAL_REVIEW_RESERVE)
@@ -4908,7 +5012,7 @@ class Orchestrator:
         review_schema = REVIEW_SCHEMA
         local_facts = None
         if fixed_review is not None:
-            local_facts = bounded_review_facts(self._diff(run), run['baseline'],
+            local_facts = bounded_review_facts(self._diff(run), self._bounded_review_baseline(run),
                                                (run['tests'] or {}).get('results'))
             local_facts.update(self._bounded_test_sources(run))
             review_schema = bounded_review_schema(local_criteria, local_facts)
