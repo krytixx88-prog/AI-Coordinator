@@ -2264,10 +2264,8 @@ class Orchestrator:
                     self.runs.update_run(run_id, message=f'En file : démarrera seule après « {prior["title"]} ».')
                     return 'queued'
                 if self._independent_analysis(run):
-                    tools = dict(run['tools'] or {})
-                    tools.pop('apres', None)
-                    tools['analyse_independante'] = True
-                    self.runs.update_run(run_id, tools=tools)
+                    self.runs.update_run(run_id, outils=lambda tools: {
+                        k: v for k, v in tools.items() if k != 'apres'} | {'analyse_independante': True})
                     self.runs.event(run_id, 'Analyse indépendante : lecture de la révision initiale, sans reprendre les travaux précédents.')
                     run = self.runs.run(run_id)
                 else:
@@ -2550,7 +2548,8 @@ class Orchestrator:
                                                    and (choice['portee'] == 'entiere' or choice['tests'] != previous['tests']))
             if wider and cached.get('commit') == run['head_sha'] and not cached.get('reprise') and not self._cut(run):
                 fields['tests'] = None
-            self.runs.update_run(run['id'], **fields)
+            self.runs.update_run(run['id'], outils=lambda known: {**known, 'selection': choice},
+                                 **{k: v for k, v in fields.items() if k != 'tools'})
             return {**run, **fields}
         return run
 
@@ -3304,7 +3303,7 @@ class Orchestrator:
         if _automatic(run) and sha != run['head_sha']:
             tools = run['tools'] or {}
             choice = self._reselect(repo, run['head_sha'], sha, tools.get('selection'))
-            fields['tools'] = {**tools, 'selection': choice}
+            fields['outils'] = lambda known: {**known, 'selection': choice}
         self.runs.update_run(run_id, head_sha=sha, **fields)
         return sha
 
@@ -4394,7 +4393,7 @@ class Orchestrator:
             if changes is None and _automatic(run):
                 tools = dict(run['tools'] or {})
                 tools['selection'] = _wider(tools.get('selection'), choisir_tests(repo, None))
-                self.runs.update_run(run_id, tools=tools)
+                self.runs.update_run(run_id, outils=lambda known: {**known, 'selection': tools['selection']})
                 run = {**run, 'tools': tools}
         if unchanged and not recheck:
             moved = self._environment_change(run['baseline'] or [])
@@ -5207,9 +5206,8 @@ class Orchestrator:
                 personnelles = False          # discovery, not a command of anyone's
             elif personnelles is None:
                 personnelles = True if commands != run['commands'] else tools.get('commandes_personnelles')
-            if personnelles is not None:
-                tools['commandes_personnelles'] = bool(personnelles)
-            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None, tools=tools)
+            own = {} if personnelles is None else {'commandes_personnelles': bool(personnelles)}
+            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None, outils=lambda known: known | own)
             step = self._step(run_id, 'baseline')
             if step:
                 self.runs.update_step(step['id'], state='pending', detail=None)
@@ -5432,7 +5430,8 @@ class Orchestrator:
                     raise ValueError('Réunis, vos changements récents et la mission n’ont pas pu être vérifiés jusqu’au bout : '
                                      'vérification incomplète. Rien n’a été modifié. ' + clip(' '.join(cut), 500))
                 self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
-                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'], tools=joined['tools'],
+                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'],
+                                     outils=lambda known: {**known, 'selection': joined['tools']['selection']} if _automatic(run) else known,
                                      # A second merge keeps the version the control really read, never the first merge.
                                      review={**run['review'], 'commit': joined['head_sha'],
                                              'avant_reunion': run['review'].get('avant_reunion') or run['head_sha']},
@@ -5683,8 +5682,10 @@ class Orchestrator:
             lines.append(f'- Appels à une IA pendant la mission : {len(calls)}, dont {failed} sans résultat ; '
                          + (self._tokens(calls) if len(known) == len(calls) else 'jetons non tous communiqués'))
         lines += ['', '## Étapes', '', '| Étape | Agent | Raison du choix | Durée | Essais |', '|---|---|---|---|---|']
-        lines += [f'| {s["title"].replace("|", "/")} | {names.get(s["agent"], s["agent"] or "—")}'
-                  f'{" " + s["model"] if s["model"] else ""} | {s["reason"] or "—"} | '
+        # Of a step written in parts, or corrected twice, every author is named: the control was chosen against all of them.
+        who = lambda s: ', '.join(names.get(a, a or '—') + (f' {m}' if m else '') for a, m, _ in (
+            written_by(s) if s['kind'] in ('development', 'correction') else [(s['agent'], s['model'], 0)]))
+        lines += [f'| {s["title"].replace("|", "/")} | {who(s)} | {s["reason"] or "—"} | '
                   f'{s["duration_s"]:.0f} s | {s["attempts"]} |' for s in steps if s['kind'] != 'delivery']
         if payload.get('decisions'):
             lines += ['', '## Vos décisions', ''] + [f'- {l}' for l in payload['decisions']]

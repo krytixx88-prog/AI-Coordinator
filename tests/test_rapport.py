@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 import pytest
+import fiabilite
 import rapport
 from ai_coordinator_gui.services.rapport_page import corps, lisible, page
 from test_orchestrator import Scripted, good, verdict
@@ -101,6 +102,15 @@ def test_a_reserve_alone_asks_for_an_agreement_and_is_not_called_a_failure():
     points = [_critique('Réserve du contrôle, en attente de votre accord.', 'a.py : doute', accord=True)]
     lignes = '\n'.join(rapport.entete(_run(), [], points, ['a.py'], essais='réussis.'))
     assert '**Travail livré, mais 1 réserve du contrôle attend votre accord avant l’intégration.**' in lignes
+
+
+def test_an_accepted_reserve_is_never_summed_up_as_nothing_found():
+    points = [{'niveau': fiabilite.CHECK, 'constat': 'Réserve du contrôle, acceptée par vous.', 'preuve': 'a.py : doute'}]
+    dit = lambda points: '\n'.join(rapport.entete(_run(), [], points, ['a.py'], essais='réussis.'))
+    assert '**Travail livré, avec 1 réserve que vous avez acceptée.**' in dit(points)
+    points.append({'niveau': fiabilite.CHECK, 'constat': 'Critère non vérifié.', 'preuve': 'le son est bon'})
+    assert '**Travail livré, avec 1 réserve que vous avez acceptée et 1 point à connaître.**' in dit(points)
+    assert 'sans anomalie relevée' in dit([])
 
 
 @pytest.mark.parametrize('tests, dit', [

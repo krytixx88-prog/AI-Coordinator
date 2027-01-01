@@ -273,13 +273,21 @@ class RunStore:
 
 
 
-    def _update(self, table, key, values, correction=None):
+    def _update(self, table, key, values, correction=None, outils=None):
 
         values = {k: json.dumps(v, ensure_ascii=False) if k in self.JSON and v is not None else v
 
                   for k, v in values.items()}
 
         with self.transaction() as db:
+
+            if outils is not None:      # read and written in one piece: the interface and the engine both write there
+
+                db.execute('BEGIN IMMEDIATE')
+
+                known = db.execute('SELECT tools FROM runs WHERE id=?', (key,)).fetchone()
+
+                values['tools'] = json.dumps(outils(json.loads(known['tools'] or '{}') if known else {}), ensure_ascii=False)
 
             db.execute(f"UPDATE {table} SET {','.join(k + '=?' for k in values)} WHERE id=?",
 
@@ -407,9 +415,12 @@ class RunStore:
 
 
 
-    def update_run(self, run_id, *, correction=None, **values):
+    def update_run(self, run_id, *, correction=None, outils=None, **values):
 
-        self._update('runs', run_id, values, correction)
+        """``outils``: function from the tools recorded now to the new ones. An older copy written back whole would erase
+        what somebody else recorded meanwhile, such as an agreement the user just withdrew."""
+
+        self._update('runs', run_id, values, correction, outils)
 
         if {'tests', 'baseline', 'review', 'controls'} & values.keys():
 
