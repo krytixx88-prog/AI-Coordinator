@@ -14,13 +14,14 @@ on:
         type: string
         default: '4'
       windows_image:
-        description: 'Image Windows pour la validation (mêmes tests et protections)'
+        description: 'Image Windows (en suite complète, les tests d’isolation restent sous Windows 11)'
         required: false
         type: choice
         default: windows-2022
         options:
           - windows-2022
           - windows-2025
+          - windows-11-arm
   push:
     branches:
       - developpement
@@ -94,7 +95,9 @@ jobs:
   tests:
     needs: plan
     if: github.event.repository.private == false
-    runs-on: ${{ inputs.windows_image || 'windows-2022' }}
+    # Windows 11 is what users have: unlike Windows Server, it lets a confined program open NUL and name its own folder,
+    # which Git needs. The walls are tested there as they are, no right is added to the machine.
+    runs-on: ${{ matrix.group == 'isolated' && 'windows-11-arm' || inputs.windows_image || 'windows-2022' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -121,6 +124,12 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
           cache-dependency-path: requirements-gui.txt
+
+      - name: Node 22 for the enclosure tests (same major version as the Windows Server images)
+        if: matrix.group == 'isolated'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Configure Git for temporary test repositories
         shell: pwsh

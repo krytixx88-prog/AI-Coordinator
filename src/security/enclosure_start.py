@@ -64,6 +64,15 @@ NODE_START = r'''"use strict";
 const cp = require("child_process"), fs = require("fs"), os = require("os"), path = require("path");
 const { Readable, Writable } = require("stream"), { promisify } = require("util");
 const real = { spawn: cp.spawn, spawnSync: cp.spawnSync, realpath: fs.realpathSync };
+// Node 22 runs each test file in a child whose named pipes never open here, and refuses the option that prevents it
+// in NODE_OPTIONS: the same command starts again once, with that option, on the same streams and behind the same walls.
+const [major, minor] = process.versions.node.split(".").map(Number), asked = process.execArgv;
+if (asked.includes("--test") && !asked.some((x) => x.startsWith("--watch")) && (major > 22 || (major === 22 && minor >= 8))
+    && ![...asked, process.env.NODE_OPTIONS || ""].some((x) => x.includes("test-isolation"))) {
+  const r = real.spawnSync(process.execPath, ["--experimental-test-isolation=none", ...asked, ...process.argv.slice(1)], { stdio: "inherit" });
+  if (r.error) throw r.error;
+  process.exit(r.status === null ? 1 : r.status);
+}
 let n = 0;
 const file = () => path.join(os.tmpdir(), "canal-" + process.pid + "-" + n++);
 // Windows libuv opens the native NUL device for ignored standard descriptors.
