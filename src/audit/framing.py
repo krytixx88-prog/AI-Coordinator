@@ -300,8 +300,11 @@ def _immutable_named_files(context):
     immutable = set()
     for path in _chain_files(context):
         name = re.escape(path)
-        if (re.search(r'(?:sans modifier|ne pas modifier)\s+' + name + r'(?=\W|$)', context, re.I)
-                or re.search(name + r'\s+(?:(?:d[eé]j[aà]|pr[eé]sent|et|toujours)\s+)*(?:immuable|intact)\b', context, re.I)):
+        # Match the entire relative filename, never a suffix of another path.
+        exact = r'(?<![\w./-])' + name + r'(?![\w/-]|\.[\w])'
+        if (re.search(r'(?:sans modifier|ne pas modifier)\s+\x60?' + exact + r'\x60?', context, re.I)
+                or re.search(exact + r'\x60?\s+(?:(?:d[eé]j[aà]|pr[eé]sent|et|toujours)\s+)*(?:immuable|intact)\b',
+                             context, re.I)):
             immutable.add(path)
     return immutable
 

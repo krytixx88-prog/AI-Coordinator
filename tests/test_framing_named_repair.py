@@ -89,3 +89,21 @@ def test_complete_coverage_can_normalize_only_missing_metadata_without_extra_cal
     assert not repairs
     assert payload['lots'] == [LOT] and payload['etapes'] == ['1 | standard | a.py | -']
     assert suites(payload) == [NEXT]
+
+def test_immutable_filename_does_not_capture_a_suffix_named_as_the_actual_target():
+    from framing import _immutable_named_files, _named_chain, _named_routine_target
+
+    goal = (
+        "Deux missions successives simples, une seule a cadrer maintenant. Mission 1 : corriger total dans stock.py, "
+        "somme prix unitaire price fois qty, test_stock.py deja present et immuable. "
+        "Mission suivante a annoncer : dans report.py, outstanding retourne le total des lignes non payees (paid=False) "
+        "en reutilisant total corrige ; ajouter le test dans un nouveau test_report.py, test_stock.py toujours intact. "
+        "Conserver les entrees, aucune modification hors de ces fichiers, aucun outil nouveau. IA gratuites uniquement."
+    )
+    contract = _named_chain(goal)
+    assert _immutable_named_files(contract['current'] + ' ' + contract['next']) == {'test_stock.py'}
+    snapshot = {'files': {'stock.py':'x','report.py':'y','test_stock.py':'z'}}
+    assert _named_routine_target(contract, goal, snapshot, {}) == 'stock.py'
+    assert _immutable_named_files('corriger stock.py, garder test_stock.py immuable') == {'test_stock.py'}
+    quote = chr(96)
+    assert _immutable_named_files('sans modifier ' + quote + 'test_stock.py' + quote) == {'test_stock.py'}
