@@ -398,7 +398,8 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
 
 ASKED = re.compile(r'^[\s>*-]*`?LANCER\s*:\s*`?(.+?)`?\s*$', re.M)
 # What a program says when it meets a wall of the enclosure: a missing right, not a defect of the code.
-WALL = re.compile(r'WinError 10013|getaddrinfo failed|ENOTFOUND|EAI_AGAIN|Could not resolve host|NameResolutionError|'
+# ENOTFOUND alone is Node's name for an unknown host; inside FileNotFoundError or ModuleNotFoundError it says nothing of a right.
+WALL = re.compile(r'WinError 10013|getaddrinfo failed|(?<![A-Za-z])ENOTFOUND(?![A-Za-z])|EAI_AGAIN|Could not resolve host|NameResolutionError|'
                   r'connect EACCES|EPERM: operation not permitted, lstat|NtCreateDirectoryObject|unable to create directory for|NU1301|failed to (?:download|fetch)|unable to access .https?:', re.I)
 
 
