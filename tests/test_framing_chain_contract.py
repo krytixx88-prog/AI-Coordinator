@@ -38,7 +38,8 @@ def _frame(tmp_path, change=None, idea=IDEA):
 
 def test_labelled_boundaries_transmitted_without_paraphrasing(tmp_path):
     payload, (rules, data) = _frame(tmp_path)
-    assert data['idea'] == IDEA
+    assert data['idea'] == 'corriger a.py, sans modifier test_a.py.'
+    assert data['original_goal_context'] == IDEA
     assert data['mission_boundaries'] == {
         'current': 'corriger a.py, sans modifier test_a.py.',
         'next': 'corriger b.py et ajouter test_b.py. Conserver les protections, uniquement des IA gratuites.'}
@@ -50,7 +51,8 @@ def test_one_named_future_mission_keeps_both_remaining_requirements(tmp_path):
     payload, _ = _frame(tmp_path)
     later = suites(payload)
     assert len(later) == 1
-    assert 'Corriger b.py' in later[0] and 'Ajouter test_b.py' in later[0]
+    assert 'corriger b.py' in later[0] and 'ajouter test_b.py' in later[0]
+    assert 'Conserver les protections' in later[0]
 
 
 @pytest.mark.parametrize('bad', [

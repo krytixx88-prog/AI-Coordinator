@@ -173,7 +173,7 @@ def test_explicit_successive_missions_cannot_be_collapsed_into_lots(tmp_path, co
     assert 'Separate missions, not lots' in rules_seen[0]
     if covered:
         assert p['lots']==['Corriger a.py.']
-        assert 'route | ajouter | - | Reste à faire : Corriger b.py' in p['method']
+        assert 'route | ajouter | - | Reste à faire : corriger b.py.' in p['method']
     else:
         assert not p['lots'] and not p['etapes']
         assert any('missions suivantes' in q for q in p['assumptions'])

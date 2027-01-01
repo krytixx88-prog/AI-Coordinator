@@ -273,14 +273,18 @@ def _named_chain(idea):
 
 
 NAMED_CHAIN_RULES = (
-    '\nmission_boundaries contains verbatim user-labelled scopes, not a new task. '
-    'Build objective, acceptance, lots and etapes of the current scope ONLY. '
-    'The next scope is context and future coverage, including tests belonging to that same next mission. '
-    'All constraints in the whole idea still apply. Use one coverage string per requirement; '
-    'reuse the identical concrete next-mission wording for all requirements of that mission. '
-    'The application creates next-mission route lines from coverage: do not propose additional route additions in method. '
-    'Do not ask how to handle unavailable advanced agents: the existing policy already determines waiting or relay, '
-    'and no difficulty or review level may be lowered. Ask only an actual unresolved user decision.'
+    '\nSeparate missions, not lots: idea is ONLY the current user-labelled mission. '
+    'original_goal_context and mission_boundaries are context for durable/shared constraints, not work to plan now. '
+    'The exact next user-labelled mission is already kept by the application; do not generate or paraphrase it. '
+    'Return requirements, objective, acceptance, lots, etapes and coverage only for the current mission and shared constraints. '
+    'Use one coverage string per current requirement, lot or règle; no future work/tests or questions about later behavior. '
+    'No extra route additions in method. Do not lower difficulty or review level. '
+    'Unavailable advanced agents follow established waiting/relay policy; ask only a real decision affecting the current mission.'
+)
+NAMED_CHUNK_RULES = (
+    '\nThe idea is ONLY the current labelled mission. original_goal_context is context for shared constraints. '
+    'Extract exact facts and restrictions relevant to this current mission, not later tasks or later questions. '
+    'The application retains the next labelled mission verbatim.'
 )
 
 
@@ -325,12 +329,16 @@ def _named_boundary_reason(contract, payload, future):
     return ''
 
 
-def _named_future_routes(routes):
-    """One explicit later mission may contain several mapped requirements."""
-    if len(routes) < 2:
-        return routes
+def _named_future_route(contract):
+    """The user already gave this scope: retain its words, not an IA-generated summary."""
+    return 'route | ajouter | - | Reste à faire : ' + ' '.join(contract['next'].split())
+
+
+def _named_route_covered(contract, routes):
+    """Older full-goal answers can still pass only for parts literally in the named future scope."""
+    expected = ' '.join(contract['next'].casefold().split())
     prefix = 'route | ajouter | - | Reste à faire : '
-    return [prefix + ' ; '.join(line.removeprefix(prefix) for line in routes)]
+    return all(' '.join(line.removeprefix(prefix).casefold().split()).strip(' .;:') in expected for line in routes)
 
 
 def _keep_only_covered_future_routes(payload, routes):
@@ -1080,9 +1088,11 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         data = json.dumps(request_obj, ensure_ascii=False)
     chain = bool(snapshot is not None and method is not None and _explicit_chain(idea))
     named_chain = _named_chain(idea) if chain else None
-    if chain:
+    if chain and not named_chain:
         rules += CHAIN_RULES
     if named_chain:
+        request_obj['idea'] = named_chain['current']
+        request_obj['original_goal_context'] = idea
         request_obj['mission_boundaries'] = named_chain
         data = json.dumps(request_obj, ensure_ascii=False)
         rules += NAMED_CHAIN_RULES
@@ -1112,7 +1122,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                              for key in fields}}
     if chain:
         for field in ('requirements', 'coverage'):
-            schema['properties'][field]['minItems'] = 2
+            schema['properties'][field]['minItems'] = 1 if named_chain else 2
     def _notify_rejected(reason, raw, **metadata):
         if callable(on_rejected):
             try:
@@ -1198,12 +1208,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         from agents import keep, load_kept
 
         target_chars = max(MIN_CHUNK_CHARS, int(budget_chars))
+        chunk_rules = CHUNK_RULES + NAMED_CHUNK_RULES if named_chain else CHUNK_RULES
         overhead_base = {
             'project': project,
-            'idea': idea[:2000],
+            'idea': named_chain['current'] if named_chain else idea[:2000],
             'missing_sources': missing,
         }
-        chunk_data_budget = max(MIN_CHUNK_CHARS, target_chars - len(CHUNK_RULES)
+        if named_chain:
+            overhead_base['original_goal_context'] = idea
+        chunk_data_budget = max(MIN_CHUNK_CHARS, target_chars - len(chunk_rules)
                                 - len(json.dumps(overhead_base, ensure_ascii=False)) - 200)
         chunks = _split_evidence(evidence, chunk_data_budget)
         # The cap is a per-invocation budget for new top-level analyses, not
@@ -1225,7 +1238,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # pre-S3a valid checkpoint must not require those calls again.
         extraction_scope_rules = _without_advisory_rules(rules).replace(CHAIN_RULES, '')
         scope = hashlib.sha256(json.dumps(
-            ["cadrage-lots-v1", data, extraction_scope_rules, CHUNK_RULES, CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
+            ["cadrage-lots-v1", data, extraction_scope_rules, chunk_rules, CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
             ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         checkpoint = (Path(store.path).parent / 'reprises' / str(project_id) / f'cadrage-lots-{scope}.json'
                       if re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)) else None)
@@ -1280,13 +1293,16 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     disk_problem = True
 
         def chunk_body(chunk_evidence, idx_label):
-            return json.dumps({
+            body = {
                 'project': project,
-                'idea': idea[:2000],
+                'idea': named_chain['current'] if named_chain else idea[:2000],
                 'chunk': idx_label,
                 'sources': chunk_evidence,
                 'missing_sources': chunk_missing,
-            }, ensure_ascii=False)
+            }
+            if named_chain:
+                body['original_goal_context'] = idea
+            return json.dumps(body, ensure_ascii=False)
 
         def chunk_keys(body, legacy_label):
             key = hashlib.sha256(body.encode()).hexdigest()
@@ -1389,7 +1405,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 citation_rule = ('\nThe sources array must contain the exact keys of the sources object, '
                                  'not paths or source text. Cite at least one key for any notes; '
                                  'if nothing is relevant, leave all note arrays empty.')
-                parsed = cached if reuse else _send(CHUNK_RULES + citation_rule, body, schema)
+                parsed = cached if reuse else _send(chunk_rules + citation_rule, body, schema)
             except _RejectedAnswer:
                 note_missing(chunk_evidence, idx_label, 'réponse inutilisable')
                 return
@@ -1483,9 +1499,11 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     synth_request[field] = request_obj[field]
         synth_rules = (COMPACT_RULES + (COMPACT_SNAPSHOT_RULES if snapshot is not None else '')
                        + '\n' + CONSOLIDATION_RULES)
-        if chain:
+        if chain and not named_chain:
             synth_rules += CHAIN_RULES
         if named_chain:
+            synth_request['idea'] = named_chain['current']
+            synth_request['original_goal_context'] = idea
             synth_request['mission_boundaries'] = named_chain
             synth_rules += NAMED_CHAIN_RULES
         synth_rules += suite_rules
@@ -1675,11 +1693,21 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         if "method" in payload:
             payload["method"] = propositions
         payload["assumptions"].append("Proposition de référentiel : aucun fichier modifié, aucune mission proposée ; décision sur le référentiel uniquement.")
-    suites, constats = suivre(payload, payload.pop('coverage', []))
-    boundary = _named_boundary_reason(named_chain, payload, suites) if named_chain and payload['lots'] else ''
-    if boundary:
-        constats.append(boundary)
-    if chain and payload['lots'] and (not suites or constats or len(payload['requirements']) < 2):
+    coverage = payload.pop('coverage', [])
+    suites, constats = suivre(payload, coverage)
+    if named_chain and payload['lots']:
+        # A first-mission answer must stand on its own. The user already gave
+        # the literal second mission: do not ask the model to invent its scope.
+        exact = _named_future_route(named_chain)
+        boundary = _named_boundary_reason(named_chain, payload, suites or [exact])
+        if suites and not _named_route_covered(named_chain, suites):
+            boundary = "La réponse propose une suite hors des mots de la mission suivante nommée."
+        if boundary:
+            constats.append(boundary)
+        elif not constats:
+            suites = [exact]
+    minimum = 1 if named_chain else 2
+    if chain and payload['lots'] and (not suites or constats or len(payload['requirements']) < minimum):
         # The user explicitly requested separate missions. An ignored boundary
         # must not silently become one approved batch of all requested work.
         payload['assumptions'].append("Cadrage incomplet : la séparation des missions suivantes n'est pas établie.")
@@ -1714,7 +1742,6 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         payload['method'] += method.get('lignes', [])       # requirements read statement by statement beforehand
         payload['assumptions'] = notes + payload['assumptions']
         if named_chain:
-            suites = _named_future_routes(suites)
             _keep_only_covered_future_routes(payload, suites)
         payload['method'] += _remaining_routes(suites, method.get('items', []), payload['method'])
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
