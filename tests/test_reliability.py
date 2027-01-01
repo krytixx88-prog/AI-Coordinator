@@ -358,7 +358,7 @@ def test_an_analysis_does_not_run_the_same_tests_twice(world, monkeypatch):
     assert chain.execute(run_id) == 'delivered' and len(calls) == 1
 
 
-def test_the_coordinator_weighs_the_catalogue_and_the_answer_is_enforced(world):
+def test_the_coordinator_reads_the_catalogue_and_the_answer_is_enforced(world):
     prompts = []
 
     def frame(cwd, prompt):

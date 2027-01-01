@@ -78,6 +78,26 @@ def test_private_stdio_files_do_not_request_nul(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.skipif(not NODE, reason="Node absent")
+def test_node_test_runner_never_waits_on_a_child_for_each_file(tmp_path):
+    """Node 22 refuses the isolation option in NODE_OPTIONS, and its children would wait for ever on their pipes."""
+    version = subprocess.run([NODE, "-p", "process.versions.node"], capture_output=True, text=True, timeout=30).stdout
+    if tuple(map(int, version.strip().split(".")[:2])) < (22, 8):
+        pytest.skip("option inconnue de cette version de Node")
+    shim = tmp_path / "shim.js"
+    shim.write_text(NODE_START, encoding="utf-8")
+    (tmp_path / "a.test.js").write_text(
+        "require('fs').appendFileSync('seen', String(process.env.NODE_TEST_CONTEXT) + ';');\n"
+        "require('node:test')('a', () => { if (process.env.ECHEC) throw new Error('voulu'); });\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in ("NODE_TEST_CONTEXT", "ECHEC")}
+    env["NODE_OPTIONS"] = f'--require="{shim.as_posix()}"'
+    for more, code in (({}, 0), ({"ECHEC": "1"}, 1)):      # a failed test must stay a failure
+        done = subprocess.run([NODE, "--test", "a.test.js"], cwd=tmp_path, env=env | more, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
+        assert done.returncode == code, done.stdout + done.stderr
+    assert (tmp_path / "seen").read_text() == "undefined;undefined;"
+
+
 @pytest.mark.parametrize('command,args', [('node.exe', ['--version']), ('npm.cmd', ['run', 'build']), ('npx.cmd', ['--version'])])
 def test_program_files_node_distribution_uses_existing_read_only_mirror(tmp_path, monkeypatch, command, args):
     """The Windows runner reads node.exe but cannot resolve Program Files/npm-cli.js.

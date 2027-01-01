@@ -818,7 +818,7 @@ class WorkflowInvariantsTests(unittest.TestCase):
         self.assertNotIn('PYTHONPATH:', text)
         self.assertIn('Verify S4 CI tools', text)
         self.assertIn('python -m ai_coordinator_gui --help', text)
-        self.assertIn("runs-on: ${{ inputs.windows_image || 'windows-2022' }}", text)
+        self.assertIn("runs-on: ${{ matrix.group == 'isolated' && 'windows-11-arm' || inputs.windows_image || 'windows-2022' }}", text)
         self.assertIn("ci-durations-${{ inputs.windows_image || 'windows-2022' }}-py312-", text)
         self.assertIn("cache: 'pip'", text)
         self.assertIn('DEVNULL', text)

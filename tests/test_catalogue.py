@@ -108,7 +108,8 @@ def test_deduplication_by_canonical_url(cat):
     assert cat.outil(a)['licence'] == 'MIT'        # une valeur connue n'est pas remplacée
 
 
-@pytest.mark.parametrize('url', ['ftp://example.org/t', 'https://user:pass@example.org/t', '', 'pas une url'])
+@pytest.mark.parametrize('url', ['ftp://example.org/t', '', 'pas une url',
+                                 pytest.param('https://user:pass@example.org/t', id='identifiants')])
 def test_invalid_urls_are_refused(cat, url):
     with pytest.raises(ValueError):
         cat.ajouter('Outil', url)

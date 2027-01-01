@@ -31,6 +31,14 @@
 - Sélection des modèles locaux : 306 tests ciblés réussis, dix modèles Ollama toujours disponibles ; révisions exactes éprouvées prioritaires, lecture simple Qwen3:8b, lecture/écriture courante Qwen2.5-coder:7b, aucun niveau ni contrôle avancé abaissé. Suite Windows finale exacte réussie.
 - Références personnelles préservées, aucune installation, aucun coût additionnel, aucune fusion distante ni publication de ce nouveau candidat.
 
+## Tests en groupes parallèles : gain mesuré (S4, 1er janvier 2027)
+
+- **Constat.** L'application ne lançait jamais ses propres essais en parallèle depuis le 29 décembre : un `-q` en trop dans `pytest.ini`, puis quatre noms d'essais pris pour des secrets. Corrigé, avec un essai qui le surveille.
+- **Mesure.** Machines GitHub à quatre cœurs : 2,1 fois plus rapide dans l'enceinte, 1,7 fois hors enceinte. Défauts semés tous vus dans les deux modes. Objectif de 5 minutes non atteint hors enceinte.
+- **Défaut du produit trouvé.** La base des corrections vérifiées restait ouverte après chaque écriture. Un essai échouait en série seulement. Corrigé. Même forme dans `src/coordinator/ressources.py`, non traitée.
+- **Limites.** Rien n'est mesuré sur le PC. Dans l'enceinte, 747 essais sur 2 407 échouent sur la machine GitHub, où Git ne crée pas de dépôt.
+- **Détail et suite.** [S4 dans la feuille de route](docs/ROADMAP.md#s4-avant-s2-et-s3-décision-de-lutilisateur-28-décembre-22-h).
+
 ## D65, lot S5 : corriger une proposition sans perdre ni repayer les fondations (1er janvier 2027)
 
 - **Déjà acquis, maintenant éprouvé de bout en bout.** Une correction de « Reprendre l'existant » relève et lit les mêmes documents qu'une nouvelle demande (`_est_reprise`). Seule la filiation était testée.
@@ -97,6 +105,12 @@
 - Reprise documentaire : `test_takeover_is_reused_only_for_itself_and_other_requests_read_everything` omettait les identifiants du relevé ; N38 refuse justement de réutiliser cette preuve incomplète. Le témoin retourne les lignes attribuées, conserve les mêmes assertions des appels et des IDs. Nouveau témoin négatif : reprise puis nouveau relevé si un ID a été omis. Les autres demandes lisent bien les sources brutes et les exigences approuvées sont conservées.
 - `test_requirements_are_read_once_then_only_what_changed_and_reach_the_missions` inventait un nombre « lecture 1 », rejeté par N85 ; libellé conforme au contenu des sources, couverture exacte. Même nombre d'appels attendu, uniquement les lignes modifiées relues et nouvelle règle courante 40 m transmise. L'ancienne règle de 42 m ne survit que sous le marqueur historique « texte non retrouvé dans la version courante, décision à vérifier » prévu N89 ; aucune assertion affaiblie.
 - Comparaison locale des quatre suites fiabilité, référentiel, critères et D65/D68 : 554→557 identifiants, 499→504 réussites, 46→44 échecs Linux natifs identiques, 2 erreurs Linux et 7 ignorés identiques. Les deux tests de reprise passent ; trois nouveaux témoins passent ; aucun résultat négatif nouveau et aucun ID supprimé. Suite orchestrator (fixture partagée) : 139 identifiants, 106 réussites, 33 échecs Linux natifs strictement identiques par ID avant/après. Aucune IA réelle ni dépense. Les changements sont exclusivement des tests ; aucune règle de sécurité ou de production modifiée.
+
+### Deux échecs d'isolation native : causes établies (1er janvier 2027)
+
+- **Node : défaut réel.** Node 22 refuse `--test-isolation=none` dans `NODE_OPTIONS` ; `node --test` ouvrait alors un enfant par fichier et attendait sans fin ses canaux. `NODE_START` relance une fois la même commande avec `--experimental-test-isolation=none`, mêmes flux, mêmes parois. Réussi dans l'enceinte sous Server 2022 et 2025 ([sonde 53124346424](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53124346424)). Node antérieur à 22.8 : limite inchangée.
+- **Git : différence de système.** Droits relevés ([sonde 53124863341](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53124863341)) : Windows 11 build 26200 accorde d'origine aux programmes confinés l'accès à `\\.\NUL` et `\\.\MountPointManager` ; Server 2022 et 2025 non. Git a besoin des deux (démarrage, puis nom du dossier courant). Le test réussit sous Windows 11 sans rien modifier.
+- **Validation.** Le groupe `isolated` tourne sous `windows-11-arm`, Node 22, aucun droit ajouté, aucune assertion retirée. MXC x64 n'y est pas qualifié. Un Windows antérieur à 24H2 peut garder la limite Git dans l'enceinte AppContainer : à mesurer s'il doit être pris en charge.
 
 ### Deux échecs d'isolation native, non résolus (diagnostic préalable confirmé)
 

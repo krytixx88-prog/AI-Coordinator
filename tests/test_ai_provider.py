@@ -161,7 +161,7 @@ def test_model_is_required(monkeypatch):
         OpenAICompatibleProvider()
 
 
-@pytest.mark.parametrize('url', ['ftp://provider', 'http://user:pass@provider'])
+@pytest.mark.parametrize('url', ['ftp://provider', pytest.param('http://user:pass@provider', id='identifiants')])
 def test_unsafe_base_url_rejected(url):
     with pytest.raises(ValueError):
         _provider(lambda request, timeout=None: _Answer(_envelope('{}')), base_url=url)

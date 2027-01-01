@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import time
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -278,18 +279,24 @@ def merge(root, branch):
 class EpisodeStore:
     def __init__(self, db_path, *, timeout=10):
         self.timeout = timeout
-        import sqlite3
         self.path = Path(db_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.path, timeout=self.timeout) as db:
+        with self._base(self.timeout) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS validated_episodes (id INTEGER PRIMARY KEY AUTOINCREMENT, target_relpath TEXT NOT NULL, error_signature TEXT NOT NULL, anti_pattern TEXT NOT NULL, validated_fix TEXT NOT NULL, model_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(target_relpath, error_signature, anti_pattern, validated_fix, content='validated_episodes', content_rowid='id')")
             db.execute("CREATE TRIGGER IF NOT EXISTS episodes_ai AFTER INSERT ON validated_episodes BEGIN INSERT INTO episodes_fts(rowid, target_relpath, error_signature, anti_pattern, validated_fix) VALUES (new.id, new.target_relpath, new.error_signature, new.anti_pattern, new.validated_fix); END")
 
-    def record_validated_fix(self, target_relpath, error_signature, anti_pattern, validated_fix, model_id, *, once=False):
+    @contextmanager
+    def _base(self, timeout):
+        """Committed or rolled back, then closed: left to the garbage collector, a connection keeps the file open and
+        rewrites it (WAL checkpoint) at an unpredictable moment, even while it is only being read."""
         import sqlite3
-        with sqlite3.connect(self.path, timeout=self.timeout) as db:
+        with closing(sqlite3.connect(self.path, timeout=timeout)) as db, db:
+            yield db
+
+    def record_validated_fix(self, target_relpath, error_signature, anti_pattern, validated_fix, model_id, *, once=False):
+        with self._base(self.timeout) as db:
             if once:
                 # The commit pair identifies a delivery, even if a resume changed the model label.
                 db.execute("BEGIN IMMEDIATE")
@@ -307,7 +314,7 @@ class EpisodeStore:
         if not tokens:
             return []
         fts_query = ' OR '.join(dict.fromkeys(tokens))
-        with sqlite3.connect(self.path, timeout=10) as db:
+        with self._base(10) as db:
             db.row_factory = sqlite3.Row
             rows = db.execute("SELECT e.target_relpath, e.error_signature, e.anti_pattern, e.validated_fix, e.model_id FROM episodes_fts f JOIN validated_episodes e ON e.id = f.rowid WHERE episodes_fts MATCH ? ORDER BY bm25(episodes_fts) LIMIT ?", (fts_query, int(limit))).fetchall()
             return [dict(r) for r in rows]
