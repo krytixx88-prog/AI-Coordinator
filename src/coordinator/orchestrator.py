@@ -1085,6 +1085,14 @@ def detect_commands(root):
                 and not any('pytest' in s for s in sources + [read(f) for f in config])):
             folders, python = sorted({str(PurePosixPath(f).parent) for f in tests}), python_for(root, False)
             return [[python, '-m', 'unittest', 'discover', '-s', folder] for folder in folders]
+        # AI Coordinator's own qualification launcher explicitly collects its three suites
+        # with importlib. Splitting by filename silently drops tests and breaks imports.
+        if ('qualification/suite.py' in files and 'pytest.ini' in files
+                and all(any(f.startswith(folder + '/') for f in tests)
+                        for folder in ('tests', 'executor/tests', 'qualification'))
+                and '--import-mode=importlib' in read('qualification/suite.py')):
+            return [[python_for(root, True), '-m', 'pytest', '-q', '--import-mode=importlib',
+                     'tests', 'executor/tests', 'qualification']]
         # pytest cannot load two same-named files from folders that are not packages in one go.
         seen, apart, python = set(), [], python_for(root, True)
         # The one closest to the root stays: other tests may import it by name.

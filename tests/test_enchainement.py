@@ -337,7 +337,7 @@ def test_sans_ia_disponible_la_suite_attend_et_le_dit_puis_abandonne_sur_un_vrai
 def test_seules_les_parties_reellement_a_venir_sont_proposees():
     assert suites({'method': ['route | ajouter | - | Reste à faire : B', 'route | ajouter | ici | A', 'route | ajouter | - | C',
                               'regles | ajouter | - | R', 'route | ajouter | plus tard | D', 'route | terminer | M1 | E',
-                              'route | ajouter | - | B']}) == ['B', 'C']
+                              'route | ajouter | - | B']}) == ['B']
     assert suites({}) == []
 
 

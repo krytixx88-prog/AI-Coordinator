@@ -1750,7 +1750,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     # Une réponse de clarification ne transforme pas l'étude en exécution.
     lineage = {f["id"]: f for f in store.framings(project_id)} if parent_id else {}
     cursor, seen = parent_id, set()
-    proposition_seule = ("idee", "resultat_analyse")
+    proposition_seule = ("idee", "resultat_analyse", "audit")
     while (action is None or action.id not in proposition_seule) and cursor in lineage and cursor not in seen:
         seen.add(cursor)
         parent = lineage[cursor]
@@ -1781,9 +1781,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     target = "; ".join(p.strip() for p in target.split(";") if p.strip().lower() != "ici") or "-"
                     line = f"{phase} | {verb} | {target} | {wording}"
             propositions.append(line)
-        if "method" in payload:
-            payload["method"] = propositions
-        payload["assumptions"].append("Proposition de référentiel : aucun fichier modifié, aucune mission proposée ; décision sur le référentiel uniquement.")
+        if action.id == "audit":
+            # An audit reports findings, not new reference decisions or an execution plan.
+            payload["proposal"] += [f"Évolution possible : {line.split('|', 3)[-1].strip()}" for line in propositions]
+            payload["method"] = []
+            payload["assumptions"].append("Audit en lecture seule : aucune mission créée et aucun référentiel modifié.")
+        else:
+            if "method" in payload:
+                payload["method"] = propositions
+            payload["assumptions"].append("Proposition de référentiel : aucun fichier modifié, aucune mission proposée ; décision sur le référentiel uniquement.")
     coverage = payload.pop('coverage', [])
     suites, constats = suivre(payload, coverage)
     if named_chain and payload['lots']:

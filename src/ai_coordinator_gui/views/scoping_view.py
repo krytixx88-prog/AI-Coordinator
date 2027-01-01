@@ -334,6 +334,10 @@ class ScopingView(QWidget):
         self.decision_btn.hide()
         saisie_head.addWidget(self.decision_btn)
         inner.addLayout(saisie_head)
+        self.question_courante = _text("", role="cardTitle")
+        self.question_courante.setWordWrap(True)
+        self.question_courante.hide()
+        inner.addWidget(self.question_courante)
         # Ce qui sera fait d'une IA gratuite demandée : placé juste au-dessus de la ligne « Envoyer ».
         self.annonce_label = _text("", role="muted")
         self.annonce_label.setVisible(False)
@@ -877,6 +881,7 @@ class ScopingView(QWidget):
         self._annoncer()
         if self._dernier is None or self._statut is None:
             self.decision_btn.hide()
+            self.question_courante.hide()
             self._poids(True)
             self._situer()
             return
@@ -885,6 +890,9 @@ class ScopingView(QWidget):
         writing = bool(self.idee_edit.toPlainText().strip())
         editable = decision in (None, "correction") and not self._runner.busy()
         entries = options(payload)
+        question = payload["questions"][waiting[0] - 1] if waiting and editable else ""
+        self.question_courante.setText(question)
+        self.question_courante.setVisible(bool(question))
         self.decision_btn.setVisible(bool(self._cadres) and editable)
         self.decision_btn.setText(f"{plural(len(waiting), 'décision')} à prendre" if waiting else "Relire les décisions")
         for n, buttons in self._boutons_choix.items():

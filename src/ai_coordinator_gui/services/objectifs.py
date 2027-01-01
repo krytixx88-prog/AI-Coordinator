@@ -31,6 +31,9 @@ def suites(payload: dict) -> list[str]:
         lu = cible(parts[2])
         if lu["ici"] or lu["etat"] or lu["plus_tard"]:
             continue              # réalisé par cette mission, déjà fait, ou après cet objectif
+        # A roadmap or suspended item is not an authorized subsequent mission.
+        if not parts[3].startswith(PREFIXE):
+            continue
         found.append(parts[3].removeprefix(PREFIXE).strip())
     return list(dict.fromkeys(filter(None, found)))
 
