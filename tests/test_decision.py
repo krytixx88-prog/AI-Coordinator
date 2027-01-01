@@ -1715,3 +1715,15 @@ def test_an_old_grouped_success_for_a_skipped_file_is_not_reused(tmp_path, monke
     engine._git = lambda *args: 'M\0calc.py\0'
     again, kept, _ = engine._kept(run, root, SUGGEREE, None)
     assert 'test_guard.py' in again and 'test_guard.py' not in kept
+
+
+def test_remembered_automatic_python_can_be_refreshed_without_changing_test_scope(tmp_path, monkeypatch):
+    service, _ = coordination(tmp_path, monkeypatch)
+    old = ['old-python.exe', '-m', 'pytest', '-q']
+    service._remember('auto', [old])
+    service._remember('manual', [old], True)
+    service._remember('wider', [old + ['tests']])
+    monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [['better.exe', '-m', 'pytest', '-q']])
+    assert service.suggestion('auto', str(tmp_path)) == ('better.exe -m pytest -q', False)
+    assert service.suggestion('manual', str(tmp_path)) == ('old-python.exe -m pytest -q', True)
+    assert service.suggestion('wider', str(tmp_path)) == ('old-python.exe -m pytest -q tests', False)

@@ -1003,7 +1003,16 @@ def pythons(root):
             homes.append(found)
     own = [str(p) for home in homes for p in (home / '.venv/Scripts/python.exe', home / 'venv/Scripts/python.exe',
                                               home / '.venv/bin/python') if p.is_file()]
-    return list(dict.fromkeys([*own, 'python']))
+    # A source-mode GUI already has an environment with its own dependencies.
+    # Prefer project environments, then a real running interpreter; never an installed frozen GUI.
+    current = []
+    if not getattr(sys, 'frozen', False):
+        exe = Path(sys.executable)
+        if exe.name.lower() == 'pythonw.exe':
+            exe = exe.with_name('python.exe')
+        if exe.is_absolute() and exe.is_file() and exe.name.lower().startswith('python'):
+            current.append(str(exe))
+    return list(dict.fromkeys([*own, *current, 'python']))
 
 
 def _declared_distributions(root):

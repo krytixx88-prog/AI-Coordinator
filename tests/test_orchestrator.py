@@ -1540,3 +1540,13 @@ def test_correction_context_groups_only_proven_identical_exceptions():
     incomplete={**row,'output':trace}
     assert orchestrator.brief_results([incomplete],collapse_repeated=True)[0]['output']==incomplete['output']
     assert orchestrator.brief_results([row])[0]['output']==row['output']
+
+
+def test_source_gui_environment_is_a_candidate_and_frozen_gui_is_not(world, monkeypatch):
+    exe = world.tmp / 'python.exe'
+    exe.write_bytes(b'')
+    monkeypatch.setattr(orchestrator.sys, 'executable', str(exe))
+    monkeypatch.setattr(orchestrator.sys, 'frozen', False, raising=False)
+    assert orchestrator.pythons(world.root)[0] == str(exe)
+    monkeypatch.setattr(orchestrator.sys, 'frozen', True, raising=False)
+    assert str(exe) not in orchestrator.pythons(world.root)

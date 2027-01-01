@@ -897,6 +897,12 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         pret = self.tests_prets(project_id, root)
         if pret and pret["ready"] and not personnelle and argv in (None, pret["demandees"]):
             argv = pret["commands"]       # essayée à l'instant : elle démarre
+        elif argv and not personnelle and all(len(a) >= 3 and a[1:3] in (["-m", "pytest"], ["-m", "unittest"]) for a in argv):
+            fresh = detect_commands(root)
+            # Reconsider only the interpreter of an automatically discovered command.
+            # Never change an explicit command or omit any previously requested tests.
+            if fresh and [a[1:] for a in fresh] == [a[1:] for a in argv]:
+                argv = fresh
         if argv is None:
             # Un projet encore sans tests : ceux que la mission créera seront cherchés après coup.
             argv, personnelle = detect_commands(root) or [["auto"]], False
