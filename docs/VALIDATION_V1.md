@@ -11,7 +11,7 @@ l'historique, pas l'état courant. Candidat code `2dfa23a0d0c5d12f06f9f359a6db1f
 | Qualification globale Windows | 2585 entrées JUnit : 2583 réussites, 0 échec, 0 erreur, 2 exclusions prévues de liens symboliques, 1548,155 s, sortie 0. Exécution séquentielle sans charge concurrente ; les deux délais GUI de 3462db7 ne se reproduisent pas. | Suite Windows standard ; pas une preuve d'autonomie complète. |
 | Pilotage, ergonomie et cycle de vie | 220 contrôles ciblés des repères ; captures réelles Projet/Structure sur copie FICSIT, sources/lignes et prochaine action visibles avant cadrage, sans faux pourcentage. Cycle de vie réel déjà éprouvé sur profil fictif. | Cadrage à confirmer ; recette utilisateur complète et installation non effectuées. |
 | IA locale et gratuite | Ollama qualifié sur cinq capacités bornées ; TDD réel Qwen : 11,45 s, 4 tests et 56 vérifications d'oracle. DeepSeek gratuit : contrôle de défauts semés et réels sur bancs bornés. | Aucun contrôleur qualifié avancé ; pas d'assouplissement pour travail complexe/sensible. |
-| Reprise documentaire locale | Sur copie FICSIT : 327 éléments repérés, 24 hors budget, six appels Qwen 9B, deux troncatures détectées, quatre réponses valides sauvegardées, trois subdivisions. Coût additionnel nul. | Suspension volontaire au plafond de six, reprise du point de contrôle restant à démontrer ; aucune mission créée. |
+| Reprise documentaire locale | Sur copie FICSIT : 327 éléments repérés, 24 hors budget, douze appels Qwen 9B en deux séances, trois troncatures, neuf réponses valides persistées (quatre reprises sans répétition, cinq nouvelles). Coût additionnel nul. | Suspension volontaire au plafond de six appels par séance ; cadrage complet non obtenu, aucune mission créée. |
 | Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. |
 | Qualité des tests | Contre-épreuves réelles de trois défauts sur la caisse : 2/3 détectés, puis 3/3 après ajout d'un test Unicode sur une copie d'oracle. | Preuve bornée ; aucune livraison automatique de la caisse. |
 | Opération PC | Diagnostic réel en lecture seule : 16 domaines, 48 constats, 3 analyses bloquées. | Résultat partiel, aucun nettoyage réel. |
@@ -22,8 +22,9 @@ FICSIT AI et Skàli de référence restent intacts. Les preuves historiques
 c446fd8 (2479 réussites, 2 exclusions, 9 sous-tests, 1527,03 s),
 46fbfe1 (2455 réussites), 106eb83 (2449 réussites), et 9f0f0d7
 (2573 réussites, 2 exclusions) restent acquises pour leurs révisions.
-La fabrication portable du code 2dfa23a et la qualification réelle de
-reprise restent les prochaines étapes. La décision P0 de la PR 5
+Le portable du code 2dfa23a démarre sur profil fictif (0,95 s, trois bases
+intègres, moteur MXC identique) ; la reprise du point documentaire est
+prouvée, mais la livraison autonome de développement reste à éprouver. La décision P0 de la PR 5
 est restituée sans changement de code dans INTELLIGENCE_ADAPTATIVE_POST_V1.md.
 
 ## Démonstrations complémentaires du 31 décembre 2026
@@ -1333,3 +1334,28 @@ Gitleaks 8.30.1 : 196 commits sortants, y compris les deux fusions,
 et archive de l'arbre suivi, aucun résultat, sorties 0. Contrôle borné
 à ce candidat, non garantie absolue d'absence de secrets.
 Aucune publication, installation ou modification des projets de référence.
+
+### Portable consolidé et reprise réelle du point documentaire (01/01/2027 10 h 12)
+
+PyInstaller 6.22.3 existant, code exact 2dfa23a, moteur MXC 1.3.0
+identique à l'exécutable qualifié. 251 fichiers au manifeste ; SHA256
+exécutable 059cb1216782133c476746a2b3eafa1f57ad8fd9c96f05516d1b0cd5756dd2fe.
+Démarrage à 0,95 s, tableau de bord atteint, trois bases SQLite
+intègres, profil fictif préservé, aucune mission ni appel IA. Processus
+terminé par le banc (pas un test de fermeture normale). Recette portable
+isolée, aucune installation. Preuves locales de fabrication
+`.local/fabrication-2dfa23a/{gate.txt,fabrication.log,exitcode.txt,manifest-portable.json,essai-portable/rapport.json}`.
+
+Reprise documentaire : copie du banc précédent, même base, identifiant
+de projet, modèle, demande et code. 7 entrées initiales, dont 4 réponses
+validées ; SHA256 du point initial
+dcff35cb81e9fec208b90045e13f45308da205dd730915ae26b3a4082872f5e9.
+Après relance : quatre réponses réutilisées observées, quatre conservées
+à l'identique, zéro répétition envoyée, cinq nouvelles validées sur six
+appels (une troncature et subdivision), total neuf réponses et quatre
+plans de subdivision. Aucun coût supplémentaire, aucune mission créée,
+copie source, projet de référence et point original intacts. Suspension
+volontaire au plafond de six, pas de cadrage intégral. Preuves :
+banc local Recette-RepriseFICSIT-Troncature-20270101-suite,
+`etat-reprise2.json` et `journal-reprise2.jsonl`. Ceci prouve l'utilisation
+des acquis après redémarrage du banc, non l'autonomie de livraison.
