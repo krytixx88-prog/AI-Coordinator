@@ -12,6 +12,8 @@ Demande à saisir telle quelle, projet FICSIT AI, case « Enchaîner aussi les m
 
 La demande n'impose pas d'IA gratuite. Ce cadrage est classé au niveau avancé, qu'aucune IA gratuite n'a : avec cette exigence, l'application refuserait avant tout appel. Claude ou Codex cadre donc l'objectif, et Q-E se prouve sur une mission suivante. Sans eux, seule une mission dont tous les lots sont « simple » et testés peut être livrée, avec deux IA gratuites distinctes : OpenCode est nécessaire en plus d'Ollama.
 
+L'application propose d'elle-même une commande en deux parties qui contourne le doublon, donc ses propres tests démarrent avant la mission. Le défaut visé reste celui de la commande simple, à contrôler à la main sur le résultat final.
+
 Aucune action dans le jeu, aucune modification du mod. L'existant à ne pas refaire à l'aveugle : la branche `ai-coordinator/31111c0a`, non intégrée, contient déjà un contrôle des chemins.
 
 Contrôles tenus hors de la demande, appliqués au résultat final par le superviseur :
