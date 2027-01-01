@@ -9,6 +9,7 @@
 - **Tests séparés.** L'application lance à part un fichier de tests qui porte le même nom qu'un autre. Quand la mission renommait ce fichier, la commande le cherchait encore et la mission s'arrêtait. Elle suit maintenant la version vérifiée ; une commande personnelle reste telle quelle. Trouvé en répétant l'objectif 1 sur une copie réduite de FICSIT AI (70 essais, IA et isolation simulées) : trois missions livrées sur trois sans geste.
 - **Contrôles finaux.** `qualification/controles_demonstration.py` applique au résultat final les contrôles tenus hors de la demande, sur une copie temporaire. Il refuse les essais perdus, les faux contrôles et les budgets dépassés.
 - **Partie déjà réalisée.** Une partie annoncée que le cadrage juge déjà faite arrêtait tout l'enchaînement. Elle est maintenant nommée à l'écran et dans le relevé, puis la suivante part. Son contenu reste à relire : aucun essai ne la prouve. Simulé.
+- **Scénario complet.** Fermeture, panne d'une IA gratuite et absence de Claude et Codex tenues sur un même objectif de trois missions : tous les critères prouvés en simulation, sauf Q-H à constater. Deux pannes sur la même mission font échouer Q-G : le guide fixe l'ordre des incidents.
 - **Limites.** Agents simulés, aucun appel IA réel, aucune dépense. Une dépense de montant inconnu est signalée sans arrêter la suite. Prochaine étape : [démonstration réelle](docs/DEMONSTRATION_AUTONOMIE.md) sur le PC.
 
 ## Avancer sans Claude ni Codex et relayer une IA lente (Q-D, Q-E, S2c, 1er janvier 2027)

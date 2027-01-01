@@ -41,14 +41,16 @@ Ces contrôles sont automatisés et ont été essayés sur une copie réelle de 
 1. Installer la version qui contient l'enchaînement, relever son commit, vérifier l'isolation lancer Ollama et vérifier qu'OpenCode répond.
 2. Relever l'état de FICSIT AI (branche, commit, fichiers modifiés) et le quota affiché de chaque IA.
 3. Saisir la demande, répondre aux questions éventuelles, cocher la case, confirmer. Noter l'heure : ce sont les seuls gestes prévus (Q-H).
-4. Fermer l'application pendant la deuxième mission, puis la rouvrir sans rien cliquer (Q-C).
-5. Arrêter Ollama pendant une étape qu'il exécute, puis le relancer (Q-D et Q-F). Incident **provoqué**, à consigner comme tel. Un quota ou une panne réels le remplacent.
-6. Une fois l'objectif cadré, rendre Claude et Codex indisponibles pendant au moins une mission suivante entière, cadrage compris, puis les rétablir (Q-E). Incident **provoqué**, à consigner comme tel.
+4. Pendant la deuxième mission, avec Claude et Codex disponibles : fermer l'application, puis la rouvrir sans rien cliquer (Q-C). Arrêter ensuite Ollama, ou l'IA gratuite en cours, pendant une étape qu'elle exécute (Q-D et Q-F).
+5. Relancer cette IA dès que la deuxième mission est livrée.
+6. Pendant la troisième mission entière, cadrage compris, rendre Claude et Codex indisponibles, avec Ollama et OpenCode en marche, puis les rétablir (Q-E).
 7. Lire le relevé, qui n'écrit rien et n'appelle aucune IA : `python qualification/demonstration.py "%LOCALAPPDATA%\AI-Coordinator-GUI"`.
 8. Lire le dernier résultat dans l'application, puis lui appliquer les contrôles ci-dessus, objectif par objectif :
    `python qualification/controles_demonstration.py <dossier FICSIT AI> <branche du dernier résultat> --objectif 1 --depart <commit relevé à l'étape 2> --python <dossier FICSIT AI>\.venv\Scripts\python.exe`.
    Ce script travaille sur une copie temporaire, mais y exécute le code livré hors de l'enceinte.
 9. Compléter les gestes et consigner le tout dans [VALIDATION_V1](VALIDATION_V1.md).
+
+Ces incidents sont **provoqués**, à consigner comme tels ; un quota ou une panne réels les remplacent. Leur ordre compte : si une IA gratuite tombe pendant que Claude et Codex sont absents, celle qui reste écrit puis contrôle son propre travail, et Q-G échoue. Il faut donc au moins trois missions. Ce déroulé est répété avec des IA simulées dans `tests/test_sans_ia_avancee.py` : tous les critères y sont prouvés ensemble, sauf Q-H, qui se constate à la main.
 
 Réussite : les neuf critères prouvés sur la même exécution et tous les contrôles satisfaits. Le relevé écrit « à constater » pour Q-H, et pour Q-I si une IA ne donne pas son coût : ces deux lignes se complètent à la main. Un critère manquant laisse la démonstration non réussie ; il n'est pas compensé par les autres.
 
