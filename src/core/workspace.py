@@ -441,7 +441,7 @@ def foundations(root, found, technologies=(), tools=(), checks=None, tree=None):
     if used:
         rows.append(('Outils', 'ok', ' · '.join(used)))
 
-    flows, measure = [n for n in names if n.startswith('.github/workflows/')], checks.get('measure')
+    flows = [n for n in names if n.startswith('.github/workflows/')]
     ready = bool(checks.get('commands')) and checks['commands'] != 'auto'
     if tests or ready:
         text = [plural(len(tests), 'fichier') + ' de tests' if tests else '', 'lancés par le coordinateur' if ready else 'aucune façon de les lancer reconnue' if checks else '',
