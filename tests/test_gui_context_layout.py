@@ -151,12 +151,14 @@ def test_local_roadmap_preview_is_visible_provisional_and_project_scoped(gui):
     assert v.roadmap_preview.isVisible() and 'Rejouer les tests' in v.roadmap_preview_text.text()
     assert v.notice_btn.text() == 'Approfondir avec une IA' and v.notice_btn.isVisible()
     route = next(n for n in tree['nodes'] if n['id'] == 'route')
-    doc = next(n for n in route['children'] if n['id'] == 'document:TASKS.md')
-    assert doc['children'][0]['children'][0]['label'] == 'Corriger le tri des factures'
-    # Le document est une source à consulter : ni état d'étape, ni action de chantier.
-    v._show(next(i for i in v._items() if v._node(i)['id']==doc['id']));gui.app.processEvents()
+    from core.workspace import DOC_STATE
+    assert [n['label'] for n in route['children']] == ['Corriger le tri des factures', 'Rejouer les tests']
+    step = route['children'][0]
+    assert step['state'] == DOC_STATE and step['tone'] == 'none' and not step['runs']
+    assert dict(step['lines'])['Sources'].startswith('TASKS.md:')
+    v._show(next(i for i in v._items() if v._node(i)['id']==step['id']));gui.app.processEvents()
     said = [l.text() for l in v.findChildren(QLabel) if l.isVisible()]
-    assert 'Source à consulter' in said and not [b for b in v.findChildren(ActionCard) if b.isVisible()]
+    assert DOC_STATE in said and not [b for b in v.findChildren(ActionCard) if b.isVisible()]
     assert tree['document_tree'] and service.store.framings(project.coordination_id) == []
     assert gui.prompts == []
     gui.win._prepare_action('reprise')
