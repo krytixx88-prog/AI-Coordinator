@@ -133,7 +133,7 @@ def test_settings_groups_functions_and_exposes_effective_mxc_state(app, tmp_path
     page = _styled(SettingsView(vm))
     try:
         labels = {l.text() for l in page.findChildren(QLabel)}
-        assert {'Gestion', 'Sécurité et automatisation', 'Maintenance avancée'}.issubset(labels)
+        assert {'Automatisation', 'Sécurité', 'Données', 'Maintenance avancée'}.issubset(labels)
         assert not page.enclosure.is_expanded()
         assert 'Désactivée' in page.enclosure.meta_label.text()
         assert 'activation' in page.enclosure.meta_label.text().lower()

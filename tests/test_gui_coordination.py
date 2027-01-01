@@ -1440,8 +1440,15 @@ class CoordinationGuiTests(unittest.TestCase):
         self.sh(self.root, "checkout", "-q", "-b", "autre")
         self.win.refresh_all()
         self.win.navigate_to("settings")
-        lire = lambda: "\n".join(l.text() for l in self.win.settings_view.technical.body_widget.findChildren(QLabel) if not l.isHidden())
         commit = self.sh(self.root, "rev-parse", "HEAD").strip()
+        # Paramètres ne décrit plus le projet actif ; les faits fournis à l'interface restent contrôlés à la source.
+        affiche = "\n".join(l.text() for l in self.win.settings_view.findChildren(QLabel))
+        self.assertNotIn(commit[:12], affiche)
+        self.assertNotIn("Branche active", affiche)
+        projet = self.vm.get_active_project()
+        faits = {**self.vm.build_home_summary(self.win._latest_summary).technical_details,
+                 **self.vm.coordination.technical_facts(projet.coordination_id, projet.root_path)}
+        lire = lambda: "\n".join(f"{nom} {valeur}" for nom, valeur in faits.items())
         self.assertIn("autre", lire())
         self.assertIn(commit[:12], lire())
         self.assertIn("facultatifs", lire())

@@ -1,10 +1,10 @@
-"""Paramètres : configuration de l'application et du projet actif."""
+"""Paramètres : configuration du logiciel. Ce qui concerne le projet actif se lit dans Projet."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .. import __version__
 from ..models import ProjectHomeSummary
@@ -20,7 +20,7 @@ class SettingsView(QWidget):
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
-        self._vm, self._home = viewmodel, None
+        self._vm = viewmodel
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 24, 16)
         outer.setSpacing(16)
@@ -34,16 +34,12 @@ class SettingsView(QWidget):
         column.setContentsMargins(0, 0, 8, 0)
         column.setSpacing(8)
         self.buttons: dict[str, QPushButton] = {}
-        column.addWidget(label("Gestion", "sectionTitle"))
-        self._row(column, "projects", "Projets enregistrés", "Renommer, corriger un dossier ou retirer un projet "
-                  "de la liste.", "Gérer les projets")
         folder = viewmodel.coordination.data_dir if viewmodel.coordination else None
-        if folder is not None:
-            self._row(column, "data", "Données de l'application", str(folder), "Ouvrir le dossier",
-                      lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
-        column.addWidget(label("Sécurité et automatisation", "sectionTitle"))
-        self._row(column, "quality", "Vérifications automatiques", "Tests du projet, lancés aussi par les missions, "
-                  "et contrôles programmés facultatifs.", "Ouvrir les vérifications")
+
+        self._section(column, "Automatisation")
+        self._controles(column)
+
+        self._section(column, "Sécurité")
         if folder is not None:
             self.enclosure = DisclosureRow("Protection MXC", show_top_hairline=False)
             self.enclosure.meta_label.setWordWrap(True)
@@ -58,9 +54,32 @@ class SettingsView(QWidget):
         column.addWidget(aide_pedagogique("À quoi sert la protection",
                                          "L’enceinte limite les accès des agents et commandes. Activer MXC demande votre accord : ses conditions sont consultables dans la rubrique.",
                                          ouverte=False))
-        column.addWidget(label("Maintenance avancée", "sectionTitle"))
         if folder is not None:
-            self.diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
+            self._section(column, "Données")
+            _, text = self._card(column)
+            text.addWidget(label("Enregistrement et sauvegarde", "cardTitle"))
+            text.addWidget(label(
+                "Vos projets, demandes, missions et réglages sont enregistrés sur ce PC. Chaque jour où ils changent, les demandes, "
+                "les missions et le catalogue d'outils sont aussi copiés automatiquement. Si l'un d'eux devient illisible, "
+                "AI Coordinator propose à l'ouverture de reprendre la dernière copie valide.", "muted"))
+
+        self._section(column, "Maintenance avancée")
+        if folder is not None:
+            self.data_folder = DisclosureRow("Dossier de l'application", show_top_hairline=False)
+            self.data_folder.body_layout.addWidget(label(
+                "Fichiers internes d'AI Coordinator, à ouvrir seulement pour un dépannage : les modifier ou les supprimer peut faire "
+                "perdre votre historique.", "muted"))
+            self.data_path = QLineEdit(str(folder))      # un chemin long ne s'enroule pas : il se parcourt et se copie
+            self.data_path.setReadOnly(True)
+            self.data_path.setCursorPosition(0)
+            self.data_path.setAccessibleName("Emplacement du dossier de l'application")
+            self.data_folder.body_layout.addWidget(self.data_path)
+            self.data_btn = QPushButton("Ouvrir le dossier")
+            self.data_btn.setObjectName("LinkButton")
+            self.data_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+            self.data_folder.body_layout.addWidget(self.data_btn, 0, Qt.AlignmentFlag.AlignLeft)
+            column.addWidget(self.data_folder)
+            self.diagnostic = DisclosureRow("Rapports de diagnostic", show_top_hairline=False)
             self.diagnostic.body_layout.addWidget(label(
                 "AI Coordinator note sur ce PC ses missions, attentes, erreurs et lenteurs, sans le texte de vos demandes ni votre code. "
                 "Un rapport est créé seul quand une mission s'arrête anormalement. Rien n'est envoyé.", "muted"))
@@ -70,8 +89,6 @@ class SettingsView(QWidget):
             self.reports_btn.clicked.connect(lambda: self._rapports(folder))
             self.diagnostic.body_layout.addWidget(self.reports_btn, 0, Qt.AlignmentFlag.AlignLeft)
             column.addWidget(self.diagnostic)
-        self.technical = DisclosureRow("Détails techniques du projet actif", show_top_hairline=False)
-        column.addWidget(self.technical)
         column.addWidget(label(f"AI Coordinator {__version__}", "muted"))
         column.addStretch()
         zone.setWidget(body)
@@ -120,7 +137,14 @@ class SettingsView(QWidget):
         place.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(place)))
 
-    def _row(self, column: QVBoxLayout, key: str, title: str, detail: str, action: str, handler=None) -> None:
+    @staticmethod
+    def _section(column: QVBoxLayout, title: str) -> None:
+        if column.count():
+            column.addSpacing(8)
+        column.addWidget(label(title, "sectionTitle"))
+
+    @staticmethod
+    def _card(column: QVBoxLayout) -> tuple[QHBoxLayout, QVBoxLayout]:
         card = QFrame()
         card.setObjectName("Card")
         line = QHBoxLayout(card)
@@ -128,32 +152,37 @@ class SettingsView(QWidget):
         line.setSpacing(16)
         text = QVBoxLayout()
         text.setSpacing(4)
-        text.addWidget(label(title, "sectionTitle"))
-        text.addWidget(label(detail, "muted"))
         line.addLayout(text, 1)
-        button = QPushButton(action)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.clicked.connect(handler or (lambda: self.navigate_requested.emit(key)))
-        line.addWidget(button)
         column.addWidget(card)
-        self.buttons[key] = button
+        return line, text
+
+    def _controles(self, column: QVBoxLayout) -> None:
+        """Ce que font les vérifications, quand et avec quel effet ; leur page existante reste à un clic."""
+        line, text = self._card(column)
+        text.addWidget(label("Vérifications automatiques", "cardTitle"))
+        facts = QGridLayout()
+        facts.setHorizontalSpacing(16)
+        facts.setVerticalSpacing(4)
+        facts.setColumnStretch(1, 1)
+        for row, (name, said) in enumerate((
+                ("Quoi", "Les tests du projet concerné, quand il en a."),
+                ("Quand", "Pendant une mission qui modifie le projet : avant les changements, puis après. Hors mission, seulement "
+                          "à votre demande."),
+                ("Effet", "Ils tournent sur une copie, sans IA. Un nouvel échec est corrigé par la mission ou signalé dans son "
+                          "résultat. S'ils ne peuvent pas fonctionner au départ, la mission se suspend et vous dit pourquoi."))):
+            facts.addWidget(label(name, wrap=False), row, 0, Qt.AlignmentFlag.AlignTop)
+            facts.addWidget(label(said, "muted"), row, 1)
+        text.addLayout(facts)
+        button = QPushButton("Ouvrir les vérifications")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(lambda: self.navigate_requested.emit("quality"))
+        line.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
+        self.buttons["quality"] = button
 
     def update_home(self, home: ProjectHomeSummary) -> None:
-        self._home = home
-        self.technical.setVisible(home.snapshot is not None)
-        if self.isVisible():
-            self._technique()
+        """Appelé par la fenêtre à chaque changement de projet : Paramètres n'en dépend pas."""
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
         if hasattr(self, "enclosure"):
             self._enceinte()
-        self._technique()
-
-    def _technique(self) -> None:
-        """Lu à l'affichage : branche et version sont celles du dépôt maintenant."""
-        if self._home is None:
-            return
-        service, project = self._vm.coordination, self._home.snapshot.project if self._home.snapshot else None
-        facts = service.technical_facts(project.coordination_id, project.root_path) if service and project and project.root_path else {}
-        self.technical.set_entries({**self._home.technical_details, **facts})
