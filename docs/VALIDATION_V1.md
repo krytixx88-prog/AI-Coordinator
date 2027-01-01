@@ -1,5 +1,16 @@
 # Matrice de conformité V1
 
+## 2 janvier 2027 - G1.8 et G3, preuves ciblées
+
+- `2e15f98` : publication après intégration autorisée, consentement par projet/remote/branche, refus branche stable/divergence/destination changée, push normal, confirmation du SHA distant et reprise idempotente après perte de confirmation. Dépôts Git locaux réels et Qt : 203 tests ciblés moteur/sélection, 132 voisins GUI, aucun échec. Les commandes de complément et de comparaison avant/après gardent import-mode et cache ; les droits et limitations du banc restent à diagnostiquer. Publication distante de ce code par superviseur vérifiée, pas encore publication depuis application vers le vrai dépôt GitHub.
+- `d72f3cf` : 4 défauts reproduits puis corrigés (recherche FTS opérateurs/accents/répétitions, double comptage corrections). 155 tests natifs, 25,68 s. Lecture locale des deux missions réelles b46029ae/1a7c46a2 : aucune étape correction exécutée, avis non indépendants, critères non vérifiés ; absence justifiée de souvenir validé. Rappel et invalidation sur une vraie correction restent à prouver ; aucun relâchement des garde-fous.
+
+## 2 janvier 2027 - recette ciblée de l'interface (G2/G4)
+
+- `2797d94` : restitution des missions et maintien de la feuille de route documentaire après approbation d'une mission ; 520 tests ciblés réussis, dont correction des actions de reprise et 32 réussites/1 exclusion sur le contexte. `325d364` : intitulés métier des huit capacités G1, 26 réussites/1 exclusion.
+- `1fd2898`, `f148614`, `507f809` : navigation contextuelle Projet/Structure, verdict courant distinct des mesures historiques, envoi et annulation de la demande.
+- `34ebe2a` : tests Qt Windows des actions Outils/Agents (3 cas réussis), absence de sélection Gestion, confirmation d'archivage explicite et message MXC lorsque le moteur est indisponible (3 défauts reproduits, 10 tests réussis après correction avec les cas de contexte). 59 tests voisins réussis, 1 exclusion. Pas d'appel IA ni action sur un profil réel. Gitleaks sans alerte, `developpement` distant vérifié, `main` intacte. Recette ciblée Qt, non qualification exhaustive des boutons sur un projet réel.
+
 ## 2 janvier 2027 — deux missions réelles successives (G1, preuve partielle)
 
 Base `ab1ac76` publiée sur `developpement` ; `main` intacte. `b756b74` : 24 tests ciblés natifs + 1 exclusion, défaut reproduit avant correction. `ab1ac76` : 25 ciblés + 1 exclusion, défaut reproduit avant. Ollama a échoué, Claude a repris automatiquement. `a630dac` : erreur `None.startswith` du cadrage corrigée, 3 tests ; mission 2 créée automatiquement après redémarrage, sans recréation manuelle. Missions intégrées avec réserves acceptées par intervention ; contrôles élargis sous enceinte non concluants (337 échecs/erreurs préexistants, causes non établies). **Limites :** Q-A à Q-I non démontrés, interventions non nulles, aucune mission sans Claude/Codex. Publication automatique autorisée et contrôle approfondi automatique : décisions, non implémentées. Détail par capacité : [ROADMAP](ROADMAP.md#g1-détaillé-par-capacités--2-janvier-2027).

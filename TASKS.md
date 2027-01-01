@@ -11,7 +11,7 @@
 | Ordre | Travail | Condition pour clôturer |
 |---|---|---|
 | 1 | G1/G2 : travailler depuis le vrai dépôt `developpement` | Version source et profil préservés ; vrai projet sélectionné, structure métier compréhensible ; diagnostic d'échec des tests dans l'enceinte identifié et corrigé sur preuve. |
-| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1–G1.8 ([ROADMAP](docs/ROADMAP.md)) | Deux missions réelles faites (`b756b74`, `ab1ac76`), avec réserves acceptées par intervention : reste un seul accord sans réserve manuelle, contrôle indépendant concluant (diagnostic des 337 échecs/erreurs en enceinte), publication automatique autorisée et contrôle approfondi automatique (décisions du 2 janvier, **non implémentés**), puis mission sans Claude/Codex (exigence conservée, non prioritaire). |
+| 2 | G1 : enchaîner des corrections utiles, par capacités G1.1–G1.8 ([ROADMAP](docs/ROADMAP.md)) | Deux missions réelles faites (`b756b74`, `ab1ac76`), avec réserves acceptées par intervention : reste un seul accord sans réserve manuelle, contrôle indépendant concluant (diagnostic des 337 échecs/erreurs en enceinte), publication automatique autorisée (`2e15f98` testée en Git local/Qt, preuve réelle GitHub depuis application restante) et contrôle approfondi automatique (non prouvé), puis mission sans Claude/Codex (exigence conservée, non prioritaire). |
 | 3 | G3 : apprendre des corrections | Rappel mesuré sur une mission suivante, contexte valide et invalidation vérifiés. |
 | 4 | G2/G4 : qualification technique et ergonomie de la version unique | S4 mesuré sur le PC, contrôles adaptés, relais Ollama/MXC empaqueté, interface utilisable ; une suite complète au jalon. |
 | 5 | G5 : deux parcours réels Q-A à Q-I | 0/2 à ce jour. FICSIT AI prioritaire puis second objectif pertinent ; Skali ensuite. |
@@ -26,6 +26,8 @@
 - Maintenir une synthèse courte ici et rattacher chaque nouveau résultat à la révision, aux preuves et au lot. Ne pas recopier le cahier des charges, le plan ou le détail des preuves. La voix et le futur dialogue relèvent de J1, sans deuxième moteur.
 
 ## Derniers résultats acquis — pas le verdict de la fusion
+
+- `2e15f98` : publication après intégration avec accord explicite projet/destination/branche, révision distante confirmée, reprise idempotente, contexte pytest conservé ; 203 + 132 tests Windows. `d72f3cf` : rappel FTS et comptage des corrections fiabilisés, 155 tests. `34ebe2a` : recette Outils/Agents/Gestion/Paramètres, 69 tests + 1 exclusion. Voir VALIDATION_V1 ; aucune qualification G1/G3/G5 complète.
 
 - 2 janvier 2027, base `ab1ac76` publiée sur `developpement`, `main` intacte. Mission 1 `b756b74` : 24 tests ciblés natifs + 1 exclusion, défaut reproduit avant. Mission 2 `ab1ac76` : 25 ciblés + 1 exclusion, défaut reproduit avant ; Ollama a échoué, Claude a repris automatiquement. Erreur de cadrage `None.startswith` corrigée (`a630dac`, 3 tests), mission 2 créée automatiquement après redémarrage, sans recréation manuelle. Intégration avec réserves acceptées par intervention ; contrôles élargis sous enceinte non concluants (337 échecs/erreurs préexistants, non diagnostiqués). Ne qualifie ni G1 ni G5 : Q-A à I non démontré, interventions non nulles. Décisions à implémenter, non prouvées : publication automatique autorisée, contrôle approfondi automatique. Documentation seule, non testée.
 
