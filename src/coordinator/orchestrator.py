@@ -30,7 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
 
-from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema,
+from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, _free_agent, check_schema,
                     appel_autorise)
 from coordinator import Store
 from framing import conversation
@@ -82,6 +82,7 @@ def pace(used, durations, tested, cores=None):
                         why=found.why + ' ; sans test automatique, regroupements plus petits')
     return found
 MAX_DIFF_CHARS = 60000
+CALL_S = 1200.0             # all the time one call may take, as Agent.run
 MAX_PIECES = 4              # a step is cut once, into a few parts
 REPLAN_RULES = ('REDÉCOUPE cette seule étape, que personne n’a pu réaliser d’un coup, en 2 à 4 parties plus petites, dans '
                 'l’ordre d’exécution. Même périmètre, mêmes fichiers, rien de plus ni de moins. Chaque partie a une consigne '
@@ -231,12 +232,13 @@ class Stopped(Exception):
 class Suspended(Exception):
     """The run cannot continue without the user or without waiting."""
 
-    def __init__(self, message, resume_at=None, *, passing=False, waiting=None, spoilt=None):
+    def __init__(self, message, resume_at=None, *, passing=False, waiting=None, spoilt=None, others=None):
         super().__init__(message)
         self.resume_at = resume_at
         self.waiting = waiting  # what an agent must be able to do for the run to go on by itself
         self.passing = passing  # an outage, not a plan limit: tried again soon, a few times
         self.spoilt = spoilt    # same as ``waiting``, when the only agents left gave an unusable answer: asked again once
+        self.others = others    # then, what to wait for among the able agents that were away and never tried
 
 
 def pytest_head(argv):
@@ -2304,6 +2306,10 @@ class Orchestrator:
                 if exc.spoilt and not resume_at and run['auto_resume'] and not run['resumes']:
                     resume_at, waiting = time.time() + RESUME_MARGIN_S, exc.spoilt
                     self.runs.event(run_id, 'Réponse inutilisable et personne d’autre pour ce travail : un seul nouvel essai, dans une minute.')
+                elif exc.others and not resume_at and not waiting and run['auto_resume'] and next_try(run):
+                    waiting = exc.others
+                    self.runs.event(run_id, 'Réponses inutilisables des IA présentes. La mission repartira seule si une autre IA autorisée et '
+                                            'assez compétente, absente jusqu’ici, redevient disponible.')
             except Exception as exc:
                 state = 'suspended'
                 message = (DISK_FULL if re.search('no space left|disk is full', str(exc), re.I) else
@@ -2807,6 +2813,7 @@ class Orchestrator:
         ``light`` asks for medium reflection; an answer with a schema is always written once, never drafted then copied.
         """
         failures, kinds, out = {}, set(), list(exclude)
+        slow = None      # the agent relayed for its slowness alone: it may come back once, and nobody else is relayed for it
         run = self.runs.run(run_id)
         voeu = self._voeu(run)[0]
         # Only _build or a proven bounded part may supply a lower-level write scope.
@@ -2858,6 +2865,11 @@ class Orchestrator:
                     choice = fb_choice  # primary may have recovered between the two selections
             if strict_level and choice is not None and choice.level < level:
                 choice = None
+            if choice is None and slow and slow in out:
+                out.remove(slow)      # slow is better than nobody: it goes on from its own work, with all its time
+                slow = ''
+                self.runs.event(run_id, f'{step["title"]} : personne d’autre n’a abouti, l’IA relayée pour sa lenteur reprend.')
+                continue
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
                 eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu, **strict)
@@ -2869,6 +2881,10 @@ class Orchestrator:
                 if voeu == 'exigence':
                     message = self.pool.refus_gratuit(level=level, write=mode == WRITE, avoid=avoid, exclude=out) + (
                         f' Essais : {tried}' if failures else '')
+                if not failures:
+                    message = message.rstrip(' .') + '.' + self._attente(run_id, step, level, mode == WRITE)
+                    if voeu != 'exigence':      # already said above
+                        message += f' IA gratuites : {self.pool.motifs_gratuits(level=level, write=mode == WRITE, exclude=out)}.'
                 retry_at = self.pool.next_retry(
                     write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
                     **({'level': level, **strict} if strict_level else {}))
@@ -2884,7 +2900,9 @@ class Orchestrator:
                 waiting = None if spoilt or 'unread' in kinds else need
                 if not reset_at and 'transient' in kinds:
                     raise Suspended(message, retry_at or time.time(), passing=True, waiting=waiting)
-                raise Suspended(message, reset_at, waiting=waiting, spoilt=need if spoilt else None)
+                away = spoilt and any(a.id not in out and a.key not in out and not self.pool.status(a.id).ready for a in eligible)
+                raise Suspended(message, reset_at, waiting=waiting, spoilt=need if spoilt else None,
+                                others={**need, 'exclude': sorted(set(out))} if away else None)
             agent = choice.agent
             name = agent.label + (f' ({agent.model})' if agent.models and agent.model else '')
             self.runs.update_step(step['id'], activity='', seen_at=time.time(),
@@ -2915,6 +2933,8 @@ class Orchestrator:
                                    choice.level, time.monotonic() - start, len(sent),
                                    usage.get('output_tokens', usage.get('output')), outcome, tokens_read(usage))
             result = None
+            pace_ = self._patience(agent, mode == WRITE, voeu, level, strict, avoid, (*out, *kept)) if slow is None else None
+            limited = {'timeout': pace_[0]} if pace_ else {}
             settings = git_settings(cwd)
             try:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
@@ -2929,7 +2949,7 @@ class Orchestrator:
                     )
                 if getattr(agent, 'local', False) and len(sent) > 11000:
                     sent = _compact_prompt_for_local(cwd, sent, max_chars=11000)
-                result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event)
+                result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event, **limited)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
@@ -2959,6 +2979,10 @@ class Orchestrator:
             except AgentError as exc:
                 restore_settings(cwd, settings)     # before the application itself uses Git there again
                 call_id = called(exc.kind, result)
+                too_slow = bool(pace_) and exc.kind == 'timeout' and time.monotonic() - start >= pace_[0]
+                if too_slow:
+                    exc = AgentError('timeout', f'Plus lente que d’habitude : arrêtée après {pace_[0] / 60:.0f} min, alors que son plus '
+                                                f'long travail récent de ce type avait pris {max(1, pace_[1] / 60):.0f} min.')
                 # Cutting the step or judging the agent would answer a difficulty that was never met.
                 unread = exc.kind == 'invalid' and str(exc) == NOTHING_DONE and bool(getattr(agent, 'reading', '')) and not watch.command
                 if exc.kind == 'invalid' and str(exc) == NOTHING_DONE and result and result.text.strip():
@@ -2973,17 +2997,45 @@ class Orchestrator:
                     self.runs.add_spent(run_id, agent.label, None, step['id'])
                 # A lighter model that is not offered says nothing about the account.
                 alone = exc.kind == 'unavailable' and agent.models and choice.level < ADVANCED
-                if not alone:
+                if not alone and not too_slow:      # slow is not broken: it stays available for the rest
                     self.pool.report_failure(agent.id, exc)
                 if not unread:
                     self.pool.record(agent.key, write=mode == WRITE, error=exc,
                                      attempt=(run_id, step['id'], call_id) if call_id is not None else None)
                 failures[name] = str(exc)
                 out.append(agent.key if alone or exc.kind in ('invalid', 'failed', 'output_limit') else agent.id)
-                kinds.add('unread' if unread else exc.kind)
+                if too_slow:
+                    slow = agent.id
+                else:
+                    kinds.add('unread' if unread else exc.kind)
                 self.runs.event(run_id, f'{name} n’a pas abouti ({exc.kind}) : {exc}')
                 if reset is not None:
                     reset()
+
+    def _patience(self, agent, write, voeu, level, strict, avoid, away):
+        """``AgentPool.patience`` when somebody else, ready and able, could take over from a slow agent; else None: it keeps
+        all its time. Neither a wish for free agents nor the independence of a control is given up for speed."""
+        known = self.pool.patience(agent, write=write)
+        if known is None or known[0] >= CALL_S:
+            return None
+        other = self.pool.select(level=level, write=write, exclude=(*away, agent.id), gratuit=voeu, **strict)
+        if (other is None or other.level < level or other.agent.id in avoid or self.pool.failing(other.agent.key, write=write) >= self.pool.STREAK
+                or voeu and _free_agent(agent) and not _free_agent(other.agent)):
+            return None
+        return known
+
+    def _attente(self, run_id, step, level, write):
+        """What exactly waits and what is already done, never told as a success."""
+        what = 'contrôle' if step['kind'] == 'review' else 'correction' if step['kind'] == 'correction' else 'étape' if write else 'lecture'
+        said = [f' En attente : {what} « {clip_title(step["title"], 80)} », qui demande le niveau {LEVELS[level]}.']
+        if step['kind'] == 'review':
+            run = self.runs.run(run_id)
+            tests = run['tests'] or {}
+            proven = tests.get('commit') == run['head_sha'] and tests.get('results') and all(
+                r['status'] == 'passed' for r in tests['results'])
+            said.append('Le travail écrit est conservé' + (' et ses tests réussissent' if proven else '')
+                        + ', mais il n’est ni contrôlé ni livré.')
+        return ' '.join(said)
 
     @staticmethod
     def _handover(failures, left, writing=True):

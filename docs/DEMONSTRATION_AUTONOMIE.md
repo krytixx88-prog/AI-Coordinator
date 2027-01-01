@@ -58,7 +58,7 @@ Réussite : les neuf critères prouvés sur la même exécution et tous les cont
 |---|---|---|
 | Q-A, Q-B | un accord enchaîne les missions annoncées | simulé, trois missions ; découpage par une vraie IA non constaté |
 | Q-C | départ de la suite, reprise après fermeture | simulé |
-| Q-D | relais sur quota, panne ou échec | relais réel Codex vers Claude le 28/12 ; lenteur non couverte |
+| Q-D | relais sur quota, panne ou échec | relais réel Codex vers Claude le 28/12 ; relais d’une IA lente simulé le 1er janvier |
 | Q-E | IA gratuites | cinq tâches bornées réelles avec OpenCode le 29/12 ; aucune mission livrée |
 | Q-F | reprise, correction, partie isolée | corrections réelles ; partie bloquée isolée simulée |
 | Q-G | tests et contrôle indépendant | réel sur des missions isolées |
