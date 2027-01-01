@@ -1550,3 +1550,22 @@ def test_source_gui_environment_is_a_candidate_and_frozen_gui_is_not(world, monk
     assert orchestrator.pythons(world.root)[0] == str(exe)
     monkeypatch.setattr(orchestrator.sys, 'frozen', True, raising=False)
     assert str(exe) not in orchestrator.pythons(world.root)
+
+
+def test_explicit_delivery_cannot_be_substituted_by_a_read_only_plan():
+    from orchestrator import Orchestrator
+    assert Orchestrator._explicit_realization('Corriger le fichier calc.py.')
+    assert not Orchestrator._explicit_realization('Analyser le projet, sans modifier de fichier.')
+    read = step(0, files=()) | {'changes_files': False}
+    Orchestrator._check_result_plan([read], 1, False)
+    with pytest.raises(AgentError, match='plan uniquement analytique'):
+        Orchestrator._check_result_plan([read], 1, True)
+
+
+def test_explicit_delivery_without_any_change_cannot_be_delivered_even_if_forced(world):
+    chain, run_id = world(Scripted('dev'), Scripted('reviewer'))
+    monkeypatch_idea = chain._framing
+    chain._framing = lambda fid: monkeypatch_idea(fid) | {'idea': 'Corriger le fichier calc.py.'}
+    run = world.runs.run(run_id)
+    assert run['head_sha'] == run['base_sha']
+    assert chain._deliver(run_id, {}, forced=True)[0] == 'attention'

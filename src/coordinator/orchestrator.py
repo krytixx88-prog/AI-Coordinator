@@ -3509,9 +3509,30 @@ class Orchestrator:
         return '\n\n--- DONNÉES ---\n' + json.dumps(
             {'cadrage': {k: payload[k] for k in keys if k in payload}, **more}, ensure_ascii=False)
 
+    @staticmethod
+    def _explicit_realization(idea):
+        """Only explicit delivery requests; do not infer write permission from a topic."""
+        first = re.split(r'[.!?\n](?:\s|$)', idea.strip(), maxsplit=1)[0].casefold()
+        if re.search(r"\b(?:sans modifier|sans modification|ne pas modifier|lecture seule|analyse uniquement)\b", first):
+            return False
+        return bool(re.search(r"(?:^|[:,;]\s*|\b(?:puis|et)\s+)(?:créer|crée|creer|livrer|livre|corriger|corrige|implémenter|implémente|modifier|modifie|rendre|ajouter|ajoute|développer|développe)\b", first))
+
+    def _needs_result(self, run):
+        return (any(step.get('changes_files') for step in (run.get('plan') or []))
+                or self._explicit_realization(self._framing(run['framing_id']).get('idea', '')))
+
+    @staticmethod
+    def _check_result_plan(steps, lots, required):
+        check_plan(steps, lots)
+        if required and not any(step['changes_files'] for step in steps):
+            raise AgentError('invalid', 'La demande de réalisation exige un résultat : plan uniquement analytique refusé.')
+
     def _plan(self, run_id, payload, repo, control):
         step = self._step(run_id, 'planning')
         lots, written = len(payload['lots']), framed_plan(payload)
+        required = self._explicit_realization(self._framing(self.runs.run(run_id)['framing_id']).get('idea', ''))
+        if written is not None and required and not any(step['changes_files'] for step in written):
+            written = None
         if written is not None:
             self.runs.save_plan(run_id, written)
             self.runs.update_step(step['id'], state='skipped', detail={
@@ -3536,7 +3557,7 @@ class Orchestrator:
             _, result = self._ask(run_id, step, PLAN_RULES + self._brief(
                 payload, demande=self._wish(self.runs.run(run_id)), referentiel=self._reference(run_id), **gratuites), repo, control,
                                   schema=PLAN_SCHEMA, coordinator=True, level=niveau,
-                                  check=lambda r: check_plan(r.data['steps'], lots))
+                                  check=lambda r: self._check_result_plan(r.data['steps'], lots, required))
             self.runs.save_plan(run_id, sorted(result.data['steps'], key=lambda s: s['lot']))
             self._reset(repo, self.runs.run(run_id)['head_sha'])
 
@@ -5123,9 +5144,16 @@ class Orchestrator:
     def _review(self, run_id, payload, control, *, other=False):
         """``other``: asked again after delivery, only of somebody who built none of it."""
         run = self.runs.run(run_id)
-        if not other and run['review'] is not None and run['review'].get('commit') == run['head_sha']:
+        if (not other and run['review'] is not None and run['review'].get('commit') == run['head_sha']
+                and not (run['head_sha'] == run['base_sha'] and self._needs_result(run))):
             return
         if run['head_sha'] == run['base_sha']:
+            if self._needs_result(run):
+                self.runs.update_run(run_id, review={'commit': run['head_sha'], 'verdict': 'changes',
+                    'issues': [], 'criteria': [], 'agent': '', 'independent': False,
+                    'summary': 'Réalisation non démontrée : aucun fichier modifié.'})
+                self.runs.update_step(self._step(run_id, 'review')['id'], state='completed')
+                return
             lecture = bool(run.get('plan')) and all(s.get('changes_files') is False for s in run['plan'])
             # Aucun diff n'est pas une preuve que les conclusions de lecture
             # répondent aux exigences. Ne pas inventer un contrôle ni une
@@ -5944,6 +5972,8 @@ class Orchestrator:
 
     def _deliver(self, run_id, payload, *, forced=False):
         run = self.runs.run(run_id)
+        if run['head_sha'] == run['base_sha'] and self._needs_result(run):
+            return 'attention', 'Réalisation non démontrée : aucun fichier modifié. Livraison refusée.'
         step = self._step(run_id, 'delivery')
         with self._running(step):
             self.runs.update_step(step['id'], agent='local')
