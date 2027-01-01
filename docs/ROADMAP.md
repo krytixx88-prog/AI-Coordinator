@@ -116,7 +116,7 @@ Une mission par ligne, dans le projet AI Coordinator, chacune livrable et vérif
 | S2d | opportunités et blocages résiduels suivis dans le registre (I1, I8) | S1 |
 | S3a | décision contestable sur preuve au cadrage (I2, I3) | S1 |
 | S3b | voies écartées conservées avec leur raison (I4) | S3a |
-| S4 (intégré le 29/12 ; gain non mesuré) | validations plus rapides à fiabilité égale, détail ci-dessous (I5–I7) | S1 |
+| S4 (intégré le 29/12 ; gain mesuré sur GitHub le 01/01/2027, à refaire sur le PC) | validations plus rapides à fiabilité égale, détail ci-dessous (I5–I7) | S1 |
 | S5 | D65 : fondations conservées après correction | S1 |
 | S6 | qualification sur un second projet, sans Git (I9, I10) | S1b à S4, installation |
 
@@ -128,11 +128,34 @@ Leviers : sélection des tests selon les fichiers touchés, groupes parallèles,
 
 Objectif : **5 minutes**, puis **2 minutes** seulement sans perte de fiabilité (non démontré). Comparaison sur les mêmes essais et la même version, trois passages, défauts semés tous détectés. Points de départ du 28 décembre, non comparables entre eux : 1 480 s dans l'application (vérification de S1, enceinte, série) ; 468 s hors enceinte, 996 fonctions d'essai, 30 groupes, 8 à la fois.
 
-**Comparaison série et parallèle : non mesuré** (28 décembre ; aucun commit, nombre de cœurs, mode d'enceinte ni durée à consigner). L'outil existe : `qualification/comparer.py`, essayé seulement sur un mini-projet (`qualification/test_comparer.py`). Sur un clone jetable, une enceinte par passage, il alterne trois passages série (`run_commands`) et trois passages parallèles (`groupes.run_groups`). Il exige les mêmes comptes et les mêmes échecs nommés, et note les essais instables. Il ajoute un passage de chaque mode avec 3 défauts semés dans le clone (`groupes.py`, `enclosure.py`, `qualification/suite.py`), qui doivent être détectés dans les deux modes. L'objectif de 5 minutes n'est dit « atteint » que si les trois passages parallèles durent chacun 300 s au plus et que la fiabilité est intacte. Commande, depuis la racine du dépôt (résumé dans `%USERPROFILE%\.ai-coordinator\qualification\comparaison-<date>\resume.json`) :
+**Comparaison série et parallèle : mesurée le 1er janvier 2027 sur les machines gratuites de GitHub, à refaire sur le PC.** Quatre cœurs, quatre groupes, 2 407 essais, commande de l'application, rc10 plus les corrections ci-dessous. Chaque passage est une enceinte ou une copie neuve ; trois passages par mode dans l'enceinte et six hors enceinte, puis un ou deux par mode avec trois défauts semés ; gain calculé sur les médianes.
+
+| Conditions | Série | Parallèle | Gain | Résultats identiques |
+|---|---|---|---|---|
+| Windows 11 ARM, dans l'enceinte | 311 à 316 s | 143 à 166 s | 2,1 fois | oui, identifiant par identifiant ; défauts tous vus |
+| Windows Server 2022, hors enceinte | 2 275 à 2 787 s | 1 406 à 1 727 s | 1,7 fois | un essai échouait en série seulement, corrigé ensuite (confirmation : 53164065671) ; défauts tous vus |
+
+Ce que ces chiffres ne disent pas :
+
+- **Dans l'enceinte, 747 essais sur 2 407 échouent sur cette machine.** Au moins une partie parce que Git n'y crée pas de dépôt (`unable to create directory for …/.git/HEAD`) : la durée est donc sous-estimée. Le PC peut se comporter autrement ; à vérifier.
+- **Objectif de 5 minutes : non atteint hors enceinte.** Les passages sous 300 s dans l'enceinte ne comptent pas, pour la raison ci-dessus. Sans répartition par durées connues, un groupe porte 1 382 à 1 694 s et un autre 564 à 719 s. Huit fichiers font les deux tiers du temps, et `test_enclosure.py` ou `test_reliability.py` dépassent seuls 300 s en série : ajouter des groupes ne suffira pas, il faut découper ou accélérer ces fichiers.
+- **La limite de 1 200 s par commande est dépassée dans les deux modes sur Windows Server.** Elle a été levée pour cette mesure seulement ; `comparer.py` la garde et conclurait « non mesuré » sur une machine aussi lente.
+- **Validation GitHub.** Huit machines au lieu de quatre : 12 minutes au lieu de 19, mêmes 2 504 essais, mêmes 2 échecs connus ([53163880111](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53163880111)). Une mesure de chaque. Les groupes vont de 82 à 642 s : une meilleure répartition gagnerait encore. Le réglage par défaut reste à quatre.
+
+**Ce que la mesure a fait trouver**, corrigé hors de `src/security/` :
+
+1. `addopts = -q` dans `pytest.ini` masquait les identifiants : depuis le 29 décembre (`3fa1533`), l'application ne lançait jamais ses propres essais en parallèle.
+2. Quatre noms d'essais ressemblaient à un secret et étaient masqués à la collecte : vérification dite incomplète, puis tout repris en série.
+3. `comparer.py` ne pouvait pas conclure : un défaut semé n'était couvert par aucun essai lancé, et l'enceinte ne pouvait pas écrire dans le dossier du passage en série (Python 3.12.4 et suivants).
+4. `EpisodeStore` laissait ses connexions au ramasse-miettes : le fichier était réécrit à un moment imprévisible. `test_truncated` échouait à chaque passage en série, jamais en parallèle.
+
+Reste, avec accord car dans `src/security/groupes.py` : lire les identifiants collectés sans dépendre du `-q` du projet ni du masquage, pour que les points 1 et 2 ne touchent aucun autre projet.
+
+Preuves : exécutions [53155220947](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53155220947), [53158911164](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53158911164) et [53164065671](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53164065671) ; banc temporaire dans l'historique (`d399957`, `4eeb2c8`). Sur le PC, depuis la racine du dépôt (résumé dans `%USERPROFILE%\.ai-coordinator\qualification\comparaison-<date>\resume.json`) :
 
     python qualification/comparer.py --commit <commit>
 
-Avec `AI_COORDINATOR_ENCEINTE=mxc`, les groupes refusent ce mode : la comparaison s'y conclut « non mesuré ». À surveiller : la vérification de S1 a pris 1 480 s, ce qui dépasse la limite de 1 200 s d'une seule commande. On ne sait pas encore combien en prend la seule commande pytest. Un passage qui atteint la limite est noté `timeout` et rend la comparaison non concluante, sans que la limite soit modifiée.
+Cet outil alterne trois passages de chaque mode, une enceinte par passage, puis un passage de chaque mode avec trois défauts semés dans le clone. L'objectif n'est dit « atteint » que si les trois passages parallèles durent chacun 300 s au plus et que la fiabilité est intacte. Avec `AI_COORDINATOR_ENCEINTE=mxc`, les groupes refusent ce mode : « non mesuré ».
 
 #### Preuves du 28 décembre au soir
 
