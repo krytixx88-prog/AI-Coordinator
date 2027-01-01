@@ -559,8 +559,9 @@ def document_tree(root, found):
             return (m[1] if m else None), cells[pick], details
 
         # Two passes so that a long list of loose items can never crowd out the identified objectives that follow it.
+        route_names = sorted(names('route'), key=lambda name: PurePosixPath(name).stem.casefold() != 'roadmap')
         for loose in (False, True):
-            for name in names('route'):
+            for name in route_names:
                 if IGNORED_DOCS.match(PurePosixPath(name).name):
                     continue                                   # a history is not the work to come
                 stack, aside = [], None                        # (level, node) of identified headings; history level
@@ -576,9 +577,14 @@ def document_tree(root, found):
                         continue                               # archive, history or state of another date
                     m = ITEM_ID.match(e['text'])
                     if e['kind'] == 'ligne':
-                        if PAST.search(_plain(e['text'])) or not e['cells'] or not e['cells'][0] and not any(e['cells']):
+                        if not e['cells'] or not e['cells'][0] and not any(e['cells']):
                             continue
                         first = ITEM_ID.match(e['cells'][0])
+                        # A canonical axis can cite historical evidence without becoming an archive.
+                        canonical_axis = bool(first and AXIS_ID.fullmatch(first[1]) and e['header']
+                                              and re.search(r'\baxe\b', _plain(e['header'][0])))
+                        if PAST.search(_plain(e['text'])) and (not canonical_axis or PAST.search(_plain(e['cells'][0]))):
+                            continue
                         if loose or not (first or number.fullmatch(e['cells'][0]) or words.search(e['cells'][0])
                                          and header_step.search(_plain(e['header'][0] if e['header'] else ''))):
                             continue

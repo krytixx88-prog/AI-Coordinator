@@ -229,3 +229,12 @@ def test_contract_is_phase_to_nodes_and_survives_a_json_cache(tmp_path):
     for n in walk(cached["route"]):
         for caption, text in n["lines"]:
             assert isinstance(caption, str) and isinstance(text, str)
+
+
+def test_canonical_axis_with_historical_evidence_stays_in_current_roadmap(tmp_path):
+    write(tmp_path, 'docs/ROADMAP.md', '# Route\n\n| Axe permanent | Situation | Reste |\n|---|---|---|\n| G1 Autonomie | En cours | Prouver |\n| G2 Pilotage | En cours | Mesurer |\n| G3 Mémoire | En cours | Vérifier |\n| G4 Qualité | Base historique testée | Qualifier la version actuelle |\n| G5 Qualification | 0/2 | Démontrer |\n')
+    write(tmp_path, 'TASKS.md', '# Travaux\n\n| Ordre | Travail | Condition |\n|---|---|---|\n| 1 | G1 : enchaîner des travaux | Prouver |\n| 2 | G3 : apprendre des corrections | Tester |\n')
+    route = document_tree(tmp_path, {'route':['TASKS.md', 'docs/ROADMAP.md']})['route']
+    assert route[0]['label'] == 'G1 Autonomie'
+    assert [n['label'][:2] for n in route[:5]] == ['G1','G2','G3','G4','G5']
+    assert all(n['state'] == DOC_STATE for n in route)
