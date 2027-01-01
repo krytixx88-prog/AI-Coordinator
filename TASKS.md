@@ -1,5 +1,13 @@
 # Suivi
 
+## Consolidation et qualification technique - 1er janvier 2027, 18 h 04
+
+- Code gelé `66fda466a63aa436c55c4d90a450c58f89108854` : 2 749 cas Windows identifiés un par un, 2 747 réussites, 0 échec/erreur et 2 exclusions attendues. Identité intégrale avec la collecte ; compteur agrégé XML non retenu. MXC natif : 77 réussites, 2 exclusions attendues, 0 échec. Ruff E9,F et Gitleaks sans alerte sur code exact.
+- Retrait d'accord préservé, cadrage borné des parties nommées, D65 conservation des lectures, protection des fichiers et action de nettoyage fictive : 7 Mio mis en quarantaine puis restaurés à l'identique, zéro suppression. Portable isolé fabriqué et démarrage vérifié.
+- **G5 : 0/2** démonstrations Q-A à Q-I complètes. FICSIT raccord mural 27/27 sur copie, non livré et non validé en jeu ; cadrages locaux multi-missions non aboutis, arrêts sûrs. Priorité FICSIT puis Skali après qualification. Aucun coût supplémentaire, aucune installation ni fusion distante.
+- Détails, preuves datées et réserves dans [VALIDATION_V1](docs/VALIDATION_V1.md).
+
+
 ## Consolidation et qualification technique — 1er janvier 2027, 15 h 26
 
 - Candidat code isolé `cd95891b2a690267081247d8179272e8612ff9b8` : 2 711 entrées JUnit : 2 709 réussites, 0 échec, 0 erreur, 2 exclusions attendues (liens symboliques, privilège Win11 absent), 1 888,058 s, sortie 0. Révision exacte cd95891. Le candidat df34067 précédent : 2 707 réussites et 2 exclusions, 1 900,139 s, sortie 0.
