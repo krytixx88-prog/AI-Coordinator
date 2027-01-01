@@ -259,6 +259,8 @@ PAST = re.compile(r'\b(?:historiqu\w*|archiv\w*|ancien\w*|obsolete\w*|deprecie\w
                   r'|\b(?:etat|situation|bilan|point|statut)\b.*\b(?:au|du|en)\s+\d|\b\d{4}-\d{2}-\d{2}\b'
                   r'|\b\d{1,2}/\d{1,2}/\d{2,4}\b')
 AXIS_ID = re.compile(r'[A-Z]{1,3}\d{1,2}')
+DEFERRED = re.compile(r'\b(?:differ\w*|suspendu\w*|reporte\w*|plus tard|a ne pas refaire|hors perimetre)\b')
+SELF_DEFERRED = re.compile(r'(?:reste|restent|demeure|est|sont)\s+(?:\w+\s+)?(?:suspendu|reporte|differe)')
 IGNORED_DOCS = re.compile(r'^(changelog|history|historique|news)\b', re.I)
 CRITERIA = {'exigences': re.compile(r'exigence|requirement|besoin|fonctionnalit|feature|contrainte|perimetre|scope|'
                                     r'cas d.usage|user stor|critere'),
@@ -514,9 +516,15 @@ def document_tree(root, found):
                 ident = cut
             return None
 
-        def add(name, e, ident, label, details, into):
+        def add(name, e, ident, label, details, into, step=False):
             sources = f"{name}:{e['line']}"
-            if ident in by_id:                       # the same objective repeated elsewhere: one node, more sources
+            if step and ident in by_id:              # a list step repeating an identifier: its own node, under it
+                made = node('route', name, e['line'], label, *details, truncated=document(name)[1])
+                by_id[ident]['children'].append(made)
+                return made
+            if step and '/' in ident and all(AXIS_ID.fullmatch(p) for p in ident.split('/')):
+                details = [*details, ('Axes cités', ', '.join(ident.split('/')))]
+            if ident in by_id:                     # the same objective repeated elsewhere: one node, more sources
                 current = by_id[ident]
                 at = next(i for i, (c, _) in enumerate(current['lines']) if c == 'Sources')
                 current['lines'][at] = ('Sources', current['lines'][at][1] + ' ; ' + sources)
@@ -571,11 +579,13 @@ def document_tree(root, found):
                     if e['kind'] == 'titre':
                         if aside is not None and e['level'] <= aside:
                             aside = None
-                        if aside is None and PAST.search(_plain(e['text'])):
+                        if aside is None and (PAST.search(_plain(e['text'])) or DEFERRED.search(_plain(e['text']))):
                             aside = e['level']
                     if aside is not None or (e['kind'] != 'titre' and PAST.search(_plain(e['lead']))):
                         continue                               # archive, history or state of another date
                     m = ITEM_ID.match(e['text'])
+                    if m and e['kind'] in ('item', 'titre') and SELF_DEFERRED.match(_plain(m[2])):
+                        continue                               # "M19 reste suspendue" is not work to do
                     if e['kind'] == 'ligne':
                         if not e['cells'] or not e['cells'][0] and not any(e['cells']):
                             continue
@@ -612,7 +622,7 @@ def document_tree(root, found):
                             continue
                         details = [('Marque dans le document', box)]
                         if m:
-                            add(name, e, m[1], e['text'], details, parent['children'] if parent else top)
+                            add(name, e, m[1], e['text'], details, parent['children'] if parent else top, step=True)
                         else:
                             made = node('route', name, e['line'], e['text'], *details, truncated=document(name)[1])
                             (parent['children'] if parent else top).append(made)

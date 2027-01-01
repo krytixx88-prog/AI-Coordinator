@@ -86,6 +86,39 @@ def test_five_real_axes_keep_only_the_state_the_document_wrote(tmp_path):
     assert not any("validé" in json.dumps(n["lines"], ensure_ascii=False).lower() for n in walk(route))
 
 
+def test_roadmap_steps_stay_distinct_under_their_axis_and_deferred_work_is_not_route(tmp_path):
+    text = ("# Feuille de route\n\n## Axes\n\n| Axe permanent | Objet |\n|---|---|\n"
+            + "".join(f"| **G{i}** Axe | Objet {i} |\n" for i in range(1, 6)) +
+            "\n## Ordre de travail à suivre\n\n"
+            "1. **G1/G2 — Relier le pilotage** : objectif un.\n2. **G1 — Autonomie mesurée** : objectif deux.\n"
+            "3. **G3 — Mémoire réutilisée** : objectif trois.\n4. **G2/G4 — Qualité du pilotage** : objectif quatre.\n"
+            "5. **G5 — Qualification finale** : objectif cinq.\n\n"
+            "## À ne pas refaire ou à différer\n\n- M19 reste suspendue jusqu'à nouvel ordre.\n- Refondre l'écran plus tard\n\n"
+            "## Prochaines étapes\n\n- Relire la documentation\n")
+    write(tmp_path, "docs/ROADMAP.md", text)
+    source = lambda word: f"docs/ROADMAP.md:{next(i for i, l in enumerate(text.split(chr(10)), 1) if word in l)}"
+    route = document_tree(tmp_path, {"route": ["docs/ROADMAP.md"]})["route"]
+    axes, rest = route[:5], route[5:]
+    g1, g2, g3, g4, g5 = axes
+    assert [n["label"][:2] for n in axes] == ["G1", "G2", "G3", "G4", "G5"]
+    assert all(("Rôle", "Axe principal") in n["lines"] for n in axes)
+    steps = [(a, c) for a in axes for c in a["children"]]
+    assert [c["label"][:5] for _, c in steps if c["label"].startswith("G1/G2")] == ["G1/G2"]
+    by_source = sorted(steps, key=lambda s: int(lines(s[1])["Sources"].rsplit(":", 1)[1]))
+    assert [c["label"].split(" —")[0] for _, c in by_source] == ["G1/G2", "G1", "G3", "G2/G4", "G5"]
+    assert [a["label"][:2] for a, _ in by_source] == ["G1", "G1", "G3", "G2", "G5"]
+    assert len({c["id"] for _, c in steps}) == 5
+    for word, (_, c) in zip(("G1/G2 —", "G1 —", "G3 —", "G2/G4 —", "G5 —"), by_source):
+        assert lines(c)["Sources"] == source(word)
+    assert lines(by_source[0][1])["Axes cités"] == "G1, G2" and lines(by_source[3][1])["Axes cités"] == "G2, G4"
+    assert all("Axes cités" not in lines(c) for _, c in (by_source[1], by_source[2], by_source[4]))
+    for axis in axes:                                       # an axis keeps only its own lines
+        assert "Autre intitulé" not in lines(axis) and ";" not in lines(axis)["Sources"]
+    assert [n["label"] for n in rest] == ["Relire la documentation"]
+    assert not any(n["label"].startswith("M19") or "Refondre" in n["label"] for n in walk(route))
+    assert all(n["state"] == DOC_STATE and n["tone"] == "none" and not n["runs"] for n in walk(route))
+
+
 def test_numbered_table_rows_use_the_business_column_and_keep_the_number_as_order(tmp_path):
     write(tmp_path, "ROADMAP.md", "# Route\n\n| # | Intitulé | Statut |\n|---|---|---|\n| 0 | Cadrer le besoin | fait |\n"
                                   "| 1 | Brancher la facturation | |\n| 2 | | |\n| 3 | 12 | |\n")
