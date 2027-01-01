@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QInputDialog,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -84,6 +85,7 @@ class ReferenceTree(QTreeWidget):
         dernières étapes. Vérifié par une mission, déclaré par vos documents et intégré avec réserves acceptées ne
         s'additionnent jamais ; chaque compte est dit, même nul, comme dans le résumé de Structure."""
         from method import ACCEPTE, ITEM_STATES, PAST, plural
+        from workspace import DOC_STATE
 
         feuilles, pile = [], [c for c in node["children"] if not c["id"] in node["runs"]]
         while pile:
@@ -92,13 +94,19 @@ class ReferenceTree(QTreeWidget):
             pile += sous
             if not sous:
                 feuilles.append(child)
+        # A document clue is not a step or a verification. Keep it separate
+        # even when the parent contains both approved work and source milestones.
+        reperes = [c for c in feuilles if c["state"] == DOC_STATE or source_documentaire(c)]
+        feuilles = [c for c in feuilles if c["state"] != DOC_STATE and not source_documentaire(c)]
+        documentaire = plural(len(reperes), "rep\u00e8re documentaire") if reperes else ""
         if not feuilles:
-            return "mission liée"
+            return documentaire or "mission li\u00e9e"
         compte = lambda etat: sum(c["state"] == etat for c in feuilles)  # noqa: E731
         verifiees, declarees = compte(ITEM_STATES["terminé"][0]), compte(ITEM_STATES[PAST][0])
         reserves = compte(ITEM_STATES[ACCEPTE][0])
         return (f"{plural(len(feuilles), 'étape')} : {verifiees} vérifiée{'s' * (verifiees > 1)}, "
-                f"{declarees} déclarée{'s' * (declarees > 1)}, {reserves} avec réserves")
+                f"{declarees} déclarée{'s' * (declarees > 1)}, {reserves} avec réserves"
+                + (f" \u00b7 {documentaire} hors avancement" if documentaire else ""))
 
     def drawRow(self, painter, option, index) -> None:  # type: ignore[override]
         item = self.itemFromIndex(index)
@@ -367,6 +375,7 @@ class StructureView(QWidget):
         self._nodes: list[dict] | None = None
         self._parts = None
         self._project = None
+        self._idea_scope = None
         self._known_open = None
         self._next_id = None
         self._couverture = "indisponible"
@@ -538,6 +547,7 @@ class StructureView(QWidget):
         previous_lifecycle = getattr(self, "_lifecycle_state", "active")
         self._lifecycle_state = getattr(project, "lifecycle_state", "active")
         closed = self._lifecycle_state != "active"
+        self._idea_scope = (project.project_id, project.root_path) if project and data is not None and not closed else None
         self.add_idea_btn.setVisible(not closed)
         kind_label = " · " + PROJECT_KINDS[kind] if kind in PROJECT_PHASE_LABELS else ""
         self.title.setText(f"{'Projet terminé (déclaré)' if closed else 'Projet actif'} · {project.name}{kind_label}" if project else "Aucun projet actif")
@@ -743,12 +753,19 @@ class StructureView(QWidget):
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])
         changed = project.project_id != self._project or previous_lifecycle != self._lifecycle_state
+        # A document hierarchy can be present alongside approved work. On entry,
+        # show the whole roadmap, not a workflow-only filter concealing its axes.
+        def contient_axes(nodes):
+            return any(c["id"] == "route:documents" for n in nodes or ()
+                       if n["id"] == "route" for c in n["children"])
+        axes_documentaires = contient_axes(data["nodes"])
+        axes_a_ouvrir = axes_documentaires and (changed or not contient_axes(self._nodes))
         ouverture_connue = bool(av.get("ouvertes"))
         devenue_actionnable = ouverture_connue and not self._known_open
         self._known_open = ouverture_connue
-        if changed or devenue_actionnable:
+        if changed or devenue_actionnable or axes_a_ouvrir:
             self.work_filter.blockSignals(True)
-            cible = "remaining" if av.get("ouvertes") else "all"
+            cible = "remaining" if av.get("ouvertes") and not axes_documentaires else "all"
             self.work_filter.setCurrentIndex(self.work_filter.findData(cible))
             self.work_filter.blockSignals(False)
         if data["nodes"] == self._nodes and not changed:
@@ -766,7 +783,8 @@ class StructureView(QWidget):
             self.tree.addTopLevelItem(self._item(node))
         for item in self._items():
             node = self._node(item)
-            item.setExpanded(node["id"] in opened or (changed and node["id"] == "developpement"))
+            item.setExpanded(node["id"] in opened or (changed and node["id"] == "developpement")
+                             or (axes_a_ouvrir and node["id"] in ("route", "route:documents")))
             if node["id"] == current:
                 self.tree.setCurrentItem(item)
         if self.tree.currentItem() is None:
@@ -944,12 +962,23 @@ class StructureView(QWidget):
         self._expand_text()
 
     def _ajouter_idee(self, node=None) -> None:
-        if not self._project or getattr(self, "_lifecycle_state", "active") != "active":
+        scope = self._idea_scope
+        if scope is None:
             return
         cible = f"{node['label']} — {node['state']}" if node else "le projet actif"
         texte, ok = QInputDialog.getMultiLineText(
             self, "Ajouter une idée", f"Votre idée pour {cible} :")
         if not ok or not texte.strip():
+            return
+        if scope != self._idea_scope:
+            # A modal dialog processes UI events. The active project may have
+            # changed meanwhile, so never send a draft to the new project's flow.
+            avertissement = QMessageBox(self)
+            avertissement.setWindowTitle("Projet modifi\u00e9 pendant la saisie")
+            avertissement.setIcon(QMessageBox.Icon.Warning)
+            avertissement.setText("Le projet a chang\u00e9. Aucune id\u00e9e n'a \u00e9t\u00e9 envoy\u00e9e. Revenez au projet d'origine pour la proposer.")
+            avertissement.setDetailedText(texte)
+            avertissement.exec()
             return
         contexte = (f"Élément du référentiel {node['id']} : {node['label']} ({node['state']})."
                     if node else "Projet actif : déterminer le rattachement le plus pertinent dans le référentiel.")
