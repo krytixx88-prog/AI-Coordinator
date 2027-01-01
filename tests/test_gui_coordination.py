@@ -1019,7 +1019,8 @@ class CoordinationGuiTests(unittest.TestCase):
         view.commandes_edit.setText("")
         view.confirmer_btn.click()
         run_id = self.win.missions_view._run_id
-        self.attendre(lambda: not self.vm.coordination.executing(run_id))
+        # Mission entière : 30 à 38 s sur Windows Server, trop près de l'attente habituelle de 40 s.
+        self.attendre(lambda: not self.vm.coordination.executing(run_id), 120)
         framing = view._conversation()[-1]
         self.assertIn("Réponse : Garder le nom.", framing["reason"])
         self.assertIn("Garder le nom", " ".join(self.vm.coordination.engine._framing(framing["id"])["payload"]["decisions"]))

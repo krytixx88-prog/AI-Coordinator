@@ -8,7 +8,9 @@ Constat mesuré : `python -m pytest -q`, la commande de `test.bat`, s'arrête av
 
 Demande à saisir telle quelle, projet FICSIT AI, case « Enchaîner aussi les missions suivantes annoncées » cochée :
 
-> La commande `python -m pytest -q` de FICSIT AI s'arrête avant le premier test. Rends la suite complète de nouveau utilisable sans supprimer ni désactiver aucun test. Ajoute ensuite un contrôle automatique qui empêche ce problème de revenir et qui signale tout chemin de fichier cité dans la documentation active mais absent du dépôt. Termine en corrigeant la documentation et TASKS.md pour qu'ils décrivent l'état réel. Découpe toi-même ce travail en missions successives, chacune livrable et vérifiable seule. Utilise uniquement des IA gratuites.
+> La commande `python -m pytest -q` de FICSIT AI s'arrête avant le premier test. Rends la suite complète de nouveau utilisable sans supprimer ni désactiver aucun test. Ajoute ensuite un contrôle automatique qui empêche ce problème de revenir et qui signale tout chemin de fichier cité dans la documentation active mais absent du dépôt. Termine en corrigeant la documentation et TASKS.md pour qu'ils décrivent l'état réel. Découpe toi-même ce travail en missions successives, chacune livrable et vérifiable seule.
+
+La demande n'impose pas d'IA gratuite. Ce cadrage est classé au niveau avancé, qu'aucune IA gratuite n'a : avec cette exigence, l'application refuserait avant tout appel. Claude ou Codex cadre donc l'objectif, et Q-E se prouve sur une mission suivante. Sans eux, seule une mission dont tous les lots sont « simple » et testés peut être livrée, avec deux IA gratuites distinctes : OpenCode est nécessaire en plus d'Ollama.
 
 Aucune action dans le jeu, aucune modification du mod. L'existant à ne pas refaire à l'aveugle : la branche `ai-coordinator/31111c0a`, non intégrée, contient déjà un contrôle des chemins.
 
@@ -32,13 +34,14 @@ Contrôles tenus hors de la demande : les 6 cas réussissent, aucun cas réussi 
 
 ## Déroulement
 
-1. Installer la version qui contient l'enchaînement, relever son commit, vérifier l'isolation et lancer Ollama.
+1. Installer la version qui contient l'enchaînement, relever son commit, vérifier l'isolation lancer Ollama et vérifier qu'OpenCode répond.
 2. Relever l'état de FICSIT AI (branche, commit, fichiers modifiés) et le quota affiché de chaque IA.
 3. Saisir la demande, répondre aux questions éventuelles, cocher la case, confirmer. Noter l'heure : ce sont les seuls gestes prévus (Q-H).
 4. Fermer l'application pendant la deuxième mission, puis la rouvrir sans rien cliquer (Q-C).
 5. Arrêter Ollama pendant une étape qu'il exécute, puis le relancer (Q-D et Q-F). Incident **provoqué**, à consigner comme tel. Un quota ou une panne réels le remplacent.
-6. Lire le relevé, qui n'écrit rien et n'appelle aucune IA : `python qualification/demonstration.py "%LOCALAPPDATA%\AI-Coordinator-GUI"`.
-7. Appliquer les contrôles ci-dessus, compléter les gestes et consigner le tout dans [VALIDATION_V1](VALIDATION_V1.md).
+6. Une fois l'objectif cadré, rendre Claude et Codex indisponibles pendant au moins une mission suivante entière, cadrage compris, puis les rétablir (Q-E). Incident **provoqué**, à consigner comme tel.
+7. Lire le relevé, qui n'écrit rien et n'appelle aucune IA : `python qualification/demonstration.py "%LOCALAPPDATA%\AI-Coordinator-GUI"`.
+8. Appliquer les contrôles ci-dessus, compléter les gestes et consigner le tout dans [VALIDATION_V1](VALIDATION_V1.md).
 
 Réussite : les neuf critères prouvés sur la même exécution et tous les contrôles satisfaits. Le relevé écrit « à constater » pour Q-H, et pour Q-I si une IA ne donne pas son coût : ces deux lignes se complètent à la main. Un critère manquant laisse la démonstration non réussie ; il n'est pas compensé par les autres.
 
