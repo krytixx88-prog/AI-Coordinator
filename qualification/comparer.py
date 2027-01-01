@@ -50,9 +50,10 @@ DEFAUTS = (
      'avant': "os.path.normcase(os.path.abspath(self.own / 'temp')) + os.sep)",
      'apres': "os.path.normcase(os.path.abspath(self.own / 'temp')))",
      'essais': ['tests/test_groupes.py::test_a_command_temp_folder_stays_inside_the_enclosure']},
-    {'nom': 'répartition de la qualification', 'fichier': 'qualification/suite.py',
-     'avant': 'group = loads.index(min(loads))', 'apres': 'group = loads.index(max(loads))',
-     'essais': ['qualification/test_suite.py::test_order_independent_of_wall_clock']},
+    # Couvert par tests/ : la commande de l'application ne lance pas les essais de qualification/.
+    {'nom': 'rôle d’un document de référence', 'fichier': 'src/audit/audit_priority.py',
+     'avant': "'governance', 'candidate project reference'", 'apres': "'documentation', 'candidate project reference'",
+     'essais': ['tests/test_audit_priority.py::PriorityTests::test_windows_paths_and_case']},
 )
 
 

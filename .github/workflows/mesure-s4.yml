@@ -1,0 +1,34 @@
+name: Mesure S4 (temporaire)
+on:
+  push:
+    branches: [claude/project-thread-b2rrwx]
+    paths: ['.github/workflows/mesure-s4.yml', 'qualification/mesure_ci.py']
+permissions:
+  contents: read
+env:
+  COMMIT: 9bf6e16fa59a53536a5ac58c2ed834afd0b00c45
+jobs:
+  essai:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: windows-2022, enceinte: libre}
+          - {image: windows-11-arm, enceinte: enceinte}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          git config --global user.name "AI Coordinator CI"
+          git config --global user.email "ci@example.invalid"
+          python -m pip install -q -r requirements-gui.txt pytest
+      - run: python qualification/mesure_ci.py parallele ${{ matrix.enceinte }} 0 --commit $env:COMMIT --essai
+        shell: pwsh
+      - run: python qualification/mesure_ci.py serie ${{ matrix.enceinte }} 0 --commit $env:COMMIT --essai
+        shell: pwsh
