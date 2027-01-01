@@ -12,7 +12,7 @@ l'historique, pas l'état courant. Candidat code `0d1086817b984b400afb59f5a750f6
 | Pilotage, ergonomie et cycle de vie | 220 contrôles ciblés des repères ; captures réelles Projet/Structure sur copie FICSIT, sources/lignes et prochaine action visibles avant cadrage, sans faux pourcentage. Cycle de vie réel déjà éprouvé sur profil fictif. | Cadrage à confirmer ; recette utilisateur complète et installation non effectuées. |
 | IA locale et gratuite | Ollama qualifié sur cinq capacités bornées ; TDD réel Qwen : 11,45 s, 4 tests et 56 vérifications d'oracle. DeepSeek gratuit : contrôle de défauts semés et réels sur bancs bornés. | Aucun contrôleur qualifié avancé ; pas d'assouplissement pour travail complexe/sensible. |
 | Reprise documentaire locale | Sur copie FICSIT : 327 éléments repérés, 24 hors budget, douze appels Qwen 9B en deux séances, trois troncatures, neuf réponses valides persistées (quatre reprises sans répétition, cinq nouvelles). Coût additionnel nul. | Suspension volontaire au plafond de six appels par séance ; cadrage complet non obtenu, aucune mission créée. |
-| Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. Mission raccord mural suspendue avant appel IA (environnement incomplet), correctif de sélection qualifié ; reprise à démontrer. |
+| Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. Mission raccord mural : reprise après commit et relais prouvés, mais 12/26 échecs après deux corrections ; livraison suspendue. |
 | Qualité des tests | Contre-épreuves réelles de trois défauts sur la caisse : 2/3 détectés, puis 3/3 après ajout d'un test Unicode sur une copie d'oracle. | Preuve bornée ; aucune livraison automatique de la caisse. |
 | Opération PC | Diagnostic réel en lecture seule : 16 domaines, 48 constats, 3 analyses bloquées. | Résultat partiel, aucun nettoyage réel. |
 | Propreté de livraison | Arbre Git propre, diff --check réussi, 325 chemins suivis ; Gitleaks 8.30.1 : 196 commits (fusions incluses) et arbre suivi, zéro résultat. G3 (PR 6) et S4 (PR 7) déjà ancêtres. | Aucun push ni fusion ; vérification du lot sortant final encore requise. |
@@ -22,7 +22,7 @@ FICSIT AI et Skàli de référence restent intacts. Les preuves historiques
 c446fd8 (2479 réussites, 2 exclusions, 9 sous-tests, 1527,03 s),
 46fbfe1 (2455 réussites), 106eb83 (2449 réussites), et 9f0f0d7
 (2573 réussites, 2 exclusions) restent acquises pour leurs révisions.
-Le portable du code 2dfa23a démarre sur profil fictif (0,95 s, trois bases
+Le portable du code 0d10868 démarre sur profil fictif (0,94 s, trois bases
 intègres, moteur MXC identique) ; la reprise du point documentaire est
 prouvée, mais la livraison autonome de développement reste à éprouver. La décision P0 de la PR 5
 est restituée sans changement de code dans INTELLIGENCE_ADAPTATIVE_POST_V1.md.
@@ -1393,3 +1393,42 @@ et `.local/recette-globale-0d10868-sequentielle/{gate.txt,pytest.log,junit.xml,e
 Reprise de la mission avec environnement de recette qualifié restante,
 avec oracle indépendant et sans contourner l'échec initial ni les
 protections. Pas de preuve de livraison autonome complexe.
+
+### Portable et mission réelle avec interruption contrôlée (01/01/2027 11 h 01)
+
+Portable fabriqué avec le code exact 0d10868 : SHA256 exécutable
+4fd73d4009c9518f2030804a96949652f14d9042fb96c205cfacf8b55b16073e,
+251 fichiers, MXC identique, tableau de bord en 0,94 s, trois bases
+SQLite intègres, profil fictif et zéro mission. Terminaison par le banc,
+pas une validation de fermeture normale ni une installation.
+`.local/fabrication-0d10868/essai-portable/rapport.json`.
+
+Nouvelle mission isolée (FICSIT code 46214a8, aucun test préexistant
+modifié), cadrage explicite fourni au banc, interpréteur FICSIT qualifié
+fourni dans la commande de tests. Oracle indépendant inchangé : 5 échecs
+et 3 réussites avant développement. Les 18 tests existants sont verts
+avant développement. Premier appel Qwen3.5:9B WRITE : 41,64 s, coût nul,
+commit 3bd035566ac93d5c2ddb10e2537145495d727d8a, seul raccord_mural.py
+modifié. Suspension contrôlée après commit, service fermé et rouvert,
+même mission et même commit repris. Les quatre écritures suivantes
+correspondent à deux tentatives de correction et au relais vers
+Qwen2.5-coder:7b ; pas une preuve d'absence de répétition sémantique.
+
+Résultat : la première modification a inventé un attribut sur un tuple,
+puis les deux corrections ont conservé l'hypothèse fausse. 5 appels IA
+locaux, aucun coût supplémentaire. 4 tests existants échouent par
+AttributeError ; oracle final avec tests existants : 14/26 réussites,
+12 échecs, 0 erreur. La livraison reste suspendue, aucun changement
+intégré, original, copie source, référence et oracle préservés.
+La reprise de commit et les garde-fous sont prouvés ; la correction
+autonome de ce défaut ne l'est pas. Informations de pilotage enregistrées
+par le service, sans recette visuelle nouvelle. Preuves sur banc local
+Recette-FICSIT-OrientationMural-Suite-20270101 : etat-mission.json,
+preuve-mission.json, pilotage-mission.json, journal-mission.jsonl,
+baseline.xml, oracle-final.xml.
+
+Prochaine correction AI Coordinator : ancrer les instructions locales
+dans les types et signatures effectivement déclarés (notamment lors de
+la modification d'un fichier existant), réduire les diagnostics
+redondants sans effacer les preuves, vérifier par une contre-épreuve
+réelle. Ne pas augmenter arbitrairement le nombre de relances.
