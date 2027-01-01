@@ -647,13 +647,8 @@ class ScopingView(QWidget):
         dedans.addWidget(_text("\n".join(f"{n}.  {sans_balises(v)}" if n <= min(4, len(titles)) else f"•  {sans_balises(v)}"
                                          for n, v in enumerate(travail(payload, titles), 1))))
         column.addWidget(prevu)
-        column.addWidget(
-            aide_pedagogique(
-                "Exécution isolée et réversible",
-                "Le coordinateur a analysé le projet en lecture seule. Au lancement, une branche dédiée est créée : vos fichiers actuels et la branche principale restent intacts.",
-                memoire=self._aides,
-            )
-        )
+        if lots:
+            column.addWidget(aide_pedagogique("Exécution isolée", "Les modifications sont réalisées sur une branche dédiée.", memoire=self._aides))
         risks = payload.get("risks") or []
         if risks and lots:
             cadre_rk, dedans_rk = self._cadre("warning")

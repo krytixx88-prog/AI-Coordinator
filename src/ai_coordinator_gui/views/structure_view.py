@@ -737,10 +737,8 @@ class StructureView(QWidget):
             self._notice(f"{plural(n, 'élément')} à actualiser : document source modifié, dernier état connu conservé.",
                          "Actualiser", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
         elif data.get("manquent"):
-            self._notice(f"{plural(data['manquent'], 'section')} de vos documents fondateurs "
-                         + ("ne sont citées" if data["manquent"] > 1 else "n'est citée") + " par aucun élément : vision, exigences "
-                         "ou architecture. La liste est dans chaque rubrique.",
-                         "Compléter", lambda: self.action_requested.emit("reprise", ""), tone="status_wait")
+            self._notice("Couverture documentaire partielle. Ce ne sont pas des travaux à réaliser.",
+                         "Voir les sources", self._voir_couverture)
         else:
             self.notice.hide()
         self.reference_btn.setVisible(not data["empty"])
@@ -837,6 +835,10 @@ class StructureView(QWidget):
                 bouton.clicked.connect(lambda _checked=False, cle=x["cle"], r=retirer: self.lecon_toggled.emit(cle, r))
                 line.addWidget(bouton, 0, Qt.AlignmentFlag.AlignTop)
             body.addWidget(row)
+
+    def _voir_couverture(self) -> None:
+        self.proof_details.set_expanded(True)
+        self.page_scroll.ensureWidgetVisible(self.proof_details)
 
     def _voir_ecarts(self) -> None:
         """Examine les preuves ; ne cree aucune demande ni appel IA."""
