@@ -44,6 +44,7 @@ class ObjectifsMixin:
 
     def _init_objectifs(self) -> None:
         self._arret_suite = threading.Event()
+        self._accord_lock = threading.RLock()  # retrait et création d’une suite se départagent au dernier moment
         self._fil_suite: threading.Thread | None = None
 
     # ------------------------------------------------------------- accord
@@ -112,7 +113,7 @@ class ObjectifsMixin:
 
         def noter(tools: dict) -> dict:
             objectif = tools["objectif"]
-            if objectif.get("fin") and not change.get("fin"):
+            if objectif.get("retire") or objectif.get("fin") and not change.get("fin"):
                 return tools
             ecrit.append(True)
             return tools | {"objectif": {**objectif, "dit": dit, **change}}
@@ -140,10 +141,12 @@ class ObjectifsMixin:
 
     def arreter_suite(self, run_id: str) -> None:
         """Retire l'accord : la mission affichée n'est pas touchée, aucune autre ne partira d'elle."""
-        if not self.suite_en_attente(self.runs.run(run_id)):
-            raise ValueError("Aucune mission suivante n'est prévue.")
-        self._arret_suite.set()
-        self._note_objectif(run_id, "Vous avez arrêté l'enchaînement : les missions suivantes ne partiront pas.", fin=True)
+        with self._accord_lock:
+            if not self.suite_en_attente(self.runs.run(run_id)):
+                raise ValueError("Aucune mission suivante n'est prévue depuis cette mission ; elle a pu être lancée entre-temps.")
+            self._arret_suite.set()
+            self._note_objectif(run_id, "Vous avez arrêté l'enchaînement : les missions suivantes ne partiront pas.",
+                                fin=True, retire=True)
 
     # -------------------------------------------------- travail de fond
 

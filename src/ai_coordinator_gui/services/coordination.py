@@ -1081,24 +1081,37 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         if rows[framing_id]["decision"] is None:
             if not rows[framing_id]["payload"]["lots"]:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
-            self.store.decide_framing(framing_id, "approved", "Utilisateur",
-                                      f"Couvert par votre accord sur l'objectif (cadrage {accord})" if accord else
-                                      "Confirmé dans l'interface", self.choices(framing_id))
+            if not accord:  # automatic approval is recorded only at the protected launch boundary
+                self.store.decide_framing(framing_id, "approved", "Utilisateur",
+                                          "Confirmé dans l'interface", self.choices(framing_id))
         elif rows[framing_id]["decision"] != "approved":
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         self.refresh_history(root)
-        tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"], root)
+        if not accord:
+            tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"], root)
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
-        suite = self._poursuivre(project_id, framing_id, tools)
-        if accord and suite is None:      # retiré pendant la préparation
-            raise ValueError(retire)
-        if enchainer:
-            self._accorder(next(f for f in self.store.framings(project_id) if f["id"] == framing_id), tools)
-        run_id = self.engine.create(framing_id, root, parsed, tools)
-        if suite is not None:
-            self._note_objectif(suite["id"], "Mission suivante lancée.", fin=True, suivie=run_id, journal=False)
+        # No successful withdrawal can fall between the last check and the recorded successor.
+        # Do not hold this lock during the preceding document/tool preparation.
+        with self._accord_lock:
+            suite = self._poursuivre(project_id, framing_id, tools)
+            if accord:
+                repris = self._objectif_repris(project_id, framing_id)
+                if suite is None or repris is None or repris[0]["id"] != suite["id"] or repris[1]["accord"] != accord:
+                    raise ValueError(retire)
+                current = next(f for f in self.store.framings(project_id) if f["id"] == framing_id)
+                if current["decision"] is None:
+                    self.store.decide_framing(framing_id, "approved", "Utilisateur",
+                                              f"Couvert par votre accord sur l'objectif (cadrage {accord})", self.choices(framing_id))
+                elif current["decision"] != "approved":
+                    raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
+                tools["reference"] = self._mission_reference(project_id, current["payload"], root)
+            if enchainer:
+                self._accorder(next(f for f in self.store.framings(project_id) if f["id"] == framing_id), tools)
+            run_id = self.engine.create(framing_id, root, parsed, tools)
+            if suite is not None:
+                self._note_objectif(suite["id"], "Mission suivante lancée.", fin=True, suivie=run_id, journal=False)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
             self.runs.event(run_id, f"Au départ de la mission, {distant[1]}. Elle part de la version de ce PC.")
