@@ -1505,3 +1505,8 @@ dans les types et signatures effectivement déclarés (notamment lors de
 la modification d'un fichier existant), réduire les diagnostics
 redondants sans effacer les preuves, vérifier par une contre-épreuve
 réelle. Ne pas augmenter arbitrairement le nombre de relances.
+
+
+## Preuve historique UX - Windows 140, 31 décembre 2026
+
+**Recontrôle Windows nº140 sur 0af0741** ([rapport](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/52949461687)) : 134/134 cas, couverture exacte des identifiants, zéro échec/erreur/ignoré, 3 fichiers (test_catalogue_policy, test_gui_coordination, test_controle_final). Les trois échecs de nº139 et les deux nouveaux témoins font partie de la sélection ; tous réussissent. Les autres résultats de nº139 (419/422 réussis) constituent les preuves de la révision précédente ; ne pas assimiler le ciblage à une suite complète du candidat final. Revue technique UX clôturée pour l'essai sur profil vierge isolé de l'utilisateur, anciennes données conservées ; qualification réelle Windows, MXC et acceptation utilisateur encore à faire. Aucune fusion dans developpement ni modification de G3.
