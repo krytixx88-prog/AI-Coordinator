@@ -8,7 +8,7 @@ import pytest
 from agents import ADVANCED, ECONOMY, STANDARD, WRITE, AgentError, AgentPool, AgentStatus
 import orchestrator
 from reflection import SANS_AVANCEE, relais_partie
-from test_enchainement import Chef, _accord, _bon, _suivre, bureau, objectif  # noqa: F401
+from test_enchainement import Chef, _accord, _bases, _bon, _suivre, bureau, objectif  # noqa: F401
 from test_orchestrator import Scripted, good
 
 LOT = 'Dans calc.py, écrire le retour de add dans l’ordre naturel de ses deux paramètres, a puis b.'
@@ -321,3 +321,59 @@ def test_la_reference_est_le_plus_long_succes_recent_et_jamais_moins_de_cinq_min
         row['at'] = 0
     (tmp_path / 'resultats-agents.json').write_text(json.dumps(rows), encoding='utf-8')
     assert pool.patience(agent, write=True) is None
+
+
+# ------------------------------------------------------- la démonstration entière, en une fois
+
+@pytest.mark.parametrize('ordre', ['guide', 'deux pannes ensemble'])
+def test_le_scenario_complet_de_la_demonstration_prouve_chaque_critere_ensemble(objectif, tmp_path, ordre):  # noqa: F811
+    """Une demande, trois missions, l'ordre des incidents du guide : fermeture et panne d'Ollama pendant la deuxième,
+    Claude et Codex absents pendant la troisième. Les deux pannes ensemble ne laissent personne pour contrôler."""
+    from qualification.demonstration import NON, PROUVE, VOIR, releve
+
+    service, incidents = None, []
+    lots = {nom: {'lots': [f'Écrire {nom}.py avec une fonction add qui additionne ses deux paramètres et rend leur somme.'],
+                  'etapes': [f'1 | simple | {nom}.py | -']} for nom in 'xy'}
+
+    def ia(nom, niveau=None):
+        agent = Chef(**lots)
+        agent.id = agent.label = nom
+        agent.review = _bon
+        return agent if niveau is None else _gratuit(agent, niveau)
+
+    def se_ferme_puis_tombe(cwd, prompt):
+        incidents.append(len(incidents))
+        if len(incidents) == 1:
+            for _, control in service._active.values():
+                control.suspend(closing=True)
+            raise AgentError('cancelled', 'fermeture')
+        if len(incidents) == 2:
+            raise AgentError('unavailable', 'Ollama ne répond pas')
+        ollama._ecrire(cwd, prompt)
+    claude, codex, opencode, ollama = ia('claude'), ia('codex'), ia('opencode', STANDARD), ia('ollama', ECONOMY)
+    ollama.build = se_ferme_puis_tombe
+    tous = (claude, codex, opencode, ollama)
+
+    def absents():
+        _epuise(claude, codex)
+        service.pool._cache.clear()
+    service = objectif(*tous)
+    premiere = _accord(service, 'Améliorer le projet : calc, puis x, puis y')
+    service._active[premiere][0].join(60)
+    if ordre != 'guide':
+        absents()
+    _suivre(service, 1)
+    assert len(incidents) == 1
+    service = objectif(*tous)                           # l'application est rouverte
+    _suivre(service, 1)
+    if ordre == 'guide':
+        absents()
+    runs = _suivre(service)
+    dit = [[e['message'] for e in service.runs.events(r['id'])] for r in runs]
+    criteres = releve(_bases(service, tmp_path))['criteres']
+    if ordre != 'guide':
+        assert criteres['Q-G'][0] == NON, (criteres, dit)
+        return
+    assert [r['state'] for r in runs] == ['delivered'] * 3, dit
+    assert {c: e for c, (e, _) in criteres.items()} == dict.fromkeys(
+        ('Q-A', 'Q-B', 'Q-C', 'Q-D', 'Q-E', 'Q-F', 'Q-G', 'Q-I'), PROUVE) | {'Q-H': VOIR}, (criteres, dit)
