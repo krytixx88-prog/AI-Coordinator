@@ -1047,3 +1047,30 @@ def test_ollama_python_context_keeps_complete_small_explicit_file_or_marked_tail
     assert 'FIRST' in shortened and 'ENDPOINT_CHECK' in shortened
     assert '[Extrait intermediaire omis' in shortened
     assert len(shortened)<=3100
+
+
+def test_metadata_repair_uses_only_the_approved_continuation_scope():
+    from framing import _repair_bounded_synthesis_metadata
+    from orchestrator import framed_plan
+    part = 'Corriger uniquement report.py : filtrer les lignes non dues.'
+    idea = "Suite d'un objectif déjà accepté.\nÀ cadrer maintenant, et seulement cela : " + part + "\nDemande d'origine : corriger uniquement stock.py, puis report.py."
+    payload = {'objective': 'Filtrer les lignes', 'requirements': [part],
+               'lots': ['Corriger report.py pour filtrer les lignes dues en utilisant le total existant.'],
+               'proposal': [], 'acceptance': ['Tests verts'], 'questions': [], 'missing_sources': [],
+               'assumptions': [], 'exclusions': [], 'risks': [], 'coverage': [],
+               'etapes': ['0 | standard | 1 | report.py | T1']}
+    snapshot = {'revision': 'abc', 'files': {'stock.py': 'a', 'report.py': 'b'}, 'absent': []}
+    calls = []
+    def send(rules, data, schema):
+        calls.append(json.loads(data))
+        return {'coverage': {'R1': {'kind': 'lot', 'remaining': ''}}}
+    result = _repair_bounded_synthesis_metadata(payload, idea, None, snapshot, lambda *_: True, send, partie=part)
+    assert framed_plan(result)[0]['files'] == ['report.py']
+    assert framed_plan(result)[0]['difficulty'] == 'standard'
+    assert calls[0]['idea'] == idea and calls[0]['scope'] == 'report.py'
+    assert result['requirements'] == payload['requirements'] and payload['coverage'] == []
+    def never(*args): raise AssertionError('No call for invalid/sensitive scope')
+    assert _repair_bounded_synthesis_metadata(payload, idea, None, snapshot, never, never,
+        partie='Corriger uniquement stock.py : autre.') is None
+    assert _repair_bounded_synthesis_metadata(payload, idea + ' et migration', None, snapshot, never, never,
+        partie=part) is None

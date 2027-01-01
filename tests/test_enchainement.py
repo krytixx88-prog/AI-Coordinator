@@ -384,3 +384,12 @@ def test_seul_un_fichier_absent_quitte_la_commande_separee(tmp_path):
     assert _regrouped(tmp_path, separees) == [[*SUITE_ENTIERE, '--ignore=test_b.py'], [*SUITE_ENTIERE, 'test_b.py']]
     for autre in ([SUITE_ENTIERE], [[*SUITE_ENTIERE, 'a/test_b.py']], [SUITE_ENTIERE, ['npm', 'test']], []):
         assert _regrouped(tmp_path, autre) == autre
+
+
+def test_une_couverture_absente_n_autorise_pas_la_suite_seule(objectif):
+    chef = Chef(x={'requirements': ['Écrire x.py'], 'coverage': []})
+    service = objectif(chef, _relecteur())
+    premiere = _accord(service)
+    assert len(_suivre(service, 4)) == 1
+    assert 'cadrage' in service.dit_objectif(service.runs.run(premiere)).lower()
+    assert service.store.framings(service.projet)[-1]['decision'] is None

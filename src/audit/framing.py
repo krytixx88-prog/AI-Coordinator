@@ -317,7 +317,7 @@ def suivre(payload, coverage):
     return [f'route | ajouter | - | Reste à faire : {s}' for s in suites], notes
 
 
-def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits, send):
+def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits, send, *, partie=None):
     """One small metadata-only correction for an ordinary, explicit one-file lot.
 
     Keep the already validated synthesis immutable. Never infer an assignment
@@ -325,21 +325,38 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
     every requirement and retain any future/partial work.
     """
     from agents import AgentError, check_schema
-    from orchestrator import framed_plan
+    from orchestrator import SENSITIVE, framed_plan
     from reflection import simple_request
 
-    if (snapshot is None or not simple_request(idea, parent_id)
+    scope_idea = idea
+    if partie is not None:
+        # Only the internal, previously agreed portion defines the writable
+        # scope. The complete request still controls risks and constraints.
+        prefix = "À cadrer maintenant, et seulement cela : "
+        if (not idea.startswith("Suite d'un objectif déjà accepté") or prefix + partie not in idea.splitlines()
+                or SENSITIVE.search(idea)):
+            return None
+        scope_idea = partie
+    if (snapshot is None or not simple_request(scope_idea, parent_id)
             or len(payload.get('lots', ())) != 1 or not payload.get('requirements')
             or payload.get('questions') or payload.get('missing_sources')
             or suivre(payload, payload.get('coverage', [])) != ([], [COVERAGE_ABSENT])):
         return None
     explicit = re.findall(r'\b(?:uniquement|seulement|only)\s+`?([\w./-]+\.[A-Za-z0-9]{1,8})`?(?=\s|[:;,.)]|$)',
-                          idea, re.I)
+                          scope_idea, re.I)
     if len(set(explicit)) != 1 or explicit[0] not in snapshot['files']:
         return None
     scope = explicit[0]
     # The user has named the only existing file; the single lot has no
     # dependency by definition. Never lower the difficulty to economic.
+    existing = framed_plan(payload)
+    if existing is not None and (len(existing) != 1 or existing[0]['files'] != [scope]
+                                 or not existing[0]['changes_files']):
+        return None
+    # Do not silently downgrade an explicitly complex plan, even when its
+    # metadata was malformed. A valid plan retains its existing scope.
+    if any(re.search(r'\|\s*complex\s*\|', line, re.I) for line in payload.get('etapes', [])):
+        return None
     step = {'etapes': [f'1 | standard | {scope} | -']}
     if not framed_plan({**payload, **step}):
         return None
@@ -837,7 +854,7 @@ def _consolidate_fallback(idea, extracted, fields, missing, refs, chunk_count, *
     return payload
 
 
-def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None, on_rejected=None, compact_rules=None, max_input_chars=None, chunk_sources=None):
+def analyze(store, project_id, idea, sources, missing_sources, provider, *, parent_id=None, repair=False, catalogue=None, snapshot=None, tools=None, method=None, gratuit=None, on_rejected=None, compact_rules=None, max_input_chars=None, chunk_sources=None, partie=None):
     """One provider call by default; optional single field-shape repair. No mission creation.
     sources maps immutable source references to relevant text supplied by caller.
     provider is a callable accepting (rules, serialized_data), returning JSON text.
@@ -935,6 +952,11 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     chain = bool(snapshot is not None and method is not None and _explicit_chain(idea))
     if chain:
         rules += CHAIN_RULES
+    suite_rules = ('\nFor the already approved current part ONLY, keep prior tasks as context and preserve all requirements. '
+                   'Provide each coverage row as N | lot K or N | règle, with a separate suite only for actually remaining work. '
+                   'For each etapes row use exactly 1-based lot number | level | relative changed files | dependencies or -; '
+                   'do not add requirement or tool numbers to etapes.') if partie else ''
+    rules += suite_rules
     # These S3 suggestions must not by themselves turn an otherwise usable
     # single request into paid extra work or a partial chunked result.
     if effective_max_input is not None:
@@ -1329,6 +1351,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                        + '\n' + CONSOLIDATION_RULES)
         if chain:
             synth_rules += CHAIN_RULES
+        synth_rules += suite_rules
         if 'project_method' in synth_request:
             synth_rules += ('\nRespect active decisions. method: phase | ajouter|modifier|retirer|terminer | target | text. '
                             'Use existing exact M-ids; do not claim a finished step without proof.')
@@ -1426,9 +1449,10 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # Only the existing local adapter may make one bounded repair call;
         # never re-read sources or regenerate the accepted plan.
         if (isinstance(provider, _AgentProvider) and use_compact and max_input_chars is None
-                and not missing and not (method or {}).get('items') and not (method or {}).get('releve')):
+                and not missing and (partie is not None or not (method or {}).get('items'))
+                and not (method or {}).get('releve') and not (method or {}).get('releve_incomplet')):
             repaired = _repair_bounded_synthesis_metadata(
-                final_payload, idea, parent_id, snapshot, provider.can_fit_synthesis, _send)
+                final_payload, idea, parent_id, snapshot, provider.can_fit_synthesis, _send, partie=partie)
             if repaired is not None:
                 final_payload = repaired
         if compact_catalogue:
@@ -1520,6 +1544,14 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # must not silently become one approved batch of all requested work.
         payload['assumptions'].append("Cadrage incomplet : la séparation des missions suivantes n'est pas établie.")
         payload['proposal'] += ["Reprendre le cadrage : distinguer la mission actuelle des missions suivantes annoncées."]
+        payload['lots'] = []
+        payload['etapes'] = []
+        suites = []
+    if partie is not None and payload['lots'] and constats:
+        # A previous agreement does not cover an incomplete interpretation of
+        # its next part. Preserve the proposed work for explicit revision.
+        payload['proposal'] += ["Cadrage de la suite incomplet : vérifier la couverture des exigences.",
+                                *[f"Travail proposé : {lot}" for lot in payload['lots']]]
         payload['lots'] = []
         payload['etapes'] = []
         suites = []

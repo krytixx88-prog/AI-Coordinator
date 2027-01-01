@@ -536,7 +536,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                 store, project_id, idea, sources, [],
                 _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu),
                 parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method, on_rejected=rejected,
-                snapshot={'revision': revision, 'files': files, 'absent': absent}),
+                snapshot={'revision': revision, 'files': files, 'absent': absent}, partie=partie),
             cancel, select=lambda excluded: choisir(excluded).agent,
             refus=_refus(pool, voeu, level=niveau_selection))
     if manifest is not None:
