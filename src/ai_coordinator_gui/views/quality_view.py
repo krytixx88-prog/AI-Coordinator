@@ -28,7 +28,7 @@ from ..models import ProjectLiveSnapshot, ReportSummary
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import constat, text as fait
+from ..widgets.facts import aide_pedagogique, constat, text as fait
 from ..widgets.status_badge import StatusBadge
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
@@ -74,6 +74,9 @@ class QualityView(QWidget):
         self.status_badge = StatusBadge("unknown")
         header.addWidget(self.status_badge)
         layout.addLayout(header)
+        layout.addWidget(aide_pedagogique("Comprendre les vérifications",
+                                        "Un test réussi prouve ce qu’il a contrôlé sur la version testée. Une vérification non exécutée ou une version ancienne ne démontre pas la conformité actuelle.",
+                                        ouverte=False))
 
         # Bandeau de suspension (visible uniquement sur pause réelle)
         self.suspend_banner = QFrame()
@@ -109,6 +112,14 @@ class QualityView(QWidget):
         self.tests_live = QLabel("")
         self.tests_live.setWordWrap(True)
         self._doing, self._since = "", {}
+        # A manual measurement belongs to the project and directory it
+        # started on, even if the user switches projects while it runs.
+        self._test_owner = None
+        self._test_requested = None
+        self._test_feedback = None
+        self._test_editor_scope = None
+        self._test_editor_source = ""
+        self._test_drafts = {}
         self._clock = QTimer(self)
         self._clock.setInterval(1000)
         self._clock.timeout.connect(self._tick)
@@ -117,7 +128,7 @@ class QualityView(QWidget):
         self.tests_save_btn.setToolTip("Les prochaines missions les lanceront. Rien ne s'exécute maintenant.")
         self.tests_save_btn.clicked.connect(self._save_tests)
         self.tests_run_btn = QPushButton("Lancer maintenant")
-        self.tests_run_btn.setToolTip("Valide puis lance ces tests sur une copie temporaire du projet, sans IA.")
+        self.tests_run_btn.setToolTip("Valide la commande et lance un essai ponctuel sur une copie, sans IA. Aucun refus d’outil n’est contourné et aucune autorisation d’outil n’est accordée aux missions.")
         self.tests_run_btn.clicked.connect(self._run_tests)
         buttons.addWidget(self.tests_run_btn)
         self.tests_stop_btn = QPushButton("Arrêter")
@@ -305,7 +316,12 @@ class QualityView(QWidget):
         snapshot: ProjectLiveSnapshot | None,
         reports: tuple[ReportSummary, ...],
     ) -> None:
+        previous = self._test_scope()
         self._snapshot, self._branch = snapshot, ""
+        if self._test_scope() != previous:
+            self.tests_live.clear()
+            self.tests_result.clear()
+            self.tests_details.clear_body()
         self._reports = list(reports)
         if self.isVisible():
             self._show_tests()
@@ -331,7 +347,9 @@ class QualityView(QWidget):
             return
 
         self._sous_titre()
-        self.status_badge.set_status(snapshot.display_status)
+        from ..theme import resolve_status_style
+        legacy_label = resolve_status_style(snapshot.display_status)[0]
+        self.status_badge.set_status(snapshot.display_status, custom_text=f"Ancien moteur : {legacy_label}")
 
         if snapshot.suspended:
             cause = (
@@ -386,48 +404,100 @@ class QualityView(QWidget):
 
     # ------------------------------------------------------ tests du projet
 
+    def _test_scope(self) -> tuple[str, str] | None:
+        project = self._snapshot.project if self._snapshot else None
+        return (project.project_id, str(project.root_path)) if project and project.root_path else None
+
+    def _update_test_editor(self, text: str) -> None:
+        scope = self._test_scope()
+        current = self.tests_edit.toPlainText()
+        if scope != self._test_editor_scope:
+            if self._test_editor_scope is not None:
+                if current != self._test_editor_source:
+                    self._test_drafts[self._test_editor_scope] = current
+                else:
+                    self._test_drafts.pop(self._test_editor_scope, None)
+            self._test_editor_scope = scope
+            self.tests_edit.setPlainText(self._test_drafts.get(scope, text))
+        elif current == self._test_editor_source and current != text:
+            self.tests_edit.setPlainText(text)
+        self._test_editor_source = text
+
     def _show_tests(self) -> None:
+        from health import check_finding, FINE, CRITICAL, UNKNOWN
+
         service, project = self._vm.coordination, self._snapshot.project if self._snapshot else None
         shown = service is not None and project is not None and bool(project.root_path)
         self.tests_card.setVisible(shown)
         if not shown:
+            self._update_test_editor("")
+            self._refresh_test_controls()
             return
         checks = service.checks(project.coordination_id, project.root_path)
         known, self._branch = checks["commands"] != "auto", checks["branch"]
-        shown = checks["commands"] if known else ""
-        if self.tests_edit.toPlainText() != shown:
-            self.tests_edit.setPlainText(shown)
+        self._update_test_editor(checks["commands"] if known else "")
         self.tests_edit.setPlaceholderText("Commande de tests, par exemple : python -m pytest -q")
         self.tests_state.setText(
-            "Le coordinateur les lance et les analyse dans chaque mission, avant la livraison." if checks["approved"] and known else
+            "Le coordinateur les lance dans les missions, sous réserve des autorisations des outils concernés." if checks["approved"] and known else
             "Reconnus dans le projet. Le coordinateur les lancera dans les missions que vous confirmez." if known else
             "Aucun test reconnu. Une mission lancera ceux qu'elle aura créés.")
         measure = checks["measure"]
-        if measure is None:
+        finding = check_finding(checks)
+        running_here = self._test_owner == self._test_scope() and self._test_owner is not None
+        if finding["etat"] == UNKNOWN:
             text = "Aucun résultat mesuré ici."
         else:
-            failed = sum(r["status"] != "passed" for r in measure["results"])
-            text = (f"{'Résultat précédent' if self._tests.busy() else 'Dernier résultat'} : {'réussi' if not failed else 'des tests échouent'}, le "
-                    + time.strftime("%d/%m/%Y à %H:%M", time.localtime(measure["at"]))
-                    + (", sur la version actuelle du projet." if checks["current"] else ", sur une version plus ancienne du projet." + ("" if self._tests.busy() else " Relancez-les pour la version actuelle.")))
+            status = {FINE: "réussi", CRITICAL: "échec constaté"}.get(finding["etat"], "à vérifier")
+            prefix = "Résultat précédent" if running_here else "Dernier résultat"
+            text = f"{prefix} : {status} — {finding['texte']}."
+            if isinstance(measure, dict) and type(measure.get("at")) in (int, float):
+                try:
+                    text += " Mesuré le " + time.strftime("%d/%m/%Y à %H:%M", time.localtime(measure["at"])) + "."
+                except (ValueError, OSError, OverflowError):
+                    pass
+            if checks.get("current"):
+                text += " Sur la révision enregistrée, hors modifications locales non enregistrées."
+            if running_here:
+                text += " La vérification en cours est distincte."
         self.tests_result.setText(text)
-        self._show_details(measure, service.tests_de_mission(project.coordination_id), checks["current"])
+        self._show_details(measure, service.tests_de_mission(project.coordination_id), checks["current"],
+                           checks.get("commands_match"))
+        self._refresh_test_controls()
+        self._tick()
 
-    def _show_details(self, measure: dict | None, mission: dict | None, current: bool) -> None:
-        """Ce qui a été lancé, écarté et pourquoi : version active et branche de mission ne sont jamais confondues."""
-        from orchestrator import tally
+    def _show_details(self, measure: dict | None, mission: dict | None, current: bool,
+                      commands_match: bool | None = None) -> None:
+        """Same proof rule as Projet and Santé; distinguish a mission's branch."""
+        from health import measurement_scope_complete
+        from orchestrator import tally, verification_finished, _outcome
 
         self.tests_details.clear_body()
-        ici = "Version actuelle du projet" if current else "Version précédente du projet"
+        ici = "Version actuelle du projet" if current else "Version précédente ou non établie du projet"
+        if current and commands_match is False:
+            ici += " · autre jeu de commandes"
         for title, source in ((ici, measure), ("Dernière mission", mission)):
-            if not source or not source["results"]:
+            if not isinstance(source, dict) or not isinstance(source.get("results"), list) or not source["results"]:
                 continue
-            spent = sum(r.get("duration_s") or 0 for r in source["results"])
-            where = f"version {source['commit'][:8]}" + (f", branche {source['branch']}" if source.get("branch") else "")
+            rows = [r for r in source["results"] if isinstance(r, dict)]
+            spent = sum(r.get("duration_s") or 0 for r in rows if type(r.get("duration_s")) in (int, float))
+            revision = source.get("commit")
+            where = f"version {revision[:8] if isinstance(revision, str) and revision else 'non établie'}" + (f", branche {source['branch']}" if source.get("branch") else "")
             self.tests_details.body_layout.addWidget(fait(f"{title} · {where} · {duration_text(spent)}", "cardTitle"))
-            for result in source["results"]:
+            scope_complete = measurement_scope_complete(source)
+            if not scope_complete:
+                self.tests_details.body_layout.addWidget(constat("Résultats des commandes demandées incomplets ou non concordants", "status_wait"))
+            for result in rows:
                 said, left_out, why = tally(result)
-                state, tone = ("Réussi", "status_ok") if result["status"] == "passed" else ("Échec", "status_alert")
+                if scope_complete and verification_finished(result):
+                    state, tone = ("Réussi", "status_ok") if result["status"] == "passed" else ("Échec", "status_alert")
+                else:
+                    state, tone = "Vérification non établie", "status_wait"
+                    detail = _outcome(result) if result.get("status") is not None else "résultat absent"
+                    if detail in ("réussi", "échec"):
+                        detail = ("résultat ou périmètre non concordant" if not scope_complete else
+                                  "accès nécessaire indisponible" if result.get("droits") else
+                                  "résultat contradictoire ou non établi")
+                    state += f" : {detail}"
                 self.tests_details.body_layout.addWidget(constat(state + (f" : {said}" if said else f" : {result.get('tool') or 'commande sans détail'}"), tone))
                 for name, values in (("Ignorés par le projet", why), ("Écartés par la commande", left_out)):
                     if values:
@@ -435,23 +505,33 @@ class QualityView(QWidget):
         self.tests_details.setVisible(self.tests_details.body_layout.count() > 0)
 
     def _stop_tests(self) -> None:
+        if not self._tests.busy() or self._test_owner != self._test_scope():
+            return
         self.tests_stop_btn.setEnabled(False)
         self._doing = "Arrêt des tests"
         self._tick()
         self._vm.coordination.cancel_reflection()
 
     def _save_tests(self) -> None:
-        project = self._snapshot.project
+        project = self._snapshot.project if self._snapshot else None
+        if project is None or self._test_scope() is None or (self._tests.busy() and self._test_owner == self._test_scope()):
+            return
+        text = self.tests_edit.toPlainText()
         try:
-            self._vm.coordination.save_checks(self._vm.coordination_project_id(project.project_id),
-                                              self.tests_edit.toPlainText())
+            self._vm.coordination.save_checks(self._vm.coordination_project_id(project.project_id), text)
         except (ValueError, OSError) as exc:
             self.tests_live.setText(str(exc))
             return
+        self._test_editor_source = text
+        self._test_drafts.pop(self._test_scope(), None)
         self.refresh_requested.emit()
 
     def _run_tests(self) -> None:
-        project, text = self._snapshot.project, self.tests_edit.toPlainText().strip()
+        project = self._snapshot.project if self._snapshot else None
+        owner = self._test_scope()
+        if project is None or owner is None or self._tests.busy():
+            return
+        text = self.tests_edit.toPlainText().strip()
         if not text:
             self.tests_live.setText("Aucun test reconnu dans ce projet : rien à lancer.")
             return
@@ -459,33 +539,54 @@ class QualityView(QWidget):
 
         def done(error: str = "") -> None:
             spent = time.monotonic() - self._since.pop("tests", time.monotonic())
-            self._tests_enabled(True)
+            self._test_owner, self._test_requested = None, None
+            self._test_feedback = (owner, f"Tests non mesurés : {error}" if error else f"Vérification terminée en {live_text(spent)}.")
+            if not error:
+                self._test_drafts.pop(owner, None)
+                if self._test_editor_scope == owner and self.tests_edit.toPlainText().strip() == text:
+                    self._test_editor_source = self.tests_edit.toPlainText()
+            self._refresh_test_controls()
             self.refresh_requested.emit()
-            self.tests_live.setText(f"Tests non mesurés : {error}" if error else f"Vérification terminée en {live_text(spent)}.")
-
-        def heard(doing: str | None) -> None:         # depuis la tâche de fond : un simple texte, lu par l'horloge
-            self._doing = doing or self._doing
-        if self._tests.start(lambda: self._vm.coordination.measure_tests(key, project.root_path, text, heard),
-                             lambda _measure: done(), done):
-            self._doing, self._since["tests"] = "Préparation", time.monotonic()
-            self._tests_enabled(False)
-            self._show_tests()
             self._tick()
+
+        def heard(doing: str | None) -> None:
+            if self._test_owner == owner and doing and self._doing != "Arrêt des tests":
+                self._doing = doing
+        self._test_owner, self._test_requested = owner, text
+        self._doing, self._since["tests"] = "Préparation", time.monotonic()
+        if self._tests.start(lambda: self._vm.coordination.measure_tests(key, project.root_path, text, heard, explicit=True),
+                             lambda _measure: done(), done):
+            self._show_tests()
             self._clock.start()
+        else:
+            self._test_owner, self._test_requested = None, None
+            self._since.pop("tests", None)
 
     def _tick(self) -> None:
-        """Étape réellement en cours et temps écoulé ; rien n'est estimé."""
-        now = time.monotonic()
-        if "tests" in self._since:
-            self.tests_live.setText(f"En cours depuis {live_text(now - self._since['tests'])} · {self._doing}")
+        """Result and live activity remain scoped to the project that owns them."""
+        scope = self._test_scope()
+        if self._tests.busy() and self._test_owner is not None and "tests" in self._since:
+            if scope == self._test_owner:
+                text = f"En cours depuis {live_text(time.monotonic() - self._since['tests'])} · {self._doing}"
+            else:
+                text = "Une vérification d’un autre projet est en cours."
+        elif self._test_feedback is not None and self._test_feedback[0] == scope:
+            text = self._test_feedback[1]
+        else:
+            text = ""
+        self.tests_live.setText(text)
         if not self._since:
             self._clock.stop()
 
-    def _tests_enabled(self, enabled: bool) -> None:
-        for widget in (self.tests_edit, self.tests_save_btn, self.tests_run_btn):
-            widget.setEnabled(enabled)
-        self.tests_stop_btn.setVisible(not enabled)
-        self.tests_stop_btn.setEnabled(not enabled)
+    def _refresh_test_controls(self) -> None:
+        busy = self._tests.busy()
+        scope = self._test_scope()
+        active_here = busy and self._test_owner == scope
+        self.tests_edit.setEnabled(scope is not None and not active_here)
+        self.tests_save_btn.setEnabled(scope is not None and not active_here)
+        self.tests_run_btn.setEnabled(scope is not None and not busy)
+        self.tests_stop_btn.setVisible(active_here)
+        self.tests_stop_btn.setEnabled(active_here and self._doing != "Arrêt des tests")
 
     def _on_report_selected(self) -> None:
         row = self.reports_table.currentRow()

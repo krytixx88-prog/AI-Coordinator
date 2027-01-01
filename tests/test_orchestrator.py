@@ -65,7 +65,7 @@ REAL = {'nature': 'resultat_faux', 'usage': True, 'reproduction': 'add(2, 3) ren
 def verdict(*blocking):
     return {'verdict': 'changes' if blocking else 'approved', 'summary': 'Relu',
             'issues': [{'severity': 'blocking', 'file': 'calc.py', 'description': b, 'evidence': 'add()', **REAL} for b in blocking],
-            'criteria': [{'criterion': 'add', 'status': 'met', 'evidence': 'test'}]}
+            'criteria': [{'criterion': 'add fonctionne', 'status': 'met', 'evidence': 'test'}]}
 
 
 def good(cwd, prompt):
@@ -99,14 +99,14 @@ def world(tmp_path, tmp_path_factory):
     runs = RunStore(tmp_path / 'runs.db')
     project = store.add_project('P', 'repo')
 
-    def make(*agents, lots=('Lot A',), commands=(TEST,), **changes):
+    def make(*agents, lots=('Lot A',), commands=(TEST,), prepare=True, acceptance=('add fonctionne',), **changes):
         payload = {f: [] for f in Store.FRAMING_FIELDS}
-        payload.update(objective='Clarifier add', acceptance=['add fonctionne'], lots=list(lots), **changes)
+        payload.update(objective='Clarifier add', acceptance=list(acceptance), lots=list(lots), **changes)
         framing = store.add_framing(project, 'idée', payload)
         store.decide_framing(framing, 'approved', 'Moi', 'ok')
         pool = AgentPool(tmp_path / 'agents.json', list(agents))
         chain = Orchestrator(store, runs, pool, tmp_path / 'travail')
-        return chain, chain.create(framing, root, commands)
+        return chain, chain.create(framing, root, commands) if prepare else None
     make.root, make.store, make.runs, make.project, make.tmp = root, store, runs, project, tmp_path
     return make
 
@@ -964,11 +964,12 @@ def test_a_described_mission_spends_no_planning_call_and_loses_nothing(world):
 
 
 def test_a_control_is_lighter_only_for_modest_tested_and_harmless_work():
-    run = {'plan': [spec(0)], 'corrections': 0, 'tests': {'results': [{'status': 'passed'}]}}
+    run = {'plan': [spec(0)], 'corrections': 0, 'tests': {'results': [{'status': 'passed', 'code': 0, 'output': '2 passed in 0.1s'}]}}
     makers = [{'level': orchestrator.STANDARD}]
     light = lambda **changes: orchestrator.light_review(run | changes, makers)
     assert light()
-    assert light(tests={'results': [{'status': 'failed', 'nouveaux': [], 'instables': []}]})
+    assert light(tests={'results': [{'status': 'failed', 'code': 1, 'output': '1 failed, 1 passed in 0.1s',
+                                     'failed': ['test_a.py::old'], 'deja_avant': ['test_a.py::old'], 'nouveaux': [], 'instables': []}]})
     assert not light(tests={'results': []}) and not light(corrections=1)
     assert not light(tests={'results': [{'status': 'failed'}]}) and not light(tests={'results': [{'status': 'failed', 'nouveaux': ['x']}]})
     assert not light(plan=[spec(0) | {'instructions': 'Change la migration de la base'}])
@@ -1051,7 +1052,9 @@ def supplied_commands(monkeypatch, *answers):
     def run_commands(folder, planned, stop_event, watch=None, limit=orchestrator.TEST_TIMEOUT_S, box=None, root=None):
         (argv, _), = planned
         seen.append({'argv': list(argv), 'limit': limit, 'box': box})
-        return [{'command': ' '.join(map(str, argv)), 'argv': list(argv), 'code': 0, 'duration_s': 1.0, **left.pop(0)}]
+        answer = left.pop(0)
+        return [{'command': ' '.join(map(str, argv)), 'argv': list(argv), 'code': int(answer['status'] != 'passed'),
+                 'duration_s': 1.0, **answer}]
     monkeypatch.setattr(orchestrator, 'run_commands', run_commands)
     return seen
 
@@ -1160,7 +1163,7 @@ def test_an_original_measure_is_reused_only_with_the_same_fingerprint(tmp_path, 
     engine, run = grouped_engine(tmp_path), grouped_run()
     engine._step = lambda *a, **k: None
     run['baseline'] = [{'command': ' '.join(APP), 'status': 'passed', 'duration_s': 100.0}]
-    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed'})
+    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed in 100.0s'})
     first, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
     assert len(seen) == 2 and first['origine']['cadre'] == orchestrator._print(APP)
     later = {**run, 'tests': json.loads(json.dumps({'commit': run['head_sha'], 'results': [first]})), 'head_sha': 'c' * 40}
@@ -1169,7 +1172,7 @@ def test_an_original_measure_is_reused_only_with_the_same_fingerprint(tmp_path, 
     assert len(seen) == 1 and again['origine'] == later['tests']['results'][0]['origine']
     assert any('mesure déjà faite' in c for c in again['comparaisons'])
     monkeypatch.setattr(orchestrator.mxc, 'enabled', lambda: True)
-    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed'})
+    seen = supplied_commands(monkeypatch, {'status': 'timeout', 'output': ''}, {'status': 'passed', 'duration_s': 100.0, 'output': '4 passed in 100.0s'})
     moved, = engine._verify_in(None, later, tmp_path, [APP], [], Control(), None)
     assert len(seen) == 2 and 'environnement différent : mode d’enceinte' in moved['comparaisons'][0]
 
@@ -1181,7 +1184,7 @@ def test_a_wider_original_measure_answers_for_fewer_files_without_running_again(
         (tmp_path / name).write_text('def test_x():\n    pass\n', encoding='utf-8')
     engine, run = grouped_engine(tmp_path), grouped_run()
     both = ['test_a.py::x', 'test_b.py::y']
-    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': both}, {'status': 'passed', 'output': '2 passed'},
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': both}, {'status': 'passed', 'output': 'PASSED test_a.py::x\nPASSED test_b.py::y\n2 passed in 0.1s'},
                              {'status': 'failed', 'failed': both})
     first, = engine._verify_in(None, run, tmp_path, [APP], [], Control(), None)
     assert seen[1]['argv'][-2:] == ['test_a.py', 'test_b.py'] and first['nouveaux'] == both
@@ -1216,7 +1219,7 @@ def test_the_start_measure_shows_which_tests_the_original_version_did_not_load(t
     cut, _ = orchestrator.usable(tmp_path, [APP], lambda words: {'command': '', 'status': 'passed', 'output': listed[20:]}, swap=False)
     assert 'charges' not in cut[0]       # the kept output no longer lists them all: nothing is deduced
     new = ['test_a.py::test_new']
-    failing, origin = {'status': 'failed', 'failed': new}, {'status': 'passed', 'output': '1 passed'}
+    failing, origin = {'status': 'failed', 'failed': new}, {'status': 'passed', 'output': 'PASSED test_a.py::test_old\n1 passed in 0.1s'}
     # Same fingerprint: the original version is not run; another one (here none recorded): it is, as before.
     for stamp, answers in ((orchestrator._print(APP), [failing, failing]), (None, [failing, origin, failing])):
         engine, run = grouped_engine(tmp_path), grouped_run()
@@ -1236,8 +1239,211 @@ def test_what_each_test_file_proved_is_read_only_from_complete_results():
     assert orchestrator._proofs(grouped, 'v') == {}          # failed, yet no file shows why: nothing kept
     del grouped['groupes']['etats']['test_b.py']
     assert orchestrator._proofs({**grouped, 'status': 'passed'}, 'v') == {}      # a file without its own result
-    named = {'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py'], 'status': 'failed', 'failed': ['test_b.py::t']}
+    named = {'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py'], 'status': 'failed', 'failed': ['test_b.py::t'],
+             'output': 'PASSED test_a.py::t\nFAILED test_b.py::t\n1 failed, 1 passed in 0.1s'}
     assert orchestrator._proofs(named, 'v') == {'test_a.py': ['reussi', 'v'], 'test_b.py': ['echec', 'v']}
     assert orchestrator._proofs({**named, 'failed': None}, 'v') == {}
     assert orchestrator._proofs({'argv': APP, 'status': 'passed'}, 'v') == {}   # the whole suite, files unknown
     assert orchestrator._proofs({**named, 'status': 'error', 'incomplet': {'manquants': 1}}, 'v') == {}
+
+
+@pytest.mark.parametrize('isolated', [
+    {'status': 'passed', 'output': '2 skipped in 0.1s'},
+    {'status': 'passed', 'output': '1 passed, 1 skipped in 0.1s'},
+    {'status': 'passed', 'output': '1 passed in 0.1s'},
+    {'status': 'passed', 'output': '2 passed, 1 deselected in 0.1s'},
+    {'status': 'passed', 'output': '2 passed in 0.1s', 'droits': True},
+    {'status': 'passed', 'output': '2 passed in 0.1s', 'code': 1},
+    {'status': 'failed', 'failed': ['test_a.py::test_x'], 'output': '1 failed, 1 skipped in 0.1s', 'code': 1},
+    {'status': 'failed', 'failed': ['test_other.py::test_z'], 'output': '1 failed, 1 passed in 0.1s', 'code': 1},
+    {'status': 'failed', 'failed': ['test_a.py::test_x'], 'output': '', 'code': 1},
+])
+def test_isolated_rerun_does_not_invent_passed_failures(tmp_path, monkeypatch, isolated):
+    (tmp_path / 'test_a.py').write_text('def test_x(): pass\ndef test_y(): pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    failed = ['test_a.py::test_x', 'test_a.py::test_y']
+    supplied_commands(monkeypatch, {'status': 'passed', 'output': 'PASSED test_a.py::test_x\nPASSED test_a.py::test_y\n2 passed in 0.1s'}, isolated)
+    result = {'status': 'failed', 'failed': failed}
+    engine._tell_apart(run, result, APP, {'status': 'ready'}, Control(), None)
+    assert result['instables'] == [] and result['nouveaux'] == failed
+
+
+@pytest.mark.parametrize('isolated,unstable', [
+    ({'status': 'passed', 'output': '2 passed, 1 warning in 0.1s'}, ['test_a.py::test_x', 'test_a.py::test_y']),
+    ({'status': 'failed', 'failed': ['test_a.py::test_x'], 'output': '1 failed, 1 passed in 0.1s', 'code': 1},
+     ['test_a.py::test_y']),
+])
+def test_isolated_rerun_proves_exact_selected_passes(tmp_path, monkeypatch, isolated, unstable):
+    (tmp_path / 'test_a.py').write_text('def test_x(): pass\ndef test_y(): pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    failed = ['test_a.py::test_x', 'test_a.py::test_y']
+    supplied_commands(monkeypatch, {'status': 'passed', 'output': 'PASSED test_a.py::test_x\nPASSED test_a.py::test_y\n2 passed in 0.1s'}, isolated)
+    result = {'status': 'failed', 'failed': failed}
+    engine._tell_apart(run, result, APP, {'status': 'ready'}, Control(), None)
+    assert result['instables'] == unstable
+    assert result['nouveaux'] == sorted(set(failed) - set(unstable))
+
+
+def test_collection_failure_is_not_an_individual_test_pass(tmp_path, monkeypatch):
+    (tmp_path / 'test_a.py').write_text('def test_x(): pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    supplied_commands(monkeypatch, {'status': 'passed', 'output': 'PASSED test_a.py::test_x\n1 passed in 0.1s'},
+                       {'status': 'passed', 'output': '1 passed in 0.1s'})
+    result = {'status': 'failed', 'failed': ['test_a.py']}
+    engine._tell_apart(run, result, APP, {'status': 'ready'}, Control(), None)
+    assert result['instables'] == [] and result['nouveaux'] == ['test_a.py']
+
+@pytest.mark.parametrize('counts, status, extra, expected', [
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'skipped': 1}}, 'passed', {}, {'test_a.py': 'reussi', 'test_b.py': 'non_verifie'}),
+    ({'test_a.py': {'passed': 2, 'skipped': 1}, 'test_b.py': {'passed': 1}}, 'passed', {}, {'test_a.py': 'non_verifie', 'test_b.py': 'reussi'}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'failed': 1}}, 'failed', {'droits': True}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {}}, 'passed', {}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'passed': -1}}, 'passed', {}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'passed': True}}, 'passed', {}, {}),
+    ({'test_a.py': {'passed': 3}, 'test_b.py': {'passed': 2}}, 'passed', {}, {}),
+])
+def test_file_reuse_needs_real_group_evidence(counts, status, extra, expected):
+    result = grouped_result(status, **extra)
+    result['groupes']['etats'] = counts
+    assert orchestrator._proofs(result, 'v') == {f: [state, 'v'] for f, state in expected.items()}
+
+
+@pytest.mark.parametrize('output, failed, status, expected', [
+    ('2 skipped in 0.1s', [], 'passed', {}),
+    ('1 passed, 1 skipped in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\n1 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_a.py::u\n2 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_b.py::t\n3 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_b.py::t\nPASSED test_c.py::t\n3 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\nPASSED test_a.py::t\nPASSED test_b.py::t\n3 passed in 0.1s', [], 'passed', {}),
+    ('PASSED test_a.py::t\n1 passed, 1 failed, 1 skipped in 0.1s', ['test_b.py::t'], 'failed', {}),
+    ('PASSED test_a.py::t\nPASSED test_b.py::t\n2 passed in 0.1s', [], 'passed', {'test_a.py': 'reussi', 'test_b.py': 'reussi'}),
+    ('PASSED test_a.py::t\nFAILED test_b.py::t\n1 failed, 1 passed in 0.1s', ['test_b.py::t'], 'failed', {'test_a.py': 'reussi', 'test_b.py': 'echec'}),
+])
+def test_serial_named_files_need_each_test_result(output, failed, status, expected):
+    result = {'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py'], 'status': status,
+              'code': 0 if status == 'passed' else 1, 'output': output, 'failed': failed}
+    assert orchestrator._proofs(result, 'v') == {f: [state, 'v'] for f, state in expected.items()}
+
+
+def test_serial_named_file_report_survives_output_display_limit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    words = [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py']
+    actual = []
+    node_a = 'test_a.py::test_a'
+    nodes_b = [f'test_b.py::test_b[{n:04d}]' for n in range(600)]
+    output = '\n'.join('PASSED ' + n for n in [node_a, *nodes_b]) + '\n601 passed in 0.1s'
+    box = SimpleNamespace(copy=tmp_path, sid=None, mxc=False,
+                          command=lambda argv, **_: (actual.append(list(argv)) or argv, {}))
+    monkeypatch.setattr(orchestrator, 'run_allowlisted_command', lambda *args, **kwargs: SimpleNamespace(
+        status='passed', returncode=0, stdout_tail=output, stderr_tail='', duration_s=0.1))
+    result, = orchestrator.run_commands(tmp_path, [(words, None)], threading.Event(), box=box)
+    assert len(actual) == 1 and '-rpfEsxX' in actual[0] and result['argv'] == words
+    assert node_a not in result['output']
+    assert orchestrator._proofs(result, 'v') == {'test_a.py': ['reussi', 'v'], 'test_b.py': ['reussi', 'v']}
+
+@pytest.mark.parametrize('bad', [
+    {'status': 'passed', 'failed': None},
+    {'status': 'passed', 'failed': None, 'incomplet': {'manquants': 1}, 'verifies': ['test_a.py', 'test_b.py']},
+    {'status': 'passed', 'failed': ['test_a.py::x'], 'verifies': ['test_a.py']},
+    {'status': 'failed', 'failed': ['test_b.py::y'], 'droits': True},
+    {'status': 'failed', 'failed': ['test_c.py::z'], 'verifies': ['test_a.py']},
+    {'status': 'failed', 'failed': ['test_a.py::x', 'test_a.py::x']},
+    {'status': 'failed', 'failed': ['test_a.py::x'], 'enceinte': True},
+    {'status': 'failed', 'failed': None},
+])
+def test_an_unproved_wider_origin_must_not_hide_a_real_original_failure(tmp_path, monkeypatch, bad):
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    words = [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py']
+    cached = {'base': run['base_sha'], 'words': ' '.join(words), 'cadre': orchestrator._print(words),
+              'fichiers': ['test_a.py', 'test_b.py'], 'texte': 'ancienne mesure', **bad}
+    run['tests'] = {'results': [{'origine_tests': cached}]}
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': ['test_a.py::x'], 'output': 'FAILED test_a.py::x\n1 failed in 0.1s'})
+    result, known, blocked = {}, set(), set()
+    engine._origin_tests(run, result, tmp_path, orchestrator.pytest_head(APP), ['test_a.py'], {'test_a.py::x'}, known, blocked, Control(), None)
+    assert len(seen) == 1 and known == {'test_a.py::x'} and not blocked
+
+
+@pytest.mark.parametrize('bad', [
+    {'status': 'failed', 'failed': None},
+    {'status': 'failed', 'failed': ['test_a.py::x'], 'incomplet': {'manquants': 1}},
+    {'status': 'passed', 'output': '1 skipped in 0.1s'},
+    {'status': 'passed', 'output': '1 passed in 0.1s', 'droits': True},
+])
+def test_an_unproved_origin_does_not_clear_a_blocked_failure(tmp_path, monkeypatch, bad):
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    supplied_commands(monkeypatch, bad)
+    result, known, blocked = {}, set(), {'test_a.py::x'}
+    engine._origin_tests(run, result, tmp_path, orchestrator.pytest_head(APP), ['test_a.py'], {'test_a.py::x'}, known, blocked, Control(), None)
+    assert blocked == {'test_a.py::x'} and not known and 'origine_tests' not in result
+
+
+def test_a_wider_blocked_measure_keeps_its_exact_blocked_identity(tmp_path, monkeypatch):
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    words = [*APP, orchestrator.SAME_ROOT, 'test_a.py', 'test_b.py']
+    run['tests'] = {'results': [{'origine_tests': {'base': run['base_sha'], 'words': ' '.join(words), 'cadre': orchestrator._print(words),
+         'fichiers': ['test_a.py', 'test_b.py'], 'status': 'failed', 'failed': ['test_a.py::x'], 'droits': True, 'texte': 'bloqué'}}]}
+    seen = supplied_commands(monkeypatch)
+    result, known, blocked = {}, set(), set()
+    engine._origin_tests(run, result, tmp_path, orchestrator.pytest_head(APP), ['test_a.py'], {'test_a.py::x'}, known, blocked, Control(), None)
+    assert not seen and not known and blocked == {'test_a.py::x'}
+
+
+def test_a_malformed_exact_origin_cache_is_measured_again(tmp_path, monkeypatch):
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    words = [*APP, orchestrator.SAME_ROOT, 'test_a.py']
+    run['tests'] = {'results': [{'origine_tests': {'base': run['base_sha'], 'words': ' '.join(words), 'cadre': orchestrator._print(words),
+         'fichiers': ['test_a.py'], 'status': 'failed', 'failed': ['test_a.py::x'], 'verifies': 42, 'texte': 'ancienne'}}]}
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': ['test_a.py::x']})
+    result, known, blocked = {}, set(), set()
+    engine._origin_tests(run, result, tmp_path, orchestrator.pytest_head(APP), ['test_a.py'], {'test_a.py::x'}, known, blocked, Control(), None)
+    assert len(seen) == 1 and known == {'test_a.py::x'} and 'preuve précédente incomplète' in result['comparaisons'][0]
+
+
+def test_an_original_failure_without_names_does_not_crash_the_recheck(tmp_path, monkeypatch):
+    (tmp_path / 'test_a.py').write_text('def test_x():\n    pass\n', encoding='utf-8')
+    engine, run = grouped_engine(tmp_path), grouped_run()
+    seen = supplied_commands(monkeypatch, {'status': 'failed', 'failed': ['test_a.py::x']})
+    original = {'status': 'failed', 'failed': None}
+    result = {'status': 'failed', 'failed': ['test_a.py::x']}
+    engine._tell_apart(run, result, APP, original, Control(), None)
+    assert len(seen) == 1 and result['deja_avant'] == ['test_a.py::x']
+
+@pytest.mark.parametrize('bad', [
+    {'output': '1 skipped in 0.1s'},
+    {'output': '1 passed, 1 skipped in 0.1s'},
+    {'output': '1 passed, 1 deselected in 0.1s'},
+    {'output': '1 passed, 1 xfailed in 0.1s'},
+    {'output': ''},
+    {'code': 1},
+    {'enceinte': True},
+    {'droits': True},
+    {'incomplet': {'manquants': 1}},
+    {'argv': [*APP, '--collect-only']},
+    {'status': 'failed', 'code': 1, 'output': '1 failed, 1 passed in 0.1s', 'failed': ['a.py::x'], 'nouveaux': []},
+    {'status': 'failed', 'code': 1, 'output': '1 failed, 1 passed in 0.1s', 'failed': ['a.py::x'],
+     'deja_avant': ['a.py::x'], 'droits': True, 'nouveaux': []},
+])
+def test_review_does_not_downgrade_on_incomplete_or_unproved_tests(bad):
+    result = {'status': 'passed', 'code': 0, 'output': '2 passed in 0.1s', **bad}
+    run = {'plan': [spec(0)], 'corrections': 0, 'head_sha': 'v2', 'tests': {'commit': 'v2', 'results': [result]}}
+    assert not orchestrator.light_review(run, [{'level': orchestrator.STANDARD}])
+
+
+def test_review_does_not_downgrade_on_a_proof_from_an_old_revision():
+    run = {'plan': [spec(0)], 'corrections': 0, 'head_sha': 'v2',
+           'tests': {'commit': 'v1', 'results': [{'status': 'passed', 'code': 0, 'output': '2 passed in 0.1s'}]}}
+    assert not orchestrator.light_review(run, [{'level': orchestrator.STANDARD}])
+
+
+def test_windows_crlf_stdout_names_passed_tests_without_guessing():
+    result = {'status': 'passed', 'code': 0, 'output': 'PASSED test_a.py::x\r\n1 passed in 0.1s\r\n',
+              'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py']}
+    assert orchestrator._proofs(result, 'v') == {'test_a.py': ['reussi', 'v']}
+
+
+def test_windows_crlf_stdout_mixed_original_results_prove_each_file():
+    result = {'status': 'failed', 'code': 1, 'failed': ['test_a.py::old'],
+              'output': 'PASSED test_a.py::fine\r\nFAILED test_a.py::old\r\n1 failed, 1 passed in 0.1s\r\n',
+              'argv': [*APP, orchestrator.SAME_ROOT, 'test_a.py']}
+    assert orchestrator._proofs(result, 'v') == {'test_a.py': ['echec', 'v']}

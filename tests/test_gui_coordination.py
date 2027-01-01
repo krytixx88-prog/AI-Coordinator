@@ -93,9 +93,41 @@ class CoordinationGuiTests(unittest.TestCase):
         result = {"command": "x", "code": 1, "output": "", "status": "failed"}
         for detail, expected in (({"results": [result]}, "Échec constaté"),
                                  ({"verdict": "changes"}, "Corrections demandées"),
-                                 ({"results": [{**result, "status": "passed"}]}, "Terminé")):
+                                 ({"results": [{**result, "status": "passed", "code": 0}]}, "Terminé")):
             row.update_step({**step, "detail": detail}, "AI Coordinator", 1)
             self.assertEqual(row.status.text(), expected)
+
+    def test_step_row_requires_consistent_verification_before_green(self) -> None:
+        from ai_coordinator_gui.views.missions_view import StepRow
+        from ai_coordinator_gui.theme import PALETTE
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        step = {"state": "completed", "title": "Tests", "agent": "local", "attempts": 1, "kind": "tests"}
+        valid = {"command": "x", "code": 0, "output": "", "status": "passed"}
+        for result, title, color in (
+                (valid, "Terminé", "status_ok"),
+                (valid | {"code": 1}, "Vérification incomplète", "status_alert"),
+                (valid | {"incomplet": {"manquants": 1}}, "Vérification incomplète", "status_alert"),
+                (valid | {"command": "pytest --collect-only", "status": "ready"}, "Collecte uniquement", "status_wait"),
+        ):
+            row.update_step(step | {"detail": {"results": [result]}}, "AI Coordinator", 1)
+            self.assertEqual((row.status.text(), row.status.styleSheet()), (title, f"color: {PALETTE[color]};"))
+
+    def test_completed_verification_or_review_without_evidence_is_not_green(self) -> None:
+        from ai_coordinator_gui.views.missions_view import StepRow
+        from ai_coordinator_gui.theme import PALETTE
+        row = StepRow()
+        self.addCleanup(row.deleteLater)
+        base = {"state": "completed", "title": "Étape", "agent": "local", "attempts": 1}
+        for change, title, color in (
+                ({"kind": "tests", "detail": {"results": []}}, "Vérification non établie", "status_alert"),
+                ({"kind": "baseline", "detail": None}, "Mesure initiale non établie", "status_wait"),
+                ({"kind": "review", "detail": None}, "Contrôle non établi", "status_alert"),
+                ({"kind": "review", "detail": {"verdict": "approved"}}, "Terminé", "status_ok"),
+                ({"kind": "tests", "state": "skipped", "detail": {"results": []}}, "Non nécessaire", "text_muted"),
+        ):
+            row.update_step(base | change, "AI Coordinator", 1)
+            self.assertEqual((row.status.text(), row.status.styleSheet()), (title, f"color: {PALETTE[color]};"))
 
     def test_d66_une_etape_terminee_est_verte_et_sans_sens_reste_grise(self) -> None:
         from ai_coordinator_gui.theme import PALETTE
@@ -129,7 +161,9 @@ class CoordinationGuiTests(unittest.TestCase):
         run = lambda etat: {"id": "m", "state": etat, "baseline": [], "tests": {}}
         fix = {"kind": "correction", "state": "running", "detail": None}
         dit = lambda etat, step, *autres: service.explication(run(etat), [step, *autres], step)
-        self.assertIsNone(dit("running", tests({**echec, "status": "passed"})))
+        self.assertIsNone(dit("running", tests({**echec, "status": "passed", "code": 0})))
+        self.assertEqual(dit("running", tests({**echec, "status": "passed"}))[:2],
+                         ("Vérification incomplète", "status_alert"))
         nouveau = dit("running", tests({**echec, "nouveaux": ["a"]}), fix)
         self.assertEqual(nouveau[:2], ("Nouvel échec", "status_alert"))
         self.assertIn("en cours", nouveau[2])
@@ -141,6 +175,21 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertNotIn("Aucune action", doute[2])
         self.assertIn("Votre décision", dit("attention", tests(echec))[2])
         self.assertIn("n'en est pas la cause", dit("running", {**tests(echec), "kind": "baseline"})[2])
+
+    def test_baseline_without_execution_proof_is_not_described_as_preexisting_failure(self) -> None:
+        service = self.vm.coordination
+        run = {"id": "m", "state": "running", "baseline": [], "tests": {}}
+        base = {"command": "x", "code": 1, "output": "", "status": "failed"}
+        for r in (base | {"status": "passed"}, base | {"enceinte": True},
+                  base | {"status": "timeout"}, base | {"droits": True}):
+            step = {"kind": "baseline", "state": "completed", "detail": {"results": [r]}}
+            result = service.explication(run, [step], step)
+            self.assertIsNotNone(result)
+            self.assertEqual(result[:2], ("Mesure initiale non établie", "status_alert"))
+            self.assertIn("comparaison", result[2])
+            self.assertNotIn("Déjà présent avant", result[2])
+        step = {"kind": "baseline", "state": "completed", "detail": {"results": [base]}}
+        self.assertEqual(service.explication(run, [step], step)[:2], ("Déjà présent avant", "status_wait"))
 
     def test_l_etape_suivante_est_annoncee_selon_le_plan(self) -> None:
         suite = self.vm.coordination._suite
@@ -596,6 +645,19 @@ class CoordinationGuiTests(unittest.TestCase):
                 patch.object(service, "_issue", return_value="prouvé"):
             self.assertTrue(service.consommation("p")[0].startswith("Consommation illisible"))
 
+    def test_les_rejets_sont_visibles_meme_sans_mission_acceptee(self) -> None:
+        from framing import archive_rejected
+        service = self.vm.coordination
+        archive_rejected(Path(service.store.path).parent, "p", "oversized", "private",
+                         metadata_only=True, measure={"duration_s": 12, "cost": 0.0,
+                             "usage": {"input_tokens": 100, "output_tokens": 20}})
+        with patch.object(service.runs, "runs", return_value=[]):
+            lines = service.consommation("p")
+        self.assertEqual(lines[0], "Aucune mission acceptée")
+        self.assertIn("1 appel(s)", lines[1])
+        self.assertIn("jetons lus : 100", lines[1])
+        self.assertIn("non additionnable", lines[1])
+
     def test_le_controle_affiche_les_faits_de_la_mission(self) -> None:
         run = {"tests": {"results": [{"status": "passed", "output": "1692 passed, 10 skipped in 3s"}, {"status": "failed", "output": "14 passed in 1s"}]},
                "review": {"summary": "Bien.", "agent": "claude", "independent": False,
@@ -760,6 +822,13 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(groupes, {"À vérifier": 1, "Remarques": 1, "Corrigé pendant la mission": 3})
         self.assertTrue(vue["phrase"].startswith("Aucun blocage. 3 corrections faites automatiquement"), vue["phrase"])
         self.assertIn("nouvelle demande", vue["action"])
+        self.assertIn("décision d'intégration reste attendue", vue["action"])
+        sans_ecart = {**relu, "review": {**relu["review"], "issues": []}}
+        action = lire(sans_ecart, fini)[0]["action"]
+        self.assertIn("Aucune correction bloquante", action)
+        self.assertIn("décision d'intégration reste attendue", action)
+        self.assertIn("vérifier à l'usage", action)
+        self.assertNotIn("Aucune intervention nécessaire", action)
         self.assertFalse(any(g["ouvert"] for g in vue["groupes"]))
         self.assertEqual(vue["groupes"][1]["lignes"][0]["dit"], mineur["description"])                  # « Aucune : … » n'apprend rien
         retenu = {**relu, "review": {**relu["review"], "issues": [grave], "criteria": []}}
@@ -847,6 +916,45 @@ class CoordinationGuiTests(unittest.TestCase):
         from PySide6.QtWidgets import QPushButton
 
         return [b for b in self.view.zone.widget().findChildren(QPushButton) if b.text() == text][rank]
+
+    def test_comparaison_s3_lisible_et_consultable_sans_analyse_supplementaire(self) -> None:
+        from PySide6.QtWidgets import QLabel
+        from ai_coordinator_gui.widgets.disclosure_row import DisclosureRow
+
+        self.questions = []
+        original = self.agent.frame
+        self.agent.frame = lambda c, p: original(c, p) | {"critique": [
+            "Voie | stockage | conserver | Fichier actuel | retenue | simplicité | hypothèse | coût nul",
+            "Voie | stockage | simplifier | Retirer le cache | écartée | perte de performance | hypothèse | à mesurer",
+            "Voie | stockage | autre | Base locale | à tester | reprise possible | hypothèse | retour au fichier",
+        ]}
+        self.win.navigate_to("scoping")
+        self.envoyer("Évaluer le stockage")
+        rows = [r for r in self.view.zone.widget().findChildren(DisclosureRow)
+                if r._title == "Décisions et alternatives examinées"]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertFalse(row.is_expanded())
+        row.toggle()
+        said = "\n".join(l.text() for l in row.body_widget.findChildren(QLabel))
+        for words in ("stockage", "Fichier actuel", "Proposée, non adoptée", "Retirer le cache",
+                      "Écartée", "perte de performance", "Base locale", "À tester",
+                      "Hypothèse non mesurée", "retour au fichier"):
+            self.assertIn(words, said)
+        self.assertNotIn("Voie |", said)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertTrue(self.view.confirmer_btn.isEnabled())
+
+    def test_choix_s3_contradictoires_restent_en_reponse_libre(self) -> None:
+        self._avec_choix(choices=self.CHOIX + [
+            "Q1 | recommander | Troisième choix | autre décision"])
+        self.win.navigate_to("scoping")
+        self.envoyer("Rends add plus claire")
+        self.assertFalse(self.view._boutons_choix[1])
+        self.assertIn("champ ci-dessous", self.view._notes[1].text())
+        self.assertFalse(self.view.confirmer_btn.isEnabled())
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+        self.assertEqual(len(self.prompts), 1)
 
     def test_choix_contextuel_puis_confirmation_sans_nouvelle_analyse(self) -> None:
         from PySide6.QtCore import Qt
@@ -1029,7 +1137,10 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_une_action_prepare_la_demande_sans_appeler_d_ia(self) -> None:
         home = self.win.dashboard_view
         self.assertEqual(len(home.action_buttons), 8)
-        home.action_buttons["code"].click()
+        # Le clic gauche lance directement ; le menu propose la préparation sans IA.
+        prepare = next(action for action in home.action_buttons["code"].actions()
+                       if action.text() == "Préparer sans lancer")
+        prepare.trigger()
         self.assertIs(self.win.stack.currentWidget(), self.view)
         self.assertTrue(self.view.idee_edit.toPlainText().startswith("Contrôler le code : "))
         self.assertEqual(self.prompts, [])
@@ -1045,8 +1156,18 @@ class CoordinationGuiTests(unittest.TestCase):
         dossier = self.tmp / "nouveau"
         dossier.mkdir()
         self.vm.add_project(name="Nouveau", root_path=str(dossier))
-        self.win._update_home_and_quality()
-        self.win._prepare_action("fondations")
+        self.win.refresh_all()
+        self.win.navigate_to("dashboard")
+        home = self.win.dashboard_view
+        self.attendre(lambda: home.next_btn.text() == "Établir les fondations")
+        with patch.object(self.vm.coordination, "lancer_action_directe", return_value=("cadrage", "factice")) as direct:
+            home.next_btn.click()
+            self.attendre(lambda: not hasattr(self.win, "_direct_runner") or not self.win._direct_runner.busy())
+            direct.assert_not_called()
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertFalse(self.view.idee_edit.isReadOnly())
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
         self.assertTrue(self.view.idee_edit.toPlainText().endswith("mon idée est : "))
         question = "ai_coordinator_gui.views.scoping_view.QMessageBox.question"
         with patch(question, return_value=QMessageBox.StandardButton.No) as demande:
@@ -1060,6 +1181,24 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(self.view.erreur_label.text(), "")
         self.assertIn("Référentiel vide", self.prompts[0])
         self.assertEqual(list(dossier.iterdir()), [])
+
+    def test_reprendre_depuis_projet_prepare_la_demande_sans_lancer(self) -> None:
+        (self.root / "README.md").write_text("# Calcul", encoding="utf-8")
+        self.sh(self.root, "add", "--", "README.md")
+        self.sh(self.root, "commit", "-m", "doc")
+        self.win.refresh_all()
+        self.win.navigate_to("dashboard")
+        home, service = self.win.dashboard_view, self.vm.coordination
+        self.attendre(lambda: home.next_btn.text() == "Reprendre l'existant")
+        with patch.object(service, "lancer_action_directe", return_value=("cadrage", "factice")) as direct:
+            home.next_btn.click()
+            self.attendre(lambda: not hasattr(self.win, "_direct_runner") or not self.win._direct_runner.busy())
+            direct.assert_not_called()
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertTrue(self.view.idee_edit.toPlainText().startswith("Reprendre l'existant : "))
+        self.assertFalse(self.view.idee_edit.isReadOnly())
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(service.runs.runs(), [])
 
     def test_actualiser_lit_le_projet_sans_bloquer_l_ecran(self) -> None:
         import threading
@@ -1100,6 +1239,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.agent.frame = lambda cwd, prompt: original(cwd, prompt) | {"lots": [], "method": foundations}
         structure.notice_btn.click()
         self.assertTrue(self.view.idee_edit.toPlainText().startswith("Reprendre l'existant"))
+        self.assertEqual(self.prompts, [])  # METHODE : rien n'est envoyé avant confirmation
         self.view.envoyer_btn.click()
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("éléments trouvés par leur nom", self.prompts[0])
@@ -1278,12 +1418,49 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
         commande = f'"{sys.executable}" -c "print(42)"'
         self.vm.coordination.save_checks(self.vm.coordination_project_id(self.vm.active_project_id), commande)
-        self.win.dashboard_view.action_buttons["tests"].click()   # aucune commande demandée
+        self.win.dashboard_view.action_prepared.emit("tests", "")  # préparation modifiable, sans IA
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("1 commande(s) réussie(s) sur 1", self.view.activite_label.text())
         self.view.envoyer_btn.click()
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("42", self.prompts[0])
+
+    def test_action_directe_tests_mesure_avant_cadrage_et_garde_les_questions(self) -> None:
+        service = self.vm.coordination
+        service.essai_avant = False
+        command = f'"{sys.executable}" -c "print(42)"'
+        cid = self.vm.coordination_project_id(self.vm.active_project_id)
+        service.save_checks(cid, command)
+        argv = service.parse_commands(command)[0]
+        commit = self.sh(self.root, "rev-parse", "HEAD").strip()
+        measure = {"commit": commit, "at": time.time(), "results": [
+            {"argv": argv, "command": command, "status": "passed", "duration_s": 0.1, "output": "42"}]}
+        with patch.object(service.engine, "measure", return_value=measure) as measured:
+            self.win.dashboard_view.action_buttons["tests"].click()
+            self.attendre(lambda: not self.win._direct_runner.busy())
+            measured.assert_called_once()
+        self.assertIn("42", self.prompts[0])
+        self.assertEqual(service.last_measure(cid, str(self.root)), measure)
+        self.assertIs(self.win.stack.currentWidget(), self.view)
+        self.assertEqual(service.runs.runs(cid), [])  # questions : aucune confirmation implicite
+
+    def test_action_directe_fermeture_attend_le_worker(self) -> None:
+        service = self.vm.coordination
+        entered, stop = threading.Event(), threading.Event()
+
+        def work(*args):
+            entered.set()
+            stop.wait(10)
+            return ("cadrage", "fake")
+
+        with patch.object(service, "lancer_action_directe", side_effect=work), \
+                patch.object(service, "cancel_reflection", side_effect=stop.set):
+            self.win.dashboard_view.action_buttons["code"].click()
+            self.attendre(entered.is_set)
+            self.win.close()
+            self.app.processEvents()
+            self.assertTrue(stop.is_set())
+            self.assertFalse(self.win._direct_runner.busy())
 
     def test_recherche_refusee_n_envoie_rien(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -1414,12 +1591,38 @@ class CoordinationGuiTests(unittest.TestCase):
         for action, button in self.win.dashboard_view.action_buttons.items():
             self.win.navigate_to("dashboard")
             with patch(scoping + "QMessageBox.question", return_value=QMessageBox.StandardButton.No):
-                button.click()
+                prepare = next(a for a in button.actions() if a.text() == "Préparer sans lancer")
+                prepare.trigger()
             self.attendre(lambda: not self.view._runner.busy())
             self.assertIs(self.win.stack.currentWidget(), self.view, action)
             self.assertTrue(self.view.idee_edit.toPlainText().strip(), action)
             self.assertFalse(self.view.idee_edit.isReadOnly(), action)
         self.assertEqual(self.prompts, [])
+
+    def test_les_huit_competences_conservent_le_clic_direct(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        from workspace import ACTIONS
+
+        service, home = self.vm.coordination, self.win.dashboard_view
+        self.assertEqual(set(home.action_buttons), {action.id for action in ACTIONS})
+        for action in ACTIONS:
+            self.win.navigate_to("dashboard")
+            with patch.object(service, "lancer_action_directe", return_value=("mission", "factice")) as direct, \
+                    patch("ai_coordinator_gui.views.scoping_view.QMessageBox.question",
+                          return_value=QMessageBox.StandardButton.No) as question, \
+                    patch("veille.ClientGitHub.requete", side_effect=AssertionError("réseau")):
+                home.action_buttons[action.id].click()
+                self.attendre(lambda: not hasattr(self.win, "_direct_runner") or not self.win._direct_runner.busy())
+                if action.id == "outils":
+                    direct.assert_not_called()
+                    question.assert_called_once()
+                    self.assertIs(self.win.stack.currentWidget(), self.view)
+                else:
+                    direct.assert_called_once()
+                    self.assertEqual(direct.call_args.args[2], action.id)
+                    question.assert_not_called()
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(service.runs.runs(), [])
 
     def test_envoyer_depuis_projet_ouvre_une_nouvelle_demande(self) -> None:
         page = self.win.dashboard_view
@@ -1492,6 +1695,124 @@ class CoordinationGuiTests(unittest.TestCase):
         self.attendre(lambda: not self.view._runner.busy())
         self.assertTrue(self.win.dashboard_view.request_card.isHidden())
         self.assertEqual(self.view._projet.project_id, second)  # pas de demande sur le mauvais projet
+
+    def test_une_lecture_ancienne_ne_remplace_pas_le_projet_actif(self) -> None:
+        # Le worker de lecture peut rapporter un inventaire antérieur à l'ajout
+        # d'un projet, même après un affichage plus récent.
+        first = self.vm.active_project_id
+        stale = self.vm.refresh_dashboard()
+        other = self.tmp / "autre"
+        other.mkdir()
+        self.gate.clear()
+        self.view.soumettre("Rends add plus claire")
+        second = self.vm.add_project(name="Autre", root_path=str(other)).project_id
+        self.win.refresh_all()
+        self.win._open_project(second)
+        self.assertNotEqual(first, second)
+        with patch.object(self.win, "_reread") as reread:
+            self.win.refresh_all(stale)
+            self.assertEqual(self.vm.active_project_id, second)
+            self.assertEqual(self.win.dashboard_view._project_id, second)
+            self.assertEqual(self.win.project_combo.currentData(), second)
+            self.assertIn("Projet", self.win.dashboard_view.request_box.detail.text())
+            reread.assert_called_once_with(quiet=True)
+        # Le registre de sélection est aussi protégé contre une lecture partielle
+        # directement au niveau du ViewModel.
+        self.vm.build_home_summary(stale)
+        self.assertEqual(self.vm.active_project_id, second)
+        self.gate.set()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.view._projet.project_id, second)
+
+    def test_annulation_apres_changement_revient_au_brouillon_du_projet_actif(self) -> None:
+        first = self.vm.active_project_id
+        folder = self.tmp / "autre"
+        folder.mkdir()
+        entered = threading.Event()
+        self.gate.clear()
+
+        def cancelled(*args, **kwargs):
+            entered.set()
+            self.gate.wait(20)
+            raise RuntimeError("Réflexion annulée")
+
+        with patch.object(self.vm, "poursuivre_cadrage", side_effect=cancelled):
+            self.view.soumettre("Demande du premier projet")
+            self.attendre(entered.is_set)
+            second = self.vm.add_project(name="Autre", root_path=str(folder)).project_id
+            self.vm.save_intent_draft(second, "Brouillon du second projet")
+            self.win.refresh_all()
+            self.win._open_project(second)
+            self.view.annuler_btn.click()
+            self.gate.set()
+            self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.vm.active_project_id, second)
+        self.assertEqual(self.view._projet.project_id, second)
+        self.assertEqual(self.view.idee_edit.toPlainText(), "Brouillon du second projet")
+        self.assertEqual(self.vm.project_store.get_intent_draft(first), "Demande du premier projet")
+        self.assertTrue(self.win.dashboard_view.request_card.isHidden())
+
+    def test_reflexion_terminee_apres_changement_preserve_le_brouillon_actif(self) -> None:
+        first = self.vm.active_project_id
+        folder = self.tmp / "autre"
+        folder.mkdir()
+        self.gate.clear()
+        self.view.soumettre("Demande du premier projet")
+        self.attendre(lambda: bool(self.prompts))
+        second = self.vm.add_project(name="Autre", root_path=str(folder)).project_id
+        self.vm.save_intent_draft(second, "Brouillon du second projet")
+        self.win.refresh_all()
+        self.win._open_project(second)
+        self.gate.set()
+        self.attendre(lambda: not self.view._runner.busy())
+        self.assertEqual(self.view._projet.project_id, second)
+        self.assertEqual(self.view.idee_edit.toPlainText(), "Brouillon du second projet")
+        self.assertEqual(self.vm.project_store.get_intent_draft(second), "Brouillon du second projet")
+        self.assertEqual(self.vm.project_store.get_intent_draft(first), "")
+        self.assertTrue(self.vm.cadrages(first))
+        self.assertFalse(self.vm.cadrages(second))
+
+    def test_annulation_tardive_ne_confirme_pas_une_action_automatique(self) -> None:
+        self.questions = []
+        self.gate.clear()
+        self.view.preparer("code", auto_launch=True)
+        self.attendre(lambda: bool(self.prompts))
+        # Le fournisseur peut rendre un résultat juste après l'annulation.
+        with patch.object(self.vm.coordination, "cancel_reflection"), \
+                patch.object(self.view, "_confirmer") as confirm:
+            self.view.annuler_btn.click()
+            self.gate.set()
+            self.attendre(lambda: not self.view._runner.busy())
+            confirm.assert_not_called()
+        self.assertIsNone(self.view._dernier["decision"])
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+
+    def test_action_automatique_ne_peut_pas_confirmer_un_autre_projet(self) -> None:
+        first = self.vm.active_project_id
+        folder = self.tmp / "autre"
+        folder.mkdir()
+        self.sh(folder, "init", "-b", "developpement")
+        (folder / "calc.py").write_text("def add(a,b): return a+b\n", encoding="utf-8")
+        self.sh(folder, "add", "--", "calc.py")
+        self.sh(folder, "commit", "-m", "base")
+        second = self.vm.add_project(name="Autre", root_path=str(folder)).project_id
+        self.questions = []
+        other_framing = self.vm.poursuivre_cadrage(second, "Demande indépendante")
+        self.vm.set_active_project(first)
+        self.win.refresh_all()
+        before = len(self.prompts)
+        self.gate.clear()
+        self.view.preparer("code", auto_launch=True)
+        self.attendre(lambda: len(self.prompts) > before)
+        self.win._open_project(second)
+        with patch.object(self.view, "_confirmer") as confirm:
+            self.gate.set()
+            self.attendre(lambda: not self.view._runner.busy())
+            confirm.assert_not_called()
+        self.assertEqual(self.view._projet.project_id, second)
+        self.assertEqual(self.view._dernier["id"], other_framing)
+        self.assertIsNone(self.view._dernier["decision"])
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
 
     def test_projet_actif_et_brouillon_communs_aux_ecrans(self) -> None:
         first = self.vm.active_project_id
@@ -1695,7 +2016,9 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.navigate_to("structure")
         view._toggle_all()
         # Un prérequis inachevé passe avant ce qui l'attend, même déclaré prioritaire.
-        self.assertIn("Prochaine étape : Étape ouverte", view.analysis.text())
+        self.assertIn("Prochaine étape : Étape ouverte", view.next_label.text())
+        view.next_btn.click()
+        self.assertEqual(view._node(view.tree.currentItem())["id"], "M2")
         item = next(i for i in view._items() if view._node(i)["id"] == "M3")
         view.tree.setCurrentItem(item)
         lignes = dict(view._node(item)["lines"])
@@ -1711,6 +2034,127 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("Élément M3 : Étape prioritaire", texte)
         self.assertIn("Prérequis : M2", texte)
         self.assertEqual(len(self.prompts), avant)  # prépare seulement : aucun appel IA
+
+    def test_structure_filtre_les_travaux_connus_sans_perdre_leur_parent_et_prepare_une_idee(self):
+        from workspace import RESUME, request
+        from PySide6.QtWidgets import QPushButton
+
+        service = self.vm.coordination
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        payload = {field: [] for field in service.store.FRAMING_FIELDS}
+        payload.update(objective="Reprise structurée", acceptance=["Chaque état est relié à sa source."], method=[
+            "vision | ajouter | - | But",
+            "route | ajouter | @parent | Chantier",
+            "route | ajouter | @done ; dans @parent ; acquis | Fait [calc.py]",
+            "route | ajouter | @open ; dans @parent ; à réaliser | À faire",
+            "route | ajouter | @check ; dans @parent ; à tester | À tester",
+            "route | ajouter | @blocked ; dans @parent ; bloqué | Bloqué",
+            "route | ajouter | @unknown ; dans @parent ; non précisé | Inconnu",
+            "route | ajouter | @later ; dans @parent ; à réaliser ; plus tard | Ensuite"])
+        framing = service.store.add_framing(key, request(RESUME), payload)
+        service.store.decide_framing(framing, "approved", "Moi", "ok")
+        view = self.win.structure_view
+        self.win._update_workspace()
+        self.win.navigate_to("structure")
+        def visibles(code):
+            view.work_filter.setCurrentIndex(view.work_filter.findData(code))
+            return {view._node(i)["id"] for i in view._items() if not i.isHidden()}
+        self.assertTrue({"developpement", "M2", "M4", "M5", "M6", "M7"} <= visibles("remaining"))
+        self.assertFalse({"M3", "M8"} & visibles("remaining"))
+        self.assertTrue({"developpement", "M2", "M5"} <= visibles("check"))
+        self.assertNotIn("M4", visibles("check"))
+        self.assertTrue({"M2", "M6"} <= visibles("blocked"))
+        self.assertTrue({"M2", "M3"} <= visibles("done"))
+        self.assertTrue({"M2", "M7"} <= visibles("unknown"))
+        self.assertTrue({"M2", "M8"} <= visibles("later"))
+        self.assertTrue({"vision", "M3", "M8"} <= visibles("all"))
+        item = next(i for i in view._items() if view._node(i)["id"] == "M4")
+        view.tree.setCurrentItem(item)
+        before = len(self.prompts)
+        before_framings = len(service.store.framings(key))
+        button = next(b for b in view.detail.widget().findChildren(QPushButton) if b.text() == "Ajouter une idée ici")
+        with patch("ai_coordinator_gui.views.structure_view.QInputDialog.getMultiLineText",
+                   return_value=("Améliorer la lisibilité de l'étape.", True)):
+            button.click()
+        texte = self.view.idee_edit.toPlainText()
+        self.assertTrue(texte.startswith("Étudier une idée"))
+        self.assertIn("Élément du référentiel M4", texte)
+        self.assertIn("Améliorer la lisibilité de l'étape.", texte)
+        self.assertEqual(len(self.prompts), before)
+        self.assertEqual(len(service.store.framings(key)), before_framings)
+        self.assertEqual(service.runs.runs(key), [])
+        self.win.navigate_to("structure")
+        with patch("ai_coordinator_gui.views.structure_view.QInputDialog.getMultiLineText", return_value=("", False)):
+            view.add_idea_btn.click()
+        self.assertIs(self.win.stack.currentWidget(), view)
+
+    def test_analyse_sans_diff_rend_les_constats_visibles_et_rattaches_au_projet(self):
+        import json
+        from PySide6.QtWidgets import QLabel, QPushButton
+        service = self.vm.coordination
+        project = self.vm.get_active_project()
+        key = self.vm.coordination_project_id(project.project_id)
+        payload = {field: [] for field in service.store.FRAMING_FIELDS}
+        payload.update(objective="Retrouver le plan", acceptance=["Les lacunes sont identifiées."], lots=["Analyse"])
+        fid = service.store.add_framing(key, "Retrouver le plan", payload)
+        service.store.decide_framing(fid, "approved", "Moi", "ok")
+        head = self.sh(self.root, "rev-parse", "HEAD").strip()
+        ident = "analyse-resultat"
+        service.runs.create({
+            "id": ident, "project_id": key, "framing_id": fid, "title": "Bilan",
+            "root": str(self.root), "state": "delivered", "message": "Analyse terminée. Aucun fichier modifié.",
+            "base_branch": "developpement", "base_sha": head, "head_sha": head, "branch": "aic/analyse",
+            "commands": "[]", "created_at": 1000.0, "finished_at": 1001.0,
+            "plan": json.dumps([{"lot": 0, "title":"Bilan", "changes_files":False}]),
+            "review": json.dumps({"commit":head, "verdict":"approved", "issues":[], "criteria":[], "agent":"", "independent":False})},
+            [{"position":0, "kind":"analysis", "title":"Bilan", "state":"completed", "agent":"chef",
+              "detail":json.dumps({"text":"## Lacunes et réserves\n- Huit domaines restent sans règles.\n## Conclusion\nLe document historique est absent."})}])
+        run = service.runs.run(ident)
+        self.assertIn("Analyse terminée", service.synthese(run)["titre"])
+        self.assertIn("pas fait l'objet", service.synthese(run)["points"][0][0])
+        self.assertFalse(service.zero_blocage(run | {"tests": {"commit": head, "results": []}}, 0))
+        data = service.structure(key, root=str(self.root))
+        self.assertEqual(data["analyses_recentes"][0]["id"], ident)
+        self.assertIn("Huit domaines", data["analyses_recentes"][0]["texte"])
+        self.win._update_workspace()
+        self.win._open_mission(ident)
+        mission = self.win.missions_view
+        labels = "\n".join(l.text() for l in mission.result.findChildren(QLabel) if not l.isHidden())
+        self.assertIn("Huit domaines restent sans règles", labels)
+        self.assertIn("ne valident pas les conclusions", labels)
+        avant = len(self.prompts)
+        bouton = next(b for b in mission.result.findChildren(QPushButton) if b.text() == "Préparer la mise à jour de Structure")
+        bouton.click()
+        self.assertIn("Huit domaines", self.view.idee_edit.toPlainText())
+        self.assertEqual(len(self.prompts), avant)
+
+    def test_idee_contextuelle_approuvee_reste_un_travail_futur_sans_mission(self):
+        from workspace import IDEA, request
+        service = self.vm.coordination
+        key = self.vm.coordination_project_id(self.vm.active_project_id)
+        payload = {field: [] for field in service.store.FRAMING_FIELDS}
+        payload.update(objective="Fondations", acceptance=["Le but est établi."],
+                       method=["vision | ajouter | - | But", "route | ajouter | - | Chantier"])
+        parent = service.store.add_framing(key, "Fondations", payload)
+        service.store.decide_framing(parent, "approved", "Moi", "ok")
+        base = self.agent.frame
+        self.agent.frame = lambda c, p: base(c, p) | {
+            "questions": [], "method": ["route | ajouter | ici ; dans M2 | Amélioration",
+                                         "route | terminer | M2 | Travail réalisé"],
+        }
+        demande = request(IDEA) + "Élément du référentiel M2 : Chantier. Idée : améliorer le résultat."
+        ident = service.reflect(key, str(self.root), demande)
+        cadrage = next(f for f in service.store.framings(key) if f["id"] == ident)
+        self.assertEqual(cadrage["payload"]["lots"], [])
+        self.assertTrue(any("Travail futur proposé" in p for p in cadrage["payload"]["proposal"]))
+        self.assertFalse(any("terminer" in p for p in cadrage["payload"]["method"]))
+        self.assertEqual(len(service.method(key)["items"]), 2)
+        service.validate(ident, key, "")
+        items = service.method(key)["items"]
+        self.assertEqual(items[-1]["parent"], "M2")
+        self.assertEqual(items[-1]["state"], "ouvert")
+        self.assertEqual(items[1]["state"], "ouvert")
+        self.assertEqual(service.runs.runs(key), [])
 
     def _missions_terminees(self, key: str, debut: int, n: int, said: str) -> None:
         """Missions terminées simulées dans missions.db, chacune avec une correction qui dit ``said``."""
@@ -2303,3 +2747,17 @@ def test_ux_master_spec_progress_and_d66_summary(tmp_path):
 
     view = ScopingView(CoordinatorViewModel(project_store=ProjectStore(tmp_path / 'projects.json')))
     assert not hasattr(view, "btn_quick_send_ignore")
+
+
+
+def test_s3_structured_dossier_keeps_all_evidence_readable():
+    from ai_coordinator_gui.views.scoping_view import ScopingView
+    raw = ["Contestation | M4 | abc:spec.md | Motif : hors ligne | Fait nouveau : test contraire | "
+           "Alternative : stockage local | Coût : à mesurer | Retour arrière : fichier initial",
+           "Remarque ordinaire"]
+    text = ScopingView._liste(object(), "critique", raw, None)
+    assert "Remarque ordinaire" in text
+    for part in ("M4", "en vigueur", "abc:spec.md", "hors ligne", "test contraire",
+                 "stockage local", "à mesurer", "fichier initial"):
+        assert part in text
+    assert "Contestation |" not in text

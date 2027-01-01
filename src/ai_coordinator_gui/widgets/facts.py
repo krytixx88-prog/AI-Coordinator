@@ -192,18 +192,47 @@ def fiche(value: str, *, tag: str = "", tone: str = "accent", source: str = "", 
     return card
 
 
-def aide_pedagogique(titre: str, explication: str) -> QFrame:
-    """Discreet, informative cyan pedagogical tip (UX/UI master spec: help only, never status/risk)."""
-    box = QFrame()
-    box.setStyleSheet("QFrame { background-color: #1E2A32; border: 1px solid #355263; border-radius: 8px; }")
-    lay = QVBoxLayout(box)
-    lay.setContentsMargins(12, 8, 12, 8)
-    lay.setSpacing(4)
-    hdr = QLabel(f"i  {titre}")
-    hdr.setStyleSheet("color: #89C8E6; font-size: 12px; font-weight: 600; border: none; background: transparent;")
-    body = QLabel(explication)
-    body.setWordWrap(True)
-    body.setStyleSheet("color: #B8C7D4; font-size: 12px; border: none; background: transparent;")
-    lay.addWidget(hdr)
-    lay.addWidget(body)
-    return box
+class AidePedagogique(QFrame):
+    """Un seul encadré cyan, repliable au clavier et mémorisant le choix au besoin."""
+
+    def __init__(self, titre: str, explication: str, *, memoire: dict | None = None,
+                 ouverte: bool = True) -> None:
+        super().__init__()
+        self._titre, self._memoire = titre, memoire
+        self.setObjectName("PedagogicHelp")
+        self.setStyleSheet(
+            f"QFrame#PedagogicHelp {{ background-color: {PALETTE['help_bg']}; "
+            f"border: 1px solid {PALETTE['help_border']}; border-radius: 8px; }}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(4)
+        self.toggle_btn = QPushButton()
+        self.toggle_btn.setObjectName("HelpHeader")
+        self.toggle_btn.setAccessibleName(titre)
+        self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_btn.setStyleSheet(
+            f"QPushButton {{ color: {PALETTE['help_accent']}; font-size: 12px; font-weight: 600; "
+            "border: 1px solid transparent; background: transparent; padding: 0; text-align: left; }"
+            f"QPushButton:focus {{ border: 1px solid {PALETTE['help_accent']}; }}")
+        self.body = text(explication)
+        self.body.setStyleSheet(f"color: {PALETTE['help_text']}; font-size: 12px; border: none; background: transparent;")
+        lay.addWidget(self.toggle_btn)
+        lay.addWidget(self.body)
+        self.toggle_btn.clicked.connect(lambda: self.set_expanded(not self.is_expanded()))
+        self.set_expanded(memoire.get(titre, ouverte) if memoire is not None else ouverte)
+
+    def is_expanded(self) -> bool:
+        return not self.body.isHidden()
+
+    def set_expanded(self, expanded: bool) -> None:
+        self.body.setVisible(expanded)
+        self.toggle_btn.setText(f"{'▾' if expanded else '▸'}  i  {self._titre}")
+        self.toggle_btn.setAccessibleDescription("Replier l’aide" if expanded else "Déplier l’aide")
+        if self._memoire is not None:
+            self._memoire[self._titre] = expanded
+
+
+def aide_pedagogique(titre: str, explication: str, *, memoire: dict | None = None,
+                      ouverte: bool = True) -> AidePedagogique:
+    """Information pédagogique uniquement, sans masquer un risque ni une décision."""
+    return AidePedagogique(titre, explication, memoire=memoire, ouverte=ouverte)

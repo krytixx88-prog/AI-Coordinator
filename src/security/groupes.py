@@ -45,7 +45,7 @@ def junit_key(nodeid):
     return '.'.join(names[:-1]), names[-1]
 
 
-def read_junit(path):
+def read_junit(path, *, proof=None):
     """{(classname, name): (state, seconds)}, state 'passed', 'failed' or 'skipped'; None when absent, too large or unreadable.
 
     The same test may appear more than once (subtests, an error at teardown): its worst state counts."""
@@ -57,10 +57,18 @@ def read_junit(path):
     except (OSError, ET.ParseError):
         return None
     found = {}
+    detailed_rank = {'passed': 0, 'skipped': 1, 'xfailed': 1, 'failed': 2, 'error': 3}
     for case in root.iter('testcase'):
         key = (case.get('classname') or '', case.get('name') or '')
         tags = {child.tag for child in case}
         state = 'failed' if tags & {'failure', 'error'} else 'skipped' if 'skipped' in tags else 'passed'
+        if proof is not None:
+            exact = ('error' if 'error' in tags else 'failed' if 'failure' in tags else
+                     'xfailed' if any(c.tag == 'skipped' and c.get('type') == 'pytest.xfail' for c in case)
+                     else state)
+            # Multiple reports for the same item (including teardown): retain worst outcome.
+            if key not in proof or detailed_rank[exact] > detailed_rank[proof[key]]:
+                proof[key] = exact
         try:
             seconds = max(0.0, float(case.get('time') or 0))
         except ValueError:
@@ -70,6 +78,40 @@ def read_junit(path):
             state, seconds = max(state, before, key=RANK.get), seconds + took
         found[key] = (state, seconds)
     return found
+
+
+def individual_states(ids, proof, output):
+    """Exact JUnit-to-pytest mapping. XPASS names come from pytest's summary.
+
+    Refuse incomplete or ambiguous evidence, including truncated XPASS summaries.
+    The existing grouped verdict is unchanged; this is additional qualification evidence.
+    """
+    from orchestrator import TOTAL
+    keys = {junit_key(nid): nid for nid in ids}
+    if not ids or len(keys) != len(ids) or set(proof) != set(keys):
+        return None
+    states = {keys[key]: value for key, value in proof.items()}
+    totals = TOTAL.findall(output)
+    if not totals:
+        return None
+    xp = re.search(r'(\d+) xpassed\b', totals[-1])
+    expected = int(xp.group(1)) if xp else 0
+    xpasses = set()
+    for line in output.splitlines():
+        if line.startswith('XPASS '):
+            rest = line[6:]
+            matches = [nid for nid in states if rest == nid or rest.startswith(nid + ' ')]
+            if not matches:
+                return None
+            nid = max(matches, key=len)
+            if states[nid] != 'passed':
+                return None
+            xpasses.add(nid)
+    if len(xpasses) != expected:
+        return None
+    for nid in xpasses:
+        states[nid] = 'xpassed'
+    return states
 
 
 def collected_ids(output):
@@ -145,7 +187,7 @@ def _output(head, rows, tail):
     return redact_secrets('\n'.join(filter(None, parts)))[-MAX_OUTPUT:]
 
 
-def run_groups(box, argv, stop_event, limit, watch=None, cores=None, history=None):
+def run_groups(box, argv, stop_event, limit, watch=None, cores=None, history=None, *, proof=False):
     """(merged result or None, why the groups were not used, seconds spent).
 
     ``argv`` is the application's own pytest command, ``box`` an enclosure open on the checkout, ``limit`` covers
@@ -184,7 +226,7 @@ def run_groups(box, argv, stop_event, limit, watch=None, cores=None, history=Non
             own = place / f'groupe-{index + 1}'
             (own / 'temp').mkdir(parents=True, exist_ok=True)
             words = [*head, '-q', SAME_ROOT, '-p', 'no:cacheprovider', f'--basetemp={own / "base"}',
-                     f'--junitxml={own / "rapport.xml"}', *names]
+                     f'--junitxml={own / "rapport.xml"}', *(['-rfEX'] if proof else []), *names]
             try:
                 real, env = box.command(words, temp=own / 'temp')
             except OSError as exc:      # NoWalls among them: the plain command will meet the same walls, and say it
@@ -208,8 +250,22 @@ def run_groups(box, argv, stop_event, limit, watch=None, cores=None, history=Non
             done = [future.result() for future in futures]
         if any(d.status == 'interrupted' for d in done):
             return {'command': ' '.join(argv), 'argv': argv, 'status': 'interrupted'}, '', spent()
-        return _merge(argv, ids, keys, groups, done, [read_junit(p) for _, _, p in planned], spent(),
-                      WALL, failed_tests), '', spent()
+        details = [{} for _ in planned] if proof else None
+        reports = [read_junit(p, proof=details[i]) if proof else read_junit(p)
+                   for i, (_, _, p) in enumerate(planned)]
+        result = _merge(argv, ids, keys, groups, done, reports, spent(), WALL, failed_tests)
+        if proof:
+            states = {}
+            for members, detail, command in zip(groups, details, done):
+                members_set = set(members)
+                exact = individual_states([nid for nid in ids if nid.split('::')[0] in members_set],
+                                          detail, _text(command))
+                if exact is None or set(exact) & set(states):
+                    states = None
+                    break
+                states.update(exact)
+            result['preuve_individuelle'] = states
+        return result, '', spent()
     finally:
         _clean(place)
 

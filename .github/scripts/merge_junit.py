@@ -6,12 +6,16 @@ Stdlib only — never modifies business code or test files.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from pytest_nodeid_helper import (JUNIT_NODEID_PROPERTY, JUNIT_CI_IDENTITY_PROPERTY, ci_identity_from_env,
+                                 encode_ci_identity, matching_ci_identity, valid_ci_identity)
 
 MAX_REPORT_BYTES = 64_000_000
 JUNIT_NAME_RE = re.compile(r'^junit-(.+)\.xml$')
@@ -21,6 +25,27 @@ TIMING_NAME_RE = re.compile(r'^timing-(.+)\.json$')
 
 def _nodeid_to_file(nodeid: str) -> str:
     return nodeid.split('::', 1)[0].replace('\\', '/').removeprefix('./')
+
+
+def _case_outcome(case: ET.Element) -> str:
+    tags = {child.tag for child in case}
+    if 'error' in tags:
+        return 'error'
+    if 'failure' in tags:
+        return 'failed'
+    if 'skipped' in tags:
+        return 'skipped'
+    return 'passed'
+
+
+def _diagnostic_fingerprint(case, outcome):
+    """Fingerprint only explicit JUnit diagnostics; never disclose the message or infer root cause."""
+    tag = 'failure' if outcome == 'failed' else 'error'
+    findings = [(child.get('type') or '', child.get('message') or '') for child in case.findall(tag)]
+    if not findings or not all(message.strip() for _, message in findings):
+        return None
+    data = json.dumps([outcome, sorted(findings)], ensure_ascii=False, separators=(',', ':'))
+    return hashlib.sha256(data.encode('utf-8')).hexdigest()
 
 
 def _parse_junit_file(path: Path) -> tuple[list[ET.Element], dict]:
@@ -33,15 +58,8 @@ def _parse_junit_file(path: Path) -> tuple[list[ET.Element], dict]:
     counts = {'tests': 0, 'passed': 0, 'failed': 0, 'errors': 0, 'skipped': 0, 'time_s': 0.0}
     for case in cases:
         counts['tests'] += 1
-        tags = {child.tag for child in case}
-        if 'error' in tags:
-            counts['errors'] += 1
-        elif 'failure' in tags:
-            counts['failed'] += 1
-        elif 'skipped' in tags:
-            counts['skipped'] += 1
-        else:
-            counts['passed'] += 1
+        outcome = _case_outcome(case)
+        counts['errors' if outcome == 'error' else outcome] += 1
         try:
             dur = max(0.0, float(case.get('time') or 0.0))
         except ValueError:
@@ -101,7 +119,7 @@ def _index_artifacts(results_dir: Path, pattern: re.Pattern[str]) -> dict[str, l
     return indexed
 
 
-def _load_reference_collection(results_dir: Path) -> tuple[set[str] | None, list[str], float]:
+def _load_reference_collection(results_dir: Path, manifest: dict) -> tuple[set[str] | None, list[str], float]:
     issues: list[str] = []
     candidates = sorted(p for p in results_dir.rglob('expected-nodeids.json') if p.is_file()) if results_dir.exists() else []
     if not candidates:
@@ -116,8 +134,19 @@ def _load_reference_collection(results_dir: Path) -> tuple[set[str] | None, list
     raw_nodeids = ref.get('nodeids')
     if not isinstance(raw_nodeids, list) or not all(isinstance(n, str) for n in raw_nodeids):
         return None, issues + ['invalid_reference_nodeids'], 0.0
+    if not matching_ci_identity(ref.get('ci_identity'), manifest.get('ci_identity')):
+        issues.append('reference_ci_identity_mismatch')
+    if ref.get('mode') != manifest.get('mode') or ref.get('collector_group') != manifest.get('reference_collector_group'):
+        issues.append('reference_identity_mismatch')
+    if len(set(raw_nodeids)) != len(raw_nodeids):
+        issues.append('duplicate_reference_nodeids_in_list')
+    unique_count, total_count = ref.get('unique_nodeid_count'), ref.get('nodeid_count')
+    if (type(unique_count) is not int or unique_count != len(set(raw_nodeids))
+            or type(total_count) is not int or total_count < len(raw_nodeids)
+            or (not ref.get('duplicates') and total_count != len(raw_nodeids))):
+        issues.append('reference_nodeid_count_mismatch')
     collect_s = float(ref.get('collect_s') or 0.0)
-    if ref.get('exit_code') not in (0,):
+    if type(ref.get('exit_code')) is not int or ref['exit_code'] != 0:
         issues.append(f"reference_collect_exit_code:{ref.get('exit_code')}")
     if ref.get('collection_errors'):
         issues.append(f"reference_collection_errors:{len(ref['collection_errors'])}")
@@ -137,10 +166,13 @@ def merge_reports(
     *,
     report_start_epoch: float | None = None,
     now_epoch: float | None = None,
+    expected_identity: dict | None = None,
 ) -> dict:
     report_end = time.time() if now_epoch is None else now_epoch
     report_start = report_end if report_start_epoch is None else report_start_epoch
     manifest = _parse_json_file(manifest_path)
+    identity = manifest.get('ci_identity')
+    identity_valid = valid_ci_identity(identity)
     planned_groups = manifest['groups']
     planned_names = {g['name'] for g in planned_groups}
     planned_files = [f for g in planned_groups for f in g['files']]
@@ -155,7 +187,11 @@ def merge_reports(
         | {f'timing-{name}.json' for name in timing_by_group if name not in planned_names}
     )
 
-    expected_nodeids, ref_issues, ref_collect_s = _load_reference_collection(results_dir)
+    expected_nodeids, ref_issues, ref_collect_s = _load_reference_collection(results_dir, manifest)
+    if identity is not None and not identity_valid:
+        ref_issues.append('invalid_plan_ci_identity')
+    if expected_identity is not None and not matching_ci_identity(expected_identity, identity):
+        ref_issues.append('plan_ci_identity_does_not_match_current_run')
 
     group_results: list[tuple[str, list[ET.Element], dict]] = []
     missing_reports: list[str] = []
@@ -163,11 +199,13 @@ def merge_reports(
     unreadable_reports: list[str] = []
     incomplete_reports: list[str] = []
     failed_groups: list[str] = []
+    execution_status_issues: list[str] = []
     per_group_stats: list[dict] = []
 
     observed_nodeids: set[str] = set()
     observed_counts: dict[str, int] = {}
     nodeid_results: dict[str, list[dict]] = {}
+    diagnostic_groups: dict[tuple, dict] = {}
     duplicate_nodeids: set[str] = set()
     file_durations: dict[str, float] = {}
     observed_files: set[str] = set()
@@ -234,12 +272,28 @@ def merge_reports(
             continue
 
         group_results.append((name, cases, junit_counts))
+        if not matching_ci_identity(executed.get('ci_identity'), identity):
+            group_issues.append('execution_ci_identity_mismatch')
+        if executed.get('group') != name:
+            group_issues.append('execution_group_mismatch')
+        if timing.get('group') != name:
+            group_issues.append('timing_group_mismatch')
+        if type(executed.get('exit_code')) is not int:
+            group_issues.append('missing_or_invalid_execution_exit_code')
+        if type(timing.get('pytest_exit_code')) is not int:
+            group_issues.append('missing_or_invalid_timing_exit_code')
 
         nodeids_map = executed.get('nodeids')
         if not isinstance(nodeids_map, dict):
             unreadable_reports.append(f'executed-{name}.json')
             incomplete_reports.append(f'{name}:invalid_nodeids_map')
             nodeids_map = {}
+
+        unique_count, total_count = executed.get('unique_nodeid_count'), executed.get('nodeid_count')
+        if (type(unique_count) is not int or unique_count != len(nodeids_map)
+                or type(total_count) is not int or total_count < len(nodeids_map)
+                or (not executed.get('duplicate_nodeids') and total_count != len(nodeids_map))):
+            group_issues.append('execution_nodeid_count_mismatch')
 
         group_files_seen: set[str] = set()
         group_outcomes = dict.fromkeys(('passed', 'failed', 'error', 'skipped'), 0)
@@ -273,6 +327,42 @@ def merge_reports(
             if isinstance(dup, str):
                 duplicate_nodeids.add(dup)
 
+        junit_ids = {}
+        expected_property = [encode_ci_identity(identity)] if identity_valid else []
+        for case in cases:
+            identity_props = [prop.get('value') for prop in case.findall('properties/property')
+                              if prop.get('name') == JUNIT_CI_IDENTITY_PROPERTY]
+            if identity_props != expected_property:
+                group_issues.append('junit_ci_identity_mismatch')
+            props = [prop.get('value') for prop in case.findall('properties/property')
+                     if prop.get('name') == JUNIT_NODEID_PROPERTY]
+            if len(props) != 1 or not props[0]:
+                group_issues.append('missing_or_ambiguous_junit_nodeid')
+                continue
+            nid = props[0]
+            if nid in junit_ids:
+                group_issues.append('duplicate_junit_nodeid:' + nid)
+                continue
+            outcome = _case_outcome(case)
+            junit_ids[nid] = outcome
+            measured = nodeids_map.get(nid)
+            if outcome in ('failed', 'error') and isinstance(measured, dict) and measured.get('outcome') == outcome:
+                fingerprint = _diagnostic_fingerprint(case, outcome)
+                # A missing diagnostic is its own unclassified test, not a shared cause.
+                key = (outcome, fingerprint or nid, fingerprint is not None)
+                diagnostic = diagnostic_groups.setdefault(key, {
+                    'outcome': outcome, 'fingerprint': fingerprint, 'nodeids': set(),
+                    'runner_groups': set(), 'correction_automatique': False,
+                })
+                diagnostic['nodeids'].add(nid)
+                diagnostic['runner_groups'].add(name)
+        if set(junit_ids) != set(nodeids_map):
+            group_issues.append('junit_nodeid_set_mismatch')
+        for nid, outcome in junit_ids.items():
+            meta = nodeids_map.get(nid)
+            if isinstance(meta, dict) and meta.get('outcome') != outcome:
+                group_issues.append('junit_nodeid_outcome_mismatch:' + nid)
+
         total_executed_unique += len(nodeids_map)
         if junit_counts['tests'] != len(nodeids_map):
             group_issues.append(f"junit_count_mismatch:junit={junit_counts['tests']},executed={len(nodeids_map)}")
@@ -282,6 +372,11 @@ def merge_reports(
                 group_issues.append(f'junit_outcome_mismatch:{outcome}')
         if assigned_files and len(nodeids_map) == 0:
             group_issues.append('empty_group_report')
+        incomplete_nodeids = executed.get('incomplete_nodeids', [])
+        if not isinstance(incomplete_nodeids, list) or not all(isinstance(n, str) for n in incomplete_nodeids):
+            group_issues.append('invalid_incomplete_nodeids')
+        elif incomplete_nodeids:
+            group_issues.append(f'incomplete_nodeids:{len(incomplete_nodeids)}')
         if executed.get('collection_errors'):
             group_issues.append(f"collection_errors:{len(executed['collection_errors'])}")
 
@@ -297,6 +392,12 @@ def merge_reports(
         exit_code = timing.get('pytest_exit_code')
         exec_exit = executed.get('exit_code')
         effective_exit = exec_exit if exec_exit is not None else exit_code
+        expected_exit = int(bool(junit_counts['failed'] or junit_counts['errors']))
+        if (type(exec_exit) is not int or type(exit_code) is not int
+                or exec_exit != expected_exit or exit_code != expected_exit):
+            exec_label = exec_exit if type(exec_exit) is int else 'invalid'
+            timing_label = exit_code if type(exit_code) is int else 'invalid'
+            execution_status_issues.append(f'{name}:execution={exec_label},timing={timing_label},expected={expected_exit}')
         group_failed = bool(
             junit_counts['failed']
             or junit_counts['errors']
@@ -381,6 +482,7 @@ def merge_reports(
     )
     ok = (
         complete_coverage
+        and not execution_status_issues
         and not failed_groups
         and int(merged.get('failures') or 0) == 0
         and int(merged.get('errors') or 0) == 0
@@ -397,12 +499,20 @@ def merge_reports(
     # Candidate files are a diagnostic aid, not a sufficient validation plan.
     # No targeted retry recommendation can be trusted after a coverage failure,
     # an unexplained nonzero exit, or an unexpected file.
-    retry_candidates_reliable = complete_coverage and set(failed_groups) == failure_groups
+    retry_candidates_reliable = complete_coverage and not execution_status_issues and set(failed_groups) == failure_groups
     retry_candidate_files = sorted({_nodeid_to_file(nid) for nid in failed_nodeids}) if retry_candidates_reliable else []
+    diagnosed = set().union(*(row['nodeids'] for row in diagnostic_groups.values()))
+    diagnostics_verified = retry_candidates_reliable and diagnosed == set(failed_nodeids)
+    diagnostics = [{**row, 'nodeids': sorted(row['nodeids']), 'runner_groups': sorted(row['runner_groups'])}
+                   for _, row in sorted(diagnostic_groups.items())]
 
     summary = {
+        'ci_identity': identity if identity_valid else None,
+        'ci_identity_verified': bool(expected_identity is not None and identity_valid and complete_coverage),
         'nodeid_results': dict(sorted(nodeid_results.items())),
         'failed_nodeids': failed_nodeids,
+        'diagnostic_groups': diagnostics,
+        'diagnostic_groups_verified': diagnostics_verified,
         'retry_candidates_reliable': retry_candidates_reliable,
         'retry_candidate_files': retry_candidate_files,
         'ok': ok,
@@ -431,6 +541,7 @@ def merge_reports(
         'duplicate_nodeids_total': len(duplicate_nodeids),
         'missing_files': missing_files,
         'failed_groups': failed_groups,
+        'execution_status_issues': execution_status_issues,
         'totals': {
             'tests': merged_tests,
             'failures': int(merged.get('failures') or 0),
@@ -465,7 +576,7 @@ def merge_reports(
     }
     summary_json.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
 
-    if history_out is not None and manifest['mode'] == 'full' and complete_coverage:
+    if history_out is not None and manifest['mode'] == 'full' and complete_coverage and not execution_status_issues:
         history_out.parent.mkdir(parents=True, exist_ok=True)
         history_out.write_text(
             json.dumps({
@@ -494,6 +605,9 @@ def format_markdown_summary(summary: dict) -> str:
         f"  - pytest max : {summary['runner_pytest_max_s']:.1f} s (cumulé : {summary['runner_pytest_sum_s']:.1f} s) · job runner max : {summary['runner_job_max_s']:.1f} s",
         f"  - attente avant `report` : {summary['wait_before_report_s']} s · consolidation : {summary['consolidation_s']:.1f} s",
     ]
+    if summary.get('ci_identity'):
+        ident = summary['ci_identity']
+        lines.insert(4, f"- **Trace CI** : run {ident['run_id']} · tentative {ident['attempt']} · révision `{ident['revision']}` · identité {'vérifiée' if summary.get('ci_identity_verified') else 'non vérifiée'}")
     for label, key in (
         ('Anomalies collecte référence', 'reference_collection_issues'),
         ('Rapports manquants', 'missing_reports'),
@@ -502,9 +616,14 @@ def format_markdown_summary(summary: dict) -> str:
         ('Rapports illisibles', 'unreadable_reports'),
         ('Rapports incomplets', 'incomplete_reports'),
         ('Groupes en échec', 'failed_groups'),
+        ('Codes de sortie non concordants ou inexpliqués', 'execution_status_issues'),
     ):
-        if summary[key]:
+        if summary.get(key):
             lines.append(f"- **{label}** : {', '.join(summary[key][:20])}")
+    if summary.get('diagnostic_groups'):
+        lines.append(f"- **Diagnostics groupés** : {len(summary['diagnostic_groups'])} groupe(s) par signature explicite ; "
+                     f"preuves {'reconciliées' if summary.get('diagnostic_groups_verified') else 'partielles'}. "
+                     "L'origine et la correction restent à établir.")
     if summary['missing_nodeids_total']:
         lines.append(f"- **Identifiants pytest manquants ({summary['missing_nodeids_total']})** : {', '.join(summary['missing_nodeids'][:10])}")
     if summary['unexpected_nodeids_total']:
@@ -558,6 +677,7 @@ def main() -> int:
         Path(args.summary_json),
         Path(args.history_out) if args.history_out else None,
         report_start_epoch=rs_epoch,
+        expected_identity=ci_identity_from_env(),
     )
     md = format_markdown_summary(summary)
     print(md)

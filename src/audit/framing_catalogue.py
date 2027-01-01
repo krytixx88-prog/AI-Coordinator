@@ -10,21 +10,15 @@ def catalogue_evidence(catalogue, project_id, *, max_tools=20, max_chars=8000):
     fields = ('nom', 'url_canonique', 'usage', 'categorie', 'statut',
               'justification', 'licence', 'version_observee', 'version_installee',
               'date_verification', 'compatible_windows', 'couts', 'activite')
-    # Read a bounded project-specific snapshot, without modifying catalogue rows.
-    with catalogue.transaction() as db:
-        db.execute('BEGIN')
-        cursor = db.execute(
-            'SELECT ' + ','.join('t.' + k for k in fields) +
-            ' FROM tools t JOIN tool_projects p ON p.tool_id=t.id '
-            'WHERE p.project_id=? ORDER BY t.nom COLLATE NOCASE,t.id LIMIT ?',
-            (project_id, max_tools + 1))
-        rows = cursor.fetchall()
+    # Same project decision as offers and missions, without exposing other projects.
+    fields += ('portee_decision',)
+    rows = catalogue.decisions(project_id, linked_only=True, limit=max_tools + 1)
     snapshot = {'kind': 'project catalogue observations, not installation authorization',
                 'tools': [], 'truncated': len(rows) > max_tools}
     def serialize():
         return json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
     for row in rows[:max_tools]:
-        snapshot['tools'].append(dict(zip(fields, row)))
+        snapshot['tools'].append({k: row[k] for k in fields})
         if len(serialize()) > max_chars:
             snapshot['tools'].pop()
             snapshot['truncated'] = True

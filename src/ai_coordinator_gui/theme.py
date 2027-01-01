@@ -16,6 +16,8 @@ PALETTE = {
     # Filets & bordures
     "hairline": "#363D49",
     "hairline_input": "#434B58",
+    # Contour des champs interactifs distinct des filets décoratifs.
+    "field_border": "#687487",
     "border": "#3A414E",
     "border_subtle": "#2E343E",
     "border_strong": "#4C5563",
@@ -35,6 +37,11 @@ PALETTE = {
     "accent_hover": "#A8C7EC",
     "accent_pressed": "#789FCE",
     "accent_soft": "#2C3A4C",
+    # Cyan réservé à l'aide contextualisée QF9 (jamais un état ni une action principale).
+    "help_bg": "#1E2A32",
+    "help_border": "#355263",
+    "help_accent": "#89C8E6",
+    "help_text": "#B8C7D4",
     # États sobres — palette sémantique commune (PILOTAGE_INTELLIGENT, section 3)
     "status_ok": "#78C6A0",
     "status_alert": "#E47878",
@@ -220,7 +227,7 @@ QFrame#OutlineCard {{
 }}
 QFrame#InputFrame {{
     background-color: transparent;
-    border: 1px solid {p['border_strong']};
+    border: 1px solid {p['field_border']};
     border-radius: 8px;
 }}
 QFrame#InputFrame[active="true"] {{
@@ -484,7 +491,7 @@ QPushButton:disabled {{
 QCheckBox::indicator {{
     width: 16px;
     height: 16px;
-    border: 1px solid {p['border_strong']};
+    border: 1px solid {p['field_border']};
     border-radius: 4px;
     background-color: {p['bg_input']};
 }}
@@ -601,7 +608,7 @@ QPushButton#DisclosureHeader:hover {{
 
 QComboBox {{
     background-color: {p['bg_input']};
-    border: 1px solid {p['border']};
+    border: 1px solid {p['field_border']};
     border-radius: 6px;
     padding: 5px 12px;
     color: {p['text_primary']};
@@ -656,7 +663,7 @@ QComboBox QAbstractItemView::item:selected {{
 
 QLineEdit, QTextEdit, QPlainTextEdit {{
     background-color: {p['bg_input']};
-    border: 1px solid {p['hairline_input']};
+    border: 1px solid {p['field_border']};
     border-radius: 6px;
     padding: 7px 10px;
     color: {p['text_primary']};

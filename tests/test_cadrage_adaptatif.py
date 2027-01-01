@@ -24,6 +24,8 @@ def test_une_reponse_ne_fait_que_relever_le_niveau():
     premiere = 'Ajoute la fonction tripler à calc.py.'
     assert niveau_cadrage('Oui, comme proposé.', premiere) == ECONOMY
     assert niveau_cadrage('Gère aussi le mot de passe.', premiere) == ADVANCED
+    assert niveau_cadrage('Ajoute aussi un écran de configuration.', premiere) == STANDARD
+    assert niveau_cadrage('OK', premiere) == ECONOMY
 
 
 def test_automatique_garde_une_preference_ecrite():
@@ -89,6 +91,8 @@ def agent_economique(tmp_path, *, preuve):
 
 
 class AgentDocumentaire(AgentEconomique):
+    local = True
+
     def __init__(self):
         super().__init__()
         self.operations = []
@@ -144,7 +148,8 @@ def test_une_demande_complexe_explicitement_decomposee_utilise_la_competence_pro
     assert len(framed_plan(framing['payload'])) == 40
 
 
-def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economique(tmp_path, world):
+@pytest.mark.parametrize("politique", ["exigence", "pas_consigne"])
+def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economique(tmp_path, world, politique):
     from ai_coordinator_gui.services.coordination import CoordinationService
     from agents import load_kept
     from workspace import RESUME, request
@@ -182,7 +187,7 @@ def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economiq
         {'compact': (8, 10, 1)} if ident == agent.id and write in (None, False) else {})
 
     framing_id = service.reflect(
-        world.project, str(world.root), idea, choix_gratuit=(idea, 'exigence'))
+        world.project, str(world.root), idea, choix_gratuit=(idea, politique))
 
     framing = next(row for row in world.store.framings(world.project) if row['id'] == framing_id)
     registre = load_kept(service._registre_path(world.project, framing_id))
@@ -196,7 +201,8 @@ def test_reprise_documentaire_libre_fractionne_et_consolide_avec_une_ia_economiq
     assert agent.calls == ['compact', 'compact']
 
 
-def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_path, world):
+@pytest.mark.parametrize("politique", ["exigence", "pas_consigne"])
+def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_path, world, politique):
     from ai_coordinator_gui.services.coordination import CoordinationService
     from workspace import RESUME, request
 
@@ -215,8 +221,8 @@ def test_reprise_documentaire_sensible_refuse_la_consolidation_economique(tmp_pa
     service.pool.observed = lambda ident, write=None: (
         {'compact': (8, 10, 1)} if ident == agent.id and write in (None, False) else {})
 
-    with pytest.raises(AgentError, match='Aucune IA payante'):
-        service.reflect(world.project, str(world.root), idea, choix_gratuit=(idea, 'exigence'))
+    with pytest.raises(AgentError, match='Aucune IA payante|Aucun coordinateur avancé'):
+        service.reflect(world.project, str(world.root), idea, choix_gratuit=(idea, politique))
 
     assert 'consolidation-cadrage' not in agent.operations
     assert all(call == 'compact' for call in agent.calls)
@@ -268,3 +274,50 @@ def test_une_demande_decomposee_attend_si_le_niveau_courant_n_est_pas_prouve(tmp
     assert 'niveau insuffisant' in str(error.value)
     assert 'Aucune IA payante n’a été appelée' in str(error.value)
     assert pool.agents['economique'].calls == []
+
+
+@pytest.mark.parametrize("confirmation", ["OK", "OK go", "Oui, comme proposé."])
+def test_le_niveau_garde_toute_la_filiation(confirmation):
+    from types import SimpleNamespace
+    first = "Ajoute la fonction tripler à calc.py."
+    second = "Ajoute aussi un écran de configuration."
+    rows = [dict(id="f1", idea=first, parent_id=None, reason="", gratuit=""),
+            dict(id="f2", idea=second, parent_id="f1", reason="", gratuit="")]
+    store = SimpleNamespace(framings=lambda _: rows)
+    assert reflection.voeu_cadrage(store, "p", first)[1] == ECONOMY
+    assert reflection.voeu_cadrage(store, "p", second, "f1")[1] == STANDARD
+    assert reflection.voeu_cadrage(store, "p", confirmation, "f2")[1] == STANDARD
+    assert reflection.voeu_cadrage(store, "p", "OK, gère aussi le mot de passe.", "f2")[1] == ADVANCED
+    rows[0]["reason"] = "Gère aussi le mot de passe."
+    assert reflection.voeu_cadrage(store, "p", confirmation, "f2")[1] == ADVANCED
+
+
+@pytest.mark.parametrize('where', ['survey_tail', 'source_tail', 'unreadable'])
+def test_economic_documentary_consolidation_never_uses_truncated_safety_proof(tmp_path, world, where):
+    from framing_sources import relever
+    from workspace import RESUME, request
+    original = '# Suivi\n- Travail ordinaire.\n'
+    docs = {'TASKS.md': original.encode('utf-8')}
+    if where == 'survey_tail':
+        docs['TASKS.md'] = ('# Suivi\n- ' + 'Travail ordinaire. ' * 45 +
+                            'Ne jamais exposer le secret.').encode('utf-8')
+    elif where == 'source_tail':
+        docs['README.md'] = ('Documentation ordinaire. ' * 3000 +
+                             'Ne jamais exposer le secret.').encode('utf-8')
+    else:
+        docs['SPEC.md'] = b'\x00\xff'
+    for name, data in docs.items():
+        (world.root / name).write_bytes(data)
+    sh(world.root, 'add', '--', *docs)
+    sh(world.root, 'commit', '-m', 'safety proof beyond displayed budget')
+    survey = relever(world.root)
+    assert not any('secret' in e['texte'] for e in survey['elements'].values())
+    method = {'text': 'Référentiel ordinaire', 'items': [], 'releve': survey['elements'],
+              'releve_documents': survey['documents'], 'releve_revision': survey['revision']}
+    idea = request(RESUME)
+    pool = agent_economique(tmp_path, preuve=True)
+    with pytest.raises(reflection.SensitiveDocument, match='opération documentaire'):
+        reflection.reflect(world.store, world.project, world.root, idea, pool,
+                           choix_gratuit=(idea, 'exigence'), method=method, niveau_operation=STANDARD)
+    assert pool.agents['economique'].calls == []
+    assert not world.store.framings(world.project)

@@ -843,6 +843,69 @@ def _findings(out, note, done, own, versioned, tracked, plural, size_text):
     return rows
 
 
+def measurement_scope_complete(measure):
+    """The recorded argv must cover exactly the new measurement request.
+
+    Legacy measurements have no explicit request; their own argv are used
+    to compare with the current configuration by CoordinationService.
+    """
+    if not isinstance(measure, dict):
+        return False
+    rows = measure.get("results")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        return False
+    requested = measure.get("requested_commands")
+    return requested is None or (isinstance(requested, list) and bool(requested)
+                                and [r.get("argv") for r in rows] == requested)
+
+
+def check_finding(checks):
+    """Dernière mesure enregistrée : la même preuve pour Projet et Santé, jamais un taux de conformité."""
+    from orchestrator import verification_finished
+
+    checks = checks or {}
+    measure = checks.get("measure")
+    if not isinstance(measure, dict) or not measure:
+        return _finding("Qualité", UNKNOWN, "Aucune mesure de tests enregistrée")
+    revision = measure.get("commit")
+    current = bool(isinstance(revision, str) and revision and checks.get("current") is True
+                   and checks.get("commit") == revision)
+    if not current:
+        return _finding("Qualité", STALE, "Dernière mesure sur " + (
+            f"la révision {revision[:12]}, différente ou non confirmée" if isinstance(revision, str) and revision
+            else "une révision non établie"), action="tests")
+    if "scope_match" in checks and checks["scope_match"] is not True:
+        different = checks["scope_match"] is False
+        return _finding("Qualité", STALE if different else PARTIAL,
+                        ("Dernière mesure sur un autre dossier du projet" if different else
+                         "Dossier de la mesure non établi") + f" · révision {revision[:12]}", action="tests")
+    # Revision identity alone does not establish that the currently
+    # configured test commands were measured. Older records with no exact
+    # argv are kept as history but cannot make the active proof green.
+    if "commands_match" in checks and checks["commands_match"] is not True:
+        different = checks["commands_match"] is False
+        return _finding("Qualité", STALE if different else PARTIAL,
+                        ("Dernière mesure avec un autre jeu de commandes" if different else
+                         "Périmètre des commandes mesurées non établi") + f" · révision {revision[:12]}",
+                        action="tests")
+    entries = measure.get("results")
+    if not isinstance(entries, list) or not entries:
+        return _finding("Qualité", PARTIAL, f"Résultat non établi · révision {revision[:12]}", action="tests")
+    if not measurement_scope_complete(measure):
+        return _finding("Qualité", PARTIAL, f"Résultats des commandes demandées incomplets ou non concordants · révision {revision[:12]}", action="tests")
+    established = [r for r in entries if isinstance(r, dict) and verification_finished(r)]
+    passed = sum(r["status"] == "passed" for r in established)
+    failed = [r.get("command", "Commande non renseignée") for r in established if r["status"] == "failed"]
+    unknown = len(entries) - len(established)
+    said = f"{passed}/{len(entries)} commandes réussies · révision {revision[:12]}"
+    if failed:
+        said += f" · {len(failed)} en échec"
+    if unknown:
+        said += f" · {unknown} résultat{'s' if unknown > 1 else ''} non établi{'s' if unknown > 1 else ''}"
+    return _finding("Qualité", CRITICAL if failed else PARTIAL if unknown else FINE, said, failed,
+                    action="tests" if failed or unknown else "")
+
+
 def carried(known, found):
     """Structure and quality, taken from what the application already established; nothing is measured twice.
 
@@ -861,14 +924,7 @@ def carried(known, found):
             text += f" ; {plural(tree['changes'], 'document')} changé{'s' if tree['changes'] > 1 else ''} depuis la dernière reprise"
         rows = [_finding('Structure', ADVICE if gaps else STALE if tree['changes'] else FINE, text, gaps, action='structure' if gaps or tree['changes'] else '',
                          missing=[] if known.get('suivi') else ['changement des documents'])]
-    measure = (checks or {}).get('measure')
-    if not measure:
-        rows.append(_finding('Qualité', UNKNOWN, 'Aucun résultat de tests connu'))
-    else:
-        failed = [r['command'] for r in measure['results'] if r['status'] != 'passed']
-        said = 'Tests en échec' if failed else 'Tests réussis'
-        rows.append(_finding('Qualité', CRITICAL if failed else FINE, said, failed, action='tests' if failed else '') if checks['current'] else
-                    _finding('Qualité', STALE, said + ' sur une version plus ancienne', failed, action='tests'))
+    rows.append(check_finding(checks))
     return rows
 
 
@@ -920,12 +976,16 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
                                   "detail": f"{u} section{'s' if u > 1 else ''} non reliée{'s' if u > 1 else ''}",
                                   "direct_cleanup": False,
                                   "context": f"\nConstat relevé : {u} section{'s' if u > 1 else ''} des documents fondateurs ne sont reliées à aucun élément de Structure."}
-        elif tree.get("total", 0) > 0:
-            c["documentation"] = {"state": "ok", "detail": "100 % alignée", "direct_cleanup": False, "context": ""}
-        tot, ver = int(av.get("total") or 0), int(av.get("verifiees") or 0)
-        if tot > 0 and ver == tot and not tree.get("waiting"):
-            c["tests"] = {"state": "ok", "detail": "100 % vérifiés", "direct_cleanup": False, "context": ""}
-            c["code"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
+        elif tree.get("a_classer") or tree.get("changes") or tree.get("incoherences") or tree.get("couverture") == "incomplete":
+            c["documentation"] = {"state": "warning", "detail": "Référentiel à rapprocher des documents",
+                                  "direct_cleanup": False, "context": ""}
+        elif tree.get("couverture") == "complete":
+            c["documentation"] = {"state": "ok", "detail": "Couverture documentaire établie",
+                                  "direct_cleanup": False, "context": ""}
+        else:
+            c["documentation"] = {"state": "warning", "detail": "Couverture documentaire non mesurée",
+                                  "direct_cleanup": False, "context": ""}
+        # Des étapes du projet prouvées ne sont ni un audit de tout le code, ni une suite de tests exhaustive.
     if base:
         rows = base.get("rows") or []
         ecarts = [name for name, st, _ in rows if st == "ecart"]
@@ -943,13 +1003,17 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
         gn = found.get("gains") or {}
         sg = int(gn.get("caches", 0)) + int(gn.get("build", 0)) + int(gn.get("doublons", 0))
         st_row = by.get("Stockage") or {}
-        st_warn = sg >= 20 * 1024 * 1024 or st_row.get("etat") in ("conseil", "a_voir", "critique", ADVICE, STALE, CRITICAL)
-        c["nettoyage"] = {
-            "state": "warning" if st_warn else "ok",
-            "detail": (st_row.get("texte") or f"{size_text(sg)} récupérables sans risque") if st_warn else "Sain (aucun résidu lourd)",
-            "direct_cleanup": True,
-            "context": "",
-        }
+        st_state = st_row.get("etat")
+        st_warn = sg >= 20 * 1024 * 1024 or st_state in ("conseil", "a_voir", "critique", ADVICE, STALE, CRITICAL)
+        if st_warn:
+            c["nettoyage"] = {"state": "warning", "detail": st_row.get("texte") or f"{size_text(sg)} à examiner",
+                              "direct_cleanup": True, "context": ""}
+        elif st_state in (FINE, "ok") and not st_row.get("non vérifié"):
+            c["nettoyage"] = {"state": "ok", "detail": "Aucun résidu lourd relevé",
+                              "direct_cleanup": True, "context": ""}
+        else:
+            c["nettoyage"] = {"state": "neutral", "detail": "Inventaire non complet" if st_row else "Doublons et résidus",
+                              "direct_cleanup": False, "context": ""}
         if (gr := by.get("Git")):
             st = gr.get("etat")
             if st in ("critique", CRITICAL):
@@ -958,8 +1022,9 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
             elif st in ("conseil", "a_voir", ADVICE, STALE):
                 c["depot"] = {"state": "warning", "detail": "Branches ou fichiers à consolider", "direct_cleanup": False,
                               "context": f"\nConstat Git : {gr.get('texte', '')}"}
-            elif str(st).lower() == "ok":
-                c["depot"] = {"state": "ok", "detail": "Propre et à jour", "direct_cleanup": False, "context": ""}
+            elif st in (FINE, "ok") and not gr.get("non vérifié"):
+                c["depot"] = {"state": "ok", "detail": gr.get("texte") or "Aucun écart relevé",
+                              "direct_cleanup": False, "context": ""}
         if (dr := by.get("Documentation")):
             st = dr.get("etat")
             if st in ("critique", CRITICAL):
@@ -969,18 +1034,28 @@ def project_cursors(found=None, tree=None, base=None, tools_err=""):
                 c["documentation"] = {"state": "warning", "detail": dr.get("texte", "Écarts ou liens à vérifier"),
                                       "direct_cleanup": False,
                                       "context": f"\nConstat Documentation : {dr.get('texte', '')}"}
-            elif st == "ok" and c["documentation"]["state"] == "neutral":
-                c["documentation"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
+            elif st in (FINE, "ok") and not dr.get("non vérifié") and c["documentation"]["state"] == "neutral":
+                c["documentation"] = {"state": "ok", "detail": dr.get("texte") or "Liens contrôlés",
+                                      "direct_cleanup": False, "context": ""}
         if (qr := by.get("Qualité")):
             st = qr.get("etat")
             if st in ("critique", CRITICAL):
-                c["code"] = {"state": "alert", "detail": "Anomalies critiques détectées", "direct_cleanup": False,
-                             "context": f"\nConstat Qualité : {qr.get('texte', '')}"}
                 c["tests"] = {"state": "alert", "detail": "Tests ou contrôles en échec", "direct_cleanup": False,
                               "context": f"\nConstat Qualité : {qr.get('texte', '')}"}
-            elif str(st).lower() == "ok":
-                c["code"] = {"state": "ok", "detail": "100 % conforme", "direct_cleanup": False, "context": ""}
-                c["tests"] = {"state": "ok", "detail": "100 % vérifiés", "direct_cleanup": False, "context": ""}
+            elif st in (FINE, "ok") and not qr.get("non vérifié"):
+                c["tests"] = {"state": "ok", "detail": "Contrôles connus réussis", "direct_cleanup": False, "context": ""}
+    # Une mesure est attachée à la révision testée, pas à l'avancement des chantiers.
+    quality = (base or {}).get("qualite")
+    if isinstance(quality, dict):
+        state = quality.get("etat")
+        c["tests"] = {
+            "state": "ok" if state == FINE else "alert" if state == CRITICAL else
+                     "warning" if state in (STALE, PARTIAL) else "neutral",
+            "detail": ("Derniers contrôles réussis" if state == FINE else "Contrôles en échec" if state == CRITICAL else
+                       "Mesure à actualiser" if state == STALE else "Preuve incomplète" if state == PARTIAL else "Couverture et fiabilité"),
+            "direct_cleanup": False,
+            "context": f"\nVérifications : {quality.get('texte', '')}" if state in (CRITICAL, STALE, PARTIAL) else "",
+        }
     return c
 
 def main(argv):

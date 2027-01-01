@@ -70,3 +70,193 @@ def test_health_row_est_raccorde_dans_dashboard_view():
     assert called == ["cleanup"]
     dash.deleteLater()
     app.processEvents()
+
+
+def _dashboard_home(project_id, root):
+    from types import SimpleNamespace
+    project = SimpleNamespace(project_id=project_id, description='', root_path=str(root), location=str(root),
+                              git_branch='')
+    return SimpleNamespace(snapshot=SimpleNamespace(project=project, validation=SimpleNamespace(branch='')),
+                           saved_intent_draft='', scoping_available=True, blockers=())
+
+
+@pytest.fixture
+def dashboard():
+    from ai_coordinator_gui.views.dashboard_view import DashboardView
+    app = QApplication.instance() or QApplication([])
+    widget = DashboardView()
+    yield widget
+    widget.deleteLater()
+    app.processEvents()
+
+
+def test_health_report_and_action_context_follow_only_active_project(dashboard, tmp_path, monkeypatch):
+    first, second = tmp_path / 'a', tmp_path / 'b'
+    first.mkdir(); second.mkdir()
+    (first / 'README.md').write_text('[a](absent.md)', encoding='utf-8')
+    pending = []
+    monkeypatch.setattr(dashboard._health_runner, 'start', lambda work, done, failed: pending.append((work, done, failed)) or True)
+    dashboard.update_home(_dashboard_home('a', first))
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    found = report(first, deep=False)
+    done(found)
+    assert dashboard.health_row._shown is not None
+    assert dashboard._health_found is found
+
+    dashboard.update_home(_dashboard_home('b', second))
+    assert dashboard.health_row._shown is None
+    assert dashboard._health_found is None
+    assert dashboard.health_row.meta_label.text() == 'pas encore analysée'
+    assert not dashboard._cursors['nettoyage']['direct_cleanup']
+    assert all(not data['context'] for data in dashboard._cursors.values())
+
+
+def test_health_worker_returns_never_change_a_new_project_or_reopened_project(dashboard, tmp_path, monkeypatch):
+    first, second = tmp_path / 'a', tmp_path / 'b'
+    first.mkdir(); second.mkdir()
+    pending = []
+    monkeypatch.setattr(dashboard._health_runner, 'start', lambda work, done, failed: pending.append((work, done, failed)) or True)
+    dashboard.update_home(_dashboard_home('a', first))
+    dashboard._run_health_analysis()
+    _, done, failed = pending.pop()
+    event = dashboard._health_stop
+    dashboard.update_home(_dashboard_home('b', second))
+    assert event.is_set()
+    done(report(first, deep=False))
+    failed('ancienne erreur')
+    assert dashboard.health_row._shown is None
+    assert dashboard.health_row.meta_label.text() == 'pas encore analysée'
+
+    dashboard.update_home(_dashboard_home('a', first))
+    done(report(first, deep=False))
+    assert dashboard.health_row._shown is None  # A -> B -> A cannot resurrect the cancelled worker
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    dashboard.update_home(_dashboard_home('a', second))  # correction du dossier, même ID
+    done(report(first, deep=False))
+    assert dashboard.health_row._shown is None
+
+
+def test_stopped_or_stale_health_report_cannot_drive_project_actions(dashboard, tmp_path, monkeypatch):
+    pending = []
+    monkeypatch.setattr(dashboard._health_runner, 'start', lambda work, done, failed: pending.append((work, done, failed)) or True)
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    dashboard._stop_health_analysis()
+    done(report(tmp_path, deep=False))
+    assert dashboard.health_row._shown is None
+    dashboard._run_health_analysis()
+    _, done, _ = pending.pop()
+    found = report(tmp_path, deep=False)
+    done(found)
+    assert dashboard.health_row._shown is not None
+    (tmp_path / 'changed.md').write_text('nouveau', encoding='utf-8')
+    dashboard._apply_cursors()
+    assert 'périmée' in dashboard.health_row.meta_label.text()
+    assert not dashboard._cursors['nettoyage']['direct_cleanup']
+    assert not any('100 %' in c['detail'] for c in dashboard._cursors.values())
+
+
+def _workspace_data(*, runs=(), presence=None, situations=None, av=None, coverage='indisponible', waiting=False, next_step=''):
+    avancement = {'projet_pct': None, 'pct_affiche': None, 'total': 0, 'prouvees': 0, 'historiques': 0,
+                  'acceptees': 0, 'ouvertes': 0, 'a_tester': 0, 'inconnues': 0} | (av or {})
+    return {'structure': {'vision': '', 'vision_full': '', 'found': True, 'empty': not bool(avancement['total']),
+                           'avancement': avancement, 'couverture': coverage, 'manquent': 0, 'a_classer': 0,
+                           'waiting': waiting, 'next': next_step, 'total': avancement['total'],
+                           'mission_presence': presence or {}, 'mission_situations': situations or {}},
+            'runs': list(runs), 'base': {'branch': '', 'nature': '', 'readme': '', 'rows': []},
+            'partial': False, 'tools': [], 'tools_error': '', 'candidates': 0}
+
+
+def test_project_pilotage_groups_real_indicators_and_preserves_unknown_progress(dashboard, tmp_path):
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    dashboard.update_workspace(_workspace_data())
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.progress_box)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.point)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.mission_box)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.blockers_row)
+    assert dashboard.progress_box.value.text() == 'Inconnu'
+    assert dashboard.progress_box.bar.isHidden()
+    assert dashboard._order.index('actions_box') < dashboard._order.index('health_row')
+
+    av = {'projet_pct': 100, 'pct_affiche': None, 'total': 3, 'prouvees': 1, 'historiques': 2}
+    dashboard.update_workspace(_workspace_data(av=av, coverage='incomplete'))
+    assert dashboard.progress_box.bar.isHidden()
+    assert 'Pourcentage suspendu' in dashboard.progress_box.detail.text()
+    assert 'prouvées' not in dashboard.next_label.text()
+    av['pct_affiche'] = 100
+    dashboard.update_workspace(_workspace_data(av=av, coverage='complete'))
+    assert dashboard.progress_box.bar.value() == 100
+    assert dashboard.progress_box.value.text() == '100 %'
+    assert 'vérifiée par une mission' in dashboard.progress_box.detail.text()
+
+
+def test_project_pilotage_highlights_pending_decision_and_distinguishes_mission_presence(dashboard, tmp_path):
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    runs = [{'id': 'r', 'title': 'Mission active', 'state': 'running'},
+            {'id': 'd', 'title': 'Mission à arbitrer', 'state': 'attention'},
+            {'id': 'q', 'title': 'Mission en file', 'state': 'queued'},
+            {'id': 'l', 'title': 'Livrée non intégrée', 'state': 'delivered'},
+            {'id': 'i', 'title': 'Livrée intégrée', 'state': 'delivered'},
+            {'id': 'u', 'title': 'Livrée à vérifier', 'state': 'delivered'}]
+    def overview(ident):
+        run = next(r for r in runs if r['id'] == ident)
+        return {'run': run, 'now': {'kind': 'decision' if ident == 'd' else 'execution',
+                                    'action': 'Répondre' if ident == 'd' else 'Aucune',
+                                    'title': 'Décision' if ident == 'd' else 'Travail', 'live': ident == 'r', 'lines': []},
+                'progress': 50, 'progress_scope': 'étapes terminées sur prévues'}
+    dashboard.update_workspace(_workspace_data(runs=runs, presence={'l': False, 'i': True, 'u': None},
+                                               situations={'r': ('En cours', 'actif'), 'd': ('Votre décision est attendue', 'vigilance'),
+                                                           'q': ('En attente', 'neutre')}), overview=overview)
+    said = dashboard.mission_summary.text()
+    for part in ('1 en cours', '1 en attente', '1 décision attendue', '1 à intégrer', '1 présence à vérifier'):
+        assert part in said
+    assert dashboard._run_id == 'd'
+    assert 'arbitrer' in dashboard.mission_box.detail.text()
+    # Persisted running without a live signal is not advertised as active.
+    dashboard.update_workspace(_workspace_data(runs=[runs[0]], situations={'r': ('En attente', 'neutre')}), overview=overview)
+    assert 'en cours' not in dashboard.mission_summary.text()
+    assert '1 en attente' in dashboard.mission_summary.text()
+    # The current project's counters, not a stale global history.
+    dashboard.update_workspace(_workspace_data())
+    assert dashboard.mission_summary.text() == 'Aucune mission enregistrée pour ce projet.'
+    assert dashboard.mission_box.isHidden()
+    assert dashboard._run_id == ''
+
+
+def test_project_pilotage_distinguishes_used_ready_and_candidate_tools(dashboard, tmp_path):
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    data = _workspace_data()
+    data['tools'] = [{'utilisable': True, 'pertinence': 'déjà exploité'},
+                     {'utilisable': True, 'pertinence': 'prêt à servir'},
+                     {'utilisable': False, 'pertinence': 'pertinent'}]
+    data['candidates'] = 1
+    dashboard.update_workspace(data)
+    assert '1 déjà exploité' in dashboard.tools_btn.text()
+    assert '1 prêt à servir' in dashboard.tools_btn.text()
+    assert '1 à examiner' in dashboard.tools_btn.text()
+    assert 'actif' not in dashboard.tools_btn.text()
+    data['partial'] = True
+    dashboard.update_workspace(data)
+    assert 'Lecture' in dashboard.tools_btn.text()
+    assert not dashboard.tools_btn.isEnabled()
+
+
+def test_project_pilotage_exposes_exact_verification_summary_without_inventing_percentage(dashboard, tmp_path):
+    from health import check_finding
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    data = _workspace_data()
+    check = {'commit': 'a' * 40, 'current': True, 'measure': {'commit': 'a' * 40,
+                'results': [{'command': 'pytest', 'status': 'passed', 'code': 0}]}}
+    data['base']['qualite'] = check_finding(check)
+    dashboard.update_workspace(data)
+    assert dashboard.pilotage_box.isAncestorOf(dashboard.quality_summary)
+    assert '1/1' in dashboard.quality_summary.text() and 'aaaaaaaaaaaa' in dashboard.quality_summary.text()
+    assert dashboard.action_buttons['tests']._st == 'ok'
+    assert dashboard.action_buttons['code']._st != 'ok'
+    data['partial'] = True
+    dashboard.update_workspace(data)
+    assert 'lecture' in dashboard.quality_summary.text().lower()
+    assert dashboard.action_buttons['tests']._st != 'ok'

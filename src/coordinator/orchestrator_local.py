@@ -1,8 +1,8 @@
 import ast
 """Local execution helpers: enclosure pytest adaptation, VRAM prompt compaction, deterministic SEARCH/REPLACE & JSON patch application, and continuous queue chaining."""
-import json
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from atomic_edit import replace_bytes, TargetChanged, edit_object, edit_value
 
 
 def next_ready_queued_runs(orchestrator, project_id=None):
@@ -68,45 +68,116 @@ def _normalized_line_replace(content: str, search_blk: str, replace_blk: str) ->
     suffix = "\n" if content.endswith("\n") else ""
     return "\n".join(merged) + suffix
 
+def _local_edit_data(text):
+    raw = text.strip()
+    if not raw.lower().startswith(("{", "[", "```json")):
+        raw = text[text.find("{"):text.rfind("}") + 1]
+    data = edit_object(raw)
+    edits = edit_value(data, "edits", "corrections", default=[])
+    no_changes = data.get("no_changes", False)
+    if type(no_changes) is not bool or not isinstance(edits, list) or (no_changes and edits):
+        raise ValueError("Proposition locale contradictoire")
+    return no_changes, edits
+
+
 def _apply_local_search_replace(cwd, text: str) -> list[str]:
     """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
     if not text:
         return []
+    from orchestrator import protected, through_link
+
     root = Path(cwd).resolve()
     pairs = list(_SR_BLOCK.findall(text))
-    if not pairs and "{" in text:
+    structured = text.lstrip().lower().startswith(("{", "[", "```json"))
+    if structured or not pairs and "{" in text:
+        if pairs:
+            return []       # Malformed JSON wrapper is not a second, valid patch format.
         try:
-            raw_json = text[text.find("{"):text.rfind("}") + 1]
-            data = json.loads(raw_json)
-            edits = data.get("edits") or data.get("corrections") or []
-            if isinstance(edits, list):
-                for item in edits:
-                    if isinstance(item, dict):
-                        f = item.get("file") or item.get("fichier") or item.get("path") or ""
-                        s = item.get("search") or item.get("old") or ""
-                        r = item.get("replace") or item.get("new") or ""
-                        if f and s:
-                            pairs.append((str(f), str(s), str(r)))
-        except Exception:
-            pass
-    touched = []
+            _, edits = _local_edit_data(text)
+            for item in edits:
+                if not isinstance(item, dict):
+                    return []
+                f = edit_value(item, "file", "fichier", "path")
+                s = edit_value(item, "search", "old")
+                r = edit_value(item, "replace", "new")
+                # Deletion still requires an explicit empty replacement string.
+                if not all(isinstance(value, str) for value in (f, s, r)) or not f.strip() or not s:
+                    return []
+                pairs.append((f, s, r))
+        except (ValueError, TypeError):
+            return []
+    originals, pending, names = {}, {}, {}
+    if pairs and not text.lstrip().startswith("{") and text.count("<<<<<<< SEARCH") > len(pairs):
+        return []
     for rel_raw, search_blk, replace_blk in pairs:
-        rel = rel_raw.strip().lstrip("./\\")
-        target = (root / rel).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
-            continue
-        content = target.read_text(encoding="utf-8")
-        updated = content.replace(search_blk, replace_blk, 1) if search_blk in content else _normalized_line_replace(content, search_blk, replace_blk)
-        if updated is not None and updated != content:
-            if target.suffix == ".py":
-                try:
-                    ast.parse(updated)
-                except SyntaxError:
+        rel = rel_raw.strip()
+        path = PureWindowsPath(rel)
+        if (path.anchor or not path.parts or ".." in path.parts or any(":" in p or p.endswith((" ", ".")) for p in path.parts)
+                or protected(path.as_posix()) or through_link(root, path.as_posix()) or not search_blk.strip()):
+            return []
+        target = (root / Path(*path.parts)).resolve()
+        if (not target.is_relative_to(root) or not target.is_file()
+                or protected(target.relative_to(root).as_posix())):
+            return []
+        if target not in originals:
+            originals[target] = target.read_bytes()
+            names[target] = rel
+            pending[target] = originals[target].decode("utf-8-sig").replace("\r\n", "\n")
+        content = pending[target]
+        search = search_blk.replace("\r\n", "\n")
+        replacement = replace_blk.replace("\r\n", "\n")
+        if content.count(search) > 1:
+            return []
+        updated = (content.replace(search, replacement, 1) if search in content
+                   else _normalized_line_replace(content, search, replacement))
+        if updated is None or updated == content:
+            return []
+        pending[target] = updated
+
+    # Validate the final state of every file before writing the first one.
+    changes = {}
+    for target, updated in pending.items():
+        if target.suffix.lower() == ".py":
+            try:
+                ast.parse(updated)
+            except SyntaxError:
+                return []
+        raw = originals[target]
+        if b"\r\n" in raw:
+            updated = updated.replace("\n", "\r\n")
+        data = updated.encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
+        if data != raw:
+            changes[target] = data
+    written = []
+    try:
+        for target, data in changes.items():
+            if through_link(root, target.relative_to(root).as_posix()) or target.resolve() != target:
+                raise TargetChanged("Chemin de la correction modifié")
+            # Register before promotion so an interruption immediately after rename
+            # still visits this file during rollback; unchanged files are left alone.
+            written.append(target)
+            try:
+                replace_bytes(target, originals[target], data)
+            except TargetChanged:
+                written.pop()  # no promotion occurred; this change belongs to another writer
+                raise
+    except BaseException:
+        # Roll back every earlier commit even if one restoration encounters a conflict.
+        # A concurrent modification is never overwritten.
+        rollback_error = None
+        for target in reversed(written):
+            try:
+                if through_link(root, target.relative_to(root).as_posix()) or target.resolve() != target:
                     continue
-            target.write_text(updated, encoding="utf-8")
-            if rel not in touched:
-                touched.append(rel)
-    return touched
+                replace_bytes(target, changes[target], originals[target])
+            except TargetChanged:
+                continue
+            except OSError as exc:
+                rollback_error = exc
+        if rollback_error is not None:
+            raise OSError("Restauration du lot local incomplète") from rollback_error
+        raise
+    return [names[target] for target in written]
 
 
 _LINE_REF = re.compile(r"([\w./\\-]+\.py):(\d+)(?:-(\d+))?")
@@ -167,7 +238,7 @@ def _is_local_no_changes(text: str) -> bool:
     if not text or "{" not in text:
         return False
     try:
-        data = json.loads(text[text.find("{"):text.rfind("}") + 1])
-        return isinstance(data, dict) and data.get("no_changes") is True and not (data.get("edits") or [])
-    except Exception:
+        no_changes, edits = _local_edit_data(text)
+        return no_changes and not edits
+    except (ValueError, TypeError):
         return False

@@ -118,7 +118,14 @@ def test_children():
     assert subprocess.run(['git', 'log', '--oneline'], capture_output=True).stdout
 ''')
     result = run(root, sys.executable, '-m', 'pytest', '-q')
-    assert result['status'] == 'passed', result['output']
+    if result['status'] != 'passed':
+        # No repository read is needed for --version: distinguish native startup from
+        # a failure of the Python child-process path. Do not mask the original failure.
+        diagnostic = run(root, 'git', '--version')
+        native_nul = run(root, sys.executable, '-I', '-S', '-c',
+                         'import os; f=open(os.devnull, \"r+b\"); f.close(); print(\"NUL accessible\")')
+        pytest.fail(result['output'] + '\nGit direct (--version): ' + diagnostic['status'] + '\n' + diagnostic['output']
+                    + '\nNUL sans adaptation Python: ' + native_nul['status'] + '\n' + native_nul['output'])
 
 
 @NODE
@@ -127,21 +134,36 @@ def test_node_tests_without_package_json_are_found_and_run(tmp_path):
     secret.write_text('SECRET')
     root = project(tmp_path, cli_js="process.stdin.on('data', d => { console.log('recu ' + d); process.exit(3); })", **{'test__a.test_js': r'''
 const t = require('node:test'), A = require('assert'), cp = require('child_process'), fs = require('fs');
+// The runner can buffer all output until a hanging test completes. Keep a test-only marker
+// in the disposable repository (never in the real project) for the diagnostic below.
+const mark = s => fs.appendFileSync('aic-node-stage.log', s + '\n');
+mark('loaded: node=' + process.version + ' uv=' + process.versions.uv + ' options=' + process.env.NODE_OPTIONS);
 t('enfants', async () => {
+  mark('spawnSync with input');
   const r = cp.spawnSync(process.execPath, ['cli.js'], { input: 'été', encoding: 'utf8' });
   A.equal(r.stdout, 'recu été\n'); A.equal(r.status, 3);
+  mark('execFileSync');
   A.equal(cp.execFileSync(process.execPath, ['-e', 'console.log(1)']).toString(), '1\n');
+  mark('execSync shell');
   A.throws(() => cp.execSync('exit 2'), e => e.status === 2);
+  mark('spawn async');
   const c = cp.spawn(process.execPath, ['-e', 'console.log(5);process.exit(4)']); let s = '';
   c.stdout.on('data', d => s += d); A.equal(await new Promise(f => c.on('close', f)), 4); A.equal(s, '5\n');
+  mark('exec with shell');
   A.equal((await require('util').promisify(cp.exec)('echo oui')).stdout.trim(), 'oui');
+  mark('children complete');
 });
-t('dehors', () => { A.throws(() => fs.readFileSync(SECRET)); A.notEqual(cp.spawnSync('cmd', ['/c', 'type', SECRET]).status, 0); });
+t('dehors', () => { mark('walls'); A.throws(() => fs.readFileSync(SECRET)); A.notEqual(cp.spawnSync('cmd', ['/c', 'type', SECRET]).status, 0); mark('walls complete'); });
 '''.replace('SECRET', json.dumps(str(secret)))})
     commands = detect_commands(root)
     assert commands == [['node', '--test']]
-    result = run(root, *commands[0])
-    assert result['status'] == 'passed', result['output']
+    with enclosure.Enclosure(root) as box:
+        result = run(root, *commands[0], box=box)
+        if result['status'] != 'passed':
+            marker = box.copy / 'aic-node-stage.log'
+            stages = marker.read_text(encoding='utf-8', errors='replace') if marker.is_file() else '(test file never loaded)'
+            version = run(root, 'node', '-p', 'JSON.stringify(process.versions)', box=box)
+            pytest.fail(result['output'] + '\nNode stages:\n' + stages + '\nNode versions: ' + version['output'])
 
 
 @NODE
@@ -159,7 +181,11 @@ def test_installed_packages_are_lent_read_only_and_a_build_comes_before_the_test
     commands = detect_commands(root)
     assert [c[1:] for c in commands] == [['run', 'build'], ['test']]
     results = run_commands(root, [(c, None) for c in commands], threading.Event(), limit=60)
-    assert [r['status'] for r in results] == ['passed', 'passed'], results
+    if [r['status'] for r in results] != ['passed', 'passed']:
+        # Probe versions only on failure, using the same real enclosure.
+        diagnostic = [run(root, 'node', '--version'), run(root, commands[0][0], '--version')]
+        pytest.fail('\n'.join(f"{r['command']}: {r['status']}\n{r['output']}"
+                              for r in [*results, *diagnostic]))
     assert 'PERCEE' not in results[0]['output'] and package.read_text() == 'module.exports=7'
     kept = root / 'node_modules' if enclosure.mxc.enabled() else enclosure.mirror(root / 'node_modules')      # what was lent
     assert (kept / 'un-paquet/index.js').read_text() == 'module.exports=7'     # the link was removed, not followed
@@ -229,7 +255,11 @@ def test_a_contradictory_criterion_goes_to_the_user_without_any_correction(world
         return {'verdict': 'approved', 'summary': 'juste', 'issues': [], 'criteria': [
             {'criterion': 'La phrase compte 5 mots', 'status': 'contradictory', 'evidence': 'elle en compte 6 selon l’exigence 2'}]}
     dev = Scripted('dev', build=good)
-    chain, run_id = world(dev, Scripted('relecteur', review=review))
+    # The contradictory criterion must belong to the approved framing. The
+    # default world only approves 'add fonctionne'; examiner inventions are
+    # retained in diagnostics, not allowed to order correction or arbitration.
+    chain, run_id = world(dev, Scripted('relecteur', review=review),
+                          acceptance=['La phrase compte 5 mots'])
     assert chain.execute(run_id) == 'attention' and dev.calls.count('write') == 1
     assert 'se contredit' in world.runs.run(run_id)['message'] and world.runs.run(run_id)['corrections'] == 0
 

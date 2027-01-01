@@ -50,6 +50,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._vm = viewmodel
         self._page = "dashboard"
+        self._quality_parent = "settings"
         self._seen: object = None
         self._workspace: tuple[str, dict | None] = ("", None)
         self._latest_summary: DashboardSummary | None = None
@@ -88,7 +89,7 @@ class MainWindow(QMainWindow):
         self.back_btn.setObjectName("GhostButton")
         self.back_btn.setIcon(icon("retour", PALETTE["text_secondary"], 14))
         self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.back_btn.clicked.connect(lambda: self.navigate_to(PARENTS[self._page]))
+        self.back_btn.clicked.connect(lambda: self.navigate_to(self._quality_parent if self._page == "quality" else PARENTS[self._page]))
         tb.addWidget(self.back_btn)
         tb.addStretch()
         content_col.addWidget(self.top_bar)
@@ -130,8 +131,13 @@ class MainWindow(QMainWindow):
             view.add_requested.connect(self._add_project)
         self.projects_view.project_opened.connect(self._open_project)
         self.catalog_view.request_prepared.connect(self._prepare_text)
+        self.dashboard_view.action_prepared.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
+        # Le clic direct appartient aux huit compétences de Projet. Dans Structure,
+        # une action contextualisée (notamment la reprise) prépare une demande modifiable.
+        self.dashboard_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
+        self.structure_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
+        self.missions_view.analysis_requested.connect(self._preparer_resultat_analyse)
         for view in (self.dashboard_view, self.structure_view):
-            view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
             view.mission_requested.connect(self._open_mission)
         self.structure_view.reference_requested.connect(self._open_reference)
         self.structure_view.lecon_toggled.connect(self._toggle_lecon)
@@ -193,15 +199,18 @@ class MainWindow(QMainWindow):
             return
         if self._page == "dashboard" and page_key != "dashboard":
             self.dashboard_view.keep_draft()
+        if page_key == "quality" and self._page != "quality":
+            self._quality_parent = self._page if self._page in ("dashboard", "projects", "settings") else "settings"
         self._page = page_key
         telemetrie.note("page", page=page_key)
         self.stack.setCurrentWidget(widget)
-        self.sidebar.set_active_page(page_key)
+        self.sidebar.set_active_page(self._quality_parent if page_key == "quality" else page_key)
         if page_key in ("dashboard", "structure") and self._latest_summary is not None:
             self._update_workspace(reread=False)
         self.top_bar.setVisible(page_key in SUB_PAGES)
         if page_key in SUB_PAGES:
-            parent = "Projet" if PARENTS[page_key] == "dashboard" else "Paramètres"
+            parent_key = self._quality_parent if page_key == "quality" else PARENTS[page_key]
+            parent = "Projet" if parent_key == "dashboard" else "Changer de projet" if parent_key == "projects" else "Paramètres"
             self.back_btn.setText(f"  {parent}  /  {SUB_PAGES[page_key]}")
 
     def _on_suggestion_triggered(self, target_view: str, action_id: str) -> None:
@@ -224,10 +233,17 @@ class MainWindow(QMainWindow):
         self.scoping_view.preparer_texte(text)
 
     def _prepare_action(self, action_id: str, idea: str = "", *, auto_launch: bool = False) -> None:
+        from workspace import ACTIONS
+
         choix = self.dashboard_view.politique.choix()
-        if not auto_launch:
+        # Seules les huit compétences autorisent le lancement direct. Les
+        # suggestions contextuelles (reprise, fondations, etc.) passent par la
+        # demande modifiable, même si elles proviennent de l'écran Projet.
+        auto_launch = auto_launch and any(action.id == action_id for action in ACTIONS)
+        # Recherche externe : conserver la confirmation explicite existante.
+        if not auto_launch or action_id == "outils":
             self.navigate_to("scoping")
-            self.scoping_view.preparer(action_id, idea, auto_launch=False, politique=choix)
+            self.scoping_view.preparer(action_id, idea, auto_launch=auto_launch, politique=choix)
             return
         project = self._vm.get_active_project()
         service = self._vm.coordination
@@ -249,6 +265,8 @@ class MainWindow(QMainWindow):
             self.statusBar().clearMessage()
             kind, ident = outcome if isinstance(outcome, tuple) else ("", "")
             self._update_workspace(reread=False)
+            if self._vm.active_project_id != project.project_id:
+                return   # le résultat appartient au projet où le clic a eu lieu
             if kind == "cadrage":
                 self.navigate_to("scoping")
                 self.scoping_view.recharger()
@@ -259,6 +277,22 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Action interrompue : {err}")
 
         self._direct_runner.start(work, done, fail)
+
+    def _preparer_resultat_analyse(self, run_id: str) -> None:
+        service, project = self._vm.coordination, self._vm.get_active_project()
+        if service is None or project is None:
+            return
+        run = service.runs.run(run_id)
+        if run is None or run["project_id"] != project.coordination_id or not service.analyse_seule(run):
+            return
+        resultats = service.resultats_analyse(run)
+        if not resultats:
+            return
+        texte = "\n\n".join(f"{r['titre']}\n{r['texte']}" for r in resultats)
+        if len(texte) > 6000:
+            texte = texte[:6000] + "\n[Extrait incomplet : consulter le rapport entier avant validation.]"
+        contexte = f"Mission {run_id}, version {run['head_sha']} (constats à vérifier) :\n{texte}"
+        self._prepare_action("resultat_analyse", contexte, auto_launch=False)
 
     def _add_project(self, mode: str = "") -> None:
         dialog = AddProjectDialog(self._vm, mode, self)
@@ -273,6 +307,7 @@ class MainWindow(QMainWindow):
     def _open_project(self, project_id: str | None, *, stay: bool = False) -> None:
         self.dashboard_view.keep_draft()
         self._vm.set_active_project(str(project_id) if project_id else None)
+        self.catalog_view.refresh()  # invalider immédiatement tout résultat du précédent projet
         self._sync_project_combo()
         self._montrer_puis_relire()
         if not stay:
@@ -402,6 +437,7 @@ class MainWindow(QMainWindow):
 
     def _open_quality_for_project(self, project_id: str) -> None:
         self._vm.set_active_project(project_id)
+        self.catalog_view.refresh()  # même changement de portée en passant par les vérifications
         self._sync_project_combo()
         self._montrer_puis_relire()
         self.navigate_to("quality")
@@ -469,7 +505,7 @@ class MainWindow(QMainWindow):
                 return
             summary, data = result
             current = self._vm.get_active_project()
-            fresh = data is not None and current is not None and current.project_id == project.project_id
+            fresh = data is not None and current is not None and current == project
             if fresh:
                 self._workspace = (project.root_path, data)
                 self._read_stamp, self._read_at = stamp, time.monotonic()
@@ -492,6 +528,12 @@ class MainWindow(QMainWindow):
             self._read_again = True
 
     def refresh_all(self, summary: DashboardSummary | None = None, *, reread: bool = True) -> None:
+        # Un résultat asynchrone peut dater d'avant l'ajout, la modification ou
+        # la suppression d'un projet. L'inventaire actuel reste la référence.
+        if summary is not None and {s.project.project_id: s.project for s in summary.snapshots} != {
+                p.project_id: p for p in self._vm.list_projects()}:
+            self._reread(quiet=True)
+            return
         summary = summary or self._vm.refresh_dashboard()
         self._latest_summary = summary
         self._sync_project_combo()
@@ -510,9 +552,12 @@ class MainWindow(QMainWindow):
         self._watch_timer.stop()
         self._beat_timer.stop()   # attendre une activité à la fermeture n'est pas une lenteur de l'écran
         began = time.monotonic()
-        stopped = [self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
+        direct = getattr(self, "_direct_runner", None)
+        if direct is not None and direct.busy() and self._vm.coordination is not None:
+            self._vm.coordination.cancel_reflection()
+        stopped = [direct.shutdown() if direct is not None else True, self._read_runner.shutdown(), self._resume_runner.shutdown(), self.scoping_view.shutdown(), self.agents_view.shutdown(),
                    self.missions_view.shutdown(),
-                   self.catalog_view.shutdown()]
+                   self.catalog_view.shutdown(), self.dashboard_view.shutdown()]
         if self._vm.coordination is not None:
             stopped.append(self._vm.coordination.shutdown())
         if time.monotonic() - began > 1:

@@ -264,7 +264,7 @@ def test_without_a_full_success_before_nothing_runs_on_the_original_and_nothing_
 
 
 @pytest.mark.parametrize('origin, gap', [
-    (_done('passed', 150.0), True), (_done('passed', 600.0), False), (_done('passed', 700.0), False),
+    (_done('passed', 150.0, output='2 passed in 150.0s'), True), (_done('passed', 600.0, output='2 passed in 600.0s'), False), (_done('passed', 700.0, output='2 passed in 700.0s'), False),
     (_done('timeout'), False), (_done('failed', 3.0), False)])
 def test_only_an_original_passing_in_less_than_half_the_limit_shows_a_gap(monkeypatch, tmp_path, origin, gap):
     from orchestrator import Control
@@ -374,7 +374,7 @@ def test_the_original_measure_survives_a_stop_later_in_the_series(monkeypatch, t
     step = {'id': 't', 'kind': 'tests', 'lot': None, 'detail': None}
     fake.runs.steps = lambda _id: [step]
     fake.runs.update_step = lambda _id, **fields: step.update(fields)
-    _ran(monkeypatch, _done('timeout'), _done('passed', 700.0), Stopped())
+    _ran(monkeypatch, _done('timeout'), _done('passed', 700.0, output='2 passed in 700.0s'), Stopped())
     with pytest.raises(Stopped):
         fake._verify_in(None, run, tmp_path, [ARGV, other], [], Control(), None)
     fake.checkouts.clear()
@@ -384,7 +384,7 @@ def test_the_original_measure_survives_a_stop_later_in_the_series(monkeypatch, t
 
 
 def test_the_correction_is_told_the_measured_duration_and_the_limit(tmp_path):
-    cut = {**_done('timeout', 1205.0), 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    cut = {**_done('timeout', 1205.0), 'origine': {'status': 'passed', 'duration_s': 150.0, 'reussite_prouvee': True}}
     run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]})
     failures = _engine(tmp_path, run)._failures(run)
     assert len(failures) == 1 and all(w in failures[0] for w in ('1205 s', '1200 s', '150 s'))
@@ -392,7 +392,7 @@ def test_the_correction_is_told_the_measured_duration_and_the_limit(tmp_path):
 
 def test_the_decision_shows_the_comparison_when_the_gap_is_demonstrated(tmp_path):
     from ai_coordinator_gui.services.coordination import CoordinationService as Service
-    cut = {**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    cut = {**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': 150.0, 'reussite_prouvee': True}}
     run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]}, review=_approved())
     fake = _engine(tmp_path, run)
     stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
@@ -425,7 +425,7 @@ def test_a_stop_is_said_with_minutes_from_the_limit_and_never_as_an_earlier_fail
     run = _cut_run('passed', tests={'commit': HEAD, 'results': [cut]})
     assert orchestrator.minutes() == f'{orchestrator.TEST_TIMEOUT_S / 60:g} minutes' == '20 minutes'
     assert CUT in outcome_text([cut]) and Orchestrator._verdict(run, cut) == CUT and Orchestrator._reserves(run) == []
-    fast = {**cut, 'origine': {'status': 'passed', 'duration_s': 150.0}}
+    fast = {**cut, 'origine': {'status': 'passed', 'duration_s': 150.0, 'reussite_prouvee': True}}
     assert 'la version d’origine réussit en 150 s' in outcome_text([fast]) and '150 s' in Orchestrator._verdict(run, fast)
 
 
@@ -881,7 +881,8 @@ def _livree_hors(**change):
     return _livree(**{'head_sha': 'def', 'accepted': {'commit': 'def', 'reserves': [RESERVE], 'at': 1.0}, **change})
 
 
-PROUVEE = {'review': {'verdict': 'approved', 'criteria': [{'criterion': 'export CSV', 'status': 'met'}]}, 'accepted': None}
+PROUVEE = {'review': {'commit': 'def', 'verdict': 'approved', 'criteria': [{'criterion': 'export CSV', 'status': 'met'}]},
+           'tests': {'commit': 'def', 'results': [{'command': 'pytest', 'status': 'passed'}]}, 'accepted': None}
 
 
 def test_d66b_a_presence_not_verifiable_is_never_proven_accepted_nor_green(monkeypatch):
@@ -1358,7 +1359,7 @@ def test_the_original_version_is_compared_once_and_new_failures_are_still_found(
     from orchestrator import Control
     run = _cut_run(commands=[])
     fake = _asking(tmp_path, run, PYTEST)
-    seen = _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
+    seen = _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old', more='PASSED test_a.py::one\nPASSED test_a.py::two\nPASSED test_a.py::three\n'))
     first = fake._verify_in(None, run, tmp_path, [], [], Control(), None)
     assert len(seen) == 2 and first[0]['nature'] == 'anterieur'
     seen = _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), _failing('test_a.py::broken'))
@@ -1429,10 +1430,12 @@ def test_a_real_earlier_failure_stays_earlier_and_a_new_one_stays_a_defect(monke
     _ran(monkeypatch, _failing('test_a.py::old'), _failing('test_a.py::old'))
     same = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
     assert same['nature'] == 'anterieur' and same['deja_avant'] == ['test_a.py::old'] and 'non_verifies' not in same
-    for origin in (_done('passed', 3.0, output='4 passed in 1.0s\n'), WALLED):
+    for origin in (_done('passed', 3.0, output='PASSED test_a.py::old\nPASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n4 passed in 1.0s\n'),
+                   {**WALLED, 'output': 'PASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n' + WALLED['output']}):
         run = _cut_run(commands=[])
         fake = _asking(tmp_path, run, PYTEST)
-        _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin, _failing('test_a.py::broken'))
+        _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin,
+             {**_failing('test_a.py::broken'), 'output': '1 failed, 1 passed in 1.0s'})
         found = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
         assert found['nouveaux'] == ['test_a.py::broken'] and found['nature'] == 'code'
 
@@ -1482,7 +1485,8 @@ def _judged(tmp_path, monkeypatch, criterion=REFUSED, commit=HEAD, **more):
     fake._repo = lambda _id: tmp_path
     fake._diff = lambda _run: ''
     fake.runs.event = lambda *_args: None
-    said = fake._sound('m', {'issues': [], 'criteria': [criterion], 'summary': '', 'verdict': 'changes'}, {'acceptance': []})
+    said = fake._sound('m', {'issues': [], 'criteria': [criterion], 'summary': '', 'verdict': 'changes'},
+                       {'acceptance': [criterion['criterion']]})
     fake.runs.row['review'] = {**said, 'commit': HEAD}
     return fake, said
 
@@ -1513,5 +1517,508 @@ def test_any_real_doubt_still_asks_for_a_correction(tmp_path, monkeypatch, more)
 def test_another_refused_criterion_is_still_corrected(tmp_path, monkeypatch):
     fake, _ = _judged(tmp_path, monkeypatch)
     other = {'criterion': 'Le total affiché est exact.', 'status': 'unmet', 'evidence': 'zéro'}
-    said = fake._sound('m', {'issues': [], 'criteria': [REFUSED, other], 'summary': '', 'verdict': 'changes'}, {'acceptance': []})
+    said = fake._sound('m', {'issues': [], 'criteria': [REFUSED, other], 'summary': '', 'verdict': 'changes'},
+                       {'acceptance': [REFUSED['criterion'], other['criterion']]})
     assert said['verdict'] == 'changes' and [c['status'] for c in said['criteria']] == ['unverified', 'unmet']
+
+
+@pytest.mark.parametrize('status', ['passed', 'failed', 'error'])
+def test_s4_explicit_missing_test_results_never_become_a_success_or_code_defect(tmp_path, status):
+    import orchestrator
+    result = _done(status, 2, incomplet={'manquants': 1, 'etrangers': 2},
+                   output='1 passed in 0.1s', nouveaux=['test_a.py::x'] if status == 'failed' else [])
+    run = _cut_run('passed', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    assert fake._failures(run) == []
+    assert fake.check_only(run) and fake._cut(run) == [result]
+    assert len(fake._incomplete(run)) == 1 and 'manquant' in fake._incomplete(run)[0]
+    assert 'étranger' in fake._incomplete(run)[0] and orchestrator.nature(result) == 'non_execute'
+    assert 'incomplète' in orchestrator.outcome_text([result])
+    assert not fake.earlier_failures(run)[0]
+
+
+def test_s4_incomplete_test_result_locks_delivery_without_reviewer_or_paid_correction(tmp_path, monkeypatch):
+    import fiabilite
+    import orchestrator
+    from orchestrator import Control
+    result = _done('passed', 2, incomplet={'manquants': 1, 'etrangers': 0})
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]},
+                   review=_approved(issues=[{'severity': 'minor', 'file': 'calc.py', 'description': 'Détail.', 'fix': True}]))
+    fake = _engine(tmp_path, run)
+    fake._framing = lambda _id: {'payload': {}}
+    fake._prepare = lambda _run: tmp_path
+    fake._develop = lambda *args: None
+    fake._test = lambda *args: None
+    fake._refusal = lambda *args: None
+    fake._review = lambda *args: None
+    fake._correct = lambda *args, **kwargs: pytest.fail('pas de correction ni finition sur preuve incomplète')
+    fake._deliver = lambda *args, **kwargs: pytest.fail('livraison non validée interdite')
+    fake._step = lambda _id, kind=None, lot=None: {'id': 's', 'state': 'pending'}
+    fake._controls = lambda *_: []
+    state, msg = fake._deliver_all('m', Control())
+    assert state == 'attention' and 'vérification incomplète' in msg
+    monkeypatch.setattr(orchestrator, 'git', lambda *args: 'calc.py\0')
+    points = fake.reliability('m')
+    assert any(p['constat'] == fiabilite.INCOMPLETE for p in points)
+    assert not any(p['constat'] == 'Les tests réussissent sur la version livrée.' for p in points)
+    with pytest.raises(ValueError, match='Vérification incomplète'):
+        fake._let_through('m', 'Intégration bloquée.')
+
+
+def test_s4_resume_only_repeats_the_command_with_missing_test_results(tmp_path, monkeypatch):
+    from orchestrator import Control
+    other = [*ARGV, 'test_other.py']
+    missed = _done('error', 5, incomplet={'manquants': 1, 'etrangers': 0})
+    passed = {**_done('passed', 2), 'command': ' '.join(other)}
+    run = _cut_run('ready', tests={'commit': HEAD, 'reprise': True, 'results': [missed, passed]},
+                   review=_approved())
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('passed', 4))
+    results = fake._verify_in(None, run, tmp_path, [ARGV, other], [], Control(), None)
+    assert seen == [ARGV] and len(results) == 2 and passed in results
+    assert all(r['status'] == 'passed' and not r.get('incomplet') for r in results)
+
+
+def test_s4_partial_failed_result_does_not_trigger_origin_comparison_or_extra_same_run(tmp_path, monkeypatch):
+    from orchestrator import Control
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    incomplete = _done('failed', 2, failed=['test_a.py::x'], incomplet={'manquants': 1})
+    seen = _ran(monkeypatch, incomplete)
+    result, = fake._verify_in(None, run, tmp_path, [ARGV], [], Control(), None)
+    assert seen == [ARGV] and result['incomplet'] == {'manquants': 1}
+    assert not fake.checkouts and 'nouveaux' not in result
+
+
+def test_s4_retry_cannot_report_incomplete_second_attempt_as_successful_incident(tmp_path, monkeypatch):
+    from orchestrator import Control, outcome_text
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('error', 1), _done('passed', 2, incomplet={'manquants': 2}))
+    result = fake._sure(run, tmp_path, ARGV, Control(), None)
+    assert seen == [ARGV, ARGV] and result['incomplet'] == {'manquants': 2}
+    assert 'incident' not in result and 'incomplète' in outcome_text([result])
+
+@pytest.mark.parametrize('bad', [
+    _done('passed', 1.0, output='2 skipped in 0.1s'),
+    _done('passed', 1.0, output='1 passed, 1 skipped in 0.1s'),
+    _done('passed', 1.0, output='1 passed, 1 deselected in 0.1s'),
+    _done('passed', 1.0, output=''),
+    {**_done('passed', 1.0, output='1 passed in 0.1s'), 'code': 1},
+    _done('passed', 1.0, output='1 passed in 0.1s', incomplet={'manquants': 1}),
+    _done('passed', 1.0, output='1 passed in 0.1s', droits=True),
+])
+def test_s4_no_slowdown_claim_from_unproved_fast_original(tmp_path, monkeypatch, bad):
+    import orchestrator
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    seen = _ran(monkeypatch, _done('timeout'), bad)
+    result, = fake._verify_in(None, run, tmp_path, [ARGV], [], orchestrator.Control(), None)
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    assert len(seen) == 2 and not orchestrator.slower(result)
+    assert fake._failures(run) == [] and fake._incomplete(run)
+    assert result['origine']['reussite_prouvee'] is False
+    assert 'sans preuve' in result['cause']
+
+
+def test_s4_old_fast_measure_with_no_execution_proof_is_remeasured_once(tmp_path, monkeypatch):
+    import orchestrator
+    run = _cut_run('passed')
+    fake = _engine(tmp_path, run)
+    old = {'status': 'passed', 'duration_s': 1.0, 'base': BASE, 'words': ' '.join(ARGV), 'cadre': orchestrator._print(ARGV)}
+    run['tests'] = {'commit': HEAD, 'results': [{**_done('timeout'), 'origine': old}]}
+    seen = _ran(monkeypatch, _done('timeout'), _done('passed', 1.0, output='1 skipped in 0.1s'))
+    result, = fake._verify_in(None, run, tmp_path, [ARGV], [], orchestrator.Control(), None)
+    assert seen == [ARGV, ARGV] and not orchestrator.slower(result)
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    seen = _ran(monkeypatch, _done('timeout'))
+    again, = fake._verify_in(None, run, tmp_path, [ARGV], [], orchestrator.Control(), None)
+    assert seen == [ARGV] and not orchestrator.slower(again)
+
+
+@pytest.mark.parametrize('duration', [-1, True, float('nan'), float('inf')])
+def test_s4_slowdown_declines_invalid_original_duration(duration):
+    from orchestrator import slower
+    assert not slower({**_done('timeout'), 'origine': {'status': 'passed', 'duration_s': duration, 'reussite_prouvee': True}})
+
+
+@pytest.mark.parametrize('origin', [
+    _done('error', 1, output='outil indisponible', enceinte=True),
+    _done('failed', 1, output='accès refusé', droits=True),
+    _done('timeout', 1200),
+    _done('failed', 1, output='configuration invalide'),
+    _done('failed', 1, output='Found 1 errors.', incomplet={'manquants': 1}),
+    _done('passed', 1, droits=True),
+])
+def test_s4_tool_findings_are_not_new_when_original_measure_is_unproved(tmp_path, monkeypatch, origin):
+    import toolbox
+    from orchestrator import Control
+    argv = ['ruff', 'check', '.']
+    run = _cut_run(None)
+    fake = _engine(tmp_path, run)
+    current = {'command': ' '.join(argv), 'argv': argv, 'status': 'failed', 'code': 1,
+               'output': 'Found 2 errors.', 'asked': True}
+    seen = _ran(monkeypatch, origin)
+    fake._already_said(run, tmp_path, argv, toolbox.RUFF, current, Control(), None)
+    run['tests'] = {'commit': HEAD, 'results': [current]}
+    assert seen == [argv] and fake.checkouts == [BASE, HEAD]
+    assert not current.get('nouveaux') and current.get('comparaison_non_verifiee')
+    assert fake._failures(run) == [] and any('origine' in s for s in fake._reserves(run))
+
+
+def test_s4_ruff_on_exactly_new_files_remains_a_proven_new_defect(tmp_path, monkeypatch):
+    import toolbox
+    from orchestrator import Control
+    filename = 'new.py'
+    (tmp_path / filename).write_text('x = 0')
+    argv = ['ruff', 'check', '--select', 'E9,F', filename]
+    run = _cut_run(None)
+    fake = _engine(tmp_path, run)
+    fake._git = lambda _folder, *args: filename + '\0'
+    current = {'command': ' '.join(argv), 'argv': argv, 'status': 'failed', 'code': 1, 'output': 'Found 2 errors.', 'asked': True}
+    _ran(monkeypatch, _done('failed', 1, output='No such file'))
+    fake._already_said(run, tmp_path, argv, toolbox.RUFF, current, Control(), None)
+    assert current['nouveaux'] and not current.get('comparaison_non_verifiee')
+
+
+@pytest.mark.parametrize('old', [
+    {'status': 'passed', 'output': 'All checks passed!', 'incomplet': {'manquants': 1}},
+    {'status': 'passed', 'output': 'All checks passed!', 'droits': True},
+    {'status': 'failed', 'output': 'Found 1 errors.', 'droits': True},
+    {'status': 'failed', 'output': 'invalid configuration'},
+])
+def test_s4_planned_tool_does_not_infer_defect_from_unproved_original(tmp_path, old):
+    import toolbox
+    from orchestrator import tool_cause
+    result = {'status': 'failed', 'code': 1, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], **old}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF}]})
+    fake = _engine(tmp_path, run)
+    assert tool_cause(run, result)[0] != 'code'
+    assert fake._failures(run) == [] and any('origine' in s for s in fake._reserves(run))
+
+
+def test_s4_tool_exit_zero_does_not_erase_reported_original_findings(tmp_path):
+    import toolbox
+    from orchestrator import tool_cause
+    result = {'status': 'failed', 'code': 1, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], 'status': 'passed', 'code': 0, 'output': 'Found 3 errors.'}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF}]})
+    assert tool_cause(run, result) == ('anterieur', -1)
+    assert _engine(tmp_path, run)._failures(run) == []
+
+
+def test_s4_tool_error_return_is_not_a_comparable_count(tmp_path):
+    import toolbox
+    from orchestrator import tool_cause
+    result = {'status': 'failed', 'code': 2, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], 'status': 'passed', 'code': 0, 'output': 'All checks passed!'}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF}]})
+    assert tool_cause(run, result)[0] != 'code'
+    assert _engine(tmp_path, run)._failures(run) == []
+
+
+@pytest.mark.parametrize('bad', [
+    {'incomplet': {'manquants': 1}},
+    {'enceinte': True},
+    {'droits': True},
+    {'argv': [*ARGV, '--collect-only']},
+    {'nature': 'non_execute'},
+])
+def test_s4_ui_never_shows_a_complete_success_on_unverified_result(tmp_path, bad):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _done('passed', 1, output='2 passed in 0.1s', **bad)
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, _anciens={}, agent_label=str, verification=Service.verification)
+    assert not Service.zero_blocage(run, 0)
+    assert not Service._echecs(stub, run)[0]
+    control = Service.controle(stub, run)
+    assert control['verifications'] == 0 and control['tests'] is None
+    assert Service.anomalies(stub, run)
+    assert fake._verdict(run, result) != 'réussi'
+
+
+def test_s4_ui_zero_blockage_cannot_be_green_for_a_missing_test_revision():
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    run = _fini(tests={'results': [_done('passed', 2)]})
+    assert not Service.zero_blocage(run, 0)
+
+
+def test_s4_ui_uses_same_unknown_tool_comparison_as_correction(tmp_path):
+    import toolbox
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = {'status': 'failed', 'code': 1, 'command': 'ruff check .', 'tool': 'Ruff', 'output': 'Found 2 errors.'}
+    run = _cut_run(None, baseline=[{'command': result['command'], 'status': 'failed', 'droits': True, 'output': 'Found 3 errors.'}],
+                   tests={'commit': HEAD, 'results': [result]}, tools={'checks': [{'name': 'Ruff', 'url': toolbox.RUFF, 'argv': ['ruff', 'check', '.']}]})
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, verification=Service.verification)
+    assert 'non établie' in fake._verdict(run, result)
+    assert 'déjà présent' not in Service.anomalies(stub, run)[0][0]
+
+
+def test_s4_ui_accepts_a_complete_current_success(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _done('passed', 1, output='2 passed in 0.1s')
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, _anciens={}, agent_label=str, verification=Service.verification)
+    assert Service.zero_blocage(run, 0) and Service._echecs(stub, run)[0]
+    assert Service.controle(stub, run)['verifications'] == 1
+    assert not Service.anomalies(stub, run) and fake._verdict(run, result) == 'réussi'
+
+@pytest.mark.parametrize('which, version', [('review', None), ('review', BASE), ('tests', BASE)])
+def test_s4_ui_proof_requires_current_test_and_review_versions(which, version):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    run = _fini()
+    run[which]['commit'] = version
+    stub = SimpleNamespace(_echecs=lambda r: (True, []))
+    assert Service._proven(stub, run) == 'à vérifier'
+
+
+@pytest.mark.parametrize('origin', [
+    _done('timeout'),
+    _done('error', 0.0, enceinte=True),
+    _done('passed', 3.0, output='4 passed in 1.0s'),
+    _done('failed', 3.0, output='1 failed, 3 passed in 1.0s', incomplet={'manquants': 1}, failed=['test_a.py::other']),
+])
+def test_s4_origin_without_proof_does_not_invent_new_named_failure(monkeypatch, tmp_path, origin):
+    from orchestrator import Control
+    name = 'test_a.py::old'
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing(name), origin, _failing(name))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    assert result['nouveaux'] == [] and result['origine_non_verifiee'] == [name]
+    assert fake._failures(run) == []
+    assert any('origine' in s and name in s for s in fake._reserves(run))
+    assert not fake.earlier_failures(run)[0]
+    assert 'non établie' in fake._verdict(run, result)
+
+
+def test_s4_known_old_failure_does_not_justify_other_unproved_new_failure(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), _failing('test_a.py::old'), _failing('test_a.py::broken'))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['deja_avant'] == ['test_a.py::old']
+    assert result['origine_non_verifiee'] == ['test_a.py::broken']
+    assert not result['nouveaux']
+
+
+def test_s4_named_complete_original_keeps_a_proven_new_failure(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    origin = _failing('test_a.py::old', more='PASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n')
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin, _failing('test_a.py::broken'))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['nouveaux'] == ['test_a.py::broken'] and result['deja_avant'] == ['test_a.py::old']
+    assert not result.get('origine_non_verifiee')
+
+
+def test_s4_access_failure_does_not_prove_other_unknown_origin_names(monkeypatch, tmp_path):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), WALLED, _failing('test_a.py::broken'))
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['non_verifies'] == ['test_a.py::old']
+    assert result['origine_non_verifiee'] == ['test_a.py::broken'] and not result['nouveaux']
+
+
+def test_s4_mixed_proven_new_file_and_unknown_origin_keep_separate_causes(monkeypatch, tmp_path):
+    from orchestrator import Control, check_facts
+    from telemetrie import _check_points
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    original, actual = tmp_path / 'old', tmp_path / 'new'
+    original.mkdir()
+    actual.mkdir()
+    for folder in (original, actual):
+        (folder / 'test_a.py').write_text('')
+    (actual / 'test_b.py').write_text('')
+    fake._checkout = lambda _id, sha: original if sha == BASE else actual
+    names = ['test_a.py::unknown', 'test_b.py::new']
+    _ran(monkeypatch, _failing(*names), _done('timeout'), _failing(*names))
+    result = fake._verify_in(None, run, actual, [], [], Control(), None)[0]
+    run['tests'] = {'commit': HEAD, 'results': [result]}
+    assert result['nouveaux'] == ['test_b.py::new'] and result['origine_non_verifiee'] == ['test_a.py::unknown']
+    assert 'test_b.py::new' in fake._failures(run)[0] and 'test_a.py::unknown' not in fake._failures(run)[0]
+    assert any('test_a.py::unknown' in s for s in fake._reserves(run))
+    stub = SimpleNamespace(engine=fake, verification=Service.verification)
+    assert 'nouveau démontré' in Service.anomalies(stub, run)[0][0]
+    points = {name: kind for _, name, kind, _ in _check_points(check_facts(result))}
+    assert points == {'test_a.py::unknown': 'a_etablir', 'test_b.py::new': 'code'}
+
+
+@pytest.mark.parametrize('bad', [
+    {'droits': True}, {'enceinte': True}, {'argv': [*ARGV, '--collect-only']},
+    {'nature': 'non_execute'}, {'code': 1}, {'code': False},
+])
+def test_s4_claimed_pass_with_explicit_contradiction_never_completes_delivery(tmp_path, bad):
+    import orchestrator
+    result = {**_done('passed', 1, output='2 passed in 0.1s'), **bad}
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    assert fake._cut(run) == [result] and fake._incomplete(run)
+    assert fake._failures(run) == [] and fake.check_only(run)
+    assert orchestrator.nature(result) == 'non_execute'
+    assert orchestrator.check_facts(result)['nature'] == 'non_execute'
+    assert orchestrator._outcome(result) != 'réussi'
+    assert 'arrêtée après' not in fake._incomplete(run)[0]
+
+
+@pytest.mark.parametrize('result', [
+    {'command': ' '.join(ARGV), 'status': 'error', 'code': None, 'output': 'executable introuvable'},
+    _done('failed', 1, output='accès refusé', droits=True),
+])
+def test_s4_unlaunched_or_access_blocked_command_is_reserve_not_paid_correction(tmp_path, result):
+    run = _cut_run('passed', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    assert fake._failures(run) == []
+    assert any('pas' in s for s in fake._reserves(run))
+
+
+def _unknown_origin_result(command=' '.join(ARGV)):
+    return {**_done('failed', 2, output='1 failed, 1 passed in 0.1s', failed=['test_a.py::x'],
+                    nouveaux=[], origine_non_verifiee=['test_a.py::x']), 'command': command, 'nature': 'a_etablir'}
+
+
+def test_s4_resume_unknown_origin_rechecks_only_this_command_without_ai(tmp_path, monkeypatch):
+    from orchestrator import Control
+    other = [*ARGV, 'test_other.py']
+    unknown = _unknown_origin_result()
+    passed = {**_done('passed', 2), 'command': ' '.join(other)}
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [unknown, passed]}, review=_approved())
+    fake, called = _engine(tmp_path, run), []
+    fake.pool = SimpleNamespace(settings=lambda: {'coordinator': None})
+    fake._deliver_all = lambda _id, _control, only=False: called.append(only) or ('attention', 'Comparaison à vérifier.')
+    assert fake.resume_plan('m')['verification'] and fake.execute('m') == 'attention' and called == [True]
+    assert fake.runs.row['tests']['reprise']
+    seen = _ran(monkeypatch, _done('passed', 4))
+    results = fake._verify_in(None, fake.runs.row, tmp_path, [ARGV, other], [], Control(), None)
+    assert seen == [ARGV] and passed in results and len(results) == 2
+
+
+def test_s4_unknown_origin_prevents_unnecessary_finishing(tmp_path):
+    from orchestrator import Control
+    unknown = _unknown_origin_result()
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [unknown]},
+                   review=_approved(issues=[{'severity': 'minor', 'file': 'calc.py', 'description': 'Détail.', 'fix': True}]))
+    fake = _engine(tmp_path, run)
+    fake._framing = lambda _id: {'payload': {}}
+    fake._prepare = lambda _run: tmp_path
+    fake._develop = lambda *args: None
+    fake._test = lambda *args: None
+    fake._refusal = lambda *args: None
+    fake._review = lambda *args: None
+    fake._correct = lambda *args, **kwargs: pytest.fail('pas de finition tant que la comparaison reste inconnue')
+    fake._deliver = lambda *args, **kwargs: pytest.fail('livraison non validée interdite')
+    fake._step = lambda _id, kind=None, lot=None: {'id': 's', 'state': 'pending'}
+    fake._controls = lambda *_: []
+    state, msg = fake._deliver_all('m', Control())
+    assert state == 'attention' and 'origine' in msg
+
+
+def test_s4_ui_contradictory_success_never_claims_timeout(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _done('passed', 2, droits=True, output='2 passed in 0.1s')
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
+    stub.cout_reprise = lambda r: Service.cout_reprise(stub, r)
+    decision = Service.decision(stub, run)
+    assert 'accès' in decision['situation'] and 'arrêtée après' not in decision['situation']
+    title, _, words = Service.explication(stub, run, [], {'state': 'completed', 'kind': 'tests', 'detail': {'results': [result]}})
+    assert title == 'Vérification incomplète' and 'accès' in words and 'arrêtée après' not in words
+
+
+def test_s4_uncorroborated_green_is_not_retained_when_control_needs_correction(tmp_path):
+    result = _done('passed', 2, droits=True)
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved(verdict='changes'))
+    fake, retained = _engine(tmp_path, run), []
+    fake.pool = SimpleNamespace(settings=lambda: {'coordinator': None})
+    def delivery(_id, _control, only=False):
+        retained.append((only, fake.runs.row['tests']))
+        return 'attention', 'À contrôler.'
+    fake._deliver_all = delivery
+    assert fake.execute('m') == 'attention' and retained == [(False, None)]
+
+
+def test_s4_ui_unknown_origin_promises_no_paid_correction_without_proof(tmp_path):
+    from ai_coordinator_gui.services.coordination import CoordinationService as Service
+    result = _unknown_origin_result()
+    run = _cut_run('ready', tests={'commit': HEAD, 'results': [result]}, review=_approved())
+    fake = _engine(tmp_path, run)
+    stub = SimpleNamespace(engine=fake, runs=fake.runs, agent_label=str, jetons=Service.jetons, verification=Service.verification)
+    stub.cout_reprise = lambda r: Service.cout_reprise(stub, r)
+    decision = Service.decision(stub, run)
+    assert decision['conseil'] == 'resume' and 'sans aucun appel à une IA' in decision['raison']
+    title, _, words = Service.explication(stub, {**run, 'state': 'running'}, [], {'state': 'completed', 'kind': 'tests', 'detail': {'results': [result]}})
+    assert title == 'Comparaison non établie' and 'Aucune correction automatique' in words
+
+
+@pytest.mark.parametrize('bad', [
+    {'incomplet': {'manquants': 1}}, {'enceinte': True}, {'droits': True}, {'code': 1},
+    {'output': 'no tests collected'}, {'output': ''}, {'nature': 'non_execute'},
+    {'output': '1 test collected\n1 error during collection'},
+])
+def test_s4_initial_collection_never_marks_unproved_readiness(tmp_path, bad):
+    import orchestrator
+    raw = {'status': 'passed', 'code': 0, 'output': 'test_a.py::x\n1 test collected in 0.1s', **bad}
+    results, found = orchestrator.usable(tmp_path, [PYTEST], lambda _: raw.copy(), swap=False)
+    assert found is None and not orchestrator.works(results[0])
+    assert results[0]['status'] != 'ready' and 'charges' not in results[0]
+
+
+def test_s4_unproved_initial_measure_stops_before_any_provider_call(tmp_path):
+    import orchestrator
+    result = _done('passed', 2, output='2 passed in 0.1s', incomplet={'manquants': 1})
+    run = _cut_run(None, baseline=None)
+    fake = _engine(tmp_path, run)
+    fake._prepare = lambda _run: tmp_path
+    fake._framing = lambda _id: {'payload': {}}
+    fake._measure = lambda *_: [result]
+    fake._develop = lambda *_: pytest.fail('Aucune IA avant preuve initiale ou accord explicite')
+    with pytest.raises(orchestrator.Suspended, match='Aucune IA'):
+        fake._deliver_all('m', orchestrator.Control())
+
+
+def test_s4_initial_readiness_retains_real_named_test_failures():
+    from orchestrator import works
+    assert works(_failing('test_a.py::x'))
+    assert works({'status': 'ready', 'output': '1 test collected', 'collected': 1})
+
+
+def test_s4_corrupted_original_collection_does_not_prove_a_test_is_new(monkeypatch, tmp_path):
+    import orchestrator
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    name = 'test_a.py::new'
+    old = {'status': 'ready', 'charges': ['test_a.py::old'], 'empreinte': orchestrator._print(PYTEST),
+           'incomplet': {'manquants': 1}}
+    seen = _ran(monkeypatch, _done('timeout'), _failing(name))
+    result = _failing(name)
+    fake._tell_apart(run, result, PYTEST, old, orchestrator.Control(), None)
+    assert len(seen) == 2 and result['origine_non_verifiee'] == [name] and not result['nouveaux']
+
+
+@pytest.mark.parametrize('wall', [False, True])
+def test_s4_windows_crlf_origin_can_prove_a_named_new_failure(monkeypatch, tmp_path, wall):
+    from orchestrator import Control
+    run = _cut_run(commands=[])
+    fake = _asking(tmp_path, run, PYTEST)
+    if wall:
+        origin = {**WALLED, 'output': 'PASSED test_a.py::broken\nPASSED test_a.py::a\nPASSED test_a.py::b\n' + WALLED['output']}
+    else:
+        origin = _done('passed', 3.0, output='PASSED test_a.py::old\nPASSED test_a.py::broken\n2 passed in 0.1s\n')
+    origin = {**origin, 'output': origin['output'].replace('\n', '\r\n')}
+    _ran(monkeypatch, _failing('test_a.py::old', 'test_a.py::broken'), origin,
+         {**_failing('test_a.py::broken'), 'output': '1 failed, 1 passed in 0.1s'})
+    result = fake._verify_in(None, run, tmp_path, [], [], Control(), None)[0]
+    assert result['nouveaux'] == ['test_a.py::broken']
+    assert not result.get('origine_non_verifiee')

@@ -164,6 +164,12 @@ class Store:
                 db.execute('INSERT INTO framing_revisions VALUES(?,?)', (key,parent_id))
         return key
 
+    def framing_parents(self, project_id):
+        """Read only lineage metadata, not request/response bodies, for accounting."""
+        with self.transaction() as db:
+            return dict(db.execute("""SELECT f.id,r.parent_id FROM framings f
+                LEFT JOIN framing_revisions r ON r.child_id=f.id WHERE f.project_id=?""", (project_id,)))
+
     def framings(self, project_id):
         with self.transaction() as db:
             db.row_factory = sqlite3.Row

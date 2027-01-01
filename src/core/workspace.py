@@ -66,7 +66,19 @@ PURSUE = Action('poursuivre', 'Poursuivre ce chantier',
 CONSOLIDATE = Action('consolider', 'Corriger ces écarts du référentiel',
                      "traite seulement les écarts relevés ci-dessous. Pour chacun, dis avec une preuve si c'est le document, le "
                      "référentiel ou le code qui doit changer, puis propose la plus petite correction. N'audite pas le reste.\n\n")
-PREPARED = (*ACTIONS, FOUNDATIONS, RESUME, PURSUE, CONSOLIDATE)
+IDEA = Action('idee', 'Étudier une idée',
+              "analyse l'idée ci-dessous au regard du référentiel et des sources du projet. "
+              "Identifie son utilité, les doublons, son rattachement exact à une rubrique ou un chantier existant, "
+              "la priorité, les dépendances, les conséquences et les critères de validation. Propose les "
+              "modifications minimales du référentiel et de la feuille de route, sans inventer d'acquis. "
+              "N'écris aucun fichier et ne lance aucune mission : soumets d'abord la décision à l'utilisateur.\n\n")
+ANALYSIS_UPDATE = Action('resultat_analyse', "Actualiser la structure à partir d'une analyse",
+                         "reprends les constats sourcés de la mission ci-dessous et compare-les au référentiel actuel. "
+                         "Distingue les faits constatés, travaux réellement restants, réserves et inconnues. Propose "
+                         "le rattachement exact, la priorité et les modifications minimales du référentiel ; "
+                         "ne transforme pas une hypothèse en fait. Aucun fichier modifié, aucune mission proposée : "
+                         "soumettre les changements de référentiel à validation.\n\n")
+PREPARED = (*ACTIONS, FOUNDATIONS, RESUME, PURSUE, CONSOLIDATE, IDEA, ANALYSIS_UPDATE)
 
 
 def request(action):
@@ -121,10 +133,27 @@ def _tests(root, measure):
     lines = ['Tests volontairement ignorés dans le code :', skipped or '(aucun trouvé)', '']
     if measure is None:
         return '\n'.join(lines + ['Résultat des tests : non mesuré.'])
-    lines.append(f'Tests lancés le {_date(measure["at"])} sur la version {measure["commit"][:8]} :')
+    from health import check_finding, measurement_scope_complete
+    from orchestrator import verification_finished, _outcome
+
+    commit = measure.get("commit")
+    finding = check_finding({"measure": measure, "commit": commit, "current": bool(commit), "commands_match": True})
+    date = measure.get("at")
+    when = f" le {_date(date)}" if type(date) in (int, float) else ""
+    lines.append(f"Mesure des tests{when} : {finding['texte']}.")
+    if not isinstance(measure.get('results'), list):
+        return '\n'.join(lines)
+    complete = measurement_scope_complete(measure)
     for r in measure['results']:
-        lines += [f'{r["command"]} : {"réussi" if r["status"] == "passed" else "échec"}, '
-                  f'{r["duration_s"]:.0f} s', r['output'][-3000:]]
+        if not isinstance(r, dict):
+            continue
+        outcome = _outcome(r) if r.get("status") is not None else "résultat absent"
+        if not complete or not verification_finished(r):
+            if outcome in ("réussi", "échec"):
+                outcome = "vérification non établie"
+        duration = r.get('duration_s')
+        lines += [f"{r.get('command', 'commande inconnue')} : {outcome}"
+                  + (f", {duration:.0f} s" if type(duration) in (int, float) else ""), str(r.get('output') or '')[-3000:]]
     return '\n'.join(lines)
 
 
@@ -244,6 +273,8 @@ def facts(idea, root, *, technologies=(), measure=None, search=None):
                         f'{phase} : ' + ', '.join(names) for phase, names in traces(root, 40).items())),
                     ('documents', lambda: _documents(root)), ('tests', lambda: _tests(root, measure))),
         'consolider': (),
+        'idee': (('documents', lambda: _documents(root)),),
+        'resultat_analyse': (('documents', lambda: _documents(root)),),
         'outils': (('recherche publique', lambda: _search(search)),),
     }[action.id]
     found = {'faits mesurés : technologies': ', '.join(technologies) or 'non reconnues'}
@@ -415,10 +446,13 @@ def foundations(root, found, technologies=(), tools=(), checks=None, tree=None):
     if tests or ready:
         text = [plural(len(tests), 'fichier') + ' de tests' if tests else '', 'lancés par le coordinateur' if ready else 'aucune façon de les lancer reconnue' if checks else '',
                 plural(len(flows), 'automatisation') + ' GitHub' if flows else '']
-        failed = bool(measure) and any(r['status'] != 'passed' for r in measure['results'])
-        if measure:
-            text.append(f"dernier résultat : {'échec' if failed else 'réussi'}" + ('' if checks.get('current') else ', sur une version plus ancienne'))
-        rows.append(('Validation', 'ecart' if failed and checks.get('current') or checks and not ready else 'ok', ' · '.join(filter(None, text))))
+        from health import check_finding, FINE, CRITICAL, STALE, PARTIAL
+        quality = check_finding(checks)
+        if checks:
+            text.append(quality['texte'])
+        state = ('ecart' if quality['etat'] == CRITICAL else 'manque' if checks and not ready or quality['etat'] in (STALE, PARTIAL)
+                 else 'ok' if quality['etat'] == FINE else 'info')
+        rows.append(('Validation', state, ' · '.join(filter(None, text))))
     elif size >= SMALL:
         rows.append(('Validation', 'manque', 'Aucun test : rien ne prouve qu’un changement ne casse pas l’existant.'))
     return {'nature': nature, 'branch': branch, 'rows': rows}

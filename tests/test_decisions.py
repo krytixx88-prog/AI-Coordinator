@@ -19,8 +19,8 @@ def payload(**more):
 
 
 def test_choices_are_validated_data_tied_to_a_real_question():
-    bad = ['Q3 | recommander | Oui | r', 'Q1 | lancer | rm -rf | r', 'Q1 | recommander | Autre | second conseil', 'texte',
-           'Q1 | alternative | ' + 'x' * 41 + ' | r', 'Q1 | alternative | interface en jeu | doublon', 'Q1 | alternative | Sans | ']
+    bad = ['Q3 | recommander | Oui | r', 'Q1 | lancer | rm -rf | r', 'texte',
+           'Q1 | alternative | ' + 'x' * 41 + ' | r', 'Q1 | alternative | Sans | ']
     kept, refused = decisions.settle(LINES + bad, ['a', 'b'])
     assert len(kept) == 5 and refused == bad
     found = decisions.options(payload())
@@ -66,3 +66,47 @@ def test_malformed_choices_never_lose_the_framing_nor_cost_a_second_call(tmp_pat
             snapshot={'revision': '0' * 40, 'files': set(), 'absent': []})
     saved = store.framings(project)[0]['payload']
     assert len(calls) == 1 and len(saved['choices']) == kept and saved['questions'][0] == 'Quelle cible ?'
+
+
+def test_conflicting_recommendations_cannot_approve_a_draft_implicitly(tmp_path):
+    p = payload(choices=LINES + ['Q1 | recommander | Autre cible | autre plan'])
+    assert decisions.options(p)[1]['options'] == []
+    assert decisions.options(p)[2]['options'][0][1] == 'En français'
+    store = Store(tmp_path / 'c.db')
+    project = store.add_project('P', 'r', 'b')
+    key = store.add_framing(project, 'idée', p)
+    with pytest.raises(ValueError):
+        store.decide_framing(key, 'approved', 'moi', 'ok', {1: 'Interface en jeu', 2: 'En français'})
+
+
+def test_same_button_with_conflicting_meaning_is_not_executable():
+    p = payload(choices=LINES + ['Q1 | alternative | interface en jeu | conséquence contradictoire'])
+    assert decisions.options(p)[1]['options'] == []
+    assert decisions.state(p, {1: 'Interface en jeu', 2: 'En français'}) == ([1], False)
+    assert 'Interface en jeu' not in decisions.as_text(p, {1: 'Interface en jeu', 2: 'En français'})
+
+
+def test_conflicting_choices_are_removed_before_persisting_a_framing(tmp_path):
+    store = Store(tmp_path / 'c.db')
+    project = store.add_project('P', 'r', 'b')
+    def provider(*_):
+        return json.dumps(payload(proposal=[], critique=[],
+            choices=LINES + ['Q1 | recommander | Autre cible | autre plan']))
+    fid = analyze(store, project, 'idée', {'a': 'b'}, [], provider,
+                  snapshot={'revision': '0' * 40, 'files': set(), 'absent': []})
+    saved = next(r['payload'] for r in store.framings(project) if r['id'] == fid)
+    assert decisions.options(saved)[1]['options'] == []
+    assert decisions.options(saved)[2]['options'] and saved['questions'] == payload()['questions']
+    assert any('Autre cible' in a for a in saved['assumptions'])
+
+
+def test_duplicate_identical_recommendation_is_only_deduplicated():
+    p = payload(choices=LINES + [LINES[1]])
+    assert decisions.state(p, {1: 'Interface en jeu', 2: 'En français'}) == ([], False)
+
+
+def test_no_recommendation_leaves_the_question_open_for_free_response():
+    p = payload(choices=['Q1 | alternative | A | premier', 'Q1 | alternative | B | second',
+                        *LINES[3:]])
+    assert decisions.options(p)[1]['options'] == []
+    assert decisions.state(p, {1: 'A', 2: 'En français'}) == ([1], False)

@@ -773,7 +773,7 @@ def coordination(tmp_path, monkeypatch, prepared=None):
     import toolbox
     from ai_coordinator_gui.services.coordination import CoordinationService as Service
     monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [list(SUGGEREE)])
-    monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root: {})
+    monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root, project_id: {'blocked': []})
     monkeypatch.setattr(reflection, 'head', lambda root: 'v1')
     made, service = [], Service.__new__(Service)
     service.data_dir, service._prets, service._reflection = tmp_path / 'donnees', {}, threading.Event()
@@ -798,7 +798,7 @@ def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_user
     root = str(tmp_path)
     assert service.suggestion('p', root) == ('python -m pytest -q', False)
     service.confirm('f', 'p', root, 'python -m pytest -q', ('python -m pytest -q', False))
-    assert made[-1] == ([SUGGEREE], {'reference': None, 'commandes_personnelles': False})
+    assert made[-1] == ([SUGGEREE], {'blocked': [], 'reference': None, 'commandes_personnelles': False})
     assert saved(service)['p'] == {'commandes': [SUGGEREE], 'origine': 'automatique'}
     # Typed again identical to the suggestion, without the screen's help: still the suggestion.
     service.confirm('f', 'p', root, '  python  -m pytest   -q ')
@@ -806,7 +806,7 @@ def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_user
     # Edited by hand: the user's own, with every argument, kept for the next mission.
     service.confirm('f', 'p', root, 'python -m pytest -q -k "rapide et sûr"', ('python -m pytest -q', False))
     mine = SUGGEREE + ['-k', 'rapide et sûr']
-    assert made[-1] == ([mine], {'reference': None, 'commandes_personnelles': True})
+    assert made[-1] == ([mine], {'blocked': [], 'reference': None, 'commandes_personnelles': True})
     assert saved(service)['p'] == {'commandes': [mine], 'origine': 'personnelle'}
     assert service.suggestion('p', root) == ('python -m pytest -q -k "rapide et sûr"', True)
     # Retyped identical to a personal suggestion: it stays personal.
@@ -843,7 +843,7 @@ def test_an_old_record_without_provenance_is_personal_and_an_unavailable_one_is_
     assert 'python -m pytest -q' in pret['reason'] and 'pas appliquée' in pret['reason']
     assert service.suggestion('p', root) == ('mon-python -m pytest -q -k rapide', True)
     service.confirm('f', 'p', root, 'mon-python -m pytest -q -k rapide', service.suggestion('p', root))
-    assert made[-1] == ([ancienne], {'reference': None, 'sans_preuve': True, 'commandes_personnelles': True})
+    assert made[-1] == ([ancienne], {'blocked': [], 'reference': None, 'sans_preuve': True, 'commandes_personnelles': True})
     assert saved(service)['p'] == {'commandes': [ancienne], 'origine': 'personnelle'}
 
 
@@ -913,7 +913,9 @@ def engine_stand_in(run, tried):
         ok = words[0] == 'python'
         return {'command': ' '.join(words), 'status': 'passed' if ok else 'failed',
                 'output': '2 tests collected' if ok else 'mon-outil introuvable'}
-    return SimpleNamespace(runs=runs, _sure=sure, _step=lambda run_id, kind=None: None), events
+    engine = SimpleNamespace(runs=runs, _sure=sure, _step=lambda run_id, kind=None: None)
+    engine._still_authorized = lambda *a: orchestrator.Orchestrator._still_authorized(engine, *a)
+    return engine, events
 
 
 def test_a_personal_command_that_cannot_start_is_kept_and_said_never_swapped(tmp_path, monkeypatch):
@@ -1232,7 +1234,8 @@ def test_selection_compares_only_the_late_tests_present_on_each_version(tmp_path
     engine._advance('r', root, 'apres')
     old, new, unstable = 'test_lecteur.py::test_old', 'test_new.py::test_new', 'test_new.py::test_series'
     seen = supplied(monkeypatch, {'status': 'failed', 'failed': [old, new, unstable]},
-                    {'status': 'failed', 'failed': [old]}, {'status': 'failed', 'failed': [new]})
+                    {'status': 'failed', 'failed': [old]},
+                    {'status': 'failed', 'failed': [new], 'output': '1 failed, 1 passed in 0.1s'})
     result, = verify(engine, run, root)
     assert seen[0][1][-4:] == ['test_calc.py', 'test_lecteur.py', 'test_new.py', 'test_other.py']
     assert seen[1:] == [(origin, [*SUGGEREE, '--rootdir=.', 'test_lecteur.py']),
@@ -1295,7 +1298,7 @@ def test_selection_preserves_the_proof_needed_for_a_slowdown(tmp_path, monkeypat
     run['commands'] = [command]
     engine._start_selection(run, {}, tmp_path)
     run.update(head_sha='apres', baseline=[{'command': ' '.join(command), 'status': 'passed'}])
-    seen = supplied(monkeypatch, {'status': 'timeout'}, {'status': 'passed', 'duration_s': duration})
+    seen = supplied(monkeypatch, {'status': 'timeout'}, {'status': 'passed', 'code': 0, 'duration_s': duration, 'output': f'Ran 3 tests in {duration}s\nOK'})
     result, = verify(engine, run, tmp_path)
     assert seen == [(tmp_path, command)] * 2 and result['origine']['base'] == 'base'
     assert orchestrator.slower(result) is slower
@@ -1325,7 +1328,7 @@ def test_after_a_local_correction_only_the_reached_and_unsuccessful_files_run_ag
     diffs = []
     engine._git = lambda folder, *args: diffs.append(args[-3:-1]) or 'M\0calc.py\0'
     aimed = [*SUGGEREE, '--rootdir=.', 'test_calc.py', 'test_other.py', 'test_unrelated.py']
-    seen = supplied(monkeypatch, {'status': 'passed', 'output': '3 passed in 0.1s'})
+    seen = supplied(monkeypatch, {'status': 'passed', 'output': 'PASSED test_calc.py::test_add\nPASSED test_other.py::test_other\nPASSED test_unrelated.py::test_rien\n3 passed in 0.1s'})
     result, = verify(engine, run, root)
     kept = {'test_guard.py', 'test_lecteur.py', 'tests/test_base.py', 'tests/test_top.py'}
     assert seen == [(root, aimed)] and diffs == [('v1', 'v2')]
@@ -1349,7 +1352,7 @@ def test_a_failure_after_a_local_correction_is_never_hidden_by_the_kept_files(tm
     root, engine, run, _ = _corrected(tmp_path)
     engine._git = lambda folder, *args: 'M\0calc.py\0'
     broken = 'test_calc.py::test_add'
-    seen = supplied(monkeypatch, {'status': 'failed', 'failed': [broken]}, {'status': 'passed', 'output': '1 passed'},
+    seen = supplied(monkeypatch, {'status': 'failed', 'failed': [broken], 'output': 'PASSED test_other.py::test_other\nPASSED test_unrelated.py::test_rien\nFAILED test_calc.py::test_add\n1 failed, 2 passed in 0.1s'}, {'status': 'passed', 'output': 'PASSED test_calc.py::test_add\n1 passed in 0.1s'},
                     {'status': 'failed', 'failed': [broken]})
     result, = verify(engine, run, root)
     assert seen[0][1][-3:] == ['test_calc.py', 'test_other.py', 'test_unrelated.py'] and len(seen) == 3
@@ -1569,3 +1572,133 @@ def test_unchanged_tree_cannot_reuse_baseline_from_a_previous_environment(world,
     monkeypatch.setattr(chain, '_verify', lambda run, *_: launches.append(run['id']) or [])
     chain._test(key, orchestrator.Control())
     assert launches == [key] and world.runs.run(key)['tests']['results'] == []
+
+def test_direct_action_uses_saved_personal_command(tmp_path, monkeypatch):
+    service, made = coordination(tmp_path, monkeypatch)
+    root = str(tmp_path)
+    personal = 'python -m pytest -q -k rapide'
+    service.confirm('f', 'p', root, personal)
+    service.reflect = lambda *a, **kw: 'f'
+    service.store.framings = lambda _: [{'id': 'f', 'payload': {
+        'lots': ['x'], 'acceptance': ['a'], 'questions': [], 'missing_sources': []}, 'decision': 'approved'}]
+    assert service.lancer_action_directe('p', root, 'code') == ('mission', 'r')
+    assert made[-1][0] == [SUGGEREE + ['-k', 'rapide']]
+    assert made[-1][1]['commandes_personnelles'] is True
+    # A proof still matching the current command is reused instead of rerunning tests.
+    service.last_measure = lambda *_: {'results': [{'argv': SUGGEREE + ['-k', 'rapide']}]}
+    service.measure_tests = lambda *a: pytest.fail('valid proof rerun')
+    assert service.lancer_action_directe('p', root, 'tests') == ('mission', 'r')
+    assert made[-1][0] == [SUGGEREE + ['-k', 'rapide']]
+
+
+def _stalled_controls(*rows):
+    chain = object.__new__(orchestrator.Orchestrator)
+    return chain.stalled({'controls': list(rows), 'review': {'verdict': 'changes'}})
+
+
+def _control_round(revision, *points):
+    return {'commit': revision, 'agent': 'judge', 'verdict': 'changes', 'constats': list(points)}
+
+
+def _blocking(text, file='calc.py', nature='resultat_faux'):
+    return {'severity': 'blocking', 'file': file, 'description': text, 'nature': nature}
+
+
+@pytest.mark.parametrize('previous,current', [
+    (_blocking('Le total est faux.', 'first.py'), _blocking('Le total est faux.', 'second.py')),
+    (_blocking('Le calcul autorise une entrée invalide.'), _blocking('Le calcul interdit une entrée invalide.')),
+    (_blocking('Le fichier DATA.csv est absent.'), _blocking('Le fichier data.csv est absent.')),
+    (_blocking('Même description.', nature='resultat_faux'), _blocking('Même description.', nature='protection')),
+    (_blocking('Même extrait.\n[… 30 caractères non repris]'), _blocking('Même extrait.\n[… 30 caractères non repris]')),
+])
+def test_stagnation_requires_exact_point_identity(previous, current):
+    assert not _stalled_controls(_control_round('a', previous), _control_round('b', current))
+
+
+def test_repeated_review_on_same_revision_is_not_a_correction():
+    point = _blocking('Le total est faux.')
+    assert not _stalled_controls(_control_round('a', point), _control_round('a', point))
+
+
+def test_no_stagnation_claim_without_two_distinct_known_revisions():
+    point = _blocking('Le total est faux.')
+    assert not _stalled_controls(_control_round('', point), _control_round('b', point))
+
+
+def test_exact_repeated_point_on_successive_revisions_requests_new_approach():
+    point = _blocking('Le total est faux.')
+    assert 'un même point' in _stalled_controls(_control_round('a', point), _control_round('b', point))
+
+
+def test_last_count_alone_does_not_prove_all_corrections_failed_to_progress():
+    assert not _stalled_controls(_control_round('a', _blocking('A'), _blocking('B'), _blocking('C')),
+                                 _control_round('b', _blocking('D')),
+                                 _control_round('c', _blocking('E')))
+
+
+def test_malformed_control_cannot_prove_stagnation_or_crash_the_diagnostic():
+    assert not _stalled_controls(None, _control_round('b', _blocking('Un point')))
+    assert not _stalled_controls(_control_round('a', _blocking('Un point')),
+                                 _control_round('b', _blocking('Un point', nature=['invalide'])))
+
+
+@pytest.mark.parametrize('bad', [
+    'missing', 'foreign', 'incomplete', 'rights', 'wrong_version', 'invalid_fingerprint', 'missing_file',
+])
+def test_whole_suite_reuse_cannot_silently_omit_an_unproved_file(tmp_path, monkeypatch, bad):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    engine._git = lambda *args: 'M\0calc.py\0'
+    if bad == 'missing':
+        del prior['preuves']['test_guard.py']
+    elif bad == 'foreign':
+        prior['preuves']['outside.py'] = ['reussi', 'v1']
+    elif bad == 'incomplete':
+        prior['incomplet'] = {'manquants': 1}
+    elif bad == 'rights':
+        prior['droits'] = True
+    elif bad == 'wrong_version':
+        prior['preuves']['test_guard.py'] = ['reussi', 'unrelated']
+    elif bad == 'invalid_fingerprint':
+        prior['empreinte'] = ['malformee']
+        monkeypatch.setattr(orchestrator, '_print', lambda *args: ['malformee'])
+    elif bad == 'missing_file':
+        (root / 'test_guard.py').unlink()
+    plan = engine._kept(run, root, SUGGEREE, None)
+    if bad == 'wrong_version':
+        assert plan and 'test_guard.py' in plan[0] and 'test_guard.py' not in plan[1]
+    else:
+        assert plan is None and events
+
+
+def test_a_named_scope_replays_missing_proof_but_keeps_its_other_valid_files(tmp_path, monkeypatch):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    words = [*SUGGEREE, '--rootdir=.', 'test_guard.py', 'test_calc.py', 'test_other.py']
+    prior.update(command=' '.join(words), argv=words, empreinte=orchestrator._print(words), status='passed', failed=None,
+                 output='PASSED test_guard.py::t\nPASSED test_calc.py::t\nPASSED test_other.py::t\n3 passed in 0.1s',
+                 preuves={'test_guard.py': ['reussi', 'v1'], 'test_calc.py': ['reussi', 'v1']})
+    engine._git = lambda *args: ''
+    again, kept, before = engine._kept(run, root, words, None)
+    assert again == ['test_other.py'] and kept == {'test_guard.py': ['reussi', 'v1'], 'test_calc.py': ['reussi', 'v1']}
+
+
+def test_previously_conserved_revision_is_still_valid_when_its_provenance_matches(tmp_path, monkeypatch):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    prior['preuves']['test_guard.py'] = ['reussi', 'v0']
+    prior['conserves'] = {'test_guard.py': 'v0'}
+    engine._git = lambda *args: 'M\0calc.py\0'
+    again, kept, _ = engine._kept(run, root, SUGGEREE, None)
+    assert 'test_guard.py' not in again and kept['test_guard.py'] == ['reussi', 'v0']
+
+def test_an_old_grouped_success_for_a_skipped_file_is_not_reused(tmp_path, monkeypatch):
+    root, engine, run, events = _corrected(tmp_path)
+    prior = run['tests']['results'][0]
+    files = every_test(root)
+    prior['groupes'] = {'fichiers': [files], 'essais': len(files), 'etats': {
+        f: {'skipped' if f == 'test_guard.py' else 'failed' if f == 'test_unrelated.py' else 'passed': 1}
+        for f in files}}
+    engine._git = lambda *args: 'M\0calc.py\0'
+    again, kept, _ = engine._kept(run, root, SUGGEREE, None)
+    assert 'test_guard.py' in again and 'test_guard.py' not in kept

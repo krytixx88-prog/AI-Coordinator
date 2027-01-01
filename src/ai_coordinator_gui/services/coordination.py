@@ -46,6 +46,7 @@ class CoordinationService(CoordinationReportsMixin):
                                    home=self.data_dir, former=(mxc.BASE / "travail",))     # MXC a pu être activé puis retiré
         self.engine.requirement_gaps = self.ecarts_exigences
         self.catalogue_path = Path(catalogue_path or self.data_dir / "catalogue.db")
+        self.engine.catalogue_decisions = lambda project_id: self.catalogue().decisions(project_id)
         self._active: dict[str, tuple] = {}
         self._starting = threading.Lock()   # une reprise automatique et un clic ne lancent qu'une fois
         self._distants: dict[str, tuple] = {}       # réponse du dépôt distant par dossier
@@ -307,33 +308,55 @@ class CoordinationService(CoordinationReportsMixin):
         return hashlib.sha256("\0".join((framing.RULES, framing.SNAPSHOT_RULES, method.RULES, method.TAKEOVER,
                                          workspace.RESUME.request)).encode()).hexdigest()[:16]
 
+    @staticmethod
+    def _empreinte_reference(rows: list, hors: str) -> str | None:
+        """Approved decisions are immutable; the draft's own approval is not new external context."""
+        import hashlib
+        import json
+
+        if not isinstance(rows, list) or not all(isinstance(f, dict) and isinstance(f.get("id"), str) for f in rows):
+            return None
+        ids = [f["id"] for f in rows]
+        if len(set(ids)) != len(ids):
+            return None
+        approuves = [(f["id"], f.get("decided_at")) for f in rows
+                     if f["id"] != hors and f.get("decision") == "approved"]
+        return hashlib.sha256(json.dumps(approuves, ensure_ascii=False).encode()).hexdigest()
+
     def _ecrire_manifeste(self, project_id: str, sources: dict,
                           inventaire: dict | None = None, cadrage: str = "",
-                          releve: list[str] = ()) -> None:
+                          releve: list[str] = (), releve_incomplet: list[str] = (),
+                          releve_omis: list[str] = ()) -> None:
         from agents import keep
 
         try:
+            reference = self._empreinte_reference(self.store.framings(project_id), cadrage)
+        except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
+            reference = None   # the sources remain useful, but a complete cache hit is not established
+        try:
             keep(self._manifeste_path(project_id), {
-                "sources": sources, "inventaire": inventaire or sources, "cadrage": cadrage,
-                "releve": list(releve), "contrat": self._contrat(), "date": time.time()})
+                "sources": sources, "sources_version": 2, "inventaire": inventaire or sources, "cadrage": cadrage,
+                "reference_stamp": reference,
+                "releve": list(releve), "releve_incomplet": list(releve_incomplet),
+                "releve_omis": list(releve_omis), "contrat": self._contrat(), "date": time.time()})
         except OSError:
             pass   # noté dans la télémétrie : la prochaine reprise relira tout, rien n'est perdu
 
     def _reprise(self, project_id: str) -> tuple[dict, dict] | None:
-        """(manifeste, cadrage) de la dernière reprise, dans sa version la plus récente."""
+        """(manifest, draft) with exact lineage; a child's proof cannot come from its parent."""
         manifeste = self._lire_manifeste(project_id)
         if not manifeste or manifeste.get("contrat") != self._contrat():
             return None
         rows = self.store.framings(project_id)
-        found = next((f for f in rows if f["id"] == manifeste.get("cadrage")), None)
-        while found is not None:
-            suite = next((f for f in rows if f["parent_id"] == found["id"]), None)
-            if suite is None:
-                break
-            found = suite
-        if found is None or found["decision"] in ("rejected", "correction"):
+        reference = self._empreinte_reference(rows, manifeste.get("cadrage"))
+        if reference is None:
             return None
-        return manifeste, found
+        found = next((f for f in rows if f["id"] == manifeste.get("cadrage")), None)
+        if (found is None or found["decision"] in ("rejected", "correction")
+                or any(f.get("parent_id") == found["id"] for f in rows)):
+            return None     # a newer revision needs its own manifest, including after interrupted saving
+        stable = bool(manifeste.get("reference_stamp")) and manifeste["reference_stamp"] == reference
+        return {**manifeste, "_reference_inchangee": stable}, found
 
     def _documents_changes(self, project_id: str, root: str) -> int:
         """Documents modifiés depuis la dernière reprise, y compris par une mission intégrée."""
@@ -353,9 +376,51 @@ class CoordinationService(CoordinationReportsMixin):
         from framing_sources import etat_sources
 
         reprise = self._reprise(project_id)
-        if reprise is None or not etat_sources(root, reprise[0]["inventaire"])["inchange"]:
+        if (reprise is None or not reprise[0].get("_reference_inchangee") or reprise[1]["payload"].get("missing_sources")
+                or reprise[0].get("releve_incomplet") or reprise[0].get("releve_omis")
+                or any(str(n).startswith(("Relevé incomplet", "Oublié par l'analyse"))
+                       for n in reprise[1]["payload"].get("assumptions", ()))):
+            # Unchanged bytes do not prove an incomplete reading was completed.
+            # In particular, a partial D68 draft must remain a draft, not a cache hit.
+            return None
+        if not etat_sources(root, reprise[0]["inventaire"])["inchange"]:
             return None
         return reprise[1]
+
+    @staticmethod
+    def _meme_demande_reprise(cadrage: dict, idea: str, gratuit: str) -> bool:
+        # A document cache is not permission to reuse a different request
+        # or a framing approved under a different cost policy.
+        return cadrage.get("idea") == idea and (cadrage.get("gratuit") or "") == gratuit
+
+    def _reprise_partielle(self, project_id: str, root: str, idea: str, gratuit: str, reprise):
+        """Local preflight: an incomplete draft is never a successful cache hit.
+
+        Reuse it only for the identical request with no new readable evidence
+        at the current budget. The user's previous decision remains unchanged.
+        """
+        from framing_sources import etat_sources, relever
+        from reflection import head
+
+        manifeste, cadrage = reprise
+        incomplets = manifeste.get("releve_incomplet")
+        if (not manifeste.get("_reference_inchangee") or not incomplets or manifeste.get("releve_omis")
+                or ("releve_omis" not in manifeste and any(str(n).startswith("Oublié par l'analyse")
+                    for n in cadrage["payload"].get("assumptions", ())))
+                or not self._meme_demande_reprise(cadrage, idea, gratuit)
+                or cadrage["payload"].get("missing_sources")):
+            return None, False
+        etat = etat_sources(root, manifeste["inventaire"])
+        if not etat["inchange"]:
+            return None, False
+        connus = manifeste.get("releve", ())
+        lecture = relever(root, manifeste.get("sources", {}), connus=connus)
+        stable = (lecture["revision"] == etat["revision"] and not lecture["elements"]
+                  and set(lecture["laisses"]) == set(incomplets)
+                  and set(lecture["empreintes"]) == set(connus)
+                  and not self._exigences_a_lire(project_id, root, cadrage["id"])
+                  and head(root) == etat["revision"])
+        return lecture, stable
 
     def _registre_path(self, project_id: str, framing_id: str) -> Path:
         return self.data_dir / "reprises" / project_id / f"{framing_id}.json"
@@ -390,7 +455,12 @@ class CoordinationService(CoordinationReportsMixin):
                     if not registre_lisible(lu) or (apres.st_mtime_ns, apres.st_size) != cle[1:]:
                         raise ValueError("Registre illisible ou modifié en cours de lecture")
                     self._registres_lus[cle] = lu
-                trouves.append((cadrage["id"], self._registres_lus[cle]))
+                registre = self._registres_lus[cle]
+                if f["id"] != cadrage["id"]:
+                    # The child's references are replayed in the child, but
+                    # the original reading date/provenance is not rewritten.
+                    registre = {ident: d | {"cadrage_lecture": f["id"]} for ident, d in registre.items()}
+                trouves.append((cadrage["id"], registre))
                 break
         return trouves
 
@@ -411,9 +481,12 @@ class CoordinationService(CoordinationReportsMixin):
         import method
 
         rows = self.store.framings(project_id)
-        items = method.reference([f | {"decision": "approved", "decided_at": f["decided_at"] or "9"} if f["id"] == aussi else f for f in rows])
-        _, courant = exigences.attachees(self._registres(project_id, aussi), items)
-        connus = {i["id"] for i in items}
+        reference_rows = [f | {"decision": "approved", "decided_at": f["decided_at"] or "9"}
+                          if f["id"] == aussi else f for f in rows]
+        items = method.reference(reference_rows)
+        _, courant = exigences.attachees(self._registres(project_id, aussi), items,
+                                         ordre=exigences.ordre_reference(reference_rows))
+        connus = {i["id"] for i in items if i["state"] != "retiré"}
         return [e for e in self._enonces(root) if exigences.a_lire(e, courant, connus)]
 
     def _preuves_exigences(self, project_id, revision, runs, cadrages):
@@ -474,10 +547,11 @@ class CoordinationService(CoordinationReportsMixin):
         if not root or not items and (runs is None or not project_id):
             return None
         try:
-            _, courant = exigences.attachees(self._registres(project_id), items)
-            elements = self._enonces(root, relire)
             if cadrages is None:
                 cadrages = self.store.framings(project_id)
+            _, courant = exigences.attachees(self._registres(project_id), items,
+                                             ordre=exigences.ordre_reference(cadrages))
+            elements = self._enonces(root, relire)
             preuve = None
             if runs is not None:
                 preuve = self._preuves_exigences(project_id, getattr(elements, "revision", ""), runs, cadrages)
@@ -532,7 +606,7 @@ class CoordinationService(CoordinationReportsMixin):
         return False
 
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
-        from reflection import reflect, voeu_cadrage
+        from reflection import SensitiveDocument, head, reflect, voeu_cadrage
 
         self._reflection.clear()
         # Vos seuls messages ; une demande encore ambiguë sur la gratuité est refusée ici, avant tout essai ou appel.
@@ -544,17 +618,29 @@ class CoordinationService(CoordinationReportsMixin):
             return self.store.add_framing(project_id, idea, repris, parent_id=parent_id, gratuit=voeu)
         self.refresh_history(root)
         reprise = self._est_reprise(project_id, idea, parent_id)
-        precedents, connus = None, []
+        precedents, connus, releve_preliminaire = None, [], None
         if reprise:
             if parent_id is None:
                 dernier = self.reprise_inchangee(project_id, root)
-                if dernier is not None and not self._exigences_a_lire(project_id, root, dernier["id"]):
+                if (dernier is not None and self._meme_demande_reprise(dernier, idea, voeu)
+                        and not self._exigences_a_lire(project_id, root, dernier["id"])):
                     return dernier["id"]      # actualisation locale : aucun appel IA
             connue = self._reprise(project_id)
+            if connue is not None and parent_id is None:
+                tentative, sans_progres = self._reprise_partielle(project_id, root, idea, voeu, connue)
+                if sans_progres:
+                    self._dire_reflexion("Relevé incomplet conservé : aucune ligne entière supplémentaire dans le budget actuel.")
+                    return connue[1]["id"]
+                if connue[1]["decision"] == "approved":
+                    releve_preliminaire = tentative
             if connue is not None and connue[1]["decision"] == "approved":
                 # Ce qui est validé figure déjà dans le référentiel transmis. Toute autre
                 # demande relit les documents : leur contenu n'est nulle part ailleurs.
-                precedents, connus = connue[0]["sources"], connue[0].get("releve", [])
+                precedents = connue[0]["sources"] if connue[0].get("sources_version") == 2 else {}
+                connus = connue[0].get("releve", [])
+                if ("releve_omis" not in connue[0] and any(str(n).startswith("Oublié par l'analyse")
+                        for n in connue[1]["payload"].get("assumptions", ()))):
+                    connus = []     # anciennes preuves de transmission non distinguées des attributions
         essai = None
         if not reprise and self.essai_avant:
             essai = threading.Thread(target=self.preparer_tests, args=(project_id, root), name="tests-avant", daemon=True)
@@ -566,55 +652,86 @@ class CoordinationService(CoordinationReportsMixin):
             # Le cadrage continue, mais l'absence du catalogue est dite, jamais masquée.
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
-        methode, empreintes, lecture, mesures = self._method_for(project_id, root, "" if reprise else idea), [], None, []
+        revision_method = head(root)
+        methode, empreintes, lecture = self._method_for(project_id, root, "" if reprise else idea), [], None
+        methode["source_revision"] = revision_method
+        mesures = self.runs.begin_framing_calls(project_id)
         if reprise:
             # Ce que les documents énumèrent est relevé ici : l'IA rapproche et ordonne, elle ne cherche pas.
-            from framing_sources import empreinte, relever
+            from framing_sources import relever
 
-            releve = relever(root, precedents, connus=connus)
+            releve = (releve_preliminaire if releve_preliminaire
+                      and releve_preliminaire["revision"] == revision_method
+                      else relever(root, precedents, connus=connus))
+            if releve["revision"] != revision_method or head(root) != revision_method:
+                raise ValueError("La révision du projet a changé pendant le relevé. Aucun appel de cadrage effectué.")
             methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
-                        "releve_documents": releve["documents"]}
-            empreintes = [*connus, *map(empreinte, releve["elements"].values())]
+                        "releve_documents": releve["documents"], "releve_revision": releve["revision"]}
+            empreintes = releve["empreintes"]
             lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu)
-            if lecture and connus and not any(e["genre"] != "titre" for e in releve["elements"].values()):
+            if head(root) != revision_method:
+                raise ValueError("La révision du projet a changé pendant la lecture. Aucun cadrage mélangé n’est conservé.")
+            if (lecture and connus and not releve["laisses"]
+                    and not any(e["genre"] != "titre" for e in releve["elements"].values())):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.
                 framing_id = self.store.add_framing(project_id, idea, self._proposition_exigences(root, lecture, methode),
                                                     parent_id=parent_id, gratuit=voeu)
                 self._garder_exigences(project_id, framing_id, lecture)
                 manifeste = self._lire_manifeste(project_id) or {}
-                self._ecrire_manifeste(project_id, manifeste.get("sources", {}), manifeste.get("inventaire"), framing_id, empreintes)
+                sources_connues = manifeste.get("sources", {}) if manifeste.get("sources_version") == 2 else {}
+                self._ecrire_manifeste(project_id, sources_connues, manifeste.get("inventaire"),
+                                       framing_id, empreintes, releve["laisses"])
                 self.runs.set_author(framing_id, lecture["agent"], time.time() - start)
-                self.runs.add_framing_calls(framing_id, mesures)
+                mesures.attach(framing_id)
                 return framing_id
         niveau_operation = None
         if reprise and lecture:
             from exigences import SURETE
 
             entrees = set(lecture.get("entrees_lues", ()))
-            releve = methode.get("releve") or {}
+            elements_releves = methode.get("releve") or {}
             sensible = SURETE.search(idea + " " + methode.get("text", "")) or any(
                 SURETE.search(str(e.get("section", "")) + " " + e.get("texte", ""))
-                for e in releve.values())
+                for e in elements_releves.values())
             complete = bool(entrees) and entrees <= set(lecture["registre"])
-            if (complete and releve and not methode.get("releve_incomplet") and not sensible
+            if (complete and elements_releves and not methode.get("releve_incomplet") and not sensible
                     and not lecture["a_classer"] and not lecture["contradictions"]):
                 from agents import STANDARD
 
                 niveau_operation = STANDARD
         manifeste_sortie: dict = {}
-        framing_id, agent = reflect(
-            self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
-            cancel=self._reflection, tools=tools, facts=facts,
-            method=methode, precedents=precedents,
-            manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
-            niveau_operation=niveau_operation)
-        if manifeste_sortie.get("sources") and reprise:
+        def cadrer(niveau):
+            return reflect(
+                self.store, project_id, root, idea, self.pool, parent_id=parent_id, choix_gratuit=choix_gratuit,
+                cancel=self._reflection, tools=tools, facts=facts,
+                method=methode, precedents=precedents,
+                manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
+                niveau_operation=niveau)
+
+        try:
+            framing_id, agent = cadrer(niveau_operation)
+        except SensitiveDocument:
+            # Newly read source requires the original advanced level before any model call.
+            # Do not retry arbitrary ValueErrors or a request already at its proper level.
+            if niveau_operation is None:
+                raise
+            framing_id, agent = cadrer(None)
+        if reprise and manifeste_sortie.get("sources_version") == 2:
+            from framing_sources import empreinte
+            omis = [releve["elements"][i] for i in methode.get("releve_omissions", ())
+                    if i in releve["elements"]]
+            if omis:
+                non_etablies = {empreinte(e) for e in omis}
+                anciens = set(connus)
+                empreintes = [p for p in empreintes if p not in non_etablies
+                              and (not p.startswith("couverture-releve-") or p in anciens)]
             self._ecrire_manifeste(project_id, manifeste_sortie["sources"],
-                                   manifeste_sortie.get("inventaire"), framing_id, empreintes)
+                                   manifeste_sortie.get("inventaire"), framing_id, empreintes,
+                                   releve["laisses"], sorted({e["source"] for e in omis}))
         if lecture:
             self._garder_exigences(project_id, framing_id, lecture)
         self.runs.set_author(framing_id, agent, time.time() - start)
-        self.runs.add_framing_calls(framing_id, mesures)
+        mesures.attach(framing_id)
         if essai:
             self._dire_reflexion("Termine l'essai des tests du projet sur une copie")
             essai.join(60)                # presque toujours fini avant l'IA ; sinon la mission vérifiera elle-même
@@ -627,15 +744,19 @@ class CoordinationService(CoordinationReportsMixin):
         ``gratuit`` : votre souhait d'une IA gratuite, lu dans vos seuls messages."""
         import exigences
         from agents import STANDARD
-        from reflection import classer
+        from reflection import classer, rejection_handler
 
         restants = self._exigences_a_lire(project_id, root)
         if not restants:
             return None
         # Avec un souhait, la plupart des lots sont lus au niveau courant : l'auteur noté est celui de ce niveau.
         agent = self.pool.coordinator(gratuit=gratuit, level=STANDARD).id
-        lecture = exigences.lire(restants, methode["items"], classer(self.pool, self._reflection, mesures, gratuit=gratuit),
-                                 self.data_dir / "reprises" / project_id / "lecture.json", dits=exigences.abandons(root))
+        checkpoint = self.data_dir / "reprises" / project_id / "lecture.json"
+        lecture = exigences.lire(restants, methode["items"],
+                                 classer(self.pool, self._reflection, mesures, gratuit=gratuit,
+                                         checkpoint=checkpoint.with_name("lecture-lots.json"),
+                                         on_rejected=rejection_handler(self.data_dir, project_id, mesures, self._dire_reflexion)),
+                                 checkpoint, dits=exigences.abandons(root))
         lignes, notes = exigences.lignes_methode(lecture), exigences.notes(lecture)
         methode["lignes"] = lignes
         methode["notes"] = [*notes, *methode.get("notes", [])]
@@ -650,6 +771,7 @@ class CoordinationService(CoordinationReportsMixin):
         path = self._registre_path(project_id, framing_id)
         keep(path, lecture["registre"])
         (path.parent / "lecture.json").unlink(missing_ok=True)
+        (path.parent / "lecture-lots.json").unlink(missing_ok=True)
 
     @staticmethod
     def _proposition_exigences(root: str, lecture: dict, methode: dict) -> dict:
@@ -763,6 +885,7 @@ class CoordinationService(CoordinationReportsMixin):
         if not demandees or demandees == [["auto"]]:
             return None
         try:
+            self._check_tool_commands(project_id, demandees)
             pret = self.engine.prepare(root, demandees, self._reflection)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, NoWalls, Stopped):
             return None                   # rien d'affirmé : la mission fera cette vérification elle-même
@@ -812,6 +935,17 @@ class CoordinationService(CoordinationReportsMixin):
         action = next(a for a in PREPARED if a.id == action_id)
         message = request(action) + idea
         opts = {"choix_gratuit": choix_gratuit} if choix_gratuit is not None else {}
+        if action_id == "tests":
+            from reflection import voeu_cadrage
+            # Refuse an ambiguous policy before running even a local preparation.
+            voeu_cadrage(self.store, project_id, message, None, choix_gratuit)
+            commands = self.commands(project_id, root)
+            if commands != "auto":
+                parsed = self.parse_commands(commands)
+                measured = self.last_measure(project_id, root)
+                if not measured or [r.get("argv") for r in measured["results"]] != parsed:
+                    self._dire_reflexion("Mesure des tests sur une copie avant le cadrage")
+                    self.measure_tests(project_id, root, commands)
         framing_id = self.reflect(project_id, root, message, None, **opts)
         rows = {f["id"]: f for f in self.store.framings(project_id)}
         payload = (rows.get(framing_id) or {}).get("payload") or {}
@@ -823,7 +957,8 @@ class CoordinationService(CoordinationReportsMixin):
         )
         if not ready:
             return ("cadrage", framing_id)
-        run_id = self.confirm(framing_id, project_id, root, "auto")
+        suggestion = self.suggestion(project_id, root)
+        run_id = self.confirm(framing_id, project_id, root, suggestion[0], suggestion)
         return ("mission", run_id)
 
     def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
@@ -835,13 +970,17 @@ class CoordinationService(CoordinationReportsMixin):
         existing = self.runs.run_for_framing(framing_id)
         if existing:
             return existing["id"]
+        self._check_tool_commands(project_id, parsed)
         from toolbox import mission_tools
 
         rows = {f["id"]: f for f in self.store.framings(project_id)}
         try:
-            tools = mission_tools(rows[framing_id]["payload"], self.catalogue(), root)
+            tools = mission_tools(rows[framing_id]["payload"], self.catalogue(), root, project_id)
         except (sqlite3.Error, OSError) as exc:
             raise ValueError(f"Liste des outils illisible : {exc}") from None
+        if tools["blocked"]:
+            raise ValueError("Contrôle prévu non autorisé ou indisponible : " + ", ".join(tools["blocked"]) +
+                             ". Revoyez Outils ou faites actualiser la proposition avant de confirmer.")
         if rows[framing_id]["decision"] is None:
             if not rows[framing_id]["payload"]["lots"]:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
@@ -850,22 +989,10 @@ class CoordinationService(CoordinationReportsMixin):
         elif rows[framing_id]["decision"] != "approved":
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
         self.refresh_history(root)
-        tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"])
+        tools["reference"] = self._mission_reference(project_id, rows[framing_id]["payload"], root)
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
-        active_runs = [
-            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
-            if r["id"] != framing_id
-        ]
-        if active_runs and "apres" not in tools:
-            tools["apres"] = active_runs[-1]["id"]
-        active_runs = [
-            r for r in self.runs.runs(project_id=project_id, states=("running", "queued"))
-            if r["id"] != framing_id
-        ]
-        if active_runs and "apres" not in tools:
-            tools["apres"] = active_runs[-1]["id"]
         run_id = self.engine.create(framing_id, root, parsed, tools)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
@@ -906,12 +1033,52 @@ class CoordinationService(CoordinationReportsMixin):
         if parsed:
             self._remember(project_id, parsed, self._personnelle(project_id, None, parsed, suggestion))
 
+    @staticmethod
+    def _measurement_commands(measure: dict | None) -> list[list[str]] | None:
+        """Exact requested commands, or legacy argv when it is complete.
+
+        A display string is not a lossless argv (quoted paths/arguments can
+        contain spaces). Never attach an old unidentifiable test scope to a
+        newly approved command.
+        """
+        if not isinstance(measure, dict):
+            return None
+        commands = measure.get("requested_commands")
+        if commands is None:
+            rows = measure.get("results")
+            commands = [r.get("argv") if isinstance(r, dict) else None for r in rows] if isinstance(rows, list) else None
+        if not isinstance(commands, list) or not commands or not all(
+                isinstance(argv, list) and argv and all(isinstance(word, str) for word in argv) for argv in commands):
+            return None
+        return commands
+
+    @staticmethod
+    def _measurement_root(root: str) -> str:
+        # Windows paths compare case-insensitively. The same logical Git
+        # project can be opened in more than one local checkout.
+        return os.path.normcase(os.path.abspath(root)) if root else ""
+
+    @staticmethod
+    def _measurement_key(project_id: str, root: str) -> str:
+        return json.dumps([project_id, CoordinationService._measurement_root(root)], ensure_ascii=False)
+
     def checks(self, project_id: str | None, root: str) -> dict:
-        """Tests du projet : approuvés ou seulement proposés, et dernier résultat mesuré."""
-        measure = self._read("mesures.json").get(project_id) if project_id else None
+        """Tests du projet, révision et périmètre exact de la dernière mesure."""
+        measures = self._read("mesures.json") if project_id else {}
+        measure = measures.get(self._measurement_key(project_id, root), measures.get(project_id)) if project_id else None
+        measured_root = measure.get("root") if isinstance(measure, dict) else None
+        scope_match = measured_root == self._measurement_root(root) if measured_root else None
         commit, branch = self.version(root)
-        return {"commands": self.commands(project_id or "", root), "measure": measure, "commit": commit, "branch": branch,
-                "current": bool(measure) and measure["commit"] == commit,
+        commands = self.commands(project_id or "", root)
+        actual = self._measurement_commands(measure)
+        try:
+            expected = self.parse_commands(commands)
+        except (ValueError, TypeError):
+            expected = []
+        match = actual == expected if actual is not None and expected else None
+        return {"commands": commands, "measure": measure, "commit": commit, "branch": branch,
+                "current": bool(commit and isinstance(measure, dict) and measure.get("commit") == commit),
+                "commands_match": match, "scope_match": scope_match,
                 "approved": project_id in self._read("verifications.json")}
 
     @staticmethod
@@ -929,11 +1096,16 @@ class CoordinationService(CoordinationReportsMixin):
         """Paramètres : l'état réel du dépôt et des tests, sans vocabulaire d'exécuteur."""
         checks, mission = self.checks(project_id, root), self.tests_de_mission(project_id)
         measure, commit = checks["measure"], checks["commit"]
-        same = "la version actuelle" if checks["current"] else "une version plus ancienne"
+        same = "la révision enregistrée actuelle" if checks["current"] else "une révision plus ancienne ou non établie"
+        if checks["current"] and checks["commands_match"] is not True:
+            same += ", périmètre de tests différent ou non établi"
+        if checks["scope_match"] is not True and measure:
+            same += ", dossier de mesure différent ou non établi"
+        tested_commit = measure.get("commit") if isinstance(measure, dict) else None
         return {"Dépôt Git": "Lu" if commit else "Aucun, ou illisible",
                 "Branche active": checks["branch"] or ("Aucune (version détachée)" if commit else "Inconnue"),
                 "Version actuelle": commit[:12] or "Inconnue",
-                "Dernière version testée ici": f"{measure['commit'][:12]}, {same}" if measure else "Aucune",
+                "Dernière version testée ici": f"{tested_commit[:12] if isinstance(tested_commit, str) and tested_commit else 'Révision inconnue'}, {same}" if measure else "Aucune",
                 **({"Dernière version testée en mission": f"{mission['commit'][:12]}, branche {mission['branch']}"} if mission else {})}
 
     def tests_de_mission(self, project_id: str | None) -> dict | None:
@@ -1080,19 +1252,26 @@ class CoordinationService(CoordinationReportsMixin):
         if not isinstance(criteria, list) or not isinstance(results, list):
             return "à vérifier"
         real = [t for t in results if isinstance(t, dict) and not t.get("tool")]
-        clean = (review.get("verdict") == "approved" and real and all(isinstance(c, dict) and c.get("status") == "met" for c in criteria)
+        clean = (run.get("head_sha") and tests.get("commit") == review.get("commit") == run["head_sha"]
+                 and review.get("verdict") == "approved" and real and all(isinstance(c, dict) and c.get("status") == "met" for c in criteria)
                  and self._echecs(run)[0])
         return "prouvé" if clean else "à vérifier"
 
     def _echecs(self, run: dict) -> tuple:
         """(aucun échec dû à la mission, ce qui le montre ou ce qui manque), relu une fois par version."""
+        from orchestrator import verification_finished
+
         tests = run.get("tests")
         results = tests.get("results") if isinstance(tests, dict) else None
         if not isinstance(results, list) or not all(isinstance(t, dict) and t.get("status") for t in results):
             return False, ["Résultats de vérification illisibles."]
+        if not run.get("head_sha") or tests.get("commit") != run["head_sha"] or not results:
+            return False, ["Version vérifiée non établie."]
+        if any(not verification_finished(t) for t in results):
+            return False, ["Vérification incomplète ou non établie."]
         if all(t["status"] == "passed" for t in results):
             return True, []
-        cle = (run.get("id"), run.get("head_sha"))
+        cle = (run.get("id"), run.get("head_sha"), getattr(self.runs, "proof_changes", {}).get(run["id"]))
         if cle not in self._anciens:
             try:       # la liste des missions ne porte pas les textes des tests
                 entier = self.runs.run(run["id"])
@@ -1225,7 +1404,7 @@ class CoordinationService(CoordinationReportsMixin):
 
     def ecarts_mission(self, run_id: str) -> dict:
         """Le registre et son cache nécessitent la mission complète, uniquement à l'ouverture de son détail."""
-        from orchestrator import actual_command, launched
+        from orchestrator import actual_command, verification_finished
 
         try:
             run = self.runs.run(run_id)
@@ -1237,7 +1416,7 @@ class CoordinationService(CoordinationReportsMixin):
             if not lu["illisibles"] and version and version.strip() and tests.get("commit") == version:
                 resultats = tests.get("results", [])
                 reussies = {actual_command(r) for r in resultats if r.get("status") == "passed"
-                            and r.get("nature", "reussi") == "reussi" and launched(r)}
+                            and r.get("nature", "reussi") == "reussi" and verification_finished(r)}
                 reussies.difference_update(actual_command(r) for r in resultats if r.get("status") == "failed")
             rapproche = self.rapprochement(run)
             return {**lu, "version": version, "reussies": len(reussies),
@@ -1299,12 +1478,43 @@ class CoordinationService(CoordinationReportsMixin):
         lignes = cls._lignes_lecons(lu)
         return "\n" + cls.LECONS_TITRE + "".join(ligne for _, ligne in lignes) if lignes else ""
 
-    def _mission_reference(self, project_id: str, payload: dict) -> str:
-        """Référentiel transmis au plan et au contrôle d'une mission déjà cadrée : règles, puis ce qui touche sa demande."""
-        from method import MISSION_REFERENCE_MAX
+    def _mission_reference(self, project_id: str, payload: dict, root: str | None = None) -> str:
+        """Référentiel figé au départ, pour le plan et le contrôle : décisions et mots des documents."""
+        import exigences
+        import method
+        from orchestrator import lot_title
 
         idea = " ".join([payload.get("objective") or "", *payload.get("lots", [])])
-        return self.method(project_id, idea, MISSION_REFERENCE_MAX)["text"] + self._bloc_lecons(self.lecons(project_id))
+        state = self.method(project_id, idea, method.MISSION_REFERENCE_MAX)
+        text, items = state["text"], state.get("items", [])
+        attaches = {i["id"]: i["enonces"] for i in items if i["state"] != "retiré" and i.get("enonces")}
+        if attaches:
+            # One bounded reference for both roles. Reserve room for exact
+            # protective constraints rather than silently relying on summaries.
+            place = min(exigences.TRANSMIS_MAX, method.MISSION_REFERENCE_MAX // 2)
+            if root is None:
+                lignes = exigences.verbatim(attaches, idea, place)
+            else:
+                try:
+                    actuels = self._enonces(root)
+                except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                    actuels = []  # dernière lecture clairement non confirmée
+                lignes = exigences.verbatim_current(items, actuels, idea, place)
+            bloc = ("\n[exigences documentaires, mots exacts de la source ; rattachements non confirmés à vérifier]\n"
+                    + "\n".join(lignes))
+            room = method.MISSION_REFERENCE_MAX - len(bloc)
+            if len(text) > room:
+                runs = self.runs.runs(project_id)
+                limite = max(0, room)
+                for _ in range(2):
+                    text = method.as_text(items, runs, lot_title, idea, limite)
+                    if len(text) <= room:
+                        break
+                    limite = max(0, limite - (len(text) - room) - 64)
+                if len(text) > room:
+                    raise ValueError("Le référentiel et les exigences ne tiennent pas dans le budget de mission sans perte silencieuse.")
+            text += bloc
+        return text + self._bloc_lecons(self.lecons(project_id))
 
     def _relire(self, project_id: str, root: str | None, framings: list, items: list) -> dict:
         """États écrits aujourd'hui dans les documents cités : Git et texte, aucune IA. Sans dossier, la dernière lecture sert."""
@@ -1371,7 +1581,7 @@ class CoordinationService(CoordinationReportsMixin):
         if registres:
             import exigences
 
-            exige, _ = exigences.attachees(registres, items)
+            exige, _ = exigences.attachees(registres, items, ordre=exigences.ordre_reference(framings))
             for item in items:
                 item["enonces"] = exige.get(item["id"], [])
         return {"items": items, "phases": method.phases(items, runs, self._proven, method.importes(items, framings)),
@@ -1406,11 +1616,8 @@ class CoordinationService(CoordinationReportsMixin):
                     f"- {e['prise_en_charge']} · {e['cause']} · {', '.join(e['elements']) or e.get('source', 'projet')}"
                     for e in ouverts[:6])
         if idea and any(i.get("enonces") for i in state["items"]):
-            actuels = {e["cle"] for e in self._enonces(root)}      # un énoncé supprimé des documents n'oblige plus
-            exige = {i["id"]: [d for d in i["enonces"] if d["cle"] in actuels]
-                     for i in state["items"] if i["state"] != "retiré" and i.get("enonces")}
             state["text"] += "\n[exigences des documents, mot pour mot, à respecter]\n" + "\n".join(
-                exigences.verbatim(exige, idea, exigences.TRANSMIS_MAX))
+                exigences.verbatim_current(state["items"], self._enonces(root), idea, exigences.TRANSMIS_MAX))
         left = left_out(root) if active(root) else []
         if left:
             shown = ", ".join(left[:8]) + (f" et {len(left) - 8} autre(s)" if len(left) > 8 else "")
@@ -1463,25 +1670,43 @@ class CoordinationService(CoordinationReportsMixin):
         # Fichier occupé : refus, plutôt qu'effacer les autres entrées. Fichier abîmé : mis de côté.
         keep_one(self.data_dir / name, key, value, indent=1)
 
-    def measure_tests(self, project_id: str, root: str, commands: str, watch=None) -> dict:
+    def _check_tool_commands(self, project_id, commands, *, explicit=False):
+        from toolbox import checker_url
+
+        urls = {checker_url(argv) for argv in commands} - {None}
+        if urls:
+            decisions = {r["url_canonique"]: r["statut"] for r in self.catalogue().decisions(project_id)}
+            allowed = {url for url, status in decisions.items() if status == "valide" or explicit and status != "rejete"}
+            if urls - allowed:
+                raise ValueError("Un outil de vérification n'est pas autorisé pour ce projet. Revoyez la décision dans Outils.")
+
+    def measure_tests(self, project_id: str, root: str, commands: str, watch=None, *, explicit=False) -> dict:
         """Lance sur une copie les tests que l'utilisateur vient d'approuver ; aucune IA."""
         parsed = self.parse_commands(commands)
         if not parsed:
             raise ValueError("Aucune commande de tests indiquée.")
+        self._check_tool_commands(project_id, parsed, explicit=explicit)
         self._reflection.clear()
         self.refresh_history(root)
         personnelle = self._personnelle(project_id, root, parsed, None)     # avant la mesure, qui peut changer la suggestion
-        measure = self.engine.measure(root, parsed, self._reflection, watch)
-        self._remember(project_id, parsed, personnelle)
-        self._save("mesures.json", project_id, measure)
+        saved_before = self._saved_commands(project_id)
+        self._check_tool_commands(project_id, parsed, explicit=explicit)
+        from toolbox import checker_url
+        options = ({"guard": lambda argv, _tool: self._check_tool_commands(project_id, [argv], explicit=explicit)}
+                   if any(checker_url(argv) for argv in parsed) else {})
+        measure = self.engine.measure(root, parsed, self._reflection, watch, **options)
+        measure["requested_commands"] = parsed
+        measure["root"] = self._measurement_root(root)
+        # A newer explicit command choice made during this measurement wins.
+        if self._saved_commands(project_id) == saved_before:
+            self._remember(project_id, parsed, personnelle)
+        self._save("mesures.json", self._measurement_key(project_id, root), measure)
         return measure
 
     def last_measure(self, project_id: str, root: str) -> dict | None:
         """Dernière mesure, seulement si elle décrit encore la version courante."""
-        from reflection import head
-
-        measure = self._read("mesures.json").get(project_id)
-        return measure if measure and measure["commit"] == head(root) else None
+        checks = self.checks(project_id, root)
+        return checks["measure"] if checks["current"] and checks["commands_match"] is True and checks["scope_match"] is True else None
 
     def _taille_conseillee(self, project_id: str, root: str, gratuit: str = "", niveau: int | None = None) -> str:
         from agents import ADVANCED, AgentError
@@ -1624,9 +1849,11 @@ class CoordinationService(CoordinationReportsMixin):
         from .project_discovery import discover_project
 
         try:
+            from health import check_finding
             seen = discover_project(root)
-            base = foundations(root, found, self.technologies(root), tools, self.checks(project_id, root), tree)
-            return base | {"readme": seen.description}
+            checks = self.checks(project_id, root)
+            base = foundations(root, found, self.technologies(root), tools, checks, tree)
+            return base | {"readme": seen.description, "qualite": check_finding(checks)}
         except (ValueError, OSError):   # dossier absent ou illisible : dit tel quel
             return foundations(root, found) | {"readme": ""}
 
@@ -1661,7 +1888,8 @@ class CoordinationService(CoordinationReportsMixin):
         """« complete », « incomplete » ou « indisponible » : une mesure absente ou illisible n'est jamais une couverture complète."""
         if not isinstance(couvert, dict):
             return "indisponible"
-        return "incomplete" if manquent or any(c.get("sources_indisponibles") for c in couvert.values()) else "complete"
+        return "incomplete" if manquent or any(c.get("sources_indisponibles") or c.get("a_classer")
+                                              for c in couvert.values()) else "complete"
 
     @staticmethod
     def pourcentage_affiche(projet_pct: int | None, couverture: str) -> int | None:
@@ -1677,12 +1905,18 @@ class CoordinationService(CoordinationReportsMixin):
         tests, review, head = run.get("tests"), run.get("review"), run.get("head_sha")
         if blocages or not head or not isinstance(tests, dict) or not isinstance(review, dict):
             return False
+        if review.get("analysis_unverified") or (
+                head == run.get("base_sha") and run.get("plan") and
+                all(s.get("changes_files") is False for s in run["plan"]) and not review.get("agent")):
+            return False
         results = tests.get("results")
         if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
             return False
+        from orchestrator import verification_finished
+
         reels = [r for r in results if not r.get("tool")]
-        complet = bool(reels) and all(r.get("status") in ("passed", "failed") and not r.get("partial") for r in results)
-        a_jour = tests.get("commit") in (None, head) and review.get("commit") == head
+        complet = bool(reels) and all(verification_finished(r) and not r.get("partial") for r in results)
+        a_jour = tests.get("commit") == head and review.get("commit") == head
         return complet and a_jour and review.get("verdict") in ("approved", "changes")
 
     @staticmethod
@@ -1810,11 +2044,12 @@ class CoordinationService(CoordinationReportsMixin):
         couvert, ecarts, registre = self._suivi_g3(project_id, lecture, items, runs, framings, listing, reread)
         # Présence d'une livraison : True, False ou None (non vérifiable, dit par une marque explicite).
         present = {r["id"]: self._dans_le_projet(r) for r in runs if r["state"] == "delivered"}
+        situations = {r["id"]: self._etat(r) for r in runs if r["state"] in method.ACTIVE}
         nodes = method.outline(items, [{**r, "message": self.message(r), "echecs": self._echecs(r) if r["tests"] else None,
                                         "integre": r["state"] == "cancelled" and bool(self.engine.integrated(r["id"])),
                                         "dans_projet": present.get(r["id"]) is True,
                                         method.PRESENCE_NON_VERIFIABLE: r["id"] in present and present[r["id"]] is None,
-                                        **dict(zip(("etat", "sens"), self._etat(r)))} for r in runs], self._proven, framings, lot_title,
+                                        **dict(zip(("etat", "sens"), situations.get(r["id"], (None, None))))} for r in runs], self._proven, framings, lot_title,
                                         lambda run: self.overview(run["id"])["progress"],
                                         found, proposed, couvert, issue=issue)
         par_id, file = {}, list(nodes)
@@ -1822,6 +2057,11 @@ class CoordinationService(CoordinationReportsMixin):
             node = file.pop()
             par_id[node["id"]] = node
             file += node["children"]
+        # Données de pilotage dérivées des mêmes feuilles, sans deuxième référentiel.
+        # Les nœuds parents, les missions et les phases ne sont pas recomptés.
+        for item in toutes:
+            if node := par_id.get(item["id"]):
+                node["pilotage"] = {"etat": item["state"], "version_courante": item["id"] not in tard}
         objectifs = {f["id"]: f["payload"].get("objective") for f in framings}
         for run in runs:
             mission = par_id.get(run["id"])
@@ -1838,6 +2078,7 @@ class CoordinationService(CoordinationReportsMixin):
                 par_id[ecart["element"]]["lines"].insert(1, ("À consolider", ecart["detail"]))
                 ecart["titre"] = par_id[ecart["element"]]["label"]
         manquent = sum(c["non_lus"] for c in (couvert or {}).values())
+        a_classer = sum(c.get("a_classer", 0) for c in (couvert or {}).values())
         couverture = self.etat_couverture(couvert, manquent)
         suivi, indisponibles = None, None
         if couvert is not None:
@@ -1849,8 +2090,18 @@ class CoordinationService(CoordinationReportsMixin):
         fiches = self._exigences_structure(registre, suivi, par_id)
         avancement["couverture"] = couverture
         avancement["pct_affiche"] = self.pourcentage_affiche(avancement["projet_pct"], couverture)
-        return {"nodes": nodes, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "couverture": couverture,
-                "exigences": fiches,
+        constats = []
+        for run in sorted(runs, key=lambda r: r["created_at"], reverse=True):
+            if run["state"] != "delivered" or not self.analyse_seule(run):
+                continue
+            analyses = self.resultats_analyse(run)
+            if analyses:
+                constats.append({"id": run["id"], "titre": self.titre(run),
+                                 "texte": self.extrait_analyse(analyses[0]["texte"], 500)})
+            if len(constats) == 3:
+                break
+        return {"nodes": nodes, "analyses_recentes": constats, "ecarts_mission": self.ecarts_mission, "manquent": manquent, "a_classer": a_classer, "couverture": couverture,
+                "exigences": fiches, "mission_presence": present, "mission_situations": situations,
                 "suivi_exigences": suivi, "sources_indisponibles": indisponibles, "ecarts_exigences": registre,
                 "done": prouvees, "total": len(steps), "past": past,
                 "avancement": avancement,
@@ -1858,6 +2109,8 @@ class CoordinationService(CoordinationReportsMixin):
                 "vision": next((method.short(method.separer(i["text"])[0], 240) for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "vision_full": next((method.sources_de(i["text"])[0].split(" Raison : ")[0] for i in items if i["phase"] == "vision" and i["state"] != "retiré"), ""),
                 "next": method.nommer(prochaine["text"], 100) if prochaine else "",
+                "next_id": prochaine["id"] if prochaine else None,
+                "next_state": par_id[prochaine["id"]]["state"] if prochaine and prochaine["id"] in par_id else "",
                 "analysis": analysis, "empty": not items,
                 "incoherences": ecarts, "changes": changes, "waiting": waiting,
                 "perimees": sum(bool(i.get("relu")) and not i["relu"]["etat"] for i in items)}
@@ -1916,7 +2169,7 @@ class CoordinationService(CoordinationReportsMixin):
             if every:
                 row["veille"] = self.watched(catalogue).get(row["id"], {})
                 row["installable"] = toolbox.INSTALLERS.get(row["url"])
-                before, now = decided.get(row["url"]) or {}, self._context(row, technologies)
+                before, now = decided.get(f"{project_id}:{row['url']}") or decided.get(row["url"]) or {}, self._context(row, technologies)
                 row["change"] = [f"{name} : {before['contexte'][name]} → {value}" for name, value in now.items()
                                  if value and before.get("projet") == project_id
                                  and before["contexte"].get(name) not in (None, value)]
@@ -1924,9 +2177,11 @@ class CoordinationService(CoordinationReportsMixin):
 
     def _outils_lances(self, project_id: str) -> dict:
         """Outils réellement lancés par les missions de ce projet : seule preuve d'une exploitation effective."""
+        from orchestrator import verification_finished
+
         found: dict[str, dict] = {}
         for run in self.runs.runs(project_id):
-            for name in {r["tool"] for r in (run["tests"] or {}).get("results", []) if r.get("tool") and r["status"] in ("passed", "failed")}:
+            for name in {r["tool"] for r in (run["tests"] or {}).get("results", []) if r.get("tool") and verification_finished(r)}:
                 seen = found.setdefault(name, {"missions": 0, "at": run["finished_at"] or run["created_at"]})
                 seen["missions"] += 1
         return found
@@ -1970,7 +2225,16 @@ class CoordinationService(CoordinationReportsMixin):
                 "veille": c.get("mesures") or {}, "licence": None, "couts": None, "raison": None, "installable": None, "change": [],
                 "version_installee": None, "nouveau": True, "compatible_windows": None,
                 "evaluation": self._read("evaluations-outils.json").get(f"{project_id}:{c['url']}")} for c in found]
-        return new + self._tools(project_id, root, every=True)
+        known = self._tools(project_id, root, every=True)
+        from catalogue import url_canonique
+        urls = {url_canonique(row["url"]) for row in known}
+        unique = []
+        for row in new:
+            canonique = url_canonique(row["url"])
+            if canonique not in urls:
+                unique.append(row)
+                urls.add(canonique)
+        return unique + known
 
     def evaluate_tool(self, project_id: str, root: str, url: str, client=None) -> dict:
         """Analyse d'un outil pour ce projet : faits publics, faits locaux, essai sur une copie. Aucune IA."""
@@ -1978,6 +2242,8 @@ class CoordinationService(CoordinationReportsMixin):
         from veille import ClientGitHub, QuotaEpuise, _mesures_depot, depot_a_lire
 
         tool = next(t for t in self.tool_choices(project_id, root) if t["url"] == url)
+        if tool["decision_utilisateur"] == "rejete":
+            raise ValueError("Outil refusé pour ce projet ; reconsidérez d’abord la décision.")
         catalogue, repo, notes, unread = self.catalogue(), depot_a_lire(url), {}, ""
         if repo:
             try:
@@ -1990,21 +2256,31 @@ class CoordinationService(CoordinationReportsMixin):
         if argv:
             self._essai.clear()
             self.refresh_history(root)
-            done = self.engine.measure(root, [argv], self._essai)["results"][0]
-            count = 0 if done["status"] == "passed" else toolbox.findings(url, done["output"])
-            trial = {"status": done["status"], "duration_s": done["duration_s"], "findings": count,
-                     "natures": toolbox.kinds(url, done["output"])[:4],
-                     "extrait": done["output"][-1500:]}
+            from orchestrator import verification_finished, _outcome
+            rows = self.engine.measure(root, [argv], self._essai).get("results")
+            done = rows[0] if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict) else {}
+            output = str(done.get("output") or "")
+            exact = done.get("argv") == argv and verification_finished(done)
+            count = (0 if done["status"] == "passed" else toolbox.findings(url, output)) if exact else None
+            if exact and done["status"] == "failed" and count == 0:
+                count = None   # a failed command with zero reported findings is not a clean check
+            reason = _outcome(done) if done.get("status") else "aucun résultat enregistré"
+            if not exact and reason in ("réussi", "échec"):
+                reason = "résultat contradictoire ou commande non concordante"
+            trial = {"status": done.get("status", "unknown"), "duration_s": done.get("duration_s") or 0,
+                     "findings": count, "proof": exact and count is not None,
+                     "natures": toolbox.kinds(url, output)[:4] if count is not None else [],
+                     "extrait": output[-1500:], "raison": reason}
             if not tool.get("version_installee") and (got := self._version(url, root)):
                 catalogue.modifier(tool["id"], version_installee=got)
         technologies = self.technologies(root)
         fit, why = toolbox.fit(tool, technologies, toolbox.named_in(root), trial, tool.get("missions"), root)
-        if trial and trial["findings"] is not None:
+        if toolbox.trial_established(trial):
             shown = (f"Démontré par un essai sur une copie du projet : {trial['findings']} point(s) signalé(s), à vérifier, en {trial['duration_s']:.0f} s."
                      + ("" if trial["findings"] else " Son intérêt serait surtout préventif.")
                      + ("\nDétail : " + " ; ".join(f"{n} × {words}" for n, _, words in trial["natures"]) + "." if trial["natures"] else ""))
         elif trial:
-            shown = "L'essai n'a pas donné de résultat lisible : rien n'est démontré."
+            shown = "L'essai n'a pas établi de résultat exploitable : rien n'est démontré. " + trial.get("raison", "") + "."
         else:
             shown = ("Rien n'est encore démontré : " + ("l'outil doit d'abord être installé pour être essayé." if tool["installable"]
                                                         else "un essai demande une mission."))
@@ -2049,10 +2325,12 @@ class CoordinationService(CoordinationReportsMixin):
         return next((t for t in tools if t["present"] and t["installable"] and not t["evaluation"]
                      and t["decision_utilisateur"] != "rejete" and t["pertinence"] in (toolbox.READY, toolbox.FIT)), None)
 
-    def install_tool(self, root: str, url: str) -> str | None:
+    def install_tool(self, root: str, url: str, *, project_id: str | None = None) -> str | None:
         """Après l'accord de l'utilisateur : installe à part du projet, puis vérifie que l'outil répond."""
         import toolbox
 
+        if any(t["url_canonique"] == url and t["statut"] == "rejete" for t in self.catalogue().decisions(project_id)):
+            raise ValueError("Outil refusé ; reconsidérez d’abord la décision.")
         kind, what = toolbox.INSTALLERS[url]
         if kind == "winget":
             self._visible(what)
@@ -2063,11 +2341,14 @@ class CoordinationService(CoordinationReportsMixin):
 
     @staticmethod
     def integration_request(tool: dict) -> str:
+        import toolbox
         study = tool.get("evaluation") or {}
+        trial = study.get("essai")
+        evidence = study.get("texte", "") if not trial or toolbox.trial_established(trial) else "Essai antérieur non concluant ou non vérifié : établir son utilité."
         return (f"Intégrer {tool['nom']} au projet ({tool['url']}). Vérifie d'abord qu'il est utile ici et compatible avec "
                 "l'architecture, compare-le à ce qui existe déjà, puis propose la plus petite intégration, réversible et testée. "
                 "N'installe rien et n'ajoute aucune dépendance sans mon accord."
-                + (f"\n\nÉvaluation déjà faite :\n{study['texte']}" if study else ""))
+                + (f"\n\nÉvaluation déjà faite :\n{evidence}" if study else ""))
 
     def tool_searches(self, root: str) -> dict:
         """Mots techniques qui seront envoyés à GitHub, à montrer avant l'envoi."""
@@ -2087,8 +2368,10 @@ class CoordinationService(CoordinationReportsMixin):
         self._save("recherches.json", project_id, report)
         return report
 
-    def decide_tool(self, project_id: str, url: str, decision: str, reason: str = "", root: str = "") -> None:
-        """Décision de l'utilisateur : ``candidat`` (ajouter), ``valide`` ou ``rejete``."""
+    def decide_tool(self, project_id: str, url: str, decision: str, reason: str = "", root: str = "", *, global_scope: bool = False) -> None:
+        """Décision locale par défaut ; l'interface confirme séparément une décision globale."""
+        if decision not in ("candidat", "valide", "rejete"):
+            raise ValueError("Décision inconnue.")
         catalogue = self.catalogue()
         report = self.last_search(project_id) or {"candidats": []}
         found = next((c for c in report["candidats"] if c["url"] == url), None)
@@ -2104,15 +2387,16 @@ class CoordinationService(CoordinationReportsMixin):
             tool = catalogue.outil_par_url(url)
             for criterion, value in (found.get("evaluation") or {}).items():
                 catalogue.evaluer(tool["id"], criterion, value["note"], value["justification"])
-        if decision != "candidat":
-            words = {"valide": "Autorisé", "rejete": "Refusé"}.get(decision, "Décidé") + " par l'utilisateur"
+        words = {"valide": "Autorisé", "rejete": "Refusé", "candidat": "À reconsidérer"}[decision] + " par l'utilisateur"
+        if global_scope:
             catalogue.modifier(tool["id"], statut=decision, justification=reason.strip() or words)
-        elif tool["statut"] in ("valide", "rejete"):   # décision reprise à zéro, à sa demande
-            catalogue.modifier(tool["id"], statut="candidat", justification="À reconsidérer, à la demande de l'utilisateur")
+            catalogue.associer(tool["id"], project_id)
+        else:
+            catalogue.decider_projet(tool["id"], project_id, decision, reason.strip() or words)
         technologies = self.technologies(root) if root else ()
-        self._save("decisions-outils.json", url, {"projet": project_id, "decision": decision, "at": time.time(), "contexte":
+        key = url if global_scope else f"{project_id}:{url}"
+        self._save("decisions-outils.json", key, {"projet": project_id, "decision": decision, "at": time.time(), "contexte":
                    self._context({"veille": self.watched(catalogue).get(tool["id"])}, technologies) if root else {}})
-        catalogue.associer(tool["id"], project_id)
         if found is not None:
             report["candidats"].remove(found)
             self._save("recherches.json", project_id, report)
@@ -2193,7 +2477,7 @@ class CoordinationService(CoordinationReportsMixin):
                 for agent in self.pool.eligible(**need):
                     self.pool.status(agent.id, refresh=True)
             if due and self.pool.select(**need) is None:
-                reset = self.pool.next_reset(gratuit=need.get("gratuit", ""))     # IA gratuite exigée : seules elles comptent
+                reset = self.pool.next_reset(**need)     # Même niveau et mêmes autorisations que la mission en attente.
                 self.runs.update_run(run["id"], resume_at=reset + 60 if reset and reset > now else None)
                 if not reset or reset <= now:
                     self.runs.event(run["id"], "Aucune IA disponible pour l'instant. La mission repartira dès qu'une IA "
@@ -2367,15 +2651,50 @@ class CoordinationService(CoordinationReportsMixin):
         Une valeur non communiquée est dite, jamais comptée zéro ; une lecture impossible n'est jamais « aucune mission »."""
         from method import ACCEPTE, plural
         from telemetrie import accepted_costs
+        from framing import rejected_costs
+
+        rejets = []
+
+        def ligne_mesures(found):
+            comptes, c, i = found['appels'], found['connus'], found['inconnus']
+            def mesure(key, format_value):
+                if i[key] == comptes:
+                    return "non communiqués"
+                value = format_value(c[key])
+                return f"{value} connus ({i[key]} inconnus)" if i[key] else value
+            return (f"durée : {mesure('duration_s', lambda x: f'{x:.0f} s')}, "
+                    f"jetons lus : {mesure('tokens_in', lambda x: str(int(x)))}, "
+                    f"jetons produits : {mesure('tokens_out', lambda x: str(int(x)))}, "
+                    f"euros : {mesure('cost', lambda x: f'{x:.2f} €'.replace('.', ','))}")
+
+        try:
+            found_rejets = rejected_costs(Path(self.store.path).parent, project_id)
+            if found_rejets['appels']:
+                rejets.append(f"Cadrages rejetés (suivi séparé, non additionnable) : {found_rejets['appels']} appel(s), "
+                              + ligne_mesures(found_rejets))
+            if found_rejets['illisibles']:
+                rejets.append(f"{found_rejets['illisibles']} archive(s) de rejet illisible(s) : bilan incomplet.")
+        except (OSError, ValueError, TypeError):
+            rejets.append("Consommation des cadrages rejetés illisible ; total inconnu.")
+
+        try:
+            pending = self.runs.pending_framing_costs(project_id)
+            if pending['appels']:
+                rejets.append(f"Appels sans cadrage rattaché : {pending['appels']} appel(s), "
+                              f"dont {pending['rejetes']} rejeté(s) ; " + ligne_mesures(pending)
+                              + " (suivi séparé, non additionnable avec les rejets).")
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            rejets.append("Consommation des appels sans cadrage rattaché illisible ; total inconnu.")
 
         try:
             ids = [r["id"] for r in self.runs.runs(project_id, states=("delivered",)) if self._issue(r) in ("prouvé", ACCEPTE)]
-            found = accepted_costs(self.runs.path, ids)
+            parents = self.store.framing_parents(project_id) if ids else {}
+            found = accepted_costs(self.runs.path, ids, framing_parents=parents) if parents else accepted_costs(self.runs.path, ids)
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as exc:
-            return [f"Consommation illisible : {type(exc).__name__}. Rien n'est compté."]
+            return [f"Consommation illisible : {type(exc).__name__}. Rien n'est compté.", *rejets]
         absentes = [f"{plural(found['absentes'], 'mission')} introuvable(s) dans la base, non comptée(s)"] if found["absentes"] else []
         if not found["missions"]:
-            return ["Aucune mission acceptée", *absentes]
+            return ["Aucune mission acceptée", *absentes, *rejets]
         nombre = lambda n: "non communiqués" if n is None else f"{n:,}".replace(",", "\u202f")
         somme = lambda e: f"{e:.2f} €".replace(".", ",")
 
@@ -2404,18 +2723,18 @@ class CoordinationService(CoordinationReportsMixin):
         total = (f"Euros constatés au total : {somme(found['euros'])}{repartition}" if not inconnu else
                  "Euros constatés au total : inconnus" + (f" ; montants connus : {somme(found['euros'])}" if found["euros"] else ""))
         lignes.append(total + (f" ; non communiqués pour {', '.join(found['euros_inconnus'])}" if found["euros_inconnus"] else ""))
-        return lignes + absentes
+        return lignes + absentes + rejets
 
     def controle(self, run: dict) -> dict:
         """Ce que le contrôle d'une mission a réellement établi, en chiffres et constats. Aucune IA."""
-        from orchestrator import launched
+        from orchestrator import launched, verification_finished
 
         review = run["review"] or {}
         results = [r for r in (run["tests"] or {}).get("results") or [] if launched(r)]
-        reussis = max((int(n) for r in results for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)   # une suite peut en contenir une autre
+        reussis = max((int(n) for r in results if verification_finished(r) for n in re.findall(r"\b(\d+) passed", r.get("output") or "")), default=0)   # une suite peut en contenir une autre
         issues = review.get("issues", [])
         criteres = review.get("criteria", [])
-        return {"tests": reussis or None, "verifications": sum(r["status"] == "passed" for r in results), "lancees": len(results),
+        return {"tests": reussis or None, "verifications": sum(r["status"] == "passed" and verification_finished(r) for r in results), "lancees": len(results),
                 "bloquants": sum(i["severity"] == "blocking" for i in issues), "remarques": [i for i in issues if i["severity"] != "blocking"],
                 "graves": [i for i in issues if i["severity"] == "blocking"], "resume": review.get("summary", ""),
                 "remplis": [c for c in criteres if c["status"] == "met"], "ouverts": [c for c in criteres if c["status"] != "met"],
@@ -2446,17 +2765,18 @@ class CoordinationService(CoordinationReportsMixin):
 
     def anomalies(self, run: dict) -> list[tuple[str, str, str]]:
         """[(ce que c'est, commande et verdict, teinte)] : une seule source pour la synthèse et pour le volet « Anomalies »."""
-        from orchestrator import slower, timed_out
+        from orchestrator import slower, timed_out, verification_finished
 
         found = []
         for r in (run["tests"] or {}).get("results", []):
-            if r["status"] == "passed":
+            if r["status"] == "passed" and verification_finished(r):
                 continue
             verdict = self.engine._verdict(run, r)
             ancien = verdict.startswith("aucun")
             quoi = "déjà présent avant la mission, rien de plus" if ancien else (
                 "plus lent que la version d'origine, écart démontré" if slower(r) else
-                "vérification incomplète, cause non établie" if timed_out(r) else
+                "nouveau démontré et comparaison partielle non établie" if r.get("nouveaux") and r.get("origine_non_verifiee") else
+                "vérification incomplète, cause non établie" if timed_out(r) or not verification_finished(r) or "non établie" in verdict else
                 "nouveau, apparu pendant la mission" if r.get("nouveaux") or "de plus" in verdict else "échec, origine non établie")
             found.append((f"{self.verification(run, r)} : {quoi}.", f"{self.engine.shown_command(run, r)} : {verdict}", "text_secondary" if ancien else "status_alert"))
         return found

@@ -194,3 +194,245 @@ def test_unknown_direct_provider_cannot_spend_after_restart(project):
     with pytest.raises(AgentError, match='IA gratuite'):
         analyze(Store(store.path), project_id, 'Continue.', {}, [], lambda *_: pytest.fail('appel'),
                 parent_id=key, gratuit='')
+
+
+def test_oversized_reflection_keeps_only_metadata_without_retry(world):
+    from pathlib import Path
+    _, agents = framers('quota')
+    agents[0].frame = lambda *_: {**agents[-1].frame(world.root, ''), 'objective': 'PRIVATE' * 10000}
+    with pytest.raises(ValueError, match='trop longue'):
+        reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents))
+    folder = Path(world.store.path).parent / 'rejets-cadrage' / str(world.project)
+    [proof] = folder.glob('*.json')
+    text = proof.read_text(encoding='utf-8')
+    data = json.loads(text)
+    assert 'PRIVATE' not in text and 'response' not in data
+    assert data['reason'] == 'oversized' and data['length'] > data['max_answer']
+    assert data['measure']['sent_chars'] > 0
+    assert [a.calls for a in agents] == [['frame'], [], [], []]
+
+
+def test_d68_rejected_call_is_marked_in_the_same_pending_ledger(world):
+    from pathlib import Path
+    _, agents = framers('quota')
+    agents[0].frame = lambda *_: {**agents[-1].frame(world.root, ''), 'objective': 'PRIVATE' * 10000}
+    log = world.runs.begin_framing_calls(world.project)
+    with pytest.raises(ValueError, match='trop longue'):
+        reflect(world.store, world.project, world.root, 'Ma demande', chosen(world, agents), measures=log)
+    rows = world.runs.pending_framing_calls(world.project)
+    assert len(rows) == 1 and rows[0]['rejected'] == 1 and rows[0]['sent_chars'] > 0
+    assert world.store.framings(world.project) == []
+    proofs = list((Path(world.store.path).parent / 'rejets-cadrage' / str(world.project)).glob('*.json'))
+    assert len(proofs) == 1 and 'PRIVATE' not in proofs[0].read_text(encoding='utf-8')
+    assert world.runs.pending_framing_costs(world.project)['rejetes'] == 1
+
+
+@pytest.mark.parametrize('bad', [
+    '2 | lot 1 sans preuve',
+    '2 | règle inventée',
+    '2 | partie 0 | Fragment non justifié',
+    '2 | partie 1 et 99 | Fragment non justifié',
+    '2 | suite inventée | Fragment non justifié',
+])
+def test_malformed_requirement_coverage_does_not_hide_uncovered_requirement(bad):
+    from framing import suivre
+    payload = {'requirements': ['Exporter CSV', 'Préserver chaque accent'], 'lots': ['A']}
+    lines, notes = suivre(payload, ['1 | lot 1', bad])
+    assert lines == ['route | ajouter | - | Reste à faire : Préserver chaque accent']
+    assert len(notes) == 1 and 'Préserver chaque accent' in notes[0]
+
+
+def test_conflicting_requirement_coverage_keeps_entire_requirement_for_review():
+    from framing import suivre
+    payload = {'requirements': ['Exporter CSV', 'Préserver chaque accent'], 'lots': ['A']}
+    lines, notes = suivre(payload, ['1 | lot 1', '2 | lot 1', '2 | suite | Un accent rare'])
+    assert lines == ['route | ajouter | - | Reste à faire : Préserver chaque accent']
+    assert len(notes) == 1 and 'contradictoire' in notes[0] and 'Préserver chaque accent' in notes[0]
+
+
+def test_identical_requirement_coverage_duplicates_do_not_create_more_work():
+    from framing import suivre
+    payload = {'requirements': ['Exporter CSV', 'Préserver chaque accent'], 'lots': ['A', 'B']}
+    lines, notes = suivre(payload, ['1 | lot 1,2', '1 | lot 1, 2', '2 | suite | Accents'])
+    assert lines == ['route | ajouter | - | Reste à faire : Accents'] and not notes
+
+
+@pytest.mark.parametrize('excluded', [
+    'Faut-il lancer GitHub Actions ?',
+    'La documentation indique un état à contrôler.',
+])
+def test_filtered_question_does_not_transfer_its_choices_to_another_question(excluded):
+    from framing import _arbitrate_framing_payload
+    from decisions import options, state
+    payload = {'questions': [excluded, 'Quel format retenir ?'],
+               'choices': ['Q1 | recommander | Oui | Lancer', 'Q1 | alternative | Non | Attendre',
+                           'Q2 | recommander | CSV | Simple', 'Q2 | alternative | JSON | Structuré'],
+               'assumptions': [], 'exclusions': []}
+    result = _arbitrate_framing_payload('Préparer un export', payload)
+    assert result['questions'] == ['Quel format retenir ?']
+    assert options(result)[1]['options'] == [('recommander', 'CSV', 'Simple'), ('alternative', 'JSON', 'Structuré')]
+    assert all(line.startswith('Q1 |') and 'Oui' not in line for line in result['choices'])
+    assert state(result, {1: 'CSV'}) == ([], False)
+    assert state(result, {1: 'JSON'}) == ([], True)
+    assert state(result, {1: 'Oui'}) == ([1], False)
+
+
+def test_removing_middle_question_preserves_both_remaining_choice_identities():
+    from framing import _arbitrate_framing_payload
+    from decisions import options
+    payload = {'questions': ['Quel nom ?', 'Faut-il lancer la validation Windows ?', 'Quel format ?'],
+               'choices': [f'Q{i} | {kind} | {label} | raison' for i, labels in enumerate(
+                   [('A', 'B'), ('Oui', 'Non'), ('CSV', 'JSON')], 1)
+                           for kind, label in zip(('recommander', 'alternative'), labels)]}
+    result = _arbitrate_framing_payload('Préparer un export', payload)
+    assert result['questions'] == ['Quel nom ?', 'Quel format ?']
+    assert [label for _, label, _ in options(result)[1]['options']] == ['A', 'B']
+    assert [label for _, label, _ in options(result)[2]['options']] == ['CSV', 'JSON']
+
+
+def test_all_filtered_questions_have_no_leftover_options():
+    from framing import _arbitrate_framing_payload
+    result = _arbitrate_framing_payload('Exporter', {'questions': ['Faut-il une validation Windows ?'],
+        'choices': ['Q1 | recommander | Oui | raison', 'Q1 | alternative | Non | raison']})
+    assert result['questions'] == result['choices'] == []
+
+
+def test_relevant_infrastructure_question_keeps_its_identity_and_choices():
+    from framing import _arbitrate_framing_payload
+    from decisions import options
+    payload = {'questions': ['Faut-il lancer la validation Windows ?'],
+               'choices': ['Q1 | recommander | Oui | preuve', 'Q1 | alternative | Non | différer']}
+    result = _arbitrate_framing_payload('Préparer la validation Windows', payload)
+    assert result['questions'] == ['Faut-il lancer la validation Windows ?']
+    assert [label for _, label, _ in options(result)[1]['options']] == ['Oui', 'Non']
+
+
+def _manifest_world(world, docs, *, method=None, precedents=None):
+    from test_orchestrator import sh
+    for name, content in docs.items():
+        path = world.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+    if docs:
+        sh(world.root, 'add', '--', *docs)
+        sh(world.root, 'commit', '-m', 'documents')
+    seen = []
+    def frame(cwd, prompt):
+        seen.append(json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1]))
+        payload = {f: [] for f in Store.FRAMING_FIELDS + ('proposal', 'critique', 'choices') + (('method',) if method is not None else ())}
+        return payload | {'objective': 'But', 'acceptance': ['ok'], 'lots': []}
+    pool = AgentPool(world.tmp / 'manifest-agents.json', [Scripted('dev', frame=frame)])
+    pool.set_coordinator('dev')
+    manifest = {}
+    reflect(world.store, world.project, world.root, 'Reprendre les chantiers documentés.', pool,
+            method=method, manifest=manifest, precedents=precedents)
+    return manifest, seen[-1]
+
+
+def test_reflection_manifest_distinguishes_survey_from_fully_transmitted_sources(world):
+    docs = {'TASKS.md': '# Suivi\n- Travail',
+            'README.md': 'Règle courte',
+            'docs/DETAIL.md': 'Détail volumineux. ' * 1000}
+    survey = {'text': 'Référentiel', 'items': [], 'releve': {
+        'R1': {'source': 'TASKS.md', 'texte': 'Travail', 'genre': 'item', 'ligne': 2}},
+        'releve_documents': ['TASKS.md']}
+    manifest, request = _manifest_world(world, docs, method=survey)
+    assert 'Travail' in request['releve']
+    assert 'README.md' in manifest['sources']
+    assert 'TASKS.md' not in manifest['sources'] and 'docs/DETAIL.md' not in manifest['sources']
+
+
+def test_reflection_manifest_does_not_certify_byte_budget_excerpts(world):
+    manifest, request = _manifest_world(world, {'README.md': 'Règle immense. ' * 4000,
+                                               'docs/Court.md': 'Source entière'})
+    assert 'README.md' not in manifest['sources']
+    assert 'docs/Court.md' in manifest['sources']
+    assert any('README.md: partiel' in note for note in request['absent_documents'])
+
+
+def test_reflection_manifest_does_not_certify_compacted_document(world):
+    manifest, request = _manifest_world(world, {'README.md': 'Règle utile. ' * 500})
+    assert 'README.md' not in manifest['sources']
+    assert any('[Extrait' in s['text'] for s in request['sources'].values())
+
+
+def test_reflection_manifest_does_not_certify_local_budget_omissions(world, monkeypatch):
+    import reflection
+    monkeypatch.setattr(reflection, '_local_context_budget', lambda *_: {'max_input_chars': 6000})
+    monkeypatch.setattr(reflection, 'selectionner_sources',
+                        lambda idea, sources, **_: ({}, [ref + ': différé' for ref in sources]))
+    manifest, request = _manifest_world(world, {'README.md': 'Source locale'})
+    assert 'README.md' not in manifest['sources']
+    assert any('README.md: différé' in note for note in request['absent_documents'])
+
+
+def test_reflection_manifest_keeps_exact_unchanged_source_without_resending(world):
+    first, _ = _manifest_world(world, {'README.md': 'Texte unique et complet'})
+    assert 'README.md' in first['sources']
+    second, request = _manifest_world(world, {}, precedents=first['sources'])
+    assert second['sources'] == first['sources']
+    assert all('Texte unique et complet' not in s['text'] for s in request['sources'].values())
+
+
+def test_reflection_incomplete_survey_does_not_exclude_its_source(world):
+    docs = {'TASKS.md': '# Suivi\n- Premier\n- Détail non relevé'}
+    survey = {'text': 'Référentiel', 'items': [], 'releve': {
+        'R1': {'source': 'TASKS.md', 'texte': 'Premier', 'genre': 'item', 'ligne': 2}},
+        'releve_documents': ['TASKS.md'], 'releve_incomplet': ['TASKS.md']}
+    manifest, request = _manifest_world(world, docs, method=survey)
+    assert any('Détail non relevé' in s['text'] for s in request['sources'].values())
+    assert 'TASKS.md' in manifest['sources']
+
+
+def _no_framing_call(world):
+    def forbidden(*_):
+        pytest.fail('Aucune IA ne doit recevoir des sources issues de deux révisions')
+    agent = Scripted('dev', frame=forbidden)
+    pool = AgentPool(world.tmp / 'race-agents.json', [agent])
+    pool.set_coordinator('dev')
+    return pool, agent
+
+
+def test_reflection_refuses_sources_from_a_different_revision_before_call(world, monkeypatch):
+    import reflection
+    from test_orchestrator import sh
+    original = reflection.collect_project
+    def changed(root, *args, **kwargs):
+        (world.root / 'TASKS.md').write_text('Nouvelle révision', encoding='utf-8')
+        sh(world.root, 'add', '--', 'TASKS.md')
+        sh(world.root, 'commit', '-m', 'concurrent')
+        return original(root, *args, **kwargs)
+    monkeypatch.setattr(reflection, 'collect_project', changed)
+    pool, agent = _no_framing_call(world)
+    with pytest.raises(ValueError, match='révision'):
+        reflect(world.store, world.project, world.root, 'Demande', pool)
+    assert not agent.calls and not world.store.framings(world.project)
+
+
+def test_reflection_refuses_a_revision_change_during_preparation_before_call(world, monkeypatch):
+    import reflection
+    from test_orchestrator import sh
+    original = reflection.local_state
+    def changed(root, *args, **kwargs):
+        (world.root / 'TASKS.md').write_text('Nouvelle révision', encoding='utf-8')
+        sh(world.root, 'add', '--', 'TASKS.md')
+        sh(world.root, 'commit', '-m', 'concurrent')
+        return original(root, *args, **kwargs)
+    monkeypatch.setattr(reflection, 'local_state', changed)
+    pool, agent = _no_framing_call(world)
+    with pytest.raises(ValueError, match='révision'):
+        reflect(world.store, world.project, world.root, 'Demande', pool)
+    assert not agent.calls and not world.store.framings(world.project)
+
+
+def test_reflection_refuses_survey_from_earlier_revision_before_call(world):
+    from test_orchestrator import sh
+    old = sh(world.root, 'rev-parse', 'HEAD')
+    (world.root / 'TASKS.md').write_text('Nouvelle révision', encoding='utf-8')
+    sh(world.root, 'add', '--', 'TASKS.md')
+    sh(world.root, 'commit', '-m', 'concurrent')
+    pool, agent = _no_framing_call(world)
+    method = {'text': 'Référentiel', 'items': [], 'releve': {}, 'releve_revision': old}
+    with pytest.raises(ValueError, match='révision'):
+        reflect(world.store, world.project, world.root, 'Demande', pool, method=method)
+    assert not agent.calls and not world.store.framings(world.project)

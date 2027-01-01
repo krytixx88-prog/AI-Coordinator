@@ -211,3 +211,52 @@ def test_a_possible_secret_says_where_never_what():
     said = 'Finding:     token=REDACTED\nSecret:      REDACTED\nRuleID:      generic-api-key\nFile:        a/b.py\nLine:        12\n\nWRN leaks found: 1\n'
     assert toolbox.kinds(toolbox.GITLEAKS, said) == [(1, 'SECRET', 'secret possible dans a/b.py, ligne 12')]
     assert toolbox.findings(toolbox.GITLEAKS, said) == 1
+
+
+@pytest.mark.parametrize("kind,result,expected", [
+    ("ok", {"status": "passed", "code": 0, "output": ""}, 0),
+    ("findings", {"status": "failed", "code": 1, "output": "Found 12 errors."}, 12),
+    ("timeout", {"status": "timeout", "code": 1, "output": "Found 12 errors."}, None),
+    ("contradiction", {"status": "passed", "code": 1, "output": ""}, None),
+    ("incomplete", {"status": "passed", "code": 0, "incomplet": {"manquants": 2}}, None),
+    ("enclosure", {"status": "error", "code": None, "enceinte": True, "output": "Found 12 errors."}, None),
+    ("empty", None, None),
+])
+def test_tool_trial_must_have_finished_with_matching_evidence(tmp_path, monkeypatch, kind, result, expected):
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from coordinator import Store
+    from ai_coordinator_gui.views.catalog_view import efficacite
+    monkeypatch.setattr("veille.depot_a_lire", lambda url: None)  # no network, deterministic test
+    argv = ["ruff", "check", "--statistics", "."]
+    monkeypatch.setattr(toolbox, "trial_command", lambda *args: argv)
+    desk = CoordinationService(Store(tmp_path / "p.db"), tmp_path / "d", [])
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "app.py").write_text("x = 1\n")
+    monkeypatch.setattr(desk, "refresh_history", lambda *args: None)
+    monkeypatch.setattr(desk, "_version", lambda *args: None)
+    monkeypatch.setattr(desk.engine, "measure", lambda *args: {"results": [
+        {"argv": argv, "duration_s": 1, **result}] if result else []})
+    study = desk.evaluate_tool("p", str(root), RUFF)
+    assert study["essai"]["findings"] == expected
+    assert toolbox.trial_established(study["essai"]) == (expected is not None)
+    wording = efficacite({"evaluation": study})
+    if expected is None:
+        assert "rien n'est démontré" in study["texte"]
+        assert "non démontrée" in wording
+        assert "Démontré par un essai" not in study["texte"]
+        assert "essai réussi" not in wording
+    else:
+        assert "Démontré par un essai" in study["texte"]
+        assert "essai réussi" in wording
+
+
+def test_legacy_or_failed_tool_trial_without_evidence_does_not_inflate_recommendation():
+    from ai_coordinator_gui.views.catalog_view import efficacite
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    from toolbox import trial_established
+    old = {"status": "timeout", "findings": 12, "duration_s": 1}
+    tool = {"nom": "Ruff", "url": RUFF, "evaluation": {"essai": old, "texte": "Démontré par un essai"}}
+    assert not trial_established(old)
+    assert "non démontrée" in efficacite(tool)
+    assert "Démontré par un essai" not in CoordinationService.integration_request(tool)

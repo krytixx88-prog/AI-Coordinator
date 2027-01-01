@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from method import plural
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
@@ -26,7 +26,7 @@ from ..services.coordination import CoordinationService
 from ..theme import PALETTE, etat_etape, presentation, sens_situation
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import TEINTES, Synthese, chiffres, constat, pastille, poser_etat, text as fait, vider
+from ..widgets.facts import TEINTES, Synthese, aide_pedagogique, chiffres, constat, pastille, poser_etat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..workers import TaskRunner, apart
@@ -55,7 +55,7 @@ def etat_mission(run: dict, integree: bool) -> str:
     Deux références absentes n'établissent pas une absence de changement (même règle que method.outline)."""
     if run["state"] == "delivered":
         if run["base_sha"] and run["head_sha"] == run["base_sha"]:
-            return "Sans changement"
+            return "Analyse terminée" if CoordinationService.analyse_seule(run) else "Sans changement"
         return "Intégrée" if integree else RUN_STATES["delivered"]
     if run["state"] == "cancelled" and integree:
         return "Déjà dans le projet"
@@ -189,13 +189,29 @@ class StepRow(QWidget):
             mark, text, color = etat_etape("neutre", text)
         # Une étape exécutée n'est pas forcément une étape réussie.
         if step["state"] == "completed":
-            failed = [r for r in detail.get("results", []) if r["status"] not in ("passed", "ready")]
-            if failed and all("nouveaux" in r and not r["nouveaux"] for r in failed):
+            from orchestrator import Orchestrator, collected_only, verification_finished
+
+            results = detail.get("results", [])
+            failed = [r for r in results if r["status"] not in ("passed", "ready")]
+            collecte = bool(results) and all(collected_only(r) and r["status"] in ("passed", "ready") for r in results)
+            incomplete = Orchestrator._cut({"tests": {"results": results}}) or any(
+                r["status"] == "passed" and not verification_finished(r) and not collected_only(r) for r in results)
+            if collecte:
+                mark, text, color = etat_etape("vigilance", "Collecte uniquement")
+            elif incomplete:
+                mark, text, color = etat_etape("bloque", "Vérification incomplète")
+            elif not results and step.get("kind") == "tests":
+                mark, text, color = etat_etape("bloque", "Vérification non établie")
+            elif not results and step.get("kind") == "baseline":
+                mark, text, color = etat_etape("vigilance", "Mesure initiale non établie")
+            elif failed and all("nouveaux" in r and not r["nouveaux"] for r in failed):
                 mark, text, color = etat_etape("vigilance", "Aucun nouvel échec")
             elif failed:
                 mark, text, color = etat_etape("bloque", "Échec constaté")
             elif detail.get("verdict") == "changes":
                 mark, text, color = etat_etape("vigilance", "Corrections demandées")
+            elif step.get("kind") == "review" and detail.get("verdict") != "approved":
+                mark, text, color = etat_etape("bloque", "Contrôle non établi")
         # Mission arrêtée : une étape commencée n'est pas « à venir ».
         started = step["state"] == "pending" and mission in ("suspended", "cancelled") and (seconds >= 1 or step.get("partial"))
         if started and step.get("kind") in ("baseline", "tests", "review"):      # à refaire aussi quand une correction a changé la version
@@ -233,6 +249,7 @@ class StepRow(QWidget):
 
 class MissionsView(QWidget):
     """Exécution et interventions : docs/UX_UI_V1.md."""
+    analysis_requested = Signal(str)
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
@@ -255,6 +272,9 @@ class MissionsView(QWidget):
         self.heading = label("", "subtitle")
         layout.addWidget(self.heading)
         layout.addWidget(label("Pilotage des missions", "pageTitle"))
+        layout.addWidget(aide_pedagogique("Comprendre la livraison et l’intégration",
+                                        "Une mission livrée a un résultat disponible, mais il n’est pas forcément dans votre projet. L’intégration est distincte et reste soumise aux contrôles et accords prévus.",
+                                        ouverte=False))
 
         self.numbers = QWidget()
         numbers = QHBoxLayout(self.numbers)
@@ -718,7 +738,28 @@ class MissionsView(QWidget):
         combien = lambda *titres: sum(len(g["lignes"]) for g in bilan["groupes"] if g["titre"] in titres)
         ouverts, remarques = combien("À régler", "En cours de correction", "Resté ouvert"), combien("Remarques")      # les mêmes comptes que la phrase
         vider(self.result_layout)
-        self.result_layout.addWidget(chiffres([
+        analyse = service.analyse_seule(run)
+        analyses = service.resultats_analyse(run) if analyse else []
+        if analyse:
+            self.result_layout.addWidget(fait("Résultat de l’analyse", "sectionTitle"))
+            for a in analyses:
+                self.result_layout.addWidget(fait(a["titre"], "cardTitle"))
+                self.result_layout.addWidget(fait(sans_balises(service.extrait_analyse(a["texte"]))))
+                complet = DisclosureRow("Texte complet de l'analyse")
+                complet.body_layout.addWidget(fait(sans_balises(a["texte"])))
+                self.result_layout.addWidget(complet)
+            if analyses:
+                actualiser = QPushButton("Préparer la mise à jour de Structure")
+                actualiser.setObjectName("SoftButton")
+                actualiser.clicked.connect(lambda _checked=False, ident=run["id"]: self.analysis_requested.emit(ident))
+                self.result_layout.addWidget(actualiser, 0, Qt.AlignmentFlag.AlignLeft)
+            self.result_layout.addWidget(fait(
+                f"Vérifications techniques avant l'analyse : {found['verifications']}/{found['lancees']} réussies."
+                if found["lancees"] else "Aucune vérification technique enregistrée avant l'analyse.", "subtitle"))
+            if not (run.get("review") or {}).get("agent"):
+                self.result_layout.addWidget(fait("Les vérifications techniques ne valident pas les conclusions de l'analyse.", "subtitle"))
+        else:
+            self.result_layout.addWidget(chiffres([
             (f"{found['tests']:,}".replace(",", "\u202f"), "Tests réussis", "status_ok") if found["tests"] else
             (f"{found['verifications']}/{found['lancees']}", "Vérifications réussies", "status_ok" if found["verifications"] == found["lancees"] else "status_alert")
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),

@@ -14,7 +14,7 @@ def branch(world, name, build, *, base='HEAD'):
 
 
 def adopt(world, name, *agents):
-    chain, _ = world(*agents)
+    chain, _ = world(*agents, prepare=False)
     desk = service(world, chain)
     framing = desk.reflect(world.project, str(world.root), f'Reprends la branche {name} et livre-la.')
     world.store.decide_framing(framing, 'approved', 'U', 'ok')
@@ -78,7 +78,7 @@ def test_a_conflicting_or_protected_branch_is_refused_without_any_call(world):
 
 def test_a_revision_keeps_the_branch_and_adds_the_words(world):
     branch(world, 'saine', good)
-    chain, _ = world(Scripted('a'))
+    chain, _ = world(Scripted('a'), prepare=False)
     desk = service(world, chain)
     first = desk.reflect(world.project, str(world.root), 'Contrôle la branche saine')
     world.store.decide_framing(first, 'correction', 'U', 'plus de détail')

@@ -6,9 +6,49 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import subprocess
 import sys
 import time
 from pathlib import Path
+
+JUNIT_NODEID_PROPERTY = 'ai_coordinator_nodeid'
+JUNIT_CI_IDENTITY_PROPERTY = 'ai_coordinator_ci_identity'
+
+
+def valid_ci_identity(value):
+    return (isinstance(value, dict) and set(value) == {'repository', 'run_id', 'attempt', 'revision'}
+            and isinstance(value['repository'], str)
+            and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', value['repository']) is not None
+            and type(value['run_id']) is int and value['run_id'] > 0
+            and type(value['attempt']) is int and value['attempt'] > 0
+            and isinstance(value['revision'], str) and re.fullmatch(r'[0-9a-f]{40}', value['revision']) is not None)
+
+
+def matching_ci_identity(value, expected):
+    return ((value is None and expected is None)
+            or (valid_ci_identity(value) and valid_ci_identity(expected) and value == expected))
+
+
+def ci_identity_from_env(root=None):
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return None
+    try:
+        identity = dict(repository=os.environ['GITHUB_REPOSITORY'], run_id=int(os.environ['GITHUB_RUN_ID']),
+                        attempt=int(os.environ['GITHUB_RUN_ATTEMPT']), revision=os.environ['GITHUB_SHA'])
+        checkout = subprocess.check_output(['git', '-C', str(root or Path.cwd()), 'rev-parse', 'HEAD'],
+                                           text=True, timeout=10).strip()
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+        raise ValueError('GitHub CI identity or checkout unavailable') from exc
+    if not valid_ci_identity(identity) or checkout != identity['revision']:
+        raise ValueError('GitHub CI identity or checkout inconsistent')
+    return identity
+
+
+def encode_ci_identity(identity):
+    return json.dumps(identity, sort_keys=True, separators=(',', ':'))
+
 
 OUTCOME_PRIORITY = {
     'passed': 1,
@@ -82,6 +122,7 @@ class RunRecorder:
         self.start_counts: dict[str, int] = {}
         self.duplicate_nodeids: list[str] = []
         self.collection_errors: list[str] = []
+        self.invalid_reports: set[str] = set()
 
     def record_start(self, raw_nodeid: str) -> None:
         # A collected item starts once; subtests can emit multiple call reports
@@ -94,7 +135,11 @@ class RunRecorder:
 
     def record_report(self, raw_nodeid: str, when: str, outcome: str, duration_s: float) -> None:
         nid = normalize_nodeid(raw_nodeid)
-        entry = self.entries.setdefault(nid, {'outcome': None, 'duration_s': 0.0})
+        entry = self.entries.setdefault(nid, {'outcome': None, 'duration_s': 0.0, 'phases': set()})
+        if when not in ('setup', 'call', 'teardown') or outcome not in ('passed', 'failed', 'skipped'):
+            self.invalid_reports.add(nid)
+            return
+        entry['phases'].add(when)
         entry['duration_s'] = round(entry['duration_s'] + max(0.0, float(duration_s or 0.0)), 6)
 
         if when == 'setup':
@@ -117,19 +162,26 @@ class RunRecorder:
     def build_payload(self, *, group: str, exit_code: int, pytest_s: float) -> dict:
         outcomes = {'passed': 0, 'failed': 0, 'errors': 0, 'skipped': 0}
         clean_entries: dict[str, dict] = {}
-        for nid in sorted(self.entries):
-            raw_outcome = self.entries[nid]['outcome'] or 'passed'
+        incomplete: list[str] = []
+        for nid in sorted(set(self.entries) | set(self.start_counts)):
+            entry = self.entries.get(nid, {})
+            raw = entry.get('outcome')
+            phases = entry.get('phases', set())
+            complete = (nid in self.start_counts and nid not in self.invalid_reports
+                        and raw is not None and 'setup' in phases and 'teardown' in phases
+                        and (raw != 'passed' or 'call' in phases))
+            if not complete:
+                incomplete.append(nid)
+            # Known failure, error or skip survives interrupted execution.
+            # Success, however, requires an actual completed test.
+            raw_outcome = raw if raw in ('failed', 'error', 'skipped') or complete else 'unknown'
             if raw_outcome == 'error':
                 outcomes['errors'] += 1
-            elif raw_outcome == 'failed':
-                outcomes['failed'] += 1
-            elif raw_outcome == 'skipped':
-                outcomes['skipped'] += 1
-            else:
-                outcomes['passed'] += 1
+            elif raw_outcome in outcomes:
+                outcomes[raw_outcome] += 1
             clean_entries[nid] = {
                 'outcome': raw_outcome,
-                'duration_s': round(self.entries[nid]['duration_s'], 6),
+                'duration_s': round(entry.get('duration_s', 0.0), 6),
             }
         total = len(clean_entries)
         return {
@@ -140,6 +192,7 @@ class RunRecorder:
             'outcomes': outcomes,
             'nodeids': clean_entries,
             'duplicate_nodeids': sorted(set(self.duplicate_nodeids)),
+            'incomplete_nodeids': incomplete,
             'collection_errors': sorted(set(self.collection_errors)),
             'exit_code': int(exit_code),
             'pytest_s': round(max(0.0, pytest_s), 3),
@@ -150,6 +203,7 @@ def _run_collect(args: argparse.Namespace) -> int:
     import pytest  # imported only on CI runners
 
     recorder = CollectRecorder()
+    identity = ci_identity_from_env()
 
     class _Plugin:
         def pytest_collection_finish(self, session) -> None:
@@ -159,7 +213,10 @@ def _run_collect(args: argparse.Namespace) -> int:
             if report.failed:
                 recorder.record_collection_error(report.nodeid)
 
-    pytest_args = ['--rootdir=.', '--import-mode=importlib', '--collect-only', '-q', *args.files]
+    # pytest.ini limits implicit discovery to tests/. The full qualification
+    # also exercises the executor and the qualification tools.
+    files = args.files or ['tests', 'executor/tests', 'qualification']
+    pytest_args = ['--rootdir=.', '--import-mode=importlib', '--collect-only', '-q', *files]
     t0 = time.monotonic()
     exit_code = int(pytest.main(pytest_args, plugins=[_Plugin()]))
     collect_s = time.monotonic() - t0
@@ -169,6 +226,8 @@ def _run_collect(args: argparse.Namespace) -> int:
         exit_code=exit_code,
         collect_s=collect_s,
     )
+    if identity is not None:
+        payload['ci_identity'] = identity
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -180,8 +239,15 @@ def _run_tests(args: argparse.Namespace) -> int:
     import pytest  # imported only on CI runners
 
     recorder = RunRecorder()
+    identity = ci_identity_from_env()
 
     class _Plugin:
+        def pytest_collection_modifyitems(self, items) -> None:
+            for item in items:
+                item.user_properties.append((JUNIT_NODEID_PROPERTY, normalize_nodeid(item.nodeid)))
+                if identity is not None:
+                    item.user_properties.append((JUNIT_CI_IDENTITY_PROPERTY, encode_ci_identity(identity)))
+
         def pytest_runtest_logstart(self, nodeid, location) -> None:
             recorder.record_start(nodeid)
 
@@ -205,6 +271,8 @@ def _run_tests(args: argparse.Namespace) -> int:
     exit_code = int(pytest.main(pytest_args, plugins=[_Plugin()]))
     pytest_s = time.monotonic() - t0
     payload = recorder.build_payload(group=args.group, exit_code=exit_code, pytest_s=pytest_s)
+    if identity is not None:
+        payload['ci_identity'] = identity
     out_path = Path(args.executed_json)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')

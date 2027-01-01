@@ -26,6 +26,9 @@ def _write_junit(path: Path, cases: list[tuple[str, str, str]]) -> None:
     suite = ET.Element('testsuite', {'name': 'pytest', 'tests': str(len(cases))})
     for classname, name, status in cases:
         tc = ET.SubElement(suite, 'testcase', {'classname': classname, 'name': name, 'time': '0.1'})
+        props = ET.SubElement(tc, 'properties')
+        ET.SubElement(props, 'property', {'name': 'ai_coordinator_nodeid',
+                                         'value': classname.replace('.', '/') + '.py::' + name})
         if status == 'failed':
             ET.SubElement(tc, 'failure', {'message': 'boom'}).text = 'assert False'
         elif status == 'error':
@@ -180,6 +183,20 @@ class NodeidHelperTests(unittest.TestCase):
         self.assertEqual(payload['duplicates'], ['tests/test_a.py::test_1[p.1]'])
         self.assertEqual(payload['collection_errors'], ['test_bad.py'])
 
+    def test_reference_full_collection_covers_all_three_test_roots(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        captured = []
+        fake = SimpleNamespace(main=lambda args, plugins: captured.append(args) or 0)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {'pytest': fake}):
+            for mode, files in [('full', []), ('targeted', ['tests/test_one.py'])]:
+                args = SimpleNamespace(mode=mode, collector_group='isolated', files=files,
+                                       output=str(Path(tmp) / 'reference.json'))
+                self.assertEqual(pytest_nodeid_helper._run_collect(args), 0)
+        self.assertEqual(captured[0][-3:], ['tests', 'executor/tests', 'qualification'])
+        self.assertEqual(captured[1][-1:], ['tests/test_one.py'])
+        self.assertNotIn('executor/tests', captured[1])
+
     def test_run_recorder_preserves_failure_and_detects_teardown_error_and_duplicates(self):
         rec = pytest_nodeid_helper.RunRecorder()
         # Normal pass
@@ -231,6 +248,40 @@ class NodeidHelperTests(unittest.TestCase):
         payload = rec.build_payload(group='shard-1', exit_code=0, pytest_s=1.0)
         self.assertEqual(payload['duplicate_nodeids'], [nid])
         self.assertEqual(payload['nodeid_count'], 2)
+
+
+    def _partial_recorder(self, phases, *, started=True, expected='unknown'):
+        rec = pytest_nodeid_helper.RunRecorder()
+        nid = 'test_a.py::test_partial'
+        if started:
+            rec.record_start(nid)
+        for when, outcome in phases:
+            rec.record_report(nid, when, outcome, 0.1)
+        payload = rec.build_payload(group='shard-1', exit_code=0, pytest_s=1.0)
+        self.assertIn(nid, payload['incomplete_nodeids'])
+        self.assertEqual(payload['nodeids'][nid]['outcome'], expected)
+        self.assertEqual(payload['outcomes']['passed'], 0)
+
+    def test_setup_only_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed')])
+
+    def test_started_without_reports_is_not_lost(self):
+        self._partial_recorder([])
+
+    def test_teardown_only_is_not_a_passing_test(self):
+        self._partial_recorder([('teardown', 'passed')])
+
+    def test_call_pass_without_teardown_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'passed')])
+
+    def test_call_without_start_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'passed'), ('teardown', 'passed')], started=False)
+
+    def test_unrecognized_call_outcome_is_not_a_passing_test(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'unexpected'), ('teardown', 'passed')])
+
+    def test_known_failure_survives_partial_execution(self):
+        self._partial_recorder([('setup', 'passed'), ('call', 'failed')], expected='failed')
 
 
 class MergeJunitTests(unittest.TestCase):
@@ -291,6 +342,119 @@ class MergeJunitTests(unittest.TestCase):
         _write_timing(g2 / 'timing-shard-1.json', 'shard-1', job_start=120.0, job_end=170.0, prep_s=12.0, pytest_s=38.0)
         return mpath, res, g1, g2
 
+    def _identity_fixture(self, tmp):
+        mpath, res, g1, g2 = self._build_fixture(tmp)
+        ident = {'repository': 'owner/project', 'run_id': 9, 'attempt': 2, 'revision': 'a' * 40}
+        for path in (mpath, g1 / 'expected-nodeids.json', g1 / 'executed-isolated.json', g2 / 'executed-shard-1.json'):
+            data = json.loads(path.read_text())
+            data['ci_identity'] = ident
+            path.write_text(json.dumps(data))
+        encoded = json.dumps(ident, sort_keys=True, separators=(',', ':'))
+        for path in (g1 / 'junit-isolated.xml', g2 / 'junit-shard-1.xml'):
+            tree = ET.parse(path)
+            for case in tree.iter('testcase'):
+                ET.SubElement(case.find('properties'), 'property', {'name': 'ai_coordinator_ci_identity', 'value': encoded})
+            tree.write(path, encoding='utf-8')
+        return mpath, res, g1, g2, ident
+
+    def _check_ci_identity(self, bad):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, g1, g2, ident = self._identity_fixture(p)
+            if bad in ('reference_attempt', 'execution_revision', 'missing_execution', 'other_repository', 'invalid_number'):
+                artifact = g1 / 'expected-nodeids.json' if bad == 'reference_attempt' else g2 / 'executed-shard-1.json'
+                data = json.loads(artifact.read_text())
+                if bad == 'reference_attempt':
+                    data['ci_identity']['attempt'] = 1
+                elif bad == 'execution_revision':
+                    data['ci_identity']['revision'] = 'b' * 40
+                elif bad == 'other_repository':
+                    data['ci_identity']['repository'] = 'other/project'
+                elif bad == 'invalid_number':
+                    data['ci_identity']['attempt'] = 2.0
+                else:
+                    del data['ci_identity']
+                artifact.write_text(json.dumps(data))
+            elif bad in ('junit_revision', 'missing_junit', 'duplicate_junit'):
+                path = g2 / 'junit-shard-1.xml'
+                tree = ET.parse(path)
+                props = next(tree.iter('testcase')).find('properties')
+                prop = next(x for x in props if x.get('name') == 'ai_coordinator_ci_identity')
+                if bad == 'junit_revision':
+                    prop.set('value', json.dumps(dict(ident, revision='b' * 40), sort_keys=True, separators=(',', ':')))
+                elif bad == 'missing_junit':
+                    props.remove(prop)
+                else:
+                    ET.SubElement(props, 'property', dict(prop.attrib))
+                tree.write(path, encoding='utf-8')
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertTrue(any('ci_identity' in x for x in summary['reference_collection_issues'] + summary['incomplete_reports']))
+
+    def test_ci_identity_rejects_reference_from_other_attempt(self):
+        self._check_ci_identity('reference_attempt')
+
+    def test_ci_identity_rejects_execution_from_other_revision(self):
+        self._check_ci_identity('execution_revision')
+
+    def test_ci_identity_rejects_execution_without_identity(self):
+        self._check_ci_identity('missing_execution')
+
+    def test_ci_identity_rejects_execution_from_other_repository(self):
+        self._check_ci_identity('other_repository')
+
+    def test_ci_identity_rejects_numerically_equal_but_invalid_attempt(self):
+        self._check_ci_identity('invalid_number')
+
+    def test_ci_identity_rejects_junit_from_other_revision(self):
+        self._check_ci_identity('junit_revision')
+
+    def test_ci_identity_rejects_junit_without_identity(self):
+        self._check_ci_identity('missing_junit')
+
+    def test_ci_identity_rejects_duplicate_junit_identity(self):
+        self._check_ci_identity('duplicate_junit')
+
+    def test_ci_identity_accepts_consistent_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _, ident = self._identity_fixture(p)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertTrue(summary['ok'])
+            self.assertTrue(summary['complete_coverage'])
+
+    def test_ci_identity_cannot_certify_artifacts_against_another_current_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _, ident = self._identity_fixture(p)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json',
+                                                 expected_identity=dict(ident, attempt=3))
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['ci_identity_verified'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+
+    def test_ci_identity_current_run_verifies_consistent_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _, ident = self._identity_fixture(p)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json',
+                                                 expected_identity=ident)
+            self.assertTrue(summary['ok'])
+            self.assertTrue(summary['ci_identity_verified'])
+            self.assertEqual(summary['ci_identity'], ident)
+
+    def test_ci_identity_current_run_rejects_legacy_unbound_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, _ = self._build_fixture(p)
+            ident = {'repository': 'owner/project', 'run_id': 9, 'attempt': 2, 'revision': 'a' * 40}
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json',
+                                                 expected_identity=ident)
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['ci_identity_verified'])
+
     def test_clean_pass_verifies_exact_nodeids_and_global_timing(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
@@ -318,6 +482,20 @@ class MergeJunitTests(unittest.TestCase):
                 'test_iso.py': 1.5,
                 'tests/test_s1.py': 5.0,
             })
+
+    def test_explicit_partial_execution_invalidates_matching_junit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            artifact = g2 / 'executed-shard-1.json'
+            data = json.loads(artifact.read_text())
+            data['incomplete_nodeids'] = ['tests/test_s1.py::test_b']
+            artifact.write_text(json.dumps(data))
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertTrue(any('incomplete_nodeids' in issue for issue in summary['incomplete_reports']))
 
     def test_detects_missing_report_and_missing_nodeid(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -401,6 +579,107 @@ class MergeJunitTests(unittest.TestCase):
             self.assertEqual(summary['nodeid_results']['tests/test_s1.py::test_b'],
                              [{'group': 'shard-1', 'outcome': 'passed'}])
 
+    def _contradictory_exit_with_known_failure(self, executed_code, timing_code):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', 'failed'),
+                ('tests.test_s1', 'test_b', 'passed'),
+            ])
+            _write_executed(g2 / 'executed-shard-1.json', 'shard-1', {
+                'tests/test_s1.py::test_a[1.2]': {'outcome': 'failed', 'duration_s': 2.0},
+                'tests/test_s1.py::test_b': {'outcome': 'passed', 'duration_s': 3.0},
+            }, exit_code=executed_code)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=timing_code)
+            hist = p / 'hist.json'
+            hist.write_text('{"existing":true}')
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json', hist)
+            self.assertFalse(summary['ok'])
+            self.assertTrue(summary['complete_coverage'])  # identity evidence is still useful
+            self.assertEqual(summary['failed_nodeids'], ['tests/test_s1.py::test_a[1.2]'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+            self.assertTrue(summary['execution_status_issues'])
+            self.assertEqual(json.loads(hist.read_text()), {'existing': True})
+            self.assertIn('Codes de sortie', merge_junit.format_markdown_summary(summary))
+
+    def test_interruption_with_known_failure_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(2, 2)
+
+    def test_internal_error_with_known_failure_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(3, 3)
+
+    def test_failed_test_with_successful_exit_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(0, 0)
+
+    def test_conflicting_execution_and_timing_exit_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(1, 0)
+
+    def test_conflicting_timing_and_execution_exit_is_not_a_valid_retry(self):
+        self._contradictory_exit_with_known_failure(0, 1)
+
+    def _diagnostic_summary(self, modes, *, incomplete=False, mismatch=False, missing_message=False, different_message=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, g1, g2 = self._build_fixture(p)
+            a, b = 'tests/test_s1.py::test_a[1.2]', 'tests/test_s1.py::test_b'
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', modes[0]),
+                ('tests.test_s1', 'test_b', modes[1]),
+            ])
+            path = g2 / 'junit-shard-1.xml'
+            tree = ET.parse(path)
+            for index, case in enumerate(tree.iter('testcase')):
+                for finding in list(case):
+                    if finding.tag in ('failure', 'error'):
+                        finding.set('message', '' if missing_message else 'Exact diagnostic with confidential value' + (str(index) if different_message else ''))
+                        finding.set('type', 'ExampleError')
+            tree.write(path, encoding='utf-8')
+            _write_executed(g2 / 'executed-shard-1.json', 'shard-1', {
+                a: {'outcome': modes[0], 'duration_s': 2.0},
+                b: {'outcome': 'passed' if mismatch else modes[1], 'duration_s': 3.0},
+            }, exit_code=1)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=1)
+            if incomplete:
+                (g1 / 'expected-nodeids.json').unlink()
+            return merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+
+    def test_ci_identical_failure_diagnostics_are_grouped_without_raw_text(self):
+        summary = self._diagnostic_summary(('failed', 'failed'))
+        self.assertTrue(summary['diagnostic_groups_verified'])
+        groups = summary['diagnostic_groups']
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]['nodeids'], ['tests/test_s1.py::test_a[1.2]', 'tests/test_s1.py::test_b'])
+        self.assertEqual(groups[0]['outcome'], 'failed')
+        self.assertNotIn('confidential value', json.dumps(groups))
+        self.assertFalse(groups[0]['correction_automatique'])
+
+    def test_ci_same_text_different_outcome_is_not_same_diagnostic_group(self):
+        summary = self._diagnostic_summary(('failed', 'error'))
+        self.assertTrue(summary['diagnostic_groups_verified'])
+        self.assertEqual({group['outcome'] for group in summary['diagnostic_groups']}, {'failed', 'error'})
+
+    def test_ci_missing_diagnostic_never_groups_unrelated_failures(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), missing_message=True)
+        self.assertEqual(len(summary['diagnostic_groups']), 2)
+        self.assertTrue(all(group['fingerprint'] is None for group in summary['diagnostic_groups']))
+
+    def test_ci_different_diagnostic_text_does_not_group_failures(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), different_message=True)
+        self.assertEqual(len(summary['diagnostic_groups']), 2)
+
+    def test_ci_partial_report_diagnostics_are_indications_not_verified_causes(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), incomplete=True)
+        self.assertFalse(summary['diagnostic_groups_verified'])
+        self.assertTrue(summary['diagnostic_groups'])
+        self.assertTrue(all(not group['correction_automatique'] for group in summary['diagnostic_groups']))
+
+    def test_ci_contradictory_execution_does_not_invent_diagnostic(self):
+        summary = self._diagnostic_summary(('failed', 'failed'), mismatch=True)
+        self.assertFalse(summary['diagnostic_groups_verified'])
+        self.assertEqual([n for group in summary['diagnostic_groups'] for n in group['nodeids']], ['tests/test_s1.py::test_a[1.2]'])
+
     def test_inconsistent_outcomes_are_not_accepted_for_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
@@ -426,6 +705,105 @@ class MergeJunitTests(unittest.TestCase):
             self.assertTrue(summary['complete_coverage'])
             self.assertFalse(summary['retry_candidates_reliable'])
             self.assertEqual(summary['retry_candidate_files'], [])
+
+    def _contradictory_artifact(self, filename, changes):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, g1, g2 = self._build_fixture(p)
+            artifact = (g1 if filename == 'expected-nodeids.json' else g2) / filename
+            data = json.loads(artifact.read_text(encoding='utf-8'))
+            for key, value in changes.items():
+                if value is None:
+                    data.pop(key, None)
+                elif value == 'duplicate_first':
+                    data[key].append(data[key][0])
+                else:
+                    data[key] = value
+            artifact.write_text(json.dumps(data), encoding='utf-8')
+            history = p / 'hist.json'
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json', history)
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+            self.assertFalse(history.exists())
+
+    def test_reference_cannot_silently_deduplicate_the_actual_list(self):
+        self._contradictory_artifact('expected-nodeids.json', {'nodeids': 'duplicate_first'})
+
+    def test_reference_count_must_match_nodeids(self):
+        self._contradictory_artifact('expected-nodeids.json', {'unique_nodeid_count': 99})
+
+    def test_reference_must_belong_to_planned_mode_and_group(self):
+        self._contradictory_artifact('expected-nodeids.json', {'mode': 'targeted', 'collector_group': 'other'})
+
+    def test_executed_report_must_belong_to_its_group(self):
+        self._contradictory_artifact('executed-shard-1.json', {'group': 'isolated'})
+
+    def test_timing_report_must_belong_to_its_group(self):
+        self._contradictory_artifact('timing-shard-1.json', {'group': 'isolated'})
+
+    def test_executed_count_must_match_nodeids(self):
+        self._contradictory_artifact('executed-shard-1.json', {'unique_nodeid_count': 99})
+
+    def test_missing_execution_verdict_is_not_a_success(self):
+        self._contradictory_artifact('executed-shard-1.json', {'exit_code': None})
+
+    def test_missing_timing_verdict_is_not_a_success(self):
+        self._contradictory_artifact('timing-shard-1.json', {'pytest_exit_code': None})
+
+    def test_junit_failure_must_match_exact_execution_nodeid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            _write_junit(g2 / 'junit-shard-1.xml', [
+                ('tests.test_s1', 'test_a[1.2]', 'passed'),
+                ('tests.test_s1', 'test_b', 'failed'),
+            ])
+            _write_executed(g2 / 'executed-shard-1.json', 'shard-1', {
+                'tests/test_s1.py::test_a[1.2]': {'outcome': 'failed', 'duration_s': 2.0},
+                'tests/test_s1.py::test_b': {'outcome': 'passed', 'duration_s': 3.0},
+            }, exit_code=1)
+            _write_timing(g2 / 'timing-shard-1.json', 'shard-1', exit_code=1)
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+            self.assertEqual(summary['retry_candidate_files'], [])
+
+    def _invalid_xml_nodeid(self, mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            mpath, res, _, g2 = self._build_fixture(p)
+            xml_path = g2 / 'junit-shard-1.xml'
+            tree = ET.parse(xml_path)
+            cases = list(tree.iter('testcase'))
+            prop = cases[1].find('properties/property')
+            if mode == 'missing':
+                cases[1].remove(cases[1].find('properties'))
+            elif mode == 'duplicate':
+                prop.set('value', cases[0].find('properties/property').get('value'))
+            elif mode == 'unexpected':
+                prop.set('value', 'tests/test_s1.py::test_other')
+            elif mode == 'multiple':
+                ET.SubElement(cases[1].find('properties'), 'property',
+                              {'name': 'ai_coordinator_nodeid', 'value': 'tests/test_s1.py::test_other'})
+            tree.write(xml_path, encoding='utf-8')
+            summary = merge_junit.merge_reports(mpath, res, p / 'merged.xml', p / 'summary.json')
+            self.assertFalse(summary['ok'])
+            self.assertFalse(summary['complete_coverage'])
+            self.assertFalse(summary['retry_candidates_reliable'])
+
+    def test_missing_junit_identity_does_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('missing')
+
+    def test_duplicate_junit_identity_does_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('duplicate')
+
+    def test_unexpected_junit_identity_does_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('unexpected')
+
+    def test_multiple_junit_identity_properties_do_not_confirm_coverage(self):
+        self._invalid_xml_nodeid('multiple')
 
 
 class WorkflowInvariantsTests(unittest.TestCase):

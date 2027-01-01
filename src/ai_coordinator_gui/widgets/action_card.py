@@ -53,23 +53,38 @@ class ActionCard(QPushButton):
 
 
 class CardGrid(QWidget):
-    def __init__(self, cards: list[ActionCard], *, steps: tuple[tuple[int, int], ...]) -> None:
+    def __init__(self, cards: list[ActionCard], *, steps: tuple[tuple[int, int], ...],
+                 alternatives: dict[ActionCard, QPushButton] | None = None) -> None:
         super().__init__()
         self._cards, self._steps, self.columns = list(cards), steps, 0
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setSpacing(8)
+        self._tiles = {}
+        for card, alternative in (alternatives or {}).items():
+            # Deux boutons frères : ni clic droit obligatoire, ni bouton imbriqué dans un autre.
+            tile = QWidget()
+            stack = QVBoxLayout(tile)
+            stack.setContentsMargins(0, 0, 0, 0)
+            stack.setSpacing(2)
+            stack.addWidget(card, 1)
+            stack.addWidget(alternative, 0, Qt.AlignmentFlag.AlignLeft)
+            self._tiles[card] = tile
         self._place(steps[-1][1])
+
+    @property
+    def first_card(self) -> ActionCard:
+        return self._cards[0]
 
     def set_cards(self, cards: list[ActionCard]) -> None:
         if list(cards) == self._cards:
             return
         for card in self._cards:
-            self._grid.removeWidget(card)
+            self._grid.removeWidget(self._tiles.get(card, card))
         self._cards = list(cards)
         cols = self.columns or self._steps[-1][1]
         for index, card in enumerate(self._cards):
-            self._grid.addWidget(card, index // cols, index % cols)
+            self._grid.addWidget(self._tiles.get(card, card), index // cols, index % cols)
 
     def _place(self, columns: int) -> None:
         if columns == self.columns:
@@ -78,7 +93,7 @@ class CardGrid(QWidget):
             self._grid.setColumnStretch(index, int(index < columns))
         self.columns = columns
         for index, card in enumerate(self._cards):
-            self._grid.addWidget(card, index // columns, index % columns)
+            self._grid.addWidget(self._tiles.get(card, card), index // columns, index % columns)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

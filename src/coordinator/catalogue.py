@@ -80,7 +80,7 @@ def _texte(valeur, nom, obligatoire=False):
 class Catalogue:
     """CRUD, de-duplication, project links and evaluations for public tools."""
 
-    VERSION = 2
+    VERSION = 3
 
     def __init__(self, path):
         self.path = path
@@ -134,6 +134,12 @@ class Catalogue:
                 db.execute("""CREATE TABLE IF NOT EXISTS veille_collectes(
                     id TEXT PRIMARY KEY, date TEXT NOT NULL, resume TEXT NOT NULL)""")
                 db.execute('PRAGMA user_version=2')
+            if version < 3:
+                # Les décisions historiques de tools restent globales ; les liens seuls ne donnent aucun droit.
+                db.execute("ALTER TABLE tool_projects ADD COLUMN decision TEXT CHECK (decision IN ('candidat','valide','rejete'))")
+                db.execute("ALTER TABLE tool_projects ADD COLUMN justification TEXT")
+                db.execute("ALTER TABLE tool_projects ADD COLUMN date_decision TEXT")
+                db.execute('PRAGMA user_version=3')
 
     @contextmanager
     def transaction(self):
@@ -327,8 +333,59 @@ class Catalogue:
             db.execute('INSERT OR IGNORE INTO tool_projects(tool_id,project_id) VALUES(?,?)',
                        (tool_id, project_id))
 
+    def decider_projet(self, tool_id, project_id, decision, justification):
+        """Une décision locale, sans toucher au statut global."""
+        project_id = _texte(project_id, 'project id', obligatoire=True)
+        justification = _texte(justification, 'justification', obligatoire=True)
+        if decision not in ('candidat', 'valide', 'rejete'):
+            raise ValueError('Invalid decision')
+        with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT statut FROM tools WHERE id=?', (tool_id,)).fetchone()
+            if row is None:
+                raise ValueError('Unknown tool')
+            if row[0] == 'rejete' and decision == 'valide':
+                raise ValueError('Le refus global reste prioritaire ; il doit être réexaminé explicitement.')
+            db.execute('INSERT INTO tool_projects(tool_id,project_id,decision,justification,date_decision) '
+                       'VALUES(?,?,?,?,?) ON CONFLICT(tool_id,project_id) DO UPDATE SET '
+                       'decision=excluded.decision, justification=excluded.justification, date_decision=excluded.date_decision',
+                       (tool_id, project_id, decision, justification, maintenant()))
+
+    def decisions(self, project_id=None, *, linked_only=False, limit=None):
+        """Refus global > décision locale explicite > décision globale.
+
+        Candidat local suspend une autorisation globale jusqu'à un nouveau choix local.
+        """
+        with self.transaction() as db:
+            db.row_factory = sqlite3.Row
+            query = ('SELECT t.*,p.decision AS decision_projet,p.justification AS raison_projet,'
+                     'p.project_id AS projet_lie FROM tools t LEFT JOIN tool_projects p '
+                     'ON p.tool_id=t.id AND p.project_id=?')
+            if linked_only:
+                query += ' WHERE p.project_id IS NOT NULL'
+            query += ' ORDER BY t.nom COLLATE NOCASE,t.id'
+            args = [project_id]
+            if limit is not None:
+                query += ' LIMIT ?'
+                args.append(limit)
+            result = []
+            for row in db.execute(query, args):
+                r = dict(row)
+                r['decision_globale'], r['raison_globale'] = r['statut'], r['justification']
+                local = r['decision_projet']
+                if r['statut'] == 'rejete' or local is None:
+                    r['portee_decision'] = 'globale' if r['statut'] in ('valide','rejete') else 'aucune'
+                else:
+                    r['statut'], r['justification'], r['portee_decision'] = local, r['raison_projet'], 'projet'
+                result.append(r)
+            return result
+
     def dissocier(self, tool_id, project_id):
         with self.transaction() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT decision FROM tool_projects WHERE tool_id=? AND project_id=?', (tool_id, project_id)).fetchone()
+            if row and row[0] is not None:
+                raise ValueError('Une décision explicite doit rester enregistrée.')
             db.execute('DELETE FROM tool_projects WHERE tool_id=? AND project_id=?',
                        (tool_id, project_id))
 

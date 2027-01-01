@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -70,7 +72,13 @@ def manques_texte(tree: dict) -> str:
 
     if tree.get("couverture") == "incomplete":
         n = tree.get("manquent") or 0
-        return f"Pourcentage suspendu : {plural(n, 'section')} de vos documents fondateurs non citée{'s' * (n > 1)} par aucun élément"
+        a_classer = tree.get("a_classer") or 0
+        motifs = []
+        if n:
+            motifs.append(f"{plural(n, 'section')} de vos documents fondateurs non citée{'s' * (n > 1)} par aucun élément")
+        if a_classer:
+            motifs.append(f"{plural(a_classer, 'énoncé')} conservé{'s' * (a_classer > 1)} mais encore à classer")
+        return "Pourcentage suspendu : " + (" ; ".join(motifs) or "couverture de vos documents incomplète")
     if tree.get("couverture") == "indisponible":
         return "Pourcentage suspendu : couverture de vos documents non mesurée"
     return ""
@@ -141,6 +149,7 @@ class DashboardView(QWidget):
     request_submitted = Signal(str)
     draft_changed = Signal(str, str)
     action_requested = Signal(str, str)
+    action_prepared = Signal(str, str)
     mission_requested = Signal(str)
     tools_requested = Signal()
     cleanup_requested = Signal()
@@ -151,6 +160,7 @@ class DashboardView(QWidget):
         self._project_id: str | None = None
         self._description = ""
         self._next = lambda: None
+        self._point_is_priority = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         zone = QScrollArea()
@@ -207,6 +217,17 @@ class DashboardView(QWidget):
         where.addWidget(self.branch_mark)
         where.addWidget(self.hero_subtitle, 1)
         head.addWidget(self.place)
+        self.quick_actions = QWidget()
+        quick = QHBoxLayout(self.quick_actions)
+        quick.setContentsMargins(0, 0, 0, 0)
+        self.request_shortcut = link("Faire une demande ↓")
+        self.request_shortcut.clicked.connect(lambda: self._show_intent(zone))
+        self.actions_shortcut = link("Voir les actions ↓")
+        self.actions_shortcut.clicked.connect(lambda: self._show_actions(zone))
+        quick.addWidget(self.request_shortcut)
+        quick.addWidget(self.actions_shortcut)
+        quick.addStretch(1)
+        head.addWidget(self.quick_actions)
         col.addLayout(head)
 
         # Projet absent : deux façons d'en ajouter un
@@ -297,21 +318,35 @@ class DashboardView(QWidget):
         self.intent_input.textChanged.connect(self._lire_politique)
         self.politique.choisie.connect(self._lire_politique)
 
-        # Huit demandes préparées, jamais envoyées d'office
+        # Huit compétences : voie directe ou préparation modifiable, explicitement choisies.
         from workspace import ACTIONS
 
         self.actions_box = QWidget()
         actions = QVBoxLayout(self.actions_box)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(8)
-        actions.addWidget(label("Actions intelligentes", "sectionTitle"))
+        self.actions_heading = label("Actions intelligentes", "sectionTitle")
+        actions.addWidget(self.actions_heading)
+        actions.addWidget(label("Un clic sur une carte lance le cadrage et peut démarrer la mission si elle est prête et autorisée. "
+                                "Pour modifier la demande avant l’envoi, choisissez Préparer sans lancer.", "subtitle"))
         self.action_buttons: dict[str, ActionCard] = {}
+        self.prepare_buttons: dict[str, QPushButton] = {}
         for action in ACTIONS:
             button = ActionCard("recherche" if action.id == "outils" else action.id, action.label, HINTS[action.id])
-            button.setToolTip("Prépare une demande que vous pouvez modifier avant de l'envoyer.")
+            button.setToolTip("Lance l’action et peut démarrer la mission si le cadrage est prêt et les accords obtenus.")
+            prepare = QAction("Préparer sans lancer", button)
+            prepare.triggered.connect(lambda _checked=False, key=action.id: self.action_prepared.emit(
+                key, getattr(self, "_cursors", {}).get(key, {}).get("context", "")))
+            button.addAction(prepare)
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
             button.clicked.connect(lambda _checked=False, key=action.id: self._trigger_smart_action(key))
             self.action_buttons[action.id] = button
-        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)))
+            alternative = link("Préparer sans lancer")
+            alternative.setAccessibleName(f"Préparer sans lancer : {action.label}")
+            alternative.clicked.connect(prepare.trigger)
+            self.prepare_buttons[action.id] = alternative
+        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)),
+                                     alternatives={b: self.prepare_buttons[k] for k, b in self.action_buttons.items()})
         actions.addWidget(self.actions_grid)
         body.addWidget(self.actions_box)
 
@@ -327,7 +362,11 @@ class DashboardView(QWidget):
         self.health_row = HealthRow()
         self._health_runner = TaskRunner(self)
         self._health_stop = None
-        self._health_root = ""
+        self._health_scope = None
+        self._health_generation = 0
+        self._health_found = None
+        self._health_for = None
+        self._health_runner.busy_changed.connect(self._health_busy_changed)
         self.health_row.analyse_requested.connect(self._run_health_analysis)
         self.health_row.stop_requested.connect(self._stop_health_analysis)
         self.health_row.action_requested.connect(self._on_health_action)
@@ -343,17 +382,55 @@ class DashboardView(QWidget):
         self.tools_btn.clicked.connect(self.tools_requested)
         related.addWidget(self.tools_btn)
         related.addStretch()
-        body.addWidget(self.related)
+        # Une seule synthèse de pilotage au-dessus de la demande, alimentée par les mêmes registres.
+        self.pilotage_box = QFrame()
+        self.pilotage_box.setObjectName("Card")
+        self._pilotage = QVBoxLayout(self.pilotage_box)
+        self._pilotage.setContentsMargins(12, 12, 12, 12)
+        self._pilotage.setSpacing(8)
+        pilot_title = QHBoxLayout()
+        pilot_title.addWidget(label("Pilotage du projet", "sectionTitle"), 1)
+        self._pilotage.addLayout(pilot_title)
+        self.mission_summary = label("", "subtitle")
+        self.all_missions_btn = link("Toutes les missions")
+        self.all_missions_btn.clicked.connect(lambda: self.navigate_requested.emit("missions"))
+        summaries = QHBoxLayout()
+        summaries.setSpacing(12)
+        summaries.addWidget(self.mission_summary, 1)
+        summaries.addWidget(self.all_missions_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.mission_summary_row = QWidget()
+        summaries.setContentsMargins(0, 0, 0, 0)
+        self.mission_summary_row.setLayout(summaries)
+        self.quality_summary = label("", "subtitle")
+        self.quality_btn = link("Voir les vérifications")
+        self.quality_btn.clicked.connect(lambda: self.navigate_requested.emit("quality"))
+        self.quality_row = QWidget()
+        quality = QHBoxLayout(self.quality_row)
+        quality.setContentsMargins(0, 0, 0, 0)
+        quality.setSpacing(12)
+        quality.addWidget(self.quality_summary, 1)
+        quality.addWidget(self.quality_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.pilotage_details = QWidget()
+        self._details_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.pilotage_details)
+        self._details_layout.setContentsMargins(0, 0, 0, 0)
+        self._details_layout.setSpacing(12)
+        for widget in (self.progress_box, self.mission_box):
+            body.removeWidget(widget)
+            self._details_layout.addWidget(widget, 1)
+        for widget in (self.blockers_row, self.point, self.mission_summary_row, self.related):
+            body.removeWidget(widget)
+            self._pilotage.addWidget(widget)
+        self._pilotage.addWidget(self.pilotage_details)
+        self._pilotage.addWidget(self.quality_row)
+        body.insertWidget(1, self.pilotage_box)
         self._body, self._order = body, ()
+        self._pilotage_order = ()
 
     # Ce qui compte d'abord, selon la situation réelle ; les mêmes blocs, jamais de nouveaux.
     ORDERS = {
-        "mission": ("request_card", "mission_box", "blockers_row", "point", "intent_card", "progress_box",
-                    "about_row", "base_row", "health_row", "actions_box", "related"),
-        "nouveau": ("request_card", "blockers_row", "point", "intent_card", "about_row", "base_row", "health_row",
-                    "actions_box", "progress_box", "mission_box", "related"),
-        "calme": ("request_card", "blockers_row", "point", "intent_card", "progress_box", "actions_box",
-                  "about_row", "base_row", "health_row", "mission_box", "related")}
+        "mission": ("request_card", "pilotage_box", "intent_card", "actions_box", "health_row", "about_row", "base_row"),
+        "nouveau": ("request_card", "pilotage_box", "intent_card", "actions_box", "base_row", "about_row", "health_row"),
+        "calme": ("request_card", "pilotage_box", "intent_card", "actions_box", "about_row", "base_row", "health_row")}
 
     def _arrange(self, situation: str) -> None:
         order = self.ORDERS[situation]
@@ -363,8 +440,36 @@ class DashboardView(QWidget):
                 widget = getattr(self, name)
                 self._body.removeWidget(widget)
                 self._body.insertWidget(index, widget)
+        # Interventions et mission active d'abord. En période calme, l'avancement est la référence.
+        inner = ("point", "blockers_row", "mission_summary_row", "pilotage_details", "quality_row", "related")
+        if inner != self._pilotage_order:
+            for index, name in enumerate(inner, 1):
+                widget = getattr(self, name)
+                self._pilotage.removeWidget(widget)
+                self._pilotage.insertWidget(index, widget)
+            self._pilotage_order = inner
+        first = self.mission_box if situation == "mission" else self.progress_box
+        if self._details_layout.itemAt(0).widget() is not first:
+            self._details_layout.removeWidget(first)
+            self._details_layout.insertWidget(0, first, 1)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_details_layout"):
+            # Deux mesures côte à côte seulement quand chacune garde une largeur lisible.
+            self._details_layout.setDirection(QBoxLayout.Direction.LeftToRight if event.size().width() >= 880
+                                              else QBoxLayout.Direction.TopToBottom)
 
     # ---------------------------------------------------------------- demande
+
+    def _show_intent(self, zone: QScrollArea) -> None:
+        self.intent_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        zone.verticalScrollBar().setValue(self.intent_card.mapTo(zone.widget(), QPoint()).y() - 8)
+
+    def _show_actions(self, zone: QScrollArea) -> None:
+        first = self.actions_grid.first_card
+        first.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        zone.verticalScrollBar().setValue(self.actions_heading.mapTo(zone.widget(), QPoint()).y() - 8)
 
     def eventFilter(self, watched, event) -> bool:  # type: ignore[override]
         if watched is self.intent_input and event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
@@ -419,11 +524,13 @@ class DashboardView(QWidget):
         snap = home.snapshot
         present = snap is not None
         for widget in (self.body, self.caption, self.change_btn, self.add_btn, self.refresh_btn,
-                       self.project_combo, self.place):
+                       self.project_combo, self.place, self.quick_actions):
             widget.setVisible(present)
         self.empty_box.setVisible(not present)
         self.hero_title.setVisible(not present)
         if not present:
+            if self._health_scope is not None:
+                self._reset_health(None)
             self._project_id = None
             self._project_root = ''
             self.objective.setText("Ajoutez un projet pour commencer. Rien n'est modifié dans vos dossiers.")
@@ -432,6 +539,11 @@ class DashboardView(QWidget):
         self._description = project.description
         branch = project.git_branch or snap.validation.branch
         self._project_root = str(project.root_path or project.location or "")
+        # La clé contient l'identité ET le dossier ; même ID avec dossier corrigé = autre lecture.
+        import os
+        scope = (project.project_id, os.path.normcase(os.path.abspath(self._project_root))) if self._project_root else (project.project_id, "")
+        if scope != self._health_scope:
+            self._reset_health(scope)
         self.hero_subtitle.setText("  ·  ".join(filter(None, (
             branch, self._project_root))))
         self.branch_mark.setVisible(bool(branch))
@@ -439,22 +551,25 @@ class DashboardView(QWidget):
             if self._draft_timer.isActive():
                 self.keep_draft()
             self._project_id = project.project_id
-            self._project_root = str(getattr(project, 'root_path', '') or '')
             self.politique.oublier()
             self.set_draft(home.saved_intent_draft)
             self._lire_politique()
         self.intent_card.setVisible(home.scoping_available)
+        self.request_shortcut.setVisible(home.scoping_available)
         self.blockers_row.setVisible(bool(home.blockers))
-        self.blockers_row.set_title(f"Blocages ({len(home.blockers)})", meta="À examiner",
-                                    meta_color=PALETTE["status_alert"])
-        self.blockers_row.clear_body()
-        for blocker in home.blockers:
-            self.blockers_row.body_layout.addWidget(label(f"{blocker.title}. {blocker.detail}"))
-            button = link("Examiner")
-            button.clicked.connect(lambda _checked=False, view=blocker.target_view:
-                                   self.suggestion_triggered.emit(view, ""))
-            self.blockers_row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
-        self.blockers_row.set_expanded(bool(home.blockers))
+        blockers_key = (self._health_scope, tuple((b.title, b.detail, b.target_view) for b in home.blockers))
+        if blockers_key != getattr(self, "_blockers_key", None):
+            self._blockers_key = blockers_key
+            self.blockers_row.set_title(f"Blocages ({len(home.blockers)})", meta="À examiner",
+                                        meta_color=PALETTE["status_alert"])
+            self.blockers_row.clear_body()
+            for blocker in home.blockers:
+                self.blockers_row.body_layout.addWidget(label(f"{blocker.title}. {blocker.detail}"))
+                button = link("Examiner")
+                button.clicked.connect(lambda _checked=False, view=blocker.target_view:
+                                       self.suggestion_triggered.emit(view, ""))
+                self.blockers_row.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+            self.blockers_row.set_expanded(bool(home.blockers))
 
     def update_workspace(self, data: dict | None, title=lambda run: run["title"], overview=None, verdict=None) -> None:
         """Avancement, mission et outils, lus dans les registres réels."""
@@ -462,17 +577,25 @@ class DashboardView(QWidget):
 
         from .missions_view import ACTIVE
 
-        for widget in (self.actions_box, self.related):
+        for widget in (self.actions_box, self.related, self.actions_shortcut):
             widget.setVisible(data is not None)
         if data is None:
+            self._point_is_priority = False
             self.objective.setText(self._description or "Objectif non défini.")
-            for widget in (self.next_label, self.next_btn, self.mission_box, self.progress_box):
-                widget.hide()
+            self.progress_box.show_state("Avancement du projet", None, "Référentiel non disponible.", "Voir la structure")
+            self.progress_box.value.setText("Inconnu")
+            self.progress_box.show()
+            self.point.hide()
+            self.mission_box.hide()
+            self.mission_summary.setText("Missions : état non disponible.")
+            self.quality_summary.setText("Vérifications : état non disponible.")
+            self.quality_summary.setStyleSheet(f"color: {PALETTE['text_muted']};")
+            self.all_missions_btn.setEnabled(False)
+            self.all_missions_btn.hide()
+            self._run_id = ""
+            for row in (self.about_row, self.base_row, self.health_row):
+                row.hide()
             return
-        if isinstance(data.get("root"), str) and data["root"]:
-            self._health_root = data["root"]
-        elif getattr(self, "_project_root", ""):
-            self._health_root = self._project_root
         tree, runs = data["structure"], data["runs"]
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
@@ -483,28 +606,89 @@ class DashboardView(QWidget):
             self.about_row.hide()
             self.base_row.hide()
             self.health_row.hide()
+            self._last_tree, self._last_base, self._last_tools_err = tree, None, ''
         else:
             self.base_row.show()
             self.health_row.show()
             self._fondations(tree, base)
             self._last_tree, self._last_base, self._last_tools_err = tree, base, data.get('tools_error') or ''
-            self._apply_cursors()
-        # Même chiffre que Structure. Ce que disent les documents et ce qu'une mission a vérifié restent séparés.
-        # Le pourcentage n'apparaît qu'une fois la couverture complète ; sinon les étapes répertoriées et les manques.
-        self.progress_box.setVisible(av["projet_pct"] is not None)
-        if av["projet_pct"] is not None:
-            montre, manques = av.get("pct_affiche"), manques_texte(tree)
-            self.progress_box.show_state(
-                "Avancement du projet" if montre is not None else "Étapes répertoriées", montre,
-                f"Sur {plural(av['total'], 'étape')} : {comptes_texte(av)}." + (f"\n{manques}." if manques else ""),
-                "Voir la structure", famille="warning" if tree.get("couverture") == "incomplete" else "")
+        self._apply_cursors()
+        # Même mesure que Structure, y compris lorsque le périmètre est inconnu ou incomplet.
+        montre = av.get("pct_affiche")
+        manques = manques_texte(tree)
+        self.progress_box.show()
+        if av.get("projet_pct") is not None:
+            heading = ("Avancement recensé du projet" if av["prouvees"] or av.get("acceptees") else "Avancement déclaré par vos documents") if montre is not None else "Étapes répertoriées"
+            detail = f"Sur {plural(av['total'], 'étape')} : {comptes_texte(av)}."
+            if av.get("ouvertes"):
+                detail += f" {plural(av['ouvertes'], 'étape')} ouverte{'s' if av['ouvertes'] > 1 else ''}."
+            if av.get("a_tester"):
+                detail += f" {plural(av['a_tester'], 'étape')} à tester ou intégrer."
+            if manques:
+                detail += f"\n{manques}."
+            self.progress_box.show_state(heading, montre, detail, "Voir la structure",
+                                         famille="warning" if tree.get("couverture") == "incomplete" else "")
+            if montre is None:
+                self.progress_box.value.setText("Inconnu")
+        else:
+            self.progress_box.show_state("Avancement du projet", None,
+                                         "Aucune feuille de route validée ou périmètre mesurable.", "Voir la structure")
+            self.progress_box.value.setText("Inconnu")
 
-        run = next((r for r in runs if r["state"] == "running"), None) or next((r for r in runs if r["state"] in ACTIVE), None)
-        self.point.setVisible(run is None or tree["waiting"])   # la mission en cours est déjà l'étape à suivre
+        # Présence Git déjà mesurée dans Structure, pas de deuxième lecture ni d'indicateur inventé.
+        presence = tree.get("mission_presence") or {}
+        pending = [r for r in runs if r["state"] == "delivered" and presence.get(r["id"]) is False]
+        unknown = [r for r in runs if r["state"] == "delivered" and presence.get(r["id"]) is None]
+        situations = tree.get("mission_situations") or {}
+        # Une mission enregistrée "running" peut ne plus émettre de signe d'activité.
+        # Réutiliser la situation observée de Structure, jamais la seule valeur du registre.
+        active = [r for r in runs if r["state"] in ACTIVE]
+        observed = lambda r: situations.get(r["id"], (None, None))
+        decision_ids = {r["id"] for r in active if observed(r)[0] == "Votre décision est attendue" or r["state"] == "attention"}
+        blocked_ids = {r["id"] for r in active if r["id"] not in decision_ids and observed(r)[1] == "bloque"}
+        live_ids = {r["id"] for r in active if r["id"] not in decision_ids | blocked_ids and observed(r)[1] == "actif"}
+        live, decisions, blocked = len(live_ids), len(decision_ids), len(blocked_ids)
+        waiting = len(active) - live - decisions - blocked
+        parts = [text for count, text in (
+            (live, f"{live} en cours"), (waiting, f"{waiting} en attente"),
+            (decisions, f"{decisions} décision{'s' if decisions > 1 else ''} attendue{'s' if decisions > 1 else ''}"),
+            (blocked, f"{blocked} bloquée{'s' if blocked > 1 else ''}"),
+            (len(pending), f"{len(pending)} à intégrer"), (len(unknown), f"{len(unknown)} présence{'s' if len(unknown) > 1 else ''} à vérifier"))
+            if count]
+        self.mission_summary.setText("Missions : " + " · ".join(parts) if parts else
+                                     "Aucune mission en attente d’action." if runs else "Aucune mission enregistrée pour ce projet.")
+        self.all_missions_btn.setEnabled(bool(runs))
+        self.all_missions_btn.setVisible(bool(runs))
+        # Une décision, un blocage et une livraison non intégrée restent visibles malgré les activités parallèles.
+        decision = next((r for r in active if r["id"] in decision_ids), None)
+        obstacle = next((r for r in active if r["id"] in blocked_ids), None)
+        running = next((r for r in active if r["id"] in live_ids), None)
+        # Une présence inconnue est à vérifier, pas une intégration prête.
+        # Le bouton prioritaire mène exactement à la livraison ; garder simultanément le progrès de l'activité réelle.
+        run = decision or obstacle or running or (pending[0] if pending else None) or (unknown[0] if unknown else None) or next(iter(active), None)
+        self.point.show()
+        self._point_is_priority = bool(decision or tree["waiting"] or obstacle or pending or unknown)
         self._arrange("mission" if run is not None else "nouveau" if tree["empty"] and not runs else "calme")
-        if tree["waiting"]:
+        if decision:
+            self._point(f"Votre décision est attendue : {title(decision)}.", "Ouvrir la décision",
+                        lambda ident=decision["id"]: self.mission_requested.emit(ident), "warning")
+        elif tree["waiting"]:
             self._point("Une proposition attend votre réponse.", "Ouvrir la proposition",
                         lambda: self.navigate_requested.emit("scoping"), "warning")
+        elif obstacle:
+            self._point(f"Mission bloquée : {title(obstacle)}.", "Examiner le blocage",
+                        lambda ident=obstacle["id"]: self.mission_requested.emit(ident), "danger")
+        elif pending:
+            self._point(f"Livraison à examiner pour intégration : {title(pending[0])}.", "Examiner la livraison",
+                        lambda ident=pending[0]["id"]: self.mission_requested.emit(ident), "warning")
+        elif unknown:
+            self._point(f"Présence dans le projet à vérifier : {title(unknown[0])}.", "Ouvrir la mission",
+                        lambda ident=unknown[0]["id"]: self.mission_requested.emit(ident), "warning")
+        elif running:
+            self._point("Mission en cours, aucune intervention actuellement demandée.", "", lambda: None)
+        elif active:
+            self._point("Mission en attente : consulter sa situation.", "Ouvrir la mission",
+                        lambda ident=active[0]["id"]: self.mission_requested.emit(ident))
         elif tree["empty"] and data.get("partial"):
             self._point("Lecture du projet…", "", lambda: None)
         elif tree["empty"] and tree["found"]:
@@ -517,12 +701,15 @@ class DashboardView(QWidget):
             self._point(f"Prochaine étape : {tree['next']}", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
         else:
-            self._point("Toutes les étapes validées sont prouvées." if tree["total"]
+            self._point("Aucune étape ouverte sur le périmètre répertorié." if av.get("total") and av.get("ouvertes") == 0 and tree.get("couverture") == "complete"
+                        else "Prochaine étape à préciser dans le référentiel." if av.get("total")
                         else "Aucune étape n'est définie.", "Voir la structure",
                         lambda: self.navigate_requested.emit("structure"))
 
-        run = run or (runs[0] if runs else None)
+        run = run or (pending[0] if pending else unknown[0] if unknown else runs[0] if runs else None)
         self.mission_box.setVisible(run is not None)
+        if run is None:
+            self._run_id = ""
         if run is not None:
             self._run_id = run["id"]
             view = overview(run["id"])
@@ -531,21 +718,43 @@ class DashboardView(QWidget):
             fin = verdict(view["run"]) if verdict else None      # la même conclusion que dans Missions, jamais une autre couleur
             if fin:
                 state = fin["titre"]
+            if run in pending:
+                cadre = "Livraison à intégrer"
+            elif run in unknown:
+                cadre = "Livraison à vérifier"
+                state = "Présence dans le projet non établie"
             valeur = view["progress"] if run["state"] in ACTIVE else None
             # Le pourcentage dit ce qu'il mesure, comme dans Missions : jamais une réussite.
-            perimetre = f"\n{valeur} % : {view.get('progress_scope') or 'étapes terminées sur prévues'}" if valeur is not None else ""
+            from .missions_view import scope_text
+            perimetre = ("\n" + scope_text(view) if "steps" in view else
+                         f"\n{view.get('progress_scope') or 'étapes terminées sur prévues'}") if valeur is not None else ""
+            etat_detail = "" if cadre == "Mission en cours" and state == "En cours" else f"  ·  {state}"
             self.mission_box.show_state(
                 cadre, valeur,
-                f"{title(run)}  ·  {state}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
+                f"{title(run)}{etat_detail}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
                                                        if now["title"] and now["title"] != state else "") + perimetre, "Ouvrir la mission", now["live"],
                 TEINTES[fin["ton"]][1] if fin else presentation(sens)[2])
 
-        used = sum(t["utilisable"] for t in data["tools"])
-        self.tools_btn.setText("Outils : lecture impossible" if data["tools_error"] else
-                               f"Outils du projet : {data['candidates']} à décider" if data["candidates"] else
-                               f"Outils du projet : {plural(used, 'actif')}")
-        if data["tools_error"]:
-            self.tools_btn.setToolTip(data["tools_error"])
+        from health import CRITICAL, FINE, PARTIAL, STALE
+        quality = {} if data.get("partial") else base.get("qualite") or {}
+        q_state = quality.get("etat")
+        self.quality_summary.setText("Vérifications : " + ("lecture en cours…" if data.get("partial") else
+                                     quality.get("texte") or "aucune mesure enregistrée."))
+        tone = "status_ok" if q_state == FINE else "status_alert" if q_state == CRITICAL else "status_wait" if q_state in (STALE, PARTIAL) else "text_muted"
+        self.quality_summary.setStyleSheet(f"color: {PALETTE[tone]};")
+
+        # Le catalogue distingue outils réellement exploités, prêts à servir et candidats.
+        used = sum(t.get("pertinence") == "déjà exploité" for t in data["tools"])
+        ready = sum(t.get("pertinence") == "prêt à servir" for t in data["tools"])
+        candidates = data["candidates"]
+        tool_parts = [text for count, text in (
+            (used, f"{used} déjà exploité{'s' if used > 1 else ''}"),
+            (ready, f"{ready} prêt{'s' if ready > 1 else ''} à servir"),
+            (candidates, f"{candidates} à examiner")) if count]
+        self.tools_btn.setText("Lecture des outils…" if data.get("partial") else "Outils : lecture impossible" if data["tools_error"]
+                               else "Outils du projet" + (" : " + " · ".join(tool_parts) if tool_parts else ""))
+        self.tools_btn.setEnabled(not data.get("partial"))
+        self.tools_btn.setToolTip(data["tools_error"] or "")
 
     TONES = {"manque": "status_wait", "ecart": "status_alert"}
 
@@ -601,7 +810,8 @@ class DashboardView(QWidget):
         poser_etat(self.request_card, "danger" if request["error"] else "running")
         if request["project_id"] != self._project_id:
             subject = f"{request['project']}  ·  {subject}"
-        elif not request["error"]:  # ne pas proposer une autre étape pendant que celle-ci se prépare
+        elif not request["error"] and not self._point_is_priority:
+            # Ne pas suggérer une autre étape pendant le cadrage, mais préserver une intervention indépendante.
             self.next_label.hide()
             self.next_btn.hide()
         if request["error"]:
@@ -617,25 +827,53 @@ class DashboardView(QWidget):
         self.point.layout().setContentsMargins(*((12, 8, 12, 8) if famille else (0, 0, 0, 0)))
         self.next_label.setText(text)
         self.next_btn.setText(action)
+        if action and action not in ("Voir la structure",):
+            style = "PrimaryButton"
+        else:
+            style = "LinkButton"
+        if self.next_btn.objectName() != style:
+            self.next_btn.setObjectName(style)
+            self.next_btn.style().unpolish(self.next_btn)
+            self.next_btn.style().polish(self.next_btn)
         self.next_btn.setVisible(bool(action))
         self._next = handler
+
+    def _reset_health(self, scope) -> None:
+        """Ne jamais faire suivre un rapport ni un contexte d'action à un autre projet."""
+        self._health_generation += 1
+        if self._health_stop is not None:
+            self._health_stop.set()
+            self._health_stop = None
+        self._health_scope = scope
+        self._health_found = self._health_for = None
+        self._last_tree, self._last_base, self._last_tools_err = None, None, ""
+        self.health_row.reset_report()
+        self._health_busy_changed(self._health_runner.busy())
+        self._apply_cursors()
+
+    def _health_busy_changed(self, busy: bool) -> None:
+        # Un ancien worker est en train de s'arrêter. Ne pas lancer un second ni laisser un clic sans effet.
+        stopping = busy and self._health_stop is None
+        self.health_row.go_btn.setEnabled(not stopping)
+        if stopping:
+            self.health_row.set_title("Santé du projet", meta="arrêt de l’analyse précédente…",
+                                      meta_color=PALETTE["text_muted"])
+        elif not busy and self._health_stop is None:
+            self.health_row.set_running(False)
 
     def _run_health_analysis(self) -> None:
         import threading
         from health import report
 
-        candidates = [
-            getattr(self, "_project_root", ""),
-            getattr(self, "_health_root", ""),
-            self.hero_subtitle.text().split("·")[-1].strip(),
-        ]
-        path_text = next((c for c in candidates if c and Path(c).is_dir()), "")
+        # Le dossier affiché appartient exclusivement au registre du projet actif.
+        scope = self._health_scope
+        path_text = getattr(self, "_project_root", "")
         if self._health_runner.busy():
             return
-        if not path_text:
+        if not scope or not path_text or not Path(path_text).is_dir():
             self.health_row.set_title("Santé du projet", meta="dossier du projet introuvable", meta_color=PALETTE["status_alert"])
             return
-        self._health_root = path_text
+        generation = self._health_generation
         stop_ev = threading.Event()
         self._health_stop = stop_ev
         self.health_row.set_running(True)
@@ -643,20 +881,41 @@ class DashboardView(QWidget):
         def work():
             return report(path_text, stop=stop_ev)
 
-        def done(found: object) -> None:
-            if isinstance(found, dict):
-                self._health_found = found
-                self.health_row.show_report(found, path_text)
-                self._apply_cursors()
-            else:
-                self.health_row.set_running(False)
+        def current() -> bool:
+            return (self._health_scope == scope and self._health_generation == generation
+                    and self._health_stop is stop_ev and not stop_ev.is_set())
 
-        self._health_runner.start(work, done, lambda err: (self.health_row.set_running(False), self.health_row.set_title("Santé du projet", meta=f"erreur : {err}", meta_color=PALETTE["status_alert"])))
+        def failed(err: str) -> None:
+            if not current():
+                return
+            self._health_stop = None
+            self.health_row.set_running(False)
+            self.health_row.set_title("Santé du projet", meta=f"erreur : {err}", meta_color=PALETTE["status_alert"])
+
+        def done(found: object) -> None:
+            if not current():
+                return
+            if (not isinstance(found, dict) or not found.get("projet")
+                    or Path(found["projet"]).resolve() != Path(path_text).resolve()):
+                failed("rapport du dossier non établi")
+                return
+            self._health_stop = None
+            self._health_found, self._health_for = found, scope
+            self._apply_cursors()
+
+        if not self._health_runner.start(work, done, failed):
+            self._stop_health_analysis()
 
     def _stop_health_analysis(self) -> None:
         if self._health_stop is not None:
             self._health_stop.set()
+            self._health_stop = None
         self.health_row.set_running(False)
+        self._health_busy_changed(self._health_runner.busy())
+
+    def shutdown(self) -> bool:
+        self._stop_health_analysis()
+        return self._health_runner.shutdown()
 
     def _on_health_action(self, action: str) -> None:
         if action == "nettoyage local":
@@ -664,7 +923,7 @@ class DashboardView(QWidget):
         elif action == "structure":
             self.navigate_requested.emit("structure")
         else:
-            self.action_requested.emit(action)
+            self.action_requested.emit(action, "")
 
     def _trigger_smart_action(self, key: str) -> None:
         info = getattr(self, "_cursors", {}).get(key, {})
@@ -674,9 +933,17 @@ class DashboardView(QWidget):
         self.action_requested.emit(key, info.get("context", ""))
 
     def _apply_cursors(self) -> None:
-        from health import project_cursors
+        from health import project_cursors, stale
+        found = self._health_found if self._health_for == self._health_scope else None
+        if found is not None:
+            reason = stale(found, self._project_root) if found.get("signature") is not None else "version du dossier non établie"
+            # Montrer les anciennes lectures comme périmées, mais ne pas les réutiliser pour les cartes.
+            if not self._health_runner.busy():
+                self.health_row.show_report(found, self._project_root, old=reason)
+            if reason:
+                found = None
         c = project_cursors(
-            getattr(self, "_health_found", None),
+            found,
             getattr(self, "_last_tree", None),
             getattr(self, "_last_base", None),
             getattr(self, "_last_tools_err", ""),

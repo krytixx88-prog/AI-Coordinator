@@ -390,3 +390,311 @@ def test_unreadable_progress_does_not_restart_classification(tmp_path):
     with pytest.raises(ValueError, match='avancement illisible'):
         x.lire(lu(), [], lambda *args: pytest.fail('nouvel appel'), path)
     assert path.read_text(encoding='utf-8') == '{"interrompu":'
+
+
+def test_d65_statement_with_missing_secondary_link_requires_classification_again():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': ['M2']}}
+    assert x.a_lire(e, courant, {'M1'})
+    assert not x.a_lire(e, courant, {'M1', 'M2'})
+
+
+def test_d65_retired_main_link_cannot_count_as_covered_documentary_statement():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': []}}
+    result = x.couverture([e], courant, [{'id': 'M1', 'state': 'retiré'}])['exigences']
+    assert result['non_lus'] == 1 and result['gardes'] == 0
+
+
+def test_d65_retired_secondary_link_cannot_count_as_covered_documentary_statement():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': ['M2']}}
+    result = x.couverture([e], courant, [{'id': 'M1', 'state': 'ouvert'}, {'id': 'M2', 'state': 'retiré'}])['exigences']
+    assert result['non_lus'] == 1 and result['gardes'] == 0
+
+
+def test_d65_explicit_exclusion_is_not_silently_reopened_because_a_target_was_retired():
+    e, = lu('Vérifier la date.')
+    courant = {e['cle']: {'etat': 'exclue', 'motif': 'remplacee', 'raison': 'Décision validée.', 'par': 'M2'}}
+    result = x.couverture([e], courant, [{'id': 'M2', 'state': 'retiré'}])['exigences']
+    assert result['exclus'] == 1 and result['non_lus'] == 0
+
+
+def test_long_reference_is_exact_and_changed_tail_invalidates_saved_batch(tmp_path):
+    e, = lu('Le plafond est de 5 mètres.')
+    prefix = 'Conserver les protections et les critères de construction. ' * 8
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        ref = json.loads(donnees)['reference']
+        calls.append(ref)
+        return rep(rattachees=[('M1', 'R1')] if ref.endswith('5 mètres.') else [],
+                   elements=[] if ref.endswith('5 mètres.') else [('@x1', 'exigences', 'Plafond 5 mètres', 'R1')])
+
+    path = tmp_path / 'lecture.json'
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': prefix + 'Plafond 5 mètres.'}]
+    first = x.lire([e], items, demander, path)
+    assert calls == ['M1 ' + items[0]['text']]
+    assert first['registre'][e['cle']]['cible'] == 'M1'
+    assert x.lire([e], items, demander, path)['appels'] == 0
+    items[0]['text'] = prefix + 'Plafond 6 mètres.'
+    second = x.lire([e], items, demander, path)
+    assert calls[-1] == 'M1 ' + items[0]['text'] and len(calls) == 2
+    assert second['registre'][e['cle']]['cible'] != 'M1'
+
+
+def test_comparison_prompt_keeps_exact_limits_at_end_of_long_statements():
+    prefix = 'La protection impose une construction contrôlée et vérifiée avant tout nouveau chantier. ' * 7
+    es = [dict(cle=f'e{i}', source=f'{i}.md', ligne=1, section='Limites', phase='exigences',
+               texte=prefix + f'Le détour ne doit jamais dépasser {i} m.') for i in (30, 45)]
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        data = json.loads(donnees)
+        calls.append(data)
+        return rep(elements=[('@x1', 'exigences', 'Limites du détour', 'R1-R2')]) if len(calls) == 1 else rep()
+
+    x.lire(es, [], demander)
+    assert len(calls) == 2
+    assert calls[1]['a_comparer'] == [['R1 ' + es[0]['texte'], 'R2 ' + es[1]['texte']]]
+
+
+def test_abandon_prompt_keeps_decisive_qualification_at_end_of_long_source():
+    es = lu('Conserver la construction contrôlée et la protection du chantier.')
+    old = 'La construction contrôlée et la protection du chantier. ' * 10 + 'Cette décision est désormais abandonnée.'
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        data = json.loads(donnees)
+        calls.append(data)
+        return rep(elements=[('@x1', 'exigences', 'Construction contrôlée et protection du chantier', 'R1')]) if len(calls) == 1 else rep()
+
+    x.lire(es, [], demander, dits=[{'source': 'A.md', 'ligne': 9, 'texte': old}])
+    assert len(calls) == 2
+    assert calls[1]['abandons'] == ['@e1 Construction contrôlée et protection du chantier // A.md:9 ' + old]
+
+
+@pytest.mark.parametrize('texte,motif,raison,par', [
+    ('La sécurité impose de toujours vérifier le jeton.', 'histoire', 'Ancienne règle', ''),
+    ('La longueur doit rester inférieure à 30 m.', 'procedure', 'Ancienne procédure', ''),
+    ('Le détour doit rester au maximum à 30 m.', 'remplacee', 'Remplacé par la décision actuelle', 'M1'),
+    ('Essai réussi le 20 décembre.', 'histoire', '', ''),
+])
+def test_unresolved_exclusion_after_second_reading_is_preserved(texte, motif, raison, par):
+    e, = lu(texte)
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Le détour peut atteindre 40 m.'}]
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        return rep(exclues=[(motif, 'R1', raison, par)])
+
+    lecture = x.lire([e], items, demander)
+    assert len(calls) == 2 and 'R1' in calls[1]['doutes']
+    assert lecture['a_classer'] == 1
+    d = lecture['registre'][e['cle']]
+    assert d['etat'] == 'reprise' and d['texte'] == e['texte']
+    assert lecture['nouveaux'][d['cible']]['texte'].startswith(x.CLASSER)
+
+
+def test_confirmed_historical_result_is_not_needlessly_reclassified():
+    e, = lu('Essai réussi le 20 décembre.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(1)
+        return rep(exclues=[('histoire', 'R1', 'Résultat daté, pas une règle actuelle.', '')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 1 and not lecture['a_classer']
+    assert lecture['registre'][e['cle']]['etat'] == 'exclue'
+
+
+@pytest.mark.parametrize('motif,par', [('histoire', ''), ('remplacee', 'M99')])
+def test_unproven_partial_exception_cannot_weaken_security_requirement(motif, par):
+    e, = lu('La sécurité exige de toujours vérifier le jeton et de conserver le journal.')
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Vérifier le jeton et conserver le journal.'}]
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        return rep(rattachees=[('M1', 'R1')], exclues=[(motif, 'R1', 'Vérification du jeton abandonnée', par)])
+
+    lecture = x.lire([e], items, demander)
+    assert len(calls) == 2 and 'R1' in calls[1]['doutes']
+    regle = lecture['registre'][e['cle']]
+    assert lecture['a_classer'] == 1 and regle['etat'] == 'reprise'
+    assert regle['texte'] == e['texte'] and not regle.get('sauf')
+    assert lecture['nouveaux'][regle['cible']]['texte'].startswith(x.CLASSER)
+
+
+@pytest.mark.parametrize('placeholder', [False, True])
+def test_preserved_unclassified_statement_is_not_functionally_certified(placeholder):
+    e, = lu('Le document impose de vérifier la valeur.')
+    item = {'id': 'M1', 'state': 'terminé',
+            'text': 'À classer : Limites' if placeholder else 'Vérifier la valeur'}
+    current = {e['cle']: {'etat': 'reprise', 'element': 'M1', 'autres': [], 'texte': e['texte'],
+                         'section': e['section'], 'cadrage': 'f',
+                         'liens': [{'element': 'M1', 'engagement': True, 'date': '2026-01-02'}]}}
+    calls = []
+
+    def proof(lien):
+        calls.append(lien)
+        return {'conformite': 'conforme', 'restants': []}
+
+    phase = x.couverture([e], current, [item], preuve=proof, dates={'f': '2026-01-01'})[e['phase']]
+    trace = phase['traces'][e['cle']]
+    assert phase['gardes'] == 1 and phase['non_lus'] == 0
+    assert trace['conformite'] == ('inconnue' if placeholder else 'conforme')
+    if placeholder:
+        assert phase['a_classer'] == 1 and not calls
+        assert 'classement' in trace['liens'][0]['raison'].lower()
+        assert trace['restants'] == [e['texte']]
+    else:
+        assert phase.get('a_classer', 0) == 0 and len(calls) == 1
+
+
+@pytest.mark.parametrize('etat,change', [
+    ('exclue', 'section'), ('reprise', 'section'), ('reprise', 'phase'),
+    ('reprise', 'ligne'), ('exclue', 'ligne'),
+])
+def test_changed_statement_context_invalidates_old_classification_not_line_shift(etat, change):
+    old, = x.enonces('A.md', '## Origine\n\nVérifier cette valeur.', 'exigences')
+    new, = x.enonces('A.md', '\n\n## ' + ('Nouvelle rubrique' if change == 'section' else 'Origine')
+                    + '\n\nVérifier cette valeur.', 'architecture' if change == 'phase' else 'exigences')
+    assert old['cle'] == new['cle'] and old['ligne'] != new['ligne']
+    current = {old['cle']: old | {'etat': etat, 'cadrage': 'f', 'element': 'M1', 'autres': [],
+                               'liens': [{'element': 'M1', 'engagement': True, 'date': '2026-01-02'}],
+                               'motif': 'histoire', 'raison': 'Ancienne décision'}}
+    item = {'id': 'M1', 'state': 'terminé', 'text': 'Vérifier la valeur'}
+    calls = []
+
+    def proof(lien):
+        calls.append(lien)
+        return {'conformite': 'conforme', 'restants': []}
+
+    stale = change != 'ligne'
+    assert x.a_lire(new, current, {'M1'}) == stale
+    phase = x.couverture([new], current, [item], preuve=proof, dates={'f': '2026-01-01'})[new['phase']]
+    trace = phase['traces'][new['cle']]
+    if stale:
+        assert (phase['non_lus'], phase['exclus'], phase['gardes']) == (1, 0, 0)
+        assert trace['document'] == 'non lu' and trace['conformite'] == 'inconnue'
+        assert trace['restants'] == [new['texte']] and not calls
+        assert trace['decision'] == {}
+    elif etat == 'exclue':
+        assert phase['exclus'] == 1 and trace['document'] == 'exclue' and not calls
+    else:
+        assert phase['gardes'] == 1 and trace['conformite'] == 'conforme' and len(calls) == 1
+
+
+@pytest.mark.parametrize('second_value', [30, 50])
+def test_invented_numeric_limit_rechecked_and_never_proposed_as_approved_requirement(second_value):
+    e, = lu('Le détour doit rester au maximum à 30 m.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        value = 50 if len(calls) == 1 else second_value
+        return rep(elements=[('@x1', 'exigences', f'Détour limité à {value} m.', 'R1')],
+                   rattachees=[('M1', 'R1')])
+
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Contrôler le détour.'}]
+    lecture = x.lire([e], items, demander)
+    assert len(calls) == 2 and '50' in calls[1]['doutes']['R1']['doute']
+    lignes = x.lignes_methode(lecture)
+    assert all('50' not in line for line in lignes)
+    assert 'M1' in x.cibles(lecture['registre'][e['cle']])
+    if second_value == 30:
+        assert lecture['a_classer'] == 0 and any('30 m' in line for line in lignes)
+    else:
+        assert lecture['a_classer'] == 1 and any(x.CLASSER in line for line in lignes)
+    assert lecture['registre'][e['cle']]['texte'] == e['texte']
+    assert not x.inventees(lecture)
+
+
+def test_supported_numeric_limit_keeps_single_classification_call():
+    e, = lu('Le détour doit rester au maximum à 30 m.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(1)
+        return rep(elements=[('@x1', 'exigences', 'Détour limité à 30 m.', 'R1')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 1 and lecture['a_classer'] == 0
+    assert '30 m' in x.lignes_methode(lecture)[0]
+
+
+@pytest.mark.parametrize('source,proposition', [
+    ('La distance ne doit jamais dépasser 30 m.', 'Distance limitée à 30 kg.'),
+    ('La température doit rester à -5 °C.', 'Température à 5 °C.'),
+    ('La longueur doit être ≤ 30 m.', 'Longueur ≥ 30 m.'),
+    ('La tension doit rester à 30 V.', 'Tension à 30 A.'),
+])
+def test_changed_explicit_quantity_qualification_is_rechecked(source, proposition):
+    e, = lu(source)
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(json.loads(donnees))
+        return rep(elements=[('@x1', 'exigences', proposition, 'R1')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 2 and 'R1' in calls[1]['doutes']
+    assert lecture['a_classer'] == 1
+    assert all(proposition not in ligne for ligne in x.lignes_methode(lecture))
+    assert lecture['registre'][e['cle']]['texte'] == source
+
+
+def test_equivalent_explicit_comparator_and_decimal_stay_single_call():
+    e, = lu('Le délai doit être ≤ 2,5 s.')
+    calls = []
+
+    def demander(regles, donnees, schema, fort):
+        calls.append(1)
+        return rep(elements=[('@x1', 'exigences', 'Délai <= 2.5 s.', 'R1')])
+
+    lecture = x.lire([e], [], demander)
+    assert len(calls) == 1 and not lecture['a_classer']
+
+
+def test_distinct_conflicts_between_same_sources_keep_each_ground():
+    e = [{'source': 'A.md', 'ligne': 5}, {'source': 'B.md', 'ligne': 8}]
+    one = 'R1 impose 30 m, R2 impose 45 m.'
+    two = 'R1 impose aussi une confirmation, R2 la supprime.'
+    generic = 'R1 contredit R2.'
+    shown = x.en_clair([generic, one, two, one, generic], e, {})
+    assert shown[0] is None
+    assert '30 m' in shown[1] and '45 m' in shown[1]
+    assert 'confirmation' in shown[2]
+    assert shown[3:] == [None, None]
+
+
+def test_same_conflict_with_different_arbitration_evidence_does_not_disappear():
+    elements = [*lu('La confirmation reste obligatoire.'),
+                *x.enonces('B.md', 'La confirmation devient facultative.', 'exigences')]
+    items = [{'state': 'ouvert', 'id': 'M1', 'text': 'Confirmer.'}]
+
+    def demander(regles, donnees, schema, fort):
+        payload = rep(rattachees=[('M1', 'R1-R2')])
+        constat = 'R1 exige une confirmation mais R2 la rend facultative.'
+        payload['contradictions'] = [
+            {'ids': 'R1-R2', 'constat': constat, 'nature': 'evolution', 'conseil': ''},
+            {'ids': 'R1-R2', 'constat': constat, 'nature': 'arbitrage', 'conseil': 'Vérifier la décision approuvée.'},
+        ]
+        return payload
+
+    lecture = x.lire(elements, items, demander)
+    assert [c['nature'] for c in lecture['contradictions']] == ['evolution', 'arbitrage']
+    assert lecture['contradictions'][1]['conseil'] == 'Vérifier la décision approuvée.'
+    assert any('Contradiction dans vos documents' in n for n in x.notes(lecture))
+
+
+def test_verbatim_budget_prioritizes_protection_over_topic_words():
+    d = lambda texte, ligne: {'texte': texte, 'section': '', 'source': 'A.md', 'ligne': ligne, 'etat': 'reprise'}
+    result = '\n'.join(x.verbatim({'M1': [d('Export tableur avec colonnes.', 1)],
+                                   'M2': [d('Le jeton doit rester secret.', 2)]}, 'Export tableur colonnes', 44))
+    assert 'Le jeton doit rester secret.' in result
+    assert 'Export tableur avec colonnes.' not in result
+    assert 'non transmis' in result

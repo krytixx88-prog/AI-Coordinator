@@ -306,7 +306,9 @@ def test_catalogue_tools_really_run_and_refused_ones_are_corrected(world):
         good(cwd, prompt)
         (cwd / 'requirements.txt').write_text('leftpad==1\n' if len(writes) == 1 else 'autre==1\n',
                                               encoding='utf-8')
-    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'))
+    # This case prepares its own framing below. Do not leave an unused queued
+    # fixture mission in front of it now that creation enforces the project queue.
+    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'), prepare=False)
     payload = {f: [] for f in Store.FRAMING_FIELDS} | {
         'objective': 'x', 'lots': ['A'], 'acceptance': ['add'], 'tools': ['Contrôle | utiliser | utile']}
     framing = world.store.add_framing(world.project, 'idée', payload)
@@ -330,7 +332,9 @@ def test_a_tool_runs_only_when_concerned_and_only_its_new_findings_block(world):
         writes.append(prompt)
         good(cwd, prompt)
         (cwd / 'extra.py').write_text('BAD = 1\n' if len(writes) == 1 else 'ok = 1\n', encoding='utf-8')
-    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'))
+    # This case prepares its own framing below. Do not leave an unused queued
+    # fixture mission in front of it now that creation enforces the project queue.
+    chain, _ = world(Scripted('dev', build=build), Scripted('relecteur'), prepare=False)
     count = ('import pathlib, sys; n = 5 + sum("BAD" in p.read_text() for p in pathlib.Path(".").glob("*.py")); '
              'print(f"Found {n} errors."); sys.exit(1)')
     framing = world.store.add_framing(world.project, 'idée', {f: [] for f in Store.FRAMING_FIELDS} | {
@@ -483,7 +487,13 @@ def test_takeover_is_reused_only_for_itself_and_other_requests_read_everything(w
     def frame(cwd, prompt):
         prompts.append(prompt)
         fields = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
-        return fields | {'objective': 'x', 'acceptance': ['a'], 'method': ['route | ajouter | - | Chantier A [TASKS.md]']}
+        # A complete documentary takeover explicitly attributes each surveyed
+        # row. An omitted R-id is intentionally not reusable (D65).
+        releve = json.loads(prompt.split('--- DONNÉES ---\n')[1]).get('releve', '')
+        lignes = [f'route | ajouter | {ident} | {texte}' for ident, texte in (
+            l.split(' ', 1) for l in releve.splitlines() if l.startswith('R'))
+            if not texte.startswith('#')]
+        return fields | {'objective': 'x', 'acceptance': ['a'], 'method': lignes}
 
     (world.root / 'TASKS.md').write_text('# Suivi\n- chantier-temoin\n', encoding='utf-8')
     sh(world.root, 'add', '--', 'TASKS.md')
@@ -495,7 +505,10 @@ def test_takeover_is_reused_only_for_itself_and_other_requests_read_everything(w
     assert takeover != ordinary and len(prompts) == 2          # a request is never taken for a takeover
     assert desk.reflect(project, root, request(RESUME)) == takeover and len(prompts) == 2
     desk.reflect(project, root, 'Quels chantiers restent ?')
-    assert all('chantier-temoin' in p for p in prompts)        # another question reads the content again
+    data = [json.loads(p.split('--- DONNÉES ---\n')[1]) for p in prompts]
+    assert all(any('chantier-temoin' in source['text'] for source in data[i]['sources'].values())
+               for i in (0, 2))  # ordinary requests actually read the source
+    assert 'chantier-temoin' in data[1]['releve']     # takeover reads it via the exact documentary survey
     assert desk.reflect(project, root, request(RESUME)) == takeover and len(prompts) == 3
     (world.root / 'NOTES.md').write_text('# Notes\n- nouveau-fait\n', encoding='utf-8')
     sh(world.root, 'add', '--', 'NOTES.md')
@@ -506,7 +519,33 @@ def test_takeover_is_reused_only_for_itself_and_other_requests_read_everything(w
     (world.root / 'NOTES.md').write_text('# Notes\n- autre-fait\n', encoding='utf-8')
     sh(world.root, 'commit', '-am', 'notes')
     desk.reflect(project, root, request(RESUME))               # approved: only what changed is read again
-    assert 'autre-fait' in prompts[-1] and 'chantier-temoin' not in prompts[-1]
+    data = json.loads(prompts[-1].split('--- DONNÉES ---\n')[1])
+    sources = '\n'.join(source['text'] for source in data['sources'].values())
+    assert 'autre-fait' in sources and 'chantier-temoin' not in sources
+    assert 'chantier-temoin [TASKS.md:2]' in data['project_method']  # existing decision stays available
+
+
+def test_unchanged_takeover_with_omitted_survey_row_is_not_reused(world):
+    from workspace import RESUME, request
+    prompts = []
+
+    def frame(cwd, prompt):
+        prompts.append(prompt)
+        fields = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
+        # A formally valid response deliberately fails to account for the R-id.
+        return fields | {'objective': 'x', 'acceptance': ['a'], 'method': ['route | ajouter | - | Chantier A']}
+
+    (world.root / 'TASKS.md').write_text('# Suivi\n- chantier-temoin\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'TASKS.md')
+    sh(world.root, 'commit', '-m', 'suivi')
+    desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef', frame=frame)])
+    project, root = world.store.add_project('Q', 'repo'), str(world.root)
+    first = desk.reflect(project, root, request(RESUME))
+    assert desk.reprise_inchangee(project, root) is None
+    second = desk.reflect(project, root, request(RESUME))
+    assert first != second and len(prompts) == 2
+    assert all('chantier-temoin' in json.loads(p.split('--- DONNÉES ---\n')[1])['releve']
+               for p in prompts)
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Les jonctions NTFS n’existent que sous Windows')
@@ -567,11 +606,17 @@ def test_requirements_are_read_once_then_only_what_changed_and_reach_the_mission
             texte = json.loads(prompt.split('--- DONNÉES ---\n')[1])['enonces']
             lus.append(texte)
             ids = ', '.join(line.split()[0] for line in texte.splitlines() if not line.startswith('=='))
-            return {'elements': [{'ref': '@x', 'phase': 'exigences', 'texte': f'Règles, lecture {len(lus)}', 'ids': ids}],
+            # Do not invent a numeric reading label in the requirement itself:
+            # D65 checks every figure against the source statements.
+            return {'elements': [{'ref': '@x', 'phase': 'exigences', 'texte': 'Règles de la passerelle et du tapis', 'ids': ids}],
                     'rattachees': [], 'exclues': [], 'contradictions': []}
         demandes.append(prompt)
         fields = {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS}
-        return fields | {'objective': 'x', 'acceptance': ['a'], 'method': []}
+        releve = json.loads(prompt.split('--- DONNÉES ---\n')[1]).get('releve', '')
+        lignes = [f'route | ajouter | {ident} | {texte}' for ident, texte in (
+            l.split(' ', 1) for l in releve.splitlines() if l.startswith('R'))
+            if not texte.startswith('#')]
+        return fields | {'objective': 'x', 'acceptance': ['a'], 'method': lignes}
 
     def ecrit(**fichiers):
         for nom, contenu in fichiers.items():
@@ -583,7 +628,7 @@ def test_requirements_are_read_once_then_only_what_changed_and_reach_the_mission
     desk = CoordinationService(world.store, world.tmp / 'donnees', [Scripted('chef', frame=frame)])
     project, root = world.store.add_project('Q', 'repo'), str(world.root)
     premier = desk.reflect(project, root, request(RESUME))
-    assert len(lus) == 1 and '127.0.0.1' in lus[0] and len(demandes) == 1 and 'Règles, lecture 1' in demandes[0]
+    assert len(lus) == 1 and '127.0.0.1' in lus[0] and len(demandes) == 1 and 'Règles de la passerelle et du tapis' in demandes[0]
     assert desk.reflect(project, root, request(RESUME)) == premier and len(lus) == 1
     world.store.decide_framing(premier, 'approved', 'U', 'ok')
     items = desk.method(project)['items']
@@ -598,7 +643,11 @@ def test_requirements_are_read_once_then_only_what_changed_and_reach_the_mission
     world.store.decide_framing(second, 'approved', 'U', 'ok')
     desk.reflect(project, root, 'Pose un tapis de 50 m')
     donnees = json.loads(demandes[-1].split('--- DONNÉES ---\n')[1])['project_method']
-    assert '40 m au plus' in donnees and '42 m au plus' not in donnees
+    assert '- Un tapis fait 40 m au plus. [EXIGENCES.md:4]' in donnees
+    # N89: the prior wording remains explicitly historical, never passed
+    # as a current requirement or silently discarded without an approved withdrawal.
+    old = [line for line in donnees.splitlines() if '42 m au plus' in line]
+    assert old == ['  - Un tapis fait 42 m au plus. [EXIGENCES.md:4] (dernière lecture : texte non retrouvé dans la version courante, décision à vérifier)']
 
 
 def test_what_one_mission_leaves_reaches_the_next_framing(world):

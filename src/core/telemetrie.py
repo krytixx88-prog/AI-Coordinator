@@ -242,17 +242,79 @@ def _spent_steps(db, run_id):
         return []      # base written by an earlier version: euros by mission only
 
 
-def accepted_costs(database, run_ids):
+def _framing_lineage(framing_id, parents):
+    """Follow only identifiers belonging to the caller's project, without reading any prompts."""
+    lineage, seen, cursor = [], set(), framing_id
+    while cursor is not None:
+        if cursor in seen or (cursor != framing_id and cursor not in parents):
+            raise ValueError('Filiation de cadrage invalide pour la consommation.')
+        seen.add(cursor)
+        lineage.append(cursor)
+        cursor = parents.get(cursor)
+    return lineage
+
+
+def _accepted_framing(db, run, steps, calls, parents, seen):
+    """Amounts before run creation are not part of runs.spent. Count each draft once."""
+    from run_store import measured_number
+
+    own = run['framing_id']
+    frame_steps = [s for s in steps if s['kind'] == 'framing']
+    lineage = _framing_lineage(own, parents)
+    fresh = [fid for fid in lineage if fid not in seen]
+    seen.update(fresh)
+    linked_calls = [c for c in calls if c['step_id'] in {s['id'] for s in frame_steps}]
+    rows_by_fid = {fid: _framing(db, {'framing_id': fid}) for fid in fresh}
+    if not frame_steps and not any(rows_by_fid.values()) and not linked_calls:
+        return None
+    if not fresh and not linked_calls:
+        return None
+    known, unknown, seconds, records = 0.0, [], 0.0, []
+    incomplete = False
+    for fid, rows in rows_by_fid.items():
+        records.extend(rows)
+        if fid == own and frame_steps:
+            seconds += sum(s['duration_s'] for s in frame_steps)
+        else:
+            try:
+                authors = _rows(db, 'SELECT duration_s FROM authors WHERE framing_id=?', fid)
+            except sqlite3.Error:
+                authors = []
+            seconds += authors[0]['duration_s'] if authors else sum(r['duration_s'] for r in rows)
+        if not rows:
+            # An old or local draft can have no call measurement. Do not infer free use.
+            incomplete = True
+            if 'Cadrage non mesuré' not in unknown:
+                unknown.append('Cadrage non mesuré')
+        for row in rows:
+            amount = row.get('cost')
+            if measured_number(amount):
+                known += amount
+            else:
+                name = row.get('agent') or 'Cadrage non mesuré'
+                if name not in unknown:
+                    unknown.append(name)
+    all_calls = [*records, *linked_calls]
+    tokens = lambda key: (None if incomplete or not all_calls or any(c.get(key) is None for c in all_calls)
+                          else sum(c[key] for c in all_calls))
+    return {'etape': 'framing', 'duree_s': seconds, 'appels': len(all_calls),
+            'jetons_lus': tokens('tokens_in'), 'jetons_produits': tokens('tokens_out'),
+            'euros': known, 'euros_inconnu': bool(unknown), 'unknown_agents': unknown}
+
+
+def accepted_costs(database, run_ids, *, framing_parents=None):
     """What the accepted missions consumed, by kind of step: {'missions', 'etapes': [{etape, missions, duree_s, appels,
     jetons_lus, jetons_produits, euros, euros_inconnu}], 'euros', 'euros_inconnus'}.
 
     Which missions are accepted is the caller's decision (proof and agreements live in the application). Free agents
     count like the others: their calls and tokens are recorded, their spending is 0. Tokens an agent did not give stay
     None, never zero. A step's ``euros`` adds the amounts known for it; ``euros_inconnu`` says some are missing: an
-    agent that did not give its cost, framing calls (never priced) or a mission recorded before euros were kept by
-    step. The top ``euros`` is the known total of the missions, ``euros_inconnus`` the agents whose cost is unknown.
-    A missing mission is left out and counted."""
+    agent that did not give its cost or a mission recorded before euros were kept by step. The known top total
+    includes the pre-mission framing calls, including the correction lineage supplied by the caller, once per draft.
+    Unattached attempts and the separate rejection journal are not added. A missing mission is left out and counted.
+    """
     wanted, kinds, order = list(dict.fromkeys(run_ids)), {}, []
+    seen_framings, parents = set(), framing_parents or {}
     add = lambda a, b: None if a is None or b is None else a + b
     euros, unknown, found = 0.0, [], 0
     if not wanted:
@@ -275,7 +337,12 @@ def accepted_costs(database, run_ids):
                 if c['outcome'] == 'ok':
                     kind = kind_of.get(c['step_id'], '?')
                     answered[kind] = answered.get(kind, 0) + 1
-            for c in costs(steps, calls, _framing(db, run)):
+            pre = _accepted_framing(db, run, steps, calls, parents, seen_framings)
+            if pre is not None:
+                euros += pre['euros']  # these calls preceded the creation of the run
+                unknown += [n for n in pre['unknown_agents'] if n not in unknown]
+            other_steps = [s for s in steps if s['kind'] != 'framing']
+            for c in [*([pre] if pre is not None else []), *costs(other_steps, calls, [])]:
                 if c['etape'] not in kinds:
                     order.append(c['etape'])
                     kinds[c['etape']] = {'etape': c['etape'], 'missions': 0, 'duree_s': 0.0, 'appels': 0, 'jetons_lus': 0,
@@ -287,10 +354,9 @@ def accepted_costs(database, run_ids):
                 for name in ('jetons_lus', 'jetons_produits'):
                     row[name] = add(row[name], c[name])
                 amounts = paid.get(c['etape'], [])
-                row['euros'] += sum(a for a in amounts if a is not None)      # rounded once, at the end
-                # Calls of this step without their amount: framing (never priced), or recorded by mission only.
-                silent = c['appels'] and (c['etape'] == 'framing' or answered.get(c['etape'], 0) > len(amounts))
-                row['euros_inconnu'] = row['euros_inconnu'] or None in amounts or bool(silent)
+                row['euros'] += c.get('euros', 0) + sum(a for a in amounts if a is not None)  # round once
+                silent = answered.get(c['etape'], 0) > len(amounts)
+                row['euros_inconnu'] = row['euros_inconnu'] or c.get('euros_inconnu', False) or None in amounts or silent
     for row in kinds.values():
         row['euros'] = round(row['euros'], 2)
     return {'missions': found, 'absentes': len(wanted) - found, 'etapes': [kinds[k] for k in order],
@@ -798,11 +864,11 @@ def _check_points(result):
     if not _words(command) or not _words(status) or kind not in (
             'reussi', 'non_execute', 'code', 'environnement', 'anterieur', 'a_etablir'):
         raise ValueError
-    for field in ('failed', 'nouveaux', 'deja_avant', 'instables', 'passes'):
+    for field in ('failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee', 'passes'):
         names = result.get(field, [])
         if not isinstance(names, list) or not all(_words(n) for n in names):
             raise ValueError
-    if status == 'passed' and any(result.get(k) for k in ('failed', 'nouveaux', 'deja_avant', 'instables')):
+    if status == 'passed' and any(result.get(k) for k in ('failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee')):
         raise ValueError
     if kind == 'non_execute':
         yield 'commande', command, kind, 'inconnu'
@@ -811,7 +877,7 @@ def _check_points(result):
         for name in result.get('passes', []):
             yield 'test', name.replace('\\', '/'), kind, 'corrigé'
     elif status == 'failed' and kind != 'reussi':
-        groups = {k: set(result.get(k, [])) for k in ('nouveaux', 'deja_avant', 'instables')}
+        groups = {k: set(result.get(k, [])) for k in ('nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee')}
         names = set(result.get('failed', [])).union(*groups.values())
         if not names or result.get('tool'):
             yield 'commande', command, kind, 'ouvert'

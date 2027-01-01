@@ -17,6 +17,7 @@ directory. Tests are run by the orchestrator, with commands the user approved.
 from __future__ import annotations
 
 import glob
+import hashlib
 import copy
 import json
 import math
@@ -858,9 +859,23 @@ def appliquer_voeu(precedent, message, choix=None):
     return '' if lecture == 'leve' else lecture or precedent
 
 
+def _known_access(agent):
+    value = getattr(agent, 'subscription', None)
+    return value is False or value is True
+
+
+def _free_agent(agent):
+    return getattr(agent, 'subscription', None) is False
+
+
 def verifier_cout(agent, gratuit):
     """Last check on the actual adapter, including relays, before it can spend anything."""
-    if gratuit_strict(gratuit) == 'exigence' and getattr(agent, 'subscription', None) is not False:
+    strict = gratuit_strict(gratuit) == 'exigence'
+    # The generic framing API also accepts plain callables with no access class;
+    # an actual adapter declaring an unknown class is never a free or paid permission.
+    if hasattr(agent, 'subscription') and not _known_access(agent):
+        raise AgentError('unavailable', (EXIGENCE if strict else '') + 'Coût non établi : aucun appel autorisé.')
+    if strict and not _free_agent(agent):
         raise AgentError('unavailable', EXIGENCE + 'en attente d’une IA gratuite autorisée.')
 
 
@@ -1018,8 +1033,18 @@ class Agent:
             prompt = prompt.replace(NO_TERMINAL, self.reading)
         text, data, cost, usage = self._run(prompt, str(cwd), mode, schema, timeout, cancel)
         if schema is not None:
-            data = data if data is not None else extract_object(text)
-            check_schema(data, schema)
+            try:
+                data = data if data is not None else extract_object(text)
+                check_schema(data, schema)
+            except AgentError as exc:
+                if exc.kind == 'invalid':
+                    # No body/JSON is attached to the exception. The framing adapter
+                    # can account for the response that actually failed the schema.
+                    exc.answer_measure = {'agent': self.id, 'model': str((usage or {}).get('model') or ''),
+                                          'duration_s': time.monotonic() - start,
+                                          'usage': usage or {}, 'cost': cost}
+                    exc.answer_length = len(text) if isinstance(text, str) else None
+                raise
         return AgentResult(self.id, text, data, time.monotonic() - start, cost, usage,
                            str(usage.get('model') or ''))
 
@@ -1623,6 +1648,7 @@ class AgentPool:
         self.agents = {a.id: a for a in (agents if agents is not None else default_agents())}
         self._cache = {}
         self._allowed = None     # last permissions read
+        self._bad_results_noted = False
         self._lock = threading.RLock()
         for agent in self.agents.values():
             if isinstance(agent, ClaudeAgent):
@@ -1631,24 +1657,84 @@ class AgentPool:
     # What an agent did with real work. Quotas and outages say nothing about its competence.
     WORK_FAILURES = ('invalid', 'failed', 'timeout', 'output_limit')
 
-    def _results(self):
-        return load_kept(self.path.with_name('resultats-agents.json')) or {}
+    @staticmethod
+    def _checked_results(raw):
+        """An optional performance journal must not stop work or manufacture evidence."""
+        def number(value):
+            if type(value) not in (int, float):
+                return False
+            try:
+                return math.isfinite(value) and value >= 0
+            except OverflowError:
+                return False
 
-    def record(self, agent_id, *, write, duration_s=None, error=None, model=''):
+        def valid_row(row):
+            if not isinstance(row, dict) or type(row.get('ok')) is not bool or not number(row.get('at')):
+                return False
+            if row['at'] > time.time() + 60:
+                return False
+            duration, model = row.get('duration_s'), row.get('model')
+            if duration is not None and not number(duration) or model is not None and not isinstance(model, str):
+                return False
+            attempt = row.get('attempt')
+            return (attempt is None or isinstance(attempt, list) and len(attempt) == 3
+                    and isinstance(attempt[0], str) and bool(attempt[0])
+                    and all(type(n) is int and n > 0 for n in attempt[1:]))
+
+        valid, bad, identities = {}, set(), {}
+        for key, rows in raw.items():
+            name, sep, kind = key.rpartition(':')
+            if not sep or not name.split('/')[0] or kind not in ('read', 'write') or not isinstance(rows, list) or not all(map(valid_row, rows)):
+                bad.add(key)
+                continue
+            valid[key] = [{**r, 'duration_s': r.get('duration_s'), 'model': r.get('model') or ''} for r in rows]
+            for row in valid[key]:
+                if row.get('attempt') is not None:
+                    identity = tuple(row['attempt'])
+                    if identity in identities:
+                        bad.update((key, identities[identity]))
+                    identities[identity] = key
+        # A damaged series cannot establish a streak or a qualification; valid peers remain usable.
+        return {key: rows for key, rows in valid.items() if key not in bad}, bool(bad)
+
+    def _results(self):
+        raw = load_kept(self.path.with_name('resultats-agents.json')) or {}
+        results, bad = self._checked_results(raw)
+        if bad and not self._bad_results_noted:
+            telemetrie.note('fichier_illisible', fichier='resultats-agents.json', motif='observations invalides')
+        self._bad_results_noted = bad
+        return results
+
+    def record(self, agent_id, *, write, duration_s=None, error=None, model='', attempt=None):
         """Keep the last ten outcomes of an agent, apart for reading and writing."""
         if error is not None and error.kind not in self.WORK_FAILURES:
             return
         with self._lock:
             results = self._results()
             key = f"{agent_id}:{'write' if write else 'read'}"
+            identity = list(attempt) if attempt is not None else None
+            if identity is not None and any(r.get('attempt') == identity for rows in results.values() for r in rows):
+                return      # a repeated journal event must not become a second score
             results[key] = [*results.get(key, []), {
                 'ok': error is None, 'at': time.time(), 'duration_s': duration_s, 'model': model,
-                'why': '' if error is None else error.kind}][-10:]
+                'why': '' if error is None else error.kind,
+                **({'attempt': identity} if identity is not None else {})}][-10:]
             self._save_results(results)
 
     def _save_results(self, results):
         try:
-            keep(self.path.with_name('resultats-agents.json'), results, indent=1)
+            path = self.path.with_name('resultats-agents.json')
+            raw = load_kept(path)
+            if raw is not None and self._checked_results(raw)[1]:
+                # keep() already preserves malformed top-level JSON. Preserve valid JSON
+                # with damaged nested records too, before replacing only its usable series.
+                original = path.read_bytes()
+                archive = path.with_name(f'{path.name}.abime-{hashlib.sha256(original).hexdigest()}')
+                if not archive.exists() or archive.read_bytes() != original:
+                    archive.write_bytes(original)     # exactly one backup for a repeated failure to save
+                    if archive.read_bytes() != original:
+                        raise OSError('Sauvegarde du journal incomplète')
+            keep(path, results, indent=1)
         except OSError:
             pass  # a preference only, and already recorded: the mission does not depend on it
 
@@ -1659,6 +1745,22 @@ class AgentPool:
             rows = results.get(f'{key}:write') or []
             if rows and rows[-1]['ok']:
                 rows[-1] = {**rows[-1], 'ok': False, 'why': why}
+                self._save_results(results)
+
+    def refute_call(self, agent_id, attempt, why):
+        """Refute only the exact written attempt, never another mission or an unassociated legacy row."""
+        identity = list(attempt)
+        with self._lock:
+            results = self._results()
+            matches = [(key, index) for key, rows in results.items()
+                       if key.endswith(':write') and key.rsplit(':', 1)[0].split('/')[0] == agent_id
+                       for index, row in enumerate(rows) if row.get('attempt') == identity]
+            if len(matches) != 1:
+                return
+            key, index = matches[0]
+            row = results[key][index]
+            if row['ok']:
+                results[key][index] = {**row, 'ok': False, 'why': why}
                 self._save_results(results)
 
     def observed(self, agent_id, write=None):
@@ -1674,9 +1776,13 @@ class AgentPool:
             if name.split('/')[0] == agent_id and write in (None, kind == 'write'):
                 found.setdefault(name.partition('/')[2], []).extend(rows)
         for model, rows in found.items():
-            real = next((r['model'] for r in sorted(rows, key=lambda r: -r['at']) if r.get('model')), '')
+            # A reported version is evidence for that version alone. Unversioned legacy
+            # observations remain on record, but cannot make a newer known version qualify
+            # or look faster. Histories with no reported version retain their old meaning.
+            real = next((r['model'] for _, r in sorted(enumerate(rows), key=lambda pair: (pair[1]['at'], pair[0]), reverse=True)
+                         if r.get('model')), '')
             found[model] = [r for r in rows if time.time() - r['at'] <= self.FRESH_DAYS * 86400
-                            and (not r.get('model') or r['model'] == real)]
+                            and (r.get('model') or '') == real]
         found = {model: rows for model, rows in found.items() if rows}
         return {model: (sum(r['ok'] for r in rows), len(rows),
                         statistics.median([r['duration_s'] for r in rows if r['duration_s']] or [0]))
@@ -1689,11 +1795,14 @@ class AgentPool:
 
     def failing(self, agent_id, *, write=False):
         """Recent failures in a row for this kind of work, 0 as soon as one succeeds."""
+        rows = self._results().get(f"{agent_id}:{'write' if write else 'read'}", [])
+        current = next((r['model'] for r in reversed(rows) if r.get('model')), '')
         count = 0
-        for row in reversed(self._results().get(f"{agent_id}:{'write' if write else 'read'}", [])):
-            if row['ok'] or time.time() - row['at'] > self.STREAK_DAYS * 86400:
+        for row in reversed(rows):
+            if (row['ok'] or time.time() - row['at'] > self.STREAK_DAYS * 86400
+                    or current and row.get('model') and row['model'] != current):
                 break
-            count += 1
+            count += 1      # an unversioned recent refusal still matters operationally
         return count
 
     def rediscover(self):
@@ -1727,7 +1836,7 @@ class AgentPool:
         self._allowed = raw
         enabled = raw.get('enabled') if isinstance(raw.get('enabled'), dict) else {}
         coordinator = raw.get('coordinator')
-        found = {'enabled': {i: bool(enabled.get(i, a.subscription)) for i, a in self.agents.items()},
+        found = {'enabled': {i: bool(enabled.get(i, a.subscription is True)) for i, a in self.agents.items()},
                  'coordinator': coordinator if coordinator in self.agents else None}
         if raw.get('seuil') in SEUILS:
             found['seuil'] = raw['seuil']
@@ -1862,7 +1971,7 @@ class AgentPool:
                     except OSError:
                         pass
 
-    def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit=''):
+    def eligible(self, *, write=False, level=ECONOMY, exclude=(), gratuit='', strict_level=False):
         """Allowed agents able to do this, available or not. Nobody is probed here.
 
         ``gratuit``: the user's wish read by ``voeu_gratuit``; 'exigence' (or 'ambigu') keeps only agents without a
@@ -1872,29 +1981,32 @@ class AgentPool:
         settings = self.settings()
         return [a for a in self.agents.values()
                 if settings['enabled'][a.id] and a.id not in exclude and (a.can_write or not write)
-                and (max(a.levels()) >= level or a.id == settings['coordinator']
+                and _known_access(a)
+                and (max(a.levels()) >= level or not strict_level and a.id == settings['coordinator']
                      or not write and self.proven(a, level))
-                and not (gratuit == 'exigence' and a.subscription)]
+                and (gratuit != 'exigence' or _free_agent(a))]
 
     def proven(self, agent, level):
         """Free economical models that earned the standard level for reading work on this PC: ``ENOUGH``
         recent answers, most of them usable. Never the advanced level, never for writing."""
-        if level != STANDARD or agent.subscription:
+        if level != STANDARD or not _free_agent(agent):
             return []
         seen = self.observed(agent.id, False)
         return [(STANDARD, o) for _, o in agent.variants(ECONOMY)
                 if (r := seen.get(o.key.partition('/')[2])) and r[1] >= self.ENOUGH and r[0] >= self.PROVEN * r[1]]
 
-    def next_reset(self, *, write=False, complex_task=False, gratuit=''):
+    def next_reset(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
+                  self.eligible(write=write, level=level if level is not None else ADVANCED if complex_task else ECONOMY,
+                                gratuit=gratuit, strict_level=strict_level)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
-    def next_retry(self, *, write=False, complex_task=False, gratuit=''):
+    def next_retry(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
         """Earliest provider retry deadline among currently enabled agents."""
         states = [self.status(a.id) for a in
-                  self.eligible(write=write, level=ADVANCED if complex_task else ECONOMY, gratuit=gratuit)]
+                  self.eligible(write=write, level=level if level is not None else ADVANCED if complex_task else ECONOMY,
+                                gratuit=gratuit, strict_level=strict_level)]
         return min((s.retry_at for s in states if s.retry_at), default=None)
 
     def motifs_gratuits(self, *, level=ADVANCED, write=False, avoid=(), exclude=()):
@@ -1904,11 +2016,13 @@ class AgentPool:
         """
         enabled, said = self.settings()['enabled'], []
         for agent in self.agents.values():
-            if agent.subscription:
+            if agent.subscription is True:
                 continue
             best = max(agent.levels())
             if not enabled[agent.id]:
                 why = 'non activée'
+            elif not _known_access(agent):
+                why = 'coût non établi'
             elif agent.id in avoid:
                 why = 'a écrit le travail'
             elif agent.id in exclude or agent.key in exclude:
@@ -1933,7 +2047,7 @@ class AgentPool:
     def ligne_gratuites(self):
         """One line for framing and planning: allowed free agents, best level, writing and availability."""
         enabled = self.settings()['enabled']
-        free = sorted((a for a in self.agents.values() if not a.subscription and enabled[a.id]),
+        free = sorted((a for a in self.agents.values() if _free_agent(a) and enabled[a.id]),
                       key=lambda a: (-max(a.levels()), not a.local))
         said = [f'{a.label}{" (locale)" if a.local else ""} : niveau {LEVELS[max(a.levels())]} au plus, '
                 f'{"écrit" if a.can_write else "n’écrit pas"}, {"disponible" if self.status(a.id).ready else "indisponible"}'
@@ -1948,16 +2062,30 @@ class AgentPool:
         enabled = self.settings()['enabled']
         return [a for a in self.agents.values()
                 if enabled[a.id] and a.id not in exclude and (a.can_write or not write)
-                and self.status(a.id).ready]
+                and _known_access(a) and self.status(a.id).ready]
 
     def coordinator(self, *, exclude=(), gratuit='', level=ADVANCED):
         """The user's choice, else the first available advanced agent; see ``lead`` for ``gratuit`` and ``level``."""
         return self.lead(exclude=exclude, gratuit=gratuit, level=level).agent
 
+    @staticmethod
+    def _current_choice(agent, level, reason):
+        """Describe the selected model, not the strongest model that account could offer."""
+        if agent.models:
+            current = next((m for m in agent.models if m.name == agent.model), None)
+            if current is None:
+                return Choice(agent, ECONOMY, reason + ' ; niveau du modèle courant non établi')
+            got = current.level
+        else:
+            got = max(agent.levels())
+        if got < level:
+            reason += f' ; niveau {LEVELS[got]} inférieur au niveau {LEVELS[level]} demandé'
+        return Choice(agent, got, reason)
+
     def lead(self, *, exclude=(), gratuit='', level=ADVANCED):
         """Who frames, plans or reads documents, with its level and why. No AI is asked.
 
-        Without a wish, the coordinator as always (``level`` unused). 'preference': a free agent allowed,
+        Without a wish, the coordinator as always; report the level of its actual model. 'preference': a free agent allowed,
         available and of ``level`` first, else the coordinator, saying why no free one fits. 'exigence': only
         free agents; none fits raises AgentError starting with ``EXIGENCE``. 'ambigu' is read as 'exigence'.
         A preferred free agent failing again and again gives way to an available coordinator that is not.
@@ -1965,16 +2093,20 @@ class AgentPool:
         gratuit = gratuit_strict(gratuit)
         if not gratuit:
             if level >= ADVANCED:
-                return Choice(self._coordinator(exclude), ADVANCED, 'coordinateur de la mission')
+                return self._current_choice(self._coordinator(exclude), level, 'coordinateur de la mission')
             settings = self.settings()
             chosen = settings['coordinator']
-            if chosen and chosen not in exclude and settings['enabled'][chosen] and self.status(chosen).ready:
+            if (chosen and chosen not in exclude and settings['enabled'][chosen]
+                    and _known_access(self.agents[chosen]) and self.status(chosen).ready):
                 agent = self.agents[chosen]
-                got, agent = (agent.variants(level) or [(ADVANCED, agent)])[0]
-                return Choice(agent, got, 'votre coordinateur, au niveau que demande la tâche')
+                variants = agent.variants(level)
+                if variants:
+                    got, agent = variants[0]
+                    return Choice(agent, got, 'votre coordinateur, au niveau que demande la tâche')
+                return self._current_choice(agent, level, 'votre coordinateur')
             return (self.select(level=level, exclude=exclude)
-                    or Choice(self._coordinator(exclude), ADVANCED, 'coordinateur de la mission'))
-        paid = tuple(a.id for a in self.agents.values() if a.subscription)
+                    or self._current_choice(self._coordinator(exclude), level, 'coordinateur de la mission'))
+        paid = tuple(a.id for a in self.agents.values() if not _free_agent(a))
         found = self.select(level=level, exclude=(*exclude, *paid), gratuit=gratuit)
         if found is not None and gratuit == 'preference' and self.failing(found.agent.key) >= self.STREAK:
             try:
@@ -1985,8 +2117,12 @@ class AgentPool:
                 motifs = self.motifs_gratuits(level=level, exclude=exclude)
                 if 'échecs répétés récemment' not in motifs:      # the failing one is a single model of the agent
                     motifs += f' ; {found.agent.label} : échecs répétés récemment avec ce modèle'
-                got, agent = (agent.variants(level) or [(max(agent.levels()), agent)])[0]
-                return Choice(agent, got, PREFERENCE_NON + motifs + ' ; coordinateur de la mission')
+                variants = agent.variants(level)
+                reason = PREFERENCE_NON + motifs + ' ; coordinateur de la mission'
+                if variants:
+                    got, agent = variants[0]
+                    return Choice(agent, got, reason)
+                return self._current_choice(agent, level, reason)
         if found is not None:
             return found
         if gratuit == 'exigence':
@@ -1996,20 +2132,24 @@ class AgentPool:
                              retry_at=min((s.retry_at for s in states if s.retry_at), default=None))
         why = PREFERENCE_NON + self.motifs_gratuits(level=level, exclude=exclude)
         agent = self._coordinator(exclude)
-        got, agent = (agent.variants(level) or [(max(agent.levels()), agent)])[0]
-        return Choice(agent, got, why + ' ; coordinateur de la mission')
+        variants = agent.variants(level)
+        reason = why + ' ; coordinateur de la mission'
+        if variants:
+            got, agent = variants[0]
+            return Choice(agent, got, reason)
+        return self._current_choice(agent, level, reason)
 
     def _coordinator(self, exclude=()):
         """The user's choice, else the first available advanced agent."""
         settings = self.settings()
         chosen, enabled = settings['coordinator'], settings['enabled']
         state = None
-        if chosen and chosen not in exclude and enabled[chosen]:
+        if chosen and chosen not in exclude and enabled[chosen] and _known_access(self.agents[chosen]):
             state = self.status(chosen)
             if state.ready:
                 return self.agents[chosen]
         advanced = [a for a in self.agents.values()
-                    if enabled[a.id] and a.advanced and a.id not in exclude]
+                    if enabled[a.id] and a.advanced and a.id not in exclude and _known_access(a)]
         states = {a.id: self.status(a.id) for a in advanced}
         ready = [a for a in advanced if states[a.id].ready]
         if ready:
@@ -2024,7 +2164,7 @@ class AgentPool:
                              reset_at=earliest_reset, retry_at=earliest_retry)
         details = '\n'.join(
             f'• {a.label} : ' + (
-                states[a.id].detail if a.id in states else 'désactivé dans Agents.')
+                states[a.id].detail if a.id in states else 'coût non établi' if not _known_access(a) else 'désactivé dans Agents.')
             for a in self.agents.values() if a.advanced and a.id not in exclude)
         reset_at = min((s.reset_at for s in states.values()
                         if s.state == 'quota' and s.reset_at), default=None)
@@ -2046,24 +2186,34 @@ class AgentPool:
                 return True
         return False
 
-    def select_with_local_fallback(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer="", gratuit=""):
+    def select_with_local_fallback(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer="", gratuit="",
+                                   allow_lower=True, strict_level=False):
         """Primary selection; if cloud agents are out of quota, fall back to bounded local/free execution (Lot N2)."""
-        primary = self.select(level=level, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit=gratuit)
+        primary = self.select(level=level, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit=gratuit,
+                              strict_level=strict_level)
         if primary is not None:
             return primary, False
-        if level > ECONOMY:
+        if allow_lower and not strict_level and write and level > ECONOMY:
+            # A bounded writing fallback is not a licence to choose a remote
+            # subscription, relax a cost requirement, or lower a reviewer's level.
+            outside = tuple(a.id for a in self.agents.values() if not a.local or not _free_agent(a))
             fallback = self.select(
-                level=ECONOMY, write=write, avoid=avoid, exclude=exclude, prefer=prefer, gratuit="preference"
+                level=ECONOMY, write=True, avoid=avoid, exclude=(*exclude, *outside), prefer=prefer,
+                gratuit=gratuit_strict(gratuit)
             )
-            if fallback is not None:
-                return fallback, True
+            if fallback is not None and fallback.agent.local and _free_agent(fallback.agent):
+                detail = fallback.reason.replace(f'niveau {LEVELS[fallback.level]} suffisant',
+                                                 f'niveau {LEVELS[fallback.level]} (repli non équivalent)')
+                why = (f'Relais local gratuit : niveau {LEVELS[level]} indisponible, niveau {LEVELS[fallback.level]} '
+                       f'pour une écriture bornée à contrôler ; {detail}')
+                return Choice(fallback.agent, fallback.level, why), True
         return None, False
 
-    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit=''):
+    def select(self, *, level=ADVANCED, write=False, avoid=(), exclude=(), prefer='', gratuit='', strict_level=False):
         """Best allowed agent and model with the facts behind the choice, or None. No AI is asked.
 
         ``level`` is the least competence accepted, never lowered; only the coordinator the user
-        chose may be below it. ``exclude`` holds agents, or single models (``Agent.key``), already
+        chose may be below it, unless ``strict_level`` is required. ``exclude`` holds agents, or single models (``Agent.key``), already
         ruled out; ``avoid`` and ``prefer`` are preferences. In order: no repeated failures at this
         kind of work, not avoided, already at work on it, no stronger than needed, user's choice,
         clearly more successful at this kind of work, plan not nearly spent, free, then the fastest
@@ -2077,15 +2227,16 @@ class AgentPool:
         gratuit = gratuit_strict(gratuit)
         chosen = self.settings()['coordinator']
         found, away = [], []
-        for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit):
+        for agent in self.eligible(write=write, level=level, exclude=exclude, gratuit=gratuit, strict_level=strict_level):
             state = self.status(agent.id)
             options = [(agent.levels()[0], agent)]
             if agent.models:
                 # A coordinator chosen below the level keeps its own best model.
                 local_capable = getattr(agent, 'local', False) and level <= STANDARD
                 options = agent.variants(level) or ((not write or local_capable) and self.proven(agent, level)) or (
-                    agent.variants(max(agent.levels())) if max(agent.levels()) < level else [])
-                options = [o for o in options if o[1].key not in exclude]
+                    agent.variants(max(agent.levels())) if not strict_level and max(agent.levels()) < level else [])
+                options = [o for o in options if o[1].key not in exclude and _known_access(o[1])
+                           and (gratuit != 'exigence' or _free_agent(o[1]))]
                 if not options:
                     continue
             late = [self.failing(o[1].key, write=write) >= self.STREAK for o in options]
@@ -2105,12 +2256,12 @@ class AgentPool:
                 top = max(peers, key=lambda i: timed[i][0] / timed[i][1])
                 behind_of |= {i: top for i in peers
                               if timed[top][0] / timed[top][1] - timed[i][0] / timed[i][1] >= self.GAP}
-        paid = (lambda i: (found[i][2].subscription,)) if gratuit else (lambda i: ())
+        paid = (lambda i: (not _free_agent(found[i][2]),)) if gratuit else (lambda i: ())
         remote = (lambda i: (not found[i][2].local,)) if gratuit else (lambda i: ())
         order = sorted(range(len(found)), key=lambda i: (
             found[i][0], found[i][2].id in avoid, *paid(i), found[i][2].id != prefer, abs(found[i][1] - level), *remote(i),
             found[i][2].id != chosen, i in behind_of, (found[i][3].used or 0) >= SPEND_SPARINGLY,
-            found[i][2].subscription, speed[i]))
+            not _free_agent(found[i][2]), speed[i]))
         late, got, agent, state, stepped = found[order[0]]
         why = [f'niveau {LEVELS[got]}' + (' suffisant' if got == level and got < ADVANCED else '')]
         if got < level:
@@ -2124,10 +2275,10 @@ class AgentPool:
         if order[0] in behind_of.values():
             ok, count, _ = timed[order[0]]
             why.append(f'réussit plus souvent ici : {ok} sur {count}')
-        if gratuit and not agent.subscription:
+        if gratuit and _free_agent(agent):
             why.append(('IA locale gratuite' if agent.local else 'IA gratuite')
                        + (', exigée par vous' if gratuit == 'exigence' else ', selon votre préférence'))
-        elif not agent.subscription:
+        elif _free_agent(agent):
             why.append('gratuit')
         if len(found) == 1:
             why.append('seul agent adapté disponible')
@@ -2138,7 +2289,7 @@ class AgentPool:
             why.append(f'{", ".join(behind)} écarté après plusieurs échecs récents')
         if away:
             why.append(f'{", ".join(away)} indisponible')
-        if gratuit == 'preference' and agent.subscription:
+        if gratuit == 'preference' and not _free_agent(agent):
             return Choice(agent, got, PREFERENCE_NON + self.motifs_gratuits(
                 level=level, write=write, avoid=avoid, exclude=exclude) + ' ; ' + ', '.join(why))
         return Choice(agent, got, ', '.join(why))

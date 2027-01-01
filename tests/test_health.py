@@ -15,8 +15,10 @@ from health import ADVICE, CRITICAL, FINE, NONE, PARTIAL, STALE, UNKNOWN, report
 from test_orchestrator import sh
 
 NOISE = bytes(range(256)) * 40
+# Ce témoin représente une mesure connue et rattachée à une révision, pas une réussite sans identité.
 KNOWN = {'structure': {'empty': False, 'incoherences': (), 'changes': 0}, 'suivi': True,
-         'checks': {'measure': {'results': [{'command': 'pytest', 'status': 'passed'}]}, 'current': True}}
+         'checks': {'commit': 'a' * 40, 'measure': {'commit': 'a' * 40, 'results': [
+             {'command': 'pytest', 'status': 'passed', 'code': 0}]}, 'current': True}}
 
 
 def write(root, files):
@@ -340,8 +342,9 @@ def test_structure_and_quality_come_from_the_application(tmp_path, root):
     states = {r['sujet']: r['etat'] for r in health.carried(known(), found)}
     assert states == {'Structure': UNKNOWN, 'Qualité': UNKNOWN}
     commit = service.version(str(root))[0]
+    service.save_checks(project, 'pytest')
     for status, version, state in (('passed', commit, FINE), ('failed', commit, CRITICAL), ('passed', '0' * 40, STALE)):
-        service._save('mesures.json', project, {'commit': version, 'at': 0, 'results': [{'command': 'pytest', 'status': status, 'duration_s': 1, 'output': ''}]})
+        service._save('mesures.json', project, {'commit': version, 'root': service._measurement_root(str(root)), 'at': 0, 'results': [{'command': 'pytest', 'argv': ['pytest'], 'status': status, 'duration_s': 1, 'output': ''}]})
         assert {r['sujet']: r['etat'] for r in health.carried(known(), found)}['Qualité'] == state
     tree = {'empty': False, 'incoherences': ({'detail': '« docs/parti.py » cité mais absent du dépôt'},), 'changes': 2}
     found['documents']['à vérifier'] = [('README.md', 'docs/parti.py', 'fichier cité, absent du projet')]
@@ -366,3 +369,57 @@ def test_a_language_used_by_symbols_is_not_suspected(root):
     found = report(root)
     assert found['obsolètes']['jamais nommés'] == [] and found['obsolètes']['non jugés'] == 2
     assert row(found, 'Fichiers')['etat'] == PARTIAL and '2 fichiers dont le langage' in row(found, 'Fichiers')['texte']
+
+
+def test_project_cursors_never_infer_code_or_tests_from_roadmap_completion():
+    from health import project_cursors
+    tree = {'empty': False, 'total': 3, 'couverture': 'indisponible', 'waiting': False,
+            'avancement': {'total': 3, 'verifiees': 3, 'sections_non_citees': 0}}
+    result = project_cursors(tree=tree)
+    assert result['documentation']['state'] != 'ok'
+    assert result['code']['state'] != 'ok'
+    assert result['tests']['state'] != 'ok'
+    assert all('100 %' not in row['detail'] for row in result.values())
+    covered = project_cursors(tree=tree | {'couverture': 'complete'})
+    assert covered['documentation']['state'] == 'ok'
+    assert 'couverture' in covered['documentation']['detail'].lower()
+    assert covered['code']['state'] != 'ok' and covered['tests']['state'] != 'ok'
+
+
+def test_project_cursors_preserve_limits_of_partial_and_current_reports():
+    from health import FINE, PARTIAL, PROVEN, project_cursors
+    found = {'constats': [{'sujet': 'Stockage', 'etat': PARTIAL, 'texte': 'Éléments non lus'},
+                         {'sujet': 'Documentation', 'etat': FINE, 'texte': 'Aucun lien cassé', 'confiance': PROVEN},
+                         {'sujet': 'Qualité', 'etat': FINE, 'texte': 'Tests réussis', 'confiance': PROVEN}]}
+    result = project_cursors(found=found)
+    assert result['nettoyage']['state'] != 'ok'
+    assert result['code']['state'] != 'ok'
+    assert result['documentation']['state'] == 'ok'
+    assert 'lien' in result['documentation']['detail'].lower()
+    assert result['tests']['state'] == 'ok'
+    assert all('100 %' not in row['detail'] for row in result.values())
+    tree = {'empty': False, 'total': 3, 'couverture': 'incomplete', 'avancement': {'total': 3}, 'a_classer': 2}
+    assert project_cursors(found=found, tree=tree)['documentation']['state'] != 'ok'
+
+
+def test_measured_check_summary_distinguishes_proof_incomplete_and_previous_version():
+    from health import check_finding, FINE, CRITICAL, PARTIAL, STALE, UNKNOWN, project_cursors
+    same = {'commit': 'a' * 40, 'current': True}
+    result = {'command': 'pytest -q', 'status': 'passed', 'code': 0}
+    assert check_finding({})['etat'] == UNKNOWN
+    assert check_finding({'current': True, 'measure': {'results': [result]}})['etat'] == STALE
+    assert check_finding(same | {'measure': {'commit': 'a' * 40, 'results': []}})['etat'] == PARTIAL
+    good = check_finding(same | {'measure': {'commit': 'a' * 40, 'results': [result]}})
+    assert good['etat'] == FINE and '1/1' in good['texte'] and 'aaaaaaaaaaaa' in good['texte']
+    for contrary in (result | {'code': 1}, result | {'incomplet': {'manquants': 1}},
+                     result | {'command': 'pytest --collect-only'}, result | {'status': 'timeout'}):
+        row = check_finding(same | {'measure': {'commit': 'a' * 40, 'results': [contrary]}})
+        assert row['etat'] == PARTIAL
+        assert 'non établi' in row['texte']
+    failed = check_finding(same | {'measure': {'commit': 'a' * 40, 'results': [result | {'status': 'failed', 'code': 1}]}})
+    assert failed['etat'] == CRITICAL
+    old = check_finding(same | {'measure': {'commit': 'b' * 40, 'results': [result]}})
+    assert old['etat'] == STALE
+    cursors = project_cursors(base={'qualite': good})
+    assert cursors['tests']['state'] == 'ok' and cursors['code']['state'] != 'ok'
+    assert project_cursors(base={'qualite': old})['tests']['state'] != 'ok'

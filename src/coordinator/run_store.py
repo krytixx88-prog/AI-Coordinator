@@ -1,8 +1,10 @@
 """Persistent SQLite storage for runs, steps, events, calls and opinions (extracted from orchestrator.py)."""
 from contextlib import contextmanager
 import json
+import math
 import sqlite3
 import time
+from uuid import uuid4
 
 from audit_checkpoint import CheckpointLock
 from ai_coordinator.executor.report import redact_secrets
@@ -15,6 +17,60 @@ def tokens_read(usage):
     """Tokens the model read, files and cache included, or None when the agent does not say."""
     parts = [usage.get(k) for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'input')]
     return sum(p for p in parts if p) if any(p is not None for p in parts) else None
+
+
+def measured_number(value):
+    """Only a real, nonnegative measurement. Missing is not zero."""
+    return (type(value) is int and value >= 0 or
+            type(value) is float and math.isfinite(value) and value >= 0)
+
+
+def _framing_values(m):
+    usage = m.get('usage')
+    usage = usage if isinstance(usage, dict) else {}
+    inputs = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'input')
+    invalid_input = any(usage.get(k) is not None and not measured_number(usage[k]) for k in inputs)
+    output = usage.get('output_tokens', usage.get('output'))
+    return (time.time(), m['agent'], m['model'], m['duration_s'], m['sent_chars'],
+            None if invalid_input else tokens_read(usage), output if measured_number(output) else None,
+            m.get('cost') if measured_number(m.get('cost')) else None)
+
+
+class FramingCallLog(list):
+    """A list of measures whose append is recorded before another model call.
+
+    No prompts or responses are stored here. The attempt owns its rows until a
+    real framing identifier exists; interruptions leave the rows queryable.
+    """
+    def __init__(self, store, project_id):
+        super().__init__()
+        self.store, self.project_id = store, project_id
+        self.attempt_id = uuid4().hex
+        self._rows_by_identity, self._attached = {}, None
+
+    def append(self, measure):
+        if self._attached is not None:
+            raise ValueError('Le cadrage est déjà rattaché à ses appels.')
+        with self.store.transaction() as db:
+            row = db.execute('INSERT INTO framing_calls(framing_id,project_id,attempt_id,at,agent,model,duration_s,'
+                             'sent_chars,tokens_in,tokens_out,cost) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                             ('', self.project_id, self.attempt_id, *_framing_values(measure))).lastrowid
+        super().append(measure)
+        self._rows_by_identity[id(measure)] = row
+
+    def mark_rejected(self, measure):
+        row = self._rows_by_identity.get(id(measure))
+        if row is not None:
+            with self.store.transaction() as db:
+                db.execute('UPDATE framing_calls SET rejected=1 WHERE id=? AND attempt_id=?', (row, self.attempt_id))
+
+    def attach(self, framing_id):
+        if not framing_id or self._attached not in (None, framing_id):
+            raise ValueError('Rattachement de cadrage incohérent.')
+        with self.store.transaction() as db:
+            db.execute("UPDATE framing_calls SET framing_id=? WHERE project_id=? AND attempt_id=? AND framing_id=''",
+                       (framing_id, self.project_id, self.attempt_id))
+        self._attached = framing_id
 
 
 class RunStore:
@@ -94,6 +150,15 @@ class RunStore:
                 id INTEGER PRIMARY KEY, framing_id TEXT NOT NULL, at REAL NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
 
                 duration_s REAL NOT NULL, sent_chars INTEGER NOT NULL, tokens_in INTEGER, tokens_out INTEGER)""")
+
+            # Backward-compatible columns on the same ledger. A blank framing_id
+            # means that the actual call is saved but the draft is not attached yet.
+            framing_columns = {r['name'] for r in db.execute('PRAGMA table_info(framing_calls)')}
+            for name, kind in (('project_id', 'TEXT'), ('attempt_id', 'TEXT'), ('cost', 'REAL'),
+                               ('rejected', 'INTEGER NOT NULL DEFAULT 0')):
+                if name not in framing_columns:
+                    db.execute(f'ALTER TABLE framing_calls ADD COLUMN {name} {kind}')
+            db.execute('CREATE INDEX IF NOT EXISTS framing_calls_project ON framing_calls(project_id,framing_id)')
 
             # Euros of each call, by step: cost NULL when the agent did not give it. runs.spent stays the mission's total.
 
@@ -327,13 +392,15 @@ class RunStore:
 
         with self.transaction() as db:
 
-            db.execute('INSERT INTO calls(run_id,step_id,at,agent,model,level,duration_s,sent_chars,tokens_out,'
+            call = db.execute('INSERT INTO calls(run_id,step_id,at,agent,model,level,duration_s,sent_chars,tokens_out,'
 
                        'outcome,tokens_in) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
 
                        (run_id, step_id, time.time(), agent, model, level, duration_s, sent_chars, tokens_out, outcome,
 
                         tokens_in))
+
+            return call.lastrowid
 
 
 
@@ -369,7 +436,7 @@ class RunStore:
 
                 prior = db.execute("""SELECT id,title FROM runs WHERE project_id=? AND
 
-                    (state='running' OR (state='queued' AND coalesce(json_extract(tools,'$.apres'),'') != ''))
+                    state IN ('running','queued')
 
                     ORDER BY rowid DESC LIMIT 1""", (run['project_id'],)).fetchone()
 
@@ -467,13 +534,28 @@ class RunStore:
 
         with self.transaction() as db:
 
-            db.executemany('INSERT INTO framing_calls(framing_id,at,agent,model,duration_s,sent_chars,tokens_in,tokens_out) '
+            db.executemany('INSERT INTO framing_calls(framing_id,at,agent,model,duration_s,sent_chars,tokens_in,tokens_out,cost) '
+                           'VALUES(?,?,?,?,?,?,?,?,?)', [(framing_id, *_framing_values(m)) for m in measures])
 
-                           'VALUES(?,?,?,?,?,?,?,?)', [
+    def begin_framing_calls(self, project_id):
+        return FramingCallLog(self, project_id)
 
-                               (framing_id, time.time(), m['agent'], m['model'], m['duration_s'], m['sent_chars'],
+    def pending_framing_calls(self, project_id):
+        return self._rows("SELECT * FROM framing_calls WHERE project_id=? AND framing_id='' ORDER BY id", (project_id,))
 
-                                tokens_read(m['usage']), m['usage'].get('output_tokens', m['usage'].get('output'))) for m in measures])
+    def pending_framing_costs(self, project_id):
+        rows = self.pending_framing_calls(project_id)
+        keys = ('duration_s', 'tokens_in', 'tokens_out', 'cost')
+        known, unknown = {k: 0 for k in keys}, {k: 0 for k in keys}
+        for row in rows:
+            for k in keys:
+                value = row.get(k)
+                if measured_number(value):
+                    known[k] += value
+                else:
+                    unknown[k] += 1
+        return {'appels': len(rows), 'rejetes': sum(bool(r['rejected']) for r in rows),
+                'connus': known, 'inconnus': unknown}
 
 
 

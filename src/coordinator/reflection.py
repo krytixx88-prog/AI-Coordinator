@@ -6,7 +6,9 @@ sizes are listed, with branches and worktrees, so that a cleanup can be framed.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import sqlite3
 import os
 import re
 import subprocess
@@ -145,8 +147,11 @@ def local_state(root, limit=60, seconds=15):
 def measured(measures, sent, result):
     """What one framing call really cost, as the agent reports it; nothing is guessed."""
     if measures is not None:
-        measures.append({'agent': result.agent_id, 'model': result.model, 'duration_s': result.duration_s, 'sent_chars': len(sent),
-                         'usage': result.usage or {}})
+        measure = {'agent': result.agent_id, 'model': result.model, 'duration_s': result.duration_s, 'sent_chars': len(sent),
+                   'usage': result.usage or {}, 'cost': result.cost}
+        measures.append(measure)
+        return measure
+    return None
 
 
 SHORT_IDEA = 1500     # beyond, a request holds enough parts to deserve full reflection
@@ -206,7 +211,9 @@ def niveau_cadrage(idea, premiere=None):
     courant = _niveau(idea)
     if courant == ADVANCED:
         return ADVANCED
-    return max(_niveau(premiere), STANDARD if decomposition_locale(idea) else ECONOMY)
+    if re.fullmatch(r'\s*(?:oui|ok(?: go)?|d[’\x27]accord|validé|comme proposé|oui, comme proposé)[.!\s]*', idea, re.I):
+        return _niveau(premiere)
+    return max(_niveau(premiere), courant)
 
 
 def niveau_voeu(voeu, premiere):
@@ -248,6 +255,14 @@ def voeu_cadrage(store, project_id, idea, parent_id=None, choix=None):
     """Apply the current user message to its own framing lineage, before selecting any agent."""
     lignes = {f['id']: f for f in store.framings(project_id)} if parent_id else {}
     parent = lignes[parent_id] if parent_id else None
+    lineage, seen, cursor = [], set(), parent_id
+    while cursor is not None:
+        if cursor in seen or cursor not in lignes:
+            raise ValueError("Filiation de cadrage invalide")
+        seen.add(cursor)
+        row = lignes[cursor]
+        lineage.append(row)
+        cursor = row.get('parent_id')
     courant = parent['reason'] if parent and idea == parent['idea'] and parent['reason'] else idea
     precedent = contrainte_cadrage(parent, lignes) if parent else ''
     if parent and parent.get('correction_stricte'):
@@ -257,9 +272,14 @@ def voeu_cadrage(store, project_id, idea, parent_id=None, choix=None):
     voeu = appliquer_voeu(precedent, courant, choix[1] if choix and choix[0] == courant else None)
     if voeu == 'ambigu':
         raise AgentError('unavailable', GRATUIT_AMBIGU)
-    while parent and parent.get('parent_id'):
-        parent = lignes[parent['parent_id']]
-    return voeu, niveau_cadrage(courant, parent['idea'] if parent else None)
+    premiere = lineage[-1]['idea'] if lineage else None
+    niveau = niveau_cadrage(courant, premiere)
+    # Corrections and replies remain part of the scope after later confirmations.
+    for row in reversed(lineage):
+        niveau = max(niveau, niveau_cadrage(row['idea'], premiere))
+        if row.get('reason') and row.get('decision') in (None, 'correction'):
+            niveau = max(niveau, niveau_cadrage(row['reason'], premiere))
+    return voeu, niveau
 
 
 def _refus(pool, voeu, exclude=(), **need):
@@ -300,7 +320,19 @@ class _AgentProvider:
         if self.watch is not None:
             self.watch(f'Consigne envoyée à {agent.label}, première réponse attendue')
             agent = agent.watched(self.watch)
-        result = appel_autorise(agent, self.gratuit, sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
+        start = time.monotonic()
+        try:
+            result = appel_autorise(agent, self.gratuit, sent, cwd=self.cwd, mode=READ, schema=schema, cancel=self.cancel)
+        except AgentError as exc:
+            if exc.kind in ('invalid', 'output_limit'):
+                # Adapter-side rejection happens before framing receives any raw JSON.
+                # Do not attribute the previous successful chunk's cost to this call.
+                measure = {'agent': agent.id, 'model': '', 'duration_s': time.monotonic() - start,
+                           'usage': {}, 'cost': None, **getattr(exc, 'answer_measure', {}), 'sent_chars': len(sent)}
+                exc.framing_measure = measure
+                if self.measures is not None:
+                    self.measures.append(measure)
+            raise
         measured(self.measures, sent, result)
         return json.dumps(result.data, ensure_ascii=False)
 
@@ -346,6 +378,35 @@ def _call(pool, agent, work, cancel=None, *, select, refus=None):
                      + details, reset_at=last_error.reset_at, retry_at=last_error.retry_at)
 
 
+class SensitiveDocument(ValueError):
+    """A newly read sensitive source requires the advanced level."""
+
+
+def rejection_handler(directory, project_id, measures, watch=None):
+    """Common metadata-only rejection journal for framing and document classification."""
+    def rejected(event):
+        from framing import archive_rejected
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', str(project_id)):
+            return
+        measure = event['measure'] if 'measure' in event else measures[-1] if measures else None
+        mark = getattr(measures, 'mark_rejected', None)
+        if callable(mark) and measure is not None:
+            try:
+                mark(measure)
+            except (OSError, sqlite3.Error):
+                if watch:
+                    watch("Le rejet n’a pas pu être distingué dans les appels du cadrage.")
+        try:
+            archive_rejected(directory, project_id, event['reason'].split(':')[0],
+                             event.get('raw'), max_answer=event.get('max_answer'), metadata_only=True,
+                             measure=measure, response_length=event.get('length'))
+        except OSError:
+            if watch:
+                watch("Diagnostic du rejet non enregistré sur ce PC.")
+
+    return rejected
+
+
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
             facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None,
             niveau_operation=None):
@@ -366,9 +427,15 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         if SURETE.search(idea + ' ' + method.get('text', '')) or any(
                 SURETE.search(str(e.get('section', '')) + ' ' + e.get('texte', ''))
                 for e in method['releve'].values()):
-            raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
+            raise SensitiveDocument('Une opération documentaire sensible exige le niveau avancé.')
         niveau_selection = niveau_operation
     revision = head(root)
+    if any((method or {}).get(k) not in (None, revision) for k in ('releve_revision', 'source_revision')):
+        raise ValueError('Le référentiel et la révision du projet divergent. Aucun appel de cadrage effectué.')
+    if niveau_operation is not None:
+        from framing_sources import surete_documentaire
+        if surete_documentaire(root, revision) is not False:
+            raise SensitiveDocument('Une opération documentaire sensible ou non vérifiable exige le niveau avancé.')
     choix = cadreur(pool, voeu, niveau_selection)
     parties = decomposition_locale(idea)
     if watch is not None and niveau_operation is not None:
@@ -390,13 +457,17 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                                      int(local_budget['max_input_chars'] * cap_ratio)))
     else:
         source_budget = 6000 if surveyed else 30000
-    if surveyed:    # the survey already holds these documents: sent twice, they only slow the answer
-        deja = set(method.get('releve_documents', ()))
+    # The survey is distinct from full source transmission. Avoid sending
+    # already covered structural rows twice, but don't exclude an incomplete
+    # survey from the existing source collection.
+    deja = set((method or {}).get('releve_documents', ())) - set((method or {}).get('releve_incomplet', ()))
+    if deja:
         autres = [c for c in selection(inventaire(root)[1]) if c not in deja]
         donnees = collect_project(root, paths=autres, precedents=precedents, max_chars=source_budget)
-        donnees['manifeste'] = donnees['etat']['courants']
     else:
         donnees = collect_project(root, precedents=precedents, max_chars=source_budget)
+    if donnees['revision'] != revision or donnees['etat']['revision'] != revision:
+        raise ValueError('La révision du projet a changé pendant la collecte. Aucun appel de cadrage effectué.')
     regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut on full-context agents
     absent = list(donnees['missing'])
     if local_budget is not None:
@@ -408,55 +479,157 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     if niveau_operation is not None and niveau_operation < ADVANCED:
         from exigences import SURETE
         if any(SURETE.search(reference + ' ' + texte) for reference, texte in sources.items()):
-            raise ValueError('Une opération documentaire sensible exige le niveau avancé.')
+            raise SensitiveDocument('Une opération documentaire sensible exige le niveau avancé.')
     if donnees['reutilises']:
         sources['documents inchangés, non relus'] = '\n'.join(donnees['reutilises'])
     sources['inventaire local en lecture seule'] = (
         local_state(root, limit=15, seconds=10) if local_budget is not None else local_state(root))
     sources.update(facts or {})
+    # Keep rejection evidence outside the project, even without a framing id.
+    if measures is None:
+        measures = []
+
+    rejected = rejection_handler(Path(store.path).parent, project_id, measures, watch)
+
+    if head(root) != revision:
+        raise ValueError('La révision du projet a changé pendant la préparation. Aucun appel de cadrage effectué.')
     with snapshot(root, revision) as (folder, files):
         framing_id, agent = _call(
             pool, agent, lambda selected: analyze(
                 store, project_id, idea, sources, [],
                 _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu),
-                parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method,
+                parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method, on_rejected=rejected,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
             cancel, select=lambda excluded: cadreur(pool, voeu, niveau_selection, excluded).agent,
             refus=_refus(pool, voeu, level=niveau_selection))
     if manifest is not None:
         courants = donnees['etat']['courants']
-        lus = {chemin: courants.get(chemin) for chemin in
-               (*donnees['manifeste'], *donnees['reutilises'])}
-        manifest.update({'sources': {c: o for c, o in lus.items() if o},
+        # A blob ID is reusable only for a complete source supplied to the
+        # framing, not a local outline, an excerpt or a deferred document.
+        lus = {c: o for c, o in (precedents or {}).items() if courants.get(c) == o}
+        for chemin in donnees['manifeste']:
+            ref = donnees['revision'] + ':' + chemin
+            if (ref in sources and ref in donnees['sources'] and sources[ref] == donnees['sources'][ref]
+                    and not any(note.startswith(chemin + ': ') for note in donnees['missing'])):
+                lus[chemin] = courants[chemin]
+        manifest.update({'sources': lus, 'sources_version': 2,
                          'inventaire': courants,
                          'inchange': donnees['inchange'],
                          'reutilises': donnees['reutilises']})
     return framing_id, agent.id
 
 
-def classer(pool, cancel=None, measures=None, gratuit=''):
+def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on_rejected=None):
     """One question per batch of statements, answered from its text alone, by whichever allowed agent is available.
 
     ``gratuit``: the user's wish; then a « strong » batch asks the advanced level, any other the common one.
     """
+    from agents import check_schema, keep_one, load_kept
+
     gratuit = gratuit_strict(gratuit)
+    path = Path(checkpoint) if checkpoint else None
 
     def demander(regles, donnees, schema, fort):
+        # The same exact prompt, schema and free/level constraints identify a
+        # reusable answer; store leaves and split plans before the next call.
+        if path is not None and path.is_symlink():
+            raise AgentError('failed', 'Point de reprise des lots non sûr.')
+        saved = load_kept(path) if path is not None else {}
+        if saved is None:
+            raise AgentError('failed', 'Point de reprise des lots illisible ; aucune réponse relancée.')
+
+        def key_for(batch):
+            identity = ['classification-lots-v1', regles, batch, schema, fort, gratuit]
+            return hashlib.sha256(json.dumps(identity, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+        def remember(key, record):
+            if path is not None:
+                keep_one(path, key, record)
+            saved[key] = record
+
         niveau = ADVANCED if fort else STANDARD
         demande = niveau if gratuit else ADVANCED
-        premier = cadreur(pool, gratuit, demande).agent      # refused before anything is made
+
+        def choisir(exclus=()):
+            try:
+                # Preserve the normal policy and the level required for a sensitive batch.
+                return cadreur(pool, gratuit, demande, exclus).agent
+            except AgentError as exc:
+                if gratuit or fort or exc.kind not in ("unavailable", "quota", "auth"):
+                    raise
+                # Automatic policy previously blocked even ordinary, independently
+                # verifiable document batches. Only an enabled free local agent
+                # with evidence for STANDARD reading can take this bounded work.
+                hors_local = tuple(a.id for a in pool.agents.values()
+                                   if not a.local or a.subscription is not False)
+                relais = pool.select(level=STANDARD, gratuit="exigence", strict_level=True,
+                                     exclude=(*exclus, *hors_local))
+                if relais is None:
+                    raise
+                return relais.agent
+
+        premier = choisir()  # refused before anything is made if no competent relay
         with tempfile.TemporaryDirectory(prefix='aic-appel-', ignore_cleanup_errors=True, dir=mxc.folder()) as vide:
+            def _validate_batch(data, batch_data=None):
+                if (not isinstance(data, dict) or set(schema['required']) - set(data)
+                        or any(not isinstance(data[k], list) for k in schema['required']
+                               if schema.get('properties', {}).get(k, {}).get('type') == 'array')):
+                    raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
+                check_schema(data, schema)
+                refs = [element['ref'].strip() for element in data.get('elements', ())]
+                if any(not ref for ref in refs) or len(set(refs)) != len(refs):
+                    raise AgentError('failed', 'Références locales ambiguës dans un lot de documents.')
+                if batch_data is not None:
+                    try:
+                        source = json.loads(batch_data)
+                    except (TypeError, ValueError):
+                        source = {}
+                    enonces = source.get('enonces') if isinstance(source, dict) else None
+                    if isinstance(enonces, str):
+                        from exigences import _ids
+                        allowed = set(re.findall(r'(?m)^R[0-9]+(?=\s)', enonces))
+                        if any(set(_ids(entry['ids'])) - allowed
+                               for field in ('elements', 'rattachees', 'exclues') for entry in data.get(field, ())):
+                            raise AgentError('failed', 'Le classement désigne un énoncé hors du lot.')
+                        # A comparison may legitimately cite another statement
+                        # only when that pair and its full text were supplied
+                        # in this sub-batch. Source codes are evidence, not free
+                        # identifiers the model can invent in a conflict.
+                        comparisons = source.get('a_comparer', ())
+                        available = set(allowed)
+                        for pair in comparisons if isinstance(comparisons, list) else ():
+                            for statement in pair if isinstance(pair, list) else ():
+                                match = re.match(r'^R[0-9]+(?=\s)', statement) if isinstance(statement, str) else None
+                                if match:
+                                    available.add(match.group())
+                        if any((set(_ids(c['ids'])) | set(_ids(c['constat']))) - available
+                               for c in data.get('contradictions', ())):
+                            raise AgentError('failed', 'Contradiction hors des sources du lot.')
+                return data
+
             def _merge_batch(parts):
                 merged = {k: [] for k in schema['required']}
                 for part in parts:
-                    if not isinstance(part, dict):
-                        continue
+                    _validate_batch(part)
+                    # The instructions name @x1 anew in each independent answer.
+                    # Rewrite local references before combining otherwise a later
+                    # @x1 silently captures earlier attachments/exclusions.
+                    refs = {}
+                    for element in part.get('elements', ()):
+                        ref = element['ref'].strip()
+                        if not ref or ref in refs:
+                            raise AgentError('failed', 'Références locales ambiguës dans un lot de documents.')
+                        refs[ref] = f'@x{len(merged.get("elements", ())) + len(refs) + 1}'
                     for key in merged:
-                        val = part.get(key)
-                        if isinstance(val, list):
-                            merged[key].extend(val)
-                        elif val is not None and not merged[key]:
-                            merged[key] = val
+                        for value in part[key]:
+                            entry = dict(value)
+                            if key == 'elements':
+                                entry['ref'] = refs[entry['ref'].strip()]
+                            elif key in ('rattachees', 'exclues'):
+                                field = 'cible' if key == 'rattachees' else 'par'
+                                target = entry[field].strip()
+                                entry[field] = refs.get(target, '' if target.startswith('@x') else target)
+                            merged[key].append(entry)
                 return merged
 
             def _split_batch_data(raw_data, limit_chars):
@@ -467,46 +640,125 @@ def classer(pool, cancel=None, measures=None, gratuit=''):
                 enonces = parsed.get('enonces')
                 if not isinstance(enonces, str):
                     return [raw_data]
-                lines = [ln for ln in enonces.splitlines() if ln.strip()]
-                if len(lines) <= 1:
+                # Atomic statement units, each carrying its original document
+                # and section. Continuations (including code) stay together.
+                units, header = [], None
+                for line in enonces.split('\n'):
+                    if line.startswith('== '):
+                        header = line
+                    elif re.match(r'^R[0-9]+\s', line):
+                        units.append(['enonce', header, line])
+                    elif units and units[-1][1] == header:
+                        units[-1][2] += '\n' + line
+                    elif line.strip():
+                        return [raw_data]
+                ids = {statement.split(maxsplit=1)[0] for _, _, statement in units}
+                doutes = parsed.get('doutes', {})
+                if not isinstance(doutes, dict) or set(doutes) - ids:
                     return [raw_data]
+                # Comparisons already carry the full words of both sources.
+                # They are independent work, not repeated in each statement
+                # sub-batch, and can themselves be split without statements.
+                for field in ('a_comparer', 'abandons'):
+                    values = parsed.get(field, [])
+                    if not isinstance(values, list):
+                        return [raw_data]
+                    units.extend([field, None, value] for value in values)
+                if len(units) <= 1:
+                    return [raw_data]
+
+                def render(group):
+                    lines, previous, included = [], None, set()
+                    for kind, section, statement in group:
+                        if kind != 'enonce':
+                            continue
+                        if section != previous and section is not None:
+                            lines.append(section)
+                        lines.append(statement)
+                        included.add(statement.split(maxsplit=1)[0])
+                        previous = section
+                    body = {**parsed, 'enonces': '\n'.join(lines)}
+                    if 'doutes' in parsed:
+                        body['doutes'] = {key: value for key, value in doutes.items() if key in included}
+                    for field in ('a_comparer', 'abandons'):
+                        if field in parsed:
+                            body[field] = [value for kind, _, value in group if kind == field]
+                    return json.dumps(body, ensure_ascii=False)
+
                 groups, current = [], []
-                for line in lines:
-                    trial = json.dumps({**parsed, 'enonces': '\n'.join([*current, line])}, ensure_ascii=False)
-                    if current and len(trial) > limit_chars:
-                        groups.append(json.dumps({**parsed, 'enonces': '\n'.join(current)}, ensure_ascii=False))
-                        current = [line]
+                for unit in units:
+                    if current and len(render([*current, unit])) > limit_chars:
+                        groups.append(render(current))
+                        current = [unit]
                     else:
-                        current.append(line)
+                        current.append(unit)
                 if current:
-                    groups.append(json.dumps({**parsed, 'enonces': '\n'.join(current)}, ensure_ascii=False))
+                    groups.append(render(current))
                 return groups or [raw_data]
 
             def _ask_batch(selected_agent, batch_data, depth=0):
+                if cancel is not None and cancel.is_set():
+                    raise AgentError('cancelled', 'Réflexion interrompue.')
+                key = key_for(batch_data)
+                if key in saved:
+                    record = saved[key]
+                    if isinstance(record, dict) and record.get('kind') == 'answer':
+                        try:
+                            return _validate_batch(record.get('data'), batch_data)
+                        except (AgentError, TypeError, KeyError, AttributeError) as exc:
+                            raise AgentError('failed', 'Point de reprise des lots : réponse enregistrée illisible.') from exc
+                    if (isinstance(record, dict) and record.get('kind') == 'split'
+                            and type(record.get('limit')) is int and record['limit'] > 0 and depth <= 5):
+                        parts = _split_batch_data(batch_data, record['limit'])
+                        if len(parts) > 1:
+                            return _merge_batch([_ask_batch(selected_agent, item, depth + 1) for item in parts])
+                    raise AgentError('failed', 'Point de reprise des lots : fractionnement illisible.')
+
                 envoye = regles + '\n\n--- DONNÉES ---\n' + batch_data
+                start = time.monotonic()
+                result = measure = None
                 try:
                     result = appel_autorise(selected_agent, gratuit, envoye, cwd=vide, mode=READ, schema=schema, cancel=cancel)
-                    measured(measures, envoye, result)
-                    return result.data
+                    measure = measured(measures, envoye, result)
+                    response = _validate_batch(result.data, batch_data)
+                    remember(key, {'kind': 'answer', 'data': response})
+                    return response
                 except AgentError as exc:
+                    if result is not None or exc.kind in ('invalid', 'output_limit', 'context_limit'):
+                        # A response rejected after schema/semantic validation
+                        # already has one ledger row; never append it twice.
+                        if measure is None:
+                            measure = {'agent': selected_agent.id, 'model': '', 'duration_s': time.monotonic() - start,
+                                       'usage': {}, 'cost': None, **getattr(exc, 'answer_measure', {}),
+                                       'sent_chars': len(envoye)}
+                            if measures is not None:
+                                measures.append(measure)
+                        if on_rejected is not None:
+                            raw = getattr(result, 'text', None)
+                            on_rejected({'reason': 'classification_' + exc.kind, 'raw': None,
+                                         'length': len(raw) if isinstance(raw, str) else getattr(exc, 'answer_length', None),
+                                         'measure': measure})
                     if exc.kind == 'context_limit' and depth < 5:
-                        halved = _split_batch_data(batch_data, max(400, len(batch_data) // 2))
+                        limit = max(400, len(batch_data) // 2)
+                        halved = _split_batch_data(batch_data, limit)
                         if len(halved) > 1:
+                            remember(key, {'kind': 'split', 'limit': limit})
                             return _merge_batch([_ask_batch(selected_agent, item, depth + 1) for item in halved])
                     raise
 
             def pose(a):
                 selected = a.written_once() if fort else a.lighter()
-                budget = _local_context_budget(selected)
-                if budget is not None:
-                    limit_chars = max(500, budget['max_input_chars'] - len(regles) - 64)
-                    parts = _split_batch_data(donnees, limit_chars)
-                    if len(parts) > 1:
-                        return _merge_batch([_ask_batch(selected, part) for part in parts])
+                key = key_for(donnees)
+                if key not in saved:
+                    budget = _local_context_budget(selected)
+                    if budget is not None:
+                        limit_chars = max(500, budget['max_input_chars'] - len(regles) - 64)
+                        parts = _split_batch_data(donnees, limit_chars)
+                        if len(parts) > 1:
+                            remember(key, {'kind': 'split', 'limit': limit_chars})
                 return _ask_batch(selected, donnees)
             data, _ = _call(pool, premier, pose, cancel,
-                            select=lambda exclus: cadreur(pool, gratuit, demande, exclus).agent,
-                            refus=_refus(pool, gratuit, level=niveau))
+                            select=choisir, refus=_refus(pool, gratuit, level=niveau))
         if not isinstance(data, dict) or set(schema['required']) - set(data):
             raise AgentError('failed', 'Réponse incomplète pour un lot de documents ; les lots déjà lus sont conservés.')
         return data

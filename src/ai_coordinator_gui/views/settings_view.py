@@ -10,6 +10,8 @@ from .. import __version__
 from ..models import ProjectHomeSummary
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
+from ..widgets.facts import aide_pedagogique
+from ..theme import PALETTE
 from .dashboard_view import label
 
 
@@ -32,16 +34,19 @@ class SettingsView(QWidget):
         column.setContentsMargins(0, 0, 8, 0)
         column.setSpacing(8)
         self.buttons: dict[str, QPushButton] = {}
+        column.addWidget(label("Gestion", "sectionTitle"))
         self._row(column, "projects", "Projets enregistrés", "Renommer, corriger un dossier ou retirer un projet "
                   "de la liste.", "Gérer les projets")
-        self._row(column, "quality", "Vérifications automatiques", "Tests du projet, lancés aussi par les missions, "
-                  "et contrôles programmés facultatifs.", "Ouvrir les vérifications")
         folder = viewmodel.coordination.data_dir if viewmodel.coordination else None
         if folder is not None:
             self._row(column, "data", "Données de l'application", str(folder), "Ouvrir le dossier",
                       lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+        column.addWidget(label("Sécurité et automatisation", "sectionTitle"))
+        self._row(column, "quality", "Vérifications automatiques", "Tests du projet, lancés aussi par les missions, "
+                  "et contrôles programmés facultatifs.", "Ouvrir les vérifications")
         if folder is not None:
-            self.enclosure = DisclosureRow("Protection MXC, à l'essai", show_top_hairline=False)
+            self.enclosure = DisclosureRow("Protection MXC", show_top_hairline=False)
+            self.enclosure.meta_label.setWordWrap(True)
             self.enclosure_state = label("", "muted")
             self.enclosure.body_layout.addWidget(self.enclosure_state)
             self.enclosure_btn = QPushButton()
@@ -50,6 +55,11 @@ class SettingsView(QWidget):
             self.enclosure.body_layout.addWidget(self.enclosure_btn, 0, Qt.AlignmentFlag.AlignLeft)
             column.addWidget(self.enclosure)
             self._enceinte()
+        column.addWidget(aide_pedagogique("À quoi sert la protection",
+                                         "L’enceinte limite les accès des agents et commandes. Activer MXC demande votre accord : ses conditions sont consultables dans la rubrique.",
+                                         ouverte=False))
+        column.addWidget(label("Maintenance avancée", "sectionTitle"))
+        if folder is not None:
             self.diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
             self.diagnostic.body_layout.addWidget(label(
                 "AI Coordinator note sur ce PC ses missions, attentes, erreurs et lenteurs, sans le texte de vos demandes ni votre code. "
@@ -78,6 +88,16 @@ class SettingsView(QWidget):
         if state["problem"]:
             text += f" Activation impossible : {state['problem']}."
         self.enclosure_state.setText(text)
+        meta = "Activée" if running else "Désactivée"
+        if chosen != running:
+            meta += " · " + ("activation" if chosen else "désactivation") + " à la réouverture"
+        if state["problem"]:
+            reason = str(state["problem"])
+            meta += " · " + (reason if len(reason) <= 68 else "activation impossible (détail)")
+        self.enclosure.set_title("Protection MXC", meta=meta, meta_color=PALETTE["status_alert" if state["problem"] else
+                                                                                 "status_wait" if chosen != running else
+                                                                                 "status_ok" if running else "text_muted"])
+        self.enclosure.meta_label.setToolTip(text)
         self.enclosure_btn.setText("Désactiver" if chosen else "Lire les conditions et activer")
         self.enclosure_btn.setEnabled(chosen or not state["problem"])
 

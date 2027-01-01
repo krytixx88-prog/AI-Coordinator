@@ -1,5 +1,6 @@
 """Projects without Git, new projects and the reference that links missions."""
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,24 @@ def build(cwd, prompt):
         '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n', encoding='utf-8')
 
 
+
+def _attendre_mission(service, run_id, *, timeout=180):
+    # This fixture is testing the delivered result, not a 60-second
+    # performance SLA. Hosted Windows IO/sandbox startup can be slow.
+    # Wait for the worker itself; keep a hard bound and stop on timeout
+    # so a failed test cannot leave an active mission in its temp folder.
+    thread, control = service._active[run_id]
+    start = time.monotonic()
+    thread.join(timeout)
+    elapsed = time.monotonic() - start
+    if thread.is_alive():
+        events = service.runs.events(run_id)
+        control.stop()
+        thread.join(15)
+        pytest.fail(f'Mission non terminée après {elapsed:.1f} s : {events}')
+    return elapsed
+
+
 def test_a_second_reprise_without_change_makes_no_ai_call(desk):
     root = desk.root
     (root / 'TASKS.md').write_text('Chantier A', encoding='utf-8')
@@ -89,6 +108,22 @@ def test_real_hierarchy_from_method_lines():
     parent = next(c for c in dev['children'] if c['id'] == 'M1')
     assert [c['id'] for c in parent['children']] == ['M2']
     assert any(caption == 'Sous-chantiers' for caption, _ in parent['lines'])
+
+
+def test_une_metadonnee_de_feuille_de_route_seule_n_est_pas_perdue():
+    first = _cadrage(["route | ajouter | - | Parent"])
+    items = method.reference([first])
+    propose = ["route | ajouter | dans M1 | Enfant",
+               "route | ajouter | après M1 | Dépendant",
+               "route | ajouter | plus tard | Futur",
+               "route | ajouter | priorité 2 | Prioritaire"]
+    kept, refused = method.settle(propose, items)
+    assert not refused and kept == propose
+    suite = method.reference([first, _cadrage(kept, "f2", "2026-01-02T00:00:00+00:00")])
+    assert suite[1]["parent"] == "M1"
+    assert suite[2]["depends"] == ("M1",)
+    assert suite[3]["id"] in method.plus_tard(suite)
+    assert suite[4]["priority"] == 2
 
 
 def _objectif(issues, parent_cible='@g2', avant=()):
@@ -217,18 +252,18 @@ def test_a_mission_closed_because_its_work_is_already_there_is_judged_on_its_pro
     desk = _bureau(monkeypatch)
     desk.engine.integrated = lambda run_id: 'Intégré dans dev'
     run = _livree(state='cancelled', accepted=None)
-    run['review'] = {'verdict': 'approved', 'criteria': [{'criterion': 'c', 'status': 'met'}]}
-    run['tests'] = {'results': [{'command': 'pytest', 'status': 'passed'}]}
+    run['review'] = {'commit': 'abc', 'verdict': 'approved', 'criteria': [{'criterion': 'c', 'status': 'met'}]}
+    run['tests'] = {'commit': 'abc', 'results': [{'command': 'pytest', 'status': 'passed'}]}
     reference, tree, etapes = _vue(desk, run)
     assert reference['items'][0]['state'] == 'terminé' and etapes['M1']['children'][0]['state'] == 'Dans le projet, prouvée'
-    run['tests'] = {'results': [{'command': 'pytest', 'status': 'failed'}]}
+    run['tests'] = {'commit': 'abc', 'results': [{'command': 'pytest', 'status': 'failed'}]}
     reference, tree, etapes = _vue(desk, run)
     assert reference['items'][0]['state'] == 'à vérifier' and etapes['M1']['children'][0]['state'] == 'Dans le projet, à vérifier'
     desk.engine.integrated = lambda run_id: ''
     assert _vue(desk, run)[0]['items'][0]['state'] == 'ouvert'
 
 
-def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
+def test_an_empty_folder_without_git_becomes_a_tested_project(desk, record_property):
     root, prompts = desk.root, []
     lines = ['vision | ajouter | - | Une calculatrice', 'route | ajouter | - | Addition',
              'livraison | ajouter | - | Les additions sont justes', 'inconnue | ajouter | - | x']
@@ -246,7 +281,7 @@ def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
     assert service.method(service.project)['items'] == []  # nothing before the approval
     assert service.commands(service.project, str(root)) == 'auto'
     run = service.confirm(first, service.project, str(root), 'auto')
-    service._active[run][0].join(60)
+    record_property("attente_mission_initiale_s", round(_attendre_mission(service, run), 3))
     done = service.runs.run(run)
     assert done['state'] == 'delivered', service.runs.events(run)
     assert 'unittest' in done['tests']['results'][0]['command'] and done['tests']['results'][0]['status'] == 'passed'
@@ -259,7 +294,7 @@ def test_an_empty_folder_without_git_becomes_a_tested_project(desk):
     assert 'M2 (ouvert) : Addition' in prompts[1] and 'delivered' in prompts[1]
     assert {i['state'] for i in service.method(service.project)['items']} == {'ouvert'}
     run = service.confirm(second, service.project, str(root), 'auto')
-    service._active[run][0].join(60)
+    record_property("attente_mission_suivante_s", round(_attendre_mission(service, run), 3))
     text = Path(service.export_method(service.project, 'P')).read_text(encoding='utf-8')
     assert '## Historique des décisions' in text and 'Une calculatrice' in text
 
@@ -288,7 +323,7 @@ def test_a_failure_in_tests_created_by_the_mission_is_corrected(desk):
                    Scripted('relecteur'))
     service.enable_history(str(desk.root))
     run = service.confirm(service.reflect(service.project, str(desk.root), 'x'), service.project, str(desk.root), 'auto')
-    service._active[run][0].join(60)
+    _attendre_mission(service, run)
     assert service.runs.run(run)['state'] == 'delivered' and service.runs.run(run)['corrections'] == 1
 
 
@@ -349,7 +384,7 @@ def test_an_ignored_file_is_never_replaced_and_a_surrounding_repository_does_not
     service.enable_history(str(root))
     assert service.versioned(str(root))
     run = service.confirm(service.reflect(service.project, str(root), 'x'), service.project, str(root), 'auto')
-    service._active[run][0].join(60)
+    _attendre_mission(service, run)
     with open(local_history.folder(root) / 'info' / 'exclude', 'a', encoding='utf-8') as out:
         out.write('calc.py\n')
     (root / 'calc.py').write_text('à moi', encoding='utf-8')
@@ -905,7 +940,8 @@ def test_reserves_count_only_for_this_exact_version_and_nothing_blocking(monkeyp
 def test_a_proven_mission_stays_proven_with_or_without_an_agreement(monkeypatch):
     desk = _bureau(monkeypatch, lambda r: ([], []))
     for accord in ({'commit': 'abc', 'reserves': [], 'at': 1.0}, None):
-        run = _livree(accepted=accord, review={'verdict': 'approved', 'criteria': [{'criterion': 'x', 'status': 'met'}]})
+        run = _livree(accepted=accord, review={'commit': 'abc', 'verdict': 'approved', 'criteria': [{'criterion': 'x', 'status': 'met'}]},
+                      tests={'commit': 'abc', 'results': [{'command': 'pytest', 'status': 'passed'}]})
         assert desk._issue(run) == 'prouvé'
         etape = _vue(desk, run)[2]['M1']
         assert (etape['state'], etape['value']) == ('Prouvé par une mission', 100)
@@ -995,3 +1031,341 @@ def test_a_title_names_the_element_and_leaves_its_reason_to_the_detail():
     assert method.nommer('Rotation réversible des sauvegardes. Raison : place [docs/A.md:3]') == 'Rotation réversible des sauvegardes'
     assert method.separer('Les essais de la raison sociale') == ('Les essais de la raison sociale', '')
     assert all(len(method.nommer('mot ' * n)) <= 65 for n in (1, 30, 90))
+
+
+def test_reprise_does_not_hide_a_return_to_an_older_documentary_state(desk):
+    from framing_sources import relever, empreinte
+    root, prompts = desk.root, []
+    path = root / 'TASKS.md'
+    path.write_text('# Suivi\n- Travail bloqué\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    service.refresh_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    old = next(empreinte(e) for e in relever(root)['elements'].values() if e['texte'] == 'Travail bloqué')
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    path.write_text('# Suivi\n- Travail réalisé\n', encoding='utf-8')
+    second = service.reflect(service.project, str(root), idea)
+    assert 'Travail réalisé' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert old not in service._lire_manifeste(service.project)['releve']
+    desk.store.decide_framing(second, 'approved', 'U', 'ok')
+    path.write_text('# Suivi\n- Travail bloqué\n', encoding='utf-8')
+    service.reflect(service.project, str(root), idea)
+    assert 'Travail bloqué' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert len(prompts) == 3
+
+
+def _reprise_accounted_frame(prompts, _cwd, prompt):
+    """Test fixture: explicitly account for every supplied survey ID."""
+    import json
+    prompts.append(prompt)
+    data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+    ids = [line.split(' ', 1)[0] for line in data.get('releve', '').splitlines()
+           if line.startswith('R') and line.split(' ', 1)[0][1:].isdigit()]
+    return framing(lots=[], method=[f"route | ajouter | {','.join(ids) if ids else '-'} | Travail"])
+
+
+def test_reprise_continues_partial_survey_without_repaying_unchanged_rows(desk, monkeypatch):
+    import framing_sources
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Premier point\n- Deuxième point\n- Troisième point\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: _reprise_accounted_frame(prompts, c, p)))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    budget = [43]
+    monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+        *args, **kwargs, max_chars=budget[0]))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    first_survey = prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert 'Premier point' in first_survey and 'Deuxième point' not in first_survey
+    assert service._lire_manifeste(service.project).get('releve_incomplet') == ['TASKS.md']
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    budget[0] = 1000
+    second = service.reflect(service.project, str(root), idea)
+    assert second != first and len(prompts) == 2
+    second_survey = prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert 'Premier point' not in second_survey and 'Deuxième point' in second_survey and 'Troisième point' in second_survey
+    assert not service._lire_manifeste(service.project)['releve_incomplet']
+    assert service.reflect(service.project, str(root), idea) == second and len(prompts) == 2
+
+
+def test_legacy_reprise_manifest_does_not_certify_an_unverified_source(desk):
+    from agents import keep
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Premier', encoding='utf-8')
+    (root / 'README.md').write_text('Texte unique à transmettre.', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    old = service._lire_manifeste(service.project)
+    old.pop('sources_version', None)
+    old['sources']['README.md'] = old['inventaire']['README.md']
+    keep(service._manifeste_path(service.project), old)
+    (root / 'TASKS.md').write_text('# Suivi\n- Deuxième', encoding='utf-8')
+    service.reflect(service.project, str(root), idea)
+    assert 'Texte unique à transmettre.' in prompts[-1]
+    assert service._lire_manifeste(service.project)['sources_version'] == 2
+
+
+def test_reprise_refuses_changed_revision_after_survey_before_classification(desk, monkeypatch):
+    import framing_sources
+    root = desk.root
+    path = root / 'TASKS.md'
+    path.write_text('# Suivi\n- Ancien', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda *_: pytest.fail('Aucune IA')))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    def changed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        path.write_text('# Suivi\n- Nouveau', encoding='utf-8')
+        service.refresh_history(str(root))
+        return result
+    monkeypatch.setattr(framing_sources, 'relever', changed)
+    monkeypatch.setattr(service, '_lire_exigences', lambda *_a, **_kw: pytest.fail('Aucune classification'))
+    with pytest.raises(ValueError, match='révision'):
+        service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    assert not desk.store.framings(service.project)
+
+
+def test_reprise_refuses_changed_revision_after_classification_before_cadrage(desk, monkeypatch):
+    root, prompts = desk.root, []
+    path = root / 'TASKS.md'
+    path.write_text('# Suivi\n- Ancien', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    def changed(*_a, **_kw):
+        path.write_text('# Suivi\n- Nouveau', encoding='utf-8')
+        service.refresh_history(str(root))
+        return None
+    monkeypatch.setattr(service, '_lire_exigences', changed)
+    with pytest.raises(ValueError, match='révision'):
+        service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    assert not desk.store.framings(service.project) and not prompts
+
+
+def test_reprise_transmits_changed_long_row_without_truncating_the_decisive_end(desk):
+    root, prompts = desk.root, []
+    path = root / 'TASKS.md'
+    prefix = 'Exigence longue. ' * 35
+    path.write_text('# Suivi\n- ' + prefix + 'Valeur de référence A.', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    assert 'Valeur de référence A.' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    path.write_text('# Suivi\n- ' + prefix + 'Valeur de référence B.', encoding='utf-8')
+    service.reflect(service.project, str(root), idea)
+    assert 'Valeur de référence B.' in prompts[-1].split('"releve": "')[1].split('", "')[0]
+    assert len(prompts) == 2
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_identical_partial_reprise_does_not_repay_when_no_new_row_can_fit(desk, monkeypatch, approved):
+    import framing_sources
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- ' + 'Exigence longue. ' * 100 + '\n- Point court\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: _reprise_accounted_frame(prompts, c, p)))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+        *args, **kwargs, max_chars=350))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    if approved:
+        desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    assert service._lire_manifeste(service.project)['releve_incomplet'] == ['TASKS.md']
+    assert service.reprise_inchangee(service.project, str(root)) is None
+    again = service.reflect(service.project, str(root), idea)
+    assert again == first and len(prompts) == 1
+    assert service.reprise_inchangee(service.project, str(root)) is None  # never upgraded to complete proof
+    assert 'incomplet' in service.activite_reflexion.lower()
+
+
+def test_different_request_is_not_discarded_by_partial_reprise_cache(desk, monkeypatch):
+    import framing_sources
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- ' + 'Exigence longue. ' * 100 + '\n- Point court\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    original = framing_sources.relever
+    monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+        *args, **kwargs, max_chars=350))
+    first = service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    second = service.reflect(service.project, str(root), "Reprendre l'existant : priorités.")
+    assert second != first and len(prompts) == 2
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_complete_reprise_cache_does_not_ignore_a_different_request(desk, approved):
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Point court\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail'])))
+    service.enable_history(str(root))
+    first = service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    if approved:
+        desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    second = service.reflect(service.project, str(root), "Reprendre l'existant : priorités uniquement.")
+    assert second != first and len(prompts) == 2
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_reprise_cache_does_not_bypass_a_new_strict_free_choice(desk, monkeypatch, partial):
+    import framing_sources
+    from agents import AgentError
+    root, prompts = desk.root, []
+    text = '# Suivi\n- Point court\n'
+    if partial:
+        text += '- ' + 'Exigence longue. ' * 100
+        original = framing_sources.relever
+        monkeypatch.setattr(framing_sources, 'relever', lambda *args, **kwargs: original(
+            *args, **kwargs, max_chars=350))
+    (root / 'TASKS.md').write_text(text, encoding='utf-8')
+    paid = Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | ajouter | - | Travail']))
+    service = desk(paid)
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    assert desk.store.framings(service.project)[-1]['gratuit'] != 'exigence'
+    with pytest.raises(AgentError, match='Aucune IA payante'):
+        service.reflect(service.project, str(root), idea, choix_gratuit=(idea, 'exigence'))
+    assert len(prompts) == 1 and len(desk.store.framings(service.project)) == 1
+    assert desk.store.framings(service.project)[0]['id'] == first
+
+
+def test_reprise_records_new_free_choice_and_then_reuses_only_that_choice(desk):
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Point court\n', encoding='utf-8')
+    free = Scripted('dev', frame=lambda c, p: _reprise_accounted_frame(prompts, c, p))
+    free.subscription = False
+    service = desk(free)
+    service.pool.set_enabled(free.id, True)
+    service.pool.set_coordinator(free.id)
+    service.enable_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    second = service.reflect(service.project, str(root), idea, choix_gratuit=(idea, 'exigence'))
+    assert first != second and len(prompts) == 2
+    assert desk.store.framings(service.project)[-1]['gratuit'] == 'exigence'
+    assert service.reflect(service.project, str(root), idea, choix_gratuit=(idea, 'exigence')) == second
+    assert len(prompts) == 2
+
+
+def test_reprise_revisits_only_an_omitted_row_without_repaying_covered_rows(desk):
+    import json
+    from framing_sources import relever, empreinte
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Livrable A\n- Livrable B\n', encoding='utf-8')
+    def frame(cwd, prompt):
+        data = json.loads(prompt.rsplit('--- DONNÉES ---\n', 1)[1])
+        survey = data.get('releve', '')
+        prompts.append(survey)
+        chosen = 'Livrable A' if len(prompts) == 1 else 'Livrable B'
+        rid = next(line.split(' ', 1)[0] for line in survey.splitlines() if chosen in line)
+        return framing(lots=[], method=[f'route | ajouter | {rid} | {chosen}'])
+    service = desk(Scripted('dev', frame=frame))
+    service.enable_history(str(root))
+    service.refresh_history(str(root))
+    idea = "Reprendre l'existant : chantiers."
+    first = service.reflect(service.project, str(root), idea)
+    ids = {e['texte']: empreinte(e) for e in relever(root)['elements'].values()}
+    manifest = service._lire_manifeste(service.project)
+    assert ids['Livrable A'] in manifest['releve'] and ids['Livrable B'] not in manifest['releve']
+    assert manifest.get('releve_omis') == ['TASKS.md']
+    desk.store.decide_framing(first, 'approved', 'U', 'ok')
+    assert service.reprise_inchangee(service.project, str(root)) is None
+    second = service.reflect(service.project, str(root), idea)
+    assert second != first and len(prompts) == 2
+    assert 'Livrable A' not in prompts[-1] and 'Livrable B' in prompts[-1]
+    manifest = service._lire_manifeste(service.project)
+    assert not manifest['releve_omis'] and ids['Livrable B'] in manifest['releve']
+    assert service.reflect(service.project, str(root), idea) == second and len(prompts) == 2
+
+
+def test_reprise_does_not_cache_invalid_survey_reference_as_covered(desk):
+    root, prompts = desk.root, []
+    (root / 'TASKS.md').write_text('# Suivi\n- Point non établi\n', encoding='utf-8')
+    service = desk(Scripted('dev', frame=lambda c, p: prompts.append(p) or framing(
+        lots=[], method=['route | modifier | M999 ; R2 | Cible inexistante'])))
+    service.enable_history(str(root))
+    first = service.reflect(service.project, str(root), "Reprendre l'existant : chantiers.")
+    row = next(r for r in desk.store.framings(service.project) if r['id'] == first)
+    assert any('oubliée' in n for n in row['payload']['assumptions'])
+    assert service._lire_manifeste(service.project).get('releve_omis') == ['TASKS.md']
+    assert service.reprise_inchangee(service.project, str(root)) is None
+
+
+def test_mission_reference_preserves_exact_documentary_rule_and_its_budget(tmp_path):
+    desk = CoordinationService.__new__(CoordinationService)
+    words = 'La passerelle refuse toute connexion sans jeton et sans exception.'
+    rule = {'id': 'M91', 'phase': 'exigences', 'state': 'ouvert', 'text': 'Sécuriser la passerelle',
+            'enonces': [{'etat': 'reprise', 'cle': 'e1', 'texte': words, 'source': 'SECURITE.md', 'ligne': 4, 'section': 'Règles'}]}
+    routes = [{'id': f'M{n}', 'phase': 'route', 'state': 'ouvert',
+               'text': f'Sujet {n} ' + 'remplissage ' * 60} for n in range(1, 60)]
+    routes.append({'id': 'M90', 'phase': 'route', 'state': 'ouvert', 'text': 'Export tableur avec accents'})
+    items = [rule, *routes]
+    desk.method = lambda project_id, idea='', limit=None: {'items': items,
+            'text': method.as_text(items, [], idea=idea, limit=limit)}
+    _sans_lecons(desk, tmp_path)
+    text = desk._mission_reference('p', {'objective': 'Export tableur', 'lots': ['Garder les accents']})
+    assert words + ' [SECURITE.md:4]' in text
+    assert 'Export tableur avec accents' in text and 'non transmis' in text
+    assert len(text) <= method.MISSION_REFERENCE_MAX
+
+
+def test_preparing_mission_uses_current_documentary_context_not_old_exception(tmp_path):
+    import inspect
+    import exigences
+    desk = CoordinationService.__new__(CoordinationService)
+    old, = exigences.enonces('A.md', '## Origine\n\nLa sécurité exige la vérification.', 'exigences')
+    current, = exigences.enonces('A.md', '\n\n## Nouvelle rubrique\n\nLa sécurité exige la vérification.', 'exigences')
+    item = {'id': 'M1', 'phase': 'exigences', 'state': 'ouvert', 'text': 'Vérifier',
+            'enonces': [old | {'etat': 'reprise', 'sauf': 'Ancienne exception'}]}
+    desk.method = lambda *_a, **_kw: {'items': [item], 'text': 'Référentiel'}
+    desk._enonces = lambda *_: [current]
+    _sans_lecons(desk, tmp_path)
+    kwargs = {'root': 'repo'} if 'root' in inspect.signature(desk._mission_reference).parameters else {}
+    text = desk._mission_reference('p', {'objective': 'Vérifier', 'lots': []}, **kwargs)
+    assert f'La sécurité exige la vérification. [A.md:{current["ligne"]}]' in text
+    assert 'contexte documentaire modifié' in text and 'Ancienne exception' not in text
+
+
+def test_async_mission_wait_does_not_confuse_ci_slowness_with_a_business_failure():
+    from types import SimpleNamespace
+    class Thread:
+        def __init__(self, completion):
+            self.completion, self.waits, self.alive = completion, [], True
+        def join(self, seconds):
+            self.waits.append(seconds)
+            if seconds >= self.completion:
+                self.alive = False
+        def is_alive(self):
+            return self.alive
+
+    slow = Thread(61)
+    control = SimpleNamespace(stop=lambda: pytest.fail('A progressing mission must not be stopped early'))
+    service = SimpleNamespace(_active={'r': (slow, control)}, runs=SimpleNamespace(events=lambda _: []))
+    # Exercise the original synchronization policy on the reference copy.
+    attendre = globals().get('_attendre_mission')
+    if attendre is None:
+        slow.join(60)
+    else:
+        attendre(service, 'r')
+    assert not slow.is_alive()
+
+    never, stopped = Thread(float('inf')), []
+    service._active['r'] = (never, SimpleNamespace(stop=lambda: stopped.append('r')))
+    with pytest.raises(pytest.fail.Exception, match='Mission non terminée'):
+        attendre(service, 'r', timeout=1)
+    assert stopped == ['r'] and never.waits[-1] == 15

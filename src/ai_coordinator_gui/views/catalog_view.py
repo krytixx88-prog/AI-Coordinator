@@ -10,12 +10,13 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+from PySide6.QtWidgets import (QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QScrollArea, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..theme import PALETTE
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import chiffres, vider
+from ..widgets.facts import aide_pedagogique, chiffres, vider
+from ..widgets.flow import FlowLayout
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 from .scoping_view import sans_balises
@@ -43,8 +44,9 @@ def presence(tool: dict) -> str:
 
 def efficacite(tool: dict) -> str:
     """Ce qu'un essai réel a montré sur ce projet ; sans essai lisible, rien n'est démontré."""
+    from toolbox import trial_established
     essai = (tool["evaluation"] or {}).get("essai") or {}
-    if essai.get("findings") is None:
+    if not trial_established(essai):
         return "non démontrée sur ce projet"
     return (f"essai réussi, {essai['findings']} point(s) signalé(s), à vérifier" if essai["findings"]
             else "essai réussi, aucun point signalé : bénéfice surtout préventif")
@@ -83,26 +85,45 @@ class CatalogView(QWidget):
     def __init__(self, viewmodel=None) -> None:
         super().__init__()
         self._vm, self._runner = viewmodel, TaskRunner(self)
-        self._essayes: set = set()      # essais lancés seuls : une seule fois par outil et par ouverture
+        # Une lecture peut se terminer après un aller-retour entre deux projets.
+        # La portée de l'affichage et la génération doivent toutes deux correspondre.
+        self._scope = None
+        self._generation = 0
+        self._rendered_generation = None
+        self._essayes: set = set()      # essais lancés seuls : une seule fois par outil et par dossier
         self._presence = QTimer(self)   # une installation se finit dans sa fenêtre : la page le voit d'elle-même
         self._presence.setInterval(3000)
         self._presence.timeout.connect(self._guetter)
-        layout = QVBoxLayout(self)
+        # À petite hauteur, les widgets conservent leurs tailles lisibles ; la page défile
+        # au lieu de laisser la table, le conseil et les commandes se chevaucher.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        page_zone = QScrollArea()
+        page_zone.setWidgetResizable(True)
+        page_zone.setFrameShape(QScrollArea.Shape.NoFrame)
+        page_zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        canvas = QWidget()
+        layout = QVBoxLayout(canvas)
         layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(12)
+        page_zone.setWidget(canvas)
+        outer.addWidget(page_zone)
         title = QLabel("Outils")
         title.setProperty("role", "pageTitle")
         layout.addWidget(title)
-        intro = _label("Le coordinateur dit ce qui sert à ce projet et pourquoi ; vous décidez.")
-        intro.setToolTip("Un outil autorisé et présent est lancé quand une mission modifie des fichiers qu'il sait contrôler.")
-        layout.addWidget(intro)
+        self.intro = _label("Les autorisations concernent ce projet par défaut. Les choix globaux sont distincts et confirmés.")
+        self.intro.setToolTip("Une autorisation globale n'installe ni n'intègre l'outil au projet ; seules les missions concernées pourront l'utiliser.")
+        layout.addWidget(self.intro)
+        layout.addWidget(aide_pedagogique("Comprendre l’état d’un outil",
+                                        "Un outil pertinent n’est pas nécessairement installé ou autorisé. Les essais servent à prouver son utilité sur une copie de votre projet.",
+                                        ouverte=False))
         self.status = _label()
         layout.addLayout(beside(self.status, self._runner))
-        self.tree = _tree(["Outil", "Pour ce projet", "Votre décision", "Sur ce PC", "Rôle"], [170, 120, 110, 110])
+        self.tree = _tree(["Outil", "Pour ce projet", "Décision ici", "Sur ce PC", "Rôle"], [170, 120, 110, 110])
         self.tree.setMinimumHeight(136)               # plusieurs lignes, même dans la plus petite fenêtre
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        self.tree.currentItemChanged.connect(lambda *_: self._details())
+        self.tree.currentItemChanged.connect(self._selection_change)
         self.figures = QVBoxLayout()
         layout.addLayout(self.figures)
         layout.addWidget(self.tree, 3)
@@ -122,22 +143,23 @@ class CatalogView(QWidget):
         zone.setWidgetResizable(True)
         zone.setFrameShape(QScrollArea.Shape.NoFrame)
         zone.setWidget(self.details)
+        zone.setMinimumHeight(96)
         layout.addWidget(zone, 2)
 
         self.comment = QLineEdit()
         self.comment.setPlaceholderText("Commentaire facultatif, transmis au coordinateur avec votre décision")
         layout.addWidget(self.comment)
-        row = QHBoxLayout()
+        row = FlowLayout()
         self.buttons: dict[str, QPushButton] = {}
         for key, text, hint, action in (
                 ("evaluer", "Évaluer pour ce projet", "Lit les faits publics de l'outil et, s'il est présent, l'essaie sur une "
                  "copie du projet. Gratuit, sans IA ; votre projet n'est pas modifié.", self._evaluer),
                 ("installer", "Installer", "Installe la version officielle à part du projet, après votre confirmation.", self._installer),
-                ("valide", "Autoriser", "Le coordinateur pourra utiliser cet outil dans vos missions. N'installe rien.",
+                ("valide", "Autoriser pour ce projet", "Le coordinateur pourra utiliser cet outil dans les missions de ce projet seulement. N’installe ni n’intègre rien.",
                  lambda: self._decide("valide")),
-                ("rejete", "Refuser", "L'outil ne sera ni proposé ni ajouté. Vous pourrez revenir sur ce choix.",
+                ("rejete", "Refuser pour ce projet", "Bloque l’utilisation dans ce projet, même si une autorisation globale existe.",
                  lambda: self._decide("rejete")),
-                ("candidat", "Reconsidérer", "Lève votre refus : le coordinateur pourra de nouveau proposer cet outil.",
+                ("candidat", "Reconsidérer ici", "Suspend la décision pour ce projet, sans autorisation automatique ni modification des choix globaux.",
                  lambda: self._decide("candidat")),
                 ("integrer", "Intégrer au projet", "Prépare une demande que vous relisez avant l'envoi. "
                  "La modification passe ensuite par une mission.", self._integrer)):
@@ -146,8 +168,19 @@ class CatalogView(QWidget):
             button.clicked.connect(lambda _checked=False, act=action: act())
             row.addWidget(button)
             self.buttons[key] = button
-        row.addStretch()
         layout.addLayout(row)
+        self.global_choices = DisclosureRow("Décisions globales · tous les projets")
+        global_row = FlowLayout()
+        self.global_buttons = {}
+        for decision, caption in (("valide", "Autoriser globalement"), ("rejete", "Refuser globalement"),
+                                  ("candidat", "Reconsidérer globalement")):
+            button = QPushButton(caption)
+            button.setToolTip("S'applique à tous les projets, sauf restriction locale. Confirmation explicite requise.")
+            button.clicked.connect(lambda _checked=False, d=decision: self._decide(d, global_scope=True))
+            global_row.addWidget(button)
+            self.global_buttons[decision] = button
+        self.global_choices.body_layout.addLayout(global_row)
+        layout.addWidget(self.global_choices)
 
         self.diagnostic = DisclosureRow("Diagnostic avancé")
         self.watch_btn = QPushButton("Relire les informations publiques")
@@ -160,6 +193,9 @@ class CatalogView(QWidget):
         self.raw.setMaximumHeight(200)
         self.diagnostic.body_layout.addWidget(self.raw)
         layout.addWidget(self.diagnostic)
+        self.unneeded.hide()
+        self.status.setText("Choisissez un projet pour voir les outils qui lui conviennent.")
+        self._details()
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
@@ -170,16 +206,56 @@ class CatalogView(QWidget):
         super().hideEvent(event)
         self._presence.stop()
 
+    def _synchroniser(self) -> bool:
+        """Révoque immédiatement les lignes et actions d'un autre projet ou dossier."""
+        service = self._vm.coordination if self._vm else None
+        project = self._vm.get_active_project() if service is not None else None
+        scope = (id(service), project.project_id, project.root_path) if project else None
+        name = (getattr(project, "name", None) or project.project_id) if project else None
+        intro = ((f"Projet : {name}. " if name else "") +
+                 "Les autorisations concernent ce projet par défaut. Les choix globaux sont distincts et confirmés.")
+        if self.intro.text() != intro:
+            self.intro.setText(intro)
+        if scope == self._scope:
+            return False
+        self._scope = scope
+        self._generation += 1
+        self._vider_portee()
+        self.status.setText("Lecture des outils…" if scope else
+                            "Choisissez un projet pour voir les outils qui lui conviennent.")
+        return True
+
+    def _vider_portee(self) -> None:
+        self._rendered_generation = None
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        self.tree.blockSignals(False)
+        vider(self.figures)
+        self.unneeded.hide()
+        self.comment.clear()
+        self.raw.clear()
+        self._all = False
+        self._details()
+
     def _guetter(self) -> None:
         """Un outil arrivé ou retiré depuis la lecture : la page se relit, sans qu'on le lui demande."""
+        changed = self._synchroniser()
+        if self._scope is None or self._runner.busy():
+            return
+        if changed:
+            self.refresh()
+            return
+        if self._rendered_generation != self._generation:
+            return
         place = self._place()
-        if place is None or self._runner.busy():
+        if place is None:
             return
         tools = [self.tree.topLevelItem(i).data(0, DATA) for i in range(self.tree.topLevelItemCount())]
         if any(t["installable"] and self._vm.coordination.tool_there(place[1], t["url"]) != t["present"] for t in tools):
             self.refresh()
 
     def shutdown(self) -> bool:
+        self._presence.stop()
         return self._runner.shutdown()
 
     def _place(self) -> tuple[str, str] | None:
@@ -187,15 +263,13 @@ class CatalogView(QWidget):
         return (self._vm.coordination_project_id(project.project_id), project.root_path) if project else None
 
     def refresh(self) -> None:
-        if not self.isVisible() or self._runner.busy():
+        # Même caché, le catalogue doit oublier la portée précédente dès le changement.
+        self._synchroniser()
+        if not self.isVisible() or self._runner.busy() or self._scope is None:
             return
         place = self._place()
-        if place is None:
-            self.tree.clear()
-            self._details()
-            self.status.setText("Choisissez un projet pour voir les outils qui lui conviennent.")
-            return
-        self._lancer("" if self.tree.topLevelItemCount() else "Lecture des outils…", self._lire(place), self._montrer)
+        if place is not None:
+            self._lancer("Lecture des outils…", self._lire(place), self._montrer, self._generation)
 
     def _lire(self, place, before=None):
         """Lecture hors de l'interface ; ``before`` est l'action à faire d'abord."""
@@ -208,21 +282,44 @@ class CatalogView(QWidget):
             return service.tool_choices(*place), catalogue.derniere_collecte(), seen, note
         return work
 
-    def _lancer(self, activity: str, work, done) -> None:
-        def failed(message: str) -> None:
-            self.status.setText(message)
-            self._details()
+    def _lancer(self, activity: str, work, done, generation: int) -> bool:
+        self._synchroniser()
+        if generation != self._generation or self._scope is None:
+            self.refresh()
+            return False
 
-        if self._runner.start(work, done, failed):
-            if activity:
-                self.status.setText(activity)
-            for button in (*self.buttons.values(), self.watch_btn):
-                button.setEnabled(False)
+        def current() -> bool:
+            self._synchroniser()
+            if generation == self._generation:
+                return True
+            # Le worker a éventuellement terminé un travail légitime sur A :
+            # conserver son résultat dans le service, sans l'afficher dans B.
+            self.refresh()
+            return False
+
+        def finished(result) -> None:
+            if current():
+                done(result)
+
+        def failed(message: str) -> None:
+            if current():
+                # Une action a pu être enregistrée avant l'échec de sa relecture.
+                # Ne réactive pas des choix tirés des anciennes données.
+                self._vider_portee()
+                self.status.setText(message)
+
+        if not self._runner.start(work, finished, failed):
+            return False
+        if activity:
+            self.status.setText(activity)
+        self._details()
+        return True
 
     def _montrer(self, result: object) -> None:
         from veille import resume
 
         tools, report, seen, note = result
+        self._rendered_generation = self._generation
         kept = (self._current() or {}).get("url")
         tools.sort(key=lambda t: (ORDER.index(t["pertinence"]), t["nom"].lower()))
         self.tree.blockSignals(True)
@@ -230,11 +327,12 @@ class CatalogView(QWidget):
         for tool in tools:
             row = QTreeWidgetItem([
                 tool["nom"], place(tool),
-                DECISIONS[tool["decision_utilisateur"]] + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
+                DECISIONS[tool["decision_utilisateur"]] + {"globale": " · global", "projet": " · ici"}.get(tool.get("portee_decision"), "") + (" · à revoir" if tool["change"] and tool["decision_utilisateur"] == "rejete" else ""),
                 presence(tool), sans_balises(tool["usage"] or "")])
             row.setData(0, DATA, tool)
             row.setToolTip(1, sans_balises(tool["analyse"] or ""))
             row.setToolTip(4, sans_balises(tool["usage"] or ""))
+            row.setToolTip(2, row.text(2))
             for column, tone in ((1, PERTINENCE.get(tool["pertinence"])), (3, "status_ok" if tool["present"] else "text_muted")):
                 row.setForeground(column, QColor(PALETTE[tone or "text_muted"]))
             self.tree.addTopLevelItem(row)
@@ -251,28 +349,37 @@ class CatalogView(QWidget):
         if self.tree.currentItem() is None and tools:
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self.tree.blockSignals(False)
+        if kept != (self._current() or {}).get("url"):
+            self.comment.clear()
         when = datetime.fromisoformat(seen).astimezone().strftime("%d/%m/%Y") if seen else None
         self.status.setText(note or (f"Informations publiques lues le {when}, relues chaque semaine."
                                      if when else "Informations publiques pas encore lues."))
         self.raw.setPlainText(resume(report["resume"]) if report else "Aucune veille enregistrée.")
         self._details()
-        QTimer.singleShot(0, self._essayer_seul)
+        generation = self._generation
+        QTimer.singleShot(0, lambda: self._essayer_seul(generation))
 
-    def _essayer_seul(self) -> None:
-        """L'essai d'un outil présent et jamais essayé part de lui-même : gratuit, sans IA, sur une copie."""
-        place = self._place()
-        if place is None or not self.isVisible() or self._runner.busy():
+    def _essayer_seul(self, generation: int | None = None) -> None:
+        """L'essai automatique se rattache à la portée effectivement relue."""
+        self._synchroniser()
+        if (generation is not None and generation != self._generation
+                or not self._action_disponible()):
             return
+        place = self._place()
+        if place is None:
+            return
+        service = self._vm.coordination
         tools = [self.tree.topLevelItem(i).data(0, DATA) for i in range(self.tree.topLevelItemCount())]
-        tool = self._vm.coordination.a_essayer([t for t in tools if (place[0], t["url"]) not in self._essayes])
+        tool = service.a_essayer([t for t in tools if (self._scope, t["url"]) not in self._essayes])
         if tool is None:
             return
-        self._essayes.add((place[0], tool["url"]))
+        key = self._scope, tool["url"]
 
         def work() -> str:
-            self._vm.coordination.evaluate_tool(*place, tool["url"])
+            service.evaluate_tool(*place, tool["url"])
             return f"{tool['nom']} est présent : il vient d'être essayé sur une copie du projet."
-        self._agir(f"{tool['nom']} est présent : essai sur une copie du projet…", work)
+        if self._agir(f"{tool['nom']} est présent : essai sur une copie du projet…", work, place, self._generation):
+            self._essayes.add(key)
 
     def _unneeded(self) -> None:
         count = sum(self.tree.topLevelItem(i).data(0, DATA)["pertinence"] == "non nécessaire" for i in range(self.tree.topLevelItemCount()))
@@ -280,6 +387,9 @@ class CatalogView(QWidget):
         self.unneeded.setText(f"{'Masquer' if self._all else 'Afficher'} les outils non nécessaires ({count})")
 
     def _basculer(self) -> None:
+        if self._synchroniser():
+            self.refresh()
+            return
         self._all = not self._all
         for index in range(self.tree.topLevelItemCount()):
             row = self.tree.topLevelItem(index)
@@ -290,20 +400,37 @@ class CatalogView(QWidget):
         row = self.tree.currentItem()
         return row.data(0, DATA) if row else None
 
+    def _selection_change(self, current, previous) -> None:
+        def url(item):
+            return item.data(0, DATA)["url"] if item else None
+        if url(current) != url(previous):
+            self.comment.clear()
+        self._details()
+
     def _details(self) -> None:
         tool = self._current()
-        self.watch_btn.setEnabled(True)
+        ready = self._action_disponible()
+        self.watch_btn.setEnabled(self._scope is not None and not self._runner.busy())
         decision = tool["decision_utilisateur"] if tool else ""
         study = tool["evaluation"] if tool else None
-        shown = {"evaluer": bool(tool) and not tool.get("automatique"), "installer": bool(tool and tool["installable"] and not tool["present"]
+        local = tool.get("decision_projet") if tool else None
+        glob = tool.get("decision_globale", "candidat") if tool else None
+        shown = {"evaluer": bool(tool) and not tool.get("automatique") and decision != "rejete", "installer": bool(tool and tool["installable"] and not tool["present"]
                                                          and decision != "rejete" and tool["pertinence"] != "non nécessaire"),
-                 "valide": decision in ("candidat", "evalue"), "rejete": bool(tool) and decision != "rejete",
-                 "candidat": decision == "rejete",
+                 "valide": bool(tool) and glob != "rejete" and decision in ("candidat", "evalue"),
+                 "rejete": bool(tool) and local != "rejete" and glob != "rejete",
+                 "candidat": bool(tool) and glob != "rejete" and (local in ("valide", "rejete") or decision == "valide"),
                  "integrer": bool(study and decision != "rejete" and tool["pertinence"] in ("pertinent", "à évaluer"))}
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
-            button.setEnabled(True)
+            button.setEnabled(ready and shown[key])
+        self.global_choices.setVisible(bool(tool))
+        global_visible = {"valide": glob in ("candidat", "evalue"), "rejete": glob != "rejete", "candidat": glob in ("valide", "rejete")}
+        for key, button in self.global_buttons.items():
+            button.setVisible(bool(tool) and global_visible[key])
+            button.setEnabled(ready and bool(tool) and global_visible[key])
         self.comment.setVisible(bool(tool))
+        self.comment.setEnabled(ready)
         if tool is None:
             self.details.setText("")
             self.advice.setText("")
@@ -311,11 +438,20 @@ class CatalogView(QWidget):
         self.advice.setText(f"{tool['nom']} · {sans_balises(conseil(tool))}")
         seen, lines = tool["veille"], [f"{place(tool)}. {sans_balises(tool['analyse'] or '')}", *([] if tool.get("automatique") else [f"Efficacité : {efficacite(tool)}."])]
         if study:
-            lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", sans_balises(study["texte"] or "")]
+            from toolbox import trial_established
+            trial = study.get("essai")
+            explanation = study["texte"] or ""
+            if trial and not trial_established(trial):
+                explanation = ("Essai non concluant ou preuve antérieure non établie : réévaluer si nécessaire. "
+                               + (trial.get("raison") or ""))
+            lines += ["", f"Évaluation du {datetime.fromtimestamp(study['at']).strftime('%d/%m/%Y')}", sans_balises(explanation)]
             lines += [f"{CRITERIA.get(key, key)} : {sans_balises(value['justification'] or '')}" for key, value in study["criteres"].items()]
         if tool["change"]:
             lines += ["", "Depuis votre décision : " + sans_balises(" ; ".join(tool["change"])) + "."]
-        lines += ["", f"Votre décision : {DECISIONS[decision].lower()}" + (f" ({tool['raison']})" if decision in ("valide", "rejete") and tool["raison"] else ""),
+        scope = {"globale": "globale", "projet": "projet", "aucune": "aucune décision"}.get(tool.get("portee_decision"), "aucune décision")
+        lines += ["", f"Décision effective ici : {DECISIONS[decision].lower()} ({scope})" + (f" ({tool['raison']})" if tool.get("raison") else ""),
+                  f"Choix de ce projet : {DECISIONS[local].lower() if local else 'aucun choix spécifique'}" + (f" ({tool['raison_projet']})" if tool.get("raison_projet") else ""),
+                  f"Choix global (tous les projets) : {DECISIONS[glob].lower()}" + (f" ({tool['raison_globale']})" if tool.get("raison_globale") else ""),
                   f"Sur ce PC : {'présent' if tool['present'] else 'absent'}" + (f", version {tool['version_installee']}" if tool["version_installee"] else "")
                   + (f" · version publiée : {seen['version_observee']}" if seen.get("version_observee") else ""),
                   " · ".join(f"{name} : {value}" for name, value in (
@@ -323,21 +459,38 @@ class CatalogView(QWidget):
                   tool["url"]]
         self.details.setText("\n".join(lines).replace("\n\n\n", "\n\n"))
 
-    def _agir(self, activity: str, before) -> None:
+    def _action_disponible(self) -> bool:
+        return (self.isVisible() and self._scope is not None
+                and self._rendered_generation == self._generation and not self._runner.busy())
+
+    def _selection(self):
+        if self._synchroniser():
+            self.refresh()
+        if not self._action_disponible():
+            return None
+        tool = self._current()
         place = self._place()
-        if place is not None:
-            self._lancer(activity, self._lire(place, before), self._montrer)
+        return (tool, place, self._generation, self._vm.coordination) if tool and place else None
+
+    def _agir(self, activity: str, before, place, generation: int) -> bool:
+        return self._lancer(activity, self._lire(place, before), self._montrer, generation)
 
     def _evaluer(self) -> None:
-        tool, place = self._current(), self._place()
+        selected = self._selection()
+        if selected is None or not self.buttons["evaluer"].isEnabled():
+            return
+        tool, place, generation, service = selected
 
         def work() -> str:
-            self._vm.coordination.evaluate_tool(*place, tool["url"])
+            service.evaluate_tool(*place, tool["url"])
             return f"{tool['nom']} : évaluation terminée."
-        self._agir(f"Évaluation de {tool['nom']} sur une copie du projet…", work)
+        self._agir(f"Évaluation de {tool['nom']} sur une copie du projet…", work, place, generation)
 
     def _installer(self) -> None:
-        tool, (project, root) = self._current(), self._place()
+        selected = self._selection()
+        if selected is None or not self.buttons["installer"].isEnabled():
+            return
+        tool, (project, root), generation, service = selected
         kind, what = tool["installable"]
         how = (f"Le paquet officiel « {what} » sera téléchargé depuis PyPI, dans un dossier réservé à AI Coordinator. "
                "Votre projet n'est pas modifié." if kind == "pip" else
@@ -345,29 +498,59 @@ class CatalogView(QWidget):
         if QMessageBox.question(self, f"Installer {tool['nom']}", how + "\n\nIl sera ensuite essayé, sans IA, sur une copie du projet." + "\n\nInstaller cet outil ne l'autorise pas dans vos "
                                 "missions : ce choix reste séparé.\n\nInstaller ?") != QMessageBox.StandardButton.Yes:
             return
+        # Une boîte modale peut traiter des signaux Qt de changement de projet.
+        self._synchroniser()
+        if generation != self._generation or not self._action_disponible():
+            self.refresh()
+            return
 
         def work() -> str:
-            got = self._vm.coordination.install_tool(root, tool["url"])
+            got = service.install_tool(root, tool["url"], project_id=project)
             if not got:
                 return "Suivez l'installation dans sa fenêtre. Cette page se mettra à jour d'elle-même."
-            self._vm.coordination.evaluate_tool(project, root, tool["url"])
+            service.evaluate_tool(project, root, tool["url"])
             return f"{tool['nom']} {got} est installé, répond et vient d'être essayé sur une copie du projet."
-        self._agir(f"Installation puis essai de {tool['nom']}…", work)
+        self._agir(f"Installation puis essai de {tool['nom']}…", work, (project, root), generation)
 
-    def _decide(self, decision: str) -> None:
-        tool, (project, root), words = self._current(), self._place(), self.comment.text().strip()
-        self.comment.clear()
-
+    def _decide(self, decision: str, *, global_scope: bool = False) -> None:
+        selected = self._selection()
+        buttons = self.global_buttons if global_scope else self.buttons
+        if selected is None or decision not in ("valide", "rejete", "candidat") or not buttons[decision].isEnabled():
+            return
+        tool, (project, root), generation, service = selected
+        words = self.comment.text().strip()
+        if global_scope:
+            effect = {"valide": "Autorise cet outil dans tous les projets, présents et futurs, sauf décisions locales restrictives. Rien n'est installé ou intégré.",
+                      "rejete": "Bloque cet outil dans tous les projets, même ceux qui l'avaient autorisé.",
+                      "candidat": "Retire la décision globale. Les choix locaux explicites restent applicables ; aucune nouvelle autorisation n'est donnée."}[decision]
+            if QMessageBox.question(self, f"Décision globale : {tool['nom']}", effect + "\n\nConfirmer pour tous les projets ?") != QMessageBox.StandardButton.Yes:
+                return
+            self._synchroniser()
+            if generation != self._generation or not self._action_disponible():
+                self.refresh()
+                return
         def work() -> str:
-            self._vm.coordination.decide_tool(project, tool["url"], decision, words, root)
+            service.decide_tool(project, tool["url"], decision, words, root, **({"global_scope": True} if global_scope else {}))
             return ""
-        self._agir("", work)
+        if self._agir("", work, (project, root), generation):
+            self.comment.clear()
 
     def _integrer(self) -> None:
-        self.request_prepared.emit(self._vm.coordination.integration_request(self._current()))
+        selected = self._selection()
+        if selected is not None and self.buttons["integrer"].isEnabled():
+            tool, _place, _generation, service = selected
+            self.request_prepared.emit(service.integration_request(tool))
 
     def _veille(self) -> None:
+        self._synchroniser()
+        if self._scope is None or self._runner.busy() or not self.isVisible():
+            return
+        place = self._place()
+        if place is None:
+            return
+        service = self._vm.coordination
+
         def work() -> str:
-            missing = len(self._vm.coordination.watch_tools()["erreurs"])
+            missing = len(service.watch_tools()["erreurs"])
             return "Informations publiques relues." + (f" {missing} source(s) sans réponse, laissée(s) inconnue(s)." if missing else "")
-        self._agir("Lecture des informations publiques…", work)
+        self._agir("Lecture des informations publiques…", work, place, self._generation)

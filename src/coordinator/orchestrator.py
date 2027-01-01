@@ -8,7 +8,6 @@ observed fact; the run can be suspended, resumed or stopped at any time.
 from __future__ import annotations
 
 import ast
-import difflib
 import functools
 import hashlib
 import json
@@ -204,13 +203,14 @@ fix : true seulement pour un défaut prouvé, introduit ou déplacé par ce trav
 correction est locale, sans risque et dans le périmètre ; il sera corrigé une fois avant livraison.
 resumes : comptes rendus des agents. Reprends dans issues chaque défaut ou contradiction qu'ils
 signalent sans l'avoir réglé, avec les passages et la preuve qui les départage si elle existe.
-criteria : reprends chaque critère ; `unverified` si seule une exécution réelle
+criteria : reprends le texte exact de chaque critère du cadrage, une fois chacun, sans en ajouter ;
+`unverified` si seule une exécution réelle
 pourrait le prouver et que les tests fournis ne la montrent pas ; `contradictory` si la valeur ou l'exemple
 écrit dans le critère est faux ou contredit une exigence validée que le travail respecte : refais le calcul
 et donne-le dans evidence ; ce n'est pas un défaut du travail. referentiel : décisions durables
 du projet ; une contradiction introduite par ce travail est un défaut. tests_apres : deja_avant
 échouaient déjà sur la version d'origine, instables réussissent seuls ; ce ne sont pas des défauts de
-ce travail, sauf preuve contraire dans le code ; non_verifies, bloqués par l'enceinte dès l'origine, ne sont ni réussis ni antérieurs. nature : `code` (échec nouveau), `environnement` ou `anterieur` (mêmes échecs
+ce travail, sauf preuve contraire dans le code ; non_verifies, bloqués par l'enceinte dès l'origine, ne sont ni réussis ni antérieurs ; origine_non_verifiee indique une comparaison d'origine non établie, jamais un défaut nouveau prouvé. nature : `code` (échec nouveau), `environnement` ou `anterieur` (mêmes échecs
 sur l'origine), `non_execute` (rien n'a été prouvé), `a_etablir`. Un critère qui demande la réussite de tests dont les seuls
 échecs sont deja_avant est `unverified`, pas `unmet` : aucune correction ne peut le prouver ici."""
 
@@ -267,7 +267,73 @@ def failed_tests(output):
     return sorted(set(names)) if names and len(names) == expected else None
 
 
-def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, box=None, root=None):
+def isolated_passes(result, selected):
+    """Exact selected pytest cases proven to have passed, or None without a complete result.
+
+    A test missing from the list of failures might have been skipped, not
+    collected, blocked or left unexecuted. Counters and identities must agree.
+    """
+    status, wanted = result.get('status'), set(selected)
+    if (status not in ('passed', 'failed') or not wanted or len(wanted) != len(selected)
+            or any(not isinstance(n, str) or '::' not in n for n in selected)
+            or result.get('enceinte') or result.get('droits') or result.get('incomplet')
+            or collected_only(result)):
+        return None
+    if result.get('code') is not None and result['code'] != (0 if status == 'passed' else 1):
+        return None
+    totals = TOTAL.findall(result.get('output') or '')
+    if not totals:
+        return None
+    counts = {}
+    for part in totals[-1].split(', '):
+        match = re.fullmatch(r'(\d+) (\w+)', part.strip())
+        if not match:
+            return None
+        name = match[2].rstrip('s')
+        if name in counts:
+            return None
+        counts[name] = int(match[1])
+    if any(n for k, n in counts.items() if k not in ('passed', 'failed', 'warning')):
+        return None
+    failed = result.get('failed') or []
+    if not isinstance(failed, (list, tuple)) or any(not isinstance(n, str) for n in failed):
+        return None
+    names = set(failed)
+    if (len(names) != len(failed) or not names <= wanted or counts.get('failed', 0) != len(names)
+            or counts.get('passed', 0) + len(names) != len(wanted) or bool(names) != (status == 'failed')):
+        return None
+    return wanted - names
+
+
+def _named_test_files(argv):
+    if not _app_pytest(argv) or SAME_ROOT not in argv:
+        return []
+    files = list(argv[argv.index(SAME_ROOT) + 1:])
+    return files if len(set(files)) == len(files) else []
+
+
+def _serial_file_states(result, files):
+    """Only explicit pytest identities count: a quiet summary alone cannot prove every named file."""
+    output = result.get('output') or ''
+    passed = re.findall(r'^PASSED ([^\r\n]+)\r?$', output, re.M)
+    failed = result.get('failed') or []
+    if not isinstance(failed, (list, tuple)) or any(not isinstance(n, str) for n in failed):
+        return None
+    ids = [*passed, *failed]
+    if not ids or not all('::' in n and n.split('::')[0] in files for n in ids):
+        return None
+    proven = isolated_passes(result, ids)
+    if proven is None or proven != set(passed):
+        return None
+    states = {}
+    for node in ids:
+        counts = states.setdefault(node.split('::')[0], {})
+        state = 'passed' if node in proven else 'failed'
+        counts[state] = counts.get(state, 0) + 1
+    return {'essais': len(ids), 'etats': states} if set(states) == set(files) else None
+
+
+def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, box=None, root=None, guard=None):
     """Run approved commands on a throwaway copy, confined by Windows itself: the code they start may come from an AI.
 
     ``planned`` pairs each argv with a catalogue tool or None; ``box`` is an enclosure already open on this folder.
@@ -275,7 +341,7 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
     if box is None:
         try:
             with Enclosure(folder, root) as own:
-                return run_commands(folder, planned, stop_event, watch, limit, own)
+                return run_commands(folder, planned, stop_event, watch, limit, own, guard=guard) if guard else run_commands(folder, planned, stop_event, watch, limit, own)
         except NoWalls as exc:
             return [not_run(argv, tool, exc) for argv, tool in planned]
     results = []
@@ -289,8 +355,14 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             seen = re.findall(rb'\[\s*(\d+)%\]', chunk)
             watch(f'{doing} : {seen[-1].decode()} % des tests passés en revue' if seen else None)
 
+        # Report passed identities as well, without another collection or execution.
+        files = _named_test_files(argv) if not tool else []
+        actual = [*argv[:argv.index(SAME_ROOT)], '-rpfEsxX', *argv[argv.index(SAME_ROOT):]] if files else argv
+
         def launch(**how):
-            real, env = box.command(argv, **how)
+            if guard:
+                guard(argv, tool)  # just before each process, including a retry after the enclosure opened
+            real, env = box.command(actual, **how)
             done = run_allowlisted_command(
                 CommandSpec(id=f'verification-{index + 1}', argv=tuple(real), timeout_s=limit, env_extra=tuple(env.items())),
                 repo_path=box.copy, stop_event=stop_event, max_output_bytes=400_000, on_output=heard if watch else None,
@@ -310,10 +382,13 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
             continue
         output = '\n'.join(filter(None, (done.stdout_tail, done.stderr_tail))) or done.error or ''
         names = failed_tests(output) if done.status == 'failed' else None
-        results.append({'command': ' '.join(argv), 'argv': argv, 'status': done.status, 'code': done.returncode,
-                        'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
-                        **({'tool': tool} if tool else {}), **({'failed': names} if names else {}),
-                        **({'droits': True} if done.status != 'passed' and WALL.search(output) else {})})
+        result = {'command': ' '.join(argv), 'argv': argv, 'status': done.status, 'code': done.returncode,
+                  'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
+                  **({'tool': tool} if tool else {}), **({'failed': names} if names else {}),
+                  **({'droits': True} if done.status != 'passed' and WALL.search(output) else {})}
+        if files and (proof := _serial_file_states({**result, 'output': output}, files)):
+            result['etats_fichiers'] = proof
+        results.append(result)
     return results
 
 
@@ -364,7 +439,7 @@ def not_run(argv, tool, why):
 
 def brief_results(results):
     """The same results without the rows of dots, nor the bookkeeping of reuse: they teach a reader nothing and cost quota."""
-    return results and [{**{k: v for k, v in r.items() if k not in ('charges', 'preuves', 'empreinte')},
+    return results and [{**{k: v for k, v in r.items() if k not in ('charges', 'preuves', 'empreinte', 'etats_fichiers')},
                          'output': re.sub(r'(?m)^[.sxXFE]+ *(\[ *\d+%\])?\r?\n', '', r.get('output', ''))} for r in results]
 
 
@@ -398,8 +473,9 @@ def slower(result):
     """Stopped by the limit while the original version passes in less than half of it: the only demonstrated gap."""
     origin = result.get('origine') or {}
     took = origin.get('duration_s')
-    return (timed_out(result) and origin.get('status') == 'passed' and isinstance(took, (int, float))
-            and took < TEST_TIMEOUT_S / 2)
+    return (timed_out(result) and not result.get('incomplet') and origin.get('status') == 'passed'
+            and origin.get('reussite_prouvee') is True and type(took) in (int, float)
+            and 0 <= took < TEST_TIMEOUT_S / 2)
 
 
 def cut_text(result):
@@ -407,6 +483,28 @@ def cut_text(result):
     if slower(result):
         return f'arrêtée après {minutes()} avant la fin, alors que la version d’origine réussit en {result["origine"]["duration_s"]:.0f} s'
     return f'arrêtée après {minutes()} avant la fin, cause non établie, aucun test en échec constaté'
+
+
+def incomplete_text(result):
+    """Missing or foreign test results cannot establish coverage of the planned suite."""
+    if result.get('incomplet'):
+        detail = result['incomplet']
+        parts = []
+        if isinstance(detail, dict):
+            for key, phrase in (('manquants', 'essai(s) au résultat manquant'), ('etrangers', 'résultat(s) étranger(s)')):
+                count = detail.get(key)
+                if type(count) is int and count > 0:
+                    parts.append(f'{count} {phrase}')
+        return ', '.join(parts) or 'couverture individuelle non établie'
+    if result.get('status') == 'passed' and not verification_finished(result):
+        if result.get('enceinte'):
+            return 'isolation impossible, exécution non attestée'
+        if collected_only(result):
+            return 'collecte uniquement, tests non exécutés'
+        if result.get('droits'):
+            return 'accès nécessaire indisponible'
+        return 'résultat déclaré réussi, preuve contradictoire ou non établie'
+    return cut_text(result)
 
 
 def collected_only(result):
@@ -418,6 +516,15 @@ def launched(result):
     """A collection or a launch error is not a test execution."""
     return (not result.get('enceinte') and not collected_only(result)
             and (result.get('status') in ('passed', 'failed', 'timeout') or result.get('code') is not None))
+
+
+def verification_finished(result):
+    """An explicit incomplete or unverified check never establishes success."""
+    return (result.get('status') in ('passed', 'failed')
+            and not any(result.get(key) for key in ('incomplet', 'enceinte', 'droits', 'non_verifies', 'origine_non_verifiee', 'comparaison_non_verifiee'))
+            and not collected_only(result) and result.get('nature') != 'non_execute'
+            and (result.get('code') is None or type(result.get('code')) is int
+                 and (result.get('code') == 0) == (result.get('status') == 'passed')))
 
 
 def actual_command(result):
@@ -432,6 +539,8 @@ def actual_command(result):
 
 def _outcome(result):
     status = result['status']
+    if result.get('incomplet'):
+        return 'vérification incomplète'
     if result.get('enceinte') or status == 'error' and result.get('code') is None:
         return 'non lancée (isolation impossible)' if result.get('enceinte') else 'lancement impossible'
     if status == 'timeout':
@@ -445,6 +554,8 @@ def _outcome(result):
             return 'échec de la collecte préalable, tests non exécutés'
         count = result.get('collected')
         return 'collecte préalable uniquement, tests non exécutés' + (f' ({count} trouvés)' if count else '')
+    if status == 'passed' and not verification_finished(result):
+        return 'vérification incomplète'
     return {'passed': 'réussi', 'failed': 'échec'}.get(status, 'sans conclusion')
 
 
@@ -458,8 +569,8 @@ def outcome_text(results):
         if grouped:
             lines.append(f'  En {grouped.get("nombre")} groupes parallèles : {grouped.get("essais")} essais collectés, '
                          f'durée murale {grouped.get("duree_murale") or 0:.0f} s')
-        if isinstance(r.get('incomplet'), dict):
-            lines.append(f'  Vérification incomplète : {r["incomplet"].get("manquants")} essai(s) collecté(s) sans résultat')
+        if r.get('incomplet'):
+            lines.append('  Vérification incomplète : ' + incomplete_text(r))
         if isinstance(r.get('conserves'), dict) and r['conserves']:
             versions = {}
             for name, version in sorted(r['conserves'].items()):
@@ -470,13 +581,15 @@ def outcome_text(results):
         lines.extend(r.get('comparaisons', []))
         if r.get('droits'):
             lines.append('  Demande un accès que les commandes d’une mission n’ont pas (réseau ou fichiers extérieurs)')
-        if r.get('nature') == 'non_execute' and r['status'] == 'failed':
+        if r.get('nature') == 'non_execute' and r['status'] == 'failed' and not r.get('incomplet'):
             lines.append('  Aucun test exécuté : arrêt dès le chargement, rien n’est prouvé')
         if 'incident' in r:
             lines.append('  A échoué une première fois, puis réussi sans changement')
         for key, words in KNOWN_FAILURES.items():
             if r.get(key):
-                if key == 'instables' and grouped:
+                if r.get('incomplet'):
+                    words = 'Constats partiels, comparaison non établie'
+                elif key == 'instables' and grouped:
                     words = 'Échouent en groupes parallèles mais réussissent relancés seuls'
                 lines.append(f'  {words} : {", ".join(r[key][:20])}')
     return '\n'.join(lines)
@@ -485,7 +598,8 @@ def outcome_text(results):
 # How each failed test was told apart, by running it again on the original version then alone.
 KNOWN_FAILURES = {'nouveaux': 'Nouveaux échecs', 'deja_avant': 'Échouaient déjà avant la mission',
                   'instables': 'Échouent en série mais réussissent seuls',
-                  'non_verifies': 'Non vérifiés, bloqués par l’enceinte dès la version d’origine'}
+                  'non_verifies': 'Non vérifiés, bloqués par l’enceinte dès la version d’origine',
+                  'origine_non_verifiee': 'Comparaison avec la version d’origine non établie'}
 
 
 def tokens_read(usage):
@@ -739,7 +853,14 @@ def detect_commands(root):
 
 def works(result):
     """The command itself runs: tests that fail by name are the project's business."""
-    return result['status'] in ('passed', 'ready') or bool(result.get('failed'))
+    if result.get('enceinte') or result.get('incomplet') or result.get('nature') == 'non_execute':
+        return False
+    if result['status'] == 'ready':
+        return (not result.get('droits') and not result.get('failed')
+                and (result.get('code') is None or type(result.get('code')) is int and result['code'] == 0))
+    if result['status'] == 'passed':
+        return verification_finished(result) and not result.get('failed')
+    return result['status'] == 'failed' and bool(result.get('failed'))
 
 
 def usable(root, commands, one, swap=True, select=None):
@@ -754,11 +875,21 @@ def usable(root, commands, one, swap=True, select=None):
         result = one(words)
         result.update(command=' '.join(argv), argv=words)
         if result['status'] == 'passed':
-            found = re.search(r'(\d+)(?:/\d+)? tests? collected', result['output'])
-            # The tests this version loads, when the kept output lists them all: a later failure of another one was not there.
-            loaded = groupes.collected_ids(result['output'])
-            result.update(status='ready', collected=int(found.group(1)) if found else 0, output=result['output'][-300:],
-                          **({'charges': loaded} if loaded else {}))
+            found = re.search(r'(\d+)(?:/\d+)? tests? collected', result.get('output') or '')
+            ready = (not any(result.get(key) for key in ('incomplet', 'enceinte', 'droits', 'failed'))
+                     and result.get('nature') != 'non_execute'
+                     and not re.search(r'errors? during collection', result.get('output') or '', re.I)
+                     and (result.get('code') is None or type(result.get('code')) is int and result['code'] == 0)
+                     and found and int(found.group(1)) > 0)
+            if ready:
+                # The tests this version loads, when the kept output lists them all: a later failure of another one was not there.
+                loaded = groupes.collected_ids(result['output'])
+                result.update(status='ready', collected=int(found.group(1)), output=result['output'][-300:],
+                              **({'charges': loaded} if loaded else {}))
+            else:
+                result.pop('charges', None)
+                if not result.get('incomplet'):
+                    result['incomplet'] = {'collecte': 1}
         return result
     results = [probe(argv) for argv in commands]
     if swap and not all(map(works, results)):
@@ -1122,33 +1253,59 @@ def _what_moved(then, now):
     return ', '.join(dict.fromkeys(SETTING_PARTS[i] for i, (a, b) in enumerate(zip(then, now)) if a != b)) or 'aucune différence'
 
 
+def _origin_names(result, files=None):
+    """Known original failures only, never infer from a partial/contradictory result."""
+    status = result.get('status')
+    if (status not in ('passed', 'failed') or result.get('enceinte') or result.get('incomplet')
+            or collected_only(result) or re.search(r'errors? during collection', result.get('output') or '')):
+        return None
+    if result.get('code') is not None and result['code'] != (0 if status == 'passed' else 1):
+        return None
+    raw = result.get('failed') or []
+    if (not isinstance(raw, (list, tuple)) or any(not isinstance(n, str) or (files is not None and '::' not in n) for n in raw)
+            or len(set(raw)) != len(raw) or bool(raw) != (status == 'failed')
+            or (files is not None and any(n.split('::')[0] not in files for n in raw))):
+        return None
+    return set(raw)
+
+
 def _proof_ok(proof):
     return isinstance(proof, list) and len(proof) == 2 and proof[0] == 'reussi' and isinstance(proof[1], str) and bool(proof[1])
 
 
 def _proofs(result, version):
-    """{test file: ['reussi' or 'echec', version]} that a later correction may keep; {} when the result does not tell each file.
-
-    From the JUnit states of the parallel groups, or from a command naming its files whose failures are all named."""
-    if result.get('status') not in ('passed', 'failed') or result.get('incomplet') or result.get('enceinte'):
+    """Evidence per test file, complete in identity and count; skipped cases are not successes."""
+    if (result.get('status') not in ('passed', 'failed') or result.get('incomplet') or result.get('enceinte')
+            or result.get('droits') or collected_only(result)):
         return {}
-    grouped = result.get('groupes') if isinstance(result.get('groupes'), dict) else {}
-    states = grouped.get('etats')
-    if isinstance(states, dict) and isinstance(grouped.get('fichiers'), list):
-        files = [f for group in grouped['fichiers'] if isinstance(group, list) for f in group]
-        if not files or any(not isinstance(f, str) or not isinstance(states.get(f), dict) for f in files):
+    if result.get('code') is not None and result['code'] != (0 if result['status'] == 'passed' else 1):
+        return {}
+    grouped = result.get('groupes')
+    if isinstance(grouped, dict):
+        groups = grouped.get('fichiers')
+        if not isinstance(groups, list) or not all(isinstance(g, list) for g in groups):
             return {}
-        found = {f: ['echec' if states[f].get('failed') else 'reussi', version] for f in files}
-        bad = any(state == 'echec' for state, _ in found.values())
-        return found if bad == (result['status'] == 'failed') else {}      # failed for a reason no file shows: nothing kept
-    words = [str(w) for w in result.get('argv') or ()]
-    files = words[words.index(SAME_ROOT) + 1:] if SAME_ROOT in words else []
-    if not files or not all(f.endswith('.py') and not f.startswith('-') for f in files):
+        files = [f for group in groups for f in group]
+        proof = grouped
+    else:
+        files = _named_test_files(result.get('argv') or ())
+        proof = result.get('etats_fichiers') or _serial_file_states(result, files)
+    if not files or any(not isinstance(f, str) for f in files) or len(set(files)) != len(files):
         return {}
-    if result['status'] == 'passed':
-        return {f: ['reussi', version] for f in files}
-    bad = {str(n).split('::')[0] for n in result.get('failed') or ()}
-    return {f: ['echec' if f in bad else 'reussi', version] for f in files} if bad and bad <= set(files) else {}
+    states = proof.get('etats') if isinstance(proof, dict) else None
+    if not isinstance(states, dict) or set(states) != set(files):
+        return {}
+    found, total = {}, 0
+    for f in files:
+        counts = states.get(f)
+        if (not isinstance(counts, dict) or not counts or set(counts) - {'passed', 'failed', 'skipped'}
+                or any(type(n) is not int or n < 0 for n in counts.values()) or not sum(counts.values())):
+            return {}
+        total += sum(counts.values())
+        state = 'echec' if counts.get('failed') else 'non_verifie' if counts.get('skipped') else 'reussi'
+        found[f] = [state, version]
+    bad = any(state == 'echec' for state, _ in found.values())
+    return found if total == proof.get('essais') and bad == (result['status'] == 'failed') else {}
 
 
 def _stamps(result, version, box, own):
@@ -1185,8 +1342,10 @@ def nature(result):
     """What a check really says: 'reussi', 'code' (new failures), 'environnement' (the same failures on the original version,
     for want of an access, or stopped by the enclosure there: unverified), 'anterieur' (the same failures there),
     'non_execute' (nothing proven), 'a_etablir'."""
+    if result.get('incomplet'):
+        return 'non_execute'
     if result['status'] == 'passed':
-        return 'reussi'
+        return 'reussi' if verification_finished(result) else 'non_execute'
     if result.get('nouveaux'):
         return 'code'
     if result.get('enceinte') or result['status'] != 'failed' or re.search(r'errors? during collection', result.get('output', '')):
@@ -1200,32 +1359,49 @@ def nature(result):
     return 'a_etablir'
 
 
+def _checker_count(url, result):
+    """A count belongs to a completed checker run, not to an access/configuration error."""
+    if (result.get('enceinte') or result.get('droits') or result.get('incomplet') or collected_only(result)):
+        return None
+    status, code = result.get('status'), result.get('code')
+    if (status not in ('passed', 'failed') or
+            code is not None and (type(code) is not int or code != (0 if status == 'passed' else 1))):
+        return None
+    output = result.get('output')
+    count = findings(url, output) if isinstance(output, str) else None
+    if status == 'passed':
+        return count if count is not None else 0
+    return count if count is not None and count > 0 else None
+
+
 def tool_cause(run, result):
     """Cause of a catalogue check and, when measured, the increase in findings over the original version."""
     kind = nature(dict(result, output=result.get('output') if isinstance(result.get('output'), str) else ''))
     if kind != 'a_etablir' or not result.get('tool') or 'nouveaux' in result or 'deja_avant' in result:
         return kind, None
+    if result.get('droits') or result.get('incomplet') or result.get('comparaison_non_verifiee'):
+        return kind, None
     before = run.get('baseline') or []
     old = next((r for r in reversed(before) if isinstance(r, dict) and r.get('command') == result['command']), {})
-    if old.get('enceinte') or collected_only(old):
-        return kind, None
-    if old.get('status') == 'passed':
-        return 'code', None
-    if old.get('status') != 'failed':
-        return kind, None
-    now, then = result.get('output'), old.get('output')
-    if not isinstance(now, str) or not isinstance(then, str) or nature(old) == 'non_execute':
+    if old.get('enceinte') or old.get('droits') or old.get('incomplet') or collected_only(old):
         return kind, None
     checks = (run.get('tools') or {}).get('checks') or []
     if not isinstance(checks, list):
         return kind, None
     url = next((c.get('url') for c in checks if isinstance(c, dict) and c.get('name') == result['tool']), None)
-    if not isinstance(url, str):
+    if old.get('status') == 'passed':
+        then = _checker_count(url, old)
+        if then is None or result.get('code') is not None and (type(result['code']) is not int or result['code'] != 1):
+            return kind, None
+        if url in toolbox.COUNTS:
+            now = _checker_count(url, result)
+            if now is None:
+                return kind, None
+            return ('code' if now > then else 'anterieur'), now - then
+        return 'code', None
+    if old.get('status') != 'failed' or not isinstance(url, str):
         return kind, None
-    try:
-        now, then = findings(url, now), findings(url, then)
-    except ValueError:
-        return kind, None
+    now, then = _checker_count(url, result), _checker_count(url, old)
     if now is None or then is None:
         return kind, None
     return ('code' if now > then else 'anterieur'), now - then
@@ -1243,9 +1419,10 @@ def asks_tests_to_pass(text):
 
 def check_facts(result):
     """Keep the scope and outcome across corrections, without copying output or timings."""
-    facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'droits', 'tool')
+    facts = {k: result[k] for k in ('status', 'failed', 'nouveaux', 'deja_avant', 'instables', 'non_verifies', 'origine_non_verifiee', 'droits', 'tool')
              if k in result}
-    kind = 'non_execute' if collected_only(result) or result.get('enceinte') else result.get('nature') or nature(result)
+    kind = ('non_execute' if collected_only(result) or result.get('enceinte')
+            or result.get('status') == 'passed' and not verification_finished(result) else result.get('nature') or nature(result))
     argv = result.get('argv') or result['command'].split()
     if kind == 'reussi' and (prefix := pytest_head(argv)):
         # A green suite, skipped tests or a collection do not prove an individual pass.
@@ -1586,8 +1763,10 @@ def verification_detail(run, results, *, before=False, skipped=''):
     elif automatic:
         if choice and choice['portee'] != 'entiere':
             lines.append('Ciblage impossible sur cette copie, commande générale conservée.')
-        if any(r['status'] == 'timeout' for r in executed):
+        if any(r['status'] == 'timeout' or r.get('incomplet') for r in executed):
             lines.append('Suite entière interrompue, vérification incomplète.')
+        elif any(r['status'] == 'passed' and not verification_finished(r) for r in executed):
+            lines.append('Suite entière : preuve de réussite incomplète ou contradictoire.')
         elif len(executed) < len(project):
             lines.append('Certaines commandes n’ont pas pu exécuter les tests, vérification incomplète.')
     else:
@@ -1635,6 +1814,47 @@ def needed(spec, *, tested):
         return ADVANCED
     # Without any test, nothing mechanical would catch a slip of the lightest model.
     return max(level, STANDARD) if spec['changes_files'] and not tested else level
+
+
+def bounded_local_files(spec, *, tested):
+    """The only scope eligible for a lower-level local write: tested, named and ordinary."""
+    try:
+        if not tested or not spec['changes_files'] or needed(spec, tested=True) != STANDARD:
+            return ()
+        files = spec['files']
+        if not isinstance(files, (list, tuple)) or not files:
+            return ()
+        names = []
+        for file in files:
+            if not isinstance(file, str) or not file.strip() or ':' in file:
+                return ()
+            rel = file.replace('\\', '/')
+            path = PurePosixPath(rel)
+            if (path.is_absolute() or '..' in path.parts or not path.parts or protected(rel)
+                    or PROTECTION.search(rel) or SENSITIVE.search(rel)):
+                return ()
+            names.append(path.as_posix())
+        return tuple(dict.fromkeys(names))
+    except (KeyError, TypeError, ValueError):
+        return ()
+
+
+def _plan_floor(run, *, tested):
+    try:
+        if not run.get('plan'):
+            return ADVANCED
+        return max((needed(s, tested=tested) for s in run['plan'] if s['changes_files']), default=ECONOMY)
+    except (KeyError, TypeError, ValueError):
+        return ADVANCED
+
+
+def review_level(run, makers):
+    """A weaker writer or a divided lot cannot lower the original control requirement."""
+    if not makers or not all(s.get('level') for s in makers):
+        return ADVANCED
+    floor = _plan_floor(run, tested=bool(run.get('commands')))
+    actual = max(s['level'] for s in makers)
+    return min(ADVANCED, max(actual, floor) + 1)
 
 
 DISK_FULL = ('Le disque est plein. Le travail terminé est conservé et votre projet est intact. '
@@ -1790,13 +2010,46 @@ def framed_plan(payload):
     return plan
 
 
+def _light_test_proof(result):
+    """Lowering the review level requires actual, complete successful test execution."""
+    status = result.get('status')
+    if (status not in ('passed', 'failed') or result.get('code') != (0 if status == 'passed' else 1)
+            or result.get('enceinte') or result.get('droits') or result.get('incomplet')
+            or result.get('nouveaux') or result.get('instables') or result.get('non_verifies') or result.get('origine_non_verifiee')
+            or collected_only(result)):
+        return False
+    output = result.get('output') or ''
+    totals = TOTAL.findall(output)
+    if not totals:
+        # unittest's positive summary is also evidence; a bare successful exit is not.
+        ran = re.search(r'^Ran (\d+) tests? in [\d.]+s', output, re.M)
+        return bool(status == 'passed' and not result.get('failed') and ran and int(ran[1]) > 0
+                    and re.search(r'^OK\s*$', output, re.M))
+    counts = {}
+    for value, name in re.findall(r'(\d+) (\w+)', totals[-1]):
+        name = name.rstrip('s')
+        if name in counts:
+            return False
+        counts[name] = int(value)
+    if not counts.get('passed') or any(n for k, n in counts.items() if k not in ('passed', 'failed', 'warning')):
+        return False
+    if status == 'passed':
+        return not counts.get('failed') and not result.get('failed')
+    names = _origin_names(result)
+    known = result.get('deja_avant')
+    return bool(names and isinstance(known, (list, tuple)) and all(isinstance(n, str) for n in known)
+                and names == set(known) and len(names) == counts.get('failed') and not result.get('nouveaux'))
+
+
 def light_review(run, makers):
     """Whether modest, tested and harmless work may be controlled with medium reflection. The control itself never goes."""
-    results = [r for r in (run['tests'] or {}).get('results', []) if not r.get('tool')]
+    checked = run['tests'] or {}
+    results = [r for r in checked.get('results', []) if not r.get('tool')]
     text = ' '.join(s['title'] + ' ' + s['instructions'] for s in run['plan'] or [])
     return bool(results and makers and all(s['level'] and s['level'] < ADVANCED for s in makers) and not run['corrections']
-                and all(r['status'] == 'passed' or 'nouveaux' in r and not r['nouveaux'] and not r.get('instables') for r in results)
-                and not SENSITIVE.search(text))
+                and (not run.get('head_sha') or checked.get('commit') == run['head_sha'])
+                and all(_light_test_proof(r) for r in results)
+                and not SENSITIVE.search(text) and _plan_floor(run, tested=True) < ADVANCED)
 
 
 def check_plan(plan, lots):
@@ -1911,6 +2164,7 @@ class Orchestrator:
         self.home = Path(home) if home else self.work.parent
         self.former = (self.home / 'travail', *map(Path, former))
         self._rapproches = {}       # (mission, its version) -> last reconciliation, its HEAD and when it was read
+        self.catalogue_decisions = None  # optional provider installed by CoordinationService
         self.requirement_gaps = None     # project evidence supplied by the service that reads the approved registers
 
     # ------------------------------------------------------------ creation
@@ -1991,7 +2245,7 @@ class Orchestrator:
             if run['state'] == 'attention':
                 # One more round, as announced; a version already controlled is not read, nor paid for, a second time.
                 same = (run['review'] or {}).get('commit') == run['head_sha']
-                green = run['tests'] and all(r['status'] == 'passed' for r in run['tests']['results'])
+                green = run['tests'] and all(r['status'] == 'passed' and verification_finished(r) for r in run['tests']['results'])
                 only = self.check_only(run)
                 # The verification alone: what this version already acquired is kept, only the stopped commands run again.
                 kept = {**run['tests'], 'reprise': True} if only else run['tests'] if green else None
@@ -2090,17 +2344,25 @@ class Orchestrator:
         """``only``: a resume announced as the verification alone, without any AI, whatever it finds."""
         run = self.runs.run(run_id)
         payload = self._framing(run['framing_id'])['payload']
+        policy = self._tool_policy(run)
+        if policy is not None:
+            self._still_authorized(run, [(c['argv'], c['name']) for c in self._checks(run)])
+            payload = {**payload, 'tools': toolbox.current_choices((run['tools'] or {}).get('choices', payload.get('tools', [])),
+                                                                    policy.values(), run['root'])}
         repo = self._prepare(run)
         run = self._start_selection(self.runs.run(run_id), payload, repo)
         if run['baseline'] is None and (run['commands'] or self._checks(run)):
             # Free and local: done before any agent call, so a wrong command costs no quota.
             baseline = self._measure(run, control)
-            broken = [r for r in baseline if r['status'] not in ('passed', 'ready') and not r.get('tool')
-                      and not r.get('failed')]
+            broken = [r for r in baseline if not r.get('tool') and not works(r)]
             if broken and not (run['tools'] or {}).get('sans_preuve'):       # told before the launch, and launched all the same
                 reasons = ' '.join(f'« {(r["output"].strip().splitlines() or ["échec"])[-1][:200]} »' for r in broken)
                 if all(r.get('enceinte') for r in broken):
                     raise Suspended(f'L’enceinte n’a pas pu lancer les tests de ce projet, qui n’est pas en cause : {reasons}. '
+                                    'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
+                                    'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
+                if any(r['status'] in ('passed', 'ready') or r.get('incomplet') for r in broken):
+                    raise Suspended(f'La vérification initiale ne constitue pas une preuve complète : {reasons}. '
                                     'Aucune IA n’a encore été appelée et rien n’a été modifié. « Reprendre » continue '
                                     'sans cette preuve : le résultat vous sera présenté avec cette réserve.')
                 raise Suspended(f'Les tests de ce projet ne fonctionnaient déjà pas avant la mission : {reasons}. '
@@ -2145,7 +2407,7 @@ class Orchestrator:
                     self.runs.event(run_id, f'Aucune correction trouvée, résultat conservé pour votre décision : {exc}')
                     break
             finishing = self._finishing(run)
-            if not finishing or run['corrections']:   # once: the result is already deliverable
+            if not finishing or run['corrections'] or self._recheck_candidates(run):   # never polish an incomplete verification
                 break
             try:
                 self._correct(run_id, payload, finishing, control, refused=False)
@@ -2304,7 +2566,8 @@ class Orchestrator:
                 result['partial'] = True
             if not result.get('tool'):
                 result.update(_stamps(result, run.get('base_sha'), box, False))     # own=False: only the fingerprint
-        return results + (run_commands(folder, tools, control.event, watch, box=box) if tools else [])
+        tools = self._still_authorized(run, tools)
+        return results + (self._run_catalogue_checks(run, folder, tools, control, watch, box) if tools else [])
 
     def _watch(self, step_id):
         """Record what a step really does, at most once a second, from any thread."""
@@ -2502,7 +2765,8 @@ class Orchestrator:
     # -------------------------------------------------------------- agents
 
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
-             level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None, light=False):
+             level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None,
+             light=False, local_files=()):
         """Call each eligible agent, or lighter model, at most once; never wait on a failed provider.
 
         A plan, an account or an outage rules the whole agent out; unusable work only rules out
@@ -2511,48 +2775,60 @@ class Orchestrator:
         ``light`` asks for medium reflection; an answer with a schema is always written once, never drafted then copied.
         """
         failures, kinds, out = {}, set(), list(exclude)
-        voeu = self._voeu(self.runs.run(run_id))[0]
+        run = self.runs.run(run_id)
+        voeu = self._voeu(run)[0]
+        # Only _build or a proven bounded part may supply a lower-level write scope.
+        scope = bounded_local_files({'difficulty': 'standard', 'changes_files': True,
+                                     'title': step['title'], 'instructions': run.get('title', ''),
+                                     'files': local_files}, tested=bool(run['commands']))
+        allow_lower = bool(scope and reset is not None and mode == WRITE and level == STANDARD
+                           and step['kind'] == 'development' and not SENSITIVE.search(self._wish(run)))
         # Only a requirement narrows who may come back: a preference never makes a mission wait.
         wanted = {'gratuit': voeu} if voeu == 'exigence' else {}
+        strict_level = step['kind'] in ('review', 'correction')
+        strict = {'strict_level': True} if strict_level else {}
+        needed = {'level': level, 'write': mode == WRITE, **wanted, **strict}
         kept = self._spare(run_id) if mode == WRITE else ()
         complex_task = level >= ADVANCED
         left = self._step_by_id(run_id, step['id'])['partial']
         while True:
             if control.event.is_set():
                 raise Stopped
+            used_local_fb = False
             try:
                 if coordinator and not failures:
-                    choice = (self.pool.lead(gratuit=voeu, level=level) if voeu else
-                              Choice(self.pool.coordinator(), ADVANCED, 'coordinateur de la mission'))
+                    choice = self.pool.lead(gratuit=voeu, level=level)
                 else:
                     ask = lambda *away: self.pool.select(level=level, write=mode == WRITE, avoid=avoid, prefer=prefer,
-                                                         exclude=(*out, *away), gratuit=voeu)
+                                                         exclude=(*out, *away), gratuit=voeu, **strict)
                     choice = (ask(*kept) if kept else None) or ask()      # the last judge writes only if nobody else can
             except AgentError as exc:
                 allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
                 if allow_local_fb and level > ECONOMY and voeu != 'exigence' and not kept and exc.kind in ('quota', 'unavailable'):
-                    choice, _ = self.pool.select_with_local_fallback(
-                        level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
+                    choice, used_local_fb = self.pool.select_with_local_fallback(
+                        level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu,
+                        allow_lower=allow_lower, **strict
                     )
+                    if used_local_fb and not allow_lower:
+                        choice = None
                 else:
                     choice = None
                 if choice is None:
                     raise Suspended(str(exc), exc.reset_at or exc.retry_at, passing=not exc.reset_at,
-                                    waiting={'level': level, 'write': mode == WRITE, **wanted}) from None
+                                    waiting=needed) from None
             allow_local_fb = os.environ.get('AI_COORDINATOR_LOCAL_FALLBACK') == '1'
             if allow_local_fb and choice is None and level > ECONOMY and not kept and ('quota' in kinds or 'unavailable' in kinds) and kinds <= {'quota', 'unavailable', 'failed', 'invalid', 'output_limit'}:
                 fb_choice, used_local_fb = self.pool.select_with_local_fallback(
-                    level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu
+                    level=level, write=mode == WRITE, avoid=avoid, exclude=out, prefer=prefer, gratuit=voeu,
+                    allow_lower=allow_lower, **strict
                 )
-                if used_local_fb and fb_choice is not None:
-                    choice = fb_choice
-                    prompt = (
-                        "Mode relais local autonome (quota cloud atteint) : traite ce lot de mani?re born?e, "
-                        "fichier par fichier, en v?rifiant chaque modification par les tests locaux.\n\n" + prompt
-                    )
+                if fb_choice is not None and (not used_local_fb or allow_lower):
+                    choice = fb_choice  # primary may have recovered between the two selections
+            if strict_level and choice is not None and choice.level < level:
+                choice = None
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
-                eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu)
+                eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu, **strict)
                 if not failures:
                     tried = ' '.join(
                         f'{a.label} : {self.pool.status(a.id).detail}' for a in eligible)
@@ -2562,14 +2838,16 @@ class Orchestrator:
                     message = self.pool.refus_gratuit(level=level, write=mode == WRITE, avoid=avoid, exclude=out) + (
                         f' Essais : {tried}' if failures else '')
                 retry_at = self.pool.next_retry(
-                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu)
+                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
+                    **({'level': level, **strict} if strict_level else {}))
                 reset_at = self.pool.next_reset(
-                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu)
+                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
+                    **({'level': level, **strict} if strict_level else {}))
                 if retry_at and (not reset_at or retry_at < reset_at):
                     message += ' Reprise fournisseur au plus tôt le ' + time.strftime(
                         '%d/%m/%Y à %H:%M', time.localtime(retry_at)) + '.'
                 # Work found unusable would be refused again: asked once more, then only a missing agent is worth waiting for.
-                need = {'level': level, 'write': mode == WRITE, **wanted}
+                need = needed
                 spoilt = bool(kinds & set(self.pool.WORK_FAILURES))
                 waiting = None if spoilt or 'unread' in kinds else need
                 if not reset_at and 'transient' in kinds:
@@ -2584,7 +2862,12 @@ class Orchestrator:
             if mode == WRITE and left:
                 left = {**left, 'manques': list(dict.fromkeys([*left.get('manques', []), *self._show_whole(run_id, left, cwd)]))}
             handed = self._handover(failures, left, mode == WRITE)
-            sent = prompt + handed
+            # A bounded local instruction belongs to this attempt only, never
+            # to a different agent that later recovers or to the base prompt.
+            local_intro = ("Mode relais local autonome (quota ou indisponibilité) : traite ce lot de manière bornée, "
+                           "fichier par fichier, en vérifiant chaque modification par les tests locaux.\n\n"
+                           if used_local_fb else '')
+            sent = local_intro + prompt + handed
             before = next(reversed(failures), '') or (left or {}).get('agent', '')
             if handed and before:
                 done = [s for s in self.runs.steps(run_id) if s['state'] == 'completed']
@@ -2596,7 +2879,7 @@ class Orchestrator:
 
             def called(outcome, result=None):
                 usage = result.usage if result else {}
-                self.runs.add_call(run_id, step['id'], agent.id, (result.model if result else '') or agent.model or '',
+                return self.runs.add_call(run_id, step['id'], agent.id, (result.model if result else '') or agent.model or '',
                                    choice.level, time.monotonic() - start, len(sent),
                                    usage.get('output_tokens', usage.get('output')), outcome, tokens_read(usage))
             result = None
@@ -2626,10 +2909,16 @@ class Orchestrator:
                         self.runs.event(run_id, f'Patch local appliqué par {name} sur : {", ".join(patched)[:300]}')
                 if mode == WRITE and (gone := remove_asked(cwd, result.text)):
                     self.runs.event(run_id, f'Supprimés de la copie à la demande de {name} : {", ".join(gone)[:300]}')
+                if used_local_fb:
+                    outside_scope = {f.replace('\\', '/') for f in self._changes(cwd)} - set(scope)
+                    if outside_scope:
+                        raise AgentError('invalid', 'Relais local : modifications hors périmètre : '
+                                         + ', '.join(sorted(outside_scope)[:5]))
                 if check is not None:
                     check(result)
-                called('ok', result)
-                self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s, model=result.model)
+                call_id = called('ok', result)
+                self.pool.record(agent.key, write=mode == WRITE, duration_s=result.duration_s, model=result.model,
+                                 attempt=(run_id, step['id'], call_id) if call_id is not None else None)
                 if left:
                     self.runs.update_step(step['id'], partial=None)
                     if mode == WRITE:
@@ -2637,7 +2926,7 @@ class Orchestrator:
                 return agent, result
             except AgentError as exc:
                 restore_settings(cwd, settings)     # before the application itself uses Git there again
-                called(exc.kind, result)
+                call_id = called(exc.kind, result)
                 # Cutting the step or judging the agent would answer a difficulty that was never met.
                 unread = exc.kind == 'invalid' and str(exc) == NOTHING_DONE and bool(getattr(agent, 'reading', '')) and not watch.command
                 if exc.kind == 'invalid' and str(exc) == NOTHING_DONE and result and result.text.strip():
@@ -2655,7 +2944,8 @@ class Orchestrator:
                 if not alone:
                     self.pool.report_failure(agent.id, exc)
                 if not unread:
-                    self.pool.record(agent.key, write=mode == WRITE, error=exc)
+                    self.pool.record(agent.key, write=mode == WRITE, error=exc,
+                                     attempt=(run_id, step['id'], call_id) if call_id is not None else None)
                 failures[name] = str(exc)
                 out.append(agent.key if alone or exc.kind in ('invalid', 'failed', 'output_limit') else agent.id)
                 kinds.add('unread' if unread else exc.kind)
@@ -2706,15 +2996,32 @@ class Orchestrator:
         return self.runs.step(step_id)
 
     def _blame(self, run):
-        """Remember whose accepted work the checks refuted, only when it is beyond doubt."""
+        """Attribute a refusal to an exact accepted writing, only on the revision actually checked."""
+        head = run['head_sha']
+        review, tests = run.get('review') or {}, run.get('tests') or {}
+        if not (review.get('commit') == head and review.get('verdict') == 'changes'
+                or tests.get('commit') == head and self._failures(run)):
+            return
         steps = [s for s in self.runs.steps(run['id']) if s['kind'] in ('development', 'correction')
                  and s['agent'] not in ('', 'local') and s['state'] == 'completed']
         latest = [s for s in steps if s['kind'] == 'correction'] or steps
-        if len(latest) == 1:
-            step = latest[0]
-            agent = self.pool.agents.get(step['agent'])
-            if agent is not None:
-                self.pool.refute(agent.using(step['model']).key, 'contrôle')
+        if len(latest) != 1:
+            return
+        step, = latest
+        detail = step.get('detail') or {}
+        calls = [c for c in self.runs.calls(run['id']) if c['step_id'] == step['id'] and c['outcome'] == 'ok']
+        if step['kind'] == 'correction':
+            corrections = detail.get('defauts') or []
+            if not corrections or corrections[-1].get('apres') != head:
+                return
+            # One accepted writing per correction round. Earlier rounds are kept on this same step.
+            if len(calls) != len(corrections):
+                return
+        elif detail.get('commit') != head or not detail.get('files') or len(calls) != 1:
+            return      # a split/merged writing or an unknown revision is not attributable to one call
+        call = calls[-1]
+        if call['agent'] == step['agent']:
+            self.pool.refute_call(call['agent'], (run['id'], step['id'], call['id']), 'contrôle')
 
     @staticmethod
     def _brief(payload, **more):
@@ -2941,7 +3248,8 @@ class Orchestrator:
                         run_id, step, prompt, folder, control, mode=WRITE, level=level,
                         partial=lambda: self._partial(folder),
                         check=lambda _: files.extend(self._changes(folder)),
-                        reset=lambda: self._reset(folder, base))
+                        reset=lambda: self._reset(folder, base),
+                        local_files=bounded_local_files(spec, tested=bool(run['commands'])))
                 except Suspended as exc:
                     agent, result = self._split(run_id, step, prompt, spec, folder, control, level, base, files, exc)
                 sha = self._commit(folder, files, f'{clip_title(spec["title"], 72)}\n\nRéalisé par {agent.label}, '
@@ -2973,7 +3281,15 @@ class Orchestrator:
         if not (refused.spoilt and len(planned) > 1 or absent):      # one file cannot be cut: asked once, never more
             raise refused
         self._reset(folder, base)
-        parts = self._replan(run_id, step, spec, folder, control, planned)
+        parts = None
+        if refused.spoilt and not absent and not SENSITIVE.search(spec['title'] + ' ' + spec['instructions']):
+            writers = self.pool.eligible(write=True, level=level, gratuit=self._voeu(self.runs.run(run_id))[0])
+            if writers and all(getattr(agent, 'local', False) for agent in writers):
+                parts = _local_parts(folder, planned)
+                if parts:
+                    self.runs.event(run_id, 'Découpage local selon les imports du lot, sans appel au planificateur.')
+        local_cut = bool(parts)
+        parts = parts or self._replan(run_id, step, spec, folder, control, planned)
         if absent:
             tested = bool(self.runs.run(run_id)['commands'])
             if not parts or any(needed(p, tested=tested) >= level for p in parts):
@@ -2994,7 +3310,11 @@ class Orchestrator:
                     f'{part["instructions"]}\nFichiers : {", ".join(part["files"])}', folder, control, mode=WRITE,
                     level=wanted, partial=lambda: self._partial(folder),
                     check=lambda _: changed.extend(self._changes(folder)),
-                    reset=lambda: self._reset(folder, start))
+                    reset=lambda: self._reset(folder, start),
+                    local_files=bounded_local_files({**spec, **part},
+                                                   tested=bool(self.runs.run(run_id)['commands'])))
+                if local_cut and not set(changed).issubset(part['files']):
+                    raise Suspended('Découpage local annulé : modification hors du groupe prévu.')
                 self._commit(folder, changed, f'partie {number}', normalized=True)
                 files.extend(f for f in changed if f not in files)
                 texts.append(result.text)
@@ -3123,6 +3443,41 @@ class Orchestrator:
     def _checks(run):
         return (run['tools'] or {}).get('checks', [])
 
+    def _tool_policy(self, run):
+        if getattr(self, "catalogue_decisions", None) is None:
+            return None
+        return {r['url_canonique']: r for r in self.catalogue_decisions(run['project_id'])}
+
+    def _allowed_argv(self, run, argv, policy=None):
+        if getattr(self, "catalogue_decisions", None) is None:
+            return True
+        url = toolbox.checker_url(argv)
+        if url is None:
+            return True
+        policy = self._tool_policy(run) if policy is None else policy
+        return policy.get(url, {}).get('statut') == 'valide'
+
+    def _still_authorized(self, run, tools):
+        if getattr(self, "catalogue_decisions", None) is None or not tools:
+            return tools
+        policy = self._tool_policy(run)
+        checks = {c['name']: c.get('url') for c in self._checks(run)}
+        blocked = [name for _, name in tools if policy.get(checks.get(name), {}).get('statut') != 'valide']
+        if blocked:
+            raise Suspended('Contrôle prévu non exécuté : autorisation absente ou retirée pour ce projet (' +
+                            ', '.join(blocked) + '). Revoyez Outils avant de reprendre ; aucun résultat n’est déclaré acquis.')
+        return tools
+
+    def _require_tool_command(self, run, words):
+        if not self._allowed_argv(run, words):
+            raise Suspended(f"Contrôle non exécuté : commande non autorisée pour ce projet ({words[0]}). Revoyez Outils.")
+
+    def _run_catalogue_checks(self, run, folder, tools, control, watch, box):
+        options = {}
+        if getattr(self, "catalogue_decisions", None) is not None:
+            options['guard'] = lambda argv, name: self._still_authorized(run, [(argv, name)])
+        return run_commands(folder, tools, control.event, watch, box=box, **options)
+
     def _alerts(self, run):
         """Facts a reviewer must look at, measured from the difference itself."""
         repo, alerts = self._repo(run['id']), []
@@ -3144,19 +3499,45 @@ class Orchestrator:
         return alerts
 
     def _forbidden(self, run):
-        return self._forbidden_in(run, self._repo(run['id']))
+        # Delivery fetches the exact branch into the project's own history,
+        # then removes the mission copy. Read the stored commit pair there.
+        where = run['root'] if run.get('state') == 'delivered' else self._repo(run['id'])
+        return self._forbidden_in(run, where)
 
-    @staticmethod
-    def _forbidden_in(run, where):
+    def _forbidden_in(self, run, where):
         """Dependencies added although the user rejected them in the catalogue."""
-        refused = (run['tools'] or {}).get('forbidden', [])
-        if not refused or run['base_sha'] == run['head_sha']:
+        policy = self._tool_policy(run)
+        refused = (run['tools'] or {}).get('forbidden', []) if policy is None else [
+            t['nom'].split('/')[-1] for t in policy.values() if t['statut'] == 'rejete']
+        unauthorised = [] if policy is None else [t['nom'].split('/')[-1] for t in policy.values()
+                                               if t['statut'] in ('candidat', 'evalue') and t['url_canonique'] != toolbox.BUILT_IN]
+        if not (refused or unauthorised) or run['base_sha'] == run['head_sha']:
             return []
-        lines = git(where, 'diff', '--no-ext-diff', '--no-textconv', '--unified=0', run['base_sha'], run['head_sha'],
-                          '--', '*requirements*.txt', '*pyproject.toml', '*setup.cfg', '*setup.py',
-                          '*package.json', '*Cargo.toml', '*go.mod', '*.csproj').splitlines()
+        # The exact base/head commits, not the current branch or working files.
+        # A previous copy may have been removed or relocated. Git's project
+        # prefix also handles the private history of a project without Git.
+        places = [where, run.get('root')]
+        if run.get('id'):
+            places += [self._repo(run['id']), *(Path(home) / run['id'][:8] / 'depot'
+                                              for home in getattr(self, 'former', ()))]
+        for place in dict.fromkeys(Path(p) for p in places if p):
+            if not place.is_dir():
+                continue
+            try:
+                lines = git(place, 'diff', '--no-ext-diff', '--no-textconv', '--unified=0',
+                            run['base_sha'], run['head_sha'],
+                            '--', '*requirements*.txt', '*pyproject.toml', '*setup.cfg', '*setup.py',
+                            '*package.json', '*Cargo.toml', '*go.mod', '*.csproj').splitlines()
+                break
+            except (ValueError, OSError, subprocess.SubprocessError):
+                continue
+        else:
+            # Missing/invalid object or inaccessible repository is not an empty diff.
+            return ['Autorisation des dépendances non vérifiée : comparaison des versions de la mission impossible.']
         added = [l[1:].lower() for l in lines if l.startswith('+') and not l.startswith('+++')]
-        return [f'Dépendance refusée dans le catalogue : {name}.' for name in refused
+        return [f'Dépendance {reason} : {name}.' for names, reason in ((refused, 'refusée dans le catalogue'),
+                                                                      (unauthorised, 'non autorisée pour ce projet'))
+                for name in sorted(set(names))
                 if any(re.search(r'(?<![\w-])' + re.escape(name.lower()) + r'(?![\w-])', l) for l in added)]
 
     def _checkout(self, run_id, sha):
@@ -3175,7 +3556,11 @@ class Orchestrator:
             commands = _targeted(folder, commands, (run['tools'] or {}).get('selection'))
             enclosed = os.environ.get('AI_COORDINATOR_ENCEINTE', '').strip().lower() != 'aucune'
             commands = [_adapt_pytest_for_enclosure(folder, argv, enclosed) for argv in commands]
-        return commands, [(check['argv'], check['name']) for check in self._checks(run)]
+        policy = self._tool_policy(run)
+        for argv in commands:
+            if not self._allowed_argv(run, argv, policy):
+                raise Suspended(f"Contrôle non exécuté : commande non autorisée pour ce projet ({argv[0]}). Revoyez Outils.")
+        return commands, self._still_authorized(run, [(check['argv'], check['name']) for check in self._checks(run)])
 
     def _verify(self, run, control, watch):
         """Check the changed version at the retained scope, then compare failures with the origin."""
@@ -3195,30 +3580,69 @@ class Orchestrator:
         mine = next((argv[0] for argv in commands if 'python' in Path(argv[0]).stem.lower()), None) or next(
             (str(p) for p in (Path(run['root']) / d / 'Scripts/python.exe' for d in ('.venv', 'venv')) if p.is_file()), 'python')
         found = []
+        policy = self._tool_policy(run)
         for argv in asked_commands(self.runs.steps(run['id'])):
+            if not self._allowed_argv(run, argv, policy):
+                self.runs.event(run['id'], f"Vérification non lancée : {argv[0]} non autorisé pour ce projet.")
+                continue
             argv, url = toolbox.asked(argv, run['root'])
             argv = [mine if argv[0] == 'python' else argv[0], *argv[1:]]
             if argv not in commands and argv not in [a for a, _ in found]:
                 found.append((argv, url))
         return found
 
+    def _new_ruff_targets(self, run, folder, argv, url):
+        """Only explicit, literal Ruff file targets all proved newly added may have no old count."""
+        if url != toolbox.RUFF or argv[1:2] != ['check']:
+            return False
+        words, files = iter(argv[2:]), []
+        for word in words:
+            if word in ('--no-cache', '-q', '--quiet'):
+                continue
+            if word in ('--select', '--ignore', '--extend-select', '--extend-ignore'):
+                if not re.fullmatch(r'[A-Za-z0-9_,]+', next(words, '')):
+                    return False
+                continue
+            if re.fullmatch(r'--(?:select|ignore|extend-select|extend-ignore)=[A-Za-z0-9_,]+', word):
+                continue
+            path = _relative(folder, word)
+            if (not path or word.startswith(('-', '@')) or PureWindowsPath(word).anchor
+                    or through_link(folder, path) or not (Path(folder) / path).is_file()):
+                return False
+            files.append(path)
+        if not files:
+            return False
+        try:
+            added = self._git(folder, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=A',
+                              run['base_sha'], run['head_sha'], '--').split('\0')
+        except (RuntimeError, OSError):
+            return False
+        return set(files) <= set(added) - {''}
+
     def _already_said(self, run, folder, argv, url, result, control, watch):
-        """A catalogue tool that complains: only what it did not say of the original version is a defect of this mission."""
-        now = findings(url, result['output'])
+        """A catalogue tool that complains: only proved new findings are defects of this mission."""
         if result['status'] != 'failed':
             return
+        now = _checker_count(url, result)
         if now is None:       # it stopped before checking: a reserve to read, not a defect to pay for
             result['status'] = 'error'
             return
         try:
             self._checkout(run['id'], run['base_sha'])
+            self._require_tool_command(run, argv)
             first = run_commands(folder, [(argv, None)], control.event, watch)[0]      # its own walls: these hold the other version
             result['comparaisons'] = ['Sur la version d’origine — ' + outcome_text([first])]
         finally:
             self._checkout(run['id'], run['head_sha'])
-        then = 0 if first['status'] == 'passed' else findings(url, first['output'])
-        if then is None:      # a file born with the mission: nothing to compare with, everything counts
+        then = _checker_count(url, first)
+        if then is None:
+            if not self._new_ruff_targets(run, folder, argv, url):
+                result['comparaison_non_verifiee'] = True
+                result['comparaisons'].append(
+                    f'{now} remarque(s) sur la version actuelle ; leur antériorité ne peut pas être établie.')
+                return
             then = 0
+            result['comparaisons'].append('Les fichiers explicitement contrôlés sont tous nouveaux dans la mission.')
         result.update(deja_avant=[f'{min(now, then)} remarque(s) de {toolbox.CHECKERS[url][0]}'] if then else [], instables=[],
                       nouveaux=[f'{now - then} remarque(s) de plus qu’avant la mission'] if now > then else [])
 
@@ -3226,7 +3650,8 @@ class Orchestrator:
         """A command stopped by the limit: the same words once on the original version, only when it passed in full before.
 
         Only a clear gap is a defect; anything else leaves the cause unknown, said as such to the user and to the agents."""
-        if (old or {}).get('status') == 'passed':
+        if ((old or {}).get('status') == 'passed' and not old.get('incomplet')
+                and not old.get('enceinte') and not old.get('droits') and not collected_only(old)):
             said = ' '.join(map(str, words))
             step = self._step(run['id'], 'tests')
             detail = (step or {}).get('detail') or {}
@@ -3235,21 +3660,33 @@ class Orchestrator:
                         if isinstance(o, dict)]
             cadre = _print(words)
             same = [o for o in measured if o.get('base') == run['base_sha'] and o.get('words') == said and not o.get('enceinte')]
-            known = next((o for o in same if o.get('cadre') == cadre), None)
+            known = next((o for o in same if o.get('cadre') == cadre
+                          and (o.get('status') != 'passed' or type(o.get('reussite_prouvee')) is bool)), None)
             if known is not None:
                 result.setdefault('comparaisons', []).append(
                     f'Sur la version d’origine ({run["base_sha"][:7]}), mesure déjà faite avec la même commande et le même '
                     'environnement : non relancée.')
             else:
-                moved = f' (mesurée à nouveau, environnement différent : {_what_moved(same[-1].get("cadre"), cadre)})' if same else ''
+                same_env = any(o.get('cadre') == cadre for o in same)
+                moved = (' (mesurée à nouveau, preuve précédente incomplète)' if same_env else
+                         f' (mesurée à nouveau, environnement différent : {_what_moved(same[-1].get("cadre"), cadre)})' if same else '')
                 try:
                     self._checkout(run['id'], run['base_sha'])
+                    self._require_tool_command(run, words)
                     first = run_commands(folder, [(words, None)], control.event, watch)[0]      # its own walls, as in _already_said
                     result['comparaisons'] = [f'Sur la version d’origine{moved} — ' + outcome_text([first])]
                 finally:
                     self._checkout(run['id'], run['head_sha'])
+                # A successful exit can mean no test executed, skipped tests, or an incomplete coverage report.
+                # Known test runners must actually prove positive execution; other approved commands must have
+                # completed without a restriction, contradiction or failure.
+                complete = (first['status'] == 'passed' and first.get('code') == 0
+                            and not any(first.get(k) for k in ('enceinte', 'droits', 'incomplet', 'failed'))
+                            and not collected_only(first))
+                if pytest_head(words) or 'unittest' in words:
+                    complete = complete and _light_test_proof({**first, 'argv': words})
                 known = {'base': run['base_sha'], 'words': said, 'cadre': cadre, 'status': first['status'],
-                         'duration_s': first.get('duration_s'),
+                         'duration_s': first.get('duration_s'), 'reussite_prouvee': bool(complete),
                          **({'enceinte': True} if first.get('enceinte') else {})}      # not run at all: tried again next time
                 if step and not known.get('enceinte'):      # kept at once: a later stop of the series must not lose it
                     detail = (self._step(run['id'], 'tests') or {}).get('detail') or {}
@@ -3258,6 +3695,8 @@ class Orchestrator:
         took = (result.get('origine') or {}).get('duration_s')
         state = {'passed': 'réussie', 'failed': 'en échec', 'timeout': 'arrêtée elle aussi par la limite'}.get(
             (result.get('origine') or {}).get('status'), 'non terminée')
+        if state == 'réussie' and (result.get('origine') or {}).get('reussite_prouvee') is not True:
+            state = 'sortie réussie sans preuve complète d’exécution'
         then = (f' Version d’origine ({run["base_sha"][:7]}) : {state}'
                 + (f' en {took:.0f} s.' if isinstance(took, (int, float)) else '.')) if result.get('origine') else ''
         result['cause'] = (f'Arrêtée par la limite de {TEST_TIMEOUT_S:.0f} s ({minutes()}) avant la fin.{then} '
@@ -3266,10 +3705,10 @@ class Orchestrator:
 
     @staticmethod
     def _again(run):
-        """On a resume limited to the verification: the commands stopped by the limit, the only ones run again; else None."""
+        """On a verification-only resume: recheck the incomplete commands or unknown origins, else all as required."""
         tests = run['tests'] or {}
         if tests.get('reprise') and tests.get('commit') == run['head_sha'] and not Orchestrator._moved(run):
-            return {r['command'] for r in Orchestrator._cut(run)}
+            return {r['command'] for r in Orchestrator._recheck_candidates(run)}
         return None
 
     @staticmethod
@@ -3311,11 +3750,13 @@ class Orchestrator:
         # Acquired for this very version: kept as they are, never run a second time.
         results = [] if again is None else [r for r in run['tests']['results'] if r['command'] not in again]
         # The whole suite was the form stopped, the related tests had passed: only the whole suite runs again.
-        whole = set() if again is None else {r['command'] for r in self._cut(run) if not r.get('partial')}
+        whole = set() if again is None else {r['command'] for r in self._recheck_candidates(run) if not r.get('partial')}
         before = {r['command']: r for r in run['baseline'] or []}
         legacy = _provenance(run) == 'inconnue'
         choice = (run['tools'] or {}).get('selection') if _automatic(run) else None
         for argv in commands:
+            if not self._allowed_argv(run, argv):
+                raise Suspended(f'Contrôle non exécuté : commande non autorisée pour ce projet ({argv[0]}). Revoyez Outils.')
             if again is not None and ' '.join(argv) not in again:
                 continue
             head_, old = pytest_head(argv), before.get(' '.join(argv), {})
@@ -3330,9 +3771,9 @@ class Orchestrator:
             for words in ([[*head_, '-q', SAME_ROOT, *related]] if related else []) + [argv]:
                 partial = words is not argv
                 result = self._sure(run, folder, words, control, watch, old, box, groups=not partial and _automatic(run))
-                if result['status'] == 'failed' and result.get('failed'):
+                if result['status'] == 'failed' and result.get('failed') and not result.get('incomplet'):
                     self._tell_apart(run, result, argv, old, control, watch)
-                if result['status'] == 'timeout':
+                if result['status'] == 'timeout' and not result.get('incomplet'):
                     self._origin(run, folder, words, old, result, control, watch)   # the whole suite would only stop too
                 elif partial and not result.get('nouveaux'):
                     trials.append(outcome_text([{**result, 'argv': words, 'partial': True}]))
@@ -3344,17 +3785,20 @@ class Orchestrator:
                 results.append({**row, **_stamps(row, run['head_sha'], box, _automatic(run) and not partial)})
                 break
         for argv, url in asked:
+            if not self._allowed_argv(run, argv):
+                self.runs.event(run['id'], f'Vérification non lancée : {argv[0]} non autorisé pour ce projet.')
+                continue
             if again is not None and ' '.join(argv) not in again:
                 continue
             self.runs.event(run['id'], (
                 'Tests ajoutés à votre commande, qui ne couvre pas tous les fichiers modifiés : ' if argv in beyond else
                 'Vérification demandée par une IA sur une copie isolée : ') + ' '.join(argv)[:300])
             result = self._sure(run, folder, argv, control, watch, box=box)
-            if result['status'] == 'timeout':      # never measured before the mission: nothing to compare with
+            if result['status'] == 'timeout' and not result.get('incomplet'):      # never measured before the mission: nothing to compare with
                 self._origin(run, folder, argv, {}, result, control, watch)
-            if url:
+            if url and not result.get('incomplet'):
                 self._already_said(run, folder, argv, url, result, control, watch)
-            elif result['status'] == 'failed' and result.get('failed'):      # it was never measured before the mission: compared now
+            elif result['status'] == 'failed' and result.get('failed') and not result.get('incomplet'):      # it was never measured before the mission: compared now
                 self._tell_apart(run, result, argv, {}, control, watch)
             row = {**result, 'command': ' '.join(argv), 'argv': argv, 'asked': True}
             results.append({**row, **_stamps(row, run['head_sha'], box, False)})
@@ -3362,10 +3806,12 @@ class Orchestrator:
         if not tools or again is not None:
             return results
         files = self._git(folder, 'diff', '--name-only', run['base_sha'], run['head_sha']).splitlines()
-        useful = [t for t, check in zip(tools, self._checks(run)) if any(f.endswith(check.get('only', '')) for f in files)]
+        by_name = {check['name']: check for check in self._checks(run)}
+        tools = self._still_authorized(run, tools)
+        useful = [t for t in tools if any(f.endswith(by_name[t[1]].get('only', '')) for f in files)]
         for argv, name in (t for t in tools if t not in useful):
             self.runs.event(run['id'], f'{name} non lancé : aucun fichier concerné n’a été modifié.')
-        return results + (run_commands(folder, useful, control.event, watch, box=box) if useful else [])
+        return results + (self._run_catalogue_checks(run, folder, useful, control, watch, box) if useful else [])
 
     def _kept(self, run, folder, argv, box):
         """After a correction outside a milestone, the application's own pytest command with the same words and the same
@@ -3393,8 +3839,11 @@ class Orchestrator:
         now, why, choice = _print(argv, box), '', None
         if jalon:
             why = 'mission jalon, chaque version vérifiée relance toute la sélection'
-        elif prior.get('empreinte') != now:
+        elif (not isinstance(now, list) or len(now) != len(SETTING_PARTS) or prior.get('empreinte') != now):
             why = f'environnement des tests changé depuis la version {before[:7]} ({_what_moved(prior.get("empreinte"), now)})'
+        elif (prior.get('status') not in ('passed', 'failed') or prior.get('enceinte')
+              or prior.get('droits') or prior.get('incomplet') or collected_only(prior)):
+            why = 'la vérification précédente ne constitue pas une preuve complète'
         else:
             choice = _diff_choice(folder, self._test_diff(folder, before, run['head_sha']))
             if choice['portee'] == 'entiere':
@@ -3404,14 +3853,37 @@ class Orchestrator:
             head_ = pytest_head(argv)
             rest = [str(w) for w in argv[len(head_):]]
             ignored = {w[len('--ignore='):] for w in rest if w.startswith('--ignore=')}
-            aimed = set(rest[rest.index(SAME_ROOT) + 1:]) if SAME_ROOT in rest else None
-            reached = {*choice['tests'], *(f for f, proof in proofs.items() if not _proof_ok(proof))}
-            again = sorted(f for f in reached if isinstance(f, str) and f not in ignored and (aimed is None or f in aimed))
-            kept = {f: proof for f, proof in proofs.items() if f not in again and _proof_ok(proof)}
-            if not kept:
-                why = 'tous les fichiers d’essais sont atteints par la correction ou n’avaient pas réussi'
-            elif not all(_test_path(folder, f) for f in again):
-                why = 'un fichier d’essais à relancer est absent ou illisible'      # never silently lose one
+            named = _named_test_files(argv)
+            selection = (run.get('tools') or {}).get('selection')
+            if SAME_ROOT in rest:
+                expected = set(named)
+                complete = bool(named) and not expected & ignored and set(proofs) <= expected
+            elif _valid_choice(selection) and selection['portee'] == 'entiere':
+                expected = set(selection['tests']) - ignored
+                complete = set(proofs) == expected
+            else:
+                # The whole command can collect more than the static targeted decision. Without its full scope,
+                # rerun the approved command; never infer that absent files passed.
+                expected, complete = set(), False
+            if (not complete or not expected or any(not isinstance(f, str) or not _test_path(folder, f) for f in expected)):
+                why = 'la liste complète des fichiers déjà vérifiés est incomplète ou illisible'
+            else:
+                old_versions = prior.get('conserves') if isinstance(prior.get('conserves'), dict) else {}
+                # Revalidate old grouped/explicit results against the actual recorded states. Older versions could
+                # label a file with skipped tests as passed. An earlier conserved version remains separately named.
+                prior_named = _named_test_files(prior.get('argv') or ())
+                recorded_states = _proofs(prior, before) if prior_named or isinstance(prior.get('groupes'), dict) else None
+
+                def reusable(f):
+                    proof = proofs.get(f)
+                    return _proof_ok(proof) and (
+                        (proof[1] == before and (recorded_states is None or recorded_states.get(f) == proof))
+                        or (proof[1] != before and old_versions.get(f) == proof[1]))
+                reached = set(choice['tests']) | {f for f in expected if not reusable(f)}
+                again = sorted(reached & expected)
+                kept = {f: proofs[f] for f in expected - reached if reusable(f)}
+                if not kept:
+                    why = 'tous les fichiers d’essais sont atteints par la correction ou n’avaient pas réussi'
         if why:
             self.runs.event(run['id'], f'Tous les fichiers d’essais retenus relancés après la correction : {why}.')
             return None
@@ -3435,9 +3907,9 @@ class Orchestrator:
         head_ = pytest_head(argv)
         words = [*head_, '-q', *(w for w in map(str, argv[len(head_):]) if w.startswith('--ignore=')), SAME_ROOT, *again]
         result = self._sure(run, folder, words, control, watch, old, box, groups=True)
-        if result['status'] == 'failed' and result.get('failed'):
+        if result['status'] == 'failed' and result.get('failed') and not result.get('incomplet'):
             self._tell_apart(run, result, argv, old, control, watch)
-        if result['status'] == 'timeout':
+        if result['status'] == 'timeout' and not result.get('incomplet'):
             self._origin(run, folder, words, old, result, control, watch)
         fresh = _proofs({**result, 'argv': words}, run['head_sha'])
         output = str(result.get('output') or '')
@@ -3489,12 +3961,18 @@ class Orchestrator:
 
     def _sure(self, run, folder, words, control, watch, old=None, box=None, groups=False):
         """One command; failed without naming a test, it is run once more: an incident is not a defect to pay for."""
+        if not self._allowed_argv(run, words):
+            raise Suspended(f"Contrôle non exécuté : commande non autorisée pour ce projet ({words[0]}). Revoyez Outils.")
         first = self._launch(run, folder, words, control, watch, box=box, groups=groups)
-        if first['status'] in ('passed', 'timeout') or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
+        if first.get('incomplet') or first['status'] in ('passed', 'timeout') or first.get('failed') or (old or {}).get('status', 'passed') not in ('passed', 'ready'):
             return first       # stopped by the limit: the same limit would only stop it again
         usual = old and old['status'] == 'passed' and old.get('duration_s')      # a real endless loop must not cost as long twice
         limit = min(TEST_TIMEOUT_S, max(120, 10 * usual)) if usual else TEST_TIMEOUT_S
+        if not self._allowed_argv(run, words):
+            raise Suspended(f'Contrôle non exécuté : commande non autorisée pour ce projet ({words[0]}). Revoyez Outils.')
         again = self._launch(run, folder, words, control, watch, limit, box, groups)
+        if again.get('incomplet'):
+            return {**again, 'essais': ['Premier essai — ' + outcome_text([first])]}
         if again['status'] != 'passed':
             if again.get('failed'):
                 return {**again, 'essais': ['Premier essai — ' + outcome_text([first])]}
@@ -3542,13 +4020,14 @@ class Orchestrator:
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
         failed, head_ = set(result['failed']), pytest_head(argv)
-        seen = failed & set(old.get('failed', ())) if old.get('status') == 'failed' else set()
+        seen = failed & (_origin_names(old) or set())
         # Stopped by a wall of the enclosure on the original version: neither earlier nor passed, only unverified.
         known, blocked = (set(), seen) if old.get('droits') else (seen, set())
+        unknown = set()
         if head_ and failed != known:
             # The start measure of these same words, in this same environment, lists what the original version loads: a
             # failed test of a file it loaded, yet absent from that list, did not exist there. Nothing to compare it with.
-            loaded = old.get('charges') if (old.get('status') == 'ready' and isinstance(old.get('charges'), list)
+            loaded = old.get('charges') if (old.get('status') == 'ready' and works(old) and isinstance(old.get('charges'), list)
                                             and old.get('empreinte') == _print(argv)) else None
             unseen = set()
             if loaded is not None:
@@ -3564,7 +4043,7 @@ class Orchestrator:
                     folder = self._checkout(run['id'], run['base_sha'])
                     present = [f for f in files if _test_path(folder, f)]
                     if present:
-                        self._origin_tests(run, result, folder, head_, present, failed, known, blocked, control, watch)
+                        unknown = self._origin_tests(run, result, folder, head_, present, failed, known, blocked, control, watch)
                 finally:
                     folder = self._checkout(run['id'], run['head_sha'])
             else:
@@ -3574,15 +4053,21 @@ class Orchestrator:
             alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
             if alone:
                 result.setdefault('comparaisons', []).append('Relance isolée — ' + outcome_text([alone]))
-            unstable = left if alone.get('status') == 'passed' else (
-                sorted(set(left) - set(alone['failed'])) if alone.get('status') == 'failed' and alone.get('failed') else [])
+            passes = isolated_passes(alone, left) if alone else None
+            if alone and passes is None:
+                result.setdefault('comparaisons', []).append(
+                    'Relance isolée : succès individuel non établi, les échecs initiaux restent à traiter.')
+            unstable = sorted(passes or ())
         elif not head_ and old.get('status') != 'failed':
             known, unstable = set(), []
         else:
             unstable = []
         blocked -= known
-        result.update(deja_avant=sorted(known), instables=unstable, nouveaux=sorted(failed - known - blocked - set(unstable)),
-                      **({'non_verifies': sorted(blocked)} if blocked else {}))
+        unknown -= known | blocked | set(unstable)
+        result.update(deja_avant=sorted(known), instables=unstable,
+                      nouveaux=sorted(failed - known - blocked - unknown - set(unstable)),
+                      **({'non_verifies': sorted(blocked)} if blocked else {}),
+                      **({'origine_non_verifiee': sorted(unknown)} if unknown else {}))
 
     def _origin_tests(self, run, result, folder, head_, present, failed, known, blocked, control, watch):
         """The failed test files on the original version, checked out in ``folder``; ``known`` and ``blocked`` are completed.
@@ -3594,41 +4079,90 @@ class Orchestrator:
         # Also measured by an earlier mission: the same original version, words and environment give the same answer.
         measured = [o for row in [run, *self._others(run)] for r in (row.get('tests') or {}).get('results') or []
                     if isinstance(r, dict) and isinstance(o := r.get('origine_tests'), dict)]
-        first = next((o for o in measured if {k: o.get(k) for k in key} == key), None)
+        focus = {n for n in failed if n.split('::')[0] in present}
+
+        def evidence(o):
+            """Either each requested file was fully checked, or each failure in question was found."""
+            files, verified = o.get('fichiers'), o.get('verifies') or []
+            if (not isinstance(key['cadre'], list) or len(key['cadre']) != len(SETTING_PARTS)
+                    or o.get('base') != key['base'] or o.get('cadre') != key['cadre']
+                    or not isinstance(files, list) or any(not isinstance(f, str) for f in files)
+                    or len(set(files)) != len(files) or not set(present) <= set(files)
+                    or not isinstance(verified, list) or any(not isinstance(f, str) or f not in files for f in verified)
+                    or o.get('words') != ' '.join(map(str, [*head_, '-q', SAME_ROOT, *files]))):
+                return False
+            names = _origin_names(o, files)
+            if names is None:
+                return False
+            if focus and focus <= names:
+                return True
+            return not o.get('droits') and set(present) <= set(verified)
+
+        first = next((o for o in measured if {k: o.get(k) for k in key} == key and evidence(o)), None)
         if first is None:
-            wider = next((o for o in measured if o.get('base') == key['base'] and o.get('cadre') == key['cadre']
-                          and isinstance(o.get('fichiers'), list) and set(present) <= set(o['fichiers'])
-                          and o.get('words') == ' '.join(map(str, [*head_, '-q', SAME_ROOT, *o['fichiers']]))), None)
+            wider = next((o for o in measured if evidence(o)), None)
             if wider is not None:
-                names = [n for n in wider.get('failed') or () if str(n).split('::')[0] in present]
+                names = [n for n in wider.get('failed') or () if n.split('::')[0] in present]
                 first = {**wider, 'status': 'failed' if names else 'passed', 'failed': names or None,
+                         'verifies': [f for f in wider.get('verifies') or [] if f in present],
                          'texte': f'{wider.get("texte") or ""} (mesure de {len(wider["fichiers"])} fichiers, dont ceux-ci)',
-                         **({'droits': True} if names and wider.get('droits') else {'droits': False})}
+                         'droits': bool(names and wider.get('droits'))}
+                first.pop('code', None)     # the wider command's return code is not that of the subset
         again = first is not None
         if not again and any(o.get('base') == key['base'] and o.get('words') == key['words'] for o in measured):
-            result.setdefault('comparaisons', []).append('Version d’origine mesurée à nouveau : environnement des tests différent.')
+            different = any(o.get('base') == key['base'] and o.get('words') == key['words']
+                            and o.get('cadre') != key['cadre'] for o in measured)
+            result.setdefault('comparaisons', []).append('Version d’origine mesurée à nouveau : '
+                + ('environnement des tests différent.' if different else 'preuve précédente incomplète.'))
         if not again:
             self.runs.event(run['id'], f'{len(failed)} essai(s) en échec : {len(present)} fichier(s) relancés sur la version '
                                        'd’origine pour distinguer les défauts nouveaux.')
-        first = first or run_commands(folder, [(words, None)], control.event, watch)[0]
+        if first is None:
+            self._require_tool_command(run, words)
+            first = run_commands(folder, [(words, None)], control.event, watch)[0]
         said = first.get('texte') or outcome_text([first])
         result.setdefault('comparaisons', []).append(f'Sur la version d’origine{", mesure déjà faite" if again else ""} — ' + said)
-        if not first.get('enceinte') and (first['status'] == 'passed' or first['status'] == 'failed' and first.get('failed')):
-            result['origine_tests'] = {**key, 'fichiers': list(present), 'status': first['status'], 'failed': first.get('failed'),
-                                       'texte': said, **({'droits': True} if first.get('droits') else {})}
-            if not first.get('droits'):      # measured without a wall: its answer replaces the blocked one
-                blocked -= {n for n in blocked if n.split('::')[0] in present}
-        if first['status'] == 'failed':
-            (blocked if first.get('droits') else known).update(
-                n for n in first.get('failed', ()) if n in failed and n.split('::')[0] in present)
+        names = _origin_names(first, present)
+        if names is None:
+            return focus - known - blocked
+        if again:
+            verified = set(first.get('verifies') or ()) & set(present)
+        else:
+            proof = _proofs({**first, 'argv': words}, run['base_sha'])
+            verified = {f for f, state in proof.items() if state[0] in ('reussi', 'echec')}
+        if first.get('droits'):
+            verified.clear()
+        if names or verified:
+            result['origine_tests'] = {**key, 'fichiers': list(present), 'status': first['status'], 'failed': sorted(names) or None,
+                                       'verifies': sorted(verified), 'texte': said,
+                                       **({'droits': True} if first.get('droits') else {})}
+        explicit_passes = set()
+        if first.get('droits'):
+            blocked.update(names & failed)
+            # A wall on a failing case is not evidence that the whole file passed.
+            # Other cases can be proven only by their explicit PASSED identities,
+            # with a complete agreeing count and never by absence from failures.
+            passed = re.findall(r'^PASSED ([^\r\n]+)\r?$', first.get('output') or '', re.M)
+            if passed and all('::' in n and n.split('::')[0] in present for n in passed):
+                all_ids = [*passed, *sorted(names)]
+                measured_passes = isolated_passes({**first, 'droits': False}, all_ids)
+                if measured_passes == set(passed):
+                    explicit_passes = measured_passes
+                    blocked -= explicit_passes
+        else:
+            # A skipped or incomplete check cannot release an earlier access block.
+            blocked -= {n for n in blocked if n in names or n.split('::')[0] in verified}
+            known.update(names & failed)
+        return {n for n in focus - known - blocked - explicit_passes if n.split('::')[0] not in verified}
 
-    def measure(self, root, commands, stop_event, watch=None):
+    def measure(self, root, commands, stop_event, watch=None, *, guard=None):
         """Free measurement of the project's tests on a temporary private copy; ``watch`` hears what really runs."""
         if watch:
             watch('Copie du projet')
         try:
             with self._copy(root) as (sha, folder):
-                results = run_commands(folder, [(argv, None) for argv in commands], stop_event, watch, root=root)
+                options = {"guard": guard} if guard else {}
+                results = run_commands(folder, [(argv, None) for argv in commands], stop_event, watch, root=root, **options)
         except Stopped:
             raise RuntimeError('Tests interrompus.') from None
         return {'commit': sha, 'at': time.time(), 'results': results}
@@ -3661,6 +4195,7 @@ class Orchestrator:
     def _test(self, run_id, control):
         run = self.runs.run(run_id)
         step = self._step(run_id, 'tests')
+        self._still_authorized(run, [(c['argv'], c['name']) for c in self._checks(run)])
         recorded = run['tests'] or {}
         same_measure = recorded.get('commit') == run['head_sha'] and bool(recorded)
         recheck = same_measure and recorded.get('reprise')
@@ -3717,7 +4252,7 @@ class Orchestrator:
         """The only competent agent that wrote nothing here, if there is only one: kept for the final control."""
         builders = self._builders(run_id)
         voeu = self._voeu(self.runs.run(run_id))[0]
-        strangers = [a.id for a in self.pool.eligible(level=ADVANCED, gratuit=voeu)
+        strangers = [a.id for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True)
                      if a.id not in builders and self.pool.status(a.id).ready]
         return tuple(strangers) if builders and len(strangers) == 1 else ()
 
@@ -3727,10 +4262,20 @@ class Orchestrator:
         if not other and run['review'] is not None and run['review'].get('commit') == run['head_sha']:
             return
         if run['head_sha'] == run['base_sha']:
-            self.runs.update_run(run_id, review={'commit': run['head_sha'], 'verdict': 'approved',
-                                                 'issues': [], 'criteria': [], 'agent': '',
-                                                 'summary': 'Analyse seule, aucun fichier modifié.',
-                                                 'independent': False})
+            lecture = bool(run.get('plan')) and all(s.get('changes_files') is False for s in run['plan'])
+            # Aucun diff n'est pas une preuve que les conclusions de lecture
+            # répondent aux exigences. Ne pas inventer un contrôle ni une
+            # correction de code pour une mission qui ne doit pas écrire.
+            review = {'commit': run['head_sha'], 'verdict': 'approved',
+                      'issues': [], 'criteria': [
+                          {'criterion': c, 'status': 'unverified', 'evidence': 'Conclusion non relue indépendamment.'}
+                          for c in payload['acceptance']] if lecture else [],
+                      'agent': '', 'summary': ('Analyse enregistrée, conclusions non contrôlées.'
+                                               if lecture else 'Aucun fichier modifié.'),
+                      'independent': False}
+            if lecture:
+                review['analysis_unverified'] = True
+            self.runs.update_run(run_id, review=review)
             self.runs.update_step(self._step(run_id, 'review')['id'], state='skipped')
             return
         # A second reading may not be done by the same reviewer: its title is earned again.
@@ -3740,11 +4285,10 @@ class Orchestrator:
         makers = [s for s in steps if s['kind'] in ('development', 'correction') and s['agent']]
         builders = {s['agent'] for s in makers}
         # Whoever checks is a level above whoever wrote, up to the most advanced.
-        level = min(ADVANCED, max((s['level'] for s in makers), default=ADVANCED) + 1) if all(
-            s['level'] for s in makers) else ADVANCED
+        level = review_level(run, makers)
         voeu = self._voeu(run)[0]
-        if (level == STANDARD and light_review(run, makers) and self.pool.select(level=level, gratuit=voeu) is None
-                and (voeu == 'exigence' or not self.pool.eligible(level=level, gratuit=voeu))):
+        if (level == STANDARD and light_review(run, makers) and self.pool.select(level=level, gratuit=voeu, strict_level=True) is None
+                and (voeu == 'exigence' or not self.pool.eligible(level=level, gratuit=voeu, strict_level=True))):
             level = ECONOMY      # said below: never silent, never for sensitive, untested or corrected work
             self.runs.event(run_id, 'Contrôle au niveau économique : aucune IA autorisée de niveau courant n’est '
                                     'disponible, et le travail est modeste, non sensible et vérifié par ses tests.')
@@ -3755,7 +4299,7 @@ class Orchestrator:
             resumes=[(s['detail'] or {}).get('text', '') for s in steps if s['lot'] is not None])
         # Everybody wrote something: at least, not whoever wrote last.
         final = next((s['agent'] for s in reversed(makers) if s['kind'] == 'correction'), makers[-1]['agent'] if makers else '')
-        elder = next((a.id for a in self.pool.eligible(level=level) if a.id in builders and a.id != final), '')
+        elder = next((a.id for a in self.pool.eligible(level=level, strict_level=True) if a.id in builders and a.id != final), '')
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control, prefer=elder,
                                       schema=REVIEW_SCHEMA, avoid=tuple(builders), level=level,
@@ -3772,7 +4316,9 @@ class Orchestrator:
                     {k: clip(str(i[k]), 500) for k in ('severity', 'nature', 'file', 'description') if i.get(k)} for i in review['issues']]
                 + [{'severity': 'blocking', 'file': '', 'description': clip('Critère non atteint : ' + c['criterion'], 500)}
                    for c in review['criteria'] if c['status'] == 'unmet']}])
-            lines = [review['summary']]
+            unverified = sum(c['status'] != 'met' for c in review['criteria'])
+            lines = ([f'{unverified} critère(s) sans validation.', review['summary']]
+                     if unverified else [review['summary']])
             if not review['independent'] and review['other_model']:
                 lines.append(f'Relecture par un autre modèle du même fournisseur ({agent.model or "par défaut"}) : regard '
                              'différent, mais pas indépendant.')
@@ -3793,15 +4339,26 @@ class Orchestrator:
     def _sound(self, run_id, review, payload):
         """Keep only demonstrated defects; never let an unread criterion pass as met."""
         repo, issues = self._repo(run_id), []
-        difference = None
+        tracked = removed = None
         for issue in review['issues']:
-            path = issue['file'].strip().replace('\\', '/').split(':')[0]
-            known = bool(path) and (repo / path).exists()
-            if path and not known:
-                # Only this review of this revision. Never reuse across a correction.
-                if difference is None:
-                    difference = self._diff(self.runs.run(run_id))
-                known = path in difference
+            # A file reference is proof of provenance only if it names an exact
+            # path in this revision (or an actual removal from its base). Never
+            # use filesystem existence outside the project or a substring of a
+            # diff as evidence for a paid correction.
+            raw_path = issue['file'].strip().replace('\\', '/')
+            path = _relative(repo, re.sub(r':\d+(?::\d+)?$', '', raw_path))
+            known = False
+            if path:
+                if tracked is None:
+                    run = self.runs.run(run_id)
+                    tracked = set(self._git(repo, 'ls-tree', '-r', '--name-only', '-z',
+                                            run['head_sha']).split('\0')) - {''}
+                known = path in tracked
+                if not known:
+                    if removed is None:
+                        removed = set(self._git(repo, 'diff', '--name-only', '-z', '--no-renames',
+                                                '--diff-filter=D', run['base_sha'], run['head_sha'], '--').split('\0')) - {''}
+                    known = path in removed
             proven = known and bool(issue['evidence'].strip())
             # Worth paying for only when somebody can do it again, in an ordinary use, and it costs the user something.
             real = issue['usage'] and all(issue[k].strip() for k in ('reproduction', 'consequence'))
@@ -3815,15 +4372,37 @@ class Orchestrator:
                          'description': issue['description'] + ' (sans effet démontré dans l’usage demandé)'}
                 self.runs.event(run_id, f'Point gardé comme remarque, sans effet démontré dans l’usage demandé : {issue["file"]}.')
             issues.append(issue)
-        criteria = [{**c, 'status': 'unverified'} if c['status'] in ('met', 'contradictory') and not c['evidence'].strip() else c
-                    for c in review['criteria']]
-        if len(criteria) < len(payload['acceptance']):
-            seen = [' '.join(c['criterion'].lower().split()) for c in criteria]
-            for wanted in payload['acceptance']:
-                low = ' '.join(wanted.lower().split())
-                if not any(low in s or (s and s in low) for s in seen):
-                    criteria.append({'criterion': wanted, 'status': 'unverified',
-                                     'evidence': 'Non examiné par le contrôle.'})
+        # A reviewer may repeat one criterion or introduce another. Neither
+        # proves that the approved acceptance list was covered. Match exact
+        # text (only surrounding whitespace ignored), not substrings or case.
+        expected = {wanted.strip(): wanted for wanted in payload['acceptance']}
+        grouped = {key: [] for key in expected}
+        unmatched = []
+        for c in review['criteria']:
+            key = c['criterion'].strip()
+            if key not in grouped:
+                unmatched.append(c)
+                continue
+            checked = {**c, 'criterion': expected[key]}
+            if c['status'] in ('met', 'contradictory') and not c['evidence'].strip():
+                checked['status'] = 'unverified'
+            grouped[key].append(checked)
+        criteria, duplicates = [], []
+        priority = {'unmet': 0, 'contradictory': 1, 'unverified': 2, 'met': 3}
+        for key, wanted in expected.items():
+            responses = grouped[key]
+            if not responses:
+                criteria.append({'criterion': wanted, 'status': 'unverified',
+                                 'evidence': 'Non examiné par le contrôle.'})
+                continue
+            # A duplicate cannot turn an explicit unmet or uncertain criterion
+            # into a pass. Keep the other reports for diagnosis.
+            chosen = min(responses, key=lambda c: (priority[c['status']], not bool(c['evidence'].strip())))
+            criteria.append(chosen)
+            duplicates.extend(c for c in responses if c is not chosen)
+        if unmatched or duplicates:
+            self.runs.event(run_id, f'Contrôle des critères : {len(unmatched)} hors cadrage et '
+                            f'{len(duplicates)} doublon(s), conservés en diagnostic sans valider un critère supplémentaire.')
         if any(c['status'] in ('unmet', 'unverified') for c in criteria):
             run = self.runs.run(run_id)
             unprovable = [c for c in criteria if c['status'] in ('unmet', 'unverified') and self._unprovable(run, c)]
@@ -3835,6 +4414,8 @@ class Orchestrator:
         blocked = any(i['severity'] == 'blocking' for i in issues) or any(
             c['status'] == 'unmet' for c in criteria)
         return {**review, 'issues': issues, 'criteria': criteria,
+                **({'criteria_unmatched': unmatched} if unmatched else {}),
+                **({'criteria_duplicates': duplicates} if duplicates else {}),
                 'verdict': 'changes' if blocked else 'approved'}
 
     @staticmethod
@@ -3885,7 +4466,14 @@ class Orchestrator:
         if run['controls'] is not None:
             return run['controls']
         step = next((s for s in self.runs.steps(run['id']) if s['kind'] == 'correction'), None)
-        past = [{'commit': '', 'agent': '', 'verdict': 'changes', 'constats': [{'severity': '', 'file': '', 'description': t} for t in d['constats']]}
+        def ancien_constat(t):
+            if not isinstance(t, str):
+                return {'severity': 'blocking', 'file': '', 'description': ''}
+            fichier, sep, desc = t.partition(' : ')
+            return {'severity': 'blocking', 'file': fichier if sep else '',
+                    'description': desc if sep else t}
+        past = [{'commit': d.get('avant', ''), 'agent': '', 'verdict': 'changes',
+                 'constats': [ancien_constat(t) for t in d['constats']]}
                 for d in ((step or {}).get('detail') or {}).get('defauts', [])]
         review = run['review'] or {}
         if review.get('agent') and review.get('commit') == run['head_sha']:
@@ -4086,17 +4674,43 @@ class Orchestrator:
             return False
 
     def stalled(self, run):
-        """Why another round is not reasonable, from the controls alone, or ''."""
+        """Why another round is not reasonable, from separately identified controls."""
         controls = self._controls(run)
         if (run['review'] or {}).get('verdict') != 'changes' or len(controls) < 2:
             return ''
-        blocking = [[c['description'] for c in k['constats'] if c['severity'] != 'minor'] for k in controls]
-        if any(difflib.SequenceMatcher(None, new, old).ratio() > .8 for new in blocking[-1] for old in blocking[-2]):
+
+        def points(control):
+            if not isinstance(control, dict) or control.get('verdict') != 'changes' or not control.get('commit'):
+                return None
+            ids = set()
+            for item in control.get('constats', ()):
+                if not isinstance(item, dict):
+                    return None
+                if item.get('severity') == 'minor':
+                    continue
+                fichier, desc, nature = item.get('file', ''), item.get('description', ''), item.get('nature') or ''
+                if (not isinstance(fichier, str) or not isinstance(desc, str) or not isinstance(nature, str) or not desc.strip()
+                        or 'caractères non repris]' in desc or 'caractères non repris]' in fichier
+                        or not (fichier.strip() or desc.startswith('Critère non atteint : '))):
+                    return None
+                ids.add((fichier.strip(), ' '.join(desc.split()), nature))
+            return ids or None
+
+        def distinct(rounds):
+            revisions = [c.get('commit') for c in rounds if isinstance(c, dict)]
+            return (len(revisions) == len(rounds) and all(isinstance(r, str) and r for r in revisions)
+                    and len(set(revisions)) == len(revisions))
+
+        derniers = controls[-2:]
+        a, b = map(points, derniers)
+        if not distinct(derniers) or a is None or b is None:
+            return ''
+        if a & b:
             return 'un même point revient après sa correction.'
-        if len(controls) > 2 and len(blocking[-1]) >= len(blocking[-2]):
-            return 'chaque correction laisse la place à un nouveau point.'
-        if len(controls) > 2 and controls[-2]['agent'] == '' and blocking[-1]:       # an earlier release did not keep their weight
-            return 'chaque correction laisse la place à un nouveau point.'
+        if len(controls) > 2 and distinct(controls[-3:]):
+            avant = points(controls[-3])
+            if avant is not None and not avant & a and len(b) >= len(a) >= len(avant):
+                return 'chaque correction laisse la place à un nouveau point.'
         return ''
 
     def resume_plan(self, run_id):
@@ -4146,19 +4760,28 @@ class Orchestrator:
 
     @staticmethod
     def _cut(run):
-        """Test commands stopped by the limit, no gap demonstrated: never a success, never a defect to pay for."""
-        return [r for r in (run['tests'] or {}).get('results', []) if timed_out(r) and not slower(r)]
+        """Interrupted, incomplete or explicitly contradictory test success: no proof, no defect to pay for."""
+        return [r for r in (run['tests'] or {}).get('results', [])
+                if not r.get('tool') and (r.get('incomplet') or timed_out(r) and not slower(r)
+                    or r['status'] == 'passed' and not verification_finished(r))]
+
+    @staticmethod
+    def _recheck_candidates(run):
+        """Unfinished verification or unresolved original comparison, never a proven new defect."""
+        cut = Orchestrator._cut(run)
+        return cut + [r for r in (run['tests'] or {}).get('results', [])
+                      if not r.get('tool') and r.get('origine_non_verifiee') and r not in cut]
 
     @staticmethod
     def _incomplete(run):
         """What stays locked while a verification could not go to its end, apart from the defects a correction addresses."""
-        return [f'{actual_command(r)} : vérification incomplète, {cut_text(r)}.' for r in Orchestrator._cut(run)]
+        return [f'{actual_command(r)} : vérification incomplète, {incomplete_text(r)}.' for r in Orchestrator._cut(run)]
 
     def check_only(self, run):
-        """True when nothing is left but an incomplete verification of a version the control approved without a blocking point:
+        """True when only a verification or original comparison remains on a version the control approved without a blocking point:
         « Reprendre » then runs the verification alone, once, without any AI."""
         review = run['review'] or {}
-        return (review.get('commit') == run['head_sha'] and review.get('verdict') == 'approved' and bool(self._cut(run))
+        return (review.get('commit') == run['head_sha'] and review.get('verdict') == 'approved' and bool(self._recheck_candidates(run))
                 and not self._problems(run) and not self._forbidden(run))
 
     def awaited(self, run_id):
@@ -4190,9 +4813,10 @@ class Orchestrator:
         before, found = {r['command']: r for r in run['baseline'] or []}, []
         for r in (run['tests'] or {}).get('results', []):
             old = before.get(r['command']) or {'status': 'passed'}
-            if r['status'] == 'passed':
+            if r['status'] == 'passed' or r.get('comparaison_non_verifiee') or (r.get('incomplet') and not r.get('tool')):
                 continue
-            if r.get('enceinte') or r.get('asked') and not r.get('failed') and (r['status'] == 'error' or r.get('droits')):
+            if (r.get('enceinte') or r['status'] == 'error' and r.get('code') is None
+                    or not r.get('failed') and (r.get('droits') or r.get('asked') and r['status'] == 'error')):
                 continue       # it could not run here: a reserve to read, not a defect to pay for
             if slower(r):
                 found.append(f'{r["command"]} échoue. Arrêtée après {r.get("duration_s") or TEST_TIMEOUT_S:.0f} s par la limite de '
@@ -4221,12 +4845,15 @@ class Orchestrator:
         ours = {f.replace('\\', '/').lower() for step in run['plan'] or [] for f in step.get('files') or []}
         said, missing = [], []
         for r in (run['tests'] or {}).get('results', []):
-            if r['status'] == 'passed':
+            if r['status'] == 'passed' and verification_finished(r):
                 continue
             name = r.get('tool') or clip(re.sub(r'^.*[\\/]([^\\/ ]+)\.exe\b', r'\1', r['command']), 90)
             names = r.get('deja_avant') or []
-            if r.get('enceinte') or r['status'] != 'failed':
+            if (r.get('incomplet') or r.get('enceinte') or collected_only(r) or r.get('nature') == 'non_execute'
+                    or r['status'] != 'failed' or r.get('droits') and not r.get('non_verifies') or r.get('comparaison_non_verifiee')):
                 missing.append(f'{name} : n’a pas pu aller au bout.')
+            elif r.get('origine_non_verifiee'):
+                missing.append(f'{name} : comparaison avec la version d’origine non établie : ' + ', '.join(r['origine_non_verifiee'][:20]))
             elif 'nouveaux' in r:
                 tests = [n for n in names if '::' in n]
                 if r.get('non_verifies') and not r['nouveaux']:
@@ -4244,8 +4871,7 @@ class Orchestrator:
                                 + (f' et {len(tests) - 20} autres' if len(tests) > 20 else '') + '.')
             elif r.get('tool') and r['command'] in before:
                 url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == r['tool']), None)
-                now, then = findings(url, r.get('output', '')), findings(url, before[r['command']].get('output', ''))
-                then = 0 if before[r['command']]['status'] == 'passed' else then
+                now, then = _checker_count(url, r), _checker_count(url, before[r['command']])
                 if now is None or then is None or now > then:
                     missing.append(f'{name} : comparaison avec la version d’avant impossible ou défavorable.')
                 else:
@@ -4256,21 +4882,31 @@ class Orchestrator:
 
     @staticmethod
     def _reserves(run):
-        return [f'Un critère du cadrage se contredit, à vous de trancher : {c["criterion"]} ({c["evidence"]}).'
+        return [
+                f'{r["command"]} : comparaison avec la version d’origine non établie ; échecs conservés '
+                f'({", ".join(r["origine_non_verifiee"][:20])}).'
+                for r in (run['tests'] or {}).get('results', []) if r.get('origine_non_verifiee')] + [
+                f'{r["command"]} : comparaison avec la version d’origine non établie ; remarques conservées, cause non vérifiée.'
+                for r in (run['tests'] or {}).get('results', [])
+                if r.get('comparaison_non_verifiee') or (r.get('tool') and r.get('status') != 'passed'
+                    and tool_cause(run, r)[0] in ('a_etablir', 'environnement', 'non_execute'))] + [
+                f'Un critère du cadrage se contredit, à vous de trancher : {c["criterion"]} ({c["evidence"]}).'
                 for c in (run['review'] or {}).get('criteria', []) if c['status'] == 'contradictory'] + [
                 f'À prouver hors de l’enceinte, aucun nouvel échec constaté : {c["criterion"]}'
                 for c in (run['review'] or {}).get('criteria', []) if c.get('hors_enceinte')] + [
                 f'À prouver hors de l’enceinte, non vérifié car bloqué dès la version d’origine : {r["command"]} '
                 f'({", ".join(r["non_verifies"][:20])})'
-                for r in (run['tests'] or {}).get('results', []) if r.get('non_verifies') and r['status'] != 'passed'] + [
+                for r in (run['tests'] or {}).get('results', []) if r.get('non_verifies') and r['status'] != 'passed' and not r.get('incomplet')] + [
                 f'{r["command"]} n’a pas pu aller au bout : '
-                + ('elle demande un accès que la mission n’a pas (réseau).' if r.get('droits') else 'elle n’a pas pu être lancée.')
+                + ('elle demande un accès que la mission n’a pas.' if r.get('droits') else 'elle n’a pas pu être lancée.')
                 for r in (run['tests'] or {}).get('results', [])
-                if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')) and r['status'] != 'passed'
-                and not timed_out(r)] + [
+                if (r.get('asked') and not r.get('failed') and 'nouveaux' not in r or r.get('enceinte')
+                    or r['status'] == 'error' and r.get('code') is None or r.get('droits') and not r.get('failed')) and r['status'] != 'passed'
+                and not timed_out(r) and not r.get('incomplet') and not r.get('comparaison_non_verifiee')] + [
                 f'{r["command"]} échoue, comme avant la mission.'
                 for r in (run['tests'] or {}).get('results', [])
-                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r)
+                if r['status'] != 'passed' and not r.get('tool') and not r.get('enceinte') and 'nouveaux' not in r and not timed_out(r) and not r.get('incomplet') and not r.get('comparaison_non_verifiee')
+                and not (r['status'] == 'error' and r.get('code') is None or r.get('droits'))
                 and r['command'] in {b['command'] for b in run['baseline'] or []}]
 
     @staticmethod
@@ -4305,7 +4941,7 @@ class Orchestrator:
         level = min(ADVANCED, (last['level'] or ADVANCED) + refused) if last else ADVANCED
         kept = self._spare(run_id)
         fresh = last and number > 1 and any(a.id not in (last['agent'], *kept) and self.pool.status(a.id).ready
-                                            for a in self.pool.eligible(write=True, level=level, gratuit=self._voeu(run)[0]))
+                                            for a in self.pool.eligible(write=True, level=level, gratuit=self._voeu(run)[0], strict_level=True))
         with self._running(step):
             agent, result = self._ask(run_id, step, prompt, repo, control, mode=WRITE, level=level,
                                       prefer=last['agent'] if last and not fresh else '',
@@ -4375,8 +5011,11 @@ class Orchestrator:
                 names = [n for r in (run['tests'] or {}).get('results', []) for n in r.get(key, ())]
                 if names:
                     where += f' {words} : {len(names)} (détail dans le rapport), sans lien démontré avec ce travail.'
+            unverified = sum(c['status'] != 'met' for c in (run['review'] or {}).get('criteria', []))
             message = (where
                        if changed else 'Analyse terminée. Aucun fichier modifié.')
+            if unverified:
+                message += f' Attention : {unverified} critère(s) sans validation (détails dans le rapport).'
             self.runs.update_step(step['id'], detail={'text': message})
         return 'delivered', message
 
@@ -4501,7 +5140,7 @@ class Orchestrator:
         """(agents able to check this result without having built it, why nobody can)."""
         builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
         voeu = self._voeu(self.runs.run(run_id))[0]       # a required free agent: nobody paid is counted
-        others = [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu) if a.id not in builders]
+        others = [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders]
         ready = [a for a in others if self.pool.status(a.id).ready]
         why = ' '.join(f'{a.label} : {self.pool.status(a.id).detail}' for a in others)
         return ready, '' if ready else (
@@ -4512,7 +5151,7 @@ class Orchestrator:
         """(agent, time) of the first competent stranger whose plan comes back at a known date, else None."""
         builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
         voeu = self._voeu(self.runs.run(run_id))[0]
-        back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED, gratuit=voeu) if a.id not in builders
+        back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders
                 and self.pool.status(a.id).state == 'quota' and self.pool.status(a.id).reset_at]
         return min(((a, at) for at, a in back), key=lambda pair: pair[1], default=None)
 
@@ -4747,18 +5386,27 @@ class Orchestrator:
         """What a check said, understandable without the report, which stays on this PC."""
         if result.get('enceinte') or collected_only(result) or result['status'] == 'error' and result.get('code') is None:
             return _outcome(result)
+        if result.get('incomplet'):
+            return 'vérification incomplète, ' + incomplete_text(result)
+        if result.get('comparaison_non_verifiee'):
+            return 'comparaison avec la version d’origine non établie'
         if result['status'] == 'passed':
-            return 'réussi'
+            return 'réussi' if verification_finished(result) else 'non vérifié, exécution non établie'
         if timed_out(result):
             return cut_text(result)
         if result.get('nouveaux'):
-            return 'échec : ' + ', '.join(result['nouveaux'][:5])
+            return ('échec : ' + ', '.join(result['nouveaux'][:5]) +
+                    (' ; autres comparaisons non établies' if result.get('origine_non_verifiee') else ''))
+        if result.get('origine_non_verifiee'):
+            return 'comparaison avec la version d’origine non établie : ' + ', '.join(result['origine_non_verifiee'][:5])
         if result.get('tool'):
-            old = next((r for r in run['baseline'] or [] if r['command'] == result['command']), {})
-            url = next((c.get('url') for c in Orchestrator._checks(run) if c['name'] == result['tool']), None)
-            now, then = findings(url, result['output']), findings(url, old.get('output', ''))
-            if now is not None and then is not None:
-                return f'{now - then} remarque(s) de plus qu’avant ce travail' if now > then else 'aucune remarque de plus qu’avant ce travail'
+            cause, increase = tool_cause(run, result)
+            if cause == 'anterieur':
+                return 'aucune remarque de plus qu’avant ce travail'
+            if cause == 'code' and increase is not None and increase > 0:
+                return f'{increase} remarque(s) de plus qu’avant ce travail'
+            if cause in ('a_etablir', 'environnement', 'non_execute'):
+                return 'comparaison avec la version d’origine non établie'
         elif result.get('non_verifies'):
             return 'non vérifié, bloqué par l’enceinte dès la version d’origine : ' + ', '.join(result['non_verifies'][:5])
         elif result.get('deja_avant'):
@@ -4899,6 +5547,11 @@ class Orchestrator:
         if review.get('criteria'):
             lines += ['', '### Critères', ''] + [f'- {c["criterion"]} : **{states[c["status"]]}**. {c["evidence"]}'
                                                  for c in sorted(review['criteria'], key=lambda c: c['status'] == 'met')]
+        if review.get('criteria_unmatched') or review.get('criteria_duplicates'):
+            lines += ['', '### Diagnostic des critères écartés', ''] + [
+                f'- {c["criterion"]} ({label}, {states[c["status"]]} dans la réponse) : {c["evidence"]}'
+                for key, label in (('criteria_unmatched', 'hors cadrage'), ('criteria_duplicates', 'doublon'))
+                for c in review.get(key, [])]
         lines += ['', '## Tests', '']
         checks = {s['kind']: s['detail'] or {} for s in steps if s['kind'] in ('baseline', 'tests')}
         if run['baseline'] is not None:
@@ -4958,6 +5611,52 @@ class Orchestrator:
         return redact_secrets('\n'.join(lines)) + '\n'
 
 
+def _lot_users(cwd, names):
+    """Bounded, advisory graph of imports within the lot only. No project execution."""
+    files = set(names)
+    if not 2 <= len(files) <= 32 or len(files) != len(names):
+        return {}
+    users = {name: set() for name in names}
+    remaining = READ_LIMIT
+    try:
+        for name in names:
+            if (not re.fullmatch(r'[\w./ -]+\.py', name) or name.startswith('/')
+                    or '..' in name.split('/') or protected(name) or through_link(cwd, name)):
+                return {}
+            path = Path(cwd) / name
+            if not path.is_file() or path.stat().st_size > remaining:
+                return {}
+            with path.open('rb') as source:
+                data = source.read(remaining + 1)
+            remaining -= len(data)
+            if remaining < 0:
+                return {}
+            for dep in _targets(files, name, _imports(data.decode('utf-8-sig'))):
+                users[dep].add(name)
+    except (OSError, ValueError, RecursionError, RuntimeError):
+        return {}
+    return users
+
+
+def _local_parts(cwd, planned):
+    """Keep connected files together, including cycles. Preserve the plan's order."""
+    graph = _lot_users(cwd, planned)
+    if not graph:
+        return None
+    for name, users in graph.items():
+        for user in users:
+            graph[user].add(name)
+    covered, parts = set(), []
+    for name in planned:
+        if name in covered:
+            continue
+        component = _reach(graph, [name])
+        covered.update(component)
+        parts.append({'files': [f for f in planned if f in component],
+                      'instructions': 'Traite uniquement ce groupe. Préserve les interfaces avec les autres fichiers.'})
+    return parts if 2 <= len(parts) <= MAX_PIECES else None
+
+
 def _prior_fixes(root, cwd, files):
     """Match only the last committed change to an explicitly planned file."""
     from contextlib import closing
@@ -4998,16 +5697,33 @@ def _prior_fixes(root, cwd, files):
             seen.add(name)
             # A different branch, subsequent edit or revert invalidates the hint.
             log = subprocess.run(
-                ['git', *prefix(cwd), '--literal-pathspecs', 'log', '-1', '--format=%H %P',
+                ['git', *prefix(cwd), '--literal-pathspecs', 'log', '-2', '--format=%H %P',
                  '--no-show-signature', '--', name], capture_output=True, timeout=0.5,
+                env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_TERMINAL_PROMPT': '0'},
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            pair = log.stdout.decode('ascii').split()
+            revisions = log.stdout.decode('ascii').splitlines()
+            pair = revisions[0].split() if revisions else []
             if log.returncode or len(pair) != 2 or after != 'Correction Git ' + pair[0] or before != 'Avant ' + pair[1]:
                 continue
             hints.append({'fichier': name, 'revision': pair[0][:12], 'point_de_vigilance': check})
+            # Require two different, consecutive changes with matching evidence.
+            previous = revisions[1].split() if len(revisions) > 1 else []
+            if (len(previous) == 2 and previous[0] != pair[0] and
+                    (name, signature, 'Avant ' + previous[1], 'Correction Git ' + previous[0]) in rows):
+                hints[-1]['procedure'] = [
+                    'Reproduire le défaut récurrent sur un cas minimal avant modification.',
+                    check.capitalize() + '.',
+                    'Rejouer le cas et contrôler les appelants avant livraison.']
             if len(hints) == 2:
                 break
-        return {'rappels_a_verifier': hints} if hints else {}
+        if hints:
+            users = _lot_users(cwd, targets)
+            for hint in hints:
+                affected = list(_reach(users, [hint['fichier']]))[1:]
+                if affected:
+                    hint['impact_possible_dans_le_lot'] = affected[:4]
+            return {'rappels_a_verifier': hints}
+        return {}
     except (OSError, sqlite3.Error, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
         return {}
 
@@ -5048,7 +5764,7 @@ def _record_verified_episode(run, step):
         return
     results = tests.get('results') or []
     if any(r.get('status') != 'passed' or not launched(r) or r.get('failed')
-           or r.get('instables') or r.get('non_verifies') or r.get('nouveaux') for r in results):
+           or r.get('instables') or r.get('non_verifies') or r.get('origine_non_verifiee') or r.get('nouveaux') for r in results):
         return
     passed = {actual_command(r) for r in results if not r.get('tool') and not r.get('asked')
               and (r.get('argv') or r.get('command')) and not r.get('partial')
