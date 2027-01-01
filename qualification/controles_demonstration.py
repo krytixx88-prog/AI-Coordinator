@@ -116,6 +116,7 @@ def objectif_1(copie, depart, fin):
             f'échoue sans nommer {attendu}' if code else 'passe malgré le défaut')
 
     def doublon():
+        (copie.racine / 'tests/planner').mkdir(exist_ok=True)
         (copie.racine / 'tests/planner/test_route.py').write_bytes((copie.racine / 'tests/test_route.py').read_bytes())
         _git(copie.racine, 'add', '--', 'tests/planner/test_route.py')
 
