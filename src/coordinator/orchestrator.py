@@ -613,9 +613,11 @@ class Control:
 
     def __init__(self):
         self.event = threading.Event()
-        self.final = False
+        self.final = self.closing = False
 
-    def suspend(self):
+    def suspend(self, closing=False):
+        """``closing``: the application closes; a pause the user already asked for stays theirs."""
+        self.closing = self.closing or (closing and not self.event.is_set())
         self.event.set()
 
     def stop(self):
@@ -643,7 +645,7 @@ def next_try(run):
 AUTO = ['auto']           # the application's own suggestion, looked up after each change
 
 
-from run_store import RunStore  # noqa: F401
+from run_store import CLOSED, RunStore  # noqa: F401
 
 
 def clip(text, limit):
@@ -2267,7 +2269,12 @@ class Orchestrator:
                 state, message = self._deliver_all(run_id, control, only)
             except Stopped:
                 state, message = (('cancelled', 'Mission arrêtée. Le projet est inchangé.')
-                                  if control.final else ('suspended', 'À votre demande. Le travail terminé est conservé.'))
+                                  if control.final else ('suspended', CLOSED) if control.closing else
+                                  ('suspended', 'À votre demande. Le travail terminé est conservé.'))
+                if state == 'suspended' and control.closing:
+                    if self._progress(run_id) > progress:
+                        self.runs.update_run(run_id, resumes=0, resumed_at=None)
+                    resume_at = self.reopening(self.runs.run(run_id))
             except Suspended as exc:
                 state, message = 'suspended', str(exc)
                 if self._progress(run_id) > progress:      # a long mission may cross many limits: only useless resumes count
@@ -2339,6 +2346,12 @@ class Orchestrator:
                 if waiting else 'reprise automatique arrêtée.'))
             return None
         return reset_at + RESUME_MARGIN_S * (2 ** run['resumes'] if passing else 1)
+
+    @staticmethod
+    def reopening(run):
+        """When a mission cut by the closing of the application resumes: at the next opening, without a click. None when
+        the user turned automatic resumes off, or when it was cut again and again without finishing anything."""
+        return time.time() if run['auto_resume'] and run['resumes'] < QUICK_RESUMES else None
 
     def _deliver_all(self, run_id, control, only=False):
         """``only``: a resume announced as the verification alone, without any AI, whatever it finds."""

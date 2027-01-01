@@ -762,6 +762,39 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertTrue(missions.buttons["resume"].isHidden() and missions.buttons["stop"].isHidden())
         self.assertNotIn("Le projet est inchangé", missions.notice.text())
 
+    def test_l_accord_sur_les_missions_suivantes_est_explicite_et_se_retire(self) -> None:
+        """G1-CHAIN-01 : la case n'apparaît que si une suite est annoncée, n'est jamais cochée d'avance et se retire ensuite."""
+        service, missions = self.vm.coordination, self.win.missions_view
+        self.questions = []
+        cadre = self.agent.frame
+        self.agent.frame = lambda cwd, prompt: cadre(cwd, prompt) | {"method": ["route | ajouter | - | Reste à faire : Documenter add"]}
+        self.envoyer("Rends add plus claire")
+        self.assertFalse(self.view.enchainer.isHidden())
+        self.assertFalse(self.view.enchainer.isChecked())
+        self.assertEqual(self.view.suites_label.text(), "Ensuite : 2. Documenter add")      # l'accord porte sur ce qui est lu
+        self.view.enchainer.setChecked(True)
+        self.view.confirmer_btn.click()
+        run_id = service.runs.runs()[0]["id"]
+        self.attendre(lambda: not service.executing(run_id))
+        self.win.navigate_to("missions")
+        missions.ouvrir(run_id)
+        self.assertFalse(missions.buttons["suite"].isHidden())
+        self.assertIn("sans nouvelle confirmation : Documenter add", missions.notice.text())
+        missions.buttons["suite"].click()
+        self.assertTrue(missions.buttons["suite"].isHidden())
+        self.assertIn("arrêté l'enchaînement", missions.notice.text())
+        self.assertIsNone(service.enchainer())
+
+    def test_sans_suite_annoncee_aucun_accord_n_est_demande(self) -> None:
+        self.questions = []
+        self.envoyer("Rends add plus claire")
+        self.assertTrue(self.view.enchainer.isHidden())
+        self.view.confirmer_btn.click()
+        service = self.vm.coordination
+        run = service.runs.runs()[0]
+        self.assertNotIn("objectif", run["tools"])
+        self.attendre(lambda: not service.executing(run["id"]))
+
     def test_mission_014_la_file_part_seule_quand_la_precedente_est_dans_le_projet(self) -> None:
         """Vu le 28/12 : la précédente, fusionnée hors de l'application avec la reprise automatique active, retenait la file
         sous « Intervention requise : À démarrer » et un bouton « Reprendre »."""
@@ -986,7 +1019,8 @@ class CoordinationGuiTests(unittest.TestCase):
         view.commandes_edit.setText("")
         view.confirmer_btn.click()
         run_id = self.win.missions_view._run_id
-        self.attendre(lambda: not self.vm.coordination.executing(run_id))
+        # Mission entière : 30 à 38 s sur Windows Server, trop près de l'attente habituelle de 40 s.
+        self.attendre(lambda: not self.vm.coordination.executing(run_id), 120)
         framing = view._conversation()[-1]
         self.assertIn("Réponse : Garder le nom.", framing["reason"])
         self.assertIn("Garder le nom", " ".join(self.vm.coordination.engine._framing(framing["id"])["payload"]["decisions"]))

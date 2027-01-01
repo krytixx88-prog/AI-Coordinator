@@ -12,6 +12,7 @@ from method import cible, plural
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .politique_ia import PolitiqueIA
+from ..services.objectifs import suites
 from ..theme import PALETTE
 from ..widgets.disclosure_row import DisclosureRow
 from ..viewmodels import CoordinatorViewModel
@@ -383,6 +385,11 @@ class ScopingView(QWidget):
         infos.addStretch()
         self.conditions.setWidget(conditions)
         confirm.addWidget(self.conditions)
+        self.enchainer = QCheckBox()
+        self.enchainer.setAccessibleName("Enchaîner les missions suivantes annoncées")
+        confirm.addWidget(self.enchainer)
+        self.suites_label = _text("", role="muted")
+        confirm.addWidget(self.suites_label)
         actions = QHBoxLayout()
         self.avis_btn = QPushButton("Avis d'une autre IA")
         self.avis_btn.clicked.connect(self._avis)
@@ -1046,6 +1053,18 @@ class ScopingView(QWidget):
         self.prevision.setText(said)
         self.prevision.setVisible(bool(said))
         self._tests_dits = bool(said)
+        reste = suites(payload) if payload is not None and not self._seul else []
+        if self.enchainer.property("cadrage") != (self._dernier or {}).get("id"):
+            self.enchainer.setProperty("cadrage", (self._dernier or {}).get("id"))
+            self.enchainer.setChecked(False)      # un accord se donne pour cette proposition, jamais pour la suivante
+        self.enchainer.setVisible(bool(reste))
+        self.enchainer.setText("Enchaîner aussi la mission suivante annoncée" if len(reste) == 1 else
+                               f"Enchaîner aussi les {len(reste)} missions suivantes annoncées")
+        self.suites_label.setText("Ensuite : " + " · ".join(f"{n}. {s}" for n, s in enumerate(reste, 2)))
+        self.suites_label.setVisible(bool(reste))
+        self.enchainer.setToolTip("\n".join([*(f"{n}. {s}" for n, s in enumerate(reste, 2)),
+                                             "Cadrées et lancées seules, l'une après l'autre. Une question, une dépense ou une "
+                                             "réserve arrête l'enchaînement. Rien n'est ajouté au projet sans vous."]))
         self.valider_btn.setVisible(open_draft and not self._seul and bool(payload.get("method")))
         self.approfondir_btn.setVisible(open_draft)
         self.avis_btn.setVisible(open_draft)
@@ -1338,7 +1357,8 @@ class ScopingView(QWidget):
         try:
             run_id = self._vm.coordination.confirm(
                 self._dernier["id"], self._projet.coordination_id, self._projet.root_path,
-                self.commandes_edit.text(), self._prerempli())
+                self.commandes_edit.text(), self._prerempli(),
+                enchainer=self.enchainer.isChecked() and not self.enchainer.isHidden())
         except (ValueError, RuntimeError) as exc:
             self._signaler(erreur=str(exc))
             self._afficher()
