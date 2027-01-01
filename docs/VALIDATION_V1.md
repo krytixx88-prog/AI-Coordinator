@@ -1,25 +1,30 @@
 # Matrice de conformité V1
 
-## Situation du candidat local — 31 décembre 2026
+## Situation du candidat local — 1er janvier 2027, 10 h 05
 
-Les résultats ci-dessous distinguent la validation technique du moteur,
-les essais réels des ressources IA et l'aboutissement opérationnel.
-Les sections datées qui suivent sont conservées comme historique de
-validation et ne doivent pas être interprétées comme l'état actuel.
+Les résultats distinguent validation technique, essais réels des ressources IA
+et aboutissement opérationnel. Les sections datées ci-dessous constituent
+l'historique, pas l'état courant. Candidat code `2dfa23a0d0c5d12f06f9f359a6db1f0fd978ca33`, isolé.
 
 | Axe | Preuve obtenue | Limite actuelle |
 |---|---|---|
-| Qualification globale Windows | Candidat c446fd8 : 2479 tests réussis, 0 échec, 2 ignorés, 9 sous-tests réussis (1527.03 s, code sortie 0). Candidats précédents 46fbfe1 : 2 455 tests réussis ; 106eb83 : 2 449 réussis. | Suite Windows standard ; aucune preuve suffisante de livraison autonome complexe ni d'installation. |
-| Pilotage, ergonomie et cycle de vie | Tests ciblés, recette visuelle Qt des états et filtres sur profil fictif ; pourcentage conditionné au périmètre et preuves distinctes. | Pas une validation de tous les projets utilisateur, ni une version installée. |
-| IA locale et gratuite | Ollama qualifié pour cinq tâches de base sur cas bornés ; un petit travail livré avec contrôle DeepSeek indépendant borné et réserve d'intégration. | Aucun contrôleur local qualifié avancé ; pas d'assouplissement pour complexe/sensible. |
-| Autonomie de bout en bout | Minuteur : reprise native après fermeture prouvée, mais tests finaux et oracle en échec. Caisse : relais gratuit réel, 29 tests et oracle indépendant 8/8 réussis. | Caisse suspendue avant livraison faute de contrôle avancé indépendant ; démonstrations Q-A–Q-I intégrales : 0/2. |
-| Qualité des tests | Contre-épreuves réelles de trois défauts sur la caisse : 2/3 détectés, puis 3/3 après ajout d'un test Unicode sur une copie d'oracle. | Preuve de couverture limitée à ces défauts ; aucune livraison automatique. |
+| Qualification globale Windows | 2585 entrées JUnit : 2583 réussites, 0 échec, 0 erreur, 2 exclusions prévues de liens symboliques, 1548,155 s, sortie 0. Exécution séquentielle sans charge concurrente ; les deux délais GUI de 3462db7 ne se reproduisent pas. | Suite Windows standard ; pas une preuve d'autonomie complète. |
+| Pilotage, ergonomie et cycle de vie | 220 contrôles ciblés des repères ; captures réelles Projet/Structure sur copie FICSIT, sources/lignes et prochaine action visibles avant cadrage, sans faux pourcentage. Cycle de vie réel déjà éprouvé sur profil fictif. | Cadrage à confirmer ; recette utilisateur complète et installation non effectuées. |
+| IA locale et gratuite | Ollama qualifié sur cinq capacités bornées ; TDD réel Qwen : 11,45 s, 4 tests et 56 vérifications d'oracle. DeepSeek gratuit : contrôle de défauts semés et réels sur bancs bornés. | Aucun contrôleur qualifié avancé ; pas d'assouplissement pour travail complexe/sensible. |
+| Reprise documentaire locale | Sur copie FICSIT : 327 éléments repérés, 24 hors budget, six appels Qwen 9B, deux troncatures détectées, quatre réponses valides sauvegardées, trois subdivisions. Coût additionnel nul. | Suspension volontaire au plafond de six, reprise du point de contrôle restant à démontrer ; aucune mission créée. |
+| Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. |
+| Qualité des tests | Contre-épreuves réelles de trois défauts sur la caisse : 2/3 détectés, puis 3/3 après ajout d'un test Unicode sur une copie d'oracle. | Preuve bornée ; aucune livraison automatique de la caisse. |
 | Opération PC | Diagnostic réel en lecture seule : 16 domaines, 48 constats, 3 analyses bloquées. | Résultat partiel, aucun nettoyage réel. |
+| Propreté de livraison | Arbre Git propre, diff --check réussi, 325 chemins suivis ; Gitleaks 8.30.1 : 196 commits (fusions incluses) et arbre suivi, zéro résultat. G3 (PR 6) et S4 (PR 7) déjà ancêtres. | Aucun push ni fusion ; vérification du lot sortant final encore requise. |
 
 Candidat isolé, sans publication nouvelle ni installation. Les projets
-FICSIT AI et Skàli restent intacts ; un pilote de développement réel
-prendra une source précisément délimitée, sur copie, et ne devra pas
-masquer les limites de qualification du coordinateur.
+FICSIT AI et Skàli de référence restent intacts. Les preuves historiques
+c446fd8 (2479 réussites, 2 exclusions, 9 sous-tests, 1527,03 s),
+46fbfe1 (2455 réussites), 106eb83 (2449 réussites), et 9f0f0d7
+(2573 réussites, 2 exclusions) restent acquises pour leurs révisions.
+La fabrication portable du code 2dfa23a et la qualification réelle de
+reprise restent les prochaines étapes. La décision P0 de la PR 5
+est restituée sans changement de code dans INTELLIGENCE_ADAPTATIVE_POST_V1.md.
 
 ## Démonstrations complémentaires du 31 décembre 2026
 
@@ -1301,3 +1306,30 @@ Le test UI vérifie l'absence de pourcentage/mission, visibilité du repère,
 cache, suppression lorsque référentiel approuvé ou projet changé.
 Les preuves globales ci-dessus concernent encore 9f0f0d7, pas ce nouveau
 code. Nouvelle qualification globale et fabrication séparées à suivre.
+
+## Qualification consolidée Windows et contrôle de livraison (01/01/2027 10 h 05)
+
+Code testé : 2dfa23a0d0c5d12f06f9f359a6db1f0fd978ca33.
+Windows standard, séquentiel, profil et clone isolés, Qt offscreen :
+2585 entrées JUnit, 2583 réussites, zéro échec/erreur, deux exclusions de
+liens symboliques, 1548,155 s, sortie 0. Les deux délais GUI observés sur
+3462db7 avec charge concurrente ne se reproduisent pas. Preuves locales :
+`.local/recette-globale-2dfa23a-sequentielle/{gate.txt,pytest.log,junit.xml,exitcode.txt}`.
+
+Reprise documentaire réelle : contrat JSON explicite et détection de sortie
+tronquée, subdivision bornée. 110 contrôles agents/contexte dont les
+nouveaux oracles et 20 contrôles combinés réussis. Six appels Qwen3.5:9B
+READ sur la copie FICSIT a3d85a22, aucune écriture du projet ni mission,
+quatre réponses valides persistées, deux troncatures identifiées, trois
+subdivisions. Suspension au plafond volontaire, coût additionnel nul.
+Les essais avant correction n'avaient accepté aucune réponse. La reprise
+depuis le point de contrôle et une livraison complexe restent à démontrer.
+
+Base GitHub developpement 505c861 : 196 commits supplémentaires, 128
+fichiers modifiés, diff --check réussi ; PR 6 (50c7c77), PR 7 (d5cc3d9)
+et lot local 849 tests (87a7d3f) sont ancêtres exacts. PR 5 documentaire
+(acdf364) conservée par reprise de sa section P0 ; pas de nouvelle fusion.
+Gitleaks 8.30.1 : 196 commits sortants, y compris les deux fusions,
+et archive de l'arbre suivi, aucun résultat, sorties 0. Contrôle borné
+à ce candidat, non garantie absolue d'absence de secrets.
+Aucune publication, installation ou modification des projets de référence.
