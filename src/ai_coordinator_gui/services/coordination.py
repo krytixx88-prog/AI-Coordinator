@@ -2470,7 +2470,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             shown = "L'essai n'a pas établi de résultat exploitable : rien n'est démontré. " + trial.get("raison", "") + "."
         else:
             shown = ("Rien n'est encore démontré : " + ("l'outil doit d'abord être installé pour être essayé." if tool["installable"]
-                                                        else "un essai demande une mission."))
+                                                        else "aucun essai automatique n'est possible ici (voir ci-dessous)."))
         grave = sum(n for n, code, _ in (trial or {}).get("natures", ()) if code.startswith(toolbox.SERIOUS))
         essaye = (f"Je le recommande, et {trial['findings']} secret(s) possible(s) sont à vérifier en premier : un vrai mot de passe ou une vraie clé devrait être remplacé."
                   if trial and trial["findings"] and url == toolbox.GITLEAKS else f"Je le recommande : {grave} point(s) signalé(s) seraient de vraies pannes s'ils se confirment." if grave else
@@ -2478,8 +2478,11 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                   "Il peut convenir ; son bénéfice reste à démontrer." if not trial or trial["findings"] is None else "Il peut être autorisé, sans urgence.")
         advice = {toolbox.USED: "Rien à faire : il sert déjà.", toolbox.USELESS: "Je ne le recommande pas pour ce projet.",
                   toolbox.STUDY: "Je ne recommande pas de l'adopter sans une étude dans une mission."}.get(fit, essaye)
+        marks = toolbox.guide(tool, trial, notes, root)
+        follow = "\n".join(filter(None, (f"Pas d'essai : {marks['impossibilite']}" if marks["impossibilite"] else "", marks["conseil"] or "")))
         study = {"at": time.time(), "pertinence": fit, "essai": trial, "criteres": notes, "langages": sorted(technologies),
-                 "texte": f"{advice}\nBénéfice attendu : {why}\n{shown}{unread}"}
+                 "reperes": marks,
+                 "texte": f"{advice}\nBénéfice attendu : {why}\n{shown}{unread}" + (f"\n{follow}" if follow else "")}
         if not tool.get("nouveau"):
             for name, value in notes.items():
                 catalogue.evaluer(tool["id"], name, value["note"], value["justification"])

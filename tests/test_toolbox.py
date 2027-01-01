@@ -9,6 +9,20 @@ from catalogue import Catalogue
 from toolbox import mission_tools, offers, prepare, settle
 from veille import rechercher
 
+
+def test_guide_outil_inconnu_sans_preuve_ni_invention():
+    tool = {'url': 'https://github.com/sphinx-doc/sphinx', 'licence': None, 'couts': None, 'compatible_windows': None}
+    g = toolbox.guide(tool, None, {})
+    assert g['preuve'].startswith('avis documentaire')
+    assert 'inconnue' in g['pertinence'] and 'inconnu' in g['cout'] and 'non lue' in g['licence'] and 'inconnu' in g['risque']
+    assert 'adaptateur' in g['impossibilite'] and 'coordinateur' in g['conseil'] and 'vous-même' not in g['conseil']
+
+
+def test_guide_essai_etabli_est_une_preuve():
+    trial = {'proof': True, 'status': 'passed', 'findings': 0, 'duration_s': 1}
+    g = toolbox.guide({'url': toolbox.BUILT_IN, 'licence': 'PSF-2.0', 'couts': 'Gratuit', 'compatible_windows': True}, trial, {})
+    assert g['preuve'] == 'essai réel sur copie' and g['impossibilite'] is None and g['conseil'] is None
+
 RUFF = 'https://github.com/astral-sh/ruff'
 
 

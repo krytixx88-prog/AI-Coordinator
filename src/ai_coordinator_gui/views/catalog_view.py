@@ -686,7 +686,10 @@ class CatalogView(QWidget):
         day = datetime.fromisoformat(seen["date"]).astimezone().strftime("%d/%m/%Y") if seen.get("date") else ""
         published = f"version publiée : {seen['version_observee']}" if seen.get("version_observee") else ""
         neuve = version_neuve(tool)
+        marks = study.get("reperes") or {}
         rows = {
+            "Preuve": marks.get("preuve", ""),
+            "Risque": marks.get("risque", ""),
             "Pour ce projet": f"{place(tool)}. {sans_balises(tool['analyse'] or '')}".strip(),
             "Compatibilité": "Fonctionne sous Windows" if windows else "Ne fonctionne pas sous Windows" if windows is not None else
                              criteria.pop("compatibilite", "") or "Windows : à vérifier",

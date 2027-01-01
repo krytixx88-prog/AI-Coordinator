@@ -275,6 +275,38 @@ def trial_established(trial):
             and type(trial.get("findings")) is int and trial["findings"] >= 0)
 
 
+def guide(tool, trial, notes, root=None):
+    """Repères d'évaluation sans preuve inventée : ce qui est lu, ce qui est inconnu, pourquoi pas d'essai, quel test borné faire.
+
+    Un avis documentaire (faits publics, fiche) n'est jamais une preuve ; seule ``trial_established`` en est une."""
+    url, notes = tool['url'], notes or {}
+    proof = trial_established(trial)
+    windows = tool.get('compatible_windows')
+    risk = (notes.get('securite') or {}).get('justification')
+    lic = tool.get('licence') or (notes.get('licence') or {}).get('justification')
+    cost = tool.get('couts') or (notes.get('cout') or {}).get('justification')
+    if proof:
+        why, advice = None, None
+    elif url not in CHECKERS:
+        why = 'Aucun adaptateur d’essai ne connaît cet outil : AI Coordinator ne peut pas le lancer seul sur une copie.'
+    elif root is not None and command(url, root) is None:
+        why = 'L’outil est connu mais absent de ce poste : il doit d’abord être installé pour être essayé.'
+    elif trial:
+        why = 'Un essai a eu lieu mais n’a pas donné de résultat exploitable : ' + (trial.get('raison') or 'cause inconnue') + '.'
+    else:
+        why = 'Aucun essai n’a encore été lancé sur une copie du projet.'
+    if why and url not in CHECKERS:
+        advice = 'Prochaine action du coordinateur : étudier un raccordement et un essai en lecture seule. Pas d’installation ni d’adoption sans autorisation.'
+    elif why:
+        advice = 'Réévaluer après résolution du prérequis, sans installation implicite.'
+    return {
+        'preuve': 'essai réel sur copie' if proof else 'avis documentaire, aucune preuve',
+        'pertinence': 'essai terminé ; bénéfice à interpréter' if proof else 'inconnue : non démontrée',
+        'compatibilite': 'Windows : oui' if windows else 'Windows : non' if windows is not None else 'Windows : inconnu',
+        'cout': cost or 'inconnu (non lu)', 'licence': lic or 'inconnue (non lue)',
+        'risque': risk or 'inconnu (sécurité non lue)', 'impossibilite': why, 'conseil': advice}
+
+
 def fit(tool, technologies, texts, trial=None, runs=None, root=None):
     """(status, reason) of a tool for this project, from local facts only; ``runs``: missions that really ran it here."""
     url, technologies = tool['url'], {t.lower() for t in technologies}
