@@ -232,12 +232,13 @@ class Stopped(Exception):
 class Suspended(Exception):
     """The run cannot continue without the user or without waiting."""
 
-    def __init__(self, message, resume_at=None, *, passing=False, waiting=None, spoilt=None):
+    def __init__(self, message, resume_at=None, *, passing=False, waiting=None, spoilt=None, others=None):
         super().__init__(message)
         self.resume_at = resume_at
         self.waiting = waiting  # what an agent must be able to do for the run to go on by itself
         self.passing = passing  # an outage, not a plan limit: tried again soon, a few times
         self.spoilt = spoilt    # same as ``waiting``, when the only agents left gave an unusable answer: asked again once
+        self.others = others    # then, what to wait for among the able agents that were away and never tried
 
 
 def pytest_head(argv):
@@ -2286,6 +2287,10 @@ class Orchestrator:
                 if exc.spoilt and not resume_at and run['auto_resume'] and not run['resumes']:
                     resume_at, waiting = time.time() + RESUME_MARGIN_S, exc.spoilt
                     self.runs.event(run_id, 'Réponse inutilisable et personne d’autre pour ce travail : un seul nouvel essai, dans une minute.')
+                elif exc.others and not resume_at and not waiting and run['auto_resume'] and next_try(run):
+                    waiting = exc.others
+                    self.runs.event(run_id, 'Réponses inutilisables des IA présentes. La mission repartira seule si une autre IA autorisée et '
+                                            'assez compétente, absente jusqu’ici, redevient disponible.')
             except Exception as exc:
                 state = 'suspended'
                 message = (DISK_FULL if re.search('no space left|disk is full', str(exc), re.I) else
@@ -2876,7 +2881,9 @@ class Orchestrator:
                 waiting = None if spoilt or 'unread' in kinds else need
                 if not reset_at and 'transient' in kinds:
                     raise Suspended(message, retry_at or time.time(), passing=True, waiting=waiting)
-                raise Suspended(message, reset_at, waiting=waiting, spoilt=need if spoilt else None)
+                away = spoilt and any(a.id not in out and a.key not in out and not self.pool.status(a.id).ready for a in eligible)
+                raise Suspended(message, reset_at, waiting=waiting, spoilt=need if spoilt else None,
+                                others={**need, 'exclude': sorted(set(out))} if away else None)
             agent = choice.agent
             name = agent.label + (f' ({agent.model})' if agent.models and agent.model else '')
             self.runs.update_step(step['id'], activity='', seen_at=time.time(),

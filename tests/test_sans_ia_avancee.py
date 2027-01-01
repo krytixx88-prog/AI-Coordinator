@@ -194,6 +194,30 @@ def test_un_etat_qui_ne_lit_pas_le_forfait_ne_relance_rien_mais_reprendre_le_rel
     assert dev.lectures and world.runs.run(run_id)['state'] == 'delivered'
 
 
+def test_apres_des_reponses_inutilisables_une_ia_absente_qui_revient_relance_la_mission(world):
+    from test_reliability import service
+
+    def inutilisable(cwd, prompt):
+        raise AgentError('failed', 'réponse inutilisable')
+    fautive, absente = Scripted('fautive', build=inutilisable), Scripted('absente', build=good)
+    absente.state = AgentStatus('unavailable', 'Service en panne')
+    chain, run_id = _mission(world, fautive, absente, difficulte='complex')
+    desk = service(world, chain)
+    assert chain.execute(run_id) == 'suspended'
+    assert desk.resume_due(now=time.time() + 120) == [run_id]                # le seul nouvel essai de la fautive
+    desk._active[run_id][0].join(60)
+    ecrits = fautive.calls.count('write')
+    attente = world.runs.run(run_id)['waiting']
+    assert attente['exclude'] == ['fautive'] and attente['level'] == ADVANCED
+    plus_tard = time.time() + 86400
+    assert desk.resume_due(now=plus_tard) == [] and fautive.calls.count('write') == ecrits      # jamais relancée pour elle seule
+    absente.state = AgentStatus('ready', 'ok')
+    chain.pool._cache.clear()
+    assert desk.resume_due(now=plus_tard) == [run_id]
+    desk._active[run_id][0].join(60)
+    assert absente.calls.count('write') == 1
+
+
 # ------------------------------------------------------- lenteur
 
 def _durees(pool, agent, *secondes, write=True):

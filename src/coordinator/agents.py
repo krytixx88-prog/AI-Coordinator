@@ -2015,11 +2015,11 @@ class AgentPool:
         return [(STANDARD, o) for _, o in agent.variants(ECONOMY)
                 if (r := seen.get(o.key.partition('/')[2])) and r[1] >= self.ENOUGH and r[0] >= self.PROVEN * r[1]]
 
-    def next_reset(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
+    def next_reset(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False, exclude=()):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
         states = [self.status(a.id) for a in
                   self.eligible(write=write, level=level if level is not None else ADVANCED if complex_task else ECONOMY,
-                                gratuit=gratuit, strict_level=strict_level)]
+                                gratuit=gratuit, strict_level=strict_level, exclude=exclude)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
     def next_retry(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
