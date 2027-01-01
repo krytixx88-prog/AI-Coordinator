@@ -2198,6 +2198,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                         "projet_pct": round(100 * (hist_visibles + prouvees) / total_feuilles) if total_feuilles else None}
         prochaine = method.next_step(items)
         last, analysis = (framings[-1] if framings else None), ""
+        if last is not None and last["decision"] == "rejected":
+            last = next((f for f in reversed(framings) if f["decision"] is None), last)
         if last is not None:
             author = self.runs.author(last["id"])
             when = datetime.fromisoformat(last["created_at"]).replace(tzinfo=timezone.utc).astimezone()

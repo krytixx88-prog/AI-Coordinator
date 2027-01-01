@@ -513,6 +513,9 @@ class ScopingView(QWidget):
         """Cadrages reliés au plus récent, du premier au dernier."""
         rows = {f["id"]: f for f in self._vm.cadrages(self._projet.project_id)}
         chain, current = [], next(reversed(rows.values()), None)
+        if current is not None and current["decision"] == "rejected":
+            # A rejected independent audit cannot hide an earlier undecided structure.
+            current = next((f for f in reversed(rows.values()) if f["decision"] is None), current)
         while current is not None:
             chain.insert(0, current)
             current = rows.get(current["parent_id"])

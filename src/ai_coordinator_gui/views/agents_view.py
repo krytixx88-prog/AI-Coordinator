@@ -283,7 +283,7 @@ class AgentsView(QWidget):
     def _ligne(self, agent: dict, key: str) -> QWidget:
         row = QFrame()
         row.setObjectName("MissionCard")
-        row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         line = QHBoxLayout(row)
         line.setContentsMargins(16, 12, 16, 12)
         line.setSpacing(16)
