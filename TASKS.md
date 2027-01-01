@@ -1,5 +1,12 @@
 # Suivi
 
+## Restitution vocale locale — premier lot J1 (1er janvier 2027)
+
+- Premier bouton « Écouter le résumé » / « Arrêter la lecture » dans Missions, lit uniquement les faits déjà présentés (état, résultat, points et prochaine action), sans IA ni réseau. La sélection d'une autre mission ou la sortie de l'écran arrête la lecture. Aucun lancement automatique, aucune voix si indisponibilité, le texte reste disponible. Windows System.Speech : commande fixe avec texte fourni sur stdin, pas de dépendance Qt supplémentaire ni frais. Voix française existante. Pas de modification du moteur, de la sécurité ni du volume système.
+- Preuves locales sur candidat isolé : 11 tests ciblés réussis, aucune erreur/exclusion ; synthèse native d'une phrase fictive vers WAV 8,52 s et vrai clic Qt vers WAV 6,27 s, bouton réarmé, aucun son émis sur les haut-parleurs ni appel IA. La sortie réelle sur haut-parleurs, le portable reconstruit et la recette utilisateur restent à vérifier.
+- Trajectoire : restitution des résultats d'abord, puis assistant conversationnel J1 dans AI Coordinator et projets au besoin, réutilisant les mécanismes de cadrage, mission et sécurité. Prioriser résultats réellement utilisables et compréhension utilisateur, pas le nombre de tests. Équipe unifiée : Guillaume pour les besoins et la recette, superviseur pour cadrage et contrôle, IA avancées pour travaux complexes et revue indépendante, IA locales/gratuites pour lots qualifiés et outils déterministes pour les preuves. Les contrôles techniques ne remplacent pas G5.
+
+
 ## Consolidation et qualification technique - 1er janvier 2027, 18 h 04
 
 - Code gelé `66fda466a63aa436c55c4d90a450c58f89108854` : 2 749 cas Windows identifiés un par un, 2 747 réussites, 0 échec/erreur et 2 exclusions attendues. Identité intégrale avec la collecte ; compteur agrégé XML non retenu. MXC natif : 77 réussites, 2 exclusions attendues, 0 échec. Ruff E9,F et Gitleaks sans alerte sur code exact.

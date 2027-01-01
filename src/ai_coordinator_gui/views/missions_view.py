@@ -30,6 +30,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import TEINTES, Synthese, aide_pedagogique, chiffres, constat, pastille, poser_etat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
+from ..widgets.voice_summary import VoiceSummary, spoken_summary
 from ..workers import TaskRunner, apart
 from .dashboard_view import hairline, label, link
 from .scoping_view import PHRASES, phrase, sans_balises
@@ -314,6 +315,8 @@ class MissionsView(QWidget):
         body.addWidget(self.title)
         self.synthese = Synthese()      # mission finie : la conclusion d'abord ; en cours ou en attente, le bandeau ci-dessous tient ce rôle
         body.addWidget(self.synthese)
+        self.voice_summary = VoiceSummary()
+        body.addWidget(self.voice_summary)
         # La demande telle qu'elle a été écrite, avec les réponses et décisions
         self.request = DisclosureRow("Lire la demande complète", show_top_hairline=False)
 
@@ -488,6 +491,7 @@ class MissionsView(QWidget):
 
     def hideEvent(self, event) -> None:  # type: ignore[override]
         self._timer.stop()
+        self.voice_summary.stop()
         super().hideEvent(event)
 
     def ouvrir(self, run_id: str) -> None:
@@ -513,6 +517,8 @@ class MissionsView(QWidget):
         self.choice.setVisible(len(listed) > 1)
         self._historique(closed)
         shown = self._run_id is not None
+        if not shown:
+            self.voice_summary.set_summary(None, '')
         self.heading.setText(project.name if project else "Aucun projet")
         for caption, states in GROUPS.items():
             self.counts[caption].setText(str(sum(r["state"] in states for r in runs)))
@@ -665,6 +671,7 @@ class MissionsView(QWidget):
         trust = (self._trust or (None, None))[1] or {}
         conclusion = self._synthese(run, trust)
         self.synthese.montrer(conclusion)
+        self.voice_summary.set_summary(run['id'], spoken_summary(self.state.text(), current, conclusion))
         if conclusion:
             pastille(self.state, TEINTES[conclusion["ton"]][1])
         waiting = trust.get("attente", "") if delivered and not self._deep_runner.busy() else ""
