@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..services.coordination import CoordinationService
+from ..services.rapport_page import lisible
 from ..theme import PALETTE, etat_etape, presentation, sens_situation
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
@@ -1080,7 +1081,7 @@ class MissionsView(QWidget):
 
     def _rapport(self) -> None:
         run = self._vm.coordination.runs.run(self._run_id)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(run["report"]))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(lisible(run["report"]))))
 
 
 def concise_mission_summary(run: dict, overview: dict | None = None) -> dict:

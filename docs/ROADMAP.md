@@ -218,9 +218,9 @@ Toujours non démontrée. Deux manques du code la rendaient impossible : une mis
 
 | Anomalie | Cause établie | Résolution prouvée attendue |
 |---|---|---|
-| Gitleaks en échec | faux jeton écrit d'un seul tenant dans le test de masquage | contrôle réussi sur fichiers et historique ; une seule exception, pour ce commit |
-| Ruff en échec (160 remarques) | 138 outils de test réimportés, 22 imports ou variables inutiles | zéro remarque, suite complète réussie |
-| Rapport de mission peu lisible (D66) | détails techniques mêlés au résumé | résumé compréhensible, anomalies explicites, détails dépliables |
+| Gitleaks en échec | faux jeton écrit d'un seul tenant dans le test de masquage | contrôle réussi sur fichiers et historique ; une seule exception, pour ce commit. Revérifié le 01/01/2027 : aucune fuite, fichiers et historique complet |
+| Ruff en échec (160 remarques) | 138 outils de test réimportés, 22 imports ou variables inutiles | zéro remarque, suite complète réussie. 18 remarques étaient revenues ; retour à zéro le 01/01/2027 (règles `E9,F` de l’application) |
+| Rapport de mission peu lisible (D66) | détails techniques mêlés au résumé | résumé compréhensible, anomalies explicites, détails dépliables. Développé le 01/01/2027, prouvé sur missions simulées (`tests/test_rapport.py`) ; à confirmer sur une mission réelle |
 
 ### Déploiement autonome d'AI Coordinator — décision du 29 décembre 2026
 

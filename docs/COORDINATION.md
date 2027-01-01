@@ -34,7 +34,7 @@ De la demande libre au résultat livré. Complète [ARCHITECTURE.md](ARCHITECTUR
 5. **Tests**, avant et après, sur une copie propre, par l'exécuteur Windows existant.
 6. **Contrôle** par un autre agent si possible ; sinon l'écran et le rapport disent qu'il n'est pas indépendant.
 7. **Corrections**, deux au maximum, suivies à chaque fois de nouveaux tests et d'un nouveau contrôle.
-8. **Livraison.** Une branche `ai-coordinator/…` apparaît dans le projet, avec un rapport. Sur demande, elle seule est envoyée au dépôt distant, sans force, avec une demande de fusion si `gh` est connecté. La branche
+8. **Livraison.** Une branche `ai-coordinator/…` apparaît dans le projet, avec un rapport : résumé et anomalies d’abord, preuves dans des volets. « Ouvrir le rapport » en affiche une page lisible (`.html`, refaite à chaque ouverture à côté du `.md`, qui reste la référence). Sur demande, elle seule est envoyée au dépôt distant, sans force, avec une demande de fusion si `gh` est connecté. La branche
    courante et les fichiers ne changent que si l'utilisateur choisit « Intégrer au projet », qui
    n'accepte qu'une avance rapide sans perte. Sans Git, ce même bouton ajoute le résultat au dossier, ou
    refuse sans rien changer si vos modifications touchent les mêmes lignes.
