@@ -236,6 +236,25 @@ when these lots deliver only a part; "number | suite | what remains to be done" 
 constraint every lot respects. When lots is empty, coverage is empty. The application writes what remains in the project's reference."""
 
 
+CHAIN_RULES = ("\nSeparate missions, not lots: the user explicitly named successive missions. "
+               "Only the first mission belongs in objective, lots, etapes and acceptance. "
+               "Put each current AND future user requirement in requirements, even if extracted notes are empty. "
+               'For every future requirement use coverage "n | suite | exact remaining work". '
+               "Do not put future code or tests in today's lots. The app builds the future route from coverage.")
+
+
+def _explicit_chain(idea):
+    # Narrow explicit request only; never turn an ordinary multi-lot task into
+    # multiple missions. A continuation already has its own approved boundary.
+    from unicodedata import normalize
+    words = ''.join(c for c in normalize('NFKD', idea.casefold()) if not re.match(r'[\u0300-\u036f]', c))
+    if words.strip().startswith("suite d'un objectif"):
+        return False
+    return bool(re.search(r'\bmissions successives\b', words)
+                and re.search(r'\b(?:mission suivante|mission 2)\b', words)
+                and re.search(r'\b(?:mission 1|premiere mission|une seule a cadrer)\b', words))
+
+
 PARTS_RULES = """\netapes: one line per lot, in the same order, so that the application hands each lot over without planning it a second time:
 "number | simple, standard or complex | files it changes or creates, separated by commas | numbers of the lots whose content it needs, or -";
 add " | analyse" at the end for a lot that changes nothing. simple: mechanical and unambiguous. standard: current work the framing
@@ -913,6 +932,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 if method.get('releve_incomplet') and (use_compact or not method.get('releve')):
                     rules += '\nreleve_incomplet: unread rows may be essential; do not infer coverage. Mark missing evidence.'
         data = json.dumps(request_obj, ensure_ascii=False)
+    chain = bool(snapshot is not None and method is not None and _explicit_chain(idea))
+    if chain:
+        rules += CHAIN_RULES
     # These S3 suggestions must not by themselves turn an otherwise usable
     # single request into paid extra work or a partial chunked result.
     if effective_max_input is not None:
@@ -932,6 +954,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
               'properties': {key: {'type': 'string'} if key == 'objective'
                              else {'type': 'array', 'items': {'type': 'string'}}
                              for key in fields}}
+    if chain:
+        for field in ('requirements', 'coverage'):
+            schema['properties'][field]['minItems'] = 2
     def _notify_rejected(reason, raw, **metadata):
         if callable(on_rejected):
             try:
@@ -1042,7 +1067,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         # The S3a advisory is used for the final framing, not for extraction
         # of chunk notes. Their exact input and CHUNK_RULES are unchanged, so a
         # pre-S3a valid checkpoint must not require those calls again.
-        extraction_scope_rules = _without_advisory_rules(rules)
+        extraction_scope_rules = _without_advisory_rules(rules).replace(CHAIN_RULES, '')
         scope = hashlib.sha256(json.dumps(
             ["cadrage-lots-v1", data, extraction_scope_rules, CHUNK_RULES, CHUNK_SCHEMA, sorted(fields), gratuit, target_chars, max_answer],
             ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -1302,6 +1327,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     synth_request[field] = request_obj[field]
         synth_rules = (COMPACT_RULES + (COMPACT_SNAPSHOT_RULES if snapshot is not None else '')
                        + '\n' + CONSOLIDATION_RULES)
+        if chain:
+            synth_rules += CHAIN_RULES
         if 'project_method' in synth_request:
             synth_rules += ('\nRespect active decisions. method: phase | ajouter|modifier|retirer|terminer | target | text. '
                             'Use existing exact M-ids; do not claim a finished step without proof.')
@@ -1479,6 +1506,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             payload["method"] = propositions
         payload["assumptions"].append("Proposition de référentiel : aucun fichier modifié, aucune mission proposée ; décision sur le référentiel uniquement.")
     suites, constats = suivre(payload, payload.pop('coverage', []))
+    if chain and payload['lots'] and (not suites or constats or len(payload['requirements']) < 2):
+        # The user explicitly requested separate missions. An ignored boundary
+        # must not silently become one approved batch of all requested work.
+        payload['assumptions'].append("Cadrage incomplet : la séparation des missions suivantes n'est pas établie.")
+        payload['proposal'] += ["Reprendre le cadrage : distinguer la mission actuelle des missions suivantes annoncées."]
+        payload['lots'] = []
+        payload['etapes'] = []
+        suites = []
+
     if 'choices' in payload:
         from decisions import settle as settle_choices
         payload['questions'] = [re.sub(r'^Q\d+\s*[.:|)-]\s*(?=\S)', '', q) for q in payload['questions']]

@@ -146,3 +146,34 @@ def test_annotated_source_ids_preserve_exact_existing_reference_but_not_conflict
     inconnu=[a for a in p['assumptions'] if 'Source citée introuvable' in a]
     assert len(inconnu)==4 and any('S999' in a for a in inconnu)
     assert not any('S1 | docs/EXIGENCES.md' in a for a in inconnu)
+
+@pytest.mark.parametrize("covered", [False, True])
+def test_explicit_successive_missions_cannot_be_collapsed_into_lots(tmp_path, covered):
+    store = Store(tmp_path / 'c.db')
+    pid = store.add_project('P', 'repo', 'developpement')
+    idea = ("Deux missions successives. Cadrer seulement la premiere maintenant. "
+            "Mission 1 : corriger a.py. Mission suivante : corriger b.py.")
+    rules_seen = []
+    def provider(rules, data):
+        rules_seen.append(rules)
+        p = {f: [] for f in set(Store.FRAMING_FIELDS) | {
+             'proposal','critique','choices','coverage','etapes','method'}}
+        p.update(objective='Corriger a.py', acceptance=['a fonctionne'], sources=['S1'],
+                 lots=['Corriger a.py.'], etapes=['1 | simple | a.py | -'])
+        if covered:
+            p.update(requirements=['Corriger a.py','Corriger b.py'],
+                     coverage=['1 | lot 1','2 | suite | Corriger b.py'])
+        else:
+            p['lots'].append('Corriger b.py.')
+        return json.dumps(p)
+    fid=analyze(store,pid,idea,{'abc:README.md':'Projet fictif'},[],provider,
+                snapshot={'revision':'abc','files':{'a.py':'x','b.py':'y'},'absent':[]},
+                method={'text':'','items':[]},compact_rules=True)
+    p=store.framings(pid)[0]['payload']
+    assert 'Separate missions, not lots' in rules_seen[0]
+    if covered:
+        assert p['lots']==['Corriger a.py.']
+        assert 'route | ajouter | - | Reste à faire : Corriger b.py' in p['method']
+    else:
+        assert not p['lots'] and not p['etapes']
+        assert any('missions suivantes' in q for q in p['assumptions'])
