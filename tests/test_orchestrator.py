@@ -1494,3 +1494,30 @@ def test_reformulated_plan_retains_exact_confirmed_lot(world):
     assert LOT in data['lots_confirmes']
     assert planned in data['etape']['instructions']
     assert data['demande'] == 'idée'
+
+
+def test_automatic_python_prefers_project_dependencies_not_only_pytest(world, monkeypatch):
+    (world.root / 'pyproject.toml').write_text(
+        '[project]\nname = "recipe"\ndependencies = ["PySide6>=6", "fastapi>=0.1", "unix-only; sys_platform == \\\"linux\\\""]\n',
+        encoding='utf-8')
+    monkeypatch.setattr(orchestrator, 'pythons', lambda root: ['pytest-only.exe', 'complete.exe'])
+    monkeypatch.setattr(orchestrator, '_installed_pythons', lambda period: ('elsewhere.exe',))
+    monkeypatch.setattr(orchestrator, '_holds_pytest', lambda python, period: python != 'elsewhere.exe')
+    checks = []
+    def packages(python, distributions, period):
+        checks.append((python, distributions))
+        return python == 'complete.exe'
+    monkeypatch.setattr(orchestrator, '_holds_distributions', packages, raising=False)
+    assert orchestrator.python_for(world.root, True) == 'complete.exe'
+    assert checks == [('pytest-only.exe', ('fastapi', 'pyside6')), ('complete.exe', ('fastapi', 'pyside6'))]
+
+
+def test_automatic_python_keeps_baseline_gate_if_no_complete_environment(world, monkeypatch):
+    (world.root / 'pyproject.toml').write_text(
+        '[project]\nname = "recipe"\ndependencies = ["PySide6>=6"]\n', encoding='utf-8')
+    monkeypatch.setattr(orchestrator, 'pythons', lambda root: ['unavailable.exe', 'pytest-only.exe'])
+    monkeypatch.setattr(orchestrator, '_installed_pythons', lambda period: ())
+    monkeypatch.setattr(orchestrator, '_holds_pytest', lambda python, period: python == 'pytest-only.exe')
+    monkeypatch.setattr(orchestrator, '_holds_distributions', lambda *args: False, raising=False)
+    assert orchestrator.python_for(world.root, True) == 'pytest-only.exe'
+    assert orchestrator.python_for(world.root, False) == 'unavailable.exe'

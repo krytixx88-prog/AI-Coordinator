@@ -970,11 +970,60 @@ def pythons(root):
     return list(dict.fromkeys([*own, 'python']))
 
 
+def _declared_distributions(root):
+    """Bounded, passive preference: unconditional PEP 621 dependency names only.
+    Presence is not a version check or a proof that the tests run."""
+    import tomllib
+    root = Path(root)
+    path = root / 'pyproject.toml'
+    try:
+        if through_link(root, 'pyproject.toml') or not path.is_file() or path.stat().st_size > 256_000:
+            return ()
+        data = tomllib.loads(path.read_text(encoding='utf-8'))
+        dependencies = data.get('project', {}).get('dependencies', ())
+    except (OSError, ValueError, UnicodeError, AttributeError, TypeError):
+        return ()
+    if not isinstance(dependencies, list) or len(dependencies) > 256:
+        return ()
+    names = set()
+    for spec in dependencies:
+        if not isinstance(spec, str) or ';' in spec:  # no guessing platform markers
+            continue
+        match = re.match(r'^([A-Za-z0-9][A-Za-z0-9._-]*)(?=\s*(?:\[|[<>=!~@]|$))', spec.strip())
+        if match:
+            names.add(re.sub(r'[-_.]+', '-', match.group(1)).lower())
+    return tuple(sorted(names))
+
+
+@functools.lru_cache(maxsize=64)
+def _holds_distributions(python, distributions, _period):
+    """Inspect installed distribution metadata, never import project packages."""
+    probe = (
+        "import sys, importlib.metadata as m\n"
+        "for name in sys.argv[1:]:\n"
+        "    try: m.distribution(name)\n"
+        "    except m.PackageNotFoundError: sys.exit(1)\n"
+    )
+    done = _quiet(python, '-I', '-c', probe, *distributions)
+    return done is not None and done.returncode == 0
+
+
 def python_for(root, need_pytest):
     usual, period = pythons(root), int(time.time() // 300)
     if not need_pytest:
         return usual[0]
-    return next((p for p in (*usual, *_installed_pythons(period)) if _holds_pytest(p, period)), usual[0])
+    distributions = _declared_distributions(root)
+    first_pytest = None
+    for python in dict.fromkeys((*usual, *_installed_pythons(period))):
+        if not _holds_pytest(python, period):
+            continue
+        if first_pytest is None:
+            first_pytest = python
+        if not distributions or _holds_distributions(python, distributions, period):
+            return python
+    # Do not pretend that no interpreter works: the existing collection and
+    # execution gates decide. Never install anything or waive an absent proof.
+    return first_pytest or usual[0]
 
 
 def detect_commands(root):
