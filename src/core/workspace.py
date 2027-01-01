@@ -238,6 +238,67 @@ def traces(root, limit=8):
     return found
 
 
+def document_tree(root, found):
+    """Provisional hierarchy from real local documents; never a validated reference."""
+    from framing_sources import relever_document
+    from orchestrator import protected, through_link
+    from ai_coordinator.executor.report import redact_secrets
+
+    root = Path(root).resolve()
+    result, seen, left = {}, set(), 1000
+    # Prefer the roadmap for documents detected in several rubrics.
+    phases = ('route', 'vision', 'exigences', 'architecture', 'qualite', 'livraison')
+    def node(ident, text, source, children=None):
+        text = redact_secrets(text).strip()
+        return {'id': ident, 'label': text[:180], 'state': 'Documenté, à confirmer',
+                'tone': 'none', 'runs': [], 'children': children or [],
+                'lines': [('Contenu', text), ('Sources', source)]}
+    for phase in phases:
+        for name in (found or {}).get(phase, ()):
+            if not isinstance(name, str) or name in seen or left <= 0:
+                continue
+            ref = PurePosixPath(name)
+            if (ref.is_absolute() or '..' in ref.parts or not ref.parts or '\\' in name or ':' in name
+                    or ref.suffix.lower() not in ('.md', '.txt', '.rst', '.adoc')
+                    or any(p.startswith('.') or p.lower() in ASIDE for p in ref.parts)
+                    or protected(name) or through_link(root, name)):
+                continue
+            path = root.joinpath(*ref.parts)
+            try:
+                if not path.is_file() or not path.resolve().is_relative_to(root):
+                    continue
+                with path.open('rb') as f:
+                    raw = f.read(65537)
+                truncated = len(raw) > 65536
+                if truncated:
+                    raw = raw[:65536].rsplit(b'\n', 1)[0]
+                rows = relever_document(raw.decode('utf-8-sig', errors='replace'))
+            except (OSError, ValueError):
+                continue
+            seen.add(name)
+            doc = node('document:' + name, ref.name, name)
+            stack = []
+            for row in rows:
+                if left <= 0:
+                    truncated = True
+                    break
+                if row['genre'] != 'titre' and phase != 'route':
+                    continue
+                part = node(f"document:{name}:{row['ligne']}", row['texte_integral'] if 'texte_integral' in row else row['texte'], f"{name}:{row['ligne']}")
+                if row['genre'] == 'titre':
+                    while stack and stack[-1][0] >= row['niveau']:
+                        stack.pop()
+                parent = stack[-1][1] if stack else doc
+                parent['children'].append(part)
+                if row['genre'] == 'titre':
+                    stack.append((row['niveau'], part))
+                left -= 1
+            if truncated:
+                doc['lines'].append(('Couverture', 'Aperçu limité ; consulter le document complet.'))
+            result.setdefault(phase, []).append(doc)
+    return result
+
+
 def roadmap_preview(root, found, limit=3):
     """Literal, bounded next-step excerpts from detected local planning documents.
 

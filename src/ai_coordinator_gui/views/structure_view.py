@@ -728,6 +728,9 @@ class StructureView(QWidget):
         elif data["empty"] and kind in PROJECT_PHASE_LABELS:
             self._notice("Aucune étape validée pour ce résultat. Organisez uniquement les étapes utiles et les preuves attendues.",
                          "Organiser les étapes", lambda: self.action_requested.emit("fondations", ""), tone="status_wait")
+        elif data.get("document_tree"):
+            self._notice("Structure issue des documents, à confirmer.", "Approfondir avec une IA",
+                         lambda: self.action_requested.emit("reprise_detail", ""), tone="status_wait")
         elif data["empty"] and data["found"]:
             self._notice("Ce projet a déjà des fondations dans ses fichiers. Une analyse les reprend, puis vous les "
                          "confirmez.", "Reprendre l'existant",

@@ -146,7 +146,14 @@ def test_local_roadmap_preview_is_visible_provisional_and_project_scoped(gui):
     assert v.figure.text()=='À structurer' and not v.bar.isVisible()
     assert repere_texte(preview[0]) in v.compact_work.text()
     assert v.roadmap_preview.isVisible() and 'Rejouer les tests' in v.roadmap_preview_text.text()
-    assert 'Reprendre' in v.notice_btn.text() and v.notice_btn.isVisible()
+    assert v.notice_btn.text() == 'Approfondir avec une IA' and v.notice_btn.isVisible()
+    route = next(n for n in tree['nodes'] if n['id'] == 'route')
+    doc = next(n for n in route['children'] if n['id'] == 'document:TASKS.md')
+    assert doc['children'][0]['children'][0]['label'] == 'Corriger le tri des factures'
+    assert tree['document_tree'] and service.store.framings(project.coordination_id) == []
+    assert gui.prompts == []
+    gui.win._prepare_action('reprise')
+    assert gui.prompts == [] and service.runs.runs() == []
     capture(gui,'reperes-structure-960x640')
     gui.win.navigate_to('dashboard');d=gui.win.dashboard_view
     d.update_workspace(data,service.titre,service.overview,service.synthese);gui.app.processEvents()

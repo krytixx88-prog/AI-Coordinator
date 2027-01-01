@@ -116,7 +116,7 @@ class AddProjectDialog(QDialog):
         self.save_btn = QPushButton("Ajouter sans analyser")
         self.save_btn.clicked.connect(lambda: self._import(""))
         self.analyse_btn = QPushButton("Analyser le projet")
-        self.analyse_btn.setToolTip("Ajoute le projet et prépare la reprise de ses fondations. Vous relisez la demande avant l'envoi.")
+        self.analyse_btn.setToolTip("Ajoute le projet et affiche sa structure documentaire, sans appel IA.")
         self.analyse_btn.clicked.connect(lambda: self._import("reprise"))
         self.create_btn = QPushButton("Créer et préparer les fondations")
         self.create_btn.clicked.connect(self._create)

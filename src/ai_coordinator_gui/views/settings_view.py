@@ -188,8 +188,8 @@ class SettingsView(QWidget):
         facts.setColumnStretch(1, 1)
         for row, (name, said) in enumerate((
                 ("Quoi", "Les tests du projet concerné, quand il en a."),
-                ("Quand", "Pendant une mission qui modifie le projet : avant les changements, puis après. Hors mission, seulement "
-                          "à votre demande."),
+                ("Quand", "Pendant une mission qui modifie le projet : avant les changements, puis après. Hors mission, à votre demande "
+                          "ou selon les contrôles programmés activés."),
                 ("Effet", "Ils tournent sur une copie, sans IA. Un nouvel échec est corrigé par la mission ou signalé dans son "
                           "résultat. S'ils ne peuvent pas fonctionner au départ, la mission se suspend et vous dit pourquoi."))):
             facts.addWidget(label(name, wrap=False), row, 0, Qt.AlignmentFlag.AlignTop)

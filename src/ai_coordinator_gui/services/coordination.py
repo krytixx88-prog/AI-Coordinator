@@ -1237,9 +1237,11 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         except ValueError:
             return "", ""
 
-    def technical_facts(self, project_id: str | None, root: str, *, checks=None) -> dict[str, str]:
+    def technical_facts(self, project_id: str | None, root: str) -> dict[str, str]:
         """Paramètres : l'état réel du dépôt et des tests, sans vocabulaire d'exécuteur."""
-        checks = self.checks(project_id, root) if checks is None else checks
+        return self._technical_facts_from_checks(project_id, self.checks(project_id, root))
+
+    def _technical_facts_from_checks(self, project_id: str | None, checks: dict) -> dict[str, str]:
         mission = self.tests_de_mission(project_id)
         measure, commit = checks["measure"], checks["commit"]
         same = "la révision enregistrée actuelle" if checks["current"] else "une révision plus ancienne ou non établie"
@@ -1951,8 +1953,13 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         reference = self.method(project_id, runs=runs, root=root if known is None else None, affichage=True)
         tree = self.structure(project_id, found, None if partial else root, listing, known is None, runs, reference)
         # Document clues are separate from approved reference, runs and all progress counters.
-        from workspace import roadmap_preview
+        from workspace import document_tree, roadmap_preview
         preview = roadmap_preview(root, found) if known is None else known.get("roadmap_preview", [])
+        documents = document_tree(root, found) if known is None and tree["empty"] else (known or {}).get("document_tree", {})
+        if tree["empty"] and not tree["waiting"]:
+            for node in tree["nodes"]:
+                node["children"].extend(documents.get(node["id"], ()))
+        tree["document_tree"] = bool(documents) and tree["empty"] and not tree["waiting"]
         tree["roadmap_preview"] = preview if not (tree.get("avancement") or {}).get("total") else []
         tree["lecons"] = self.lecons(project_id, runs) if project_id else None
         if known is None:
@@ -1961,7 +1968,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 "held": self.quarantine.held(root), "method": reference,
                 "found": found, "listing": listing,
                 "structure": tree, "base": compared(base, self.distant(root)), "local": base, "partial": partial,
-                "roadmap_preview": preview}
+                "roadmap_preview": preview, "document_tree": documents}
 
     DISTANT_S = 600.0   # une réponse du dépôt distant sert dix minutes ; « Actualiser » la redemande
 
@@ -2011,7 +2018,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             checks = self.checks(project_id, root)
             base = foundations(root, found, self.technologies(root), tools, checks, tree)
             return base | {"readme": seen.description, "qualite": check_finding(checks),
-                           "versions": self.technical_facts(project_id, root, checks=checks)}
+                           "versions": self._technical_facts_from_checks(project_id, checks)}
         except (ValueError, OSError):   # dossier absent ou illisible : dit tel quel
             return foundations(root, found) | {"readme": ""}
 

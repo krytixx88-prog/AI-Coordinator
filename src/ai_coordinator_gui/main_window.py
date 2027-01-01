@@ -250,6 +250,13 @@ class MainWindow(QMainWindow):
     def _prepare_action(self, action_id: str, idea: str = "", *, auto_launch: bool = False) -> None:
         from workspace import ACTIONS
 
+        if action_id == "reprise":
+            if self._lifecycle_allows_work():
+                self.navigate_to("structure")
+                self._reread()
+            return
+        if action_id == "reprise_detail":
+            action_id = "reprise"
         choix = self.dashboard_view.politique.choix()
         # Un outil rapide n'appelle jamais le parcours de cadrage à sa place.
         # L'alternative explicite ou une action Structure prépare une demande.
