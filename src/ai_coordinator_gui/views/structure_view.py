@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
@@ -428,7 +428,7 @@ class StructureView(QWidget):
         self.next_label = label("", "cardTitle")
         self.next_btn = QPushButton("Voir le chantier")
         self.next_btn.setObjectName("PrimaryButton")
-        self.next_btn.clicked.connect(self._voir_prochaine)
+        self.next_btn.clicked.connect(self.voir_prochaine)
         next_layout.addWidget(self.next_label, 1)
         next_layout.addWidget(self.next_btn)
         card.addWidget(self.next_row)
@@ -674,7 +674,7 @@ class StructureView(QWidget):
             voir = link("Examiner les livraisons dans Missions")
             voir.clicked.connect(lambda: self.navigate_requested.emit("missions"))
             self.ecarts.body_layout.addWidget(voir)
-        if corriger:
+        if corriger and not closed:
             consolider = link("Préparer une consolidation des écarts affichés")
             details = "\n".join(f"- {e['titre'] + ' : ' if e.get('titre') else ''}{e['detail']}" for e in corriger)
             consolider.clicked.connect(lambda _checked=False, texte=details: self.action_requested.emit("consolider", texte))
@@ -878,7 +878,7 @@ class StructureView(QWidget):
             queue += [item.child(i) for i in range(item.childCount())]
         return found
 
-    def _voir_prochaine(self) -> None:
+    def voir_prochaine(self) -> None:
         if not self._next_id:
             return
         self.work_filter.setCurrentIndex(0)
@@ -890,6 +890,7 @@ class StructureView(QWidget):
                 parent = parent.parent()
             self.tree.setCurrentItem(item)
             self.tree.scrollToItem(item)
+            self.page_scroll.verticalScrollBar().setValue(self.content.mapTo(self.page_scroll.widget(), QPoint()).y())
 
     def _filter_work(self) -> None:
         """Les filtres portent sur les feuilles réelles de la feuille de route.

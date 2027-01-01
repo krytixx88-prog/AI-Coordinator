@@ -173,6 +173,7 @@ class Progress(QFrame):
 
 class DashboardView(QWidget):
     navigate_requested = Signal(str)
+    next_step_requested = Signal()
     suggestion_triggered = Signal(str, str)
     request_submitted = Signal(str)
     draft_changed = Signal(str, str)
@@ -765,7 +766,7 @@ class DashboardView(QWidget):
                         lambda: self.action_requested.emit("fondations", ""))
         elif tree["next"]:
             self._point(f"Prochaine étape : {tree['next']}", "Voir le chantier",
-                        lambda: self.navigate_requested.emit("structure"))
+                        self.next_step_requested.emit)
         else:
             self._point("Aucune étape ouverte sur le périmètre répertorié." if av.get("total") and av.get("ouvertes") == 0 and tree.get("couverture") == "complete"
                         else "Prochaine étape à préciser dans le référentiel." if av.get("total")

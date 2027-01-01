@@ -125,6 +125,7 @@ class MainWindow(QMainWindow):
         for view in (self.dashboard_view, self.structure_view):
             view.navigate_requested.connect(self._open_page)
         self.dashboard_view.suggestion_triggered.connect(self._on_suggestion_triggered)
+        self.dashboard_view.next_step_requested.connect(self._open_next_step)
         self.dashboard_view.request_submitted.connect(self._submit)
         self.dashboard_view.draft_changed.connect(self._vm.save_intent_draft)
         for view in (self.dashboard_view, self.projects_view):
@@ -202,7 +203,7 @@ class MainWindow(QMainWindow):
         if self._page == "dashboard" and page_key != "dashboard":
             self.dashboard_view.keep_draft()
         if page_key == "quality" and self._page != "quality":
-            self._quality_parent = self._page if self._page in ("dashboard", "projects", "settings") else "settings"
+            self._quality_parent = self._page if self._page in ("dashboard", "structure", "projects", "settings") else "settings"
         self._page = page_key
         telemetrie.note("page", page=page_key)
         self.stack.setCurrentWidget(widget)
@@ -212,11 +213,16 @@ class MainWindow(QMainWindow):
         self.top_bar.setVisible(page_key in SUB_PAGES)
         if page_key in SUB_PAGES:
             parent_key = self._quality_parent if page_key == "quality" else PARENTS[page_key]
-            parent = "Projet" if parent_key == "dashboard" else "Changer de projet" if parent_key == "projects" else "Paramètres"
+            parent = {"dashboard": "Projet", "structure": "Structure", "projects": "Changer de projet",
+                      "settings": "Paramètres"}[parent_key]
             self.back_btn.setText(f"  {parent}  /  {SUB_PAGES[page_key]}")
 
     def _on_suggestion_triggered(self, target_view: str, action_id: str) -> None:
         self.navigate_to(target_view)
+
+    def _open_next_step(self) -> None:
+        self.navigate_to("structure")
+        self.structure_view.voir_prochaine()
 
     def _open_page(self, page_key: str) -> None:
         if page_key == "scoping":  # « Ouvrir la proposition », même après « Nouvelle demande »
