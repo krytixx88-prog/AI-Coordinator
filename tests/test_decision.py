@@ -776,6 +776,7 @@ def coordination(tmp_path, monkeypatch, prepared=None):
     monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root, project_id=None: {'checks': [], 'choices': [], 'blocked': [], 'forbidden': []})
     monkeypatch.setattr(reflection, 'head', lambda root: 'v1')
     made, service = [], Service.__new__(Service)
+    service._init_objectifs()  # instantiate the production synchronization used by confirm
     service.data_dir, service._prets, service._reflection = tmp_path / 'donnees', {}, threading.Event()
     service.data_dir.mkdir()
     service.runs = SimpleNamespace(run_for_framing=lambda framing_id: None, event=lambda *a: None)

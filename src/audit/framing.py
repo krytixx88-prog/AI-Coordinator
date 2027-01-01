@@ -255,6 +255,103 @@ def _explicit_chain(idea):
                 and re.search(r'\b(?:mission 1|premiere mission|une seule a cadrer)\b', words))
 
 
+
+def _named_chain(idea):
+    """Only explicit, literal labels for exactly one current and one following mission.
+
+    This is not a semantic decomposition, nor does it infer write permission.
+    The whole original idea, including shared constraints, stays in context.
+    """
+    first = list(re.finditer(r'\b(?:mission\s+1|premi[eè]re mission)\s*:\s*', idea, re.I))
+    later = list(re.finditer(r'\b(?:mission\s+2|mission suivante(?:\s+[aà]\s+annoncer)?)\s*:\s*', idea, re.I))
+    if (len(first) != 1 or len(later) != 1 or first[0].end() >= later[0].start()
+            or re.search(r'\bmission\s+[3-9]\d*\s*:', idea, re.I)):
+        return None
+    current = idea[first[0].end():later[0].start()].strip()
+    following = idea[later[0].end():].strip()
+    return {'current': current, 'next': following} if current and following else None
+
+
+NAMED_CHAIN_RULES = (
+    '\nmission_boundaries contains verbatim user-labelled scopes, not a new task. '
+    'Build objective, acceptance, lots and etapes of the current scope ONLY. '
+    'The next scope is context and future coverage, including tests belonging to that same next mission. '
+    'All constraints in the whole idea still apply. Use one coverage string per requirement; '
+    'reuse the identical concrete next-mission wording for all requirements of that mission. '
+    'The application creates next-mission route lines from coverage: do not propose additional route additions in method. '
+    'Do not ask how to handle unavailable advanced agents: the existing policy already determines waiting or relay, '
+    'and no difficulty or review level may be lowered. Ask only an actual unresolved user decision.'
+)
+
+
+def _chain_files(text):
+    """Literal relative filename mentions, not permission to change them."""
+    text = re.sub(r'(?:https?://|www\.)\S+|\S+@\S+', ' ', text)
+    return set(re.findall(r'(?<![\w./-])(?:[\w.-]+/)*[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?![\w/-])',
+                          text.replace('\\', '/')))
+
+
+def _named_boundary_reason(contract, payload, future):
+    # When literal filenames distinguish the scopes, a declared current write
+    # must not enter the future-only scope, and those references must survive.
+    # This neither grants new access nor proves that the semantic plan is complete.
+    future_only = _chain_files(contract['next']) - _chain_files(contract['current'])
+    context = contract['current'] + ' ' + contract['next']
+    immutable = set()
+    for path in _chain_files(context):
+        name = re.escape(path)
+        # Tight literal constraints only, not inferred permissions.
+        if (re.search(r'(?:sans modifier|ne pas modifier)\s+' + name + r'(?=\W|$)', context, re.I)
+                or re.search(name + r'\s+(?:(?:d[eé]j[aà]|pr[eé]sent|et|toujours)\s+)*(?:immuable|intact)\b', context, re.I)):
+            immutable.add(path)
+    if not future_only and not immutable:
+        return ''
+    lines = payload.get('etapes') or []
+    if len(lines) != len(payload.get('lots') or []):
+        return "Périmètre des étapes de la première mission non établi."
+    for n, line in enumerate(lines, 1):
+        parts = [part.strip() for part in line.split('|')]
+        if len(parts) not in (4, 5) or parts[0] != str(n):
+            return "Périmètre des étapes de la première mission non établi."
+        if len(parts) == 5 and parts[4].lower().startswith('analys'):
+            continue
+        planned = _chain_files(parts[2])
+        if future_only & planned:
+            return "Une étape actuelle empiète sur les fichiers nommés pour la mission suivante."
+        if immutable & planned:
+            return "Une étape actuelle prévoit de modifier un fichier explicitement déclaré immuable."
+    if not future_only.issubset(_chain_files(' '.join(future))):
+        return "Des fichiers nommés pour la mission suivante sont absents de sa couverture."
+    return ''
+
+
+def _named_future_routes(routes):
+    """One explicit later mission may contain several mapped requirements."""
+    if len(routes) < 2:
+        return routes
+    prefix = 'route | ajouter | - | Reste à faire : '
+    return [prefix + ' ; '.join(line.removeprefix(prefix) for line in routes)]
+
+
+def _keep_only_covered_future_routes(payload, routes):
+    """The user's approval covers the named successor, not extra model route proposals."""
+    from method import cible
+
+    known = {part.strip() for line in routes for part in line.split('|', 3)[-1].removeprefix(' Reste à faire :').split(' ; ')}
+    kept = []
+    for line in payload.get('method') or []:
+        parts = [p.strip() for p in line.split('|', 3)]
+        if len(parts) == 4 and parts[:2] == ['route', 'ajouter']:
+            target = cible(parts[2])
+            if not (target['ici'] or target['etat'] or target['plus_tard']):
+                text = parts[3].removeprefix('Reste à faire :').strip()
+                if text not in known:
+                    payload['proposal'].append('Autre évolution proposée, hors enchaînement automatique : ' + text)
+                continue
+        kept.append(line)
+    payload['method'] = kept
+
+
 PARTS_RULES = """\netapes: one line per lot, in the same order, so that the application hands each lot over without planning it a second time:
 "number | simple, standard or complex | files it changes or creates, separated by commas | numbers of the lots whose content it needs, or -";
 add " | analyse" at the end for a lot that changes nothing. simple: mechanical and unambiguous. standard: current work the framing
@@ -982,8 +1079,13 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                     rules += '\nreleve_incomplet: unread rows may be essential; do not infer coverage. Mark missing evidence.'
         data = json.dumps(request_obj, ensure_ascii=False)
     chain = bool(snapshot is not None and method is not None and _explicit_chain(idea))
+    named_chain = _named_chain(idea) if chain else None
     if chain:
         rules += CHAIN_RULES
+    if named_chain:
+        request_obj['mission_boundaries'] = named_chain
+        data = json.dumps(request_obj, ensure_ascii=False)
+        rules += NAMED_CHAIN_RULES
     suite_rules = ('\nFor the already approved current part ONLY, keep prior tasks as context and preserve all requirements. '
                    'Provide each coverage row as N | lot K or N | règle, with a separate suite only for actually remaining work. '
                    'For each etapes row use exactly 1-based lot number | level | relative changed files | dependencies or -; '
@@ -1383,6 +1485,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                        + '\n' + CONSOLIDATION_RULES)
         if chain:
             synth_rules += CHAIN_RULES
+        if named_chain:
+            synth_request['mission_boundaries'] = named_chain
+            synth_rules += NAMED_CHAIN_RULES
         synth_rules += suite_rules
         if 'project_method' in synth_request:
             synth_rules += ('\nRespect active decisions. method: phase | ajouter|modifier|retirer|terminer | target | text. '
@@ -1571,6 +1676,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             payload["method"] = propositions
         payload["assumptions"].append("Proposition de référentiel : aucun fichier modifié, aucune mission proposée ; décision sur le référentiel uniquement.")
     suites, constats = suivre(payload, payload.pop('coverage', []))
+    boundary = _named_boundary_reason(named_chain, payload, suites) if named_chain and payload['lots'] else ''
+    if boundary:
+        constats.append(boundary)
     if chain and payload['lots'] and (not suites or constats or len(payload['requirements']) < 2):
         # The user explicitly requested separate missions. An ignored boundary
         # must not silently become one approved batch of all requested work.
@@ -1605,6 +1713,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         notes = notes_releve(preuves_releve, method.get('releve'), method.get('releve_incomplet', ()))
         payload['method'] += method.get('lignes', [])       # requirements read statement by statement beforehand
         payload['assumptions'] = notes + payload['assumptions']
+        if named_chain:
+            suites = _named_future_routes(suites)
+            _keep_only_covered_future_routes(payload, suites)
         payload['method'] += _remaining_routes(suites, method.get('items', []), payload['method'])
         payload['assumptions'] += ['Évolution du référentiel incomprise, ignorée : ' + r for r in refused]
         payload['assumptions'] += method.get('notes', [])
