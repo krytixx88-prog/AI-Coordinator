@@ -341,3 +341,46 @@ def test_le_releve_de_demonstration_ne_prouve_que_ce_qui_est_enregistre(objectif
     service.runs.update_run(runs[2]['id'], spent=0.2, review=runs[2]['review'] | {'independent': False})
     etats = {c: e for c, (e, _) in releve(copie(service))['criteres'].items()}
     assert (etats['Q-C'], etats['Q-D'], etats['Q-F']) == (PROUVE,) * 3 and (etats['Q-G'], etats['Q-I']) == (NON, NON)
+
+
+# ------------------------------------------- deux fichiers de tests du même nom (constaté sur FICSIT AI)
+
+SUITE_ENTIERE = TEST[:4]      # la forme que l'application écrit elle-même
+
+
+@pytest.mark.parametrize('personnelle', [False, True])
+def test_renommer_un_doublon_ne_casse_pas_la_commande_de_l_application(world, personnelle):
+    """L'application lance à part le fichier en double ; la mission le renomme, ce qui est la bonne réparation."""
+    (world.root / 'sous').mkdir()
+    (world.root / 'sous' / 'test_calc.py').write_text('def test_sous():\n    assert True\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'sous')
+    sh(world.root, 'commit', '-m', 'doublon')
+
+    def renomme(cwd, prompt):
+        good(cwd, prompt)
+        if (cwd / 'sous' / 'test_calc.py').exists():
+            (cwd / 'sous' / 'test_calc.py').rename(cwd / 'sous' / 'test_sous.py')
+    commandes = [[*SUITE_ENTIERE, '--ignore=sous/test_calc.py'], [*SUITE_ENTIERE, 'sous/test_calc.py']]
+    chain, _ = world(Scripted('dev', build=renomme, plan=[step(0, ['calc.py', 'sous/test_calc.py', 'sous/test_sous.py'])]),
+                     Scripted('relecteur'), prepare=False)
+    run_id = chain.create(world.store.framings(world.project)[0]['id'], world.root, commandes,
+                          {'commandes_personnelles': personnelle})
+    chain.execute(run_id)
+    run = world.runs.run(run_id)
+    faits = [r for r in run['tests']['results'] if not r.get('tool')]
+    if personnelle:       # la vôtre n'est jamais réécrite : son échec reste visible
+        assert run['state'] != 'delivered' and [r['argv'] for r in faits][:2] == commandes
+        return
+    assert run['state'] == 'delivered', world.runs.events(run_id)
+    assert [(r['argv'], r['status']) for r in faits] == [(SUITE_ENTIERE, 'passed')]
+    assert '2 passed' in faits[0]['output']       # le fichier renommé est bien exécuté, pas oublié
+
+
+def test_seul_un_fichier_absent_quitte_la_commande_separee(tmp_path):
+    from orchestrator import _regrouped
+
+    (tmp_path / 'test_b.py').touch()
+    separees = [[*SUITE_ENTIERE, '--ignore=a/test_b.py', '--ignore=test_b.py'], [*SUITE_ENTIERE, 'a/test_b.py'], [*SUITE_ENTIERE, 'test_b.py']]
+    assert _regrouped(tmp_path, separees) == [[*SUITE_ENTIERE, '--ignore=test_b.py'], [*SUITE_ENTIERE, 'test_b.py']]
+    for autre in ([SUITE_ENTIERE], [[*SUITE_ENTIERE, 'a/test_b.py']], [SUITE_ENTIERE, ['npm', 'test']], []):
+        assert _regrouped(tmp_path, autre) == autre
