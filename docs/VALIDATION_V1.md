@@ -1203,3 +1203,21 @@ telemetrie), 237,230 s, exit 0. Apres ajout du refus TDD des nouveaux
 fichiers de test, recontrole des 19 cas TDD : zero echec, exit 0.
 Preuves `.local/validation-tdd` et `.local/validation-tdd-refus-test`.
 La preuve IA reelle TDD et la suite Windows complete sont encore a faire.
+
+#### Qualification reelle de la correction TDD (01/01/2027 01h17)
+
+Candidat code e75df830489c2c84d4c8346aa2efceb038603b86, banc fictif
+Recette-ReparationTDD-20270101, run 8d3265a7. Contrat et tests fournis
+avant mission, budget.py absent, premier patch de creation -1 injecte
+sans inference (journal fault_injected). L'application a detecte les
+2 echecs d'acceptation et lance la vraie correction locale en ecriture
+avant controle avance. Un appel Qwen3.5:9b, 11,45 s, 0 euro ; le prompt
+contenait les identifiants de tests et le fait mesure. Commit corrige
+be430c63e2e9ee71a4750bb05b0864b7d210a7d1, seul nouveau budget.py ;
+4/4 tests reussis, oracle prive distinct 56 cas + tests : 5 essais verts.
+Source initiale intacte, aucun remote. Etat real_repair_proven=true,
+exitcode 0. La mission reste suspendue faute de controle final avance,
+aucune livraison ni integration, aucune premiere inference pretendue.
+Preuves : banc local manifest.json, etat.json, preuve.json, journal.jsonl,
+reparation-tdd.log, exitcode.txt et oracle-verification. Validations
+globales Windows/portable de ce dernier code restent separees.
