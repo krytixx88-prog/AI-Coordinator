@@ -745,7 +745,12 @@ def classer(pool, cancel=None, measures=None, gratuit='', *, checkpoint=None, on
                             on_rejected({'reason': 'classification_' + exc.kind, 'raw': None,
                                          'length': len(raw) if isinstance(raw, str) else getattr(exc, 'answer_length', None),
                                          'measure': measure})
-                    if exc.kind == 'context_limit' and depth < 5:
+                    usage = getattr(exc, 'answer_measure', {}).get('usage', {}) or {}
+                    output_cut = (exc.kind == 'output_limit' and selected_agent.local and depth < 3
+                                  and (usage.get('truncated') is True or usage.get('done_reason') == 'length'))
+                    # Only a measured model output cap warrants this extra split.
+                    # An unrelated invalid reply/output failure still follows normal policy.
+                    if (exc.kind == 'context_limit' and depth < 5) or output_cut:
                         limit = max(400, len(batch_data) // 2)
                         halved = _split_batch_data(batch_data, limit)
                         if len(halved) > 1:

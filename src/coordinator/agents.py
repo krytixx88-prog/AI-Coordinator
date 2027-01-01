@@ -1034,10 +1034,15 @@ class Agent:
         text, data, cost, usage = self._run(prompt, str(cwd), mode, schema, timeout, cancel)
         if schema is not None:
             try:
+                # A provider-confirmed output truncation can leave a complete
+                # nested object inside an incomplete root. Never parse that as
+                # the requested answer or misdiagnose it as an arbitrary schema error.
+                if (usage or {}).get('truncated') is True or (usage or {}).get('done_reason') == 'length':
+                    raise AgentError('output_limit', 'Réponse structurée tronquée par la limite de sortie du modèle.')
                 data = data if data is not None else extract_object(text)
                 check_schema(data, schema)
             except AgentError as exc:
-                if exc.kind == 'invalid':
+                if exc.kind in ('invalid', 'output_limit'):
                     # No body/JSON is attached to the exception. The framing adapter
                     # can account for the response that actually failed the schema.
                     exc.answer_measure = {'agent': self.id, 'model': str((usage or {}).get('model') or ''),
