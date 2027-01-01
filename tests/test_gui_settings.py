@@ -115,11 +115,29 @@ def test_mxc_montre_toute_la_notice_et_ne_s_active_pas_sans_oui(tmp_path, gui):
         page.deleteLater()
 
 
+def test_l_experience_s_efface_seulement_en_maintenance_et_sur_un_oui(gui):
+    yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+    pool = gui.vm.coordination.pool
+    pool.record("chef", write=False, duration_s=1.0)
+    page = gui.win.settings_view
+    gui.win.navigate_to("settings")
+    assert not page.experience.is_expanded() and not page.forget_btn.isVisible()
+    page.experience.toggle_btn.click()
+    with patch.object(QMessageBox, "question", return_value=no) as question:
+        page.forget_btn.click()
+    assert "ne peut pas être annulé" in question.call_args.args[2] and question.call_args.args[4] == no
+    assert pool.observed("chef")
+    projects = [p.project_id for p in gui.vm.list_projects()]
+    with patch.object(QMessageBox, "question", return_value=yes):
+        page.forget_btn.click()
+    assert not pool.observed("chef") and [p.project_id for p in gui.vm.list_projects()] == projects
+
+
 @pytest.mark.parametrize("width,height", [(960, 640), (1240, 800), (1920, 1040)])
 def test_textes_entiers_aux_tailles_usuelles_et_reduite(gui, page, width, height):
     area = page.findChild(QScrollArea)
     for opened in (False, True):
-        for row in (page.enclosure, page.data_folder, page.diagnostic):
+        for row in (page.enclosure, page.data_folder, page.diagnostic, page.experience):
             row.set_expanded(opened)
         settle(gui, width, height)
         area.verticalScrollBar().setValue(0)

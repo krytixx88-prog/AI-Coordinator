@@ -89,6 +89,16 @@ class SettingsView(QWidget):
             self.reports_btn.clicked.connect(lambda: self._rapports(folder))
             self.diagnostic.body_layout.addWidget(self.reports_btn, 0, Qt.AlignmentFlag.AlignLeft)
             column.addWidget(self.diagnostic)
+            self.experience = DisclosureRow("Expérience des IA", show_top_hairline=False)
+            self.experience.body_layout.addWidget(label(
+                "AI Coordinator retient les réussites et les échecs de chaque IA pour mieux choisir la suivante. Les effacer ramène ce choix à "
+                "ses règles de départ : utile seulement si ces résultats ne veulent plus rien dire. Vos projets, demandes, missions et "
+                "rapports ne sont pas touchés.", "muted"))
+            self.forget_btn = QPushButton("Effacer l'expérience des IA…")
+            self.forget_btn.setObjectName("LinkButton")
+            self.forget_btn.clicked.connect(self._oublier_experience)
+            self.experience.body_layout.addWidget(self.forget_btn, 0, Qt.AlignmentFlag.AlignLeft)
+            column.addWidget(self.experience)
         column.addWidget(label(f"AI Coordinator {__version__}", "muted"))
         column.addStretch()
         zone.setWidget(body)
@@ -130,6 +140,18 @@ class SettingsView(QWidget):
         except OSError as exc:
             QMessageBox.warning(self, "Choix non enregistré", str(exc))
         self._enceinte()
+
+    def _oublier_experience(self) -> None:
+        """Seul geste qui efface des observations : jamais proposé ailleurs, jamais sans un oui explicite."""
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        if QMessageBox.question(
+                self, "Effacer l'expérience des IA", "Effacer les réussites et les échecs retenus de vos missions ? Le coordinateur "
+                "choisira de nouveau les IA sans cette expérience. Ce geste ne peut pas être annulé.", yes | no, no) != yes:
+            return
+        try:
+            self._vm.coordination.pool.forget()
+        except OSError as exc:
+            QMessageBox.warning(self, "Expérience non effacée", str(exc))
 
     @staticmethod
     def _rapports(folder) -> None:
