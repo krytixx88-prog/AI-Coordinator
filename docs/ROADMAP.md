@@ -169,7 +169,7 @@ Renforce l'[indépendance envers les fournisseurs](INTELLIGENCE_ADAPTATIVE_POST_
 | Attendu | Déjà dans le code | Manque | Lot et critère vérifiable |
 |---|---|---|---|
 | Basculer sur quota, panne, échec répété, inadéquation | relais entre IA et modèles, travail partiel transmis | coordinateur remplacé en cours de mission non éprouvé | S1 : coordinateur coupé, la mission continue avec un autre |
-| Basculer sur lenteur excessive | arrêt après un long silence | une IA active mais lente n'est jamais relayée | S2 : lenteur mesurée par type de travail, relais sans perdre le travail |
+| Basculer sur lenteur excessive | arrêt après un long silence | relais d'une IA plus lente que d'habitude développé et simulé le 1er janvier, non éprouvé en réel | S2 : lenteur mesurée par type de travail, relais sans perdre le travail |
 | Ne pas attendre un quota si une alternative compétente existe | attente seulement sans candidat admissible | niveau avancé limité à deux fournisseurs | S1 et S2 : découpage ou niveau adapté sans baisser le contrôle ; une alternative se prouve par des résultats |
 | Adapter découpage et réflexion | découpage, réflexion selon la difficulté | pas selon la ressource restante | S2 : même résultat attendu, coût moindre |
 | IA locales, outils, sans IA, parallèle | Ollama en lecture, contrôles locaux, lots parallèles | tri de ce qui n'a pas besoin d'IA incomplet | S4 et S6 : appels évités comptés |

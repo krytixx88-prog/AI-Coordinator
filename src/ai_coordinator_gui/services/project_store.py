@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+import functools
 import json
 import os
 from pathlib import Path
 import shutil
+import threading
 import time
 from typing import Any
 import uuid
@@ -21,6 +23,18 @@ class ProjectStoreError(ValueError):
 
 OCCUPE = ("La liste des projets n'a pas pu être enregistrée : le fichier est occupé ou le disque refuse l'écriture. "
           "Rien n'a été effacé. Réessayez.")
+
+
+_ECRITURE = threading.RLock()
+
+
+def _exclusif(methode):
+    """Lire, modifier puis écrire d'un seul tenant : un cadrage en cours écrit aussi ici, et effaçait un projet ajouté entre-temps."""
+    @functools.wraps(methode)
+    def seule(*args, **kwargs):
+        with _ECRITURE:
+            return methode(*args, **kwargs)
+    return seule
 
 
 def _utc_now_iso() -> str:
@@ -106,6 +120,7 @@ class ProjectStore:
                 records.append(rec)
         return records
 
+    @_exclusif
     def save(self, records: list[ProjectRecord]) -> None:
         _, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None
@@ -122,6 +137,7 @@ class ProjectStore:
         val = raw.get("last_selected_project_id")
         return val if isinstance(val, str) and val.strip() else None
 
+    @_exclusif
     def set_last_selected_project_id(self, project_id: str | None) -> None:
         """Confort seulement : un fichier occupé ne gêne pas et n'est pas remplacé."""
         try:
@@ -143,6 +159,7 @@ class ProjectStore:
         val = drafts.get(key)
         return str(val) if isinstance(val, str) else ""
 
+    @_exclusif
     def save_intent_draft(self, project_id: str | None, text: str) -> None:
         key = project_id or "__global__"
         records, raw = self._ouvrir()
@@ -180,6 +197,7 @@ class ProjectStore:
             return f"Ce fichier de configuration est déjà associé au projet « {existing.name} »."
         return None
 
+    @_exclusif
     def add_project(
         self,
         *,
@@ -227,6 +245,7 @@ class ProjectStore:
         self._write_raw(records, last_selected_project_id=rec.project_id, intent_drafts=drafts)
         return rec
 
+    @_exclusif
     def update_project(
         self,
         project_id: str,
@@ -288,6 +307,7 @@ class ProjectStore:
         )
         return updated
 
+    @_exclusif
     def set_coordination_id(self, project_id: str, coordination_id: str | None) -> None:
         """Retient l'identifiant du projet dans le Store de cadrage, sans copier ses données."""
         records, raw = self._ouvrir()
@@ -303,6 +323,7 @@ class ProjectStore:
         self._write_raw(records, last_selected_project_id=last_id if isinstance(last_id, str) else None,
                         intent_drafts=drafts)
 
+    @_exclusif
     def remove_project(self, project_id: str) -> None:
         records, raw = self._ouvrir()
         last_id = raw.get("last_selected_project_id") if isinstance(raw, dict) else None

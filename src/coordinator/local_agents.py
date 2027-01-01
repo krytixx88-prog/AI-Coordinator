@@ -934,6 +934,8 @@ class AntigravityAgent(Agent):
 
     id = 'antigravity'
 
+    reads_quota = True
+
     label, provider, access, note, can_write, subscription, models, advanced = described('antigravity')
 
 

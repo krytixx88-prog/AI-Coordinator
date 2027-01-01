@@ -187,7 +187,7 @@ class ObjectifsMixin:
 
     def _cadrer_suite(self, run: dict, objectif: dict) -> dict:
         """Le cadrage de la partie suivante : celui déjà payé s'il existe, sinon un seul nouveau."""
-        from reflection import voeu_cadrage
+        from reflection import SANS_AVANCEE, voeu_cadrage
 
         idea, project_id = self._demande_suite(objectif), run["project_id"]
         lus = lambda: next((f for f in reversed(self.store.framings(project_id)) if f["idea"] == idea), None)
@@ -199,10 +199,10 @@ class ObjectifsMixin:
         # Même service, mais son propre arrêt : annuler une demande à l'écran ne touche pas la suite, ni l'inverse.
         atelier = copy.copy(self)
         atelier._reflection, atelier.essai_avant = self._arret_suite, False
-        atelier._dire_reflexion = lambda dit: None
+        atelier._dire_reflexion = lambda dit: self.runs.event(run["id"], dit) if dit.startswith(SANS_AVANCEE) else None
         atelier._adoption = lambda *args: None        # une branche nommée par la demande d'origine est déjà reprise
         with self._dossier_de(run) as root:
-            atelier.reflect(project_id, root, idea, choix_gratuit=choix)
+            atelier.reflect(project_id, root, idea, choix_gratuit=choix, partie=objectif["reste"][0])
         return lus()
 
     def _suivante(self, run_id: str) -> None:
