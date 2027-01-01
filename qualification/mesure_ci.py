@@ -90,9 +90,9 @@ def main():
                              threading.Event(), os.cpu_count())
         individus = p.pop('individus', None)
         fichiers = {}
-        for c in p.pop('commandes', None) or [p]:
-            c.pop('individus', None)
-        donnees = {**p, 'commit': sha, 'seme': seme, 'coeurs': os.cpu_count(), 'python': sys.version, 'debut': debut,
+        detail = [{k: v for k, v in c.items() if k in ('statut', 'raison', 'comptes', 'duree_s', 'incomplet', 'groupes')}
+                  for c in p.pop('commandes', None) or []]
+        donnees = {**p, 'commit': sha, 'seme': seme, 'coeurs': os.cpu_count(), 'python': sys.version, 'debut': debut, 'detail': detail,
                    'commandes': [' '.join(c) for c in commandes]}
         donnees['sortie'] = (p.get('sortie') or '')[-1200:]
         if individus is not None:

@@ -63,10 +63,12 @@ def test_direct_tool_entrypoints_without_installed_pythonpath(tmp_path):
 
 
 def test_the_command_of_the_application_names_the_tests_it_collects():
-    """Un « -q » de plus dans pytest.ini masque les identifiants : les groupes parallèles se replient alors en série."""
+    """Un « -q » de plus dans pytest.ini masque les identifiants, et un faux mot de passe dans un nom d'essai est masqué à la
+    lecture : dans les deux cas, les groupes parallèles se replient en série."""
+    from ai_coordinator.executor.report import redact_secrets
     import groupes
-    done = subprocess.run([sys.executable, '-m', 'pytest', '-q', '--rootdir=.', '-p', 'no:cacheprovider', '--collect-only',
-                           'tests/test_audit_priority.py'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8',
-                          env={**os.environ, 'PYTHONUTF8': '1'}, timeout=120)
+    done = subprocess.run([sys.executable, '-m', 'pytest', '-q', '--rootdir=.', '-p', 'no:cacheprovider', '--collect-only'],
+                          cwd=ROOT, capture_output=True, text=True, encoding='utf-8',
+                          env={**os.environ, 'PYTHONUTF8': '1'}, timeout=300)
     ids = groupes.collected_ids(done.stdout)
-    assert ids and all(i.startswith('tests/test_audit_priority.py::') for i in ids), done.stdout[-500:] + done.stderr[-500:]
+    assert ids and ids == [redact_secrets(i) for i in ids], done.stdout[-500:] + done.stderr[-500:]

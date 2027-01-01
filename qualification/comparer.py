@@ -24,6 +24,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
@@ -136,7 +137,9 @@ def _passage_commande(boite, clone, argv, mode, arret, coeurs, historique):
     debut = time.monotonic()
     if mode == 'serie':
         # The same collector and JUnit mapping as the parallel path, with no second test execution.
-        place = Path(tempfile.mkdtemp(prefix='serie-', dir=Path(boite.own) / 'temp'))
+        # Jamais mkdtemp ici : depuis Python 3.12.4, son dossier est réservé au compte Windows et l'enceinte n'y écrit pas.
+        place = Path(boite.own) / 'temp' / f'serie-{uuid4().hex[:8]}'
+        place.mkdir(parents=True)
         try:
             collecte = groupes._collect(boite, argv, place, arret, TEST_TIMEOUT_S, None)
             ids = (groupes.collected_ids(groupes._text(collecte))

@@ -10,16 +10,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        paire:
-          - {rang: 1, premier: serie, second: parallele, seme: ''}
-          - {rang: 2, premier: parallele, second: serie, seme: ''}
-          - {rang: 3, premier: serie, second: parallele, seme: ''}
-          - {rang: defauts, premier: parallele, second: serie, seme: '--seme'}
-        machine:
-          - {image: windows-2022, enceinte: libre}
-          - {image: windows-11-arm, enceinte: enceinte}
-    runs-on: ${{ matrix.machine.image }}
-    timeout-minutes: 200
+        include:
+          - {image: windows-2022, enceinte: libre, premier: serie, second: '', rang: 1, seme: ''}
+          - {image: windows-2022, enceinte: libre, premier: parallele, second: '', rang: 1, seme: ''}
+          - {image: windows-11-arm, enceinte: enceinte, premier: serie, second: 'parallele', rang: 1, seme: ''}
+          - {image: windows-2022, enceinte: libre, premier: serie, second: '', rang: 2, seme: ''}
+          - {image: windows-2022, enceinte: libre, premier: parallele, second: '', rang: 2, seme: ''}
+          - {image: windows-11-arm, enceinte: enceinte, premier: parallele, second: 'serie', rang: 2, seme: ''}
+          - {image: windows-2022, enceinte: libre, premier: serie, second: '', rang: 3, seme: ''}
+          - {image: windows-2022, enceinte: libre, premier: parallele, second: '', rang: 3, seme: ''}
+          - {image: windows-11-arm, enceinte: enceinte, premier: serie, second: 'parallele', rang: 3, seme: ''}
+          - {image: windows-2022, enceinte: libre, premier: serie, second: '', rang: defauts, seme: '--seme'}
+          - {image: windows-2022, enceinte: libre, premier: parallele, second: '', rang: defauts, seme: '--seme'}
+          - {image: windows-11-arm, enceinte: enceinte, premier: serie, second: 'parallele', rang: defauts, seme: '--seme'}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false, fetch-depth: 0}
@@ -32,9 +37,9 @@ jobs:
           git config --global user.email "ci@example.invalid"
           python -m pip install -q -r requirements-gui.txt pytest
       - name: Essai court
-        run: python qualification/mesure_ci.py parallele ${{ matrix.machine.enceinte }} 0 --commit ${{ github.sha }} --essai
+        run: python qualification/mesure_ci.py parallele ${{ matrix.enceinte }} 0 --commit ${{ github.sha }} --essai
       - name: Premier passage
-        run: python qualification/mesure_ci.py ${{ matrix.paire.premier }} ${{ matrix.machine.enceinte }} ${{ matrix.paire.rang }} --commit ${{ github.sha }} ${{ matrix.paire.seme }}
+        run: python qualification/mesure_ci.py ${{ matrix.premier }} ${{ matrix.enceinte }} ${{ matrix.rang }} --commit ${{ github.sha }} ${{ matrix.seme }}
       - name: Second passage
-        if: success() || failure()
-        run: python qualification/mesure_ci.py ${{ matrix.paire.second }} ${{ matrix.machine.enceinte }} ${{ matrix.paire.rang }} --commit ${{ github.sha }} ${{ matrix.paire.seme }}
+        if: always() && matrix.second
+        run: python qualification/mesure_ci.py ${{ matrix.second }} ${{ matrix.enceinte }} ${{ matrix.rang }} --commit ${{ github.sha }} ${{ matrix.seme }}

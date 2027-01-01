@@ -278,7 +278,7 @@ def test_speed_is_compared_on_the_same_kind_of_work(tmp_path):
     assert team.select(write=False).agent is slow
 
 
-def test_success_only_weighs_once_there_is_enough_of_it(tmp_path):
+def test_success_only_counts_once_there_is_enough_of_it(tmp_path):
     first, second = Scripted('premier'), Scripted('second')
     team = pool(tmp_path, first, second)
 
