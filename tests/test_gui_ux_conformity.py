@@ -151,7 +151,7 @@ def test_settings_groups_functions_and_exposes_effective_mxc_state(app, tmp_path
         app.processEvents()
 
 
-def test_catalog_keeps_table_and_advice_separate_at_minimum_width(app):
+def test_catalog_sheet_replaces_the_cards_and_keeps_its_blocks_apart_at_minimum_width(app):
     from test_gui_coordination import CoordinationGuiTests
     from PySide6.QtCore import QPoint
     case = CoordinationGuiTests()
@@ -159,13 +159,15 @@ def test_catalog_keeps_table_and_advice_separate_at_minimum_width(app):
     try:
         win = _styled(case.win)
         win.navigate_to("catalog")
-        case.attendre(lambda: bool(win.catalog_view.advice.text()))
+        case.attendre(lambda: bool(win.catalog_view.cards))
+        win.catalog_view.ouvrir(next(iter(win.catalog_view.cards)))
         win.resize(960, 640)
         for _ in range(10): app.processEvents()
         page = win.catalog_view
-        tree_bottom = page.tree.mapToGlobal(QPoint(0, page.tree.height())).y()
-        advice_top = page.advice.mapToGlobal(QPoint(0, 0)).y()
-        assert tree_bottom <= advice_top
+        assert page.liste.isHidden() and page.advice.text()
+        shown = [page.advice, *(b for b in page.blocks.values() if not b.isHidden())]
+        for above, below in zip(shown, shown[1:]):
+            assert above.mapToGlobal(QPoint(0, above.height())).y() <= below.mapToGlobal(QPoint(0, 0)).y()
     finally:
         case.doCleanups()
 

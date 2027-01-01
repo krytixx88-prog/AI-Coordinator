@@ -41,7 +41,10 @@ class Service:
         self.auto = False
 
     def catalogue(self):
-        return SimpleNamespace(derniere_collecte=lambda: None)
+        return SimpleNamespace(derniere_collecte=lambda: None, lister=lambda: [], decisions=lambda project, linked_only=False: [])
+
+    def last_search(self, _project):
+        return None
 
     def watched(self, _catalog):
         return {}
@@ -103,6 +106,7 @@ def catalog():
     vm = SimpleNamespace(coordination=service, active=SimpleNamespace(project_id="A", root_path="A-racine"))
     vm.get_active_project = lambda: vm.active
     vm.coordination_project_id = lambda project_id: project_id
+    vm.list_projects = lambda: []
     page = CatalogView(vm)
     gates = []
 
@@ -116,7 +120,9 @@ def catalog():
         return pair
 
     def settled():
-        wait(app, lambda: not page._runner.busy() and bool(page._current()))
+        wait(app, lambda: not page._runner.busy() and bool(page._tools))
+        if page._current() is None:
+            page.ouvrir(page._tools[0]["url"])
         app.processEvents()
 
     try:
@@ -153,12 +159,12 @@ def test_catalog_discards_late_read_after_a_b_a_even_when_hidden(catalog, monkey
     # L'utilisateur quitte la page pendant le worker et change deux fois de projet.
     page.hide()
     switch("B")
-    assert page.tree.topLevelItemCount() == 0
+    assert not page._tools and not page.cards
     switch("A")
     service.rows["A"] = [tool("A-actuel")]
     page.show()
     page._presence.stop()
-    assert page.tree.topLevelItemCount() == 0
+    assert not page._tools and not page.cards
     release.set()
     settled()
     assert page._current()["nom"] == "A-actuel"
@@ -173,8 +179,8 @@ def test_catalog_keeps_evaluation_on_its_origin_and_never_acts_on_stale_rows(cat
     page.buttons["evaluer"].click()
     assert begun.wait(2)
     switch("B")
-    assert page.tree.topLevelItemCount() == 0
-    assert not page.advice.text() and not page.details.text()
+    assert not page._tools and not page.cards
+    assert not page.advice.text() and not page.faits and page.fiche.isHidden()
     assert all(not b.isEnabled() for b in page.buttons.values())
     # Même des appels directs ne doivent pas passer à l'action sur une ancienne ligne.
     page._evaluer()
@@ -189,7 +195,7 @@ def test_catalog_keeps_evaluation_on_its_origin_and_never_acts_on_stale_rows(cat
     release.set()
     settled()
     assert page._current()["nom"] == "outil-B"
-    assert "outil-A" not in page.details.text()
+    assert "outil-A" not in page.texte_fiche()
     assert service.rows["A"][0]["evaluation"]["texte"] == "évalué pour A"
     assert service.rows["B"][0]["evaluation"] is None
     page.buttons["evaluer"].click()
@@ -216,7 +222,7 @@ def test_catalog_auto_and_presence_poll_are_scoped_to_rendered_project_and_direc
     settled()
     assert ("évaluation", "A", "A-nouveau-dossier", "https://example.invalid/nouvelle-version") in service.calls
     switch(None)
-    assert page.tree.topLevelItemCount() == 0 and not page.details.text()
+    assert not page._tools and not page.cards and not page.faits
     calls = len(service.calls)
     page._guetter()
     page._essayer_seul()
@@ -251,10 +257,9 @@ def test_catalog_installation_consent_is_cancelled_if_scope_changes_during_dialo
 def test_catalog_visible_global_choice_does_not_change_permissions_implicitly(catalog):
     _app, page, service, switch, _block, settled = catalog
     service.rows["B"] = [tool("outil-A")]
-    intro = "\n".join(label.text() for label in page.findChildren(QLabel))
-    assert "ce projet par défaut" in intro
-    assert page.tree.headerItem().text(2) == "Décision ici"
-    assert "Choix global (tous les projets)" in page.details.text()
+    said = "\n".join(label.text() for label in page.findChildren(QLabel))
+    assert "ce projet par défaut" in said
+    assert "Choix global (tous les projets)" in page.global_state.text()
     assert "pour ce projet" in page.buttons["valide"].text()
     assert "pour ce projet" in page.buttons["rejete"].text()
     # Un changement de projet et une veille représentée n'accordent aucun droit.
@@ -317,9 +322,9 @@ def test_catalog_main_window_switch_invalidates_hidden_read_immediately():
             case.win._open_quality_for_project(first)
             case.win.navigate_to("catalog")
             released.set()
-            case.attendre(lambda: not page._runner.busy() and page._current())
+            case.attendre(lambda: not page._runner.busy() and page._tools)
             assert results == ["retour-A"]
-            assert page._current()["nom"] == "A-actuel"
+            assert [t["nom"] for t in page._tools] == ["A-actuel"]
             assert not case.prompts
     finally:
         released.set()
@@ -335,7 +340,7 @@ def test_catalog_late_read_cannot_start_automatic_trial_on_another_project(catal
     switch("B")
     service.auto = True
     release.set()
-    wait(app, lambda: not page._runner.busy() and page._current() and page._current()["nom"] == "outil-B")
+    wait(app, lambda: not page._runner.busy() and [t["nom"] for t in page._tools] == ["outil-B"])
     app.processEvents()
     assert not any(c[0] == "évaluation" for c in service.calls), service.calls
 
@@ -353,11 +358,11 @@ def test_catalog_global_action_labels_remain_accessible_at_reduced_width(catalog
     # libellés de portée globale n'allongent pas une rangée au-delà du contenu.
     chosen = [b for b in page.buttons.values() if b.isVisible()]
     assert len(chosen) == 5
-    parent = chosen[0].parentWidget()
     for b in chosen:
+        parent = b.parentWidget()
         assert parent.rect().contains(b.geometry()), (parent.rect(), b.text(), b.geometry())
         assert b.width() >= b.minimumSizeHint().width()
         x = b.mapTo(page, QPoint(0, 0)).x()
         assert 0 <= x and x + b.width() <= page.width(), (b.text(), x, b.width(), page.width())
     for i, b in enumerate(chosen):
-        assert all(not b.geometry().intersects(other.geometry()) for other in chosen[i+1:])
+        assert all(b.parentWidget() is not other.parentWidget() or not b.geometry().intersects(other.geometry()) for other in chosen[i+1:])
