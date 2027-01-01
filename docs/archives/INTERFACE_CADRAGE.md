@@ -1,5 +1,8 @@
 # Interface Cadrage et missions
 
+> Archive historique : ne constitue pas un chantier actif ni la spécification actuelle. Voir [ROADMAP](../ROADMAP.md) et [TASKS](../../TASKS.md).
+
+
 ## Parcours
 1. **Demande.** L'utilisateur écrit librement. Le dossier du projet doit être un dépôt Git.
 2. **Réflexion.** Le coordinateur lit une copie du dernier commit. Un chronomètre tourne et l'appel peut
@@ -18,4 +21,4 @@ signal du fil secondaire, où Qt les exécutait. Ne jamais reproduire cette conn
 
 ## Persistance
 `coordinator.db` garde cadrages, décisions et missions. Le registre des projets ne garde que
-`coordination_id`. Voir [COORDINATION.md](COORDINATION.md) pour l'exécution et les limites.
+`coordination_id`. Voir [COORDINATION.md](../COORDINATION.md) pour l'exécution et les limites.

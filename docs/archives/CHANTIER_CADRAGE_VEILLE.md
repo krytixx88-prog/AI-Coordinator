@@ -1,4 +1,7 @@
 # Chantier cadrage intelligent et veille
+
+> Archive historique : ne constitue pas un chantier actif ni la spécification actuelle. Voir [ROADMAP](../ROADMAP.md) et [TASKS](../../TASKS.md).
+
 Audit initial du 23 décembre 2026, référence 2ee2dfe77db6622fc14475de7dc5de063e10238a.
 Ce découpage transversal ne remplace pas les sept phases de ROADMAP.md.
 

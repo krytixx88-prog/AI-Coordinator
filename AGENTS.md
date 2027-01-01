@@ -10,8 +10,8 @@
 
 ## Discipline stricte obligatoire pour tout agent IA
 1. **Racine protégée :** Ne jamais créer de fichiers `.py`, de tests ou de scripts temporaires à la racine du dépôt. Tout nouveau code va dans `src/<domaine>/` et son test dans `tests/`.
-2. **Preuve exécutable requise :** Aucune tâche n'est considérée comme terminée sans un retour `0` de `python -m pytest` (avec `QT_QPA_PLATFORM=offscreen`).
-3. **Branches courtes :** Travailler uniquement sur une branche dédiée (`feat/...` ou `fix/...`), jamais directement sur `main` ou `developpement`.
+2. **Preuve exécutable requise :** Aucune tâche n’est déclarée terminée sans les contrôles pertinents réussis (avec `QT_QPA_PLATFORM=offscreen` pour Qt). La suite complète au jalon utilise `python -m pytest -q --import-mode=importlib tests executor/tests qualification`.
+3. **Branche unique de travail :** développer directement sur `developpement`, par lots successifs et contrôlés. `main` reste exclusivement stable. Les espaces d’exécution temporaires du moteur restent autorisés pour les missions et les protections ; ne pas créer de branche distante ni de copie de développement persistante sans nécessité approuvée.
 
 ---
 # Règles

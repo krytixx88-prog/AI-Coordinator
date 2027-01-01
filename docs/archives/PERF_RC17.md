@@ -1,5 +1,8 @@
 # Audit final des performances des tests rc17
 
+> Archive historique : ne constitue pas un chantier actif ni la spécification actuelle. Voir [ROADMAP](../ROADMAP.md) et [TASKS](../../TASKS.md).
+
+
 **Décision proposée — ne pas intégrer en l’état.** Le refus attendu sous AppData reste en échec sur la rc17 témoin et sur cette branche. Les objectifs de 600 s puis de 300 s cumulées ne sont pas démontrés. Aucune rc18, fusion ou installation.
 
 Base publiée `fdce905`, branche `perf/tests-rc17`, worktree dédié. Les commits suivants jusqu’à `c488cdf` ne changent que la documentation. Mesures Windows avec le Python 3.12.10 de qualification, pytest 9.2.0 et Qt hors écran. Les tests emploient des agents simulés et les vrais processus de contrôle.
@@ -38,7 +41,7 @@ Les rejeux sont ciblés et ne remplacent pas le résultat complet. Les échecs p
 
 ## Preuves et validation restante
 
-[Mesures complètes sans MXC](../qualification/rc17-sans.json) et [résultats ciblés](../qualification/rc17-rejeux.json). Les journaux détaillés sont dans les dossiers voisins du worktree portant les mêmes noms. Les erreurs initiales sont conservées.
+[Mesures complètes sans MXC](../../qualification/rc17-sans.json) et [résultats ciblés](../../qualification/rc17-rejeux.json). Les journaux détaillés sont dans les dossiers voisins du worktree portant les mêmes noms. Les erreurs initiales sont conservées.
 
 Après levée du blocage, exécuter séquentiellement depuis la racine, avec le Python de qualification et des dossiers de sortie neufs. Adapter le nombre de groupes à la mémoire libre. Aucune mission, fabrication ou autre suite en parallèle.
 

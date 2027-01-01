@@ -42,5 +42,5 @@ Pour suivre le projet sans relire tout son historique : [Feuille de route et cin
 ## Tests
 ```powershell
 $env:QT_QPA_PLATFORM = "offscreen"
-python -m pytest -q
+python -m pytest -q --import-mode=importlib tests executor/tests qualification
 ```

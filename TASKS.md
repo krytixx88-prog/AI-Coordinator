@@ -1,6 +1,8 @@
 # Suivi opérationnel
 
-**Référence actuelle :** candidat commun `441fede3269cb3baea0f1148492600936d1bd1d6` (fusion `d4e7675`, référentiel `877768f`, réparation du banc). Suite Windows : 2 865 réussis, 3 exclusions liées aux liens symboliques, 9 sous-tests réussis, 2 868 identifiants distincts ; zéro échec. Les nouveaux ajustements UX ne sont pas encore qualifiés. RC10 reste installée séparément ; aucune publication ni installation nouvelle.
+**Référence de développement :** `040b87c` est le candidat consolidé et publié sur `developpement` (31 branches secondaires intégrées ou réconciliées puis retirées ; `main` inchangée). G1 : 70 tests techniques sur `71d5f09`, chaîne réelle encore à prouver. Suite lancée depuis la version d'essai `bfc5b0d` dans son enceinte : 1 984 réussites, 291 échecs, 613 erreurs, 13 exclusions, droits signalés ; diagnostic à établir, pas de qualification globale de la version actuelle. Les résultats anciens restent datés dans VALIDATION_V1.
+
+**Dernière base complète qualifiée techniquement (historique) :** candidat commun `441fede3269cb3baea0f1148492600936d1bd1d6` (fusion `d4e7675`, référentiel `877768f`, réparation du banc). Suite Windows : 2 865 réussis, 3 exclusions liées aux liens symboliques, 9 sous-tests réussis, 2 868 identifiants distincts ; zéro échec. Les nouveaux ajustements UX ne sont pas encore qualifiés. RC10 reste installée séparément ; aucune publication ni installation nouvelle.
 
 **Sources de vérité :** [ROADMAP](docs/ROADMAP.md) = cinq axes et priorités ; [PLAN_COORDINATION](docs/PLAN_COORDINATION.md) = lots ; [VALIDATION_V1](docs/VALIDATION_V1.md) = preuves et limites ; [UX_UI_V1](docs/UX_UI_V1.md) = rôles des pages. Aucun second référentiel.
 
