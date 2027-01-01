@@ -906,7 +906,34 @@ class CoordinationGuiTests(unittest.TestCase):
         with patch.object(engine, "integrated", return_value="Intégré dans main."):
             self.assertEqual((dire()["titre"], dire()["suite"]), ("Intégrée à votre projet", "Aucune action requise."))
             reserve = dire(accepted={"commit": base["head_sha"], "reserves": ["x"]})
-            self.assertEqual((reserve["titre"], reserve["ton"]), ("Intégrée à votre projet, avec des réserves", "status_wait"))
+            # Intégrée et acceptée : verte, sans point orange, même avec une réserve historique.
+            self.assertEqual((reserve["titre"], reserve["ton"]), ("Intégrée à votre projet, réserve acceptée", "status_ok"))
+            self.assertFalse([said for said, tone in reserve["points"] if "acceptées" in said and tone in ("status_alert", "status_wait")])
+            # Un vrai blocage non accepté reste visible : jamais de vert par indulgence.
+            grave = {"severity": "blocking", "nature": "resultat_faux", "file": "a.py", "description": "Le total est faux."}
+            reel = dire(review={**controle, "issues": [grave]}, accepted={"commit": base["head_sha"], "reserves": ["x"]})
+            self.assertEqual((reel["ton"], reel["titre"]), ("status_wait", "Intégrée à votre projet, avec des réserves"))
+        # Non intégrée : l'accord est donné mais l'intégration attend encore : orange.
+        self.assertEqual(dire(accepted={"commit": base["head_sha"], "reserves": ["x"]})["ton"], "status_wait")
+
+    def test_bilan_vert_sans_faux_blocage_pour_une_mission_integree_et_acceptee(self) -> None:
+        """Intégrée + réserve acceptée : ton vert, aucun groupe « À régler », aucun blocage compté ; non intégrée : orange."""
+        service = self.vm.coordination
+        grave = {"severity": "blocking", "nature": "resultat_faux", "file": "a.py", "description": "Le total ignore la dernière ligne."}
+        run = {"id": "m", "state": "delivered", "head_sha": "v2", "base_sha": "v0", "accepted": {"commit": "v2", "reserves": ["a.py : " + grave["description"]]},
+               "controls": [], "corrections": 0, "baseline": [], "plan": [],
+               "tests": {"commit": "v2", "results": [{"command": "python -m pytest", "status": "passed", "output": "", "code": 0}]},
+               "review": {"commit": "v2", "agent": "claude", "independent": True, "verdict": "approved", "summary": "", "issues": [grave], "criteria": []}}
+        def lire(joined: str):
+            with patch.object(service.engine, "integrated", return_value=joined), patch.object(service, "restitution", return_value={"imprevus": []}):
+                vue = service.bilan(run, [])
+            return vue, {g["titre"]: g for g in vue["groupes"]}
+        vue, groupes = lire("Intégré.")
+        self.assertNotIn("À régler", groupes)
+        self.assertTrue(vue["phrase"].startswith("Aucun blocage."), vue["phrase"])
+        self.assertEqual((vue["ton"], groupes["Réserves que vous avez acceptées"]["ton"]), ("status_ok", "text_secondary"))
+        vue, groupes = lire("")
+        self.assertEqual((vue["ton"], groupes["Réserves que vous avez acceptées"]["ton"]), ("status_wait", "status_wait"))
 
     def test_les_tests_lances_a_la_main_s_arretent_et_leur_detail_nomme_la_version(self) -> None:
         import sys

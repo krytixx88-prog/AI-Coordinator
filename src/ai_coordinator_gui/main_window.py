@@ -250,10 +250,17 @@ class MainWindow(QMainWindow):
         from workspace import ACTIONS
 
         if action_id == "reprise":
-            if self._lifecycle_allows_work():
+            if not self._lifecycle_allows_work():
+                return
+            project = self._vm.get_active_project()
+            root, data = self._workspace
+            # A local recovery is useful only when it actually contains document clues.
+            # Never send the Structure button back to the same empty view.
+            if project and root == project.root_path and data and (data.get("structure") or {}).get("document_tree"):
                 self.navigate_to("structure")
                 self._reread()
-            return
+                return
+            # Otherwise prepare the editable proposal; no AI request is sent yet.
         if action_id == "reprise_detail":
             action_id = "reprise"
         if action_id == "tests" and not auto_launch:

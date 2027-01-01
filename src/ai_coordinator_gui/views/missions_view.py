@@ -247,14 +247,18 @@ class StepRow(QWidget):
         self.title.setText(step["title"])
         who = agent if step["agent"] or step["state"] != "skipped" else ""
         self.agent.setText(" · ".join(filter(None, (
-            who, step.get("model") if who else "", (live_text if step["state"] == "running" else duration_text)(seconds) if seconds >= 1 else "",
+            who, step.get("model") if who else "", step.get("activity") if who and step["state"] == "running" else "",
+            (live_text if step["state"] == "running" else duration_text)(seconds) if seconds >= 1 else "",
             f"{step['attempts']} passages" if step["attempts"] > 1 else "",
             "travail commencé conservé" if started and (step.get("partial") or {}).get("difference") else ""))))
-        parts = [f"Pourquoi {agent} : {step['reason']}." if step.get("reason") else "", detail.get("text", "")]
+        parts = [detail.get("text", "")]
         if detail.get("files"):
             parts.append("Fichiers : " + ", ".join(detail["files"]))
         parts += [f"{r['command']} (code {r['code']})\n{r['output'][-3000:]}"
                   for r in detail.get("results", [])]
+        # Le choix de l'IA n'est qu'un détail avancé : le nom et l'activité sont déjà sur la ligne de l'étape.
+        if step.get("reason"):
+            parts.append(f"Détail avancé, choix de l'IA ({agent}) : {step['reason']}.")
         content = "\n\n".join(p for p in parts if p)
         if content != self.detail.text():
             self.detail.setText(content)
@@ -706,13 +710,17 @@ class MissionsView(QWidget):
                  "suite": service.suite_en_attente(run),
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
-                 "deepen": bool(delivered and trust and trust.get("a_approfondir", not trust["independant"])),
+                 "deepen": bool(delivered and trust and trust.get("a_approfondir", not trust["independant"])),      # option avancée, sobre si rien ne l'exige
                  "publish": bool(delivered and not sent
                                  and service.a_un_distant(run["root"])),
                  "integrate": delivered and not joined}
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
             button.setEnabled(key in ("suspend", "stop", "suite", "report") or not busy)
+        # Approfondir : toujours possible, mis en avant seulement si le résultat n'est pas déjà vert (intégré et accepté, ou contrôlé).
+        besoin = not conclusion or conclusion["ton"] != "status_ok" or bool(trust.get("bloque"))
+        self.buttons["deepen"].setText("Approfondir le contrôle" if besoin else "Contrôle avancé")
+        self.buttons["deepen"].setToolTip("" if besoin else "Option avancée, non nécessaire ici : faire relire ce résultat par une autre IA.")
         if trust.get("bloque"):
             self.buttons["integrate"].setEnabled(False)
             self.buttons["publish"].setEnabled(False)
@@ -799,7 +807,7 @@ class MissionsView(QWidget):
             if found["lancees"] else ("Aucun", "Test lancé", "status_wait"),
             # Zéro n'est vert que vérifications complètes, contrôle à jour et rien de bloquant ; sinon il reste neutre.
             (str(ouverts), "Blocage" if ouverts < 2 else "Blocages", "status_alert" if bilan["ton"] == "status_alert" else
-             "status_ok" if bilan.get("zero_vert") and not ouverts else "text_primary"),
+             "status_ok" if (bilan.get("zero_vert") or bilan["ton"] == "status_ok") and not ouverts else "text_primary"),
             (str(remarques), "Remarque" if remarques < 2 else "Remarques", "text_primary")]))
         # La synthèse dit déjà ce qui compte ; ici, chaque anomalie en entier, avec la commande qui la prouve.
         resume = [sans_balises(p) for p in PHRASES.split(found["resume"]) if p]

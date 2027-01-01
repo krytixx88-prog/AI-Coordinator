@@ -183,3 +183,25 @@ def test_local_roadmap_preview_is_visible_provisional_and_project_scoped(gui):
     assert 'factures' not in v.compact_work.text()
     d.update_workspace(other_data,service.titre,service.overview,service.synthese)
     assert d.progress_box.value.text()!='À structurer'
+
+
+def test_approved_mission_does_not_hide_document_roadmap(gui):
+    gui.root.joinpath('ROADMAP.md').write_text(
+        '## Prochaines étapes\n1. Qualifier les relais\n2. Vérifier la reprise\n', encoding='utf8')
+    gui.sh(gui.root, 'add', '--', 'ROADMAP.md')
+    gui.sh(gui.root, 'commit', '-m', 'roadmap')
+    service, project = gui.vm.coordination, gui.vm.get_active_project()
+    key = gui.vm.coordination_project_id(gui.vm.active_project_id)
+    payload = {field: [] for field in service.store.FRAMING_FIELDS}
+    payload.update(objective='Corriger un défaut', lots=['Correction'], acceptance=['Test concluant'],
+                   method=['route | ajouter | ici | Corriger un défaut'])
+    fid = service.store.add_framing(key, 'Correction', payload)
+    service.store.decide_framing(fid, 'approved', 'Moi', 'ok')
+    data = service.workspace(key, project.root_path)
+    route = next(n for n in data['structure']['nodes'] if n['id'] == 'route')
+    docs = next(n for n in route['children'] if n['id'] == 'route:documents')
+    assert [n['label'] for n in docs['children']] == ['Qualifier les relais', 'Vérifier la reprise']
+    assert data['structure']['avancement']['total'] == 1
+    assert len(service.store.framings(key)) == 1
+    cached = service.workspace(key, project.root_path, data)
+    assert any(n['id'] == 'route:documents' for n in next(n for n in cached['structure']['nodes'] if n['id']=='route')['children'])

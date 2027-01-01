@@ -617,7 +617,7 @@ class StructureView(QWidget):
             attente, acceptees = visible.get("a_tester", 0), visible.get("acceptees", 0)
             parts = [(visible["prouvees"], "Vérifiées par une mission", "status_ok" if visible["prouvees"] else "text_primary"),
                      (visible["historiques"], "Déclarées réalisées", "text_primary"),
-                     (acceptees, "Intégrées avec réserves acceptées", "status_wait" if acceptees else "text_primary"),
+                     (acceptees, "Intégrées avec réserves acceptées", "status_ok" if acceptees else "text_primary"),      # acceptées et intégrées : aucune action
                      (attente, "À vérifier ou intégrer", "status_wait" if attente else "text_primary"),
                      (visible["ouvertes"] - attente - visible.get("inconnues", 0), "Autres étapes ouvertes", "text_primary"),
                      *([(visible["inconnues"], "État non précisé", "text_primary")] if visible.get("inconnues") else [])]

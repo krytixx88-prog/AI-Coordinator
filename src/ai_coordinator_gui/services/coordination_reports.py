@@ -86,7 +86,7 @@ class CoordinationReportsMixin:
 
              "L'application s'en occupe." if en_cours else "Ces points peuvent fausser le résultat."),
 
-            ("Réserves que vous avez acceptées", acceptes, "status_wait", "Toujours présentes, livrées avec votre accord."),
+            ("Réserves que vous avez acceptées", acceptes, "text_secondary" if joined else "status_wait", "Toujours présentes, livrées avec votre accord."),
 
             ("À vérifier", verifier, "status_wait", "Ni confirmé ni démenti par les tests : à voir à l'usage. Ce ne sont pas des défauts constatés."),
 
@@ -145,7 +145,8 @@ class CoordinationReportsMixin:
 
         return {"phrase": phrase, "action": action, "zero_vert": zero,
 
-                "ton": "text_secondary" if etat == "cancelled" else "accent" if en_cours and n else "status_alert" if n and not joined else "status_wait" if n or acceptes or etat == "attention" else "status_ok" if zero else "text_secondary",
+                # Une réserve acceptée sur un résultat intégré est un fait de l'historique : vert, sans décompte de blocage.
+                "ton": "text_secondary" if etat == "cancelled" else "accent" if en_cours and n else "status_alert" if n and not joined else "status_wait" if n or etat == "attention" or (acceptes and not joined) else "status_ok" if zero or (acceptes and joined and not attente) else "text_secondary",
 
                 "groupes": [{"titre": t, "lignes": v, "ton": ton, "sens": sens, "ouvert": t == "À régler"} for t, v, ton, sens in groupes if v],
 
@@ -244,7 +245,8 @@ class CoordinationReportsMixin:
 
         if acceptees:
 
-            points.append((f"Réserves que vous avez acceptées : {len(acceptees)}.", "status_wait"))
+            # Acceptée : un fait, pas une action. Orange seulement tant que la livraison attend encore l'intégration.
+            points.append((f"Réserves que vous avez acceptées : {len(acceptees)}.", "text_secondary" if self.engine.integrated(run["id"]) else "status_wait"))
 
         if not run["review"]:
 
@@ -282,7 +284,11 @@ class CoordinationReportsMixin:
 
         if joined:
 
-            titre, ton = "Intégrée à votre projet" + (", avec des réserves" if rouge or acceptees else ", à vérifier à l'usage" if doutes else ""), "status_wait" if rouge or acceptees or doutes else "status_ok"
+            # Intégrée et acceptée : verte, même avec une réserve historique. Orange ou rouge seulement pour un point réel non accepté.
+            accord = bool(acceptees) and not rouge and not doutes
+            titre = "Intégrée à votre projet" + (", avec des réserves" if rouge else ", à vérifier à l'usage" if doutes else
+                                                 f", réserve{'s' * (len(acceptees) > 1)} acceptée{'s' * (len(acceptees) > 1)}" if acceptees else "")
+            ton = "status_ok" if accord or not (rouge or acceptees or doutes) else "status_wait"
 
             suite = "Aucune action requise." + (" Sur le dépôt distant, elle reste à fusionner séparément." if sent else "")
 

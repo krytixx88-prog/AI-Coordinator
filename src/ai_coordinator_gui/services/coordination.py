@@ -1959,12 +1959,20 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         reference = self.method(project_id, runs=runs, root=root if known is None else None, affichage=True)
         tree = self.structure(project_id, found, None if partial else root, listing, known is None, runs, reference)
         # Document clues are separate from approved reference, runs and all progress counters.
-        from workspace import document_tree, roadmap_preview
+        from workspace import DOC_STATE, document_tree, roadmap_preview
         preview = roadmap_preview(root, found) if known is None else known.get("roadmap_preview", [])
-        documents = document_tree(root, found) if known is None and tree["empty"] else (known or {}).get("document_tree", {})
+        documents = document_tree(root, found) if known is None else known.get("document_tree", {})
         if tree["empty"] and not tree["waiting"]:
             for node in tree["nodes"]:
                 node["children"].extend(documents.get(node["id"], ()))
+        elif documents.get("route"):
+            # A mission framing is not the whole project's roadmap. Keep the
+            # documentary milestones visible, separate from approved items and counts.
+            route = next((node for node in tree["nodes"] if node["id"] == "route"), None)
+            if route is not None:
+                route["children"].insert(0, {"id": "route:documents", "label": "Feuille de route des documents",
+                    "state": DOC_STATE, "tone": "none", "runs": [], "children": documents["route"],
+                    "lines": [("Sources", "Les documents du projet restent consultables ; ces repères ne constituent pas une validation des chantiers.")]})
         tree["document_tree"] = bool(documents) and tree["empty"] and not tree["waiting"]
         tree["roadmap_preview"] = preview if not (tree.get("avancement") or {}).get("total") else []
         tree["lecons"] = self.lecons(project_id, runs) if project_id else None
