@@ -419,7 +419,7 @@ def test_un_fichier_absent_n_est_pas_un_acces_refuse(dit, mur):
     assert bool(WALL.search(dit)) is mur
 
 
-def test_un_fichier_deja_absent_avant_la_mission_n_arrete_pas_l_objectif(objectif):
+def test_un_fichier_deja_absent_avant_la_mission_n_arrete_pas_l_objectif(objectif, tmp_path):
     """Constaté sur FICSIT AI : un essai exige un dossier .venv, qu'aucune copie du projet ne contient."""
     chef = Chef()
     service = objectif(chef, _relecteur())
@@ -431,3 +431,10 @@ def test_un_fichier_deja_absent_avant_la_mission_n_arrete_pas_l_objectif(objecti
     assert [r['state'] for r in runs] == ['delivered'] * 3, [service.runs.events(r['id']) for r in runs]
     faits = next(r for r in runs[0]['tests']['results'] if not r.get('tool'))
     assert faits['deja_avant'] == ['test_poste.py::test_poste'] and not faits.get('droits')
+    from qualification.demonstration import NON, PROUVE, releve
+
+    etat, preuve = releve(_bases(service, tmp_path))['criteres']['Q-G']
+    assert etat == PROUVE and 'déjà en échec avant la mission : test_poste.py::test_poste' in preuve
+    tests = runs[2]['tests']                      # le même échec, sans preuve qu'il est ancien, ne passe pas
+    service.runs.update_run(runs[2]['id'], tests=tests | {'results': [t | {'deja_avant': []} for t in tests['results']]})
+    assert releve(_bases(service, tmp_path))['criteres']['Q-G'][0] == NON

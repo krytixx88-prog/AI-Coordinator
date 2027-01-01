@@ -38,7 +38,7 @@ Ces contrôles sont automatisés et ont été essayés sur une copie réelle de 
 
 ## Déroulement
 
-1. Installer la version qui contient l'enchaînement, relever son commit, vérifier l'isolation lancer Ollama et vérifier qu'OpenCode répond.
+1. Installer la version 1.3.0rc10 ou plus récente, relever son commit, vérifier l'isolation, lancer Ollama et vérifier qu'OpenCode répond.
 2. Relever l'état de FICSIT AI (branche, commit, fichiers modifiés) et le quota affiché de chaque IA.
 3. Saisir la demande, répondre aux questions éventuelles, cocher la case, confirmer. Noter l'heure : ce sont les seuls gestes prévus (Q-H).
 4. Pendant la deuxième mission, avec Claude et Codex disponibles : fermer l'application, puis la rouvrir sans rien cliquer (Q-C). Arrêter ensuite Ollama, ou l'IA gratuite en cours, pendant une étape qu'elle exécute (Q-D et Q-F).
