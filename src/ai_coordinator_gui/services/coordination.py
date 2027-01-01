@@ -608,7 +608,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             current = node.get("parent_id")
         return False
 
-    def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
+    def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None,
+                partie: str | None = None) -> str:
         from reflection import SensitiveDocument, head, reflect, voeu_cadrage
 
         self._reflection.clear()
@@ -709,7 +710,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 cancel=self._reflection, tools=tools, facts=facts,
                 method=methode, precedents=precedents,
                 manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
-                niveau_operation=niveau)
+                niveau_operation=niveau, partie=partie)
 
         try:
             framing_id, agent = cadrer(niveau_operation)
@@ -1732,10 +1733,13 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     def action_facts(self, project_id: str, root: str, idea: str, gratuit: str = "",
                      niveau: int | None = None) -> dict[str, str]:
-        """Faits joints au cadrage. ``gratuit`` : votre souhait d'une IA gratuite ; il ajoute les IA gratuites autorisées."""
+        """Faits joints au cadrage. ``gratuit`` : votre souhait d'une IA gratuite ; il ajoute les IA gratuites autorisées.
+        Elles sont aussi données, avec ce que cela change, quand aucune IA avancée n'est disponible."""
         from workspace import action_of, facts
 
-        gratuites = {"IA gratuites autorisées": self.pool.ligne_gratuites()} if gratuit else {}
+        seules = self.pool.sans_avancee(gratuit)
+        gratuites = ({"IA gratuites autorisées": self.pool.ligne_gratuites()} if gratuit or seules else {}) | (
+            {"IA avancées": seules} if seules else {})
         if action_of(idea) is None:
             distant = self.distant(root)
             return {"taille conseillée": self._taille_conseillee(project_id, root, gratuit, niveau)} | (
