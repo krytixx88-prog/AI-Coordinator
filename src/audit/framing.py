@@ -488,7 +488,7 @@ def suivre(payload, coverage):
     return [f'route | ajouter | - | Reste à faire : {s}' for s in suites], notes
 
 
-def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits, send, *, partie=None):
+def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits, send, *, partie=None, named_target=None):
     """One small metadata-only correction for an ordinary, explicit one-file lot.
 
     Keep the already validated synthesis immutable. Never infer an assignment
@@ -500,6 +500,12 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
     from reflection import simple_request
 
     scope_idea = idea
+    named = None
+    if named_target is not None:
+        named = _named_chain(idea) if partie is None and _explicit_chain(idea) else None
+        if _named_routine_target(named, idea, snapshot, {}) != named_target:
+            return None
+        scope_idea = named['current']
     if partie is not None:
         # Only the internal, previously agreed portion defines the writable
         # scope. The complete request still controls risks and constraints.
@@ -516,7 +522,8 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
     # Only an already approved, precisely scoped continuation may repair a
     # partially mapped result. Preserve every unambiguous earlier assignment;
     # conflicting assignments or a complete mapping are never rewritten.
-    if decisions and (partie is None or len(decisions) >= len(payload['requirements'])
+    complete = len(decisions) == len(payload['requirements'])
+    if decisions and (partie is None and named is None or complete and named is None
                       or any(len(alternatives) != 1 for alternatives in decisions.values())):
         return None
     preserved = []
@@ -530,11 +537,20 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
             preserved.append(f'{n} | suite | {rest}')
         else:
             preserved.append(f'{n} | partie {cites[0]} | {rest}')
-    explicit = re.findall(r'\b(?:uniquement|seulement|only)\s+`?([\w./-]+\.[A-Za-z0-9]{1,8})`?(?=\s|[:;,.)]|$)',
-                          scope_idea, re.I)
-    if len(set(explicit)) != 1 or explicit[0] not in snapshot['files']:
-        return None
-    scope = explicit[0]
+    if named is not None:
+        scope = named_target
+        immutable = _immutable_named_files(named['current'] + ' ' + named['next'])
+        lot_files = _chain_files(payload['lots'][0])
+        step_files = _chain_files(' '.join(payload.get('etapes') or []))
+        if (scope not in lot_files or lot_files - ({scope} | immutable)
+                or step_files - {scope} or not simple_request(payload['lots'][0])):
+            return None
+    else:
+        explicit = re.findall(r'\b(?:uniquement|seulement|only)\s+`?([\w./-]+\.[A-Za-z0-9]{1,8})`?(?=\s|[:;,.)]|$)',
+                              scope_idea, re.I)
+        if len(set(explicit)) != 1 or explicit[0] not in snapshot['files']:
+            return None
+        scope = explicit[0]
     # The user has named the only existing file; the single lot has no
     # dependency by definition. Never lower the difficulty to economic.
     existing = framed_plan(payload)
@@ -545,9 +561,17 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
     # metadata was malformed. A valid plan retains its existing scope.
     if any(re.search(r'\|\s*complex\s*\|', line, re.I) for line in payload.get('etapes', [])):
         return None
-    step = {'etapes': [f'1 | standard | {scope} | -']}
+    level = existing[0]['difficulty'] if named is not None and existing else 'standard'
+    step = {'etapes': [f'1 | {level} | {scope} | -']}
     if not framed_plan({**payload, **step}):
         return None
+    if named is not None and complete:
+        # All original assignments remain exactly as recorded; only a
+        # missing/unusable single-file step can be reconstructed locally.
+        if existing is not None:
+            return None
+        return {**payload, **step, 'assumptions': [*payload.get('assumptions', []),
+                'Métadonnées de l’étape standard normalisées pour le fichier explicitement demandé ; couverture inchangée.']}
 
     all_numbered = {f'R{n}': item for n, item in enumerate(payload['requirements'], 1)}
     numbered = {key: item for key, item in all_numbered.items() if int(key[1:]) not in decisions}
@@ -568,9 +592,13 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
              'remaining must be empty for lot/règle and concrete nonempty only for suite/partie. '
              'Never mark an actually omitted requirement as covered. Return the exact schema only; '
              'do not rewrite any work, code, tests or execute anything.')
-    request = {'idea': idea, 'requirements': numbered, 'lot': payload['lots'][0],
+    request = {'idea': scope_idea if named is not None else idea, 'requirements': numbered, 'lot': payload['lots'][0],
                'acceptance': payload.get('acceptance', []), 'proposal': payload.get('proposal', []),
                'exclusions': payload.get('exclusions', []), 'scope': scope}
+    if named is not None:
+        request['original_goal_context'] = idea
+        rules += (' Only map requirements of the named CURRENT mission. The application preserves the exact '
+                  'next user-labelled scope separately; do not generate or move new work to that mission.')
     if preserved:
         request.update(all_requirements=all_numbered, validated_coverage=preserved)
         rules += (' Only return the missing R-ids named in requirements. The already validated coverage '
@@ -1666,7 +1694,8 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                 and not missing and (partie is not None or not (method or {}).get('items'))
                 and not (method or {}).get('releve') and not (method or {}).get('releve_incomplet')):
             repaired = _repair_bounded_synthesis_metadata(
-                final_payload, idea, parent_id, snapshot, provider.can_fit_synthesis, _send, partie=partie)
+                final_payload, idea, parent_id, snapshot, provider.can_fit_synthesis, _send,
+                partie=partie, named_target=routine_target)
             if repaired is not None:
                 final_payload = repaired
         if compact_catalogue:
