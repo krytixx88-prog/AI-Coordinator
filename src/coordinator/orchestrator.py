@@ -34,6 +34,7 @@ from uuid import uuid4
 from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, _free_agent, check_schema,
                     appel_autorise)
 from coordinator import Store
+from check_scope import context_flags, partition_complement
 from framing import conversation
 from method import plural
 from local_history import active, bring, dials, merge, prefix, record, source
@@ -453,7 +454,18 @@ def isolated_passes(result, selected):
 
 
 def _named_test_files(argv):
-    if not _app_pytest(argv) or SAME_ROOT not in argv:
+    if SAME_ROOT not in argv:
+        return []
+    # Complements preserve the user's import-mode/cache context. Recognise only
+    # our exact canonical prefix for per-file proofs, never arbitrary options.
+    plain = list(argv)
+    head_ = pytest_head(argv)
+    if head_:
+        flags = list(context_flags(argv[len(head_):]))
+        start = len(head_) + 1
+        if flags and plain[start:start + len(flags)] == flags:
+            del plain[start:start + len(flags)]
+    if not _app_pytest(plain):
         return []
     files = list(argv[argv.index(SAME_ROOT) + 1:])
     return files if len(set(files)) == len(files) else []
@@ -4600,11 +4612,17 @@ class Orchestrator:
         tests = [f for f in self._git(folder, 'ls-files').splitlines() if PurePosixPath(f).name.startswith('test_') and f.endswith('.py')]
         changed, near = self._nearby(run, folder, tests)
         left = [t for t in _uncovered(commands, near or changed) if _test_path(folder, t)]
-        return [[*next(filter(None, map(pytest_head, commands))), '-q', SAME_ROOT, *left]] if left else []
+        original = next(argv for argv in commands if pytest_head(argv))
+        plan = partition_complement(pytest_head(original), original, left)
+        return [list(plan.command)] if plan.command else []
 
     def _tell_apart(self, run, result, argv, old, control, watch):
         """Run the failed tests again: on the original version, then alone. Nothing is hidden, all is named."""
         failed, head_ = set(result['failed']), pytest_head(argv)
+        if head_:
+            # Base and isolated retests must use the same import/cache mode
+            # as the original test; keep the exact context in the cache key.
+            head_ = [*head_, *context_flags(argv[len(head_):])]
         seen = failed & (_origin_names(old) or set())
         # Stopped by a wall of the enclosure on the original version: neither earlier nor passed, only unverified.
         known, blocked = (set(), seen) if old.get('droits') else (seen, set())
@@ -4635,7 +4653,9 @@ class Orchestrator:
                 folder = self._checkout(run['id'], run['head_sha'])
             present = {f for f in {name.split('::')[0] for name in failed - known} if _test_path(folder, f)}
             left = sorted(n for n in failed - known - blocked if n.split('::')[0] in present)
-            alone = run_commands(folder, [([*head_, '-q', SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
+            start = pytest_head(head_)
+            trial_head = [*start, '-q', *head_[len(start):]]
+            alone = run_commands(folder, [([*trial_head, SAME_ROOT, *left], None)], control.event, watch)[0] if 0 < len(left) <= 60 else {}
             if alone:
                 result.setdefault('comparaisons', []).append('Relance isolée — ' + outcome_text([alone]))
             passes = isolated_passes(alone, left) if alone else None
@@ -4659,7 +4679,9 @@ class Orchestrator:
 
         The original version does not change between two corrections: compared once, as long as the base, the command and its
         fingerprint are the same. A measure of more files already answers for these ones: it is not run again either."""
-        words = [*head_, '-q', SAME_ROOT, *present]
+        start = pytest_head(head_)
+        prefix = [*start, '-q', *head_[len(start):], SAME_ROOT]
+        words = [*prefix, *present]
         key = {'base': run['base_sha'], 'words': ' '.join(map(str, words)), 'cadre': _print(words)}
         # Also measured by an earlier mission: the same original version, words and environment give the same answer.
         measured = [o for row in [run, *self._others(run)] for r in (row.get('tests') or {}).get('results') or []
@@ -4674,7 +4696,7 @@ class Orchestrator:
                     or not isinstance(files, list) or any(not isinstance(f, str) for f in files)
                     or len(set(files)) != len(files) or not set(present) <= set(files)
                     or not isinstance(verified, list) or any(not isinstance(f, str) or f not in files for f in verified)
-                    or o.get('words') != ' '.join(map(str, [*head_, '-q', SAME_ROOT, *files]))):
+                    or o.get('words') != ' '.join(map(str, [*prefix, *files]))):
                 return False
             names = _origin_names(o, files)
             if names is None:
@@ -6338,6 +6360,104 @@ class Orchestrator:
                     clip(redact_secrets(text), 200) or 'l’outil GitHub (gh) est absent ou non connecté.')
             self.runs.event(run_id, said + why)
             return said + why
+
+    def publish_integrated(self, run_id, authorization=None, *, expected_before=None):
+        """Publish only a validated integration under an explicit destination-specific consent.
+
+        The service owns persistent consent and supplies {project_id, remote, url, branch}.
+        This is not the publication of a mission branch or a PR. Every outcome is
+        separate from local integration; a declined or failed push never undoes it.
+        """
+        def result(status, message):
+            return {'status': status, 'message': message}
+
+        if authorization is None:
+            return result('disabled', "Publication automatique non autorisée.")
+        with self.runs.lock(run_id):
+            run = self.runs.run(run_id)
+            root, base, target = run['root'], run['base_sha'], run['head_sha']
+            branch = run['base_branch']
+            if (not isinstance(authorization, dict) or not branch or STABLE.fullmatch(branch)
+                    or authorization.get('project_id') != run['project_id']
+                    or authorization.get('branch') != branch
+                    or not isinstance(authorization.get('remote'), str)
+                    or not isinstance(authorization.get('url'), str)
+                    or not authorization['remote'] or not authorization['url']):
+                return result('blocked', "Destination non autorisée pour cette publication automatique.")
+            remote, url = authorization['remote'], authorization['url']
+            ref = f'refs/heads/{branch}'
+            # Pin the exact destination, not a mutable remote alias. Only
+            # standard Git transports may run; project-specific helpers cannot.
+            transports = ('-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always',
+                          '-c', 'protocol.http.allow=always', '-c', 'protocol.ssh.allow=always',
+                          '-c', 'protocol.git.allow=always', '-c', 'protocol.file.allow=always')
+
+            def destination_is_pinned():
+                if url in git(root, 'remote').split():
+                    return False     # a relative string must not select another named remote
+                if git(root, 'remote', 'get-url', '--push', '--all', remote).splitlines() != [url]:
+                    return False
+                # get-url resolves existing rewrite rules. Passing the resolved
+                # URL must not cause another rewrite to a different address.
+                for line in git(root, 'config', '--list').splitlines():
+                    key, sep, value = line.partition('=')
+                    if sep and key.lower().startswith('url.') and key.lower().endswith(('.insteadof', '.pushinsteadof')):
+                        if url.startswith(value):
+                            return False
+                return True
+            if (run['state'] != 'delivered' or not self.integrated(run_id) or target == base
+                    or expected_before not in (None, base)):
+                return result('blocked', "Aucune intégration validée correspondant à cette publication.")
+            try:
+                self._let_through(run_id, "Publication automatique bloquée.")
+                if active(root) or dials(root):
+                    raise ValueError("Historique local privé ou programme de connexion propre au projet.")
+                if remote not in git(root, 'remote').split():
+                    raise ValueError("Dépôt distant autorisé absent.")
+                if (git(root, 'config', '--get', f'branch.{branch}.remote') != remote
+                        or git(root, 'config', '--get', f'branch.{branch}.merge') != ref):
+                    raise ValueError("Branche distante de suivi non concordante.")
+                if not destination_is_pinned():
+                    raise ValueError("Adresse d'envoi distante modifiée ou multiple.")
+                if (git(root, 'branch', '--show-current') != branch or git(root, 'rev-parse', 'HEAD') != target
+                        or git(root, 'rev-parse', 'refs/heads/' + run['branch']) != target):
+                    raise ValueError("La branche ou la révision intégrée a changé.")
+                git(root, 'merge-base', '--is-ancestor', base, target)
+            except ValueError as exc:
+                return result('blocked', redact_secrets(str(exc)))
+            done, text = outside(root, 'git', *transports, 'ls-remote', '--heads', '--', url, ref)
+            if not done:
+                return result('failed', "Intégration conservée ; dépôt distant inaccessible. " + clip(redact_secrets(text), 300))
+            lines = [line.split() for line in text.splitlines()]
+            if len(lines) != 1 or len(lines[0]) != 2 or lines[0][1] != ref:
+                return result('blocked', "Branche distante absente ou révision non établie.")
+            there = lines[0][0]
+            if there == target:
+                return result('already_published', "La révision intégrée est déjà présente sur le dépôt distant.")
+            if there != base:
+                return result('blocked', "La branche distante diffère de la base validée : aucun autre enregistrement ne sera envoyé.")
+            # Check the destination and current integration again after the network
+            # read. Push a literal commit to one ref, not HEAD or the default
+            # refspec; tags and submodules must never travel implicitly.
+            try:
+                if (dials(root) or not destination_is_pinned()
+                        or git(root, 'branch', '--show-current') != branch or git(root, 'rev-parse', 'HEAD') != target
+                        or git(root, 'config', '--get', f'branch.{branch}.remote') != remote
+                        or git(root, 'config', '--get', f'branch.{branch}.merge') != ref):
+                    raise ValueError("Le projet ou sa destination a changé avant publication.")
+            except ValueError as exc:
+                return result('blocked', redact_secrets(str(exc)))
+            done, text = outside(root, 'git', *transports, 'push', '--quiet', '--no-mirror', '--no-follow-tags',
+                                 '--recurse-submodules=no', '--', url, f'{target}:{ref}', timeout=300)
+            if not done:
+                return result('failed', "Intégration conservée ; publication refusée ou interrompue, rien n'a été forcé. "
+                              + clip(redact_secrets(text), 300))
+            confirmed, observed = outside(root, 'git', *transports, 'ls-remote', '--heads', '--', url, ref)
+            if not confirmed or [line.split() for line in observed.splitlines()] != [[target, ref]]:
+                return result('failed', "Int\u00e9gration conserv\u00e9e ; envoi effectu\u00e9, mais r\u00e9vision distante non confirm\u00e9e.")
+            said = f'Publié après intégration : branche {branch}, révision {target}.'
+            self.runs.event(run_id, said)
+            return result('published', said)
 
     @staticmethod
     def shown_command(run, result):

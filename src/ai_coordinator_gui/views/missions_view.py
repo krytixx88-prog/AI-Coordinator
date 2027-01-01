@@ -405,6 +405,17 @@ class MissionsView(QWidget):
         for row in (self.request, self.trust):
             self.more.body_layout.addWidget(row)
         body.addWidget(self.more)
+        self.publication_text = label("", "subtitle")
+        self.publication_choice = link("Autoriser la publication automatique")
+        self.publication_choice.clicked.connect(self._publication_choice)
+        self.publication_retry = link("Réessayer la publication")
+        self.publication_retry.clicked.connect(self._publication_retry)
+        body.addWidget(self.publication_text)
+        publication_actions = QHBoxLayout()
+        publication_actions.addWidget(self.publication_choice)
+        publication_actions.addWidget(self.publication_retry)
+        publication_actions.addStretch(1)
+        body.addLayout(publication_actions)
         self._trust, self._trust_runner = None, TaskRunner(self)
         self._deep_control = None
         self._deep_runner, self.deep_text = TaskRunner(self), label("", "subtitle")
@@ -437,7 +448,7 @@ class MissionsView(QWidget):
                 ("resume", "Reprendre", "PrimaryButton", "reprendre", self._reprendre),
                 ("manual", "Ne pas reprendre seule", "", "", self._reprise_manuelle),
                 ("integrate", "Intégrer au projet", "PrimaryButton", "depot", self._integrer),
-                ("publish", "Envoyer au dépôt distant", "", "depot", self._publier),
+                ("publish", "Option avancée : envoyer la branche / ouvrir une demande de fusion", "", "depot", self._publier),
                 ("deepen", "Approfondir le contrôle", "", "audit", self._approfondir),
                 ("report", "Ouvrir le rapport", "", "rapport", self._rapport),
                 ("force", "Livrer malgré les réserves", "", "", self._forcer),
@@ -451,7 +462,10 @@ class MissionsView(QWidget):
                 button.setIcon(icon(mark, PALETTE["text_primary"]))
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(handler)
-            actions.addWidget(button, 1)
+            if key == "publish":
+                self.more.body_layout.addWidget(button)
+            else:
+                actions.addWidget(button, 1)
             self.buttons[key] = button
         outer.addWidget(self.commands)
         layout.addWidget(self.content)
@@ -717,6 +731,24 @@ class MissionsView(QWidget):
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
             button.setEnabled(key in ("suspend", "stop", "suite", "report") or not busy)
+        from orchestrator import STABLE
+        possible = bool(run["base_branch"] and not STABLE.fullmatch(run["base_branch"])
+                        and service.a_un_distant(run["root"]))
+        enabled = service.auto_publication_enabled(run["id"])
+        publication = service.publication_status(run) if joined else None
+        self.publication_choice.setVisible(possible or enabled)
+        self.publication_choice.setEnabled(not busy)
+        self.publication_choice.setText("Révoquer la publication automatique" if enabled else "Autoriser la publication automatique")
+        self.publication_text.setVisible(possible or enabled or bool(publication))
+        self.publication_text.setText(publication["message"] if publication else
+                                      "Publication automatique après intégration : autorisée pour ce projet et cette branche."
+                                      if enabled else "Publication automatique après intégration : désactivée.")
+        publication_tone = ("status_wait" if publication and publication["status"] in ("failed", "blocked")
+                            else "status_ok" if publication else "text_secondary")
+        self.publication_text.setStyleSheet(f"color: {PALETTE[publication_tone]};")
+        self.publication_retry.setVisible(bool(joined and enabled and publication
+                                              and publication["status"] in ("failed", "blocked")))
+        self.publication_retry.setEnabled(not busy)
         # Approfondir : toujours possible, mis en avant seulement si le résultat n'est pas déjà vert (intégré et accepté, ou contrôlé).
         besoin = not conclusion or conclusion["ton"] != "status_ok" or bool(trust.get("bloque"))
         self.buttons["deepen"].setText("Approfondir le contrôle" if besoin else "Contrôle avancé")
@@ -1008,6 +1040,49 @@ class MissionsView(QWidget):
         self._trust = None
         return done
 
+    def _publication_choice(self) -> None:
+        if not self._can_change_mission():
+            return
+        service, run_id = self._vm.coordination, self._run_id
+        if service.auto_publication_enabled(run_id):
+            self._agir(lambda: service.choose_auto_publication(run_id))
+            return
+
+        def confirmer(offer):
+            if self._run_id != run_id or not self._can_change_mission(run_id):
+                return
+            if self._demander("Autoriser la publication automatique",
+                              f"Après une intégration que vous avez validée, envoyer automatiquement la révision "
+                              f"intégrée à ce dépôt : {offer['url']}, branche {offer['branch']} ? "
+                              "Les personnes ayant accès au dépôt la verront. Cet accord reste valable "
+                              "uniquement pour ce projet et cette destination, et peut être révoqué ici. "
+                              "Aucune branche stable ni demande de fusion n'est publiée automatiquement."):
+                self._agir(lambda: service.choose_auto_publication(run_id, offer))
+            self._tick()  # a refusal also restores the choice immediately
+
+        def echec(message):
+            self.deep_text.setText(message)
+            self._tick()
+
+        self._deep_runner.start(lambda: service.publication_offer(run_id), confirmer, echec)
+        self._tick()
+
+    def _publication_retry(self) -> None:
+        if not self._can_change_mission():
+            return
+        service, run_id = self._vm.coordination, self._run_id
+        if not service.engine.integrated(run_id):
+            return
+        self.deep_text.setText("Publication de la révision intégrée…")
+        self._deep_runner.start(lambda: service.publish_after_integration(run_id),
+                                self._publication_finished, self.deep_text.setText)
+        self._tick()
+
+    def _publication_finished(self, result) -> None:
+        self._trust = None
+        self.recharger()
+        self.deep_text.setText(result["message"] if result and result["status"] != "disabled" else "")
+
     def _integrer(self) -> None:
         if not self._can_change_mission():
             return
@@ -1031,13 +1106,20 @@ class MissionsView(QWidget):
                 self.deep_text.setText(message)
                 self.recharger()
             self.deep_text.setText("Réunion avec vos changements récents, puis tests sur une copie.")
-            self._deep_runner.start(lambda: (engine.reconcile(run_id, control), engine.integrate(run_id)), fini, echec)
+            self._deep_runner.start(lambda: (engine.reconcile(run_id, control), self._vm.coordination.integrate_and_publish(run_id)), fini, echec)
             self._tick()
             return
         stable = " C'est sa branche stable, celle qui sert de référence." if STABLE.fullmatch(run["base_branch"]) else ""
         if self._accord("Intégrer au projet", f"Ajouter ce résultat à la branche "
                         f"{run['base_branch']} de votre projet ?{stable}{self._vm.coordination.mise_en_garde(run)}"):
-            self._agir(lambda: apart(lambda: engine.integrate(run_id)))
+            service = self._vm.coordination
+            if service.auto_publication_enabled(run_id):
+                self.deep_text.setText("Intégration, puis publication de la révision contrôlée.")
+                self._deep_runner.start(lambda: service.integrate_and_publish(run_id),
+                                        self._publication_finished, self.deep_text.setText)
+                self._tick()
+            else:
+                self._agir(lambda: apart(lambda: service.integrate_and_publish(run_id)))
 
     def _publier(self) -> None:
         """Lit d'abord ce qui partirait en plus de la mission, puis demande l'accord en le disant."""

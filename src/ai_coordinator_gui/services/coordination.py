@@ -1801,6 +1801,118 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
         return load_kept(self.data_dir / name) or {}
 
+    # Publication du résultat intégré, distincte de l'envoi avancé de sa branche.
+    _PUBLICATION_PREFIX = "Publication automatique : "
+
+    @staticmethod
+    def _publication_key(run):
+        return json.dumps([run["project_id"], run["base_branch"]], ensure_ascii=False)
+
+    def auto_publication_enabled(self, run_id: str) -> bool:
+        """Accord mémorisé pour ce projet et cette branche ; destination revérifiée avant tout envoi."""
+        run = self.runs.run(run_id)
+        saved = self._read("publication.json")
+        entry = saved.get(self._publication_key(run)) if isinstance(saved, dict) else None
+        return bool(isinstance(entry, dict) and entry.get("consent") == 1
+                    and isinstance(entry.get("fingerprint"), str) and re.fullmatch(r"[0-9a-f]{64}", entry["fingerprint"]) and isinstance(entry.get("remote"), str))
+
+    def _publication_destination(self, run_id: str) -> dict:
+        from hashlib import sha256
+        from urllib.parse import urlsplit
+        from local_history import active, dials
+        from orchestrator import STABLE
+        from reflection import git
+
+        run = self.runs.run(run_id)
+        root, branch = run["root"], run["base_branch"]
+        if not branch or STABLE.fullmatch(branch) or active(root) or dials(root):
+            raise ValueError("Aucune publication automatique pour cette branche ou ce mode d'historique.")
+        remote = git(root, "config", "--get", f"branch.{branch}.remote")
+        if remote not in git(root, "remote").split() or git(root, "config", "--get", f"branch.{branch}.merge") != f"refs/heads/{branch}":
+            raise ValueError("Configurez d'abord une branche distante de suivi correspondante.")
+        urls = git(root, "remote", "get-url", "--push", "--all", remote).splitlines()
+        if len(urls) != 1 or not urls[0]:
+            raise ValueError("Une seule adresse distante doit être établie.")
+        url = urls[0]
+        # Never show embedded HTTP credentials, passwords, URL query or fragments.
+        try:
+            parts = urlsplit(url)
+            if (parts.query or parts.fragment or parts.password or
+                    (parts.scheme.lower() in ("http", "https") and
+                     (parts.username is not None or "@" in parts.netloc))):
+                raise ValueError
+        except ValueError:
+            raise ValueError("L'adresse distante contient des informations d'accès : accord automatique indisponible.") from None
+        fingerprint = sha256(url.encode("utf-8")).hexdigest()
+        return {"project_id": run["project_id"], "branch": branch, "remote": remote,
+                "fingerprint": fingerprint, "url": url}
+
+    def publication_offer(self, run_id: str) -> dict:
+        """Adresse actuelle à confirmer ; aucun accès réseau ni enregistrement ici."""
+        return self._publication_destination(run_id)
+
+    def choose_auto_publication(self, run_id: str, offer: dict | None = None) -> None:
+        """Une offre exacte est l'accord initial ; None révoque immédiatement l'accord mémorisé."""
+        run = self.runs.run(run_id)
+        key = self._publication_key(run)
+        if offer is None:
+            self._save("publication.json", key, None)
+            return
+        current = self._publication_destination(run_id)
+        if offer != current:
+            raise ValueError("La destination a changé : confirmez sa nouvelle adresse.")
+        # Hash only; never persist the address or any credentials.
+        self._save("publication.json", key, {"consent": 1, "remote": current["remote"],
+                                              "fingerprint": current["fingerprint"]})
+
+    def publication_status(self, run: dict) -> dict | None:
+        """Last observed result for this exact integrated revision, never an old result."""
+        prefix = self._PUBLICATION_PREFIX + run["head_sha"] + " | "
+        for event in reversed(self.runs.events(run["id"])):
+            if event["message"].startswith(prefix):
+                status, sep, message = event["message"][len(prefix):].partition(" | ")
+                if sep and status in ("blocked", "failed", "published", "already_published"):
+                    return {"status": status, "message": message}
+        return None
+
+    def publish_after_integration(self, run_id: str, *, expected_before=None) -> dict:
+        """Treat publishing as a distinct, bounded post-integration action."""
+        from ai_coordinator.executor.report import redact_secrets
+
+        run = self.runs.run(run_id)
+        if not self.auto_publication_enabled(run_id):
+            return {"status": "disabled", "message": "Publication automatique non autorisée."}
+        try:
+            destination = self._publication_destination(run_id)
+            saved = self._read("publication.json").get(self._publication_key(run))
+            if (not isinstance(saved, dict) or saved.get("consent") != 1
+                    or any(saved.get(k) != destination[k] for k in ("remote", "fingerprint"))):
+                result = {"status": "blocked", "message": "Destination distante modifiée : nouvel accord nécessaire."}
+            else:
+                auth = {k: destination[k] for k in ("project_id", "remote", "branch", "url")}
+                result = self.engine.publish_integrated(run_id, auth, expected_before=expected_before)
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
+            result = {"status": "failed", "message": "Intégration conservée ; publication indisponible. " + redact_secrets(str(exc))}
+        if result["status"] != "disabled":
+            # Event contains no authorization or raw URL, and survives the UI closing.
+            self.runs.event(run_id, self._PUBLICATION_PREFIX + run["head_sha"] + " | "
+                            + result["status"] + " | " + result["message"])
+        return result
+
+    def integrate_and_publish(self, run_id: str) -> dict:
+        """The normal integration still requires its own agreement and unchanged protections."""
+        from reflection import git
+
+        run = self.runs.run(run_id)
+        before = None
+        if self.auto_publication_enabled(run_id):
+            try:
+                before = git(run["root"], "rev-parse", "HEAD")
+            except ValueError:
+                before = ""  # failed to establish the exact pre-integration revision
+        self.engine.integrate(run_id)
+        return self.publish_after_integration(run_id, expected_before=before)
+
     def enclosure_choice(self) -> dict:
         """Protection MXC : choix enregistré, état de cette ouverture, et motif si elle ne peut pas être activée."""
         import mxc

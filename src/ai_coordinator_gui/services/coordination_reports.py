@@ -291,6 +291,13 @@ class CoordinationReportsMixin:
             ton = "status_ok" if accord or not (rouge or acceptees or doutes) else "status_wait"
 
             suite = "Aucune action requise." + (" Sur le dépôt distant, elle reste à fusionner séparément." if sent else "")
+            publication = self.publication_status(run)
+            if publication:
+                # The network action is not a quality reserve. Keep the local
+                # integration verdict (and its existing technical reserves).
+                suite = publication["message"]
+                if publication["status"] in ("failed", "blocked"):
+                    suite = "Intégrée localement, envoi à reprendre. " + suite
 
         elif rouge:
 
