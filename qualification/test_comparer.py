@@ -198,7 +198,8 @@ def test_the_defects_seeded_in_this_repository_still_apply_and_name_existing_tes
     for d in comparer.DEFAUTS:
         assert (comparer.RACINE / d['fichier']).read_text(encoding='utf-8').count(d['avant']) == 1, d['nom']
         for essai in d['essais']:
-            fichier, nom = essai.split('::')
+            fichier, *_, nom = essai.split('::')
+            assert fichier.startswith('tests/'), essai      # testpaths : ailleurs, la commande comparée ne le lance pas
             assert f'def {nom}(' in (comparer.RACINE / fichier).read_text(encoding='utf-8'), essai
 
 

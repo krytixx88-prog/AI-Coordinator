@@ -1,5 +1,13 @@
 # Suivi
 
+## Tests en groupes parallèles : gain mesuré (S4, 1er janvier 2027)
+
+- **Constat.** L'application ne lançait jamais ses propres essais en parallèle depuis le 29 décembre : un `-q` en trop dans `pytest.ini`, puis quatre noms d'essais pris pour des secrets. Corrigé, avec un essai qui le surveille.
+- **Mesure.** Machines GitHub à quatre cœurs : 2,1 fois plus rapide dans l'enceinte, 1,7 fois hors enceinte. Défauts semés tous vus dans les deux modes. Objectif de 5 minutes non atteint hors enceinte.
+- **Défaut du produit trouvé.** La base des corrections vérifiées restait ouverte après chaque écriture. Un essai échouait en série seulement. Corrigé. Même forme dans `src/coordinator/ressources.py`, non traitée.
+- **Limites.** Rien n'est mesuré sur le PC. Dans l'enceinte, 747 essais sur 2 407 échouent sur la machine GitHub, où Git ne crée pas de dépôt.
+- **Détail et suite.** [S4 dans la feuille de route](docs/ROADMAP.md#s4-avant-s2-et-s3-décision-de-lutilisateur-28-décembre-22-h).
+
 ## D65, lot S5 : corriger une proposition sans perdre ni repayer les fondations (1er janvier 2027)
 
 - **Déjà acquis, maintenant éprouvé de bout en bout.** Une correction de « Reprendre l'existant » relève et lit les mêmes documents qu'une nouvelle demande (`_est_reprise`). Seule la filiation était testée.

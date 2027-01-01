@@ -24,6 +24,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "src"))
@@ -50,9 +51,10 @@ DEFAUTS = (
      'avant': "os.path.normcase(os.path.abspath(self.own / 'temp')) + os.sep)",
      'apres': "os.path.normcase(os.path.abspath(self.own / 'temp')))",
      'essais': ['tests/test_groupes.py::test_a_command_temp_folder_stays_inside_the_enclosure']},
-    {'nom': 'répartition de la qualification', 'fichier': 'qualification/suite.py',
-     'avant': 'group = loads.index(min(loads))', 'apres': 'group = loads.index(max(loads))',
-     'essais': ['qualification/test_suite.py::test_order_independent_of_wall_clock']},
+    # Couvert par tests/ : la commande de l'application ne lance pas les essais de qualification/.
+    {'nom': 'rôle d’un document de référence', 'fichier': 'src/audit/audit_priority.py',
+     'avant': "'governance', 'candidate project reference'", 'apres': "'documentation', 'candidate project reference'",
+     'essais': ['tests/test_audit_priority.py::PriorityTests::test_windows_paths_and_case']},
 )
 
 
@@ -135,7 +137,9 @@ def _passage_commande(boite, clone, argv, mode, arret, coeurs, historique):
     debut = time.monotonic()
     if mode == 'serie':
         # The same collector and JUnit mapping as the parallel path, with no second test execution.
-        place = Path(tempfile.mkdtemp(prefix='serie-', dir=Path(boite.own) / 'temp'))
+        # Jamais mkdtemp ici : depuis Python 3.12.4, son dossier est réservé au compte Windows et l'enceinte n'y écrit pas.
+        place = Path(boite.own) / 'temp' / f'serie-{uuid4().hex[:8]}'
+        place.mkdir(parents=True)
         try:
             collecte = groupes._collect(boite, argv, place, arret, TEST_TIMEOUT_S, None)
             ids = (groupes.collected_ids(groupes._text(collecte))
