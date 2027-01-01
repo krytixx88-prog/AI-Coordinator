@@ -1722,7 +1722,7 @@ class CoordinationGuiTests(unittest.TestCase):
         second = next(p.project_id for p in self.vm.list_projects() if p.project_id != first)
         self.win.refresh_all()
         self.win._open_project(second)
-        self.assertIn("Projet", box.detail.text())  # le projet concerné est nommé
+        self.attendre(lambda: "Projet" in box.detail.text())  # le projet concerné est nommé, au rafraîchissement près
         with patch.object(self.vm.coordination, "cancel_reflection"):
             self.view.envoyer_btn.click()
         self.gate.set()
