@@ -24,10 +24,11 @@ import time
 import warnings
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 from uuid import uuid4
 
 from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, _free_agent, check_schema,
@@ -1873,12 +1874,18 @@ def _plan_floor(run, *, tested):
         return ADVANCED
 
 
+def written_by(step):
+    """[(agent, model, level)] of everybody whose accepted work is in this step: parts and corrections may have several authors."""
+    last = (step.get('agent') or '', step.get('model') or '', step.get('level') or 0)
+    return list(dict.fromkeys([*map(tuple, (step.get('detail') or {}).get('auteurs', [])), last]))
+
+
 def review_level(run, makers):
     """A weaker writer or a divided lot cannot lower the original control requirement."""
     if not makers or not all(s.get('level') for s in makers):
         return ADVANCED
     floor = _plan_floor(run, tested=bool(run.get('commands')))
-    actual = max(s['level'] for s in makers)
+    actual = max(level for s in makers for _, _, level in written_by(s))
     return min(ADVANCED, max(actual, floor) + 1)
 
 
@@ -2071,7 +2078,7 @@ def light_review(run, makers):
     checked = run['tests'] or {}
     results = [r for r in checked.get('results', []) if not r.get('tool')]
     text = ' '.join(s['title'] + ' ' + s['instructions'] for s in run['plan'] or [])
-    return bool(results and makers and all(s['level'] and s['level'] < ADVANCED for s in makers) and not run['corrections']
+    return bool(results and makers and all(0 < level < ADVANCED for s in makers for _, _, level in written_by(s)) and not run['corrections']
                 and (not run.get('head_sha') or checked.get('commit') == run['head_sha'])
                 and all(_light_test_proof(r) for r in results)
                 and not SENSITIVE.search(text) and _plan_floor(run, tested=True) < ADVANCED)
@@ -3329,21 +3336,27 @@ class Orchestrator:
                 self.runs.update_step(step['id'], detail={'text': clip(result.text, 20000)})
             else:
                 files = []
+                cut = self._taken_up(run_id, step, spec, folder, base)
                 try:
-                    agent, result = self._ask(
+                    agent, result = self._parts(run_id, step, prompt, spec, folder, control, files, cut) if cut else self._ask(
                         run_id, step, prompt, folder, control, mode=WRITE, level=level,
                         partial=lambda: self._partial(folder),
                         check=lambda _: files.extend(self._changes(folder)),
                         reset=lambda: self._reset(folder, base),
                         local_files=bounded_local_files(spec, tested=bool(run['commands'])))
                 except Suspended as exc:
+                    if cut:
+                        raise
                     agent, result = self._split(run_id, step, prompt, spec, folder, control, level, base, files, exc)
+                authors = {k: v for k, v in (self._step_by_id(run_id, step['id'])['detail'] or {}).items() if k == 'auteurs'}
                 sha = self._commit(folder, files, f'{clip_title(spec["title"], 72)}\n\nRéalisé par {agent.label}, '
                                    f'mission {run_id[:8]}, lot {spec["lot"] + 1}.', normalized=True)
                 planned = {f.replace('\\', '/') for f in spec['files']} or set(files)
                 self.runs.update_step(step['id'], detail={
                     'text': clip(result.text, 20000), 'files': files, 'commit': sha,
-                    'unplanned': [f for f in files if f not in planned]})
+                    'unplanned': [f for f in files if f not in planned], **authors})
+                if authors:
+                    self._git(folder, 'update-ref', '-d', f'refs/parties/{step["id"]}')
                 if integrate:
                     self._advance(run_id, folder, sha)
                 now = self._step(run_id, lot=spec['lot'])
@@ -3352,14 +3365,14 @@ class Orchestrator:
                     self.runs.update_step(self._step(run_id, lot=lot)['id'], state='completed', agent=now['agent'], model=now['model'],
                                           level=now['level'], reason=now['reason'], detail={
                                               'text': f'Réalisé dans le même appel que l’étape {spec["lot"] + 1}, dont le compte rendu couvre les deux.',
-                                              'files': [f for f in files if f in own], 'commit': sha, 'avec': spec['lot']})
+                                              'files': [f for f in files if f in own], 'commit': sha, 'avec': spec['lot'], **authors})
             for lot in (spec['lot'], *spec.get('with', ())):
                 self._mission(run, lot, 'review')
         return sha if spec['changes_files'] else self._git(folder, 'rev-parse', 'HEAD').strip()
 
     def _split(self, run_id, step, prompt, spec, folder, control, level, base, files, refused):
         """A step nobody could do in one piece is cut once: by a planner when one is available, else file by file.
-        Same scope, never a lower control. All parts or nothing: otherwise the copy is as before and ``refused`` is said."""
+        Same scope, never a lower control. All parts or nothing in the result; parts already accepted are kept for the resume."""
         planned = [f.replace('\\', '/') for f in spec['files']]
         # Nobody of the level at all, with no return announced: only an ordinary, harmless step may go down a level.
         absent = (not refused.spoilt and bool(refused.waiting) and not refused.resume_at and level == STANDARD
@@ -3386,30 +3399,101 @@ class Orchestrator:
                                                              'l’étape sont traités à part.'} for f in planned]
             levels_ = [level] * len(parts)
         self.runs.event(run_id, f'{step["title"]} : trop pour un seul appel, reprise en {len(parts)} parties.')
+        return self._parts(run_id, step, prompt, spec, folder, control, files, {
+            'cle': self._cut_key(spec), 'base': base, 'sha': base, 'parts': parts, 'niveaux': levels_, 'faites': 0,
+            'fichiers': [], 'textes': [], 'local': local_cut})
+
+    def _parts(self, run_id, step, prompt, spec, folder, control, files, cut):
+        """Write the parts of ``cut`` not done yet. Each accepted one is recorded at once: an AI that goes away in the middle,
+        a pause or a closed application never makes them be written, nor paid, twice."""
+        base, parts, resumed = cut['base'], cut['parts'], cut['faites']
         files.clear()
-        texts = []
+        files.extend(cut['fichiers'])
+        tested = bool(self.runs.run(run_id)['commands'])
         try:
-            for number, (part, wanted) in enumerate(zip(parts, levels_), 1):
-                start, changed = self._git(folder, 'rev-parse', 'HEAD').strip(), []
-                agent, result = self._ask(
+            for number in range(cut['faites'] + 1, len(parts) + 1):
+                part, start, changed = parts[number - 1], self._git(folder, 'rev-parse', 'HEAD').strip(), []
+                _, result = self._ask(
                     run_id, step, prompt + f'\n\nPartie {number} sur {len(parts)}, seule à traiter maintenant : '
                     f'{part["instructions"]}\nFichiers : {", ".join(part["files"])}', folder, control, mode=WRITE,
-                    level=wanted, partial=lambda: self._partial(folder),
+                    level=cut['niveaux'][number - 1], partial=lambda: self._partial(folder),
                     check=lambda _: changed.extend(self._changes(folder)),
                     reset=lambda: self._reset(folder, start),
-                    local_files=bounded_local_files({**spec, **part},
-                                                   tested=bool(self.runs.run(run_id)['commands'])))
-                if local_cut and not set(changed).issubset(part['files']):
+                    local_files=bounded_local_files({**spec, **part}, tested=tested))
+                if cut['local'] and not set(changed).issubset(part['files']):
+                    self._keep_cut(step['id'], folder, None)
                     raise Suspended('Découpage local annulé : modification hors du groupe prévu.')
-                self._commit(folder, changed, f'partie {number}', normalized=True)
+                sha = self._commit(folder, changed, f'partie {number}', normalized=True)
                 files.extend(f for f in changed if f not in files)
-                texts.append(result.text)
-        except (Suspended, Stopped):
+                cut = {**cut, 'sha': sha, 'faites': number, 'fichiers': list(files), 'textes': [*cut['textes'], clip(result.text, 20000)]}
+                self._keep_cut(step['id'], folder, cut)
+        except (Suspended, Stopped) as exc:
             self._reset(folder, base)
             files.clear()
+            if (self._step_by_id(run_id, step['id'])['detail'] or {}).get('decoupe'):
+                if resumed == cut['faites'] and getattr(exc, 'spoilt', None):      # refused again: this cut is not the right one
+                    self._keep_cut(step['id'], folder, None)
+                    self.runs.event(run_id, f'{step["title"]} : découpage abandonné, sa partie {resumed + 1} a encore été refusée. '
+                                            'L’étape sera reprise en entier.')
+                else:
+                    self.runs.event(run_id, f'{step["title"]} : {cut["faites"]} partie(s) sur {len(parts)} gardée(s), '
+                                            'la reprise continuera à la suivante.')
             raise
         self._git(folder, 'reset', '--quiet', '--soft', base)      # one commit for the step, as if done at once
-        return agent, replace(result, text='\n'.join(texts))
+        untouched = sorted({f.replace('\\', '/') for f in spec['files']} - set(files))
+        if untouched:      # for the user and for the control: reunited parts may leave a hole nobody mentions
+            cut['textes'].append('Constat de l’application après réunion des parties : prévu(s) mais non modifié(s) : '
+                                 + ', '.join(untouched) + '.')
+        last = self._step_by_id(run_id, step['id'])['agent']      # read again: every part may have been done before the resume
+        agent = self.pool.agents.get(last) or SimpleNamespace(id=last, label=last)
+        return agent, SimpleNamespace(text='\n'.join(cut['textes']))
+
+    @staticmethod
+    def _cut_key(spec):
+        return hashlib.sha256(json.dumps([spec['files'], spec['instructions']]).encode()).hexdigest()
+
+    def _authors(self, step_id, detail):
+        """Earlier authors of the step plus the one whose work was just accepted."""
+        now = self._step_by_id(None, step_id)
+        return list(map(list, dict.fromkeys([*map(tuple, detail.get('auteurs', [])),
+                                             (now['agent'] or '', now['model'] or '', now['level'] or 0)])))
+
+    def _keep_cut(self, step_id, folder, cut):
+        """Record the parts accepted so far, or forget them. The reference keeps their commits from Git's cleaning."""
+        ref, detail = f'refs/parties/{step_id}', dict(self._step_by_id(None, step_id)['detail'] or {})
+        if cut is None:
+            detail.pop('decoupe', None)
+            detail.pop('auteurs', None)
+        else:
+            self._git(folder, 'update-ref', ref, cut['sha'])
+            detail |= {'decoupe': cut, 'auteurs': self._authors(step_id, detail)}
+        self.runs.update_step(step_id, detail=detail or None)
+        if cut is None:
+            self._git(folder, 'update-ref', '-d', ref)
+
+    def _taken_up(self, run_id, step, spec, folder, base):
+        """The cut of an interrupted step with its accepted parts back in the folder, on top of ``base``, or None."""
+        cut = (self._step_by_id(run_id, step['id'])['detail'] or {}).get('decoupe')
+        if not cut:
+            return None
+        try:
+            if cut['cle'] != self._cut_key(spec):
+                raise ValueError
+            self._reset(folder, base)
+            if cut['base'] == base:
+                self._reset(folder, cut['sha'])
+            else:      # other steps went on meanwhile
+                self._git(folder, 'cherry-pick', f'{cut["base"]}..{cut["sha"]}')
+                cut = {**cut, 'base': base, 'sha': self._git(folder, 'rev-parse', 'HEAD').strip()}
+        except (RuntimeError, ValueError):
+            with suppress(RuntimeError):
+                self._git(folder, 'cherry-pick', '--quit')
+            self._reset(folder, base)
+            self._keep_cut(step['id'], folder, None)
+            self.runs.event(run_id, f'{step["title"]} : parties déjà écrites impossibles à reprendre sur la version actuelle, étape refaite.')
+            return None
+        self.runs.event(run_id, f'{step["title"]} : {cut["faites"]} partie(s) sur {len(cut["parts"])} retrouvée(s), sans les refaire.')
+        return cut
 
     def _replan(self, run_id, step, spec, folder, control, planned):
         """The step cut by a planner, checked without any AI, or None: a wrong cut is never executed."""
@@ -4332,7 +4416,8 @@ class Orchestrator:
 
     def _builders(self, run_id):
         """Agents that wrote part of this result, or are writing it."""
-        return {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction') and s['agent'] not in ('', 'local')}
+        return {agent for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')
+                for agent, _, _ in written_by(s)} - {'', 'local'}
 
     def _spare(self, run_id):
         """The only competent agent that wrote nothing here, if there is only one: kept for the final control."""
@@ -4369,7 +4454,7 @@ class Orchestrator:
         step = self._step(run_id, 'review')
         steps = self.runs.steps(run_id)
         makers = [s for s in steps if s['kind'] in ('development', 'correction') and s['agent']]
-        builders = {s['agent'] for s in makers}
+        builders = {agent for s in makers for agent, _, _ in written_by(s)} - {''}
         # Whoever checks is a level above whoever wrote, up to the most advanced.
         level = review_level(run, makers)
         voeu = self._voeu(run)[0]
@@ -4396,7 +4481,7 @@ class Orchestrator:
             review = {**self._sound(run_id, result.data, payload), 'commit': run['head_sha'], 'agent': agent.id,
                       'independent': agent.id not in builders,
                       'other_model': bool(agent.models) and all(
-                          (s['agent'], s['model']) != (agent.id, agent.model or '') for s in makers)}
+                          (who, model) != (agent.id, agent.model or '') for s in makers for who, model, _ in written_by(s))}
             self.runs.update_run(run_id, review=review, controls=[*self._controls(run), {
                 'commit': run['head_sha'], 'agent': agent.id, 'verdict': review['verdict'], 'constats': [
                     {k: clip(str(i[k]), 500) for k in ('severity', 'nature', 'file', 'description') if i.get(k)} for i in review['issues']]
@@ -5051,7 +5136,8 @@ class Orchestrator:
             detail = {
                 # The next review replaces this one: what it found would otherwise be lost.
                 'defauts': [*before.get('defauts', []), correction],
-                'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000)}
+                'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000),
+                'auteurs': self._authors(step['id'], before)}
             self._advance(run_id, repo, sha, corrections=number, correction=(step['id'], detail))
         for kind in ('tests', 'review'):
             self.runs.update_step(self._step(run_id, kind)['id'], state='pending')
@@ -5224,7 +5310,7 @@ class Orchestrator:
 
     def independent(self, run_id):
         """(agents able to check this result without having built it, why nobody can)."""
-        builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
+        builders = self._builders(run_id)
         voeu = self._voeu(self.runs.run(run_id))[0]       # a required free agent: nobody paid is counted
         others = [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders]
         ready = [a for a in others if self.pool.status(a.id).ready]
@@ -5235,7 +5321,7 @@ class Orchestrator:
 
     def next_independent(self, run_id):
         """(agent, time) of the first competent stranger whose plan comes back at a known date, else None."""
-        builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
+        builders = self._builders(run_id)
         voeu = self._voeu(self.runs.run(run_id))[0]
         back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders
                 and self.pool.status(a.id).state == 'quota' and self.pool.status(a.id).reset_at]
@@ -5504,7 +5590,7 @@ class Orchestrator:
         steps, review = self.runs.steps(run['id']), run['review'] or {}
         label = lambda i: self.pool.agents[i].label if i in self.pool.agents else i
         return '\n'.join(['Travail préparé par AI Coordinator, à relire avant fusion.', '', '**Réalisation**',
-                          *(f"- {s['title']} : {label(s['agent'])}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
+                          *(f"- {s['title']} : {', '.join(dict.fromkeys(label(who) for who, _, _ in written_by(s)))}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
                           '', '**Vérifications**', *(f'- `{self.shown_command(run, r)}` : {self._verdict(run, r)}'
                             for r in (run['tests'] or {}).get('results', [])),
                           f"- Contrôle : {label(review.get('agent', ''))}, {'indépendant' if review.get('independent') else 'non indépendant'}",
