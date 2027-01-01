@@ -9,6 +9,15 @@
 - Sélection des modèles locaux : 306 tests ciblés réussis, dix modèles Ollama toujours disponibles ; révisions exactes éprouvées prioritaires, lecture simple Qwen3:8b, lecture/écriture courante Qwen2.5-coder:7b, aucun niveau ni contrôle avancé abaissé. Suite Windows finale exacte réussie.
 - Références personnelles préservées, aucune installation, aucun coût additionnel, aucune fusion distante ni publication de ce nouveau candidat.
 
+## D65, lot S5 : corriger une proposition sans perdre ni repayer les fondations (1er janvier 2027)
+
+- **Déjà acquis, maintenant éprouvé de bout en bout.** Une correction de « Reprendre l'existant » relève et lit les mêmes documents qu'une nouvelle demande (`_est_reprise`). Seule la filiation était testée.
+- **Lecture repayée.** Chaque correction relisait tous les énoncés avec l'IA, même inchangés. Les réponses de la proposition corrigée servent maintenant à nouveau, chacune liée à sa question exacte : un document, une règle ou une décision modifiés la font relire. La proposition le dit.
+- **Correction ignorée.** Si une autre reprise avait été validée entre-temps et que seules des exigences étaient nouvelles, une proposition toute faite remplaçait la réponse à la correction. Corrigé.
+- **Passages des documents.** Les extraits et les exigences transmis suivaient la seule demande d'origine. Ils suivent aussi les mots des corrections.
+- **Preuves.** `tests/test_correction_fondations.py` : correction, seconde correction, fermeture, interruption, document modifié, renommé ou supprimé, lecture gardée illisible, proposition refusée. Sur les vrais documents, IA simulée : 2 704 énoncés sur 2 704 pour ce dépôt et 1 440 sur 1 440 pour FICSIT AI, identiques après correction, avec 13 et 7 appels de lecture évités.
+- **Limites.** Aucune IA réelle. Le témoin 127/127 du 27 décembre n'a pas été rejoué : le découpage des énoncés a changé depuis. La lecture ne voit pas la correction, comme avant : seul le cadrage y répond, donc contester le classement d'un énoncé ne le fait pas relire.
+
 ## Relecture d'ensemble avant installation, 1.3.0rc10 (1er janvier 2027)
 
 - **Objet.** Les PR 9, 10, 12, 13, 14, 15 et 16 relues ensemble depuis `70fb681`, surtout là où elles se croisent.
