@@ -2918,3 +2918,21 @@ def test_s3_structured_dossier_keeps_all_evidence_readable():
                  "stockage local", "à mesurer", "fichier initial"):
         assert part in text
     assert "Contestation |" not in text
+
+
+def test_waiting_final_review_exposes_current_success_without_claiming_delivery():
+    from ai_coordinator_gui.services.coordination import CoordinationService
+    service=CoordinationService.__new__(CoordinationService)
+    result={'status':'passed','code':0,'output':'19 passed in 7.97s'}
+    run={'state':'suspended','message':'Realisation conservee sur la copie. Le controle final reste a effectuer.',
+         'head_sha':'new','base_sha':'old','tests':{'commit':'new','results':[result]},'review':None,
+         'waiting':{'level':3,'write':False,'strict_level':True},'auto_resume':True,'resume_at':None}
+    now=service._situation(run,[],False)
+    assert 'contr\u00f4le' in now['title'].casefold() and 'tests' in now['title'].casefold()
+    assert any('19' in line and 'copie' in line for line in now['lines'])
+    assert any('int\u00e9gr\u00e9' in line for line in now['lines'])
+    assert now['kind']=='attente' and not now['live']
+    stale={**run,'tests':{'commit':'old','results':[result]}}
+    assert 'tests r\u00e9ussis' not in service._situation(stale,[],False)['title'].casefold()
+    partial={**run,'tests':{'commit':'new','results':[{**result,'incomplet':True}]}}
+    assert 'tests r\u00e9ussis' not in service._situation(partial,[],False)['title'].casefold()

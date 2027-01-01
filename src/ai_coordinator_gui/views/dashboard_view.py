@@ -819,7 +819,7 @@ class DashboardView(QWidget):
         from health import CRITICAL, FINE, PARTIAL, STALE
         quality = {} if data.get("partial") else base.get("qualite") or {}
         q_state = quality.get("etat")
-        self.quality_summary.setText(("Contrôles du dossier : " if non_software else "Vérifications : " ) + ("lecture en cours…" if data.get("partial") else
+        self.quality_summary.setText(("Contrôles directs du dossier : " if non_software else "Vérifications directes du projet : " ) + ("lecture en cours…" if data.get("partial") else
                                      quality.get("texte") or "aucune mesure enregistrée."))
         tone = "status_ok" if q_state == FINE else "status_alert" if q_state == CRITICAL else "status_wait" if q_state in (STALE, PARTIAL) else "text_muted"
         self.quality_summary.setStyleSheet(f"color: {PALETTE[tone]};")

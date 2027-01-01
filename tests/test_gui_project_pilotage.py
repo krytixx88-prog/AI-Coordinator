@@ -129,3 +129,8 @@ def test_small_screen_shortcuts_and_visible_keyboard_preparation(projet):
     projet.action_buttons['code'].click()
     assert calls[-1] == ('direct', 'code')
     assert len(calls) == 9
+
+
+def test_project_quality_label_distinguishes_direct_checks_from_missions(projet):
+    situation(projet,delivery=False,live=False)
+    assert 'directes du projet' in projet.quality_summary.text().lower()

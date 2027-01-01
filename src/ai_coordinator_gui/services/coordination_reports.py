@@ -595,6 +595,25 @@ class CoordinationReportsMixin:
             if run["waiting"] and run["auto_resume"]:
 
                 dit, entier = self.abrege(run)
+                from agents import ADVANCED
+                from orchestrator import advanced_independent_review, tally, verification_finished
+                tests = run.get("tests") or {}
+                results = tests.get("results") or []
+                waiting = run["waiting"]
+                # A verified check on the produced commit is not a delivery.
+                # Say what is acquired while preserving the independent gate.
+                if (waiting.get("level") == ADVANCED and waiting.get("write") is False
+                        and run.get("head_sha") and run.get("head_sha") != run.get("base_sha")
+                        and tests.get("commit") == run["head_sha"] and results
+                        and all(r.get("status") == "passed" and verification_finished(r) for r in results)
+                        and not advanced_independent_review(run.get("review"))):
+                    mesure = tally(results[0])[0] if len(results) == 1 else ""
+                    preuve = (f"Tests de la mission : {mesure} sur la copie." if mesure
+                              else f"{len(results)}/{len(results)} commandes de vérification réussies sur la copie.")
+                    return {"kind": "attente", "title": "Tests réussis · contrôle indépendant en attente", "live": False,
+                            "entier": entier, "action": "Aucune",
+                            "lines": [preuve + " Le résultat n'est pas intégré au projet.",
+                                      "La mission repartira seule dès qu'une IA autorisée et assez compétente le permettra."]}
 
                 return {"kind": "attente", "title": "Attend une IA disponible et assez compétente", "live": False, "entier": entier,
 
