@@ -351,6 +351,7 @@ class CleanupDialog(_TaskDialog):
         self.delete_btn = QPushButton("Supprimer définitivement")
         self.delete_btn.setObjectName("DangerButton")
         self.delete_btn.clicked.connect(self._delete)
+        self.held.itemSelectionChanged.connect(self._sync_actions)
         close = QPushButton("Fermer")
         close.clicked.connect(self.reject)
         for button in (self.restore_btn, self.delete_btn):
@@ -387,6 +388,7 @@ class CleanupDialog(_TaskDialog):
             row.setData(0, DATA, item)
             row.setToolTip(0, name)
             row.setToolTip(3, item["use"])
+            row.setToolTip(4, item["risk"])
             if item["category"] == PROTECTED:
                 row.setFlags(Qt.ItemFlag.NoItemFlags)
             else:
@@ -401,11 +403,25 @@ class CleanupDialog(_TaskDialog):
         return [r.data(0, DATA) for r in rows if r.data(0, Qt.ItemDataRole.CheckStateRole) is not None
                 and r.checkState(0) == Qt.CheckState.Checked]
 
+    def _sync_actions(self) -> None:
+        idle = not self._runner.busy()
+        self.isolate_btn.setEnabled(idle and bool(self._chosen()))
+        held = idle and bool(self.held.selectedItems())
+        self.restore_btn.setEnabled(held)
+        self.delete_btn.setEnabled(held)
+
+    def _enable(self, enabled: bool) -> None:
+        super()._enable(enabled)
+        if enabled:
+            self._sync_actions()
+
     def _count(self) -> None:
         from workspace import size_text
 
+        self._sync_actions()
+        if self._runner.busy():
+            return
         chosen = self._chosen()
-        self.isolate_btn.setEnabled(bool(chosen))
         shown = self.found.topLevelItemCount()
         self.status.setText(
             f"{len(chosen)} sélectionné(s), {size_text(sum(i['size'] or 0 for i in chosen))}" if chosen
@@ -443,9 +459,10 @@ class CleanupDialog(_TaskDialog):
                                    datetime.fromtimestamp(record["at"]).strftime("%d/%m/%Y %H:%M")])
             row.setData(0, DATA, record)
             self.held.addTopLevelItem(row)
+        self._sync_actions()
 
     def _held_choice(self) -> dict | None:
-        row = self.held.currentItem()
+        row = next(iter(self.held.selectedItems()), None)
         if row is None:
             self.status.setText("Sélectionnez d'abord un élément de la quarantaine.")
             return None
