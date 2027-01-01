@@ -7,7 +7,7 @@ La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots
 | Proposition | Point de départ sur 09406bd | Preuve à obtenir dans le lot existant |
 |---|---|---|
 | Mémoire collective | G3, EpisodeStore et rappel local par projet | Enregistrement puis rappel automatique entre deux missions testés en simulation. Vérifier la réutilisation par un autre agent en usage réel. |
-| Décomposition adaptative | G1/S2c, _split du moteur | Retirer une ressource en cours de lot. Replanifier le reste et vérifier la couverture des exigences après réunion. |
+| Décomposition adaptative | G1/S2c, _split du moteur | Retirer une ressource en cours de lot : parties écrites gardées et fichiers oubliés signalés, simulé le 1er janvier. Reste : replanifier le reste selon l’IA disponible et vérifier la couverture des exigences après réunion. |
 | Laboratoire autonome | S4, I5–I7 et qualification/comparer.py pour les tests | Transposer la comparaison à deux corrections en copies isolées, mêmes entrées et contrôles cachés. Conserver la référence si le gain est incertain. |
 | Anticipation | G3, analyse d’impact du [plan adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md) | Rejouer les alertes sur des versions antérieures et compter défauts manqués et fausses alertes avant tout effet sur le choix des tests. |
 | Capitalisation des compétences | G3/S2d, diagnostic ci-dessous | Rattacher le cas à un outil existant ou proposer une procédure paramétrée. Vérifier préconditions, contre-exemples, version et retour arrière avant toute réutilisation autorisée. |
