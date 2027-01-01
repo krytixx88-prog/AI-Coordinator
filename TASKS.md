@@ -9,6 +9,15 @@
 - Sélection des modèles locaux : 306 tests ciblés réussis, dix modèles Ollama toujours disponibles ; révisions exactes éprouvées prioritaires, lecture simple Qwen3:8b, lecture/écriture courante Qwen2.5-coder:7b, aucun niveau ni contrôle avancé abaissé. Suite Windows finale exacte réussie.
 - Références personnelles préservées, aucune installation, aucun coût additionnel, aucune fusion distante ni publication de ce nouveau candidat.
 
+## Relecture d'ensemble avant installation, 1.3.0rc10 (1er janvier 2027)
+
+- **Objet.** Les PR 9, 10, 12, 13, 14, 15 et 16 relues ensemble depuis `70fb681`, surtout là où elles se croisent.
+- **Numéro.** `1.3.0rc10` : chaque version candidate à installer a son numéro, et l'installation automatique prévue (M4) exige une version supérieure. La rc9 installée le 29 décembre portait le même que le code du jour.
+- **Accord retiré.** « Ne pas enchaîner la suite » pouvait être effacé par la mission en cours, ou arriver trop tard pendant le lancement : la suite partait quand même. Les deux écritures sont maintenant réunies et un accord retiré le reste.
+- **Rapport.** Un résultat livré avec des réserves acceptées était résumé « sans anomalie relevée » : elles sont comptées. Le tableau des étapes nomme toutes les IA qui ont écrit une étape, plus seulement la dernière.
+- **Relevé de la démonstration.** Chaque mission enchaînée était comptée comme un geste de l'utilisateur (Q-H). Le relevé échouait aussi sur « € » ou « → » quand sa sortie était redirigée sous Windows.
+- **Passage depuis la version installée.** Données créées par la rc9 (`09406bd`), programme tué pendant une mission, puis ouverture par la rc10 : historique relu, mission reprise seule et livrée. IA simulées, sous Linux ; l'installation réelle reste à faire.
+
 ## Autonomie Q-A à Q-C : reprise après fermeture et accord unique (1er janvier 2027)
 
 - **Reprise (Q-C).** Une mission coupée par la fermeture de l'application, et la file derrière elle, attendaient un clic. Elle repart seule à la réouverture, sans exiger une IA avancée. Une pause demandée, une ancienne pause ou une mission sans reprise automatique ne repart pas. Après trois coupures sans avancer, l'utilisateur décide.

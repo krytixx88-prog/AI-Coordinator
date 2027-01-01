@@ -104,7 +104,10 @@ def _conclusion(run, points, trouve, forced):
             return f'Travail livré, mais {plural(attendent, "réserve")} du contrôle {"attend" if attendent == 1 else "attendent"} votre accord avant l’intégration.'
         return f'Travail livré, mais {plural(len(trouve["regler"]), "problème")} {"reste" if len(trouve["regler"]) == 1 else "restent"} à régler.'
     debut = 'Travail livré' if modifie else 'Mission terminée sans modifier de fichier'
-    return f'{debut}, avec {plural(len(trouve["savoir"]), "point")} à connaître.' if trouve['savoir'] else f'{debut}, sans anomalie relevée.'
+    acceptees, savoir = len(trouve['acceptees']), len(trouve['savoir'])
+    dits = ([f'{plural(acceptees, "réserve")} que vous avez {"acceptée" if acceptees == 1 else "acceptées"}'] if acceptees else []) + (
+        [f'{plural(savoir, "point")} à connaître'] if savoir else [])
+    return f'{debut}, avec {" et ".join(dits)}.' if dits else f'{debut}, sans anomalie relevée.'
 
 
 def bilan(review):

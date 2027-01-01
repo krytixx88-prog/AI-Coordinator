@@ -9,13 +9,15 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import time
 
 AVANCEES = {'claude', 'codex'}
 CONNUES = AVANCEES | {'antigravity', 'opencode', 'ollama'}      # les adaptateurs réels de l'application
 PROUVE, NON, VOIR = 'prouvé', 'non prouvé', 'à constater'
 INCIDENT = re.compile(r'interrompue|Application rouverte|Relais de|Reprise par|reprise automatique|reprise en \d+ parties|Découpage', re.I)
-GESTE = re.compile(r'par l’utilisateur|À votre demande|^Vous avez|INTÉGR|ajouté au projet|Intégr', re.I)
+# Le début des messages : un titre de mission peut contenir « intégrer », et « pas encore ajouté au projet » n'est pas un geste.
+GESTE = re.compile(r'par l’utilisateur|^À votre demande|^Vous avez|^Intégré dans|^Résultat ajouté', re.I)
 
 
 def _lire(path, query, args=()):
@@ -206,6 +208,7 @@ def texte(r):
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')      # redirigée, la console Windows refuse « € » ou « → »
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('donnees', type=Path, help='dossier de données de l’application')
     parser.add_argument('--accord', help='cadrage qui a donné l’accord ; le plus récent sinon')
