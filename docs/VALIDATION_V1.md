@@ -1,18 +1,18 @@
 # Matrice de conformité V1
 
-## Situation du candidat local — 1er janvier 2027, 10 h 05
+## Situation du candidat local — 1er janvier 2027, 10 h 54
 
 Les résultats distinguent validation technique, essais réels des ressources IA
 et aboutissement opérationnel. Les sections datées ci-dessous constituent
-l'historique, pas l'état courant. Candidat code `2dfa23a0d0c5d12f06f9f359a6db1f0fd978ca33`, isolé.
+l'historique, pas l'état courant. Candidat code `0d1086817b984b400afb59f5a750f618d9cee3d5`, isolé.
 
 | Axe | Preuve obtenue | Limite actuelle |
 |---|---|---|
-| Qualification globale Windows | 2585 entrées JUnit : 2583 réussites, 0 échec, 0 erreur, 2 exclusions prévues de liens symboliques, 1548,155 s, sortie 0. Exécution séquentielle sans charge concurrente ; les deux délais GUI de 3462db7 ne se reproduisent pas. | Suite Windows standard ; pas une preuve d'autonomie complète. |
+| Qualification globale Windows | 2587 entrées JUnit : 2585 réussites, 0 échec, 0 erreur, 2 exclusions prévues de liens symboliques, 1538,336 s, sortie 0. Choix Python corrigé, cinq tests ciblés et comparaison réelle de deux environnements fournis au banc. | Suite Windows standard ; pas une preuve d'autonomie complète. |
 | Pilotage, ergonomie et cycle de vie | 220 contrôles ciblés des repères ; captures réelles Projet/Structure sur copie FICSIT, sources/lignes et prochaine action visibles avant cadrage, sans faux pourcentage. Cycle de vie réel déjà éprouvé sur profil fictif. | Cadrage à confirmer ; recette utilisateur complète et installation non effectuées. |
 | IA locale et gratuite | Ollama qualifié sur cinq capacités bornées ; TDD réel Qwen : 11,45 s, 4 tests et 56 vérifications d'oracle. DeepSeek gratuit : contrôle de défauts semés et réels sur bancs bornés. | Aucun contrôleur qualifié avancé ; pas d'assouplissement pour travail complexe/sensible. |
 | Reprise documentaire locale | Sur copie FICSIT : 327 éléments repérés, 24 hors budget, douze appels Qwen 9B en deux séances, trois troncatures, neuf réponses valides persistées (quatre reprises sans répétition, cinq nouvelles). Coût additionnel nul. | Suspension volontaire au plafond de six appels par séance ; cadrage complet non obtenu, aucune mission créée. |
-| Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. |
+| Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. Mission raccord mural suspendue avant appel IA (environnement incomplet), correctif de sélection qualifié ; reprise à démontrer. |
 | Qualité des tests | Contre-épreuves réelles de trois défauts sur la caisse : 2/3 détectés, puis 3/3 après ajout d'un test Unicode sur une copie d'oracle. | Preuve bornée ; aucune livraison automatique de la caisse. |
 | Opération PC | Diagnostic réel en lecture seule : 16 domaines, 48 constats, 3 analyses bloquées. | Résultat partiel, aucun nettoyage réel. |
 | Propreté de livraison | Arbre Git propre, diff --check réussi, 325 chemins suivis ; Gitleaks 8.30.1 : 196 commits (fusions incluses) et arbre suivi, zéro résultat. G3 (PR 6) et S4 (PR 7) déjà ancêtres. | Aucun push ni fusion ; vérification du lot sortant final encore requise. |
@@ -1359,3 +1359,37 @@ volontaire au plafond de six, pas de cadrage intégral. Preuves :
 banc local Recette-RepriseFICSIT-Troncature-20270101-suite,
 `etat-reprise2.json` et `journal-reprise2.jsonl`. Ceci prouve l'utilisation
 des acquis après redémarrage du banc, non l'autonomie de livraison.
+
+## Qualification du choix Python (01/01/2027 10 h 54)
+
+La mission réelle de correction d'orientation du raccord mural FICSIT
+(sur une copie isolée uniquement) a été suspendue avant tout appel IA :
+Python 3.14 disposait de pytest mais pas de PySide6 requis par conftest.py.
+Le défaut de routage était préalablement reproduit sur neuf assertions :
+six échecs (dont cinq sur l'oracle privé), trois réussites. Aucun
+développement IA ni modification du projet de référence n'en a résulté.
+
+Le moteur privilégie désormais, parmi les interprètes candidats déjà
+connus avec pytest, celui disposant des distributions statiques PEP 621
+inconditionnelles déclarées dans pyproject.toml ; interrogation passive de
+leurs métadonnées, sans importer les modules du projet. Si aucun candidat
+complet n'est identifié, le comportement précédent et les barrières de
+collecte/exécution restent inchangés. Aucun téléchargement, installation,
+recherche de venv dans des dossiers arbitraires, ou preuve de compatibilité
+de version implicite. Comparatif réel avec deux interprètes explicitement
+fournis au banc : auparavant 3.14 retenu malgré PySide6 absent ; après,
+l'environnement FICSIT possédant fastapi, httpx, pydantic, pyside6 et
+uvicorn est retenu. La copie de recette sans remote ni venv ne révèle pas
+automatiquement l'environnement du projet original : cela reste une
+limite de découverte à distinguer du classement.
+
+Code qualifié 0d1086817b984b400afb59f5a750f618d9cee3d5 :
+un échec ciblé reproduit avant correction, cinq contrôles ciblés après
+correction (12,280 s, sortie 0), puis 2587 entrées JUnit, 2585 réussites,
+0 échec/erreur, 2 exclusions prévues (liens symboliques), 1538,336 s,
+sortie 0, Windows standard séquentiel. Preuves locales :
+`.local/validation-choix-python/{baseline.xml,targeted.xml,targeted-exitcode.txt}`
+et `.local/recette-globale-0d10868-sequentielle/{gate.txt,pytest.log,junit.xml,exitcode.txt}`.
+Reprise de la mission avec environnement de recette qualifié restante,
+avec oracle indépendant et sans contourner l'échec initial ni les
+protections. Pas de preuve de livraison autonome complexe.
