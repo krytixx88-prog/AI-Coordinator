@@ -13,6 +13,9 @@ INTEGRATED = ('R?sultat ajout?', 'Int?gr? dans')
 MEASURED = {'implementation': 'lot'}
 
 
+CLOSED = "L'application a été fermée pendant la mission."     # the whole message: recover and resume_due compare it
+
+
 def tokens_read(usage):
     """Tokens the model read, files and cache included, or None when the agent does not say."""
     parts = [usage.get(k) for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'input')]
@@ -316,9 +319,9 @@ class RunStore:
 
                           "'$.incident'))) FROM json_each(baseline)) END AS baseline",
 
-              'tests': "json_replace(tests,'$.results',(SELECT json_group_array(json(json_remove(value,'$.output',"
+              'tests': "json_replace(tests,'$.results',json((SELECT json_group_array(json(json_remove(value,'$.output',"
 
-                       "'$.incident'))) FROM json_each(tests,'$.results'))) AS tests"}
+                       "'$.incident'))) FROM json_each(tests,'$.results')))) AS tests"}
 
 
 
@@ -641,7 +644,7 @@ class RunStore:
 
         recovered = []
 
-        closed = "L'application a été fermée pendant la mission."
+        closed = CLOSED
 
         for run in self.runs():
 
