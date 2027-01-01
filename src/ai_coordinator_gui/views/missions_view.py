@@ -420,6 +420,7 @@ class MissionsView(QWidget):
                 ("deepen", "Approfondir le contrôle", "", "audit", self._approfondir),
                 ("report", "Ouvrir le rapport", "", "rapport", self._rapport),
                 ("force", "Livrer malgré les réserves", "", "", self._forcer),
+                ("suite", "Ne pas enchaîner la suite", "", "", self._arreter_suite),
                 ("suspend", "Suspendre", "", "suspendre", self._suspendre),
                 ("stop", "Arrêter", "", "arreter", self._arreter)):
             button = QPushButton(text)
@@ -634,7 +635,7 @@ class MissionsView(QWidget):
         # L'intégration est un fait de l'historique : une fois faite, elle n'est plus proposée.
         joined, sent = service.engine.integrated(run["id"]), service.engine.sent(run["id"])
         text = "\n".join(filter(None, (joined and joined + " C'est l'état de ce PC." or (run["message"] if current["kind"] == "fin" and state == "cancelled" else ""),
-                                       sent)))
+                                       sent, service.dit_objectif(run))))
         self.notice.setText(text.strip())
         self.notice.setVisible(bool(text.strip()))
         while len(self._rows) < len(steps):
@@ -672,6 +673,7 @@ class MissionsView(QWidget):
         # Une mission que sa précédente retient démarre seule : « Reprendre » ne lui est pas proposé.
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued" and current["kind"] != "file", "commands": needs_user,
                  "force": state == "attention",
+                 "suite": service.suite_en_attente(run),
                  "suspend": state == "running", "stop": state not in ("delivered", "cancelled"),
                  "report": bool(run["report"]),
                  "deepen": bool(delivered and trust and trust.get("a_approfondir", not trust["independant"])),
@@ -680,7 +682,7 @@ class MissionsView(QWidget):
                  "integrate": delivered and not joined}
         for key, button in self.buttons.items():
             button.setVisible(shown[key])
-            button.setEnabled(key in ("suspend", "stop", "report") or not busy)
+            button.setEnabled(key in ("suspend", "stop", "suite", "report") or not busy)
         if trust.get("bloque"):
             self.buttons["integrate"].setEnabled(False)
             self.buttons["publish"].setEnabled(False)
@@ -925,6 +927,9 @@ class MissionsView(QWidget):
             self._vm.coordination.run_commands(self._run_id))
         if ok:
             self._agir(lambda: self._vm.coordination.change_commands(self._run_id, text))
+
+    def _arreter_suite(self) -> None:
+        self._agir(lambda: self._vm.coordination.arreter_suite(self._run_id))
 
     def _suspendre(self) -> None:
         self._vm.coordination.suspend(self._run_id)

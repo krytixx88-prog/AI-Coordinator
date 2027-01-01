@@ -11,7 +11,10 @@ from ai_coordinator.executor.report import redact_secrets
 
 INTEGRATED = ('R?sultat ajout?', 'Int?gr? dans')
 MEASURED = {'implementation': 'lot'}
-RECOVERED_CLOSED_MESSAGE = "L'application a été fermée pendant la mission."
+RECOVERED_CLOSED_MESSAGE = "L'application s'est interrompue pendant la mission."
+
+
+CLOSED = "L'application a été fermée pendant la mission."     # the whole message: recover and resume_due compare it
 
 
 def tokens_read(usage):
@@ -317,9 +320,9 @@ class RunStore:
 
                           "'$.incident'))) FROM json_each(baseline)) END AS baseline",
 
-              'tests': "json_replace(tests,'$.results',(SELECT json_group_array(json(json_remove(value,'$.output',"
+              'tests': "json_replace(tests,'$.results',json((SELECT json_group_array(json(json_remove(value,'$.output',"
 
-                       "'$.incident'))) FROM json_each(tests,'$.results'))) AS tests"}
+                       "'$.incident'))) FROM json_each(tests,'$.results')))) AS tests"}
 
 
 
@@ -652,7 +655,7 @@ class RunStore:
 
                 continue
 
-            if state == 'suspended' and run['message'] != closed:
+            if state == 'suspended' and run['message'] not in (closed, CLOSED):
 
                 continue
 
@@ -680,7 +683,7 @@ class RunStore:
 
                     if state == 'suspended':
 
-                        if waits and run['message'] == closed and not run['active_s'] and not run['resumes']:
+                        if waits and run['message'] in (closed, CLOSED) and not run['active_s'] and not run['resumes']:
 
                             self.update_run(run['id'], state='queued', message='En file : démarrera seule à son tour.')
 

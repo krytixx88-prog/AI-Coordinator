@@ -584,11 +584,15 @@ class CoordinationReportsMixin:
 
             if run["resume_at"]:
 
+                from orchestrator import CLOSED
+
                 when = time.strftime("%d/%m à %H:%M", time.localtime(run["resume_at"]))
 
                 dit, entier = self.abrege(run)
 
-                return {"kind": "attente", "title": f"Reprise automatique le {when}", "live": False, "action": "Aucune", "entier": entier,
+                when = "Reprend seule, application ouverte" if run["message"] == CLOSED else f"Reprise automatique le {when}"
+
+                return {"kind": "attente", "title": when, "live": False, "action": "Aucune", "entier": entier,
 
                         "lines": [dit, "L'application doit rester ouverte. Aucun crédit payant ne sera utilisé."]}
 
@@ -1111,17 +1115,27 @@ class CoordinationReportsMixin:
 
         self.cancel_reflection()
 
+        self._arret_suite.set()      # le cadrage d'une suite reprendra à la prochaine ouverture
+
         for thread, control in self._active.values():
 
             if thread.is_alive():
 
-                control.suspend()
+                control.suspend(closing=True)
 
         deadline = time.monotonic() + timeout_s
 
         for thread, _ in self._active.values():
 
             thread.join(max(0.0, deadline - time.monotonic()))
+
+        if self._fil_suite is not None:
+
+            self._fil_suite.join(max(0.0, deadline - time.monotonic()))
+
+            if self._fil_suite.is_alive():
+
+                return False
 
         return not any(thread.is_alive() for thread, _ in self._active.values())
 

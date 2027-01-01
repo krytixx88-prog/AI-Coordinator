@@ -95,9 +95,11 @@ def test_demande_decision_accessible_and_confirmation_preserved(gui,width,height
     assert not v.confirmer_btn.isEnabled()
     v.idee_edit.clear()
     assert v.confirmer_btn.isEnabled()
-    v.tests_prets.setText(" ".join(["Vérification indisponible sur ce poste."]*40)+" FIN_CONDITIONS")
-    v.tests_prets.show()
-    v.conditions.show()
+    # Par le service, comme dans l'application : un texte posé sur l'écran est effacé par la relecture suivante du projet.
+    raison = " ".join(["Vérification indisponible sur ce poste."]*40)+" FIN_CONDITIONS"
+    gui.vm.coordination.tests_prets = lambda *_: {"ready": False, "collected": 0, "reason": raison}
+    v._afficher()
+    assert "FIN_CONDITIONS" in v.tests_prets.text() and v.conditions.isVisible()
     settle(gui,width,height)
     assert inside(v.confirmer_btn,v) and inside(v.idee_edit,v)
     assert v.conditions.verticalScrollBar().maximum()>0
