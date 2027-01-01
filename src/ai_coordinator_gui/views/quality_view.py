@@ -36,6 +36,17 @@ from .missions_view import duration_text, live_text
 from .scoping_view import sans_balises
 
 
+def _historical(status: str) -> str:
+    """Un historique de l'ancien moteur n'est jamais rouge : il ne décrit pas l'état actuel."""
+    from ..theme import resolve_status_style
+    return "unknown" if resolve_status_style(status)[1] == resolve_status_style("failed")[1] else status
+
+
+def _historical_label(status: str) -> str:
+    from ..theme import resolve_status_style
+    return resolve_status_style(status)[0]
+
+
 class QualityView(QWidget):
     """Tests du projet, et rapports déjà écrits par l'ancien moteur."""
 
@@ -126,6 +137,7 @@ class QualityView(QWidget):
         self._test_editor_scope = None
         self._test_editor_source = ""
         self._test_drafts = {}
+        self._test_save_errors = {}
         self._clock = QTimer(self)
         self._clock.setInterval(1000)
         self._clock.timeout.connect(self._tick)
@@ -153,6 +165,11 @@ class QualityView(QWidget):
         self.tests_diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
         self.tests_diagnostic.body_layout.addWidget(self.tests_edit)
         self.tests_diagnostic.body_layout.addWidget(self.tests_save_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.tests_save_feedback = QLabel("")
+        self.tests_save_feedback.setWordWrap(True)
+        self.tests_save_feedback.setProperty("role", "subtitle")
+        self.tests_save_feedback.hide()
+        self.tests_diagnostic.body_layout.addWidget(self.tests_save_feedback)
         card.addWidget(self.tests_diagnostic)
         layout.addWidget(self.tests_card)
 
@@ -355,7 +372,7 @@ class QualityView(QWidget):
         self._sous_titre()
         from ..theme import resolve_status_style
         legacy_label = resolve_status_style(snapshot.display_status)[0]
-        self.status_badge.set_status(snapshot.display_status, custom_text=f"Ancien moteur : {legacy_label}")
+        self.status_badge.set_status(_historical(snapshot.display_status), custom_text=f"Ancien moteur : {legacy_label}")
 
         if snapshot.suspended:
             cause = (
@@ -378,7 +395,8 @@ class QualityView(QWidget):
             sha_item = QTableWidgetItem(rep.tested_commit[:8] if rep.tested_commit else "—")
             sha_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.reports_table.setItem(row_idx, 1, sha_item)
-            self.reports_table.setCellWidget(row_idx, 2, StatusBadge(rep.status))
+            self.reports_table.setCellWidget(
+                row_idx, 2, StatusBadge(_historical(rep.status), custom_text=_historical_label(rep.status)))
             dur_item = QTableWidgetItem(f"{rep.duration_s:.2f} s")
             dur_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.reports_table.setItem(row_idx, 3, dur_item)
@@ -439,6 +457,7 @@ class QualityView(QWidget):
         service, project = self._vm.coordination, self._snapshot.project if self._snapshot else None
         shown = service is not None and project is not None and bool(project.root_path)
         self.tests_card.setVisible(shown)
+        self._show_save_feedback()
         if not shown:
             self._update_test_editor("")
             self._refresh_test_controls()
@@ -545,11 +564,19 @@ class QualityView(QWidget):
         try:
             self._vm.coordination.save_checks(self._vm.coordination_project_id(project.project_id), text)
         except (ValueError, OSError) as exc:
-            self.tests_live.setText(str(exc))
+            self._test_save_errors[self._test_scope()] = str(exc)
+            self._show_save_feedback()
             return
+        self._test_save_errors.pop(self._test_scope(), None)
+        self._show_save_feedback()
         self._test_editor_source = text
         self._test_drafts.pop(self._test_scope(), None)
         self.refresh_requested.emit()
+
+    def _show_save_feedback(self) -> None:
+        text = self._test_save_errors.get(self._test_scope(), "")
+        self.tests_save_feedback.setText(text)
+        self.tests_save_feedback.setVisible(bool(text))
 
     def _run_tests(self) -> None:
         project = self._snapshot.project if self._snapshot else None
@@ -558,7 +585,8 @@ class QualityView(QWidget):
             return
         text = self.tests_edit.toPlainText().strip()
         if not text:
-            self.tests_live.setText("Aucun test reconnu dans ce projet : rien à lancer.")
+            self._test_feedback = (owner, "Aucun test reconnu dans ce projet : rien à lancer.")
+            self._tick()
             return
         key = self._vm.coordination_project_id(project.project_id)
 
@@ -632,15 +660,8 @@ class QualityView(QWidget):
 
         self.summary_placeholder.setVisible(False)
         status_val = str(data.get("status", "—"))
-        status_color = (
-            PALETTE["status_ok"]
-            if status_val in {"passed", "dry_run_clean", "skipped_up_to_date"}
-            else (
-                PALETTE["status_alert"]
-                if status_val in {"failed", "error", "cleanup_failed", "cleanup_suspended"}
-                else PALETTE["text_primary"]
-            )
-        )
+        # Rapport de l'ancien moteur : jamais présenté comme un échec actuel
+        status_color = PALETTE["text_primary"]
         clean_ok = bool(data.get("cleanup_ok", True))
         conf_ok = bool(data.get("confinement_ok", True))
         concurrent = bool(data.get("concurrent_change_detected", False))
