@@ -38,6 +38,19 @@ def test_truncated(tmp_path, error, fix):
     assert path.read_bytes() == before
 
 
+def test_the_store_leaves_no_connection_to_the_garbage_collector(tmp_path):
+    import gc
+    path = tmp_path / 'episodes.sqlite'
+    gc.disable()        # a collection at the wrong moment made test_truncated fail, only in one process
+    try:
+        store = EpisodeStore(path)
+        store.record_validated_fix('a', 'erreur', '', 'solution', 'm')
+        assert store.recall_similar_fixes('erreur')
+        assert [p.name for p in tmp_path.iterdir()] == [path.name]      # closed: no « -wal » left open
+    finally:
+        gc.enable()
+
+
 def test_missing(tmp_path):
     path = tmp_path / 'absent'
     with pytest.raises(sqlite3.OperationalError):
