@@ -4,20 +4,20 @@
 
 Les résultats distinguent validation technique, essais réels des ressources IA
 et aboutissement opérationnel. Les sections datées ci-dessous constituent
-l'historique, pas l'état courant. Candidat code `0d1086817b984b400afb59f5a750f618d9cee3d5`, isolé.
+l'historique, pas l'état courant. Candidat code `7d110c81facb558435c9240766498977a364f2cb`, isolé.
 
 | Axe | Preuve obtenue | Limite actuelle |
 |---|---|---|
-| Qualification globale Windows | 2587 entrées JUnit : 2585 réussites, 0 échec, 0 erreur, 2 exclusions prévues de liens symboliques, 1538,336 s, sortie 0. Choix Python corrigé, cinq tests ciblés et comparaison réelle de deux environnements fournis au banc. | Suite Windows standard ; pas une preuve d'autonomie complète. |
+| Qualification globale Windows | 2593 entrées JUnit : 2591 réussites, 0 échec, 0 erreur, 2 exclusions prévues de liens symboliques, 1545,886 s, sortie 0. Contexte Python, diagnostic SEARCH, pilotage de mission réelle renforcés. | Suite Windows standard ; pas une preuve d'autonomie complète. |
 | Pilotage, ergonomie et cycle de vie | 220 contrôles ciblés des repères ; captures réelles Projet/Structure sur copie FICSIT, sources/lignes et prochaine action visibles avant cadrage, sans faux pourcentage. Cycle de vie réel déjà éprouvé sur profil fictif. | Cadrage à confirmer ; recette utilisateur complète et installation non effectuées. |
 | IA locale et gratuite | Ollama qualifié sur cinq capacités bornées ; TDD réel Qwen : 11,45 s, 4 tests et 56 vérifications d'oracle. DeepSeek gratuit : contrôle de défauts semés et réels sur bancs bornés. | Aucun contrôleur qualifié avancé ; pas d'assouplissement pour travail complexe/sensible. |
 | Reprise documentaire locale | Sur copie FICSIT : 327 éléments repérés, 24 hors budget, douze appels Qwen 9B en deux séances, trois troncatures, neuf réponses valides persistées (quatre reprises sans répétition, cinq nouvelles). Coût additionnel nul. | Suspension volontaire au plafond de six appels par séance ; cadrage complet non obtenu, aucune mission créée. |
-| Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. Mission raccord mural : reprise après commit et relais prouvés, mais 12/26 échecs après deux corrections ; livraison suspendue. |
+| Autonomie de bout en bout | Deux petits travaux successifs livrés et intégrés sur projet fictif avec réserve acceptée dans le scénario et oracle indépendant ; relais gratuit et Qwen local. | G5 : deux démonstrations Q-A-I complètes encore non prouvées (0/2). Pas de revendication d'autonomie complexe, ni de livraison réelle FICSIT. Mission raccord mural FICSIT : 27/27 tests réussis après amélioration du contexte et un unique appel Qwen local, reprise au même commit ; livraison suspendue au contrôle indépendant avancé. |
 | Qualité des tests | Contre-épreuves réelles de trois défauts sur la caisse : 2/3 détectés, puis 3/3 après ajout d'un test Unicode sur une copie d'oracle. | Preuve bornée ; aucune livraison automatique de la caisse. |
 | Opération PC | Diagnostic réel en lecture seule : 16 domaines, 48 constats, 3 analyses bloquées. | Résultat partiel, aucun nettoyage réel. |
-| Propreté de livraison | Arbre Git propre, diff --check réussi, 325 chemins suivis ; Gitleaks 8.30.1 : 196 commits (fusions incluses) et arbre suivi, zéro résultat. G3 (PR 6) et S4 (PR 7) déjà ancêtres. | Aucun push ni fusion ; vérification du lot sortant final encore requise. |
+| Propreté de livraison | Candidat précédent 9faafc2 publié sur branche isolée avec accord, Gitleaks arbre suivi et 201 commits (fusions incluses), zéro résultat. Convergence locale avec 70fb681 (PR 8), arbre identique au candidat précédent avant les nouveaux correctifs. | Aucune publication de ce nouveau lot ni fusion ; hygiène finale à revérifier. |
 
-Candidat isolé, sans publication nouvelle ni installation. Les projets
+Candidat actuel isolé, sans publication nouvelle ni installation. Les projets
 FICSIT AI et Skàli de référence restent intacts. Les preuves historiques
 c446fd8 (2479 réussites, 2 exclusions, 9 sous-tests, 1527,03 s),
 46fbfe1 (2455 réussites), 106eb83 (2449 réussites), et 9f0f0d7
@@ -26,6 +26,15 @@ Le portable du code 0d10868 démarre sur profil fictif (0,94 s, trois bases
 intègres, moteur MXC identique) ; la reprise du point documentaire est
 prouvée, mais la livraison autonome de développement reste à éprouver. La décision P0 de la PR 5
 est restituée sans changement de code dans INTELLIGENCE_ADAPTATIVE_POST_V1.md.
+
+## Contexte, correction et pilotage sur mission FICSIT reale - 1er janvier 2027, 12 h
+
+- Convergence locale : `b2fa5a7` conserve exactement l'arbre de `9faafc2` et rattache `70fb681` (PR 8). Aucun changement de la branche distante.
+- `550c6d5` : contexte de fichier Python existant et declarations approuvees (AST, sans execution), compactage des seuls diagnostics strictement identiques avec tous les identifiants. Deux echecs reproduits, dix tests cibles reussis. Sur le vrai fichier FICSIT : contexte de declarations 0 a 2533 caracteres ; quatre traces identiques 12000 a 313 caracteres. Rejeu reel : 21/26 tests contre 14/26, un appel local contre cinq. Le correctif comparait encore les mauvais objets ; cinq echecs d'oracle et suspension, pas de livraison.
+- `df3c5d5` : un extrait Python explicite peut conserver 6000 caracteres si le budget le permet, sinon debut/fin et marque d'omission ; diagnostic exact de SEARCH absent/ambigu ou syntaxe invalide pour le relais. Deux echecs reproduits, dix tests cibles reussis. Le fichier reel de 4171 octets contient desormais la fin utile a budget 3000 et l'ensemble a budget 6500. Refus de patch et rollback conserves.
+- Banc OrientationMural-CodeExact-20270101, run 3f23463e-6b2b-4350-9e57-e9b8574e487d, version AI Coordinator df3c5d5 : copie FICSIT base 16b1066 avec test de regression visible pre-ecrit, oracle prive fixe SHA-256 d490e7c900dcb72ec8007aae5d79a047bf1571a0cdfa0aee524db76b029ae0db. Baseline independante : six echecs sur neuf tests (dont le test visible). Qwen3.5:9B produit d39a4fd en 21,70 s, un appel, cout additionnel nul. Seul raccord_mural.py modifie. Suspension apres commit puis reouverture du service : meme execution, meme commit, pas de reecriture. 19 tests du projet reussis (18 existants et un visible) et 8 d'oracle independant, soit 27/27, zero echec/erreur/exclusion. L'ancien banc 18/18 sur source sans test rouge a ete confirme separement. Interpreteur FICSIT fourni explicitement. Les references/oracle restent intacts. Controle independant avance indisponible : mission suspendue, aucun resultat integre, aucune validation en jeu. Ni G5 complet ni generalisation a tout developpement.
+- `7d110c8` : deux defauts UX reproduits puis corriges, cinq tests cibles verts. Dashboard et Missions indiquent les tests de la copie et le controle independant restant, distincts des verifications directes du projet. Captures Qt hors ecran (960x640, 1240x800, 1440x900), neuf avant et neuf apres sur profil fictif et copies des DB de mission, aucune IA ou mission supplementaire. 19 tests du projet affiches, mission suspendue non integree, 62 % du parcours mission (5/8 etapes), aucun pourcentage global invente. Rapport des bancs UX-MissionReelle et UX-MissionReelle-Claire.
+- Windows standard sequentiel exact 7d110c81facb558435c9240766498977a364f2cb : 2593 entrees JUnit, 2591 reussites, zero echec/erreur, deux exclusions attendues (liens symboliques), 1545,886 s, code 0. Preuves locales `.local/recette-globale-7d110c8-sequentielle`. Pas d'assimilation a la qualification avancee ou a la livraison en jeu.
 
 ## Démonstrations complémentaires du 31 décembre 2026
 
