@@ -1888,13 +1888,18 @@ class CoordinationService(CoordinationReportsMixin):
         partial = bool(known and known.get("partial"))
         reference = self.method(project_id, runs=runs, root=root if known is None else None, affichage=True)
         tree = self.structure(project_id, found, None if partial else root, listing, known is None, runs, reference)
+        # Document clues are separate from approved reference, runs and all progress counters.
+        from workspace import roadmap_preview
+        preview = roadmap_preview(root, found) if known is None else known.get("roadmap_preview", [])
+        tree["roadmap_preview"] = preview if not (tree.get("avancement") or {}).get("total") else []
         tree["lecons"] = self.lecons(project_id, runs) if project_id else None
         if known is None:
             base = self._foundations(project_id, root, found, tools, tree)
         return {"runs": runs, "tools": tools, "tools_error": error, "candidates": len(candidates),
                 "held": self.quarantine.held(root), "method": reference,
                 "found": found, "listing": listing,
-                "structure": tree, "base": compared(base, self.distant(root)), "local": base, "partial": partial}
+                "structure": tree, "base": compared(base, self.distant(root)), "local": base, "partial": partial,
+                "roadmap_preview": preview}
 
     DISTANT_S = 600.0   # une réponse du dépôt distant sert dix minutes ; « Actualiser » la redemande
 

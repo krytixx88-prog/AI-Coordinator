@@ -92,6 +92,11 @@ def comptes_texte(av: dict) -> str:
             f"{plural(av.get('acceptees', 0), 'intégrée')} avec réserves acceptées")
 
 
+def repere_texte(row: dict) -> str:
+    """Un extrait documentaire, jamais une mission ou un état validé."""
+    return f"{row.get('text', '')} ({row.get('source', '')}:{row.get('line', '')})"
+
+
 def travail_texte(av: dict) -> str:
     """Résumé non redondant des feuilles sur le périmètre connu.
     Les réserves, déclarations et validations restent distinctes ; les inconnues ne deviennent pas du fait."""
@@ -691,9 +696,11 @@ class DashboardView(QWidget):
             if montre is None:
                 self.progress_box.value.setText(f"{av['total']} étapes connues")
         else:
-            self.progress_box.show_state("Avancement du projet", None,
-                                         "Aucune feuille de route validée ou périmètre mesurable.", "Voir la structure")
-            self.progress_box.value.setText("À organiser" if non_software else "Inconnu")
+            preview = tree.get("roadmap_preview") or []
+            detail = ("Repère documentaire à confirmer : " + repere_texte(preview[0]) if preview
+                      else "Aucune feuille de route validée ou périmètre mesurable.")
+            self.progress_box.show_state("Avancement du projet", None, detail, "Voir la structure")
+            self.progress_box.value.setText("À structurer" if preview else "À organiser" if non_software else "Inconnu")
 
         # Présence Git déjà mesurée dans Structure, pas de deuxième lecture ni d'indicateur inventé.
         presence = tree.get("mission_presence") or {}

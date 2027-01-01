@@ -1221,3 +1221,83 @@ aucune livraison ni integration, aucune premiere inference pretendue.
 Preuves : banc local manifest.json, etat.json, preuve.json, journal.jsonl,
 reparation-tdd.log, exitcode.txt et oracle-verification. Validations
 globales Windows/portable de ce dernier code restent separees.
+
+#### Qualification globale Windows et nouveau portable (01/01/2027 01h47)
+
+Code exact teste `9f0f0d73b38b47c589acc57214c7e810d9d64fd6`
+(documentation du code e75df83). 2575 entrees JUnit : 2573 controles
+reussis, zero echec/erreur, 2 exclusions normales (droits liens
+symboliques). 1717,625 s, exitcode 0. Preuves
+`.local/recette-globale-9f0f0d7-standard/{gate.txt,pytest.log,junit.xml,exitcode.txt}`.
+Aucun affaiblissement des tests, avertissement JUnit non bloquant.
+
+Portable du meme code, clone de recette distinct : 251 fichiers,
+SHA256 executable `db1adeac0f18d7541a48038cb8575b52ae7683a3b1d9946c70a9f5e1df58fde4`.
+MXC identique au moteur qualifie. Ouverture hors ecran 0,86 s, profil
+fictif preserve, 3 bases SQLite integrales, aucun appel de mission,
+processus seul arrete (fermeture normale non testee). Preuves locales
+`.local/fabrication-9f0f0d7/manifest-portable.json` et
+`essai-portable/rapport.json`. Aucun remplacement de l'installation.
+
+#### Calibration independante de la relecture (01/01/2027 01h35–40)
+
+Huit cas synthetiques apparies preexistants, chaque variant transmis
+separement sous MXC en lecture seule. Pas de source de projet utilisateur
+ni d'oracle prive transmis, aucun niveau promu. DeepSeek v4.1 Flash free :
+8 reponses valides, 7/8 verdicts de l'oracle initial, quatre defauts
+semes detectes, aucun faux accord, 0 euro. Le seul blocage nominal
+contre l'oracle R02 a ete reproduit : reference limite arbitrairement
+l'index spatial a -10..10 sans borne exprimee dans le contrat. Le
+contre-exemple (20,30) renvoie [] au lieu de [0]. Cinq blocages
+justifies au total, score d'oracle initial conserve sans modification.
+Qwen3.5:9b en lecture locale sur memes cas : trois reponses, 2/3 selon
+oracle initial, quatrieme appel refuse (JSON invalide), 0 euro ; R02
+verdict contredit sa justification, R03 un contre-exemple valide et
+un autre faux. DeepSeek preferable comme second lecteur borne sur
+ces cas, preuve insuffisante pour abaisser le controle avance.
+Bancs locaux ControleAvance-DeepSeek/Qwen-20270101 : journal, responses,
+etat, calibration, reproduction-contrepreuves.json (DeepSeek).
+
+#### Recette visuelle de Projet / Structure sur une vraie copie FICSIT
+
+Capture hors ecran de la vraie fenetre Qt du code 9f0f0d7, profil fictif
+et agents desactives, copie FICSIT 2a0d0fd, 960x640/1240x800/1440x900.
+Lecture complete 1,98 s, structure et projet lisibles, 7 phases detectees,
+aucune mission ni modification ; pas d'avancement invente. Le premier
+banc hors ecran souffrait d'une police non chargee ; seconde capture
+avec Segoe UI Windows explicitement chargee, textes lisibles.
+Point d'amelioration constate : les documents contiennent des prochaines
+etapes concretes, mais le cadrage non confirme laisse l'avancement
+inconnu. Un apercu documentaire non valide est en cours de recette
+sur une nouvelle copie, sans modifier ce candidat qualifie.
+
+### Repères concrets du projet dès l'import (01/01/2027 01h56)
+
+Capture initiale du vrai FICSIT AI (copie isolée) : les documents sont
+repérés dans les sept phases, mais l'absence de cadrage confirmé rend
+l'avancement inconnu ; la page ne montrait aucun travail concret. La
+correction ne simule aucun état ni pourcentage : aperçu local de trois
+repères max issus de titres/lists de prochaines étapes explicitement
+écrits dans les documents de suivi détectés (lecture bornée, chemins
+protégés/liens/archives exclus, code clôturé et cases cochées omis).
+Affichage source et numéro de ligne, titre et suite restante lorsqu'ils
+sont écrits. Cache projet, aucune IA, mission ou approbation automatique.
+Le référentiel et l'action Reprendre l'existant restent inchangés.
+
+La vraie copie FICSIT 2a0d0fd montre maintenant TASKS.md lignes 18–20 :
+retour plastique/coke/courant ; critère de sortie de chaîne complète ;
+foreuse et ligne au bord de l'eau. Repères documentaires à confirmer,
+valeur « À structurer », pourcentage absent. Captures Projet/Structure
+avant et après à 960x640, 1240x800 et 1440x900 avec polices système,
+lecture complète 2,03 s après (1,98 s avant, une mesure descriptive),
+profil fictif, zéro mission, copie intacte. Banc local
+Recette-UX-Reperes-20270101 : rapport.json et 12 captures. Revue visuelle
+réelle : textes lisibles, accès à Reprendre l'existant préservé.
+
+220/220 contrôles cibles parser, interface réelle, pilotage, méthode,
+conformité Qt et coordination, 358,859 s, zéro échec/erreur, exit 0.
+Preuve `.local/validation-reperes/{pytest.log,junit.xml,exitcode.txt}`.
+Le test UI vérifie l'absence de pourcentage/mission, visibilité du repère,
+cache, suppression lorsque référentiel approuvé ou projet changé.
+Les preuves globales ci-dessus concernent encore 9f0f0d7, pas ce nouveau
+code. Nouvelle qualification globale et fabrication séparées à suivre.

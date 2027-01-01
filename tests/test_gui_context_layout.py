@@ -126,3 +126,42 @@ def test_verifications_returns_to_actual_entry_and_keeps_project(gui):
     assert w._page=="quality" and w.sidebar._buttons["dashboard"].isChecked()
     w.back_btn.click()
     assert w._page=="projects" and gui.vm.active_project_id==project
+
+
+def test_local_roadmap_preview_is_visible_provisional_and_project_scoped(gui):
+    from ai_coordinator_gui.views.dashboard_view import repere_texte
+    gui.root.joinpath('TASKS.md').write_text('## Prochaines étapes\n1. Corriger le tri des factures\n2. Rejouer les tests\n',encoding='utf8')
+    gui.sh(gui.root,'add','--','TASKS.md');gui.sh(gui.root,'commit','-m','roadmap')
+    service,project=gui.vm.coordination,gui.vm.get_active_project()
+    data=service.workspace(project.coordination_id,project.root_path)
+    tree=data['structure']; preview=tree['roadmap_preview']
+    assert len(preview)==2 and preview[0]['text']=='Corriger le tri des factures'
+    assert tree['avancement']['total']==0 and tree['avancement']['pct_affiche'] is None
+    assert service.workspace(project.coordination_id,project.root_path,data)['structure']['roadmap_preview']==preview
+    v=gui.win.structure_view; v.update_structure(project,tree)
+    gui.win.navigate_to('structure');settle(gui,960,640)
+    v.update_structure(project,tree);gui.app.processEvents()
+    assert v.figure.text()=='À structurer' and not v.bar.isVisible()
+    assert repere_texte(preview[0]) in v.compact_work.text()
+    assert v.roadmap_preview.isVisible() and 'Rejouer les tests' in v.roadmap_preview_text.text()
+    assert 'Reprendre' in v.notice_btn.text() and v.notice_btn.isVisible()
+    capture(gui,'reperes-structure-960x640')
+    gui.win.navigate_to('dashboard');d=gui.win.dashboard_view
+    d.update_workspace(data,service.titre,service.overview,service.synthese);gui.app.processEvents()
+    assert d.progress_box.value.text()=='À structurer'
+    assert service.runs.runs()==[] and gui.prompts==[]
+    capture(gui,'reperes-projet-960x640')
+    # A validated route suppresses the preview even if an old cached list exists.
+    approved={**tree,'avancement':{**tree['avancement'],'total':1,
+        'presentation':{**tree['avancement']['presentation'],'total':1}}}
+    v.update_structure(project,approved)
+    assert v.roadmap_preview.isHidden() and not v.roadmap_preview_text.text()
+    # No previously imported roadmap may survive project switch/no data.
+    other=gui.tmp/'autre_projet';other.mkdir();(other/'README.md').write_text('# Autre projet',encoding='utf8')
+    p2=gui.vm.add_project(name='Autre projet',root_path=str(other))
+    other_data=service.workspace(p2.coordination_id,p2.root_path)
+    v.update_structure(p2,other_data['structure']);gui.app.processEvents()
+    assert v.roadmap_preview.isHidden() and not v.roadmap_preview_text.text()
+    assert 'factures' not in v.compact_work.text()
+    d.update_workspace(other_data,service.titre,service.overview,service.synthese)
+    assert d.progress_box.value.text()!='À structurer'

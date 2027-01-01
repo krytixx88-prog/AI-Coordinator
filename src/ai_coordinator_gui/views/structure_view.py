@@ -26,7 +26,7 @@ from ..widgets.disclosure_row import DisclosureRow
 from ..widgets.facts import aide_pedagogique, chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
 from ..workers import TaskWorker
-from .dashboard_view import label, link, manques_texte, travail_texte
+from .dashboard_view import label, link, manques_texte, travail_texte, repere_texte
 from .scoping_view import sans_balises
 
 # Chaque état garde son libellé ; sa teinte et son icône viennent de la règle commune du thème (D66) :
@@ -440,6 +440,11 @@ class StructureView(QWidget):
         card.addWidget(self.pc_diagnostic_row)
         self.coverage_short = label("", "subtitle")
         card.addWidget(self.coverage_short)
+        self.roadmap_preview = DisclosureRow("Repères documentaires à confirmer")
+        self.roadmap_preview_text = label("", "subtitle")
+        self.roadmap_preview.body_layout.addWidget(self.roadmap_preview_text)
+        self.roadmap_preview.hide()
+        card.addWidget(self.roadmap_preview)
         self.analysis = label("", "muted")
         self.proof_details.body_layout.addWidget(self.analysis)
         self.ecarts = DisclosureRow("Incohérences à consolider")
@@ -572,6 +577,8 @@ class StructureView(QWidget):
             widget.setVisible(data is not None)
         self._bottom.setVisible(data is None)
         if data is None:
+            self.roadmap_preview.hide()
+            self.roadmap_preview_text.clear()
             self._nodes = None
             self._known_open = None
             self._notice("Aucun projet actif." if project is None else
@@ -579,7 +586,12 @@ class StructureView(QWidget):
                          "Choisir un projet", lambda: self.navigate_requested.emit("projects"))
             return
         av = data.get("avancement") or {}
-        if kind in PROJECT_PHASE_LABELS and not av.get("total") and project.description:
+        preview = data.get("roadmap_preview") or [] if not av.get("total") else []
+        self.roadmap_preview.setVisible(bool(preview))
+        self.roadmap_preview_text.setText("\n".join(f"{i+1}. {repere_texte(row)}" for i,row in enumerate(preview)))
+        if preview:
+            self.compact_work.setText("Repère documentaire à confirmer : " + repere_texte(preview[0]))
+        elif kind in PROJECT_PHASE_LABELS and not av.get("total") and project.description:
             objective = sans_balises(project.description)
             self.compact_work.setText("Objectif déclaré : " + objective[:240] + ("…" if len(objective) > 240 else ""))
         else:
@@ -610,7 +622,7 @@ class StructureView(QWidget):
             self.bar.setVisible(False)
         else:
             self.progress.setText("Avancement du projet")
-            self.figure.setText("À organiser" if kind in PROJECT_PHASE_LABELS else "Inconnu")
+            self.figure.setText("À structurer" if preview else "À organiser" if kind in PROJECT_PHASE_LABELS else "Inconnu")
             self.bar.setVisible(False)
         settled = sum(node["state"] in RENSEIGNEES for node in data["nodes"])      # par l'état, jamais par la couleur
         seen = [node["state"] for node in data["nodes"]]

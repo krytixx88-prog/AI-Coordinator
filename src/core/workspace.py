@@ -236,6 +236,92 @@ def traces(root, limit=8):
     return found
 
 
+def roadmap_preview(root, found, limit=3):
+    """Literal, bounded next-step excerpts from detected local planning documents.
+
+    This is a preview, not a framing, progress measurement or authorization.
+    No interpretation of completion state. Prefer the explicit task/roadmap
+    files, never follow links, code blocks, archived notes or other paths.
+    """
+    from orchestrator import protected, through_link
+    from ai_coordinator.executor.report import redact_secrets
+
+    root = Path(root).resolve()
+    names = (found or {}).get('route', ())
+    if not isinstance(names, (list, tuple)):
+        return []
+    def plain(text):
+        return ''.join(c for c in unicodedata.normalize('NFD', text.casefold()) if not unicodedata.combining(c))
+    def rank(name):
+        stem = PurePosixPath(name).stem.casefold()
+        return (0 if stem in ('tasks', 'todo') else 1 if stem in ('roadmap','plan') else 2, name.count('/'), name.casefold())
+    heading = re.compile(r'^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$')
+    upcoming = re.compile(r'\b(?:prochain(?:es|s)?\s+(?:etapes?|actions?|chantiers?)|priorites|a faire|reste a faire|next steps|todo)\b')
+    aside = re.compile(r'\b(?:historique|archives?|ancien(?:nes?)?|suspendu(?:es?)?|plus tard)\b')
+    bullet = re.compile(r'^ {0,3}(?:[0-9]+[.)]\s+|[-*+]\s+)(?:\[([ xX])\]\s+)?(.+)')
+    limit = min(3, max(0, limit)) if type(limit) is int else 3
+    if not limit:
+        return []
+    for name in sorted(set(n for n in names if isinstance(n,str)), key=rank)[:12]:
+        ref = PurePosixPath(name)
+        if (ref.is_absolute() or '..' in ref.parts or not ref.parts or '\\' in name or ':' in name
+                or ref.suffix.lower() != '.md' or any(x.startswith('.') or x.lower() in ASIDE for x in ref.parts)
+                or protected(name) or through_link(root,name)):
+            continue
+        path = root.joinpath(*ref.parts)
+        try:
+            if not path.is_file() or not path.resolve().is_relative_to(root):
+                continue
+            with path.open('rb') as f:
+                raw=f.read(65537)
+            if len(raw)>65536:
+                raw=raw[:65536].rsplit(b'\n',1)[0]
+            lines=raw.decode('utf-8-sig',errors='replace').splitlines()
+        except (OSError,ValueError,UnicodeError):
+            continue
+        section, depth, fence, skipped_depth = '', 0, None, 0
+        rows=[]
+        for number,line in enumerate(lines,1):
+            mark=re.match(r'^ {0,3}(`{3,}|~{3,})',line)
+            if mark:
+                token=mark.group(1)
+                if fence is None: fence=token
+                elif token[0]==fence[0] and len(token)>=len(fence): fence=None
+                continue
+            if fence:
+                continue
+            h=heading.match(line)
+            if h:
+                level=len(h.group(1)); title=h.group(2).strip(); key=plain(title)
+                if section and level<=depth:
+                    if rows:return rows
+                    section='';depth=0
+                if skipped_depth and level<=skipped_depth:skipped_depth=0
+                if aside.search(key):skipped_depth=level
+                if not skipped_depth and not section and upcoming.search(key):section=title;depth=level
+                continue
+            if not section or skipped_depth:
+                continue
+            match=bullet.match(line)
+            if match and (match.group(1) or '').casefold()!='x':
+                raw_excerpt=match.group(2).strip()
+                def clean(text):
+                    text=re.sub(r'!?(?:\[([^\]]+)\]\([^)]*\))',r'\1',text)
+                    return redact_secrets(text.replace('**','').replace('`','')).strip()
+                excerpt=clean(raw_excerpt)
+                # Preserve the title and an explicitly written remaining action,
+                # rather than truncating it behind long historical context.
+                title=re.match(r'^\*\*(.*?)\*\*',raw_excerpt)
+                remaining=re.search(r'(?:[.;]\s+)(Restent?\b.*|Critère de (?:sortie|réussite)\b.*)',excerpt,re.I)
+                if len(excerpt)>200 and title and remaining:
+                    excerpt=clean(title.group(1)) + ' — ' + remaining.group(1)
+                if excerpt:
+                    rows.append({'source':name,'line':number,'heading':section,'text':excerpt[:200]+('…' if len(excerpt)>200 else '')})
+                    if len(rows)>=limit:return rows
+        if rows:return rows
+    return []
+
+
 def _cleanup(root):
     from cleanup import scan
 
