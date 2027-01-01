@@ -109,7 +109,7 @@ Une mission par ligne, dans le projet AI Coordinator, chacune livrable et vérif
 
 | Mission | Résultat vérifiable | Après |
 |---|---|---|
-| S1b | un accord couvre les missions « suite » nommées (G1-CHAIN-01) | S1 |
+| S1b (développé le 01/01/2027, prouvé en simulation) | un accord couvre les missions « suite » nommées (G1-CHAIN-01) | S1 |
 | S2a | résultats mesurés par IA et travail : contrôle réussi du premier coup, corrections réussies, durée, consommation si observable, sinon « inconnue » | S1 |
 | S2b | ces résultats départagent des IA équivalentes en compétence et coût, sans exclure ni promouvoir sur peu de cas | S2a |
 | S2c | toutes les ressources accessibles exploitées, découpage adapté, disponibilités actualisées, IA lente relayée (détail ci-dessous) | S2a, prioritaire |
@@ -209,6 +209,10 @@ Une démonstration réussit si les neuf critères sont prouvés ; la reproductib
 ### État au 29 décembre, 1 h
 
 Non démontrée. Constats : la file ne démarrait pas après une mission close (version antérieure), puis le redémarrage mettait en pause les missions en attente (corrigé, non installé) ; le relancement et l'installation ont demandé des gestes du superviseur ; sans Claude ni Codex, la sélection ne trouve personne pour un travail courant ou avancé ; aucune mission livrée sans eux.
+
+### État au 1er janvier 2027
+
+Toujours non démontrée. Deux manques du code la rendaient impossible : une mission coupée par la fermeture attendait un clic, et les missions annoncées ne partaient jamais seules. Corrigés et prouvés en simulation. Objectifs réels, contrôles cachés et relevé automatique prêts : [DEMONSTRATION_AUTONOMIE](DEMONSTRATION_AUTONOMIE.md). Reste l'exécution sur le PC.
 
 ### Anomalies préexistantes, suivies jusqu'à leur résolution
 

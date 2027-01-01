@@ -1,0 +1,149 @@
+"""Relevé Q-A à Q-I d'un objectif enchaîné, lu dans les bases de l'application sans rien y écrire ni appeler d'IA.
+
+    python qualification/demonstration.py "%LOCALAPPDATA%\\AI-Coordinator-GUI"
+
+Chaque critère est « prouvé », « non prouvé » ou « à constater » quand les bases ne suffisent pas. Rien n'est déduit d'une absence.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import sqlite3
+import time
+
+AVANCEES = {'claude', 'codex'}
+CONNUES = AVANCEES | {'antigravity', 'opencode', 'ollama'}      # les adaptateurs réels de l'application
+PROUVE, NON, VOIR = 'prouvé', 'non prouvé', 'à constater'
+INCIDENT = re.compile(r'interrompue|Application rouverte|Relais de|Reprise par|reprise automatique|reprise en \d+ parties|Découpage', re.I)
+GESTE = re.compile(r'par l’utilisateur|À votre demande|^Vous avez|INTÉGR|ajouté au projet|Intégr', re.I)
+
+
+def _lire(path, query, args=()):
+    db = sqlite3.connect(f'file:{Path(path).resolve().as_posix()}?mode=ro', uri=True, timeout=10)
+    try:
+        db.row_factory = sqlite3.Row
+        return [dict(r) for r in db.execute(query, args)]
+    finally:
+        db.close()
+
+
+def _json(value):
+    return json.loads(value) if value else {}
+
+
+def accords(folder):
+    """{accord: missions dans l'ordre}, le plus récent en dernier."""
+    found = {}
+    for run in _lire(Path(folder) / 'missions.db', 'SELECT * FROM runs ORDER BY created_at'):
+        objectif = _json(run['tools']).get('objectif')
+        if objectif:
+            found.setdefault(objectif['accord'], []).append(run | {'objectif': objectif})
+    return found
+
+
+def _controle(run):
+    """Ce qui manque à une mission pour être dite vérifiée, ou ''."""
+    tests, review = _json(run['tests']), _json(run['review'])
+    results = [r for r in tests.get('results', []) if not r.get('tool')]
+    if not results or any(r['status'] != 'passed' or r.get('code') not in (0, None) or r.get('incomplet') for r in results):
+        return 'tests absents, incomplets ou en échec'
+    if tests.get('commit') != run['head_sha'] or review.get('commit') != run['head_sha']:
+        return 'preuves d’une autre version'
+    if review.get('verdict') != 'approved' or any(c['status'] != 'met' for c in review.get('criteria', [])):
+        return 'contrôle non approuvé ou critère non validé'
+    return '' if review.get('independent') else 'contrôle par l’IA qui a écrit'
+
+
+def releve(folder, accord=None):
+    folder = Path(folder)
+    tous = accords(folder)
+    if not tous:
+        raise ValueError('Aucun objectif enchaîné dans ces données.')
+    accord = accord or list(tous)[-1]
+    if accord not in tous:
+        raise ValueError('Accord inconnu.')
+    runs = tous[accord]
+    ids = [r['id'] for r in runs]
+    marks = ','.join('?' * len(ids))
+    base = folder / 'missions.db'
+    calls = _lire(base, f'SELECT * FROM calls WHERE run_id IN ({marks}) ORDER BY id', ids)
+    events = _lire(base, f'SELECT * FROM events WHERE run_id IN ({marks}) ORDER BY id', ids)
+    steps = _lire(base, f"SELECT * FROM steps WHERE run_id IN ({marks}) AND kind='development' ORDER BY id", ids)
+    cadrages = [r['framing_id'] for r in runs]
+    marks = ','.join('?' * len(cadrages))
+    payes = _lire(base, f'SELECT * FROM framing_calls WHERE framing_id IN ({marks}) ORDER BY id', cadrages)
+    decisions = {d['framing_id']: d['reason'] for d in _lire(
+        folder / 'coordinator.db', f'SELECT framing_id,reason FROM framing_decisions WHERE framing_id IN ({marks})', cadrages)}
+    agents = {c['agent'] for c in calls + payes}
+    livrees = [r for r in runs if r['state'] == 'delivered']
+    complet = len(livrees) == len(runs) == runs[0]['objectif']['total']
+    seules = [r for r in runs[1:] if decisions.get(r['framing_id'], '').startswith('Couvert par votre accord')]
+    rouvertes = [e for e in events if e['message'].startswith('Application rouverte')]
+    criteres = {}
+
+    def dire(cle, etat, preuve):
+        criteres[cle] = (etat, preuve)
+    dire('Q-A', PROUVE if complet and len(seules) == len(runs) - 1 else NON,
+         f'{len(runs) - len(seules)} confirmation(s) pour {len(runs)} mission(s) sur {runs[0]["objectif"]["total"]} prévues')
+    rangs = [r['objectif']['rang'] for r in runs]
+    dire('Q-B', PROUVE if len(runs) > 1 and rangs == list(range(1, len(runs) + 1)) else NON,
+         ' ; '.join(f'{n}. {r["title"]} ({sum(s["run_id"] == r["id"] for s in steps)} étape(s))' for n, r in zip(rangs, runs)))
+    dire('Q-C', PROUVE if seules and rouvertes else NON,
+         f'{len(seules)} départ(s) sans geste, {len(rouvertes)} reprise(s) après réouverture')
+    relais = []
+    for step in dict.fromkeys(c['step_id'] for c in calls):
+        suite = [c for c in calls if c['step_id'] == step]
+        relais += [f'{a["agent"]} ({a["outcome"]}) puis {b["agent"]}' for a, b in zip(suite, suite[1:])
+                   if a['outcome'] != 'ok' and b['agent'] != a['agent'] and b['outcome'] == 'ok']
+    dire('Q-D', PROUVE if relais else NON, ' ; '.join(relais) or 'aucun relais après un échec, un quota ou une panne')
+    sans = [r['title'] for r in livrees if not AVANCEES & {
+        c['agent'] for c in [c for c in calls if c['run_id'] == r['id']] + [c for c in payes if c['framing_id'] == r['framing_id']]}]
+    dire('Q-E', PROUVE if sans else NON, 'Sans Claude ni Codex, cadrage compris : ' + (' ; '.join(sans) or 'aucune mission livrée'))
+    incidents = [e for e in events if INCIDENT.search(e['message'])]
+    corriges = sum(r['corrections'] or 0 for r in livrees)
+    touchees = {e['run_id'] for e in incidents} & {r['id'] for r in livrees}
+    dire('Q-F', PROUVE if touchees or corriges else NON, f'{len(incidents)} incident(s) au journal, {corriges} correction(s), '
+         f'{len(touchees)} mission(s) touchée(s) puis livrée(s)')
+    manques = [f'{r["title"]} : {m}' for r in runs if (m := _controle(r))]
+    dire('Q-G', NON if manques else PROUVE, ' ; '.join(manques) or 'tests et contrôle indépendant réussis sur chaque version livrée')
+    gestes = [e for e in events if GESTE.search(e['message'])]
+    dire('Q-H', VOIR, f'{len(gestes)} geste(s) au journal. Les autres gestes se notent à la main, avec leur raison')
+    depense = sum(r['spent'] or 0 for r in runs) + sum(c.get('cost') or 0 for c in payes)
+    inconnus = sorted({n for r in runs for n in (r['spent_unknown'] or '').split(', ') if n})
+    dire('Q-I', NON if depense else VOIR if inconnus else PROUVE,
+         f'{depense:.2f} € relevé' + (f', inconnu pour {", ".join(inconnus)}' if inconnus else ''))
+    return {'accord': accord, 'demande': runs[0]['objectif']['demande'], 'reel': bool(agents) and agents <= CONNUES,
+            'agents': sorted(agents), 'criteres': criteres, 'missions': runs, 'gestes': gestes, 'incidents': incidents,
+            'duree_s': sum(r['active_s'] or 0 for r in runs),
+            'jetons': {'lus': sum(c['tokens_in'] or 0 for c in calls + payes), 'produits': sum(c['tokens_out'] or 0 for c in calls + payes),
+                       'appels': len(calls) + len(payes), 'sans_mesure': sum(c['tokens_in'] is None for c in calls + payes)}}
+
+
+def texte(r):
+    heure = lambda at: time.strftime('%d/%m/%Y %H:%M:%S', time.localtime(at))
+    cellule = lambda s: ' '.join(str(s).split()).replace('|', '/')
+    lignes = [f'# Démonstration {r["accord"][:8]}', '',
+              'IA réelles : ' + ', '.join(r['agents']) if r['reel'] else 'SIMULATION ou IA inconnue, ne vaut pas preuve réelle : ' + ', '.join(r['agents']),
+              '', '> ' + r['demande'].replace('\n', '\n> '), '', '| Critère | État | Relevé |', '|---|---|---|']
+    lignes += [f'| {c} | {etat} | {cellule(preuve)} |' for c, (etat, preuve) in r['criteres'].items()]
+    lignes += ['', '| Mission | Créée | État | Travail |', '|---|---|---|---|']
+    lignes += [f'| {cellule(m["title"])} | {heure(m["created_at"])} | {m["state"]} | {m["active_s"] / 60:.1f} min |' for m in r['missions']]
+    j = r['jetons']
+    lignes += ['', f'Travail : {r["duree_s"] / 60:.1f} min. Appels : {j["appels"]}, dont {j["sans_mesure"]} sans mesure de jetons. '
+               f'Jetons : {j["lus"]} lus, {j["produits"]} produits.']
+    for titre, rows in (('Incidents', r['incidents']), ('Gestes au journal', r['gestes'])):
+        lignes += ['', f'## {titre}', ''] + ([f'- {heure(e["at"])} : {cellule(e["message"])[:300]}' for e in rows] or ['- aucun relevé'])
+    return '\n'.join(lignes) + '\n'
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('donnees', type=Path, help='dossier de données de l’application')
+    parser.add_argument('--accord', help='cadrage qui a donné l’accord ; le plus récent sinon')
+    parser.add_argument('--sortie', type=Path)
+    a = parser.parse_args()
+    rendu = texte(releve(a.donnees, a.accord))
+    if a.sortie:
+        a.sortie.write_text(rendu, encoding='utf-8')
+    else:
+        print(rendu)
