@@ -63,7 +63,8 @@ def test_health_row_est_raccorde_dans_dashboard_view():
     app = QApplication.instance() or QApplication([])
     dash = DashboardView()
     assert isinstance(dash.health_row, HealthRow)
-    assert "health_row" in dash.ORDERS["calme"]
+    assert all("health_box" in order for order in dash.ORDERS.values())
+    assert dash.health_box.isAncestorOf(dash.health_row) and not dash.health_box.isAncestorOf(dash.actions_box)
     called = []
     dash.cleanup_requested.connect(lambda: called.append("cleanup"))
     dash.health_row.action_requested.emit("nettoyage local")
@@ -179,7 +180,7 @@ def test_project_pilotage_groups_real_indicators_and_preserves_unknown_progress(
     assert dashboard.pilotage_box.isAncestorOf(dashboard.blockers_row)
     assert dashboard.progress_box.value.text() == 'Inconnu'
     assert dashboard.progress_box.bar.isHidden()
-    assert dashboard._order.index('actions_box') < dashboard._order.index('health_row')
+    assert dashboard._order.index('pilotage_box') < dashboard._order.index('health_box') < dashboard._order.index('actions_box')
 
     av = {'projet_pct': 100, 'pct_affiche': None, 'total': 3, 'prouvees': 1, 'historiques': 2}
     dashboard.update_workspace(_workspace_data(av=av, coverage='incomplete'))
@@ -253,11 +254,39 @@ def test_project_pilotage_exposes_exact_verification_summary_without_inventing_p
                 'results': [{'command': 'pytest', 'status': 'passed', 'code': 0}]}}
     data['base']['qualite'] = check_finding(check)
     dashboard.update_workspace(data)
-    assert dashboard.pilotage_box.isAncestorOf(dashboard.quality_summary)
+    assert dashboard.health_box.isAncestorOf(dashboard.quality_summary)
     assert '1/1' in dashboard.quality_summary.text() and 'aaaaaaaaaaaa' in dashboard.quality_summary.text()
-    assert dashboard.action_buttons['tests']._st == 'ok'
-    assert dashboard.action_buttons['code']._st != 'ok'
+    assert dashboard.health_tiles['tests'].state == 'ok' and dashboard.health_tiles['tests'].word.text() == 'Vérifié'
+    assert all(tile.state != 'ok' for key, tile in dashboard.health_tiles.items() if key != 'tests')
+    assert all(button._st != 'ok' for button in dashboard.action_buttons.values())      # un outil n'est pas une preuve
     data['partial'] = True
     dashboard.update_workspace(data)
     assert 'lecture' in dashboard.quality_summary.text().lower()
-    assert dashboard.action_buttons['tests']._st != 'ok'
+    assert dashboard.health_tiles['tests'].state != 'ok'
+
+
+def test_sante_sans_controle_reste_grise_et_s_adapte_au_type_de_projet(dashboard, tmp_path):
+    from types import SimpleNamespace
+    dashboard.update_home(_dashboard_home('a', tmp_path))
+    dashboard.update_workspace(_workspace_data())
+    for key, tile in dashboard.health_tiles.items():
+        assert tile.state in ('neutral', 'warning', 'alert'), key      # jamais vert sans contrôle
+    assert dashboard.health_tiles['tests'].word.text() == 'Non vérifié'
+    found = dict(dashboard._cursors, documentation={'state': 'warning', 'detail': 'Couverture documentaire non mesurée', 'context': ''})
+    import health
+    original = health.project_cursors
+    health.project_cursors = lambda *a: found
+    try:
+        dashboard._apply_cursors()
+    finally:
+        health.project_cursors = original
+    assert dashboard.health_tiles['documentation'].word.text() == 'Non vérifié'
+    assert dashboard.software_row.isHidden()
+    home = _dashboard_home('b', tmp_path)
+    home.snapshot.project = SimpleNamespace(**vars(home.snapshot.project) | {'kind': 'operation', 'project_id': 'b'})
+    dashboard.update_home(home)
+    dashboard.update_workspace(_workspace_data())
+    assert [key for key, tile in dashboard.health_tiles.items() if not tile.isHidden()] == ['documentation']
+    assert not dashboard.software_row.isHidden() and not dashboard.software_row.is_expanded()
+    assert dashboard.software_row.isAncestorOf(dashboard.action_buttons['code'])
+    assert not dashboard.software_row.isAncestorOf(dashboard.action_buttons['audit'])

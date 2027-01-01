@@ -122,7 +122,7 @@ class MainWindow(QMainWindow):
         for page in self._pages.values():
             self.stack.addWidget(page)
 
-        for view in (self.dashboard_view, self.structure_view, self.settings_view):
+        for view in (self.dashboard_view, self.structure_view):
             view.navigate_requested.connect(self._open_page)
         self.dashboard_view.suggestion_triggered.connect(self._on_suggestion_triggered)
         self.dashboard_view.request_submitted.connect(self._submit)
@@ -131,10 +131,7 @@ class MainWindow(QMainWindow):
             view.add_requested.connect(self._add_project)
         self.projects_view.project_opened.connect(self._open_project)
         self.catalog_view.request_prepared.connect(self._prepare_text)
-        self.catalog_view.pc_diagnostic_requested.connect(lambda: self._open_pc_diagnostic(False))
-        self.dashboard_view.pc_diagnostic_requested.connect(lambda: self._open_pc_diagnostic(True))
-        self.structure_view.pc_diagnostic_requested.connect(lambda: self._open_pc_diagnostic(True))
-        self.dashboard_view.action_prepared.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=False))
+        self.dashboard_view.pc_diagnostic_requested.connect(self._open_pc_diagnostic)
         # Les cartes Projet ouvrent des outils opérationnels. Dans Structure,
         # une action contextualisée prépare une demande modifiable de développement.
         self.dashboard_view.action_requested.connect(lambda aid, idea='': self._prepare_action(aid, idea, auto_launch=True))
@@ -348,15 +345,15 @@ class MainWindow(QMainWindow):
                     "il ne fait plus partie des constats répétés retenus")
         return f"Retrait annulé, mais ce constat n'est pas transmis pour l'instant : {pourquoi}."
 
-    def _open_pc_diagnostic(self, project_scope: bool) -> None:
-        project = self._vm.get_active_project() if project_scope else None
-        if project_scope and (project is None or getattr(project, "kind", "unspecified") != "operation"):
+    def _open_pc_diagnostic(self) -> None:
+        """Diagnostic en lecture seule, rattaché à une opération réelle : ce n'est ni un outil général ni une mission."""
+        project = self._vm.get_active_project()
+        if project is None or getattr(project, "kind", "unspecified") != "operation":
             return
-        from pc_diagnostic import project_scope as scope_for
-        scope = scope_for(project.project_id, project.root_path) if project else "global"
-        PCDiagnosticDialog(scope, project.name if project else "", project.root_path if project else "", self).exec()
-        if project_scope:
-            self._reread(quiet=True)
+        from pc_diagnostic import project_scope
+
+        PCDiagnosticDialog(project_scope(project.project_id, project.root_path), project.name, project.root_path, self).exec()
+        self._reread(quiet=True)
 
     def _open_cleanup(self) -> None:
         if not self._lifecycle_allows_work():

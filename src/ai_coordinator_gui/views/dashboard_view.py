@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
@@ -24,7 +23,7 @@ from ..models import PROJECT_KINDS, PROJECT_PHASE_LABELS, ProjectHomeSummary, no
 from ..theme import PALETTE, presentation, sens_situation
 from ..widgets.action_card import ActionCard, CardGrid
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.health_row import HealthRow
+from ..widgets.health_row import TITRE as ANALYSE, HealthRow, HealthTile
 from pathlib import Path
 from ..workers import TaskRunner
 from ..widgets.facts import TEINTES, longueur, poser_etat
@@ -41,6 +40,10 @@ HINTS = {
     "nettoyage": "Doublons et résidus",
     "outils": "Solutions pertinentes",
 }
+# Les domaines dont un constat existe déjà ; un outil rapide n'est pas une preuve de santé.
+SANTE = {"tests": "Tests", "documentation": "Documentation", "audit": "Fondations", "depot": "Dépôt", "nettoyage": "Stockage"}
+LOGICIEL = ("code", "tests", "depot")      # sans objet tant que le résultat attendu n'est pas un logiciel
+NON_MESURE = "Couverture documentaire non mesurée"      # health.project_cursors : une absence de mesure, pas une alerte
 
 
 def label(text: str = "", role: str = "", *, wrap: bool = True) -> QLabel:
@@ -174,7 +177,6 @@ class DashboardView(QWidget):
     request_submitted = Signal(str)
     draft_changed = Signal(str, str)
     action_requested = Signal(str, str)
-    action_prepared = Signal(str, str)
     mission_requested = Signal(str)
     tools_requested = Signal()
     cleanup_requested = Signal()
@@ -347,47 +349,35 @@ class DashboardView(QWidget):
         self.intent_input.textChanged.connect(self._lire_politique)
         self.politique.choisie.connect(self._lire_politique)
 
-        # Huit compétences : voie directe ou préparation modifiable, explicitement choisies.
+        # Huit outils, sans couleur d'état : la santé se lit dans son propre cadre.
         from workspace import ACTIONS
 
         self.actions_box = QWidget()
         actions = QVBoxLayout(self.actions_box)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(8)
-        self.actions_heading = label("Outils rapides du projet", "sectionTitle")
-        actions.addWidget(self.actions_heading)
-        self.pc_diagnostic_btn = QPushButton("Diagnostic de ce PC (lecture seule)")
-        self.pc_diagnostic_btn.setObjectName("SoftButton")
-        self.pc_diagnostic_btn.clicked.connect(self.pc_diagnostic_requested.emit)
-        self.pc_diagnostic_btn.hide()
-        actions.addWidget(self.pc_diagnostic_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        actions.addWidget(label("Chaque carte ouvre un outil dédié et son résultat, sans créer de mission. "
-                                "Pour demander une évolution du projet, choisissez Préparer sans lancer.", "subtitle"))
+        self.actions_heading = label("Outils rapides", "sectionTitle")
+        self.tools_btn = link()
+        self.tools_btn.clicked.connect(self.tools_requested)
+        heading = QHBoxLayout()
+        heading.addWidget(self.actions_heading, 1)
+        heading.addWidget(self.tools_btn)
+        actions.addLayout(heading)
         self.action_buttons: dict[str, ActionCard] = {}
-        self.prepare_buttons: dict[str, QPushButton] = {}
         for action in ACTIONS:
             button = ActionCard("recherche" if action.id == "outils" else action.id, action.label, HINTS[action.id])
-            button.setToolTip("Ouvre l'outil opérationnel pour le projet sélectionné, sans lancer de mission.")
-            prepare = QAction("Préparer sans lancer", button)
-            prepare.triggered.connect(lambda _checked=False, key=action.id: self.action_prepared.emit(
-                key, getattr(self, "_cursors", {}).get(key, {}).get("context", "")))
-            button.addAction(prepare)
-            button.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+            button.setToolTip("Ouvre l'outil et son résultat, sans lancer de mission.")
             button.clicked.connect(lambda _checked=False, key=action.id: self._trigger_smart_action(key))
             self.action_buttons[action.id] = button
-            alternative = link("Préparer sans lancer")
-            alternative.setAccessibleName(f"Préparer sans lancer : {action.label}")
-            alternative.clicked.connect(prepare.trigger)
-            self.prepare_buttons[action.id] = alternative
-        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=((880, 4), (440, 2), (0, 1)))
+        steps = ((880, 4), (440, 2), (0, 1))
+        self.actions_grid = CardGrid(list(self.action_buttons.values()), steps=steps)
         actions.addWidget(self.actions_grid)
-        # Le choix d'une vraie intervention reste accessible, sans huit liens répétitifs sous les cartes.
-        self.preparation = DisclosureRow("Préparer une mission à partir d'un outil")
-        for action in ACTIONS:
-            button = self.prepare_buttons[action.id]
-            button.setText(f"Préparer : {action.label}")
-            self.preparation.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
-        actions.addWidget(self.preparation)
+        # Un projet non logiciel peut contenir du code : ces outils restent à un clic, sans passer devant les autres.
+        self.software_row = DisclosureRow("Outils pour logiciel", show_top_hairline=False)
+        self.software_grid = CardGrid([], steps=steps)
+        self.software_row.body_layout.addWidget(self.software_grid)
+        self.software_row.hide()
+        actions.addWidget(self.software_row)
         body.addWidget(self.actions_box)
 
         self.mission_box, self.progress_box = Progress("missions"), Progress("structure")
@@ -412,16 +402,7 @@ class DashboardView(QWidget):
         self.health_row.action_requested.connect(self._on_health_action)
         body.addWidget(self.about_row)
         body.addWidget(self.base_row)
-        body.addWidget(self.health_row)
 
-        self.related = QWidget()
-        related = QHBoxLayout(self.related)
-        related.setContentsMargins(0, 0, 0, 0)
-        related.setSpacing(24)
-        self.tools_btn = link()
-        self.tools_btn.clicked.connect(self.tools_requested)
-        related.addWidget(self.tools_btn)
-        related.addStretch()
         # Une seule synthèse de pilotage au-dessus de la demande, alimentée par les mêmes registres.
         self.pilotage_box = QFrame()
         self.pilotage_box.setObjectName("Card")
@@ -429,7 +410,7 @@ class DashboardView(QWidget):
         self._pilotage.setContentsMargins(12, 12, 12, 12)
         self._pilotage.setSpacing(8)
         pilot_title = QHBoxLayout()
-        pilot_title.addWidget(label("Pilotage du projet", "sectionTitle"), 1)
+        pilot_title.addWidget(label("Où en est le projet", "sectionTitle"), 1)
         self._pilotage.addLayout(pilot_title)
         self.mission_summary = label("", "subtitle")
         self.all_missions_btn = link("Toutes les missions")
@@ -457,11 +438,21 @@ class DashboardView(QWidget):
         for widget in (self.progress_box, self.mission_box):
             body.removeWidget(widget)
             self._details_layout.addWidget(widget, 1)
-        for widget in (self.blockers_row, self.point, self.mission_summary_row, self.related):
+        for widget in (self.blockers_row, self.point, self.mission_summary_row):
             body.removeWidget(widget)
             self._pilotage.addWidget(widget)
         self._pilotage.addWidget(self.pilotage_details)
-        self._pilotage.addWidget(self.quality_row)
+        # La santé : un repère par domaine, puis les mesures et l'analyse qui les justifient.
+        self.health_box = QFrame()
+        self.health_box.setObjectName("Card")
+        sante = QVBoxLayout(self.health_box)
+        sante.setContentsMargins(12, 12, 12, 12)
+        sante.setSpacing(8)
+        sante.addWidget(label("Santé du projet", "sectionTitle"))
+        self.health_tiles = {key: HealthTile(name) for key, name in SANTE.items()}
+        self.health_grid = CardGrid(list(self.health_tiles.values()), steps=((800, 5), (480, 3), (0, 2)))
+        sante.addWidget(self.health_grid)
+        sante.addWidget(self.quality_row)
         self.pc_summary_row = QWidget()
         pc_summary = QHBoxLayout(self.pc_summary_row)
         pc_summary.setContentsMargins(0, 0, 0, 0)
@@ -471,16 +462,18 @@ class DashboardView(QWidget):
         self.pc_summary_link.clicked.connect(self.pc_diagnostic_requested.emit)
         pc_summary.addWidget(self.pc_summary_link, 0, Qt.AlignmentFlag.AlignTop)
         self.pc_summary_row.hide()
-        self._pilotage.addWidget(self.pc_summary_row)
+        sante.addWidget(self.pc_summary_row)
+        sante.addWidget(self.health_row)
         body.insertWidget(1, self.pilotage_box)
+        body.addWidget(self.health_box)
         self._body, self._order = body, ()
         self._pilotage_order = ()
 
     # Ce qui compte d'abord, selon la situation réelle ; les mêmes blocs, jamais de nouveaux.
     ORDERS = {
-        "mission": ("request_card", "pilotage_box", "intent_card", "actions_box", "health_row", "about_row", "base_row"),
-        "nouveau": ("request_card", "pilotage_box", "intent_card", "actions_box", "base_row", "about_row", "health_row"),
-        "calme": ("request_card", "pilotage_box", "intent_card", "actions_box", "about_row", "base_row", "health_row")}
+        "mission": ("request_card", "pilotage_box", "intent_card", "health_box", "actions_box", "about_row", "base_row"),
+        "nouveau": ("request_card", "pilotage_box", "intent_card", "health_box", "actions_box", "base_row", "about_row"),
+        "calme": ("request_card", "pilotage_box", "intent_card", "health_box", "actions_box", "about_row", "base_row")}
 
     def _arrange(self, situation: str) -> None:
         order = self.ORDERS[situation]
@@ -491,7 +484,7 @@ class DashboardView(QWidget):
                 self._body.removeWidget(widget)
                 self._body.insertWidget(index, widget)
         # Interventions et mission active d'abord. En période calme, l'avancement est la référence.
-        inner = ("point", "blockers_row", "mission_summary_row", "pilotage_details", "quality_row", "related")
+        inner = ("point", "blockers_row", "pilotage_details", "mission_summary_row")
         if inner != self._pilotage_order:
             for index, name in enumerate(inner, 1):
                 widget = getattr(self, name)
@@ -587,7 +580,6 @@ class DashboardView(QWidget):
             self.objective.setText("Ajoutez un projet pour commencer. Rien n'est modifié dans vos dossiers.")
             return
         project = snap.project
-        self.pc_diagnostic_btn.setVisible(getattr(project, "kind", "unspecified") == "operation")
         self._description = project.description
         self._project_kind = normalize_project_kind(getattr(project, "kind", "unspecified"))
         self._lifecycle_state = getattr(project, "lifecycle_state", "active")
@@ -630,11 +622,9 @@ class DashboardView(QWidget):
         """Avancement, mission et outils, lus dans les registres réels."""
         from .missions_view import ACTIVE
 
-        for widget in (self.actions_box, self.related, self.actions_shortcut):
+        for widget in (self.actions_box, self.health_box, self.actions_shortcut):
             widget.setVisible(data is not None)
         if data is None:
-            self.pc_summary_row.hide()
-            self.quality_row.show()
             self._point_is_priority = False
             self.objective.setText(self._description or "Objectif non défini.")
             self.progress_box.show_state("Avancement du projet", None, "Référentiel non disponible.", "Voir la structure")
@@ -649,7 +639,7 @@ class DashboardView(QWidget):
             self.all_missions_btn.setEnabled(False)
             self.all_missions_btn.hide()
             self._run_id = ""
-            for row in (self.about_row, self.base_row, self.health_row):
+            for row in (self.about_row, self.base_row):
                 row.hide()
             return
         tree, runs = data["structure"], data["runs"]
@@ -658,9 +648,11 @@ class DashboardView(QWidget):
         pc_status = pc_info.get("text", "")
         is_operation = getattr(self, "_project_kind", "unspecified") == "operation"
         self.pc_summary_row.setVisible(is_operation)
+        self.pc_summary_link.setText("Voir le diagnostic" if pc_info.get("available") else "Ouvrir le diagnostic")
+        # La prochaine action propose déjà ce diagnostic : pas de second lien.
+        self.pc_summary_link.setVisible(not (tree["empty"] and pc_info.get("available")))
         self.quality_row.setVisible(not is_operation)
         self.pc_summary_text.setText(pc_status or "Diagnostic PC : aucune mesure encore connue.")
-        self.pc_diagnostic_btn.setToolTip(pc_status or "Diagnostic du PC entier, en lecture seule.")
         self.objective.setText(sans_balises(tree["vision"] or "") or sans_balises(self._description or "")
                                or ("Objectif pas encore repris des documents du projet." if tree["found"] else
                                    "Objectif non défini : il s'établit avec les fondations du projet."))
@@ -685,19 +677,18 @@ class DashboardView(QWidget):
         if visible.get("projet_pct") is not None:
             heading = "Avancement recensé du projet" if montre is not None else "Étapes répertoriées"
             detail = travail_texte(av)
-            if visible.get("total"):
-                detail += f"\n{visible['prouvees']} sur {visible['total']} étapes prouvées par une mission."
+            if visible.get("total") and not visible["prouvees"]:
+                detail += "\nAucune étape prouvée par une mission."
             if manques:
-                detail += "\nPérimètre incomplet : seules les étapes connues sont affichées, pas de pourcentage global."
-            self.progress_box.show_state(heading, montre, detail, "Voir la structure",
-                                         famille="warning" if tree.get("couverture") == "incomplete" else "")
+                detail += "\nPérimètre incomplet : pas de pourcentage global."
+            self.progress_box.show_state(heading, montre, detail, "Voir la structure", famille="neutral")
             if montre is None:
                 self.progress_box.value.setText(f"{av['total']} étapes connues")
         else:
             preview = tree.get("roadmap_preview") or []
             detail = ("Repère documentaire à confirmer : " + repere_texte(preview[0]) if preview
                       else "Aucune feuille de route validée ou périmètre mesurable.")
-            self.progress_box.show_state("Avancement du projet", None, detail, "Voir la structure")
+            self.progress_box.show_state("Avancement du projet", None, detail, "Voir la structure", famille="neutral")
             self.progress_box.value.setText("À structurer" if preview else "À organiser" if non_software else "Inconnu")
 
         # Présence Git déjà mesurée dans Structure, pas de deuxième lecture ni d'indicateur inventé.
@@ -722,6 +713,8 @@ class DashboardView(QWidget):
             if count]
         self.mission_summary.setText("Missions : " + " · ".join(parts) if parts else
                                      "Aucune mission en attente d’action." if runs else "Aucune mission enregistrée pour ce projet.")
+        # Une seule mission à suivre : sa fiche, juste au-dessus, le dit déjà.
+        self.mission_summary.setVisible(len(active) + len(pending) + len(unknown) != 1)
         self.all_missions_btn.setEnabled(bool(runs))
         self.all_missions_btn.setVisible(bool(runs))
         self.mission_summary_row.setVisible(bool(runs))
@@ -782,9 +775,6 @@ class DashboardView(QWidget):
         if getattr(self, "_lifecycle_state", "active") == "completed" and not active:
             self._point("Projet déclaré terminé. Les acquis et réserves précédents restent consultables.",
                         "Archiver ou rouvrir", lambda: self.navigate_requested.emit("projects"))
-            self.preparation.hide()
-        else:
-            self.preparation.show()
         run = run or (pending[0] if pending else unknown[0] if unknown else runs[0] if runs else None)
         self.mission_box.setVisible(run is not None)
         if run is None:
@@ -796,7 +786,8 @@ class DashboardView(QWidget):
             cadre, state, sens = cadre_mission(run, now)      # le même mot et le même sens que Structure et Missions
             fin = verdict(view["run"]) if verdict else None      # la même conclusion que dans Missions, jamais une autre couleur
             if fin:
-                state = fin["titre"]
+                from .missions_view import livraison
+                state = livraison(view["run"], fin)[1] or fin["titre"]
             if run in pending:
                 cadre = "Livraison à intégrer"
             elif run in unknown:
@@ -812,12 +803,13 @@ class DashboardView(QWidget):
                 cadre, valeur,
                 f"{title(run)}{etat_detail}" + (f"\n{now['title']}" + (f" : {now['lines'][0]}" if now["live"] and now["lines"] else "")
                                                        if now["title"] and now["title"] != state else "") + perimetre, "Ouvrir la mission", now["live"],
-                TEINTES[fin["ton"]][1] if fin else presentation(sens)[2])
+                # Le point à traiter porte déjà l'alerte : la fiche ne se colore que pour un défaut ou un travail en cours.
+                ("danger" if fin["ton"] == "status_alert" else "neutral") if fin else presentation(sens)[2])
 
         from health import CRITICAL, FINE, PARTIAL, STALE
         quality = {} if data.get("partial") else base.get("qualite") or {}
         q_state = quality.get("etat")
-        self.quality_summary.setText(("Contrôles directs du dossier : " if non_software else "Vérifications directes du projet : " ) + ("lecture en cours…" if data.get("partial") else
+        self.quality_summary.setText(("Contrôles directs du dossier : " if non_software else "Vérifications directes du projet : ") + ("lecture en cours…" if data.get("partial") else
                                      quality.get("texte") or "aucune mesure enregistrée."))
         tone = "status_ok" if q_state == FINE else "status_alert" if q_state == CRITICAL else "status_wait" if q_state in (STALE, PARTIAL) else "text_muted"
         self.quality_summary.setStyleSheet(f"color: {PALETTE[tone]};")
@@ -941,7 +933,7 @@ class DashboardView(QWidget):
         stopping = busy and self._health_stop is None
         self.health_row.go_btn.setEnabled(not stopping)
         if stopping:
-            self.health_row.set_title("Santé du projet", meta="arrêt de l’analyse précédente…",
+            self.health_row.set_title(ANALYSE, meta="arrêt de l’analyse précédente…",
                                       meta_color=PALETTE["text_muted"])
         elif not busy and self._health_stop is None:
             self.health_row.set_running(False)
@@ -956,7 +948,7 @@ class DashboardView(QWidget):
         if self._health_runner.busy():
             return
         if not scope or not path_text or not Path(path_text).is_dir():
-            self.health_row.set_title("Santé du projet", meta="dossier du projet introuvable", meta_color=PALETTE["status_alert"])
+            self.health_row.set_title(ANALYSE, meta="dossier du projet introuvable", meta_color=PALETTE["status_alert"])
             return
         generation = self._health_generation
         stop_ev = threading.Event()
@@ -975,7 +967,7 @@ class DashboardView(QWidget):
                 return
             self._health_stop = None
             self.health_row.set_running(False)
-            self.health_row.set_title("Santé du projet", meta=f"erreur : {err}", meta_color=PALETTE["status_alert"])
+            self.health_row.set_title(ANALYSE, meta=f"erreur : {err}", meta_color=PALETTE["status_alert"])
 
         def done(found: object) -> None:
             if not current():
@@ -1034,16 +1026,18 @@ class DashboardView(QWidget):
             getattr(self, "_last_tools_err", ""),
         )
         self._cursors = c
-        for k, b in self.action_buttons.items():
-            if k in c:
-                b.set_status(c[k]["state"], c[k]["detail"])
-        rank = {"alert": 0, "warning": 1, "neutral": 2, "ok": 3}
         non_software = getattr(self, "_project_kind", "unspecified") in PROJECT_PHASE_LABELS
-        if non_software:
-            # Le code et Git restent accessibles pour un projet mixte, mais ne sont pas un prérequis du résultat.
-            for key in ("code", "depot", "tests"):
-                self.action_buttons[key].set_status("neutral", "Facultatif, selon le contenu du dossier")
-        ordered = sorted(self.action_buttons.items(), key=lambda kv: (
-            non_software and kv[0] in ("code", "depot", "tests"), rank.get(c.get(kv[0], {}).get("state", "neutral"), 2)))
-        if hasattr(self.actions_grid, "set_cards"):
-            self.actions_grid.set_cards([btn for _, btn in ordered])
+        # Sur un résultat non logiciel, l'absence de tests ou de dépôt n'est pas un constat à afficher.
+        suivis = [key for key in self.health_tiles if not non_software or key == "documentation"]
+        for key, tile in self.health_tiles.items():
+            tile.setVisible(key in suivis)
+            etat, detail = c[key]["state"], c[key]["detail"]
+            if detail == NON_MESURE:
+                etat = "neutral"
+            # Sans constat, le moteur ne donne que la description du domaine : elle n'apprend rien sur son état.
+            tile.show_state(etat, "" if etat == "neutral" and detail in HINTS.values() else detail)
+        self.health_grid.set_cards([self.health_tiles[key] for key in suivis])
+        annexes = LOGICIEL if non_software else ()
+        self.software_grid.set_cards([b for k, b in self.action_buttons.items() if k in annexes])
+        self.actions_grid.set_cards([b for k, b in self.action_buttons.items() if k not in annexes])
+        self.software_row.setVisible(non_software)

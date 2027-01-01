@@ -133,7 +133,7 @@ def test_settings_groups_functions_and_exposes_effective_mxc_state(app, tmp_path
     page = _styled(SettingsView(vm))
     try:
         labels = {l.text() for l in page.findChildren(QLabel)}
-        assert {'Automatisation', 'Sécurité', 'Données', 'Maintenance avancée'}.issubset(labels)
+        assert {'Protection du PC', 'Sauvegarde et maintenance'}.issubset(labels)
         assert not page.enclosure.is_expanded()
         assert 'Désactivée' in page.enclosure.meta_label.text()
         assert 'activation' in page.enclosure.meta_label.text().lower()
@@ -172,22 +172,46 @@ def test_catalog_sheet_replaces_the_cards_and_keeps_its_blocks_apart_at_minimum_
         case.doCleanups()
 
 
-def test_structure_help_uses_correct_french_and_is_repliable(app):
+def test_structure_has_no_teaching_frame_nor_health_indicator(app):
     from ai_coordinator_gui.views.structure_view import StructureView
     from ai_coordinator_gui.widgets.facts import AidePedagogique
+    from ai_coordinator_gui.widgets.health_row import HealthRow, HealthTile
     page = _styled(StructureView())
     try:
-        help_box = page.findChild(AidePedagogique)
-        assert help_box is not None
-        assert 'déclaré' in help_box.body.text() and 'prouvé' in help_box.body.text()
-        assert '?' not in help_box.body.text()
-        # At small height this help is intentionally collapsed by default;
-        # verify both accessible transitions, not only the old initial state.
-        assert not help_box.is_expanded()
-        help_box.toggle_btn.click()
-        assert help_box.is_expanded()
-        help_box.toggle_btn.click()
-        assert not help_box.is_expanded()
+        for kind in (AidePedagogique, HealthRow, HealthTile):
+            assert page.findChild(kind) is None
     finally:
         page.deleteLater()
         app.processEvents()
+
+
+def test_import_shows_back_only_after_the_choice_page(app):
+    from test_gui_coordination import CoordinationGuiTests
+    from ai_coordinator_gui.widgets.add_project import AddProjectDialog
+    case = CoordinationGuiTests()
+    case.setUp()
+    try:
+        direct = AddProjectDialog(case.vm, "importer", case.win)
+        assert direct.back_btn.isHidden() and direct.analyse_btn.text() == "Analyser et ajouter"
+        chosen = AddProjectDialog(case.vm, "", case.win)
+        assert chosen.back_btn.isHidden()
+        chosen.show_page("importer")
+        assert not chosen.back_btn.isHidden()
+        chosen.back_btn.click()
+        assert chosen.back_btn.isHidden()
+    finally:
+        case.doCleanups()
+
+
+@pytest.mark.parametrize("ton,review,attendu", [
+    ("status_wait", {"verdict": "ok"}, "Prête à intégrer"),
+    ("status_alert", {"verdict": "ok"}, "À corriger avant intégration"),
+    ("status_wait", None, "En attente d’intégration")])
+def test_delivery_is_ready_only_when_reviewed_and_not_blocking(ton, review, attendu):
+    from ai_coordinator_gui.views.missions_view import RUN_STATES, livraison
+    run = {"state": "delivered", "review": review}
+    etat, titre = livraison(run, {"titre": RUN_STATES["delivered"] + ", contrôlée", "ton": ton})
+    assert etat == attendu and titre == attendu + ", contrôlée"
+    # Intégrée, ou autre état : la conclusion du service reste telle quelle.
+    assert livraison(run, {"titre": "Intégrée", "ton": "status_ok"}) == ("", "")
+    assert livraison(run | {"state": "running"}, None) == ("", "")

@@ -4,7 +4,9 @@ import os
 import pytest
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QLabel
 from ai_coordinator_gui.theme import build_stylesheet
+from ai_coordinator_gui.widgets.action_card import ActionCard
 import test_gui_coordination as parcours
 
 
@@ -144,12 +146,17 @@ def test_local_roadmap_preview_is_visible_provisional_and_project_scoped(gui):
     gui.win.navigate_to('structure');settle(gui,960,640)
     v.update_structure(project,tree);gui.app.processEvents()
     assert v.figure.text()=='À structurer' and not v.bar.isVisible()
-    assert repere_texte(preview[0]) in v.compact_work.text()
+    assert 'Aucune étape confirmée' in v.compact_work.text()
+    assert repere_texte(preview[0]) in v.roadmap_preview_text.text()
     assert v.roadmap_preview.isVisible() and 'Rejouer les tests' in v.roadmap_preview_text.text()
     assert v.notice_btn.text() == 'Approfondir avec une IA' and v.notice_btn.isVisible()
     route = next(n for n in tree['nodes'] if n['id'] == 'route')
     doc = next(n for n in route['children'] if n['id'] == 'document:TASKS.md')
     assert doc['children'][0]['children'][0]['label'] == 'Corriger le tri des factures'
+    # Le document est une source à consulter : ni état d'étape, ni action de chantier.
+    v._show(next(i for i in v._items() if v._node(i)['id']==doc['id']));gui.app.processEvents()
+    said = [l.text() for l in v.findChildren(QLabel) if l.isVisible()]
+    assert 'Source à consulter' in said and not [b for b in v.findChildren(ActionCard) if b.isVisible()]
     assert tree['document_tree'] and service.store.framings(project.coordination_id) == []
     assert gui.prompts == []
     gui.win._prepare_action('reprise')

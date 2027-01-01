@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from ..theme import PALETTE, TONS, presentation
 from ..widgets.action_card import ActionCard
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import aide_pedagogique, chiffres, poser_etat, vider
+from ..widgets.facts import chiffres, poser_etat, vider
 from ..widgets.icons import icon, pixmap
 from ..workers import TaskWorker
 from .dashboard_view import label, link, manques_texte, travail_texte, repere_texte
@@ -48,6 +48,11 @@ class RowSize(QStyledItemDelegate):
         node = item.data(0, NODE)
         height = PHASE if item.parent() is None else STEP if node.get("value") is not None else PLAIN
         return QSize(200, height + (GAP if tree.closes_card(item) else 0))
+
+
+def source_documentaire(node: dict) -> bool:
+    """Un document du projet et ses extraits : une source à consulter, ni un objectif ni une étape."""
+    return node["id"].startswith("document:")
 
 
 class ReferenceTree(QTreeWidget):
@@ -133,7 +138,8 @@ class ReferenceTree(QTreeWidget):
         font.setPixelSize(14 if depth == 0 else 13)
         painter.setFont(font)
         # Un objectif dit sur quoi porte sa barre : ses sous-étapes prouvées sur ses sous-étapes (method.perimetre).
-        shown = node["state"] + (f" · {node.get('perimetre') or self.resume(node)}" if depth and node["children"] else "")
+        shown = "Source" if source_documentaire(node) else node["state"] + (
+            f" · {node.get('perimetre') or self.resume(node)}" if depth and node["children"] else "")
         state_width = painter.fontMetrics().horizontalAdvance(shown) + 2
         limit = max(0, int((rect.right() - left - 12) * .55))
         if state_width > limit:
@@ -351,7 +357,6 @@ class StructureView(QWidget):
     action_requested = Signal(str, str)
     navigate_requested = Signal(str)
     reference_requested = Signal()
-    pc_diagnostic_requested = Signal()
     lecon_toggled = Signal(str, bool)       # (clé du constat, True pour ne plus le transmettre)
 
     def __init__(self) -> None:
@@ -414,7 +419,7 @@ class StructureView(QWidget):
         card.addWidget(self.compact_work)
         # Déclaré, à essayer, vérifié : trois choses différentes, jamais additionnées à l'écran.
         self.parts = QVBoxLayout()
-        self.proof_details = DisclosureRow("Détail des preuves et de la couverture")
+        self.proof_details = DisclosureRow("Preuves, sources et écarts")
         self.proof_details.body_layout.addLayout(self.parts)
         self.proof_details.body_layout.addLayout(foot)
         self.next_row = QWidget()
@@ -427,20 +432,9 @@ class StructureView(QWidget):
         next_layout.addWidget(self.next_label, 1)
         next_layout.addWidget(self.next_btn)
         card.addWidget(self.next_row)
-        self.pc_diagnostic_row = QWidget()
-        pc_row = QHBoxLayout(self.pc_diagnostic_row)
-        pc_row.setContentsMargins(0, 0, 0, 0)
-        self.pc_diagnostic_status = label("Diagnostic PC : aucun rapport local confirmé.", "subtitle")
-        self.pc_diagnostic_btn = QPushButton("Ouvrir le diagnostic PC")
-        self.pc_diagnostic_btn.setObjectName("SoftButton")
-        self.pc_diagnostic_btn.clicked.connect(self.pc_diagnostic_requested.emit)
-        pc_row.addWidget(self.pc_diagnostic_status, 1)
-        pc_row.addWidget(self.pc_diagnostic_btn)
-        self.pc_diagnostic_row.hide()
-        card.addWidget(self.pc_diagnostic_row)
         self.coverage_short = label("", "subtitle")
         card.addWidget(self.coverage_short)
-        self.roadmap_preview = DisclosureRow("Repères documentaires à confirmer")
+        self.roadmap_preview = DisclosureRow("Repères trouvés dans vos documents, à confirmer")
         self.roadmap_preview_text = label("", "subtitle")
         self.roadmap_preview.body_layout.addWidget(self.roadmap_preview_text)
         self.roadmap_preview.hide()
@@ -453,10 +447,10 @@ class StructureView(QWidget):
         self.lecons = DisclosureRow("Enseignements des missions")
         self.lecons.hide()
         self.proof_details.body_layout.addWidget(self.lecons)
-        card.addWidget(self.proof_details)
         self.analyses = DisclosureRow("Constats récents d’analyse")
         self.analyses.hide()
-        card.addWidget(self.analyses)
+        self.proof_details.body_layout.addWidget(self.analyses)
+        card.addWidget(self.proof_details)
         layout.addWidget(self.summary)
 
         # Référentiel absent ou proposition en attente : dit, avec l'action utile
@@ -531,13 +525,6 @@ class StructureView(QWidget):
         self.detail.setMinimumWidth(288)
         columns.addWidget(self.detail, 3)
         content.addLayout(columns, 1)
-        self.proof_details.body_layout.addWidget(
-            aide_pedagogique(
-                "Comment lire la structure",
-                "Distinguez ce qui est déclaré dans vos documents de ce qui est réellement prouvé par les vérifications. Sélectionnez un élément à gauche pour consulter ses preuves.",
-                ouverte=False,
-            )
-        )
         layout.addWidget(self.content, 1)
         self._bottom = QWidget()
         layout.addWidget(self._bottom, 1)
@@ -566,10 +553,6 @@ class StructureView(QWidget):
                 nodes.append(adapted)
             data = {**data, "nodes": nodes}
         self._next_id = data.get("next_id") if data else None
-        self.pc_diagnostic_row.setVisible(bool(data and getattr(project, "kind", "unspecified") == "operation"))
-        if data and getattr(project, "kind", "unspecified") == "operation":
-            info = data.get("pc_diagnostic") or {}
-            self.pc_diagnostic_status.setText(info.get("text") or "Diagnostic PC : rapport local à consulter, le cas échéant.")
         ancienne_couverture = self._couverture
         self._couverture = data.get("couverture", "indisponible") if data else "indisponible"
         self._lire_ecarts = data.get("ecarts_mission") if data else None
@@ -590,17 +573,16 @@ class StructureView(QWidget):
         self.roadmap_preview.setVisible(bool(preview))
         self.roadmap_preview_text.setText("\n".join(f"{i+1}. {repere_texte(row)}" for i,row in enumerate(preview)))
         if preview:
-            self.compact_work.setText("Repère documentaire à confirmer : " + repere_texte(preview[0]))
+            # Un document est une source à consulter : ses extraits restent dans leur volet, jamais annoncés comme des étapes.
+            self.compact_work.setText("Aucune étape confirmée pour l'instant.")
         elif kind in PROJECT_PHASE_LABELS and not av.get("total") and project.description:
             objective = sans_balises(project.description)
             self.compact_work.setText("Objectif déclaré : " + objective[:240] + ("…" if len(objective) > 240 else ""))
         else:
             self.compact_work.setText(travail_texte(av))
         coverage = data.get("couverture")
-        self.coverage_short.setText("Périmètre incomplet : seules les étapes recensées sont affichées."
-                                    if coverage == "incomplete" else
-                                    "Périmètre non mesuré : aucune progression globale supposée."
-                                    if coverage != "complete" else "")
+        self.coverage_short.setText("Périmètre incomplet : seules les étapes connues sont affichées." if coverage == "incomplete" else
+                                    "Périmètre non mesuré." if coverage != "complete" else "")
         self.coverage_short.setVisible(coverage != "complete")
         visible = av.get("presentation") or av
         projet = visible.get("projet_pct")
@@ -877,9 +859,11 @@ class StructureView(QWidget):
     def _item(self, node: dict) -> QTreeWidgetItem:
         item = QTreeWidgetItem([node["label"]])
         item.setData(0, NODE, node)
-        item.setData(0, Qt.ItemDataRole.AccessibleTextRole, f"{node['label']}, {node['state']}")
-        item.setToolTip(0, f"{node['label']}\n{node['state']}" +
-                        (f" · {node.get('perimetre') or self.tree.resume(node)}" if node["children"] else ""))
+        source = source_documentaire(node)
+        etat = "Source" if source else node["state"]
+        item.setData(0, Qt.ItemDataRole.AccessibleTextRole, f"{node['label']}, {etat}")
+        item.setToolTip(0, f"{node['label']}\n{etat}" +
+                        (f" · {node.get('perimetre') or self.tree.resume(node)}" if node["children"] and not source else ""))
         for child in node["children"]:
             item.addChild(self._item(child))
         return item
@@ -952,8 +936,7 @@ class StructureView(QWidget):
             self.tree.setCurrentItem(matching[0] if matching else None)
         n = len(matching)
         self.filter_info.setText((f"{n} étape{'s' if n != 1 else ''} connue{'s' if n != 1 else ''}"
-                                  if n else "Aucune étape connue dans ce filtre") +
-                                 (" · référentiel incomplet" if self._couverture != "complete" else ""))
+                                  if n else "Aucune étape connue dans ce filtre"))
         self.filter_info.show()
         self._expand_text()
 
@@ -1027,12 +1010,14 @@ class StructureView(QWidget):
             node = self._node(item)
             column.addWidget(label("DÉTAIL", "eyebrow"))
             column.addWidget(label(node["label"], "sectionTitle"))
-            state = label(node["state"])
-            state.setStyleSheet(f"color: {PALETTE[teinte_de(node)[1]]};")
+            source = source_documentaire(node)
+            state = label("Source à consulter" if source else node["state"])
+            if not source:
+                state.setStyleSheet(f"color: {PALETTE[teinte_de(node)[1]]};")
             column.addWidget(state)
             # Une action prépare la demande existante, avec l'élément concerné ;
             # aucun appel IA avant l'envoi, aucune modification avant confirmation.
-            cartes = self._actions_pour(node)[:2] if getattr(self, "_lifecycle_state", "active") == "active" else []
+            cartes = self._actions_pour(node)[:2] if not source and getattr(self, "_lifecycle_state", "active") == "active" else []
             contexte = f"Élément concerné : {node['label']} ({node['state']}). "
             for carte in cartes:
                 card = ActionCard(carte["icon"], carte["title"], carte["detail"])

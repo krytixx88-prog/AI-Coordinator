@@ -127,10 +127,10 @@ def test_agents_seule_une_action_reelle_a_un_bouton(agents):
     _gui, page, service = agents
     shown = [b for b in page.zone.widget().findChildren(QPushButton) if b.text() in ("Installer", "Se connecter", "Vérifier")]
     assert [b.accessibleName() for b in shown] == ["Installer : Codex"]
-    assert "Un compte gratuit suffit." in said(page)
     assert action_reelle(agent(action=INSTALLER | {"command": ""})) is None
     with patch.object(QMessageBox, "question", return_value=NO) as question:
         shown[0].click()
+    assert "Un compte gratuit suffit." in question.call_args.args[2]      # la condition précède l'accord
     assert "winget install X" in question.call_args.args[2] and "Aucun paiement" in question.call_args.args[2]
     assert not [c for c in service.calls if c[0] == "ouverture"]
     with patch.object(QMessageBox, "question", return_value=YES):

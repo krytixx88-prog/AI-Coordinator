@@ -1,23 +1,20 @@
-"""Paramètres : configuration du logiciel. Ce qui concerne le projet actif se lit dans Projet."""
+"""Paramètres : les seuls réglages du logiciel. Ce qui concerne le projet actif se lit dans Projet, et les tests des missions sont automatiques."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .. import __version__
 from ..models import ProjectHomeSummary
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import aide_pedagogique
 from ..theme import PALETTE
 from .dashboard_view import label
 
 
 class SettingsView(QWidget):
-    navigate_requested = Signal(str)
-
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
         self._vm = viewmodel
@@ -33,38 +30,29 @@ class SettingsView(QWidget):
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 8, 0)
         column.setSpacing(8)
-        self.buttons: dict[str, QPushButton] = {}
         folder = viewmodel.coordination.data_dir if viewmodel.coordination else None
 
-        self._section(column, "Automatisation")
-        self._controles(column)
-
-        self._section(column, "Sécurité")
         if folder is not None:
+            protection = self._section(column, "Protection du PC")
             self.enclosure = DisclosureRow("Protection MXC", show_top_hairline=False)
             self.enclosure.meta_label.setWordWrap(True)
             self.enclosure_state = label("", "muted")
             self.enclosure.body_layout.addWidget(self.enclosure_state)
+            self.enclosure.body_layout.addWidget(label(
+                "Cette enceinte limite les accès des IA et des commandes. L'activer demande votre accord, conditions affichées.", "muted"))
             self.enclosure_btn = QPushButton()
             self.enclosure_btn.setObjectName("LinkButton")
             self.enclosure_btn.clicked.connect(self._choisir_enceinte)
             self.enclosure.body_layout.addWidget(self.enclosure_btn, 0, Qt.AlignmentFlag.AlignLeft)
-            column.addWidget(self.enclosure)
+            protection.addWidget(self.enclosure)
             self._enceinte()
-        column.addWidget(aide_pedagogique("À quoi sert la protection",
-                                         "L’enceinte limite les accès des agents et commandes. Activer MXC demande votre accord : ses conditions sont consultables dans la rubrique.",
-                                         ouverte=False))
-        if folder is not None:
-            self._section(column, "Données")
-            _, text = self._card(column)
-            text.addWidget(label("Enregistrement et sauvegarde", "cardTitle"))
-            text.addWidget(label(
+            maintenance = self._section(column, "Sauvegarde et maintenance")
+            self.backup = DisclosureRow("Sauvegarde automatique", meta="Chaque jour modifié", show_top_hairline=False)
+            self.backup.body_layout.addWidget(label(
                 "Vos projets, demandes, missions et réglages sont enregistrés sur ce PC. Chaque jour où ils changent, les demandes, "
                 "les missions et le catalogue d'outils sont aussi copiés automatiquement. Si l'un d'eux devient illisible, "
                 "AI Coordinator propose à l'ouverture de reprendre la dernière copie valide.", "muted"))
-
-        self._section(column, "Maintenance avancée")
-        if folder is not None:
+            maintenance.addWidget(self.backup)
             self.data_folder = DisclosureRow("Dossier de l'application", show_top_hairline=False)
             self.data_folder.body_layout.addWidget(label(
                 "Fichiers internes d'AI Coordinator, à ouvrir seulement pour un dépannage : les modifier ou les supprimer peut faire "
@@ -78,7 +66,7 @@ class SettingsView(QWidget):
             self.data_btn.setObjectName("LinkButton")
             self.data_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
             self.data_folder.body_layout.addWidget(self.data_btn, 0, Qt.AlignmentFlag.AlignLeft)
-            column.addWidget(self.data_folder)
+            maintenance.addWidget(self.data_folder)
             self.diagnostic = DisclosureRow("Rapports de diagnostic", show_top_hairline=False)
             self.diagnostic.body_layout.addWidget(label(
                 "AI Coordinator note sur ce PC ses missions, attentes, erreurs et lenteurs, sans le texte de vos demandes ni votre code. "
@@ -88,7 +76,7 @@ class SettingsView(QWidget):
             self.reports_btn.setToolTip("Dossier local, à transmettre vous-même à l'IA qui développe AI Coordinator si besoin.")
             self.reports_btn.clicked.connect(lambda: self._rapports(folder))
             self.diagnostic.body_layout.addWidget(self.reports_btn, 0, Qt.AlignmentFlag.AlignLeft)
-            column.addWidget(self.diagnostic)
+            maintenance.addWidget(self.diagnostic)
             self.experience = DisclosureRow("Expérience des IA", show_top_hairline=False)
             self.experience.body_layout.addWidget(label(
                 "AI Coordinator retient les réussites et les échecs de chaque IA pour mieux choisir la suivante. Les effacer ramène ce choix à "
@@ -98,7 +86,7 @@ class SettingsView(QWidget):
             self.forget_btn.setObjectName("LinkButton")
             self.forget_btn.clicked.connect(self._oublier_experience)
             self.experience.body_layout.addWidget(self.forget_btn, 0, Qt.AlignmentFlag.AlignLeft)
-            column.addWidget(self.experience)
+            maintenance.addWidget(self.experience)
         column.addWidget(label(f"AI Coordinator {__version__}", "muted"))
         column.addStretch()
         zone.setWidget(body)
@@ -160,46 +148,18 @@ class SettingsView(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(place)))
 
     @staticmethod
-    def _section(column: QVBoxLayout, title: str) -> None:
+    def _section(column: QVBoxLayout, title: str) -> QVBoxLayout:
+        """Un titre et son cadre ; les réglages s'y ajoutent, leurs explications restent repliées."""
         if column.count():
             column.addSpacing(8)
         column.addWidget(label(title, "sectionTitle"))
-
-    @staticmethod
-    def _card(column: QVBoxLayout) -> tuple[QHBoxLayout, QVBoxLayout]:
         card = QFrame()
-        card.setObjectName("Card")
-        line = QHBoxLayout(card)
-        line.setContentsMargins(16, 12, 16, 12)
-        line.setSpacing(16)
-        text = QVBoxLayout()
-        text.setSpacing(4)
-        line.addLayout(text, 1)
+        card.setObjectName("MissionCard")
+        inside = QVBoxLayout(card)
+        inside.setContentsMargins(8, 4, 16, 4)
+        inside.setSpacing(0)
         column.addWidget(card)
-        return line, text
-
-    def _controles(self, column: QVBoxLayout) -> None:
-        """Ce que font les vérifications, quand et avec quel effet ; leur page existante reste à un clic."""
-        line, text = self._card(column)
-        text.addWidget(label("Vérifications automatiques", "cardTitle"))
-        facts = QGridLayout()
-        facts.setHorizontalSpacing(16)
-        facts.setVerticalSpacing(4)
-        facts.setColumnStretch(1, 1)
-        for row, (name, said) in enumerate((
-                ("Quoi", "Les tests du projet concerné, quand il en a."),
-                ("Quand", "Pendant une mission qui modifie le projet : avant les changements, puis après. Hors mission, à votre demande "
-                          "ou selon les contrôles programmés activés."),
-                ("Effet", "Ils tournent sur une copie, sans IA. Un nouvel échec est corrigé par la mission ou signalé dans son "
-                          "résultat. S'ils ne peuvent pas fonctionner au départ, la mission se suspend et vous dit pourquoi."))):
-            facts.addWidget(label(name, wrap=False), row, 0, Qt.AlignmentFlag.AlignTop)
-            facts.addWidget(label(said, "muted"), row, 1)
-        text.addLayout(facts)
-        button = QPushButton("Ouvrir les vérifications")
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.clicked.connect(lambda: self.navigate_requested.emit("quality"))
-        line.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
-        self.buttons["quality"] = button
+        return inside
 
     def update_home(self, home: ProjectHomeSummary) -> None:
         """Appelé par la fenêtre à chaque changement de projet : Paramètres n'en dépend pas."""

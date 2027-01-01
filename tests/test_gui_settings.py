@@ -1,4 +1,4 @@
-"""Paramètres : configuration du logiciel seul, quatre rubriques, lisible aux tailles usuelles et réduites."""
+"""Paramètres : vrais réglages du logiciel seul, deux rubriques, lisible aux tailles usuelles et réduites."""
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +13,7 @@ from ai_coordinator_gui.theme import build_stylesheet
 from ai_coordinator_gui.views.settings_view import SettingsView
 import test_gui_coordination as parcours
 
-RUBRIQUES = ["Automatisation", "Sécurité", "Données", "Maintenance avancée"]
+RUBRIQUES = ["Protection du PC", "Sauvegarde et maintenance"]
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def visible_text(page):
     return "\n".join(w.text() for kind in (QLabel, QPushButton) for w in page.findChildren(kind) if w.isVisible())
 
 
-def test_quatre_rubriques_dans_l_ordre(page):
+def test_deux_rubriques_dans_l_ordre(page):
     found = [l.text() for l in page.findChildren(QLabel) if l.property("role") == "sectionTitle"]
     assert found == RUBRIQUES
 
@@ -71,14 +71,20 @@ def test_aucune_gestion_ni_detail_du_projet_actif(gui, page):
     read.assert_not_called()
 
 
-def test_les_controles_disent_quoi_quand_effet_et_ouvrent_la_page_existante(gui, page):
+def test_les_tests_automatiques_ne_sont_pas_un_reglage_et_restent_accessibles_depuis_projet(gui, page):
     said = visible_text(page)
-    for needed in ("Quoi", "Quand", "Effet", "avant les changements, puis après", "sur une copie"):
-        assert needed in said, needed
-    page.buttons["quality"].click()
-    assert gui.win._page == "quality" and gui.win.sidebar._buttons["settings"].isChecked()
-    gui.win.back_btn.click()
-    assert gui.win._page == "settings"
+    for absent in ("Automatisation", "Vérifications", "Quoi", "Quand", "Effet"):
+        assert absent not in said, absent
+    gui.win.navigate_to("dashboard")
+    gui.win.dashboard_view.quality_btn.click()
+    assert gui.win._page == "quality"
+
+
+def test_les_explications_longues_restent_a_la_demande(gui, page):
+    assert not page.backup.is_expanded() and "dernière copie valide" not in visible_text(page)
+    page.backup.toggle_btn.click()
+    gui.app.processEvents()
+    assert "dernière copie valide" in visible_text(page)
 
 
 def test_dossier_et_rapports_replies_en_maintenance_sans_rien_modifier(gui, page):
@@ -137,7 +143,7 @@ def test_l_experience_s_efface_seulement_en_maintenance_et_sur_un_oui(gui):
 def test_textes_entiers_aux_tailles_usuelles_et_reduite(gui, page, width, height):
     area = page.findChild(QScrollArea)
     for opened in (False, True):
-        for row in (page.enclosure, page.data_folder, page.diagnostic, page.experience):
+        for row in (page.enclosure, page.backup, page.data_folder, page.diagnostic, page.experience):
             row.set_expanded(opened)
         settle(gui, width, height)
         area.verticalScrollBar().setValue(0)
@@ -164,7 +170,7 @@ def test_sans_service_la_page_reste_utilisable(gui):
     try:
         page.show()
         gui.app.processEvents()
-        assert "quality" in page.buttons and not hasattr(page, "enclosure")
+        assert "AI Coordinator" in visible_text(page) and not hasattr(page, "enclosure")
     finally:
         page.close()
         page.deleteLater()

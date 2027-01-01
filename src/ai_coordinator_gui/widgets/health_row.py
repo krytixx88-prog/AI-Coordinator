@@ -1,21 +1,61 @@
-"""Rubrique « Santé du projet » de la page Projet : lignes repliées, mêmes teintes que les fondations.
+"""Santé de la page Projet : un repère par domaine, puis l'analyse détaillée du dossier, repliée.
 
-Prête, mais raccordée à aucun écran avant la qualification de la V1. Elle montre un rapport de ``health.py``
-et renvoie vers les espaces existants ; elle ne mesure rien et n'agit sur aucun fichier.
+Ces éléments montrent des constats déjà établis et renvoient vers les espaces existants ; ils ne mesurent rien
+et n'agissent sur aucun fichier.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..theme import PALETTE
 from .disclosure_row import DisclosureRow
 from .facts import text
+from .icons import pixmap
 
 TONES = {"ok": "text_muted", "info": "text_muted", "manque": "status_wait", "ecart": "status_alert"}
 LINKS = {"nettoyage local": "Ouvrir le nettoyage local", "nettoyage": "Préparer un nettoyage", "documentation": "Vérifier la documentation", "depot": "Consolider le dépôt", "structure": "Voir la structure",
          "tests": "Vérifier les tests"}
+TITRE = "Analyse du dossier"
+# Vert seulement sur un contrôle prouvé ; sans contrôle, gris : jamais une réussite ni une alerte supposée.
+REPERES = {"ok": ("Vérifié", "status_ok", "valide"), "warning": ("Attention", "status_wait", "attente"),
+           "alert": ("Défaut", "status_alert", "echec"), "neutral": ("Non vérifié", "text_muted", "note")}
+
+
+class HealthTile(QFrame):
+    """Un domaine, son état en un mot et le constat qui le justifie ; jamais un bouton d'action."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.setObjectName("Fact")
+        self.name, self.state = name, ""
+        column = QVBoxLayout(self)
+        column.setContentsMargins(12, 10, 12, 10)
+        column.setSpacing(4)
+        column.addWidget(text(name, "cardTitle"))
+        line = QHBoxLayout()
+        line.setSpacing(6)
+        self.mark, self.word, self.detail = QLabel(), text(""), text("", "muted")
+        line.addWidget(self.mark)
+        line.addWidget(self.word, 1)
+        column.addLayout(line)
+        column.addWidget(self.detail)
+        column.addStretch()
+        self.show_state("neutral", "")
+
+    def show_state(self, state: str, detail: str) -> None:
+        state = state if state in REPERES else "neutral"
+        word, tone, icon = REPERES[state]
+        if state != self.state:
+            self.state = state
+            self.mark.setPixmap(pixmap(icon, PALETTE[tone], 14))
+            self.word.setText(word)
+            self.word.setStyleSheet(f"color: {PALETTE[tone]}; font-weight: 600;")
+        self.detail.setText(detail if len(detail) <= 70 else detail[:70].rsplit(" ", 1)[0] + "…")      # en entier dans l'infobulle et l'analyse
+        self.detail.setVisible(bool(detail))
+        self.setToolTip(detail)
+        self.setAccessibleName(f"{self.name} : {word}" + (f". {detail}" if detail else ""))
 
 
 def _link(label: str) -> QPushButton:
@@ -32,7 +72,7 @@ class HealthRow(DisclosureRow):
     # les autres préparent une demande (workspace.ACTIONS)
 
     def __init__(self) -> None:
-        super().__init__("Santé du projet", meta="pas encore analysée", show_top_hairline=False)
+        super().__init__(TITRE, meta="pas encore analysée", show_top_hairline=False)
         self._shown = None
         self.go_btn = _link("Analyser")
         self.go_btn.setToolTip("Lecture seule : rien n'est modifié, aucune IA n'est appelée.")
@@ -48,11 +88,11 @@ class HealthRow(DisclosureRow):
         self._running = running
         self.go_btn.setText("Arrêter l'analyse" if running else "Actualiser" if self._shown else "Analyser")
         if running:
-            self.set_title("Santé du projet", meta="analyse en cours…", meta_color=PALETTE["text_muted"])
+            self.set_title(TITRE, meta="analyse en cours…", meta_color=PALETTE["text_muted"])
         elif self._shown:
-            self.set_title("Santé du projet", meta=self._shown[0], meta_color=PALETTE[TONES[self._shown[1]]])
+            self.set_title(TITRE, meta=self._shown[0], meta_color=PALETTE[TONES[self._shown[1]]])
         else:
-            self.set_title("Santé du projet", meta="pas encore analysée")
+            self.set_title(TITRE, meta="pas encore analysée")
 
     def reset_report(self) -> None:
         """Changer de projet retire les faits et les actions, jamais le bouton de lecture."""
@@ -61,7 +101,7 @@ class HealthRow(DisclosureRow):
         self.body_layout.addWidget(self.go_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self._shown = self._drawn = None
         self.set_running(False)
-        self.set_title("Santé du projet", meta="pas encore analysée", meta_color=PALETTE["text_muted"])
+        self.set_title(TITRE, meta="pas encore analysée", meta_color=PALETTE["text_muted"])
 
     def show_report(self, found: dict, root: str | None = None, known: dict | None = None, old: str = "") -> None:
         """``known`` : constats déjà établis par Structure et les tests ; ``old`` : relecture complète faite hors de l'écran."""
