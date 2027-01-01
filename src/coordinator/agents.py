@@ -2035,11 +2035,13 @@ class AgentPool:
     def proven(self, agent, level):
         """Free economical models that earned the standard level for reading work on this PC: ``ENOUGH``
         recent answers, most of them usable. Never the advanced level, never for writing."""
-        if level != STANDARD or not _free_agent(agent):
+        if (level != STANDARD or not _free_agent(agent)
+                or (not agent.models and not getattr(agent, 'observed_standard_allowed', True))):
             return []
         seen = self.observed(agent.id, False)
         return [(STANDARD, o) for _, o in agent.variants(ECONOMY)
-                if (r := seen.get(o.key.partition('/')[2])) and r[1] >= self.ENOUGH and r[0] >= self.PROVEN * r[1]]
+                if getattr(o, 'observed_standard_allowed', True)
+                and (r := seen.get(o.key.partition('/')[2])) and r[1] >= self.ENOUGH and r[0] >= self.PROVEN * r[1]]
 
     def next_reset(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False, exclude=()):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
@@ -2073,7 +2075,9 @@ class AgentPool:
                 why = 'a écrit le travail'
             elif agent.id in exclude or agent.key in exclude:
                 why = 'déjà écartée pour ce travail'
-            elif write and not agent.can_write:
+            elif write and (not agent.can_write or (isinstance(agent, OllamaAgent)
+                    and (variants := agent.variants(ECONOMY))
+                    and not any(o.can_write for _, o in variants))):
                 why = 'ne peut pas écrire'
             elif best < level:
                 why = f'niveau insuffisant (niveau {LEVELS[best]}, {LEVELS[level]} requis)'
@@ -2340,6 +2344,11 @@ class AgentPool:
                     agent.variants(max(agent.levels())) if not strict_level and max(agent.levels()) < level else [])
                 options = [o for o in options if o[1].key not in exclude and _known_access(o[1])
                            and (gratuit != 'exigence' or _free_agent(o[1]))]
+                if not options:
+                    continue
+            # Capabilities belong to the selected model, not just its provider.
+            if write:
+                options = [o for o in options if o[1].can_write]
                 if not options:
                     continue
             late = [self.failing(o[1].key, write=write) >= self.STREAK for o in options]

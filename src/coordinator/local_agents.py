@@ -60,7 +60,8 @@ class OllamaAgent(Agent):
 
     label, provider, access, note, can_write, subscription, models, advanced = described('ollama')
 
-    can_write = True
+    catalogue_can_write = can_write
+    can_write = True  # provider discovery: other local models can write
 
     local = True
 
@@ -77,6 +78,9 @@ class OllamaAgent(Agent):
         if self.model not in [m.name for m in self.models]:
 
             self.models = ()   # the user's own model: no sheet, so nothing is claimed about it
+            self.can_write = not self._catalogue_read_only(self.model)
+
+        self._discover_models = bool(self.models)
 
 
 
@@ -382,8 +386,28 @@ class OllamaAgent(Agent):
         return max(0, plan['max_input_chars'] - len(self.JSON_SYSTEM_RULES))
 
     @staticmethod
+    def _catalogue_model(name):
+        # Prefer exact catalogue evidence over parameter-count heuristics.
+        normalized = str(name).lower().removesuffix(':latest')
+        return next((m for m in OllamaAgent.models
+                     if m.name and m.name.lower() == normalized), None)
 
+    @staticmethod
+    def _catalogue_read_only(name):
+        return (OllamaAgent._catalogue_model(name) is not None
+                and not OllamaAgent.catalogue_can_write)
+
+    @property
+    def observed_standard_allowed(self):
+        # Success on simple reads cannot reverse the documented restriction.
+        # Requalification of this known model requires an explicit new proof.
+        return not self._catalogue_read_only(self.model)
+
+    @staticmethod
     def _level_for_name(name):
+        known = OllamaAgent._catalogue_model(name)
+        if known is not None:
+            return known.level
 
         low = str(name).lower()
 
@@ -404,6 +428,8 @@ class OllamaAgent(Agent):
         same = copy.copy(self)
 
         same.model = name
+        same._discover_models = False
+        same.can_write = not self._catalogue_read_only(name)
 
         same.effort = 'moyen'
 
@@ -561,6 +587,8 @@ class OllamaAgent(Agent):
             return AgentStatus('unavailable', 'Ollama n’est pas démarré.')
 
         if self.model not in names:
+            if self._discover_models and names:
+                return AgentStatus('ready', 'Autres modèles locaux disponibles.', 'Sans quota')
 
             return AgentStatus('unavailable', f'Modèle {self.model} non installé.')
 
@@ -743,6 +771,9 @@ class OllamaAgent(Agent):
 
 
     def _run(self, prompt, cwd, mode, schema, timeout, cancel):
+
+        if mode == WRITE and self._catalogue_read_only(self.model):
+            raise AgentError('failed', f'{self.model} : modèle réservé aux analyses simples.')
 
         from ai_provider import OpenAICompatibleProvider, ProviderError, estimate_tokens, is_context_limit_error
 

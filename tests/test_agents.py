@@ -321,6 +321,58 @@ def test_ollama_discovers_models_and_transmits_bounded_local_context(monkeypatch
     assert '.env' not in context
 
 
+@pytest.mark.parametrize('name', ['qwen3:8b', 'qwen3:8b:latest'])
+def test_ollama_catalogued_read_only_model_never_enters_writing_or_standard_review(monkeypatch, tmp_path, name):
+    monkeypatch.delenv('AI_COORDINATOR_MODEL', raising=False)
+    agent = OllamaAgent()
+    monkeypatch.setattr(agent, 'offers', lambda: [name])
+    monkeypatch.setattr(agent, 'status', lambda: AgentStatus('ready', 'ok'))
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    monkeypatch.setattr(pool, 'observed', lambda *_: {name: (25, 25, 1)})
+    variant = agent.using(name)
+    assert agent._level_for_name(name) == ECONOMY
+    assert not variant.can_write
+    assert pool.proven(agent, agents.STANDARD) == []
+    assert pool.select(level=agents.STANDARD, strict_level=True) is None
+    assert pool.select(level=ECONOMY, write=True, strict_level=True) is None
+    assert 'ne peut pas écrire' in pool.motifs_gratuits(level=ECONOMY, write=True)
+    assert pool.select(level=ECONOMY, strict_level=True).agent.model == name
+    monkeypatch.setattr(variant, '_hardware_profile', lambda: pytest.fail('must not contact provider'))
+    with pytest.raises(AgentError):
+        variant.run('Edit a file.', cwd=tmp_path, mode=agents.WRITE)
+    direct = OllamaAgent(name)
+    monkeypatch.setattr(direct, '_hardware_profile', lambda: pytest.fail('must not contact provider'))
+    with pytest.raises(AgentError):
+        direct.run('Edit a file.', cwd=tmp_path, mode=agents.WRITE)
+
+
+def test_ollama_keeps_other_discovered_writers_available(monkeypatch, tmp_path):
+    monkeypatch.delenv('AI_COORDINATOR_MODEL', raising=False)
+    agent = OllamaAgent()
+    monkeypatch.setattr(agent, 'offers', lambda: ['qwen3:8b', 'qwen2.5-coder:7b', 'qwen3.5:9b'])
+    monkeypatch.setattr(agent, 'status', lambda: AgentStatus('ready', 'ok'))
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    variants = {a.model: (got, a.can_write) for got, a in agent.variants(ECONOMY)}
+    assert variants == {'qwen3:8b': (ECONOMY, False), 'qwen2.5-coder:7b': (agents.STANDARD, True),
+                        'qwen3.5:9b': (agents.STANDARD, True)}
+    choice = pool.select(level=ECONOMY, write=True, strict_level=True)
+    assert choice.agent.model in ('qwen2.5-coder:7b', 'qwen3.5:9b')
+
+
+def test_ollama_discovery_remains_ready_when_catalogue_default_is_missing(monkeypatch, tmp_path):
+    monkeypatch.delenv('AI_COORDINATOR_MODEL', raising=False)
+    agent = OllamaAgent()
+    monkeypatch.setattr(agent, 'offers', lambda: ['qwen3.5:9b'])
+    pool = AgentPool(tmp_path / 'agents.json', [agent])
+    pool.set_enabled('ollama', True)
+    assert agent.status().ready
+    choice = pool.select(level=agents.STANDARD, write=True, strict_level=True)
+    assert choice.agent.model == 'qwen3.5:9b' and choice.agent.status().ready
+    assert not agent.using('qwen2.5-coder:7b').status().ready
+
+
 @pytest.mark.parametrize('message,headers,kind', [
     ('AI provider refused the request (HTTP 429)', {'retry_after': '30'}, 'quota'),
     ('AI provider refused the request (HTTP 404)', {}, 'unavailable'),
