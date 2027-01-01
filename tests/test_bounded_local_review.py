@@ -562,3 +562,10 @@ def test_real_pytest_origin_replayed_in_verification_checkout(world):
     assert sh(world.root,'rev-parse','HEAD')==base
     assert 'a-b' in (world.root/'calc.py').read_text(encoding='utf8')
     assert not chain._bounded_origin_probe(current,control,lambda *_:None)
+
+
+def test_multi_author_split_is_not_eligible_for_single_author_bounded_control(scenario):
+    chain, run, makers, _ = scenario
+    makers[0]['detail']['auteurs'] = [['opencode', 'free-model', 1],
+                                      [makers[0]['agent'], makers[0]['model'], makers[0]['level']]]
+    assert not chain._bounded_review_scope(run, {'acceptance': ['add fonctionne']}, makers)

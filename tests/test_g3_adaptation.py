@@ -78,7 +78,7 @@ def test_local_split_without_planner(world, tmp_path, monkeypatch, outside):
 
     monkeypatch.setattr(chain, '_ask', ask)
     changed = []
-    args = (key, {'title': 'Lot'}, 'objectif', step(0, files), root, None,
+    args = (key, chain._step(key, lot=0), 'objectif', step(0, files), root, None,
             engine.ADVANCED, base, changed, engine.Suspended('failed', spoilt={'write': True}))
     if outside:
         with pytest.raises(engine.Suspended, match='hors du groupe'):
