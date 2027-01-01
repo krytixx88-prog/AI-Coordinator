@@ -6456,7 +6456,7 @@ class Orchestrator:
         lines += ['', '## Étapes', '', '| Étape | Agent | Raison du choix | Durée | Essais |', '|---|---|---|---|---|']
         def shown_authors(s):
             authors = (written_by(s) if s['kind'] in ('development', 'correction') else
-                       [(s['agent'], s['model'], s['level'])])
+                       [(s['agent'], s['model'], None)])  # no competence level needed for display-only stages
             return ', '.join(dict.fromkeys((names.get(who, who or '—') + (' ' + model if model else '')).replace('|', '/')
                                            for who, model, _ in authors))
 
