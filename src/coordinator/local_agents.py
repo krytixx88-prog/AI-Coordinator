@@ -54,6 +54,38 @@ from agents import (
 )
 
 
+def _relay_python(cwd):
+    """Use a real Python for the stdlib-only Ollama helper, including a frozen GUI.
+
+    PyInstaller's base prefix is not an installed interpreter. Never run the GUI,
+    a WindowsApps alias, a project-provided interpreter or a venv launcher as the
+    enclosed tool. The existing MXC relay still controls the only destination.
+    """
+    if os.name != 'nt':
+        return sys.executable
+    base = Path(sys.base_prefix) / 'python.exe'
+    if not getattr(sys, 'frozen', False) and base.is_file():
+        return str(base)
+    local = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
+    candidates = [*(p / 'python.exe' for p in sorted((local / 'Python').glob('pythoncore-*'), reverse=True)),
+                  *(p / 'python.exe' for p in sorted((local / 'Programs' / 'Python').glob('Python*'), reverse=True))]
+    candidates += [Path(p) / 'python.exe' for p in os.environ.get('PATH', '').split(os.pathsep) if p]
+    workspace = Path(cwd).resolve()
+    for candidate in candidates:
+        if not candidate.is_absolute() or any(part.lower() == 'windowsapps' for part in candidate.parts):
+            continue
+        try:
+            real = candidate.resolve(strict=True)
+            if (not real.is_file() or real.name.lower() != 'python.exe' or real.is_relative_to(workspace)
+                    or any(part.lower() == 'windowsapps' for part in real.parts)
+                    or not (real.parent / 'Lib').is_dir() or (real.parent.parent / 'pyvenv.cfg').is_file()):
+                continue
+            return str(real)
+        except OSError:
+            continue
+    raise AgentError('unavailable', 'Ollama local sous MXC nécessite un interpréteur Python installé sur ce PC. Aucun appel IA n’a été lancé : vérifiez Python ou choisissez une autre IA autorisée.')
+
+
 class OllamaAgent(Agent):
 
     id = 'ollama'
@@ -949,9 +981,9 @@ class OllamaAgent(Agent):
 
                 code, out, err = self._process(
 
-                    [str(Path(sys.base_prefix) / 'python.exe') if os.name == 'nt' else sys.executable,
+                    [_relay_python(cwd),
 
-                     '-X', 'utf8', '-c', helper], stdin=payload, cwd=cwd,
+                     '-I', '-S', '-B', '-X', 'utf8', '-c', helper], stdin=payload, cwd=cwd,
 
                     write=mode == WRITE, timeout=timeout, cancel=cancel)
 
@@ -959,7 +991,7 @@ class OllamaAgent(Agent):
 
                     raise AgentError('walls', 'L’enceinte a refusé l’appel Ollama local : '
 
-                                             + (err or 'aucune sortie').strip().splitlines()[-1][:300])
+                                             + redact_secrets(' '.join((err or 'aucune sortie').strip().splitlines()[-4:]))[:500])
 
                 try:
 

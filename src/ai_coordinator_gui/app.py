@@ -153,7 +153,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Chemin alternatif vers projects.json (hors des dépôts surveillés).",
     )
+    parser.add_argument("--development", action="store_true", help="Version source, profil de recette isolé obligatoire.")
     args = parser.parse_args(argv)
+    if args.development:
+        if getattr(sys, "frozen", False):
+            parser.error("Le mode développement nécessite le code source.")
+        if args.projects_store is None or args.projects_store.resolve().is_relative_to(default_data_dir().resolve()):
+            parser.error("Le mode développement exige un profil de recette distinct via --projects-store.")
 
     try:
         from PySide6.QtCore import QLibraryInfo, QTranslator
@@ -193,6 +199,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         telemetrie.start(vm.coordination.data_dir / "telemetrie", __version__)
         liberer = vm.coordination.garder_bases()
         window = MainWindow(vm)
+        if args.development:
+            window.setWindowTitle("AI Coordinator — Développement (profil de recette)")
     except Exception:
         _demander("AI Coordinator n'a pas pu démarrer.", "Vos projets et vos données ne sont pas effacés. Fermez les autres "
                   "fenêtres d'AI Coordinator, puis réessayez. Si cela se reproduit, le détail ci-dessous aide à trouver la cause.",

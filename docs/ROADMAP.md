@@ -4,7 +4,7 @@
 
 **Objectif :** rendre AI Coordinator réellement utile, compréhensible et autonome pour des projets de développement (FICSIT AI, Skali), livrables et opérations pratiques ; interlocuteur conversationnel unique, outils et IA adaptés aux tâches, résultats prouvés et décisions essentielles visibles. La restitution vocale locale vient d'abord ; le dialogue vocal et l'assistant dans les projets relèvent de J1, sans moteur parallèle.
 
-**Révision de consolidation locale :** `d4e7675` réunit le candidat `d82e5e1` et développement `404cf2e`. La fusion est prête à être qualifiée ; elle n'est ni validée ni installée. Claude termine séparément son installation. Un seul candidat commun sera qualifié, puis intégré uniquement après accord.
+**Révision de référence commune :** `441fede` (fusion `d4e7675`, suivi `877768f`, réparation du banc). 2 865 réussites Windows sur 2 868 identifiants, aucun échec ; protections `877768f` : 73 Windows, 71 MXC et deux exclusions attendues. Code du produit identique entre `877768f` et `441fede`. Ajustements UX en cours, RC10 installée séparément, aucune intégration distante. La prochaine livraison est un candidat combinant Projet/Structure, Paramètres et les autres ajustements de présentation ; elle sera qualifiée avant publication.
 
 | Axe permanent | Situation consolidée au 01/01 | Preuve / résultat attendu |
 |---|---|---|
@@ -14,7 +14,7 @@
 | G4 Excellence logicielle | Socles UX, qualité, sécurité et tests solides ; six défauts d'usage corrigés en candidat, restitution vocale locale testée ; revue utilisateur et qualification de fusion en attente. | Un même candidat testé Windows/MXC, UX et usage réel, contrôles de protection indépendants ; voix facultative. |
 | G5 Qualification opérationnelle | Priorité de clôture : 0/2 parcours Q-A à Q-I complets. Les tests techniques et missions partielles ne valent pas une qualification opérationnelle. | FICSIT AI en priorité, puis deuxième projet ou opération réelle représentative selon les critères Q-A à Q-I ; Skali ensuite. |
 
-**Ordre de travail commun :** confirmer la révision de Claude → vérifier le candidat commun (S4, sécurité et régression) → démontrer l'autonomie réelle et la recette utilisateur → poursuivre les chantiers restants dans les cinq axes. Tenir compte des quotas et des limites, pas de nouveau moteur, pas de refonte globale ni tests simultanés sur le même banc.
+**Ordre de travail commun :** clarifier Projet/Structure, Missions, Agents IA/Outils et Paramètres selon leurs responsabilités ; réconcilier le profil, vérifier le relais Ollama réellement fabriqué, réunir les contributions et actualiser les preuves ; qualifier une seule version puis synchroniser developpement après accord. G5 ensuite, FICSIT AI prioritaire. M19 reste suspendue. Pas de refonte globale, pas de tests concurrents, pas de changement des cinq axes.
 
 La liste opérationnelle se trouve dans [TASKS](../TASKS.md), les détails dans [PLAN_COORDINATION](PLAN_COORDINATION.md) et les preuves datées dans [VALIDATION_V1](VALIDATION_V1.md). La présente synthèse remplace les anciennes appréciations de maturité des cinq axes ; les exigences et lots détaillés ci-dessous restent applicables.
 

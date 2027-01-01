@@ -860,7 +860,10 @@ class DashboardView(QWidget):
         self.base_row.set_title("État technique du dossier" if non_software else "Fondations du projet",
                                 meta="" if non_software else note,
                                 meta_color=PALETTE["text_muted" if non_software else "status_alert" if gaps[1] else "status_wait" if gaps[0] else "text_muted"])
-        self._remplir(self.base_row, base["rows"])
+        # La branche est deja dans les fondations ; les versions y restent liees, sans lecture Git supplementaire.
+        versions = [(nom, "info", valeur) for nom, valeur in base.get("versions", {}).items()
+                    if nom not in ("Dépôt Git", "Branche active") and valeur]
+        self._remplir(self.base_row, [*base["rows"], *versions])
 
     def _remplir(self, row: DisclosureRow, facts: list[tuple[str, str, str]]) -> None:
         if getattr(row, "facts", None) == facts:

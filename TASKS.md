@@ -1,18 +1,18 @@
 # Suivi opérationnel
 
-**Référence actuelle :** candidat commun local `d4e7675241035939f34350d3b584f81bd5cb0218` (fusion de `d82e5e1` et de la branche GitHub développement `404cf2e`). Cette révision commune n'a pas encore été testée ni installée. Les candidats et preuves antérieurs restent intacts.
+**Référence actuelle :** candidat commun `441fede3269cb3baea0f1148492600936d1bd1d6` (fusion `d4e7675`, référentiel `877768f`, réparation du banc). Suite Windows : 2 865 réussis, 3 exclusions liées aux liens symboliques, 9 sous-tests réussis, 2 868 identifiants distincts ; zéro échec. Les nouveaux ajustements UX ne sont pas encore qualifiés. RC10 reste installée séparément ; aucune publication ni installation nouvelle.
 
-**Une seule source de pilotage :** [Feuille de route](docs/ROADMAP.md#référence-commune-et-priorités--1er-janvier-2027) pour l'état des axes, critères et priorités ; [Plan de coordination](docs/PLAN_COORDINATION.md) pour le détail des lots ; [Validation V1](docs/VALIDATION_V1.md) pour les résultats et leurs limites.
+**Sources de vérité :** [ROADMAP](docs/ROADMAP.md) = cinq axes et priorités ; [PLAN_COORDINATION](docs/PLAN_COORDINATION.md) = lots ; [VALIDATION_V1](docs/VALIDATION_V1.md) = preuves et limites ; [UX_UI_V1](docs/UX_UI_V1.md) = rôles des pages. Aucun second référentiel.
 
 ## Travaux à traiter dans l'ordre
 
 | Ordre | Travail | Condition pour clôturer |
 |---|---|---|
-| 1 | Synchroniser la version installée par Claude et le candidat commun | Confirmer la révision installée, laisser l'installation en cours finir. Aucun remplacement sans accord. Les deux historiques ont été fusionnés localement ; comparer la version commune à l'amont avant toute publication. |
-| 2 | Qualifier le candidat commun, dont S4 et les protections Python/Node/MXC | Contrôles ciblés du comparateur S4, de l'isolation et des dépendances touchées, puis Windows et MXC sur la révision exacte. Comparer les résultats par identifiant ; ne pas assimiler les résultats des deux parents à ceux de la fusion. |
-| 3 | Qualification opérationnelle G5 (G1/G2 avec G4) | Deux démonstrations réelles complètes Q-A à Q-I avec passage de relais, reprise, contrôles et livraison. **0/2 jusqu'à preuve.** FICSIT AI prioritaire : résultat raccord mural 27/27 sur copie, non intégré et non validé en jeu, contrôle indépendant avancé manquant. Puis opération locale ou deuxième projet cohérent et ensuite Skali. |
-| 4 | Recette utilisateur UX/UI et restitution vocale | Les six défauts de clarté de la revue ont été reproduits puis corrigés sur d82e5e1 ; retester la version commune et essayer le portable avec l'utilisateur. Lecture à la demande : voix française locale, arrêt, aucun appel IA. La sortie haut-parleur et la version fabriquée n'ont pas encore été validées. |
-| 5 | Optimiser S4 et consolider l'intelligence cumulative G3 | Mesurer sur le PC les groupes parallèles et les contre-épreuves, vérifier les corrections mémorisées entre missions, D65 en situation réelle. Ne pas considérer les simulations comme qualification d'un agent ni garantir un gain sans mesure. |
+| 1 | Recadrage Projet/Structure et reprise de l'ancien profil | Dot : branches et versions lisibles, écarts explicites avant action, réel classement des demandes historiques sans perte ni faux achèvement. M19 reste suspendue à la demande de Guillaume. Tests ciblés et captures sur copie. |
+| 2 | Paramètres et autres écrans | Claude : `e89e9de`, lot Paramètres isolé, contrôle et intégration à faire ; Dot : Missions puis Agents IA/Outils, cartes utiles et actions explicites, diagnostic à la demande. Vérifier les interactions, pas de refonte. |
+| 3 | Défaut Ollama sous MXC en version installée, bilan vocal | Reproduire et corriger le relais empaqueté sans affaiblir l'enceinte ; démontrer sur copie portable. Bilan vocal du projet par le mécanisme J1 existant, données factuelles, lecture à la demande. |
+| 4 | Consolidation et livraison commune | Audit Codex reçu : relire les preuves/branches divergentes utiles sans fusion en bloc, mettre à jour les statuts, intégrer les lots, qualifier un SHA, demander accord de publication, avancer developpement et dossier principal. Main reste stable. Nettoyer seulement après accord et contre archive vérifiée. |
+| 5 | Qualification opérationnelle G5 | Deux parcours réels Q-A à Q-I (0/2). FICSIT AI en priorité, raccord mural 27/27 sur copie non intégré et non validé en jeu, contrôle avancé restant ; puis autre projet ou opération, Skali ensuite. S4 natif et G3 restent dans G2/G3. |
 
 ## Règles d'équipe
 

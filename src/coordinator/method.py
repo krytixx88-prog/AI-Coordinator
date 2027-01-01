@@ -746,7 +746,9 @@ def dire_sous_etapes(c):
     return '\n'.join(lignes)
 
 
-CHEMIN_CITE = re.compile(r'[\w./-]+\.(?:md|rst|txt|py|json|toml|ya?ml)', re.IGNORECASE)
+# Une extension doit finir le nom : .pytest_cache ne cite pas un fichier .py.
+# Conserver les citations suivies d'un numéro de ligne, d'une ancre ou de ponctuation.
+CHEMIN_CITE = re.compile(r'[\w./-]+\.(?:md|rst|txt|py|json|toml|ya?ml)(?![\w/-]|\.[\w/-])', re.IGNORECASE)
 
 
 def _fins(chemins):

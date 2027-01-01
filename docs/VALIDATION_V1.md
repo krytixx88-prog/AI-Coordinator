@@ -1,5 +1,12 @@
 # Matrice de conformité V1
 
+## 1er janvier 2027 — qualification du candidat commun (avant recadrage UX)
+
+- `877768f` (produit identique à `441fede`) : 370 tests ciblés réussis, 1 exclusion Windows de lien symbolique ; protections 73/73 Windows et 71 réussis sous MXC, 2 exclusions attendues (outils prêtés par MXC). Aucun échec.
+- `441fede3269cb3baea0f1148492600936d1bd1d6` : correctif du banc uniquement (chemins d'exécution et mode importlib, deux suites homonymes). 82 tests sur le vrai lanceur, aucun échec ; suite intégrale `tests executor/tests qualification --import-mode=importlib` : **2 865 réussis, 3 exclusions (liens symboliques Windows non autorisés), 9 sous-tests réussis, 2 868 identifiants distincts, exit 0**, 1 967,06 s. XML individuel contrôlé sans doublon. Première collecte avait échoué ; aucun test supprimé. Preuves locales `qualification-commune-877768f/global-v2.*`, `protection-windows.*`, `protection-mxc.*`, `cibles.*`, `homonymes-v2/summary.json`.
+- RC10 installée et démarrée séparément, mais révision source non attestée par l'installation. Retour utilisateur : erreur relais Ollama PyInstaller, ancienne décision M19 et anciennes missions encombrantes, densité des pages. Correctifs UX en cours, non qualifiés ; contrôle portable et G5 restent indispensables. Aucune présentation des 2 865 tests comme preuve d'un résultat opérationnel complet.
+
+
 ## Consolidation complémentaire — 1er janvier 2027, 16 h–18 h
 
 Candidat de code gelé : `66fda466a63aa436c55c4d90a450c58f89108854`. Le candidat précédent cd95891 et son dossier portable restent intacts. Convergence locale des PR 18 / 19 ; aucune intégration distante ni installation. Les deux erreurs historiques d'AppContainer sous Windows Server (Python processus/fichiers temporaires ; Node sans package.json) sont identiques dans les runs PR18 53141473347 et PR19 53155476195. Les autres shards, dont GUI, sont verts. Le banc natif Win11 est distinct.

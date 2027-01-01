@@ -10,6 +10,21 @@ Recette locale Windows : cinq contre-exemples reproduits avant correction ; 170 
 ## 1. Intention
 Poste de pilotage intuitif pour non-technicien. Comprendre immédiatement le projet actif, sa composition, son état, les actions possibles et qui travaille. Densité maîtrisée : montrer les informations nécessaires au contexte, détails à la demande. Pas de doublons, compteurs décoratifs, jargon, cartes vides, badges inutiles ni panneaux techniques permanents. Ne pas cacher une décision, un blocage ou une limite importante.
 
+## 1 bis. Recadrage utilisateur du 1er janvier 2027
+
+Conserver le moteur, les parcours éprouvés et l'identité graphite ; simplifier les responsabilités, les doublons et les actions, pas une refonte. Essentiel d'abord, détails et raisons à la demande. Une action répond à un besoin identifiable, annonce son effet et restitue un résultat ; pas de compteur ou texte décoratif. Préserver les vraies décisions et limites.
+
+| Espace | Rôle et critère de recette |
+|---|---|
+| Projet | Objectif, état réel, progression prouvée, blocage et prochaine action utiles ; gestion du projet, branche/version et dernier contrôle accessible dans les fondations. Ne pas répéter les archives. |
+| Structure | Composition hiérarchique, grands composants/axes et étapes, état compréhensible ; ajouter une idée et la cadrer au bon endroit, sans lancer un développement sans accord. Les écarts précis se consultent avant de préparer une consolidation ; une livraison non intégrée ouvre son examen. |
+| Missions | Travail en cours, étapes réellement réalisées, résultat, décisions et reprises ; historique et preuves consultables, pas de pseudo-achèvement. |
+| Agents IA | Ressources réellement prêtes, adéquation et limites ; raccordement/configuration quand faisable, prérequis, consentement et coût. Actualiser les connexions explicitement. Réinitialiser l'expérience uniquement en maintenance avancée après confirmation. |
+| Outils | Cartes sobres : nom, utilité et pertinence pour le projet ; état si action requise, pas de badge « disponible » de routine. Fiche au clic : capacités, compatibilité, autorisations projet/globales, qualification, coût et dernière veille. Sélection automatique en mission des outils adaptés et autorisés, sans IA inutile. Veille existante : évolution utile signalée, commande manuelle discrète. |
+| Paramètres | Configuration globale : Automatisation, Sécurité, Données, Maintenance avancée. Pas de gestion des projets ou détails projet actif en double. Contrôles : quoi, quand, effet. Dossier interne et rapports en dépannage. Protections et décisions explicites intactes. |
+
+Le bilan vocal à la demande (J1) restitue les faits du projet, travaux terminés, blocages et suite ; réutiliser la voix locale des missions, ne pas transformer chaque page en rapport ni inventer d'état. Le dialogue est une évolution séparée. Recette : projet ancien réconcilié + projet neuf, tests ciblés avant/après, captures à tailles 960×640 et 1240×800, navigation et périmètre, conservation des preuves, une seule validation globale au jalon.
+
 ## 2. Navigation permanente
 Barre latérale graphite : Projet, Structure, Missions ; séparation ; Agents IA, Outils ; séparation ; Paramètres. « Outils » remplace « Catalogue » dans les libellés utilisateur (pas de renommage technique nécessaire). Projet actif commun aux trois espaces, changement explicite, aucune mission déplacée vers un autre projet. Agents IA = qui travaille ; Outils = avec quoi. Paramètres = configuration. Supprimer les libellés ambigus, notamment « découverte seule » si obsolète ; si restriction réelle, expliquer son effet et l'action possible.
 

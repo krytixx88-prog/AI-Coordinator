@@ -447,7 +447,7 @@ class StructureView(QWidget):
         card.addWidget(self.roadmap_preview)
         self.analysis = label("", "muted")
         self.proof_details.body_layout.addWidget(self.analysis)
-        self.ecarts = DisclosureRow("Incohérences à consolider")
+        self.ecarts = DisclosureRow("Écarts du référentiel")
         self.ecarts.hide()
         self.proof_details.body_layout.addWidget(self.ecarts)
         self.lecons = DisclosureRow("Enseignements des missions")
@@ -680,12 +680,23 @@ class StructureView(QWidget):
             lignes.append("Lecture des sources incomplète")
         self.ecarts.setVisible(bool(ecarts or sources))
         self.ecarts.clear_body()
-        self.ecarts.set_title("Sources et incohérences" if sources else "Incohérences à consolider",
+        self.ecarts.set_title("Sources et écarts" if sources else "Écarts du référentiel",
                               meta="" if sources else str(len(ecarts)))
         if sources:
             self.ecarts.body_layout.addWidget(label("\n".join(sources), "subtitle"))
         for e in ecarts:
             self.ecarts.body_layout.addWidget(label((f"{e['titre']} : " if e.get("titre") else "") + e["detail"], "subtitle"))
+        # Une livraison non intégrée n'est pas une nouvelle correction de code.
+        corriger = [e for e in ecarts if e.get("type") != "source_en_attente"]
+        if any(e.get("type") == "source_en_attente" for e in ecarts):
+            voir = link("Examiner les livraisons dans Missions")
+            voir.clicked.connect(lambda: self.navigate_requested.emit("missions"))
+            self.ecarts.body_layout.addWidget(voir)
+        if corriger:
+            consolider = link("Préparer une consolidation des écarts affichés")
+            details = "\n".join(f"- {e['titre'] + ' : ' if e.get('titre') else ''}{e['detail']}" for e in corriger)
+            consolider.clicked.connect(lambda _checked=False, texte=details: self.action_requested.emit("consolider", texte))
+            self.ecarts.body_layout.addWidget(consolider)
         self.analysis.setText(" · ".join(lignes) or "Aucune analyse réalisée.")
         self._montrer_lecons(data.get("lecons"))
         analyses = data.get("analyses_recentes") or []
@@ -726,10 +737,8 @@ class StructureView(QWidget):
                          "Établir les fondations",
                          lambda: self.action_requested.emit("fondations", ""), tone="status_wait")
         elif ecarts:
-            self._notice("Le référentiel et le projet ne concordent pas partout.",
-                         "Consolider", lambda: self.action_requested.emit("consolider", "\n".join(
-                             f"• {e['titre'] + ' : ' if e.get('titre') else ''}{e['detail']}" for e in ecarts)),
-                         tone="status_wait")      # à corriger sans bloquer : jaune, jamais orange
+            self._notice(f"{plural(len(ecarts), 'écart')} entre le référentiel et le projet. Examinez les faits avant de demander une correction.",
+                         "Voir les écarts", self._voir_ecarts, tone="status_wait")
         elif data.get("changes"):
             manquent = data.get("manquent") or 0
             self._notice(f"{plural(data['changes'], 'document')} du projet "
@@ -843,6 +852,12 @@ class StructureView(QWidget):
                 bouton.clicked.connect(lambda _checked=False, cle=x["cle"], r=retirer: self.lecon_toggled.emit(cle, r))
                 line.addWidget(bouton, 0, Qt.AlignmentFlag.AlignTop)
             body.addWidget(row)
+
+    def _voir_ecarts(self) -> None:
+        """Examine les preuves ; ne cree aucune demande ni appel IA."""
+        self.proof_details.set_expanded(True)
+        self.ecarts.set_expanded(True)
+        self.page_scroll.ensureWidgetVisible(self.ecarts)
 
     def _notice(self, text: str, action: str, handler, tone: str | None = None) -> None:
         self.notice_text.setText(text)

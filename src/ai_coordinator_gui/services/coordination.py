@@ -1237,9 +1237,10 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         except ValueError:
             return "", ""
 
-    def technical_facts(self, project_id: str | None, root: str) -> dict[str, str]:
+    def technical_facts(self, project_id: str | None, root: str, *, checks=None) -> dict[str, str]:
         """Paramètres : l'état réel du dépôt et des tests, sans vocabulaire d'exécuteur."""
-        checks, mission = self.checks(project_id, root), self.tests_de_mission(project_id)
+        checks = self.checks(project_id, root) if checks is None else checks
+        mission = self.tests_de_mission(project_id)
         measure, commit = checks["measure"], checks["commit"]
         same = "la révision enregistrée actuelle" if checks["current"] else "une révision plus ancienne ou non établie"
         if checks["current"] and checks["commands_match"] is not True:
@@ -2009,7 +2010,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             seen = discover_project(root)
             checks = self.checks(project_id, root)
             base = foundations(root, found, self.technologies(root), tools, checks, tree)
-            return base | {"readme": seen.description, "qualite": check_finding(checks)}
+            return base | {"readme": seen.description, "qualite": check_finding(checks),
+                           "versions": self.technical_facts(project_id, root, checks=checks)}
         except (ValueError, OSError):   # dossier absent ou illisible : dit tel quel
             return foundations(root, found) | {"readme": ""}
 
