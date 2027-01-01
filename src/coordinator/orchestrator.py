@@ -715,6 +715,8 @@ def cut_text(result):
 
 def incomplete_text(result):
     """Missing or foreign test results cannot establish coverage of the planned suite."""
+    if result.get('deferred'):
+        return result['deferred']
     if result.get('incomplet'):
         detail = result['incomplet']
         parts = []
@@ -767,6 +769,8 @@ def actual_command(result):
 
 def _outcome(result):
     status = result['status']
+    if result.get('deferred'):
+        return 'non exécutée (contrôle différé)'
     if result.get('incomplet'):
         return 'vérification incomplète'
     if result.get('enceinte') or status == 'error' and result.get('code') is None:
@@ -2039,6 +2043,15 @@ def _is_targeted(argv, choice):
                 and (SAME_ROOT in argv or argv == [*head_, '-q', argv[-1]]))
 
 
+def deferred_checks(plan):
+    """Historical scoped exclusions are missing proof, never successful tests."""
+    head_ = pytest_head(plan.command) or []
+    return [{'command': ' '.join([*head_, name]), 'argv': [*head_, name],
+             'status': 'error', 'code': None, 'duration_s': 0.0, 'nature': 'non_execute',
+             'deferred': reason, 'incomplet': {'fichiers': [name]}, 'output': reason}
+            for name, reason in plan.deferred]
+
+
 def verification_detail(run, results, *, before=False, skipped=''):
     """Snapshot the decision and the evidence together. The choice can widen after this step."""
     tools = run.get('tools') or {}
@@ -2953,14 +2966,14 @@ class Orchestrator:
 
     def _readiness(self, run, control, watch):
         """pytest only has to load its tests: a failure met later is run again on this same version."""
-        commands, tools = self._planned(run, folder := self._checkout(run['id'], run['base_sha']))
+        commands, tools, deferred = self._planned(run, folder := self._checkout(run['id'], run['base_sha']), report_deferred=True)
         if not commands and not tools:
-            return []
+            return deferred
         try:
             with Enclosure(folder, run['root']) as box:
-                return self._probe_in(box, run, folder, commands, tools, control, watch)
+                return self._probe_in(box, run, folder, commands, tools, control, watch) + deferred
         except NoWalls as exc:
-            return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
+            return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]] + deferred
 
     def _probe_in(self, box, run, folder, commands, tools, control, watch):
         # Only a command the application proposed may be swapped. The user's, or one of unknown origin, stays as it is.
@@ -4146,31 +4159,37 @@ class Orchestrator:
         self._reset(folder, sha)
         return folder
 
-    def _planned(self, run, folder):
+    def _planned(self, run, folder, *, report_deferred=False):
         """(approved commands, catalogue tools) to run in this checkout."""
         commands = [found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])]
+        deferred = []
         if _automatic(run):
             commands = _targeted(folder, _regrouped(folder, commands), (run['tools'] or {}).get('selection'))
             enclosed = os.environ.get('AI_COORDINATOR_ENCEINTE', '').strip().lower() != 'aucune'
-            commands = [_adapt_pytest_for_enclosure(folder, argv, enclosed) for argv in commands]
+            plans = [plan_pytest_for_enclosure(folder, argv, enclosed) for argv in commands]
+            commands = [list(plan.command) for plan in plans]
+            by_command = {row['command']: row for plan in plans for row in deferred_checks(plan)}
+            deferred = list(by_command.values())
         policy = self._tool_policy(run)
         for argv in commands:
             if not self._allowed_argv(run, argv, policy):
                 raise Suspended(f"Contrôle non exécuté : commande non autorisée pour ce projet ({argv[0]}). Revoyez Outils.")
-        return commands, self._still_authorized(run, [(check['argv'], check['name']) for check in self._checks(run)])
+        result = (commands, self._still_authorized(run, [(check['argv'], check['name']) for check in self._checks(run)]))
+        return (*result, deferred) if report_deferred else result
 
     def _verify(self, run, control, watch):
         """Check the changed version at the retained scope, then compare failures with the origin."""
         folder = self._checkout(run['id'], run['head_sha'])
-        commands, tools = self._planned(run, folder)
+        commands, tools, deferred = self._planned(run, folder, report_deferred=True)
         try:
             with Enclosure(folder, run['root']) as box:
-                return self._verify_in(box, run, folder, commands, tools, control, watch)
+                measured = self._verify_in(box, run, folder, commands, tools, control, watch)
+                return [r for r in measured if not r.get('deferred')] + deferred
         except NoWalls as exc:
             if self._again(run) is not None:
                 self.runs.event(run['id'], f'Reprise impossible dans l’enceinte : {redact_secrets(str(exc))}.')
                 return run['tests']['results']
-            return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]]
+            return [not_run(argv, tool, exc) for argv, tool in [*((c, None) for c in commands), *tools]] + deferred
 
     def _asked(self, run, commands):
         """Commands asked for by the agents and not already planned, with the project's own Python."""
@@ -5759,7 +5778,7 @@ class Orchestrator:
     @staticmethod
     def _recheck_candidates(run):
         """Unfinished verification or unresolved original comparison, never a proven new defect."""
-        cut = Orchestrator._cut(run)
+        cut = [r for r in Orchestrator._cut(run) if not r.get('deferred')]
         return cut + [r for r in (run['tests'] or {}).get('results', [])
                       if not r.get('tool') and r.get('origine_non_verifiee') and r not in cut]
 
@@ -6966,6 +6985,7 @@ def _record_local_learning(project_root, *, model_id, role, success, tokens_per_
 
 from orchestrator_local import (
     _adapt_pytest_for_enclosure,
+    plan_pytest_for_enclosure,
     _apply_local_search_replace,
     _LOCAL_EDITS_SCHEMA,
     _local_write_prompt,

@@ -2,8 +2,9 @@ import ast
 """Local execution helpers: enclosure pytest adaptation, VRAM prompt compaction, deterministic SEARCH/REPLACE & JSON patch application, and continuous queue chaining."""
 import re
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from atomic_edit import replace_bytes, create_bytes, TargetChanged, edit_object, edit_value
+from check_scope import Complement
 
 
 def next_ready_queued_runs(orchestrator, project_id=None):
@@ -15,28 +16,98 @@ def next_ready_queued_runs(orchestrator, project_id=None):
     return ready
 
 
-_NESTED_ENCLOSURE_TESTS = (
-    "tests/test_enclosure.py",
-    "tests/test_reliability.py",
-    "tests/test_selection.py",
-    "tests/test_mxc.py",
-)
+# Existing exclusions, not a certificate that every case in these mixed files
+# requires the host. A caller must report omitted checks, not count them as passed.
+_NESTED_ENCLOSURE_REASONS = {
+    "tests/test_enclosure.py": "Banc d'isolation Windows avec enceintes imbriqu\u00e9es ; exclusion historique, non ex\u00e9cut\u00e9.",
+    "tests/test_reliability.py": "Banc mixte Git et missions ; exclusion historique, besoin h\u00f4te de toute la suite non d\u00e9montr\u00e9, non ex\u00e9cut\u00e9.",
+    "tests/test_selection.py": "Banc mixte de s\u00e9lection et fixtures de missions ; exclusion historique, besoin h\u00f4te de toute la suite non d\u00e9montr\u00e9, non ex\u00e9cut\u00e9.",
+    "tests/test_mxc.py": "Banc du moteur MXC et de son isolation ; exclusion historique, non ex\u00e9cut\u00e9.",
+}
+
+
+def _relative_selector(word):
+    if not word or word.startswith(('-', '@')) or '::' in word:
+        return None
+    path = PurePosixPath(word.replace('\\', '/'))
+    if path.is_absolute() or any(part == '..' or ':' in part for part in path.parts):
+        return None
+    return path
+
+
+def _discovery_scope(folder, argv):
+    """Only recognise our ordinary auto-discovery forms, not arbitrary pytest CLI.
+
+    File/node selectors and unrecognised options cannot prove what collection
+    would cover. Keep them intact rather than adding unrelated ignores.
+    """
+    first = PureWindowsPath(str(argv[0])).stem.lower()
+    if first == 'pytest':
+        rest = iter(map(str, argv[1:]))
+    elif re.fullmatch(r'(?:python(?:[0-9]+(?:\.[0-9]+)?)?|py)', first) and tuple(argv[1:3]) == ('-m', 'pytest'):
+        rest = iter(map(str, argv[3:]))
+    else:
+        return None
+    dirs, ignored = [], []
+    modes = ('prepend', 'append', 'importlib')
+    for word in rest:
+        if word in ('-q', '--quiet', '--rootdir=.', '-pno:cacheprovider'):
+            continue
+        if word == '--import-mode' and next(rest, None) in modes:
+            continue
+        if word.startswith('--import-mode=') and word.partition('=')[2] in modes:
+            continue
+        if word == '-p' and next(rest, None) == 'no:cacheprovider':
+            continue
+        if word == '--ignore' or word.startswith('--ignore='):
+            value = next(rest, '') if word == '--ignore' else word.partition('=')[2]
+            path = _relative_selector(value)
+            if path is None:
+                return None
+            ignored.append(path)
+            continue
+        path = _relative_selector(word)
+        if path is None or not (Path(folder) / path).is_dir():
+            return None
+        dirs.append(path)
+    return dirs, ignored
+
+
+def plan_pytest_for_enclosure(folder, argv, enclosed=True, *, automatic=True):
+    """Report exact legacy deferrals while adapting known auto-discovery commands.
+
+    No new host-only classification, permission, or execution is implied.
+    Personal commands are kept intact; only the automatic discovery in an
+    enclosure retains the four existing exclusions. The caller must surface
+    deferred paths as non-executed, never passed or implicitly run on the host.
+    """
+    command = tuple(argv or ())
+    if not automatic or not enclosed or not argv or not (Path(folder) / 'src/security/enclosure.py').is_file():
+        return Complement(command, ())
+    scope = _discovery_scope(folder, argv)
+    if scope is None:
+        return Complement(command, ())
+    dirs, ignored = scope
+    deferred, added = [], []
+    for name, reason in _NESTED_ENCLOSURE_REASONS.items():
+        path = PurePosixPath(name)
+        if (not (Path(folder) / path).is_file() or
+                (dirs and not any(path.is_relative_to(directory) for directory in dirs))):
+            continue
+        if path in ignored:
+            deferred.append((name, reason + " Exclusion d\u00e9j\u00e0 pr\u00e9sente dans la commande automatique."))
+            continue
+        if any(path.is_relative_to(exclusion) for exclusion in ignored):
+            continue
+        deferred.append((name, reason))
+        added.append('--ignore=' + name)
+    return Complement((*command, *added), tuple(deferred))
+
 
 def _adapt_pytest_for_enclosure(folder, argv, enclosed: bool = True):
-    """Automatically exclude nested-AppContainer test suites when AI Coordinator tests itself inside an enclosure."""
-    if not enclosed or not argv:
-        return argv
-    is_self_repo = (Path(folder) / "src" / "security" / "enclosure.py").is_file()
-    if not is_self_repo:
-        return argv
-    if not any("pytest" in str(part).lower() for part in argv):
-        return argv
-    adapted = list(argv)
-    for test_rel in _NESTED_ENCLOSURE_TESTS:
-        flag = f"--ignore={test_rel}"
-        if (Path(folder) / test_rel).is_file() and flag not in adapted and test_rel not in " ".join(adapted):
-            adapted.append(flag)
-    return adapted
+    """Compatibility wrapper. New callers use the plan to retain proof limits."""
+    plan = plan_pytest_for_enclosure(folder, argv, enclosed)
+    return list(plan.command) if plan.deferred else argv
 
 
 _SR_BLOCK = re.compile(
