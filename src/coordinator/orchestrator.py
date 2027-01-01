@@ -542,6 +542,10 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
                   'duration_s': done.duration_s, 'output': redact_secrets(output)[-12000:],
                   **({'tool': tool} if tool else {}), **({'failed': names} if names else {}),
                   **({'droits': True} if done.status != 'passed' and WALL.search(output) else {})}
+        if (done.status == 'failed' and done.returncode == 1 and not result.get('droits')
+                and names and pytest_head(argv)):
+            if missing := _only_missing_test_module(output, names):
+                result['missing_test_module'] = missing
         if files and (proof := _serial_file_states({**result, 'output': output}, files)):
             result['etats_fichiers'] = proof
         results.append(result)
@@ -550,8 +554,30 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
 
 ASKED = re.compile(r'^[\s>*-]*`?LANCER\s*:\s*`?(.+?)`?\s*$', re.M)
 # What a program says when it meets a wall of the enclosure: a missing right, not a defect of the code.
-WALL = re.compile(r'WinError 10013|getaddrinfo failed|ENOTFOUND|EAI_AGAIN|Could not resolve host|NameResolutionError|'
+WALL = re.compile(r'WinError 10013|getaddrinfo failed|\bENOTFOUND\b|\bEAI_AGAIN\b|Could not resolve host|NameResolutionError|'
                   r'connect EACCES|EPERM: operation not permitted, lstat|NtCreateDirectoryObject|unable to create directory for|NU1301|failed to (?:download|fetch)|unable to access .https?:', re.I)
+
+
+def _only_missing_test_module(output, names):
+    """All named pytest failures are the same missing import, not an access error.
+
+    Use the complete raw diagnostic before display clipping. Never infer from
+    a substring, an import in source context, collection errors or mixed failures.
+    """
+    if not names or len(set(names)) != len(names) or any('::' not in n for n in names):
+        return None
+    if WALL.search(output):
+        return None
+    lines = re.findall(r'(?m)^E[ \t]+([^\r\n]+)', output)
+    if len(lines) != len(names):
+        return None
+    modules = set()
+    for line in lines:
+        match = re.fullmatch(r"ModuleNotFoundError: No module named ['\"]([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)['\"]", line.strip())
+        if not match:
+            return None
+        modules.add(match.group(1))
+    return next(iter(modules)) if len(modules) == 1 else None
 
 
 REMOVED = re.compile(r'^[\s>*-]*`?SUPPRIMER\s*:\s*`?(.+?)`?\s*$', re.M)
@@ -2581,7 +2607,14 @@ class Orchestrator:
                         self.runs.event(run_id, 'Défaut mesuré par les tests existants : correction ciblée avant '
                                                 'le contrôle final indisponible. Niveau final inchangé.')
                         try:
-                            self._correct(run_id, payload, self._failures(run), control,
+                            problems = self._failures(run)
+                            if not problems:
+                                # A proven red TDD acceptance is not a new regression.
+                                problems = ['Tests de la creation toujours en echec : ' +
+                                            ', '.join(r.get('failed') or ())
+                                            for r in (run['tests'] or {}).get('results', [])
+                                            if r.get('status') == 'failed']
+                            self._correct(run_id, payload, problems, control,
                                           mechanical=(scope, repair_level))
                             continue
                         except Suspended as exc:
@@ -3133,10 +3166,12 @@ class Orchestrator:
                     effective_schema = _local_creation_schema(create_path) if create_path else _LOCAL_EDITS_SCHEMA
                     sent = _local_write_prompt(sent, create_path=create_path)
                 if getattr(agent, 'local', False):
+                    context_path = create_path or (scope[0] if mode == WRITE and step['kind'] == 'correction'
+                                                   and len(scope) == 1 and scope[0].endswith('.py') else None)
                     source_refs = (self._framing(run['framing_id'])['payload'].get('sources', ())
-                                   if create_path else ())
-                    source_context = _creation_python_context(cwd, sent, create_path=create_path,
-                                                               source_refs=source_refs, limit=2600 if source_refs else 1800) if create_path else ''
+                                   if context_path else ())
+                    source_context = _creation_python_context(cwd, sent, create_path=context_path,
+                                                               source_refs=source_refs, limit=2600 if source_refs else 1800) if (create_path or source_refs) else ''
                     try:
                         sent = _prepare_local_prompt_for_model(ready, mode, cwd, sent, effective_schema, source_context=source_context)
                     except AgentError as exc:
@@ -4395,7 +4430,9 @@ class Orchestrator:
         if names or verified:
             result['origine_tests'] = {**key, 'fichiers': list(present), 'status': first['status'], 'failed': sorted(names) or None,
                                        'verifies': sorted(verified), 'texte': said,
-                                       **({'droits': True} if first.get('droits') else {})}
+                                       **({'droits': True} if first.get('droits') else {}),
+                                       **({'missing_test_module': first['missing_test_module']}
+                                          if first.get('missing_test_module') and not first.get('droits') else {})}
         explicit_passes = set()
         if first.get('droits'):
             blocked.update(names & failed)
@@ -4537,6 +4574,7 @@ class Orchestrator:
                 or self._forbidden(run) or self._incomplete(run)):
             return (), None
         before = {r['command']: r for r in run.get('baseline') or []}
+        tdd_modules = set()
         for r in failed:
             old = before.get(r['command'])
             output = r.get('output') or ''
@@ -4561,7 +4599,22 @@ class Orchestrator:
                                    and origin.get('base') == run['base_sha'] and origin.get('status') == 'passed'
                                    and not origin.get('failed') and not origin.get('droits')
                                    and {n.split('::')[0] for n in named} <= set(origin.get('verifies') or ()))
-            if (not (old_passed or compared_passed)
+            # TDD: a previously collected test can intentionally fail because
+            # the exact planned new module did not yet exist. Require the raw
+            # original-version diagnostic, complete comparison and stable
+            # identities; the actual one-file creation is checked below.
+            missing = origin.get('missing_test_module')
+            tdd = bool(old and old.get('status') == 'ready' and pytest_head(old.get('argv') or ())
+                       and isinstance(missing, str) and re.fullmatch(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', missing)
+                       and named and named <= set(old.get('charges') or ())
+                       and named <= set(origin.get('failed') or ())
+                       and named == set(r.get('deja_avant') or ()) and not r.get('nouveaux')
+                       and origin.get('base') == run['base_sha'] and origin.get('status') == 'failed'
+                       and not origin.get('droits') and not r.get('origine_non_verifiee')
+                       and {n.split('::')[0] for n in named} <= set(origin.get('verifies') or ()))
+            if tdd:
+                tdd_modules.add(missing)
+            if (not (old_passed or compared_passed or tdd)
                     or r.get('status') != 'failed' or r.get('code') != 1
                     or r.get('asked') or r.get('tool') or not verification_finished(r)
                     or r.get('instables') or not witnessed):
@@ -4591,6 +4644,18 @@ class Orchestrator:
                 return (), None
             total += int(parts[0]) + int(parts[1])
             scope.append(path)
+        if tdd_modules:
+            # Do not repair unrelated pre-existing failures. Only the exact
+            # single planned new Python module may match the missing import.
+            if len(scope) != 1 or len(run['plan']) != 1 or is_test or names != ['A\t' + scope[0]]:
+                return (), None
+            path = PurePosixPath(scope[0])
+            parts = path.with_suffix('').parts
+            parts = parts[1:] if parts and parts[0] == 'src' else parts
+            name = '.'.join(parts)
+            if (path.suffix != '.py' or path.name == '__init__.py' or tdd_modules != {name}
+                    or run['plan'][0].get('files') != [scope[0]]):
+                return (), None
         makers = [s for s in self.runs.steps(run['id']) if s['kind'] == 'development' and s['state'] == 'completed']
         if run.get('corrections'):
             # No repeat after a normal advanced review correction; the second

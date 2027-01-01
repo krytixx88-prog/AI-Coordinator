@@ -137,3 +137,12 @@ def test_approved_sources_reject_absolute_url_traversal_and_protected(tmp_path):
     assert _creation_python_context(tmp_path,'Use check',source_refs=refs,create_path='new.py')==''
     ctx=_creation_python_context(tmp_path,'Use check',source_refs=['abcdef1:local.py'],create_path='new.py')
     assert 'def check()' in ctx and 'LOCAL' not in ctx and 'SECRET' not in ctx
+
+
+def test_approved_type_alias_retains_concrete_value(tmp_path):
+    from orchestrator_local import _creation_python_context
+    (tmp_path/'engine.py').write_text('Box = tuple[tuple[float,float,float], tuple[float,float,float]]\n'
+        'def check(box: Box) -> bool:\n    return True\n', encoding='utf-8')
+    ctx=_creation_python_context(tmp_path,'Use Box and check',create_path='new.py',source_refs=['abcdef1:engine.py'])
+    assert 'Box = tuple[tuple[float, float, float], tuple[float, float, float]]' in ctx
+    assert 'def check(box: Box) -> bool' in ctx

@@ -372,3 +372,79 @@ def test_mechanical_repair_refuses_missing_or_malformed_contract(scenario, paylo
     run['tests']['results'] = [dict(command='pytest', status='failed', code=1, output='1 failed in 0.01s', failed=['test_add'])]
     chain._repo = lambda _: pytest.fail('Aucune réparation autorisée sans contrat lisible')
     assert chain._mechanical_repair_scope(run, payload) == ((), None)
+
+
+def test_missing_module_not_confused_with_dns_or_permission():
+    from orchestrator import WALL, _only_missing_test_module
+    ids=['tests/test_new.py::test_a','tests/test_new.py::test_b']
+    output="E       ModuleNotFoundError: No module named 'pkg.new'\nE       ModuleNotFoundError: No module named 'pkg.new'\n2 failed in 0.1s"
+    assert not WALL.search(output)
+    assert _only_missing_test_module(output,ids)=='pkg.new'
+    assert WALL.search('getaddrinfo ENOTFOUND example.test')
+    assert WALL.search('EAI_AGAIN')
+    assert WALL.search('WinError 10013')
+    assert _only_missing_test_module(output+'\ngetaddrinfo ENOTFOUND example.test',ids) is None
+    assert _only_missing_test_module(output.replace("'pkg.new'", "'pkg.other'", 1),ids) is None
+    assert _only_missing_test_module(output+'\nE       AssertionError: mismatch',ids) is None
+    assert _only_missing_test_module(output,['tests/test_new.py::test_a']) is None
+
+
+@pytest.mark.parametrize('bad',[None,'wrong_module','no_diagnostic','wrong_base','not_collected','not_verified',
+                                'rights','unverified','new_regression','not_created','wrong_plan','multi_file','non_python',
+                                'sensitive','unstable','incomplete','unplanned','new_test_file'])
+def test_tdd_repair_requires_exact_missing_created_module(scenario,bad):
+    from test_orchestrator import spec
+    chain,run,makers,git=scenario
+    makers[0].update(kind='development',state='completed')
+    chain.runs=SimpleNamespace(steps=lambda _:makers)
+    chain._forbidden=lambda _:[]
+    path='src/pkg/new.py'; test='tests/test_new.py::test_a'; file=test.split('::')[0]
+    run['plan']=[spec(0,files=[path])]
+    run['baseline']=[dict(command='pytest',status='ready',code=0,argv=['python','-m','pytest','--collect-only'],charges=[test])]
+    origin=dict(base='old',status='failed',failed=[test],verifies=[file],missing_test_module='pkg.new')
+    row=dict(command='pytest',status='failed',code=1,output='1 failed in 0.01s',failed=[test],deja_avant=[test],nouveaux=[],origine_tests=origin)
+    run['tests']['results']=[row]
+    git.update({'--numstat':'3\t0\t'+path,'--name-status':'A\t'+path})
+    if bad=='wrong_module':origin['missing_test_module']='pkg.other'
+    if bad=='no_diagnostic':origin.pop('missing_test_module')
+    if bad=='wrong_base':origin['base']='other'
+    if bad=='not_collected':run['baseline'][0]['charges']=[]
+    if bad=='not_verified':origin['verifies']=[]
+    if bad=='rights':origin['droits']=True
+    if bad=='unverified':row['origine_non_verifiee']=[test]
+    if bad=='new_regression':row['nouveaux']=[test];row['deja_avant']=[]
+    if bad=='not_created':git['--name-status']='M\t'+path
+    if bad=='wrong_plan':run['plan'][0]['files']=['src/pkg/other.py']
+    if bad=='multi_file':git.update({'--numstat':'3\t0\t'+path+'\n1\t1\tcalc.py','--name-status':'A\t'+path+'\nM\tcalc.py'})
+    if bad=='non_python':git.update({'--numstat':'3\t0\t'+path+'.md','--name-status':'A\t'+path+'.md'})
+    if bad=='sensitive':chain._wish=lambda _: 'migration des donnees sensibles'
+    if bad=='unstable':row['instables']=[test]
+    if bad=='incomplete':row['incomplet']=True
+    if bad=='unplanned':makers[0]['detail']['unplanned']=['x']
+    if bad=='new_test_file':
+        path='src/pkg/test_new.py';run['plan'][0]['files']=[path];origin['missing_test_module']='pkg.test_new'
+        git.update({'--numstat':'3\t0\t'+path,'--name-status':'A\t'+path})
+    scope,level=chain._mechanical_repair_scope(run,{'acceptance':['Le module calcule le resultat attendu'],'requirements':[]})
+    assert bool(scope)==(bad is None)
+    if scope:assert scope==(path,) and level==STANDARD
+
+
+def test_tdd_creation_corrected_before_missing_advanced_review(world):
+    from test_orchestrator import Scripted, sh, spec
+    (world.root/'test_new_feature.py').write_text('def test_feature():\n    from new_feature import value\n    assert value() == 42\n',encoding='utf-8')
+    sh(world.root,'add','--','test_new_feature.py');sh(world.root,'commit','-m','preexisting acceptance')
+    before=sh(world.root,'rev-parse','HEAD')
+    class Current(Scripted):
+        def levels(self):return [STANDARD]
+    numbers=iter([41,42]); prompts=[]
+    def build(folder,prompt):
+        prompts.append(prompt)
+        (folder/'new_feature.py').write_text('def value():\n    return '+str(next(numbers))+'\n',encoding='utf-8')
+    agent=Current('current',advanced=False,build=build,plan=[spec(0,files=['new_feature.py'])])
+    chain,run_id=world(agent,lots=('Creer uniquement new_feature.py pour satisfaire le test preexistant.',),acceptance=('Le test preexistant passe.',),etapes=['1 | standard | new_feature.py | -'])
+    assert chain.execute(run_id)=='suspended'
+    run=world.runs.run(run_id)
+    assert run['corrections']==1 and agent.calls.count('write')==2,(run['message'],run['tests'],world.runs.steps(run_id))
+    assert run['tests']['results'][0]['status']=='passed' and not run['review']
+    assert 'Tests de la creation toujours en echec' in prompts[-1]
+    assert sh(world.root,'rev-parse','HEAD')==before and not (world.root/'new_feature.py').exists()

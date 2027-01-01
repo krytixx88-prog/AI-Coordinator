@@ -1170,3 +1170,36 @@ et orchestrateur, zero echec/erreur, 211,097 s, exitcode 0.
 Preuve `.local/validation-contexte/{pytest.log,junit.xml,exitcode.txt}`.
 Le rejeu reel reste a faire ; ne pas assimiler a une livraison FICSIT ou
 a la qualification globale du nouveau code. Portable 088b6bc intact.
+
+### Correction automatique TDD et classification des imports (01/01/2027)
+
+Rejeu FICSIT apres 3352c1a : signatures presentes dans le prompt reel
+(7466 caracteres), import corrige, mais 6 tests d'acceptation echouent par
+confusion Box tuple / scalaire et logique du trajet ; 12/18 verts,
+2 contre-epreuves refusees. Qwen3.5:9b 50,39 s, 0 euro. Aucun correctif
+ni livraison en l'absence de controle avance. Reference preservee.
+
+La comparaison des tests d'origine etait classee a tort comme acces
+interdit : ENOTFOUND correspondait a une sous-chaine de
+ModuleNotFoundError. Reproduction reelle sous MXC du meme extrait :
+11 echecs attendus, droits=true avant. Apres correction des limites de
+mot pour ENOTFOUND/EAI_AGAIN : memes 11 echecs, droits absent, diagnostic
+exact `missing_test_module=ficsit_ai.routage.raccord_mural`. Les vrais
+refus reseau restent reconnus. Preuves banc FICSIT, fichiers
+origine-directe-diagnostic.json et origine-directe-diagnostic-apres.json.
+
+Extension de la correction pre-controle pour creation TDD strictement
+bornee : toutes les erreurs d'origine doivent provenir du meme import
+absent, tests nommes et verifies sur base exacte, puis correspondre au
+seul nouveau fichier Python explicitement planifie. Refus des fichiers
+de test, autres modules, changements multiples, droits, comparaison
+incomplete, risque, etc. Maintien du controle final independent.
+La simulation end-to-end cree un fichier errone, corrige sur preuve,
+reteste puis suspend la livraison faute de controle avance. Les alias
+AST reels (Box) et sources approuvees sont conserves pendant une
+correction locale mono-fichier ; aucune extension de contexte distant.
+356 controles cibles verts (creation, orchestrateur, controle borne,
+telemetrie), 237,230 s, exit 0. Apres ajout du refus TDD des nouveaux
+fichiers de test, recontrole des 19 cas TDD : zero echec, exit 0.
+Preuves `.local/validation-tdd` et `.local/validation-tdd-refus-test`.
+La preuve IA reelle TDD et la suite Windows complete sont encore a faire.

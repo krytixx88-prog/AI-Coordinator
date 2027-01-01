@@ -576,6 +576,14 @@ def _approved_creation_context(cwd, prompt, refs, create_path, limit=1800):
                 if fields:
                     selected.append((1 if node.name in returned else 2 if node.name in related else 3, path,
                                      'class ' + node.name + ':\n    ' + '\n    '.join(fields)))
+            elif (isinstance(node, ast.Assign) and len(node.targets) == 1
+                  and isinstance(node.targets[0], ast.Name) and node.targets[0].id in symbols
+                  and isinstance(node.value, ast.Subscript)
+                  and all(isinstance(n, (ast.Subscript, ast.Name, ast.Load, ast.Tuple, ast.List, ast.BinOp, ast.BitOr, ast.Constant))
+                          for n in ast.walk(node.value))):
+                alias = ast.unparse(node)
+                if len(alias) <= 300:
+                    selected.append((1, path, alias))
             elif isinstance(node, ast.ImportFrom) and any(x.name in symbols for x in node.names):
                 selected.append((4, path, ast.unparse(node)))
     # Include the bounded exact new API only if sourced from an explicitly named doc.
