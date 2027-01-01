@@ -1,5 +1,9 @@
 # Matrice de conformité V1
 
+## 2 janvier 2027 — deux missions réelles successives (G1, preuve partielle)
+
+Base `ab1ac76` publiée sur `developpement` ; `main` intacte. `b756b74` : 24 tests ciblés natifs + 1 exclusion, défaut reproduit avant correction. `ab1ac76` : 25 ciblés + 1 exclusion, défaut reproduit avant. Ollama a échoué, Claude a repris automatiquement. `a630dac` : erreur `None.startswith` du cadrage corrigée, 3 tests ; mission 2 créée automatiquement après redémarrage, sans recréation manuelle. Missions intégrées avec réserves acceptées par intervention ; contrôles élargis sous enceinte non concluants (337 échecs/erreurs préexistants, causes non établies). **Limites :** Q-A à Q-I non démontrés, interventions non nulles, aucune mission sans Claude/Codex. Publication automatique autorisée et contrôle approfondi automatique : décisions, non implémentées. Détail par capacité : [ROADMAP](ROADMAP.md#g1-détaillé-par-capacités--2-janvier-2027).
+
 ## 1er janvier 2027 — qualification du candidat commun (avant recadrage UX)
 
 - `877768f` (produit identique à `441fede`) : 370 tests ciblés réussis, 1 exclusion Windows de lien symbolique ; protections 73/73 Windows et 71 réussis sous MXC, 2 exclusions attendues (outils prêtés par MXC). Aucun échec.
