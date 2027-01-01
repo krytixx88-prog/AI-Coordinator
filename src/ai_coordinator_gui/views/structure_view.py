@@ -983,7 +983,7 @@ class StructureView(QWidget):
             ("En cours",): [dict(icon="encours", title="Poursuivre ce chantier",
                                  detail="Reprend son objectif, ses prérequis et le travail déjà fait.", action="poursuivre")],
             ("À vérifier", "À tester"): [dict(icon="tests", title="Vérifier les acquis",
-                                   detail="Lance les tests approuvés et montre le résultat mesuré.", action="tests"),
+                                   detail="Ouvre les mesures réelles du projet, sans mission ni appel IA.", action="tests"),
                               dict(icon="encours", title="Poursuivre ce chantier",
                                    detail="Reprend son objectif, ses prérequis et le travail déjà fait.", action="poursuivre")],
             ("Déjà réalisé",): [dict(icon="documentation", title="Consulter les sources",

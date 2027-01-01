@@ -74,6 +74,12 @@ class QualityView(QWidget):
         self.status_badge = StatusBadge("unknown")
         header.addWidget(self.status_badge)
         layout.addLayout(header)
+        # Contexte d'une étape venue de Structure : dit ce que l'écran mesure et ce qu'il ne prouve pas.
+        self.contexte_etape = QLabel()
+        self.contexte_etape.setWordWrap(True)
+        self.contexte_etape.setProperty("role", "subtitle")
+        self.contexte_etape.hide()
+        layout.addWidget(self.contexte_etape)
         layout.addWidget(aide_pedagogique("Comprendre les vérifications",
                                         "Un test réussi prouve ce qu’il a contrôlé sur la version testée. Une vérification non exécutée ou une version ancienne ne démontre pas la conformité actuelle.",
                                         ouverte=False))
@@ -389,6 +395,10 @@ class QualityView(QWidget):
             self.commands_viewer.setPlainText("")
             self.raw_viewer.setPlainText("")
 
+
+    def montrer_contexte(self, texte: str = "") -> None:
+        self.contexte_etape.setText(texte)
+        self.contexte_etape.setVisible(bool(texte))
 
     def _sous_titre(self) -> None:
         snapshot = self._snapshot

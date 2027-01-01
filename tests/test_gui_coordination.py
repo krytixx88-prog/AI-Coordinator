@@ -1455,15 +1455,19 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.navigate_to("quality")
         self.assertIn("Branche autre", self.win.quality_view.subtitle.text())
 
-    def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
-        commande = f'"{sys.executable}" -c "print(42)"'
-        self.vm.coordination.save_checks(self.vm.coordination_project_id(self.vm.active_project_id), commande)
-        self.win.structure_view.action_requested.emit("tests", "")  # préparation modifiable, sans IA
-        self.attendre(lambda: not self.view._runner.busy())
-        self.assertIn("1 commande(s) réussie(s) sur 1", self.view.activite_label.text())
-        self.view.envoyer_btn.click()
-        self.attendre(lambda: not self.view._runner.busy())
-        self.assertIn("42", self.prompts[0])
+    def test_verifier_les_acquis_depuis_structure_ouvre_les_mesures_avec_le_contexte(self) -> None:
+        self.win.navigate_to("structure")
+        self.win.structure_view.action_requested.emit("tests", "Élément concerné : G1 décomposition (À vérifier). ")
+        self.assertIs(self.win.stack.currentWidget(), self.win.quality_view)
+        texte = self.win.quality_view.contexte_etape.text()
+        self.assertFalse(self.win.quality_view.contexte_etape.isHidden())
+        self.assertIn("G1 décomposition", texte)
+        self.assertIn("preuve du chantier non établie", texte)
+        self.assertEqual(self.prompts, [])             # ni mission ni appel IA
+        self.assertEqual(self.vm.coordination.runs.runs(), [])
+        self.win.navigate_to("dashboard")
+        self.win.navigate_to("quality")
+        self.assertTrue(self.win.quality_view.contexte_etape.isHidden())
 
     def test_outil_tests_ouvre_la_verification_et_mesure_sans_cadrage(self) -> None:
         service = self.vm.coordination
@@ -1640,6 +1644,8 @@ class CoordinationGuiTests(unittest.TestCase):
 
         scoping = "ai_coordinator_gui.views.scoping_view."
         for action in self.win.dashboard_view.action_buttons:
+            if action == "tests":      # action directe : mesures de l'écran Vérifications, testée à part
+                continue
             self.win.navigate_to("structure")
             with patch(scoping + "QMessageBox.question", return_value=QMessageBox.StandardButton.No):
                 self.win.structure_view.action_requested.emit(action, "")
