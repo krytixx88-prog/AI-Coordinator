@@ -41,11 +41,22 @@ def accords(folder):
     return found
 
 
+def _anciens(result):
+    """Essais en échec, tous constatés aussi sur la version d'origine ; None si autre chose manque à cette vérification."""
+    if result.get('incomplet') or any(result.get(k) for k in (
+            'nouveaux', 'instables', 'non_verifies', 'origine_non_verifiee', 'droits', 'enceinte')):
+        return None
+    if result['status'] == 'passed':
+        return [] if result.get('code') in (0, None) else None
+    failed = result.get('failed') or []
+    return failed if result['status'] == 'failed' and failed and set(failed) <= set(result.get('deja_avant') or ()) else None
+
+
 def _controle(run):
     """Ce qui manque à une mission pour être dite vérifiée, ou ''."""
     tests, review = _json(run['tests']), _json(run['review'])
     results = [r for r in tests.get('results', []) if not r.get('tool')]
-    if not results or any(r['status'] != 'passed' or r.get('code') not in (0, None) or r.get('incomplet') for r in results):
+    if not results or any(_anciens(r) is None for r in results):
         return 'tests absents, incomplets ou en échec'
     if tests.get('commit') != run['head_sha'] or review.get('commit') != run['head_sha']:
         return 'preuves d’une autre version'
@@ -107,7 +118,9 @@ def releve(folder, accord=None):
     dire('Q-F', PROUVE if touchees or corriges else NON, f'{len(incidents)} incident(s) au journal, {corriges} correction(s), '
          f'{len(touchees)} mission(s) touchée(s) puis livrée(s)')
     manques = [f'{r["title"]} : {m}' for r in runs if (m := _controle(r))]
-    dire('Q-G', NON if manques else PROUVE, ' ; '.join(manques) or 'tests et contrôle indépendant réussis sur chaque version livrée')
+    anciens = sorted({n for r in runs for t in _json(r['tests']).get('results', []) if not t.get('tool') for n in _anciens(t) or ()})
+    dire('Q-G', NON if manques else PROUVE, ' ; '.join(manques) or 'tests et contrôle indépendant réussis sur chaque version livrée' +
+         (f', sauf {len(anciens)} essai(s) déjà en échec avant la mission : {", ".join(anciens[:5])}' if anciens else ''))
     gestes = [e for e in events if GESTE.search(e['message'])]
     dire('Q-H', VOIR, f'{len(gestes)} geste(s) au journal. Les autres gestes se notent à la main, avec leur raison')
     depense = sum(r['spent'] or 0 for r in runs) + sum(c.get('cost') or 0 for c in payes)
