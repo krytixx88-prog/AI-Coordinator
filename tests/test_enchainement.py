@@ -442,3 +442,41 @@ def test_le_releve_ne_prouve_pas_un_cadrage_non_enregistre_ni_un_cout_inconnu(ob
     assert result['criteres']['Q-I'][0] == VOIR
     run = {'head_sha': 'b', 'tests': '{"commit":"b","results":[{"status":"passed","code":0}]}', 'review': None}
     assert _controle(run) == 'contrôle final absent'
+
+
+@pytest.mark.parametrize('dit,mur', [
+    ("FileNotFoundError: [Errno 2] No such file or directory: 'passerelle.json'", False),
+    ("ModuleNotFoundError: No module named 'absent'", False),
+    ('npm error code ENOTFOUND', True),
+    ('Error: getaddrinfo ENOTFOUND registry.npmjs.org', True),
+    ('OSError: [WinError 10013] accès refusé', True),
+])
+def test_un_fichier_absent_n_est_pas_un_acces_refuse(dit, mur):
+    from orchestrator import WALL
+
+    assert bool(WALL.search(dit)) is mur
+
+
+def test_un_fichier_deja_absent_avant_la_mission_n_arrete_pas_l_objectif(objectif, tmp_path):
+    """Constaté sur FICSIT AI : un essai exige un dossier .venv, qu'aucune copie du projet ne contient."""
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    (service.racine / 'test_poste.py').write_text("def test_poste():\n    open('absent/passerelle.json')\n", encoding='utf-8')
+    sh(service.racine, 'add', '--', 'test_poste.py')
+    sh(service.racine, 'commit', '-m', 'essai propre au poste')
+    _accord(service)
+    runs = _suivre(service)
+    assert [r['state'] for r in runs] == ['delivered'] * 3, [service.runs.events(r['id']) for r in runs]
+    faits = next(r for r in runs[0]['tests']['results'] if not r.get('tool'))
+    assert faits['deja_avant'] == ['test_poste.py::test_poste'] and not faits.get('droits')
+    from qualification.demonstration import NON, PROUVE, releve
+
+    etat, preuve = releve(_bases(service, tmp_path))['criteres']['Q-G']
+    assert etat == PROUVE and 'déjà en échec avant la mission : test_poste.py::test_poste' in preuve
+    tests = runs[2]['tests']                      # le même échec, sans preuve qu'il est ancien, ne passe pas
+    service.runs.update_run(runs[2]['id'], tests=tests | {'results': [t | {'origine_tests': {}} for t in tests['results']]})
+    assert releve(_bases(service, tmp_path))['criteres']['Q-G'][0] == NON
+    service.runs.update_run(runs[2]['id'], tests=tests | {'results': [t | {'comparaison_non_verifiee': True} for t in tests['results']]})
+    assert releve(_bases(service, tmp_path))['criteres']['Q-G'][0] == NON
+    service.runs.update_run(runs[2]['id'], tests=tests | {'results': [t | {'deja_avant': []} for t in tests['results']]})
+    assert releve(_bases(service, tmp_path))['criteres']['Q-G'][0] == NON

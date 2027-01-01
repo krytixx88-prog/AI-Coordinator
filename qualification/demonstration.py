@@ -41,11 +41,56 @@ def accords(folder):
     return found
 
 
+def _inacheve(result):
+    """A blocked, uncertain or collection-only result proves no successful check."""
+    return (any(result.get(k) for k in ('incomplet', 'nouveaux', 'instables', 'non_verifies',
+               'origine_non_verifiee', 'comparaison_non_verifiee', 'droits', 'enceinte'))
+            or result.get('nature') == 'non_execute'
+            or '--collect-only' in (result.get('argv') or ())
+            or '--collect-only' in (result.get('command') or ''))
+
+
+def _noms(result, key='failed'):
+    values = result.get(key) or []
+    return set(values) if isinstance(values, list) and all(isinstance(n, str) and n for n in values) else set()
+
+
+def _anciens(result, run):
+    """Return verified, pre-existing failures; None if evidence is missing."""
+    if _inacheve(result):
+        return None
+    if result.get('status') == 'passed':
+        return [] if result.get('code') in (0, None) and not result.get('failed') else None
+    failed = _noms(result)
+    if (result.get('status') != 'failed' or result.get('code') != 1 or not failed
+            or failed != _noms(result, 'deja_avant') or not run.get('base_sha')):
+        return None
+    # S4's actual original-version comparison is tied to the exact starting
+    # commit, command, environment and named failures. Merely labelling an
+    # error "deja_avant" is not the proof.
+    origin = result.get('origine_tests') or {}
+    if (origin.get('base') == run['base_sha'] and origin.get('status') == 'failed'
+            and origin.get('words') and origin.get('cadre') and not _inacheve(origin)
+            and failed <= _noms(origin)):
+        return sorted(failed)
+    # A fully executed baseline for the same command can also prove this;
+    # collection ('ready') or a command with lost identity cannot.
+    for old in _json(run.get('baseline')) or []:
+        if not isinstance(old, dict):
+            continue
+        same = (old.get('argv') == result.get('argv') if result.get('argv') else
+                bool(result.get('command')) and old.get('command') == result.get('command') and not old.get('argv'))
+        if (same and old.get('status') == 'failed' and old.get('code') == 1
+                and failed <= _noms(old) and not _inacheve(old)):
+            return sorted(failed)
+    return None
+
+
 def _controle(run):
     """Ce qui manque à une mission pour être dite vérifiée, ou ''."""
     tests, review = _json(run['tests']), _json(run['review'])
     results = [r for r in tests.get('results', []) if not r.get('tool')]
-    if not results or any(r['status'] != 'passed' or r.get('code') not in (0, None) or r.get('incomplet') for r in results):
+    if not results or any(_anciens(r, run) is None for r in results):
         return 'tests absents, incomplets ou en échec'
     if not review:
         return 'contrôle final absent'
@@ -118,9 +163,13 @@ def releve(folder, accord=None):
     dire('Q-F', PROUVE if touchees or corriges else NON, f'{len(incidents)} incident(s) au journal, {corriges} correction(s), '
          f'{len(touchees)} mission(s) touchée(s) puis livrée(s)')
     manques = [f'{r["title"]} : {m}' for r in runs if (m := _controle(r))]
-    dire('Q-G', NON if manques else VOIR if deja else PROUVE,
-         ' ; '.join(manques) or ('parties non lancées, sans preuve de contrôle : ' + ', '.join(deja)
-                                 if deja else 'tests et contrôle indépendant réussis sur chaque version livrée'))
+    anciens = sorted({n for r in runs for t in _json(r['tests']).get('results', [])
+                      if not t.get('tool') for n in _anciens(t, r) or ()})
+    preuve_g = ('parties non lancées, sans preuve de contrôle : ' + ', '.join(deja)
+                if deja else 'tests et contrôle indépendant réussis sur chaque version livrée')
+    if anciens:
+        preuve_g += f', sauf {len(anciens)} essai(s) déjà en échec avant la mission : {", ".join(anciens[:5])} ; non déclarés réussis'
+    dire('Q-G', NON if manques else VOIR if deja else PROUVE, ' ; '.join(manques) or preuve_g)
     gestes = [e for e in events if GESTE.search(e['message'])]
     dire('Q-H', VOIR, f'{len(gestes)} geste(s) au journal. Les autres gestes se notent à la main, avec leur raison')
     depense = sum(r['spent'] or 0 for r in runs) + sum(c.get('cost') or 0 for c in payes)
