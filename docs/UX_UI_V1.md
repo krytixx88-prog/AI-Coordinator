@@ -171,3 +171,6 @@ historiques nécessaires, avant une version future. Cette mesure projet
 n'est pas la qualification du logiciel AI Coordinator lui-même.
 
 Contrôles du lot local : 200/201 tests méthode/GUI réussis en suite élargie ; le seul échec de libellé (« sur 2 ») corrigé dans les deux écrans, puis les six tests ciblés réussis. Une nouvelle suite intégrale et une recette visuelle interactive restent nécessaires avant installation.
+
+
+Historique : la consolidation UX du 29 décembre (`04acfd6`) conserve ses maquettes et prescriptions dans Git ; les règles actives ci-dessus et [FONDEMENTS_IHM](FONDEMENTS_IHM.md) priment lorsque les retours du 1er janvier les ont précisées.
