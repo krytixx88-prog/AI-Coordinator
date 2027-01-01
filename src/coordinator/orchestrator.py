@@ -5590,7 +5590,7 @@ class Orchestrator:
         steps, review = self.runs.steps(run['id']), run['review'] or {}
         label = lambda i: self.pool.agents[i].label if i in self.pool.agents else i
         return '\n'.join(['Travail préparé par AI Coordinator, à relire avant fusion.', '', '**Réalisation**',
-                          *(f"- {s['title']} : {label(s['agent'])}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
+                          *(f"- {s['title']} : {', '.join(dict.fromkeys(label(who) for who, _, _ in written_by(s)))}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
                           '', '**Vérifications**', *(f'- `{self.shown_command(run, r)}` : {self._verdict(run, r)}'
                             for r in (run['tests'] or {}).get('results', [])),
                           f"- Contrôle : {label(review.get('agent', ''))}, {'indépendant' if review.get('independent') else 'non indépendant'}",

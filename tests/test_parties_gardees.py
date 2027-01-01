@@ -173,6 +173,7 @@ def test_une_mission_ecrite_a_deux_n_est_pas_dite_controlee_independamment(world
     assert {a[0] for a in _detail(chain, run_id)['auteurs']} == {'premiere', 'seconde'}
     assert world.runs.run(run_id)['review']['independent'] is False
     assert chain.independent(run_id)[0] == []
+    assert '- Lot 0 : premiere, seconde' in chain._request(world.runs.run(run_id))
 
 
 def test_le_niveau_du_controle_suit_l_auteur_le_plus_avance():
