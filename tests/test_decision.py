@@ -773,7 +773,7 @@ def coordination(tmp_path, monkeypatch, prepared=None):
     import toolbox
     from ai_coordinator_gui.services.coordination import CoordinationService as Service
     monkeypatch.setattr(orchestrator, 'detect_commands', lambda root: [list(SUGGEREE)])
-    monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root: {})
+    monkeypatch.setattr(toolbox, 'mission_tools', lambda payload, catalogue, root, project_id: {'blocked': []})
     monkeypatch.setattr(reflection, 'head', lambda root: 'v1')
     made, service = [], Service.__new__(Service)
     service.data_dir, service._prets, service._reflection = tmp_path / 'donnees', {}, threading.Event()
@@ -798,7 +798,7 @@ def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_user
     root = str(tmp_path)
     assert service.suggestion('p', root) == ('python -m pytest -q', False)
     service.confirm('f', 'p', root, 'python -m pytest -q', ('python -m pytest -q', False))
-    assert made[-1] == ([SUGGEREE], {'reference': None, 'commandes_personnelles': False})
+    assert made[-1] == ([SUGGEREE], {'blocked': [], 'reference': None, 'commandes_personnelles': False})
     assert saved(service)['p'] == {'commandes': [SUGGEREE], 'origine': 'automatique'}
     # Typed again identical to the suggestion, without the screen's help: still the suggestion.
     service.confirm('f', 'p', root, '  python  -m pytest   -q ')
@@ -806,7 +806,7 @@ def test_the_suggestion_kept_as_shown_stays_automatic_and_any_change_is_the_user
     # Edited by hand: the user's own, with every argument, kept for the next mission.
     service.confirm('f', 'p', root, 'python -m pytest -q -k "rapide et sûr"', ('python -m pytest -q', False))
     mine = SUGGEREE + ['-k', 'rapide et sûr']
-    assert made[-1] == ([mine], {'reference': None, 'commandes_personnelles': True})
+    assert made[-1] == ([mine], {'blocked': [], 'reference': None, 'commandes_personnelles': True})
     assert saved(service)['p'] == {'commandes': [mine], 'origine': 'personnelle'}
     assert service.suggestion('p', root) == ('python -m pytest -q -k "rapide et sûr"', True)
     # Retyped identical to a personal suggestion: it stays personal.
@@ -843,7 +843,7 @@ def test_an_old_record_without_provenance_is_personal_and_an_unavailable_one_is_
     assert 'python -m pytest -q' in pret['reason'] and 'pas appliquée' in pret['reason']
     assert service.suggestion('p', root) == ('mon-python -m pytest -q -k rapide', True)
     service.confirm('f', 'p', root, 'mon-python -m pytest -q -k rapide', service.suggestion('p', root))
-    assert made[-1] == ([ancienne], {'reference': None, 'sans_preuve': True, 'commandes_personnelles': True})
+    assert made[-1] == ([ancienne], {'blocked': [], 'reference': None, 'sans_preuve': True, 'commandes_personnelles': True})
     assert saved(service)['p'] == {'commandes': [ancienne], 'origine': 'personnelle'}
 
 
@@ -913,7 +913,9 @@ def engine_stand_in(run, tried):
         ok = words[0] == 'python'
         return {'command': ' '.join(words), 'status': 'passed' if ok else 'failed',
                 'output': '2 tests collected' if ok else 'mon-outil introuvable'}
-    return SimpleNamespace(runs=runs, _sure=sure, _step=lambda run_id, kind=None: None), events
+    engine = SimpleNamespace(runs=runs, _sure=sure, _step=lambda run_id, kind=None: None)
+    engine._still_authorized = lambda *a: orchestrator.Orchestrator._still_authorized(engine, *a)
+    return engine, events
 
 
 def test_a_personal_command_that_cannot_start_is_kept_and_said_never_swapped(tmp_path, monkeypatch):
