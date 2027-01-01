@@ -539,6 +539,39 @@ def document_tree(root, found):
                 by_id[ident] = made
             return made
 
+        steps, exit_cells = [], {}                   # active steps, and the first "exit" cell written for each axis
+        exit_column = re.compile(r'sortie|clotur|condition|preuve attendue')
+        closing = re.compile(r'condition de cl[ôo]ture\s*:|crit[èe]re de sortie\s*:|preuve de sortie\s*:|termin[ée]e?s? quand',
+                             re.I)
+
+        def active_step(name, e, ident):
+            """(label, details, own condition) of "G1 — title" or "G1/G2 — title" list steps, else None. Nothing is
+            invented: the title is the first bold passage (or the first clause), the objective the text after it."""
+            if not all(AXIS_ID.fullmatch(p) for p in ident.split('/')):
+                return None
+            dash = re.match(re.escape(ident) + r'\s*[—–]\s*', e['text'])
+            if not dash:
+                return None
+            raw, title, rest = document(name)[0][e['line'] - 1], '', ''
+            if b := re.search(r'\*\*(.+?)\*\*', raw):
+                inner = _clean(b[1])
+                if inner.startswith(ident):
+                    inner = re.sub(r'^\s*[—–]\s*', '', inner[len(ident):])
+                title, rest = re.sub(r'[\s.:]+$', '', inner), _clean(raw[b.end():])
+            if not title:
+                tail = e['text'][dash.end():]
+                cut = re.search(r':|[.!?](?:\s|$)', tail)
+                title = re.sub(r'[\s.:]+$', '', tail[:cut.start()] if cut else tail)
+                rest = tail[cut.end() if cut and cut[0] == ':' else cut.start() + 1:] if cut else ''
+            if not title:
+                return None
+            rest = re.sub(r'^[\s:]+', '', rest).strip()
+            found = closing.search(e['text'])
+            own = e['text'][found.end():].strip() if found else ''
+            details = [('Objectif', rest or 'Non écrit dans le document.'),
+                       ('Condition de clôture', own or 'Non écrite pour cette étape.')]
+            return f'{ident} — {title}', details, bool(own)
+
         header_step = re.compile(r'lot|etape|phase|jalon|chantier|objectif|tache|step|task|milestone')
         label_column = re.compile(r'libelle|intitule|titre|nom|axe|objectif|chantier|lot|tache|action|etape|phase|'
                                   r'jalon|sujet|travail|work|description|label|title|name|task|step')
@@ -603,6 +636,11 @@ def document_tree(root, found):
                             if row[0] and AXIS_ID.fullmatch(row[0]) and e['header'] and re.search(r'\baxe\b', _plain(e['header'][0])):
                                 explicit_axes.add(row[0])
                             add(name, e, row[0], _clip(row[1], 180), row[2], top)
+                            if row[0] and AXIS_ID.fullmatch(row[0]) and row[0] not in exit_cells:
+                                for caption, cell in row[2]:
+                                    if cell.strip() and exit_column.search(_plain(caption)):
+                                        exit_cells[row[0]] = (caption, cell.strip(), f"{name}:{e['line']}")
+                                        break
                     elif e['kind'] == 'titre':
                         while stack and stack[-1][0] >= e['level']:
                             stack.pop()
@@ -622,10 +660,29 @@ def document_tree(root, found):
                             continue
                         details = [('Marque dans le document', box)]
                         if m:
-                            add(name, e, m[1], e['text'], details, parent['children'] if parent else top, step=True)
+                            shaped = active_step(name, e, m[1])
+                            if shaped:
+                                made = add(name, e, m[1], shaped[0], [*shaped[1], *details],
+                                           parent['children'] if parent else top, step=True)
+                                if made['id'] == f"route:{name}:{e['line']}":       # created here, not merged
+                                    made['lines'].remove(next(r for r in made['lines'] if r[0] == 'Contenu'))
+                                    steps.append((made, m[1], shaped[2]))
+                            else:
+                                add(name, e, m[1], e['text'], details, parent['children'] if parent else top, step=True)
                         else:
                             made = node('route', name, e['line'], e['text'], *details, truncated=document(name)[1])
                             (parent['children'] if parent else top).append(made)
+        # A step without a closing condition of its own quotes the exit cell of each axis it names, with its source.
+        for made, ident, own in steps:
+            if own:
+                continue
+            at = next(i for i, (c, _) in enumerate(made['lines']) if c == 'Condition de clôture') + 1
+            for axis in ident.split('/'):
+                if axis in by_id and by_id[axis] is not made and axis in exit_cells:
+                    caption, cell, where = exit_cells[axis]
+                    value = _clip(redact_secrets(cell).strip(), 400 - len(where) - 3) + f' ({where})'
+                    made['lines'].insert(at, (f'{caption} (axe {axis})', value))
+                    at += 1
         # A canonical roadmap with exactly five identified axes: they lead, as main axes. Other work stays, and is
         # attached to an axis only when it names that axis explicitly; no state is added.
         ids = {id(n): i for i, n in by_id.items()}

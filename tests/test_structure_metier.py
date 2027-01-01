@@ -271,3 +271,41 @@ def test_canonical_axis_with_historical_evidence_stays_in_current_roadmap(tmp_pa
     assert route[0]['label'] == 'G1 Autonomie'
     assert [n['label'][:2] for n in route[:5]] == ['G1','G2','G3','G4','G5']
     assert all(n['state'] == DOC_STATE for n in route)
+
+
+def test_active_steps_show_title_objective_closing_condition_and_source(tmp_path):
+    text = ("# Feuille de route\n\n| Axe | Situation | Preuve de sortie |\n|---|---|---|\n"
+            "| G1 Autonomie | En cours | Deux parcours |\n| G2 Pilotage | En cours | Mesure publiée |\n"
+            "| G3 Mémoire | En cours | |\n| G4 Qualité | En cours | Revue |\n| G5 Qualification | 0/2 | Q-A à Q-I |\n\n"
+            "## Ordre de travail\n\n"
+            "1. **G1/G2 — Fiabiliser le parcours** : relier le pilotage et l'autonomie.\n"
+            "2. **G3 — Mémoire réutilisée.** Réutiliser les corrections. Puis mesurer.\n"
+            "3. **G4 — Qualité** : tester. Condition de clôture : 3 essais verts.\n"
+            "4. G5 — Qualifier la version : démontrer deux parcours\n"
+            "5. **G2 — Mesurer**\n")
+    write(tmp_path, "docs/ROADMAP.md", text)
+    route = document_tree(tmp_path, {"route": ["docs/ROADMAP.md"]})["route"]
+    axes = route[:5]
+    steps = sorted((c for a in axes for c in a["children"]), key=lambda c: int(lines(c)["Sources"].rsplit(":", 1)[1]))
+    assert [c["label"] for c in steps] == ["G1/G2 — Fiabiliser le parcours", "G3 — Mémoire réutilisée",
+                                           "G4 — Qualité", "G5 — Qualifier la version", "G2 — Mesurer"]
+    first, second, third, fourth, fifth = steps
+    assert lines(first)["Objectif"] == "relier le pilotage et l'autonomie."
+    assert lines(second)["Objectif"] == "Réutiliser les corrections. Puis mesurer."
+    assert lines(fourth)["Objectif"] == "démontrer deux parcours"
+    assert lines(fifth)["Objectif"] == "Non écrit dans le document."
+    assert lines(third)["Condition de clôture"] == "3 essais verts."
+    assert not any("(axe" in c for c, _ in third["lines"])
+    assert lines(first)["Condition de clôture"] == "Non écrite pour cette étape."
+    assert lines(first)["Preuve de sortie (axe G1)"] == "Deux parcours (docs/ROADMAP.md:5)"
+    assert lines(first)["Preuve de sortie (axe G2)"] == "Mesure publiée (docs/ROADMAP.md:6)"
+    assert not any("(axe" in c for c, _ in second["lines"])            # G3 has no exit cell: nothing added
+    assert lines(fourth)["Preuve de sortie (axe G5)"] == "Q-A à Q-I (docs/ROADMAP.md:9)"
+    source = lambda word: f"docs/ROADMAP.md:{next(i for i, l in enumerate(text.split(chr(10)), 1) if word in l)}"
+    assert lines(first)["Sources"] == source("G1/G2 —") and lines(fourth)["Sources"] == source("4. G5")
+    for step in steps:
+        assert "Contenu" not in lines(step) and "objectif" not in step
+        assert step["state"] == DOC_STATE and step["tone"] == "none" and step["runs"] == []
+        assert "%" not in json.dumps(step["lines"]) and "État déclaré par le document" not in lines(step)
+    for axis in axes:
+        assert "Contenu" in lines(axis) and not any("(axe" in c or c == "Objectif" for c, _ in axis["lines"])
