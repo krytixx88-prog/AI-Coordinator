@@ -27,7 +27,7 @@ from ..services.rapport_page import lisible
 from ..theme import PALETTE, etat_etape, presentation, sens_situation
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import TEINTES, Synthese, aide_pedagogique, chiffres, constat, pastille, poser_etat, text as fait, vider
+from ..widgets.facts import TEINTES, Synthese, chiffres, constat, pastille, poser_etat, text as fait, vider
 from ..widgets.icons import icon, pixmap
 from ..widgets.pulse import Pulse, beside
 from ..widgets.voice_summary import VoiceSummary, spoken_summary
@@ -64,14 +64,29 @@ def etat_mission(run: dict, integree: bool) -> str:
     return RUN_STATES[run["state"]]
 
 
+def livraison(run: dict, vue: dict | None) -> tuple[str, str]:
+    """(état en un mot, titre) d'un résultat livré et pas encore intégré, d'après la conclusion du service.
+
+    « Prête à intégrer » suppose un contrôle enregistré et rien de bloquant ; sinon l'état dit ce qui reste à faire.
+    Hors de ce cas, les deux textes sont vides et la conclusion du service est gardée telle quelle."""
+    attente = RUN_STATES["delivered"]
+    if not vue or run["state"] != "delivered" or not vue["titre"].startswith(attente):
+        return "", ""
+    suite = vue["titre"][len(attente):]
+    if vue["ton"] == "status_alert":
+        return "À corriger avant intégration", "À corriger avant intégration" + suite
+    if not run["review"]:
+        return attente, vue["titre"]
+    return "Prête à intégrer", "Prête à intégrer" + suite
+
+
 def etat_affiche(run: dict, now: dict, integree: bool) -> tuple[str, str]:
     """(libellé, sens) de la pastille et de l'entrée courante du sélecteur. Une mission active est dite sur sa
     situation réelle (CoordinationService.etat_situation), comme Structure et Projet ; une mission close garde sa conclusion."""
     if run["state"] in ACTIVE:
         return CoordinationService.etat_situation(now)
     return etat_mission(run, integree), sens_situation(now)
-GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"),
-          "Terminées": ("delivered",)}
+GROUPS = {"En cours": ("running",), "En attente": ("queued", "suspended", "attention"), "À intégrer": ("delivered",)}
 PAGE = 30   # missions terminées affichées d'un coup
 
 
@@ -272,10 +287,7 @@ class MissionsView(QWidget):
         layout.setSpacing(12)
         self.heading = label("", "subtitle")
         layout.addWidget(self.heading)
-        layout.addWidget(label("Pilotage des missions", "pageTitle"))
-        layout.addWidget(aide_pedagogique("Comprendre la livraison et l’intégration",
-                                        "Une mission livrée a un résultat disponible, mais il n’est pas forcément dans votre projet. L’intégration est distincte et reste soumise aux contrôles et accords prévus.",
-                                        ouverte=False))
+        layout.addWidget(label("Missions", "pageTitle"))
 
         self.numbers = QWidget()
         numbers = QHBoxLayout(self.numbers)
@@ -376,6 +388,7 @@ class MissionsView(QWidget):
         self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.addWidget(self.notice)
         # Le rapport confronté aux faits enregistrés, calculé ici, sans IA
+        self.more = DisclosureRow("Demande, fiabilité et diagnostic", show_top_hairline=False)
         self.trust = DisclosureRow("Fiabilité du rapport", show_top_hairline=False)
         self.trust_text = label("", "subtitle")
         self.result = QWidget()
@@ -385,8 +398,9 @@ class MissionsView(QWidget):
         self._result = None
         body.addWidget(self.result)
         body.addWidget(self.trust_text)
-        body.addWidget(self.trust)
-        body.addWidget(self.request)
+        for row in (self.request, self.trust):
+            self.more.body_layout.addWidget(row)
+        body.addWidget(self.more)
         self._trust, self._trust_runner = None, TaskRunner(self)
         self._deep_control = None
         self._deep_runner, self.deep_text = TaskRunner(self), label("", "subtitle")
@@ -456,14 +470,14 @@ class MissionsView(QWidget):
         self._events, self._all_events = -1, False
         layout.addWidget(self.activity)
         # Les commandes techniques n'intéressent que le dépannage
-        self.diagnostic = DisclosureRow("Diagnostic avancé")
+        self.diagnostic = DisclosureRow("Diagnostic avancé", show_top_hairline=False)
         self.commands_text = label("", "subtitle")
         self.commands_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.diagnostic.body_layout.addWidget(self.commands_text)
         self.buttons["commands"] = link("Remplacer la commande de tests")
         self.buttons["commands"].clicked.connect(self._modifier_tests)
         self.diagnostic.body_layout.addWidget(self.buttons["commands"], 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.diagnostic)
+        self.more.body_layout.addWidget(self.diagnostic)
         self._shown = None
         self.empty = label("Aucune mission pour ce projet. Décrivez votre demande dans Projet, "
                            "puis confirmez la proposition.", "subtitle")
@@ -520,7 +534,7 @@ class MissionsView(QWidget):
             self.voice_summary.set_summary(None, '')
         self.heading.setText(project.name if project else "Aucun projet")
         for caption, states in GROUPS.items():
-            self.counts[caption].setText(str(sum(r["state"] in states for r in runs)))
+            self.counts[caption].setText(str(sum(r["state"] in states and r["id"] not in self._closed for r in runs)))
         self.numbers.setVisible(len(runs) > 1)   # une seule mission : sa fiche dit déjà tout
         self._numbers = {run["id"]: len(runs) - index for index, run in enumerate(runs)}
         self._events = -1
@@ -578,6 +592,9 @@ class MissionsView(QWidget):
         service = self._vm.coordination
         integree = run["state"] in ("delivered", "cancelled") and bool(service.engine.integrated(run["id"]))
         state = etat_mission(run, integree) if now is None else etat_affiche(run, now, integree)[0]
+        if run["state"] == "delivered" and not integree:
+            trust = (self._trust or (None, None))[1] if run["id"] == self._run_id else None
+            state = livraison(run, service.synthese(run, trust or {}))[0] or state
         return f"{when} · {state} · {service.titre(run)}"
 
     def _choisir(self, index: int) -> None:
@@ -674,6 +691,8 @@ class MissionsView(QWidget):
         trust = (self._trust or (None, None))[1] or {}
         conclusion = self._synthese(run, trust)
         self.synthese.montrer(conclusion)
+        if conclusion and conclusion.get("etat"):
+            self.state.setText(conclusion["etat"])
         self.voice_summary.set_summary(run['id'], spoken_summary(self.state.text(), current, conclusion))
         if conclusion:
             pastille(self.state, TEINTES[conclusion["ton"]][1])
@@ -702,6 +721,8 @@ class MissionsView(QWidget):
         """Le service dit les faits ; ici, seuls les balises et la longueur sont adaptés à un coup d'œil."""
         vue = self._vm.coordination.synthese(run, trust)
         if vue:
+            etat, titre = livraison(run, vue)
+            vue.update(etat=etat, titre=titre or vue["titre"])
             vue["resultat"] = sans_balises(vue["resultat"])
             vue["points"] = [(phrase(said), tone) for said, tone in vue["points"]]
         return vue

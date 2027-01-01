@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -21,7 +22,7 @@ from .scoping_view import sans_balises
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import jauge, quotas
+from ..widgets.facts import TEINTES, jauge, pastille, quotas
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 
@@ -69,7 +70,7 @@ def _texte(value: str, role: str = "") -> QLabel:
 
 
 class AgentsView(QWidget):
-    NOTE = "Seuls vos abonnements, des modèles gratuits et votre PC sont utilisés. Les API payantes restent désactivées."
+    NOTE = "Abonnements, modèles gratuits et votre PC seulement : aucune API payante."
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
@@ -281,18 +282,21 @@ class AgentsView(QWidget):
 
     def _ligne(self, agent: dict, key: str) -> QWidget:
         row = QFrame()
-        row.setObjectName("Card")
+        row.setObjectName("MissionCard")
+        row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         line = QHBoxLayout(row)
         line.setContentsMargins(16, 12, 16, 12)
         line.setSpacing(16)
         text = QVBoxLayout()
         text.setSpacing(4)
         text.addWidget(_texte(f"{agent['label']} · {agent['provider']}" + (f"  ·  {agent['mode']}" if agent["mode"] else ""), "cardTitle"))
-        text.addWidget(_texte(capacites(agent)))
+        text.addWidget(_texte(capacites(agent), "subtitle"))
         action = action_reelle(agent)
         gauges = quotas(agent["quota"])
-        # Une IA prête ne montre que ses limites ; une IA en attente dit d'abord ce qui manque.
-        shown = [agent["detail"] if key == "configurer" else "", action["hint"] if action and action["kind"] != "verifier" else "", agent["note"]]
+        # Une IA prête ne montre que son usage, sa limite et son quota ; une IA en attente dit d'abord ce qui manque.
+        limite = agent["note"].split(". ", 1)[0].rstrip(".") + "." if agent["note"] else ""
+        shown = [agent["detail"] if key == "configurer" else "", limite]
+        hint = action["hint"] if action and action["kind"] != "verifier" else ""
         for value in shown:
             if value:
                 text.addWidget(_texte(value, "muted"))
@@ -300,7 +304,7 @@ class AgentsView(QWidget):
             text.addWidget(jauge(*gauge))
         more = self._pli(agent["label"], "Détails")
         quota = "" if gauges else f"Quota : {agent['quota']}"
-        for value in (agent["access"], "" if agent["detail"] in shown else agent["detail"], quota, agent.get("proof", ""),
+        for value in ("" if agent["note"] in shown else agent["note"], hint, agent["access"], "" if agent["detail"] in shown else agent["detail"], quota, agent.get("proof", ""),
                       *agent["models"], *agent["facts"]):
             if value:
                 more.body_layout.addWidget(_texte(value, "muted"))
@@ -308,10 +312,10 @@ class AgentsView(QWidget):
         line.addLayout(text, 1)
         side = QVBoxLayout()
         side.setSpacing(8)
-        if key == "configurer":
+        if key == "configurer":      # les deux autres groupes disent déjà que l'IA est prête
             state, color = STATES[agent["state"]]
             status = QLabel(state)
-            status.setStyleSheet(f"color: {PALETTE[color]}; font-weight: 600;")
+            pastille(status, TEINTES[color][1] if color in TEINTES else "neutral")
             side.addWidget(status, 0, Qt.AlignmentFlag.AlignRight)
         box = QCheckBox("Autorisée")
         box.setChecked(agent["enabled"])

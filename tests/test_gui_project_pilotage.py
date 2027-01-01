@@ -92,7 +92,7 @@ def test_progress_real_count_and_no_misleading_recommendation(projet):
     assert 'présence' in projet.next_label.text().lower()
 
 
-def test_small_screen_shortcuts_and_visible_keyboard_preparation(projet):
+def test_small_screen_shortcuts_and_tools_reachable_by_keyboard(projet):
     situation(projet)
     zone = projet.findChild(QScrollArea)
     def visible(widget):
@@ -111,23 +111,18 @@ def test_small_screen_shortcuts_and_visible_keyboard_preparation(projet):
     assert visible(first)
     first_key = next(k for k, card in projet.action_buttons.items() if card is first)
     assert first.hasFocus()
-    assert not projet.prepare_buttons[first_key].isVisible()
-    projet.preparation.set_expanded(True)
-    QApplication.processEvents()
+    assert first_key == 'audit'
     calls = []
-    projet.action_prepared.connect(lambda k, c: calls.append(('prepare', k)))
-    projet.action_requested.connect(lambda k, c: calls.append(('direct', k)))
-    for k, card in projet.action_buttons.items():
-        button = projet.prepare_buttons[k]
+    projet.action_requested.connect(lambda k, c: calls.append(k))
+    for k, button in projet.action_buttons.items():
         zone.ensureWidgetVisible(button)
         button.setFocus()
         QApplication.processEvents()
         assert button.hasFocus() and button.isVisible() and visible(button)
+        assert not button.actions()      # aucune mission n'est préparée à partir d'un outil
         QTest.keyClick(button, Qt.Key.Key_Space)
-        assert calls[-1] == ('prepare', k)
-    projet.action_buttons['code'].click()
-    assert calls[-1] == ('direct', 'code')
-    assert len(calls) == 9
+        assert calls[-1] == k
+    assert len(calls) == 8
 
 
 def test_project_quality_label_distinguishes_direct_checks_from_missions(projet):

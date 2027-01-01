@@ -1171,10 +1171,9 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_une_action_prepare_la_demande_sans_appeler_d_ia(self) -> None:
         home = self.win.dashboard_view
         self.assertEqual(len(home.action_buttons), 8)
-        # Le clic gauche lance directement ; le menu propose la préparation sans IA.
-        prepare = next(action for action in home.action_buttons["code"].actions()
-                       if action.text() == "Préparer sans lancer")
-        prepare.trigger()
+        # Un outil de Projet ne prépare pas de mission ; une demande contextualisée (Structure) reste modifiable.
+        self.assertEqual([b.actions() for b in home.action_buttons.values()], [[]] * 8)
+        self.win.structure_view.action_requested.emit("code", "")
         self.assertIs(self.win.stack.currentWidget(), self.view)
         self.assertTrue(self.view.idee_edit.toPlainText().startswith("Contrôler le code : "))
         self.assertEqual(self.prompts, [])
@@ -1459,7 +1458,7 @@ class CoordinationGuiTests(unittest.TestCase):
     def test_les_tests_sont_mesures_avant_la_demande(self) -> None:
         commande = f'"{sys.executable}" -c "print(42)"'
         self.vm.coordination.save_checks(self.vm.coordination_project_id(self.vm.active_project_id), commande)
-        self.win.dashboard_view.action_prepared.emit("tests", "")  # préparation modifiable, sans IA
+        self.win.structure_view.action_requested.emit("tests", "")  # préparation modifiable, sans IA
         self.attendre(lambda: not self.view._runner.busy())
         self.assertIn("1 commande(s) réussie(s) sur 1", self.view.activite_label.text())
         self.view.envoyer_btn.click()
@@ -1640,11 +1639,10 @@ class CoordinationGuiTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
 
         scoping = "ai_coordinator_gui.views.scoping_view."
-        for action, button in self.win.dashboard_view.action_buttons.items():
-            self.win.navigate_to("dashboard")
+        for action in self.win.dashboard_view.action_buttons:
+            self.win.navigate_to("structure")
             with patch(scoping + "QMessageBox.question", return_value=QMessageBox.StandardButton.No):
-                prepare = next(a for a in button.actions() if a.text() == "Préparer sans lancer")
-                prepare.trigger()
+                self.win.structure_view.action_requested.emit(action, "")
             self.attendre(lambda: not self.view._runner.busy())
             self.assertIs(self.win.stack.currentWidget(), self.view, action)
             self.assertTrue(self.view.idee_edit.toPlainText().strip(), action)
@@ -2704,17 +2702,18 @@ class CoordinationGuiTests(unittest.TestCase):
              patch("ai_coordinator_gui.main_window.PCDiagnosticDialog") as dialog:
             self.win.refresh_all()
             self.win._reread(quiet=True)
-            self.attendre(lambda: scope in self.win.structure_view.pc_diagnostic_status.text())
-            self.assertFalse(self.win.dashboard_view.pc_diagnostic_btn.isHidden())
-            self.win._open_pc_diagnostic(True)
+            home = self.win.dashboard_view
+            self.attendre(lambda: scope in home.pc_summary_text.text())
+            self.assertFalse(home.pc_summary_row.isHidden())
+            home.pc_summary_link.click()
             self.assertEqual(dialog.call_args.args[:3], (scope, pc.name, pc.root_path))
-            self.win._open_pc_diagnostic(False)
-            self.assertEqual(dialog.call_args.args[:3], ("global", "", ""))
             self.win._open_project(software.project_id)
-            self.assertTrue(self.win.dashboard_view.pc_diagnostic_btn.isHidden())
-            self.assertTrue(self.win.structure_view.pc_diagnostic_row.isHidden())
+            self.assertTrue(home.pc_summary_row.isHidden())
+            # Le diagnostic appartient à l'opération : aucun bouton général dans Outils ni dans Structure.
+            for view in (self.win.catalog_view, self.win.structure_view):
+                self.assertFalse(hasattr(view, "pc_diagnostic_requested"))
             dialog.reset_mock()
-            self.win._open_pc_diagnostic(True)
+            self.win._open_pc_diagnostic()
             dialog.assert_not_called()
             self.attendre(lambda: not self.win._read_runner.busy())
         self.assertEqual(self.vm.coordination.runs.runs(pc.coordination_id), [])

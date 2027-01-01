@@ -92,6 +92,7 @@ class AddProjectDialog(QDialog):
         super().__init__(parent)
         self._vm, self._found = viewmodel, None
         self.action, self.idea = "", ""
+        self._depuis_choix = not mode      # ouvert directement sur l'import ou la création : aucune étape précédente
         self.resize(720, 584)
         self.setMinimumSize(560, 560)
         layout = QVBoxLayout(self)
@@ -115,7 +116,7 @@ class AddProjectDialog(QDialog):
         cancel.clicked.connect(self.reject)
         self.save_btn = QPushButton("Ajouter sans analyser")
         self.save_btn.clicked.connect(lambda: self._import(""))
-        self.analyse_btn = QPushButton("Analyser le projet")
+        self.analyse_btn = QPushButton("Analyser et ajouter")
         self.analyse_btn.setToolTip("Ajoute le projet et affiche sa structure documentaire, sans appel IA.")
         self.analyse_btn.clicked.connect(lambda: self._import("reprise"))
         self.create_btn = QPushButton("Créer et préparer les fondations")
@@ -126,6 +127,7 @@ class AddProjectDialog(QDialog):
             foot.addWidget(button)
         for button in (self.analyse_btn, self.create_btn):
             button.setObjectName("PrimaryButton")
+        self.save_btn.setObjectName("GhostButton")
         for button in (self.back_btn, cancel, self.save_btn, self.analyse_btn, self.create_btn):
             button.setAutoDefault(False)
         layout.addLayout(foot)
@@ -142,7 +144,7 @@ class AddProjectDialog(QDialog):
         self.heading.setText(TITLES[mode])
         self.setWindowTitle(TITLES[mode])
         self._say("")
-        self.back_btn.setVisible(bool(mode))
+        self.back_btn.setVisible(bool(mode) and self._depuis_choix)
         self.create_btn.setVisible(mode == "creer")
         for button in (self.save_btn, self.analyse_btn):
             button.setVisible(mode == "importer")
@@ -163,10 +165,9 @@ class AddProjectDialog(QDialog):
         self.cards: dict[str, QPushButton] = {}
         for key, detail, text, action in (
                 ("importer", "Reprendre un projet déjà commencé.",
-                 "Lecture gratuite de sa composition, de ses technologies, de sa documentation et de son état. "
-                 "Rien n'est modifié\u00a0; vous décidez ensuite s'il faut l'analyser.", "Sélectionner un dossier"),
+                 "Lecture gratuite du dossier. Rien n'est modifié.", "Sélectionner un dossier"),
                 ("creer", "Partir d'une idée ou d'un dossier vide.",
-                 "Définir les objectifs et établir les fondations adaptées au projet, avant toute création.",
+                 "Définir l'objectif et les fondations avant toute création.",
                  "Créer mon projet")):
             card = Choice()
             inside = QVBoxLayout(card)

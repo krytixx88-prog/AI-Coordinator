@@ -164,7 +164,6 @@ class ToolCard(ActionCard):
 
 class CatalogView(QWidget):
     request_prepared = Signal(str)
-    pc_diagnostic_requested = Signal()
 
     def __init__(self, viewmodel=None) -> None:
         super().__init__()
@@ -244,19 +243,15 @@ class CatalogView(QWidget):
         self.search_btn.setToolTip("Recherche publique avec des mots généraux ; aucune IA ni installation automatique.")
         self.search_btn.clicked.connect(self._rechercher_outils)
         column.addWidget(self.search_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        self.diagnostic = DisclosureRow("Veille et diagnostic")
+        self.diagnostic = DisclosureRow("Veille des outils")
         self.seen = _label()
         self.diagnostic.body_layout.addWidget(self.seen)
         self.watch_btn = QPushButton("Relire les informations publiques")
         self.watch_btn.setToolTip("Déjà fait seul chaque semaine. Lit GitHub gratuitement, sans rien installer.")
         self.watch_btn.clicked.connect(self._veille)
-        self.pc_btn = QPushButton("Diagnostic de ce PC (sans lien avec un projet)")
-        self.pc_btn.setToolTip("Mesure ce PC en lecture seule, sans mission ni rattachement à un projet.")
-        self.pc_btn.clicked.connect(self.pc_diagnostic_requested.emit)
-        for button in (self.watch_btn, self.pc_btn):
-            button.setObjectName("LinkButton")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.diagnostic.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.watch_btn.setObjectName("LinkButton")
+        self.watch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.diagnostic.body_layout.addWidget(self.watch_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.raw = QPlainTextEdit()
         self.raw.setReadOnly(True)
         self.raw.setMaximumHeight(200)
@@ -300,7 +295,7 @@ class CatalogView(QWidget):
                  "La modification passe ensuite par une mission.", self._integrer),)))
         for key, title, actions in blocks:
             frame = QFrame()
-            frame.setObjectName("Card")
+            frame.setObjectName("MissionCard")
             inside = QVBoxLayout(frame)
             inside.setContentsMargins(16, 12, 16, 12)
             inside.setSpacing(8)
@@ -341,7 +336,9 @@ class CatalogView(QWidget):
         self.facts.setVerticalSpacing(8)
         self.facts.setColumnStretch(1, 1)
         self.faits: dict[str, str] = {}
-        column.addLayout(self.facts)
+        self.about = DisclosureRow("Coût, licence et source", show_top_hairline=False)
+        self.about.body_layout.addLayout(self.facts)
+        column.addWidget(self.about)
         layout.addWidget(self.fiche)
 
     def showEvent(self, event) -> None:  # type: ignore[override]
@@ -360,7 +357,7 @@ class CatalogView(QWidget):
         scope = (id(service), project.project_id, project.root_path) if project else None
         name = (getattr(project, "name", None) or project.project_id) if project else None
         intro = ((f"Projet : {name}. " if name else "") +
-                 "Pendant une mission, le coordinateur lance seul les contrôles autorisés, présents et adaptés aux fichiers modifiés.")
+                 "Les missions lancent seules les outils autorisés, présents et adaptés.")
         if self.intro.text() != intro:
             self.intro.setText(intro)
         if scope == self._scope:
@@ -654,7 +651,9 @@ class CatalogView(QWidget):
             "Pas repéré dans les fichiers du projet. " + ("Facultatif : une demande relue par vous, puis une mission, l'y ajouterait."
                                                          if not self.buttons["integrer"].isHidden() else
                                                          "Ce n'est pas nécessaire pour qu'une mission l'emploie." if pilote(tool) else ""))
-        self.blocks["integration"].setVisible(place(tool) != "Interne")
+        # Un cadre sans geste possible n'apparaît que s'il apprend quelque chose : l'outil est déjà dans le projet.
+        self.blocks["integration"].setVisible(place(tool) != "Interne" and (
+            not self.buttons["integrer"].isHidden() or self.states["integration"].text().startswith("Le projet l'utilise déjà")))
 
     @staticmethod
     def _raison(reason: str | None) -> str:
