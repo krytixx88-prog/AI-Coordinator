@@ -74,6 +74,9 @@ def test_une_etape_complexe_attend_sans_etre_confiee_a_une_ia_gratuite(world):
 @pytest.mark.parametrize('partie,idee,attendu', [
     ('Écrire x.py', 'Écrire x.py, puis y.py', True),
     ('Refondre toute l’architecture', 'Objectif', False),
+    ('Corriger la documentation dans TASKS.md', 'Objectif', True),
+    ('Corriger la documentation', 'Objectif', False),
+    ('Réécrire toute la documentation, TASKS.md compris', 'Objectif', False),
     ('Écrire x.py', 'Renforcer la sécurité, puis écrire x.py', False),       # l’objectif entier est sensible
     ('Écrire x.py ' + 'et encore ' * 200, 'Objectif', False),
 ])
@@ -108,6 +111,17 @@ def test_l_objectif_continue_quand_les_ia_avancees_s_epuisent_apres_la_premiere_
     assert [r['state'] for r in runs] == ['delivered'] * 3, [service.runs.events(r['id']) for r in runs]
     assert chef.calls == avant and gratuite.calls.count('frame') == 2
     assert any(SANS_AVANCEE in e['message'] for e in service.runs.events(premiere))
+
+
+def test_les_demandes_de_la_demonstration_ne_bloquent_pas_la_suite_sans_ia_avancee(tmp_path):
+    """Un mot sensible dans ces textes ferait attendre chaque mission suivante."""
+    texte = (Path(__file__).parents[1] / 'docs/DEMONSTRATION_AUTONOMIE.md').read_text(encoding='utf-8')
+    demandes = [ligne[2:] for ligne in texte.splitlines() if ligne.startswith('> ')]
+    courante = _gratuit(Scripted('courante'), STANDARD)
+    pool = AgentPool(tmp_path / 'agents.json', [courante])
+    pool.set_enabled('courante', True)
+    assert len(demandes) == 2
+    assert all(relais_partie(pool, 'Corriger la documentation dans TASKS.md', d) for d in demandes)
 
 
 def test_une_demande_neuve_et_large_attend_toujours_une_ia_avancee(objectif):  # noqa: F811

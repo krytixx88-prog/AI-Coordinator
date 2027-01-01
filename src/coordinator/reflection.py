@@ -304,7 +304,9 @@ def relais_partie(pool, partie, idea, voeu='', exclude=()):
     for a broad or long part, or when any of the whole request is sensitive; the agent must really have the common level.
     """
     from orchestrator import SENSITIVE
-    if SENSITIVE.search(idea) or not simple_request(partie):
+    # « documentation » alone may mean all of it; a part that names its file is bounded.
+    bornee = re.sub('documentation', '', partie, flags=re.I) if TARGET.search(partie) else partie
+    if SENSITIVE.search(idea) or not simple_request(bornee):
         return None
     return pool.select(level=STANDARD, gratuit=voeu, strict_level=True, exclude=exclude)
 
