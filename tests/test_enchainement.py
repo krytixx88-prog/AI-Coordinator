@@ -1,11 +1,16 @@
 """Continuité sans geste : réouverture de l'application et missions suivantes d'un même accord (Q-B, Q-C, G1-CHAIN-01)."""
 
+import time
+from pathlib import Path
+
 import pytest
 
-from agents import ECONOMY
+from agents import ECONOMY, AgentError
 from ai_coordinator_gui.services.coordination import CoordinationService
+from ai_coordinator_gui.services.objectifs import suites
+from coordinator import Store
 from orchestrator import CLOSED, QUICK_RESUMES
-from test_orchestrator import TEST, Scripted, good, step
+from test_orchestrator import TEST, Scripted, good, sh, step, verdict
 
 
 def _fini(service, run_id, delai=60):
@@ -51,7 +56,6 @@ def test_une_mission_coupee_par_la_fermeture_reprend_seule_a_la_reouverture(bure
             return
         for thread, control in service._active.values():
             control.suspend(closing=True)           # ce que fait shutdown, sans attendre ce même fil
-        from agents import AgentError
         raise AgentError('cancelled', 'fermeture')
     plan = [step(0, ['x.py']), step(1, ['calc.py'], depends=(0,))]
     service = bureau(Scripted('dev', build=ferme_pendant, plan=plan), Scripted('relecteur'))
@@ -66,11 +70,7 @@ def test_une_mission_coupee_par_la_fermeture_reprend_seule_a_la_reouverture(bure
     assert rouvert.resume_due() == [run_id]          # aucun clic
     assert _fini(rouvert, run_id)['state'] == 'delivered'
     assert dev.calls.count('plan') == 0 and dev.calls.count('write') == 1      # rien n'est payé deux fois
-    assert any('Application rouverte' in e['message'] for e in world_events(rouvert, run_id))
-
-
-def world_events(service, run_id):
-    return service.runs.events(run_id)
+    assert any('Application rouverte' in e['message'] for e in rouvert.runs.events(run_id))
 
 
 def test_apres_une_coupure_la_mission_reprend_meme_sans_ia_avancee(bureau):
@@ -116,3 +116,192 @@ def test_fermer_ne_change_pas_une_pause_que_vous_aviez_demandee():
     control = Control()
     control.suspend(closing=True)
     assert control.closing and not control.final
+
+
+# ------------------------------------------- un accord, plusieurs missions (G1-CHAIN-01)
+
+PARTIES = ['Écrire x.py', 'Écrire y.py']
+
+
+def _cadrage(lot, suites=(), **plus):
+    return {f: [] for f in Store.FRAMING_FIELDS + Store.OPTIONAL_FRAMING_FIELDS} | {
+        'objective': lot, 'proposal': [lot], 'acceptance': ['le fichier existe'], 'lots': [lot],
+        'method': [f'route | ajouter | - | Reste à faire : {s}' for s in suites]} | plus
+
+
+class Chef(Scripted):
+    """Cadre la partie demandée ; garde ce qu'il a lu du projet et de la demande."""
+
+    def __init__(self, **reponses):
+        super().__init__('chef', build=self._ecrire, frame=self._cadrer)
+        self.reponses, self.demandes, self.vus = reponses, [], []
+
+    def _cadrer(self, cwd, prompt):
+        self.demandes.append(prompt)
+        self.vus.append({p.name for p in Path(cwd).glob('*.py')})
+        for partie, nom in zip(PARTIES, ('x', 'y')):
+            if f'seulement cela : {partie}' in prompt:
+                return _cadrage(partie, **self.reponses.get(nom, {}))
+        return _cadrage('Clarifier add', PARTIES)
+
+    def _ecrire(self, cwd, prompt):
+        nom = 'x.py' if 'Écrire x.py' in prompt else 'y.py' if 'Écrire y.py' in prompt else 'calc.py'
+        (cwd / nom).write_text('def add(a, b):\n    return a + b\n', encoding='utf-8')
+
+
+def _suivre(service, tours=12):
+    """Ce que fait l'horloge de l'application, sans attendre la minute."""
+    for _ in range(tours):
+        service.resume_due()
+        service.enchainer()
+        if service._fil_suite is not None:
+            service._fil_suite.join(60)
+        for thread, _ in list(service._active.values()):
+            thread.join(60)
+    return sorted(service.runs.runs(), key=lambda r: r['created_at'])
+
+
+def _accord(service, demande='Objectif : calc, puis x, puis y', enchainer=True):
+    world_root, projet = str(service.racine), service.projet
+    service._remember(projet, [TEST])
+    framing = service.reflect(projet, world_root, demande)
+    return service.confirm(framing, projet, world_root, service.suggestion(projet, world_root)[0], enchainer=enchainer)
+
+
+@pytest.fixture
+def objectif(bureau):
+    def ouvrir(*agents):
+        service = bureau(*agents)
+        service.racine, service.projet, service.essai_avant = bureau.world.root, bureau.world.project, False
+        return service
+    return ouvrir
+
+
+def _bon(cwd):
+    return verdict() | {'criteria': [{'criterion': 'le fichier existe', 'status': 'met', 'evidence': 'fichier lu'}]}
+
+
+def _relecteur():
+    return Scripted('relecteur', review=_bon)
+
+
+def test_un_seul_accord_mene_toutes_les_missions_annoncees(objectif):
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    avant = sh(service.racine, 'rev-parse', 'HEAD')
+    _accord(service)
+    runs = _suivre(service)
+    assert [r['state'] for r in runs] == ['delivered'] * 3, [service.runs.events(r['id']) for r in runs]
+    assert chef.calls.count('frame') == 3                                # un cadrage par mission, aucun payé deux fois
+    assert 'x.py' in chef.vus[2] and 'x.py' not in chef.vus[1]           # chaque cadrage lit le résultat précédent
+    assert sh(service.racine, 'rev-parse', 'HEAD') == avant              # rien n'est ajouté au projet sans accord
+    fichiers = sh(service.racine, 'ls-tree', '--name-only', runs[2]['branch']).split()
+    assert {'x.py', 'y.py'} <= set(fichiers)
+    assert [r['tools']['objectif']['rang'] for r in runs] == [1, 2, 3]
+    raisons = [f['reason'] for f in service.store.framings(service.projet)]
+    assert raisons[0] == "Confirmé dans l'interface" and all('votre accord' in r for r in raisons[1:])
+    assert not list(service.engine.work.glob('suite-*'))
+
+
+def test_sans_accord_explicite_rien_ne_s_enchaine(objectif):
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    _accord(service, enchainer=False)
+    assert len(_suivre(service, 3)) == 1 and chef.calls.count('frame') == 1
+
+
+def test_une_question_arrete_la_suite_puis_votre_reponse_la_reprend(objectif):
+    chef = Chef(x={'questions': ['Quel nom garder ?']})
+    service = objectif(chef, _relecteur())
+    premiere = _accord(service)
+    assert len(_suivre(service, 4)) == 1 and chef.calls.count('frame') == 2
+    assert 'Quel nom garder ?' in service.dit_objectif(service.runs.run(premiere))
+    question = service.store.framings(service.projet)[-1]
+    service.store.decide_framing(question['id'], 'correction', 'Utilisateur', 'Garde x')
+    chef.reponses.clear()
+    chef._cadrer = chef.frame
+    chef.frame = lambda cwd, prompt: _cadrage('Écrire x.py') if 'Garde x' in prompt and 'Écrire y.py.' not in prompt \
+        and 'seulement cela : Écrire y.py' not in prompt else chef._cadrer(cwd, prompt)
+    racine = str(service.racine)
+    reponse = service.reflect(service.projet, racine, 'Garde x', question['id'])
+    service.confirm(reponse, service.projet, racine, service.suggestion(service.projet, racine)[0])
+    runs = _suivre(service)
+    assert [r['tools']['objectif']['rang'] for r in runs] == [1, 2, 3]
+    assert {r['state'] for r in runs} == {'delivered'}
+
+
+def test_l_enchainement_survit_a_la_fermeture_sans_repayer_le_cadrage(objectif):
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    premiere = _accord(service)
+    service._active[premiere][0].join(60)
+    # Fermée juste après le cadrage de la suite, avant son lancement.
+    service.confirm = lambda *a, **k: service._arret_suite.set() or (_ for _ in ()).throw(RuntimeError('fermée'))
+    service.enchainer()
+    service._fil_suite.join(60)
+    assert chef.calls.count('frame') == 2
+    service.runs.update_run(premiere, tools=service.runs.run(premiere)['tools'] | {
+        'objectif': {k: v for k, v in service.runs.run(premiere)['tools']['objectif'].items() if k not in ('a', 'essais')}})
+    rouvert = objectif(chef, _relecteur())
+    assert [r['state'] for r in _suivre(rouvert)] == ['delivered'] * 3
+    assert chef.calls.count('frame') == 3
+
+
+@pytest.mark.parametrize('cause', ['depense', 'reserve', 'arret', 'retrait'])
+def test_l_enchainement_rend_la_main(objectif, cause):
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    premiere = _accord(service)
+    service._active[premiere][0].join(60)
+    if cause == 'depense':
+        service.runs.update_run(premiere, spent=0.5)
+    elif cause == 'reserve':
+        service.runs.update_run(premiere, review=verdict('défaut accepté') | {'commit': 'x'})
+    elif cause == 'arret':
+        service.runs.update_run(premiere, state='cancelled')
+    else:
+        service.arreter_suite(premiere)
+    assert len(_suivre(service, 2)) == 1 and chef.calls.count('frame') == 1
+    assert 'rrêté' in service.dit_objectif(service.runs.run(premiere))
+    assert not service.suite_en_attente(service.runs.run(premiere))
+
+
+def test_une_partie_nouvelle_est_dite_mais_jamais_lancee(objectif):
+    chef = Chef(y={'method': ['route | ajouter | - | Reste à faire : Réécrire tout le projet']})
+    service = objectif(chef, _relecteur())
+    _accord(service)
+    runs = _suivre(service)
+    assert len(runs) == 3
+    assert any('Hors de votre accord' in e['message'] and 'Réécrire tout' in e['message'] for e in service.runs.events(runs[2]['id']))
+
+
+def test_sans_ia_disponible_la_suite_attend_et_le_dit_puis_abandonne_sur_un_vrai_defaut(objectif):
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    premiere = _accord(service)
+    service._active[premiere][0].join(60)
+
+    def panne(*a, **k):
+        raise AgentError('quota', 'Forfait épuisé', reset_at=time.time() + 600)
+    service.reflect = panne
+    service._cadrer_suite = panne
+    service.enchainer()
+    service._fil_suite.join(30)
+    note = service.runs.run(premiere)['tools']['objectif']
+    assert note['a'] > time.time() + 500 and 'cadrée de nouveau' in note['dit'] and not note.get('fin')
+    assert service.enchainer() is None                    # pas avant l'heure
+
+    def defaut(*a, **k):
+        raise ValueError('réponse illisible')
+    service._cadrer_suite = defaut
+    for _ in range(3):
+        if service.enchainer(now=time.time() + 1e7):
+            service._fil_suite.join(30)
+    assert service.runs.run(premiere)['tools']['objectif']['fin'] is True
+
+
+def test_seules_les_parties_reellement_a_venir_sont_proposees():
+    assert suites({'method': ['route | ajouter | - | Reste à faire : B', 'route | ajouter | ici | A', 'route | ajouter | - | C',
+                              'regles | ajouter | - | R', 'route | ajouter | plus tard | D', 'route | terminer | M1 | E',
+                              'route | ajouter | - | B']}) == ['B', 'C']
+    assert suites({}) == []

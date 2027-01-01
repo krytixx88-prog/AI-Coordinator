@@ -319,9 +319,9 @@ class RunStore:
 
                           "'$.incident'))) FROM json_each(baseline)) END AS baseline",
 
-              'tests': "json_replace(tests,'$.results',(SELECT json_group_array(json(json_remove(value,'$.output',"
+              'tests': "json_replace(tests,'$.results',json((SELECT json_group_array(json(json_remove(value,'$.output',"
 
-                       "'$.incident'))) FROM json_each(tests,'$.results'))) AS tests"}
+                       "'$.incident'))) FROM json_each(tests,'$.results')))) AS tests"}
 
 
 

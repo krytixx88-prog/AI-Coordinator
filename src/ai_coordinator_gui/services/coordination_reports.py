@@ -1090,6 +1090,8 @@ class CoordinationReportsMixin:
 
         self.cancel_reflection()
 
+        self._arret_suite.set()      # le cadrage d'une suite reprendra à la prochaine ouverture
+
         for thread, control in self._active.values():
 
             if thread.is_alive():
@@ -1101,6 +1103,14 @@ class CoordinationReportsMixin:
         for thread, _ in self._active.values():
 
             thread.join(max(0.0, deadline - time.monotonic()))
+
+        if self._fil_suite is not None:
+
+            self._fil_suite.join(max(0.0, deadline - time.monotonic()))
+
+            if self._fil_suite.is_alive():
+
+                return False
 
         return not any(thread.is_alive() for thread, _ in self._active.values())
 

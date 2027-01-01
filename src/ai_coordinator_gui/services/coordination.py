@@ -16,9 +16,10 @@ import time
 
 
 from .coordination_reports import CoordinationReportsMixin
+from .objectifs import ObjectifsMixin
 
 
-class CoordinationService(CoordinationReportsMixin):
+class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
     """Façade unique entre l'interface et les moteurs de coordination."""
 
     def __init__(self, store, data_dir: Path, agents=None, catalogue_path: Path | None = None) -> None:
@@ -65,6 +66,7 @@ class CoordinationService(CoordinationReportsMixin):
         import local_history
 
         local_history.HOME = self.data_dir / "historiques"
+        self._init_objectifs()
         for run_id in self.runs.recover():      # coupées à l'instant : les pauses plus anciennes gardent leur état
             self.runs.update_run(run_id, resume_at=self.engine.reopening(self.runs.run(run_id)))
 
@@ -963,8 +965,9 @@ class CoordinationService(CoordinationReportsMixin):
         return ("mission", run_id)
 
     def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
-                suggestion: tuple[str, bool] | None = None) -> str:
-        """Confirme le cadrage, prépare la mission et la démarre. ``suggestion`` : (texte, personnelle) préremplis à l'écran."""
+                suggestion: tuple[str, bool] | None = None, *, enchainer: bool = False, accord: str = "") -> str:
+        """Confirme le cadrage, prépare la mission et la démarre. ``suggestion`` : (texte, personnelle) préremplis à l'écran.
+        ``enchainer`` : l'accord couvre aussi les missions suivantes annoncées ; ``accord`` : le cadrage qui l'a donné."""
         parsed = self.parse_commands(commands)
         if not parsed and self.commande_illisible(project_id):
             raise ValueError("Commande de tests personnelle illisible. Indiquez une commande ou saisissez « auto ».")
@@ -986,6 +989,7 @@ class CoordinationService(CoordinationReportsMixin):
             if not rows[framing_id]["payload"]["lots"]:
                 raise ValueError("Ce cadrage ne contient aucun travail à réaliser.")
             self.store.decide_framing(framing_id, "approved", "Utilisateur",
+                                      f"Couvert par votre accord sur l'objectif (cadrage {accord})" if accord else
                                       "Confirmé dans l'interface", self.choices(framing_id))
         elif rows[framing_id]["decision"] != "approved":
             raise ValueError("Cette proposition a été remplacée : confirmez la plus récente.")
@@ -994,7 +998,12 @@ class CoordinationService(CoordinationReportsMixin):
         if (pret := self.tests_prets(project_id, root, commands)) and not pret["ready"]:
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
+        suite = self._poursuivre(project_id, framing_id, tools)
+        if enchainer:
+            self._accorder(next(f for f in self.store.framings(project_id) if f["id"] == framing_id), tools)
         run_id = self.engine.create(framing_id, root, parsed, tools)
+        if suite is not None:
+            self._note_objectif(suite["id"], "Mission suivante lancée.", fin=True, suivie=run_id, journal=False)
         self._remember(project_id, parsed, personnelle)
         if (distant := self.distant(root)) and distant[0] == "ecart":
             self.runs.event(run_id, f"Au départ de la mission, {distant[1]}. Elle part de la version de ce PC.")
@@ -2418,7 +2427,7 @@ class CoordinationService(CoordinationReportsMixin):
 
         found, problems = [], []
         # Un rapport local est écrit si une mission s'est arrêtée anormalement.
-        for task in (self.resume_due, self.control_due, lambda: telemetrie.review(self.data_dir), watch, self.sauver_bases):
+        for task in (self.resume_due, self.control_due, self.enchainer, lambda: telemetrie.review(self.data_dir), watch, self.sauver_bases):
             try:
                 found.append(task())
             except Exception as exc:
