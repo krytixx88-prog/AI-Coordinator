@@ -295,19 +295,74 @@ def _chain_files(text):
                           text.replace('\\', '/')))
 
 
+def _immutable_named_files(context):
+    """Recognize only literal file preservation constraints."""
+    immutable = set()
+    for path in _chain_files(context):
+        name = re.escape(path)
+        if (re.search(r'(?:sans modifier|ne pas modifier)\s+' + name + r'(?=\W|$)', context, re.I)
+                or re.search(name + r'\s+(?:(?:d[eé]j[aà]|pr[eé]sent|et|toujours)\s+)*(?:immuable|intact)\b', context, re.I)):
+            immutable.add(path)
+    return immutable
+
+
+def _named_routine_target(contract, idea, snapshot, method):
+    """A user explicitly asked to correct one existing file, not to choose a design."""
+    from reflection import simple_request
+
+    if (not contract or not snapshot or not simple_request(idea) or not simple_request(contract['current'])
+            or (method or {}).get('items') or (method or {}).get('releve') or (method or {}).get('releve_incomplet')):
+        return None
+    current = contract['current']
+    candidates = _chain_files(current) - _immutable_named_files(current + ' ' + contract['next'])
+    if len(candidates) != 1:
+        return None
+    target = next(iter(candidates))
+    if target not in snapshot['files'] or not re.search(
+            r'\b(?:corriger|corrige|r[eé]parer|r[eé]pare)\b[^;\n]{0,160}\b' + re.escape(target) + r'(?=\W|$)', current, re.I):
+        return None
+    return target
+
+
+def _named_routine_plan(target, payload):
+    """Only normalize an unambiguous single-file, single-lot metadata row.
+
+    The user gave the exact target; the model gave the level. Never infer
+    a missing level, lower complex work, or discard a real question.
+    """
+    from orchestrator import framed_plan
+    from reflection import simple_request
+
+    if (not target or len(payload.get('lots') or []) != 1 or payload.get('questions')
+            or payload.get('missing_sources') or not simple_request(payload['lots'][0])):
+        return False
+    plan = framed_plan(payload)
+    if plan is not None:
+        return bool(len(plan) == 1 and plan[0]['files'] == [target] and plan[0]['changes_files']
+                    and plan[0]['difficulty'] in ('simple', 'standard'))
+    lines = payload.get('etapes') or []
+    if len(lines) != 1:
+        return False
+    parts = [part.strip() for part in lines[0].split('|')]
+    if (len(parts) < 3 or parts[0] != '1' or parts[1] not in ('simple', 'standard')
+            or _chain_files(lines[0]) != {target}):
+        return False
+    # Malformed position/tool-id row: the only file and difficulty are
+    # established; a one-lot plan cannot depend on another lot.
+    canonical = [f'1 | {parts[1]} | {target} | -']
+    if not framed_plan({**payload, 'etapes': canonical}):
+        return False
+    payload['etapes'] = canonical
+    payload['assumptions'].append('Métadonnées de l’étape normalisées pour le fichier explicitement demandé, niveau inchangé.')
+    return True
+
+
 def _named_boundary_reason(contract, payload, future):
     # When literal filenames distinguish the scopes, a declared current write
     # must not enter the future-only scope, and those references must survive.
     # This neither grants new access nor proves that the semantic plan is complete.
     future_only = _chain_files(contract['next']) - _chain_files(contract['current'])
-    context = contract['current'] + ' ' + contract['next']
-    immutable = set()
-    for path in _chain_files(context):
-        name = re.escape(path)
-        # Tight literal constraints only, not inferred permissions.
-        if (re.search(r'(?:sans modifier|ne pas modifier)\s+' + name + r'(?=\W|$)', context, re.I)
-                or re.search(name + r'\s+(?:(?:d[eé]j[aà]|pr[eé]sent|et|toujours)\s+)*(?:immuable|intact)\b', context, re.I)):
-            immutable.add(path)
+    immutable = _immutable_named_files(contract['current'] + ' ' + contract['next'])
     if not future_only and not immutable:
         return ''
     lines = payload.get('etapes') or []
@@ -319,7 +374,8 @@ def _named_boundary_reason(contract, payload, future):
             return "Périmètre des étapes de la première mission non établi."
         if len(parts) == 5 and parts[4].lower().startswith('analys'):
             continue
-        planned = _chain_files(parts[2])
+        # Check the whole row if the adapter returned a malformed extra field.
+        planned = _chain_files(line)
         if future_only & planned:
             return "Une étape actuelle empiète sur les fichiers nommés pour la mission suivante."
         if immutable & planned:
@@ -597,7 +653,7 @@ def _require_revision(payload, question):
                               if line.split(' | ', 1)[0] != f'Q{number}']
 
 
-def _verify_comparisons(payload, refs):
+def _verify_comparisons(payload, refs, *, advisory_only=False):
     """Retain the alternatives and their reasons. Validate structure and
     provenance, never claim that a cited document proves a measured gain.
     An unsupported decision to change a structural choice requires revision.
@@ -644,8 +700,8 @@ def _verify_comparisons(payload, refs):
             # An incomplete advisory comparison need not stop independent
             # work. A claimed decision to change, however, cannot be accepted
             # on a contradictory or unproven comparison.
-            if (group['selected_invalid'] or len(selected) > 1
-                    or any(r['category'] != 'conserver' for r in selected)):
+            if not advisory_only and (group['selected_invalid'] or len(selected) > 1
+                                      or any(r['category'] != 'conserver' for r in selected)):
                 _require_revision(payload, f'Souhaitez-vous conserver l’existant ou demander une révision de la comparaison C{number} ?')
         else:
             payload['assumptions'].append(f'Comparaison C{number} ({subject}) documentée ; '
@@ -1088,6 +1144,9 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
         data = json.dumps(request_obj, ensure_ascii=False)
     chain = bool(snapshot is not None and method is not None and _explicit_chain(idea))
     named_chain = _named_chain(idea) if chain else None
+    routine_target = _named_routine_target(named_chain, idea, snapshot, method)
+    if routine_target:
+        rules = rules.replace(COMPARISON_RULES, '', 1)
     if chain and not named_chain:
         rules += CHAIN_RULES
     if named_chain:
@@ -1566,7 +1625,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                       else 'plafond de contexte atteint à la synthèse')
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks), reason=reason)
         if snapshot is not None:
-            extra = (CONTESTATION_RULES if method and method.get('items') else '') + COMPARISON_RULES
+            extra = (CONTESTATION_RULES if method and method.get('items') else '') + ('' if routine_target else COMPARISON_RULES)
             if fits_synthesis(synth_rules + extra, exact=compact_catalogue):
                 synth_rules += extra
         try:
@@ -1756,8 +1815,11 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
                                   if line.split('|', 3)[1].strip().lower() in ('écarter', 'ecarter')]
                 ajustees = notes_releve(preuves_releve, method.get('releve'), method.get('releve_incomplet', ()))
                 payload['assumptions'] = ajustees + [n for n in payload['assumptions'] if n not in notes]
+    # The optional comparison cannot turn an already explicit, ordinary
+    # and verifiable one-file correction into an architecture decision.
+    routine_verified = bool(routine_target and not constats and _named_routine_plan(routine_target, payload))
     if any(line.split('|', 1)[0].strip().lower() == 'voie' for line in payload.get('critique') or []):
-        _verify_comparisons(payload, refs)
+        _verify_comparisons(payload, refs, advisory_only=routine_verified)
     payload['assumptions'] += constats
     if not isinstance(payload['sources'], list) or any(
         not isinstance(ref, str) or ref not in refs for ref in payload['sources']
