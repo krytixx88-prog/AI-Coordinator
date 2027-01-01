@@ -47,6 +47,8 @@ def _controle(run):
     results = [r for r in tests.get('results', []) if not r.get('tool')]
     if not results or any(r['status'] != 'passed' or r.get('code') not in (0, None) or r.get('incomplet') for r in results):
         return 'tests absents, incomplets ou en échec'
+    if not review:
+        return 'contrôle final absent'
     if tests.get('commit') != run['head_sha'] or review.get('commit') != run['head_sha']:
         return 'preuves d’une autre version'
     if review.get('verdict') != 'approved' or any(c['status'] != 'met' for c in review.get('criteria', [])):
@@ -98,9 +100,18 @@ def releve(folder, accord=None):
         relais += [f'{a["agent"]} ({a["outcome"]}) puis {b["agent"]}' for a, b in zip(suite, suite[1:])
                    if a['outcome'] != 'ok' and b['agent'] != a['agent'] and b['outcome'] == 'ok']
     dire('Q-D', PROUVE if relais else NON, ' ; '.join(relais) or 'aucun relais après un échec, un quota ou une panne')
-    sans = [r['title'] for r in livrees if not AVANCEES & {
-        c['agent'] for c in [c for c in calls if c['run_id'] == r['id']] + [c for c in payes if c['framing_id'] == r['framing_id']]}]
-    dire('Q-E', PROUVE if sans else NON, 'Sans Claude ni Codex, cadrage compris : ' + (' ; '.join(sans) or 'aucune mission livrée'))
+    sans = []
+    for r in livrees:
+        travail = [c for c in calls if c['run_id'] == r['id']]
+        cadre = [c for c in payes if c['framing_id'] == r['framing_id']]
+        # A manually supplied initial frame, or an absent call log, cannot
+        # prove that a later mission was framed and executed without them.
+        if (r['objectif']['rang'] > 1 and any(not c.get('rejected') for c in cadre)
+                and any(c['outcome'] == 'ok' for c in travail)
+                and not AVANCEES & {c['agent'] for c in travail + cadre}):
+            sans.append(r['title'])
+    dire('Q-E', PROUVE if sans else NON, 'Suite sans Claude ni Codex, cadrage IA enregistré compris : '
+         + (' ; '.join(sans) or 'aucune suite livrée avec ces preuves'))
     incidents = [e for e in events if INCIDENT.search(e['message'])]
     corriges = sum(r['corrections'] or 0 for r in livrees)
     touchees = {e['run_id'] for e in incidents} & {r['id'] for r in livrees}
@@ -113,10 +124,14 @@ def releve(folder, accord=None):
     gestes = [e for e in events if GESTE.search(e['message'])]
     dire('Q-H', VOIR, f'{len(gestes)} geste(s) au journal. Les autres gestes se notent à la main, avec leur raison')
     depense = sum(r['spent'] or 0 for r in runs) + sum(c.get('cost') or 0 for c in payes)
-    inconnus = sorted({n for r in runs for n in (r['spent_unknown'] or '').split(', ') if n})
+    inconnus = sorted({n for r in runs for n in (r['spent_unknown'] or '').split(', ') if n}
+                      | {c['agent'] for c in payes if c.get('cost') is None})
     dire('Q-I', NON if depense else VOIR if inconnus else PROUVE,
          f'{depense:.2f} € relevé' + (f', inconnu pour {", ".join(inconnus)}' if inconnus else ''))
-    return {'accord': accord, 'demande': runs[0]['objectif']['demande'], 'reel': bool(agents) and agents <= CONNUES,
+    # IDs identify adapter names, not whether the caller used a simulated
+    # implementation. Even every recognized name needs external attestation.
+    return {'accord': accord, 'demande': runs[0]['objectif']['demande'],
+            'reel': None if agents and agents <= CONNUES else False,
             'agents': sorted(agents), 'criteres': criteres, 'missions': runs, 'gestes': gestes, 'incidents': incidents,
             'duree_s': sum(r['active_s'] or 0 for r in runs),
             'jetons': {'lus': sum(c['tokens_in'] or 0 for c in calls + payes), 'produits': sum(c['tokens_out'] or 0 for c in calls + payes),
@@ -127,7 +142,8 @@ def texte(r):
     heure = lambda at: time.strftime('%d/%m/%Y %H:%M:%S', time.localtime(at))
     cellule = lambda s: ' '.join(str(s).split()).replace('|', '/')
     lignes = [f'# Démonstration {r["accord"][:8]}', '',
-              'IA réelles : ' + ', '.join(r['agents']) if r['reel'] else 'SIMULATION ou IA inconnue, ne vaut pas preuve réelle : ' + ', '.join(r['agents']),
+              ('Adaptateurs identifiés, exécution réelle ou simulée à confirmer : ' if r['reel'] is None else
+               'SIMULATION ou IA inconnue, ne vaut pas preuve réelle : ') + ', '.join(r['agents']),
               '', '> ' + r['demande'].replace('\n', '\n> '), '', '| Critère | État | Relevé |', '|---|---|---|']
     lignes += [f'| {c} | {etat} | {cellule(preuve)} |' for c, (etat, preuve) in r['criteres'].items()]
     lignes += ['', '| Mission | Créée | État | Travail |', '|---|---|---|---|']

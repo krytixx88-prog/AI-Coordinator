@@ -370,7 +370,10 @@ def test_le_scenario_complet_de_la_demonstration_prouve_chaque_critere_ensemble(
         absents()
     runs = _suivre(service)
     dit = [[e['message'] for e in service.runs.events(r['id'])] for r in runs]
-    criteres = releve(_bases(service, tmp_path))['criteres']
+    record = releve(_bases(service, tmp_path))
+    from qualification.demonstration import texte
+    assert record['reel'] is None and 'réelle ou simulée' in texte(record)
+    criteres = record['criteres']
     if ordre != 'guide':
         assert criteres['Q-G'][0] == NON, (criteres, dit)
         return

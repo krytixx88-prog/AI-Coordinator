@@ -1470,6 +1470,7 @@ def test_required_review_unavailable_keeps_provisional_report_without_delivery(w
     assert 'Branche de travail privée (non livrée)' in report and 'Branche livrée' not in report
     summary = report.split('<details>', 1)[0]
     assert 'Rapport provisoire' in summary and 'Travail livré' not in summary and 'version livrée' not in summary
+    assert 'Motif complet de la suspension' in report and 'contrôle final requis' in report
     assert 'calc.py' in report
     assert sh(world.root, 'rev-parse', 'HEAD') == before
 

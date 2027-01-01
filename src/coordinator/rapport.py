@@ -124,7 +124,8 @@ def entete(run, steps, points, files, *, essais, imprevus=(), commandes=None, fo
     review = run['review'] or {}
     trouve = anomalies(run, points, imprevus=imprevus, commandes=commandes)
     fait = [s['title'] for s in steps if s['kind'] in ('development', 'analysis') and s.get('state', 'completed') == 'completed']
-    dit = bilan(review)
+    criteres = review.get('criteria', [])
+    dit = f"{sum(c['status'] == 'met' for c in criteres)}/{len(criteres)} critères validés." if criteres else ''
     controle = ('Contrôle indépendant.' if review.get('independent') else
                 'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
                 'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.' if review else
@@ -133,9 +134,16 @@ def entete(run, steps, points, files, *, essais, imprevus=(), commandes=None, fo
                   else _conclusion(run, points, trouve, forced))
     lignes = ['## En bref', '', f'**{conclusion}**', '']
     if provisional:
-        lignes += [neutre(provisional), '']
+        from agents import LEVELS
+        lignes += ['Travail conservé sur une copie, non intégré au projet.', '']
+        waiting = run.get('waiting') or {}
+        if waiting.get('write') is False and waiting.get('level') in LEVELS:
+            gratuit = ', IA gratuite exigée' if waiting.get('gratuit') == 'exigence' else ''
+            lignes += [f"Contrôle attendu : niveau {LEVELS[waiting['level']]}{gratuit}.", '']
+    elif files:
+        lignes += ['Livraison sur une branche séparée ; elle ne vaut pas intégration au projet.', '']
     if fait:
-        lignes.append(f'- Réalisé : {" ; ".join(_ligne(t) for t in fait)}.')
+        lignes.append(f'- Réalisé : {" ; ".join(_ligne(t).rstrip(".") for t in fait)}.')
     lignes += [f'- Fichiers : {plural(len(files), "fichier modifié")}.' if files else '- Fichiers : aucun modifié.',
                f'- Relecture : {controle}' + (f' {dit}' if dit else ''), f'- Tests : {essais}']
     if run['corrections']:

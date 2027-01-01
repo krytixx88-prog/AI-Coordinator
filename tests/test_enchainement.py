@@ -425,3 +425,20 @@ def test_une_synthese_partielle_sans_lot_n_est_pas_declaree_realisee(objectif):
     assert 'cadrage est incomplet' in service.dit_objectif(run)
     assert not run['tools']['objectif'].get('deja')
     assert run['tools']['objectif']['reste'] == PARTIES
+
+
+def test_le_releve_ne_prouve_pas_un_cadrage_non_enregistre_ni_un_cout_inconnu(objectif, tmp_path):
+    from qualification.demonstration import NON, VOIR, releve, _controle
+    service = objectif(Chef(), _relecteur())
+    _accord(service)
+    runs = _suivre(service)
+    assert all(r['state'] == 'delivered' for r in runs)
+    dossier = _bases(service, tmp_path)
+    with sqlite3.connect(dossier / 'missions.db') as db:
+        db.executemany('DELETE FROM framing_calls WHERE framing_id=?', [(r['framing_id'],) for r in runs[1:]])
+        db.execute('UPDATE framing_calls SET cost=NULL WHERE framing_id=?', (runs[0]['framing_id'],))
+    result = releve(dossier)
+    assert result['criteres']['Q-E'][0] == NON
+    assert result['criteres']['Q-I'][0] == VOIR
+    run = {'head_sha': 'b', 'tests': '{"commit":"b","results":[{"status":"passed","code":0}]}', 'review': None}
+    assert _controle(run) == 'contrôle final absent'

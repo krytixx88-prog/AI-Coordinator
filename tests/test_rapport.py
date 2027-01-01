@@ -161,3 +161,13 @@ def test_the_button_opens_the_readable_page(tmp_path, monkeypatch):
     runs = SimpleNamespace(run=lambda _id: {'report': str(rapport_ecrit)})
     missions_view.MissionsView._rapport(SimpleNamespace(_run_id='r', _vm=SimpleNamespace(coordination=SimpleNamespace(runs=runs))))
     assert ouverts == [tmp_path / 'mission-2.html'] and ouverts[0].is_file()
+
+
+def test_provisional_summary_is_brief_and_keeps_reason_without_repeating_the_log():
+    raw = 'Texte technique complet ' * 25
+    run = _run(waiting={'level': 3, 'write': False, 'gratuit': 'exigence'})
+    steps = [{'kind': 'development', 'title': 'Corriger le total.'}]
+    text = '\n'.join(rapport.entete(run, steps, [], ['report.py'], essais='réussis sur la copie.', provisional=raw))
+    assert raw not in text and 'niveau avancé' in text and 'gratuite exigée' in text
+    assert 'non intégré' in text and 'Corriger le total..' not in text
+    assert 'Rapport provisoire' in text and 'Aucune anomalie' not in text

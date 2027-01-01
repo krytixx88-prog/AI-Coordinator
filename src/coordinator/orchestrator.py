@@ -6381,6 +6381,8 @@ class Orchestrator:
             if s['kind'] in ('development', 'analysis', 'correction') and (s['detail'] or {}).get('text'):
                 lines += [f'### {s["title"]}', '', rapport.neutre(s['detail']['text']), '']
         details, lines = lines, ['## Contrôle', '', rapport.avis(review) if review else 'Aucun contrôle final effectué pour cette version.', '']
+        if provisional:
+            lines += ['### Motif complet de la suspension', '', rapport.neutre(provisional), '']
         for reservation in bounded_control_reserves(review):
             lines += [f"**Réserve :** {reservation} Modèle : {review.get('model', '')}.", '']
         found = sorted(review.get('issues', []), key=lambda i: i['severity'] != 'blocking')
