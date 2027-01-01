@@ -1023,3 +1023,17 @@ def test_local_chunked_framing_repairs_only_metadata_via_real_adapter(tmp_path):
     assert any('Correspondance des exigences réparée' in note for note in p['assumptions'])
     assert not any('à vérifier avant de valider' in note for note in p['assumptions'])
     assert not store.missions(pid)
+
+
+def test_founding_document_classifier_names_exact_required_root_keys():
+    import exigences
+
+    # The provider schema alone did not prevent a real local response from
+    # returning a different object. Explicitly name the protocol in both reads.
+    for rules in (exigences.REGLES, exigences.REGLES_DOUTES):
+        assert 'All four keys are mandatory arrays' in rules
+        assert 'No wrapper object, no additional top-level keys' in rules
+        assert 'every supplied\nstatement ID must be accounted for' in rules
+        for key in exigences.SCHEMA['required']:
+            assert f'"{key}"' in rules
+    assert exigences.SCHEMA['additionalProperties'] is False

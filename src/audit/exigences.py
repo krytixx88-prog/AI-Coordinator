@@ -323,7 +323,10 @@ contradictions: two statements, or a statement and the reference, that cannot bo
 tranchee when a document names the user's own decision, or says that it replaces the other; evolution when the project simply moved on (a limit
 lifted, a component replaced, a dated state); arbitrage when neither is written: a newer date alone is not the user's decision. Two rules that can both
 be respected are not a contradiction. conseil: for arbitrage, what you recommend and why, in one or two plain sentences; otherwise empty.
-Write texts in the language of the documents, and nothing outside the JSON."""
+Return exactly one JSON object with these four top-level keys, spelled exactly as written (never translated):
+"elements", "rattachees", "exclues", "contradictions". All four keys are mandatory arrays; use [] only for a category
+with no entries. No wrapper object, no additional top-level keys. Each entry must follow its given schema; every supplied
+statement ID must be accounted for. Write texts in the language of the documents, and nothing outside the JSON."""
 
 REGLES_DOUTES = REGLES + """
 This is the second reading. decision says what was decided and doute why the application questions it. Decide again for each id, by itself, with
