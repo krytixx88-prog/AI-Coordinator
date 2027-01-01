@@ -160,7 +160,7 @@ Réunies le 27 décembre 2026, avant la mission D66 ([registre](PLAN_COORDINATIO
 | Une préférence écrite dans la demande est appliquée si une IA de ce type suffit ; sinon la raison est dite avant l'envoi | Tableau ci-dessus |
 | Agents IA en tableau compact, actualisé seul, détails repliés ; composants existants | Tableau ci-dessus |
 | Intervention humaine : une phrase et un bouton ; rien d'affiché s'il n'y a rien à faire | Tableau ci-dessus |
-| Aide cyan sur chaque écran ; Paramètres en trois catégories, avec les mêmes écrans que le lot IA | [FONDEMENTS_IHM](FONDEMENTS_IHM.md#aide-pédagogique-cyan), [ROADMAP](ROADMAP.md#réalisation) |
+| Aide cyan sur chaque écran ; Paramètres en trois catégories, avec les mêmes écrans que le lot IA | [FONDEMENTS_IHM](FONDEMENTS_IHM.md#aide-pédagogique-cyan), [ROADMAP](archives/ROADMAP_JUSQU_AU_2027-01-01.md#réalisation) |
 | Interface actuelle conservée, pas de refonte visuelle | Décision V1 toujours en vigueur |
 | Cinq couleurs d'état : gris neutre, bleu activité, vert réussite confirmée, jaune vigilance, rouge erreur ou blocage ; la couleur suit la gravité réelle et le besoin d'intervention, pas le seul nom du statut | [Palette](PILOTAGE_INTELLIGENT.md#3-états-preuves-et-progression), lot B |
 | Étape réellement en cours, indicateur, IA et modèle, durée, suite si connue ; aucune activité inventée ni justification superflue | Lot B : l'essentiel existe, à compléter seulement |
@@ -610,7 +610,7 @@ Demande de l'utilisateur, rattachée à l'optimisation existante (axes 1 et 2, l
 **Réussi si**, sur au moins trois missions à parties indépendantes comparées à la même demande faite à la suite : durée réduite d'au moins 25 % ; qualité égale au contrôle caché ; pas plus d'appels d'IA que 10 % en plus ; aucun test nécessaire omis ; chaque changement rattaché à sa mission et à son IA. Sur une petite mission : aucune étape ajoutée. **Refusé si** : travail perdu ou écrasé, envoi de force, fusion ou écriture sur une branche stable sans accord. Seuils proposés, à confirmer après la première mesure.
 
 ## Ordre proposé après V1
-Priorités de l'utilisateur, critères mesurables et répartition : [ROADMAP](ROADMAP.md#trois-priorités-après-la-qualification-v1). Le lot C passe en premier en cas de concurrence.
+Priorités de l'utilisateur, critères mesurables et répartition : [ROADMAP](archives/ROADMAP_JUSQU_AU_2027-01-01.md#trois-priorités-après-la-qualification-v1). Le lot C passe en premier en cas de concurrence.
 
 A. Observer les missions réelles et auditer les capacités existantes ; établir baseline et critères.
 B. Consolider télémétrie minimale, rentabilité et apprentissage (1, 5).

@@ -10,16 +10,18 @@
 
 | Ordre | Travail | Condition pour clôturer |
 |---|---|---|
-| 1 | Recadrage Projet/Structure et reprise de l'ancien profil | Dot : branches et versions lisibles, écarts explicites avant action, réel classement des demandes historiques sans perte ni faux achèvement. M19 reste suspendue à la demande de Guillaume. Tests ciblés et captures sur copie. |
-| 2 | Paramètres et autres écrans | Claude : `e89e9de`, lot Paramètres isolé, contrôle et intégration à faire ; Dot : Missions puis Agents IA/Outils, cartes utiles et actions explicites, diagnostic à la demande. Vérifier les interactions, pas de refonte. |
-| 3 | Défaut Ollama sous MXC en version installée, bilan vocal | Reproduire et corriger le relais empaqueté sans affaiblir l'enceinte ; démontrer sur copie portable. Bilan vocal du projet par le mécanisme J1 existant, données factuelles, lecture à la demande. |
-| 4 | Consolidation et livraison commune | Audit Codex reçu : relire les preuves/branches divergentes utiles sans fusion en bloc, mettre à jour les statuts, intégrer les lots, qualifier un SHA, demander accord de publication, avancer developpement et dossier principal. Main reste stable. Nettoyer seulement après accord et contre archive vérifiée. |
-| 5 | Qualification opérationnelle G5 | Deux parcours réels Q-A à Q-I (0/2). FICSIT AI en priorité, raccord mural 27/27 sur copie non intégré et non validé en jeu, contrôle avancé restant ; puis autre projet ou opération, Skali ensuite. S4 natif et G3 restent dans G2/G3. |
+| 1 | G1/G2 : travailler depuis le vrai dépôt `developpement` | Version source et profil préservés ; vrai projet sélectionné, structure métier compréhensible ; diagnostic d'échec des tests dans l'enceinte identifié et corrigé sur preuve. |
+| 2 | G1 : enchaîner deux corrections utiles | Un seul accord, découpage et livraisons réelles, contrôle indépendant, une mission sans Claude/Codex lorsque compétence suffisante. |
+| 3 | G3 : apprendre des corrections | Rappel mesuré sur une mission suivante, contexte valide et invalidation vérifiés. |
+| 4 | G2/G4 : qualification technique et ergonomie de la version unique | S4 mesuré sur le PC, contrôles adaptés, relais Ollama/MXC empaqueté, interface utilisable ; une suite complète au jalon. |
+| 5 | G5 : deux parcours réels Q-A à Q-I | 0/2 à ce jour. FICSIT AI prioritaire puis second objectif pertinent ; Skali ensuite. |
+
+**Ne pas relancer :** M19 suspendue, les 31 anciennes branches réconciliées, les audits déjà faits et les enrichissements qui n'aident pas la démonstration. Voir [ROADMAP](docs/ROADMAP.md) pour les arbitrages et critères.
 
 ## Règles d'équipe
 
 - Guillaume valide les besoins, arbitrages et résultats réels, pas chaque geste technique. Le point d'entrée doit rester l'agent conversationnel, qui transmet un objectif et restitue les preuves utiles ; l'orchestration demeure dans AI Coordinator.
-- Une branche de recette commune à la fois, un responsable par lot, une seule validation de la révision exacte. Claude et les autres IA n'écrivent pas simultanément dans les mêmes fichiers et ne lancent pas de tests concurrents sur le même banc. Préserver les ressources autorisées, les quotas, le niveau de contrôle indépendant et les projets d'origine.
+- Une branche de travail `developpement`, un responsable par lot, une seule validation de la révision exacte. Claude et les autres IA n'écrivent pas simultanément dans les mêmes fichiers et ne lancent pas de tests concurrents sur le même banc. Préserver les ressources autorisées, les quotas, le niveau de contrôle indépendant et les projets d'origine.
 - Réutiliser les mécanismes existants ; les outils rapides restent des actions directes et non des missions forcées. Traiter les contre-exemples réels avant d'ajouter des fonctions. Une décision, une preuve et un résultat ne sont pas un pourcentage arbitraire.
 - Maintenir une synthèse courte ici et rattacher chaque nouveau résultat à la révision, aux preuves et au lot. Ne pas recopier le cahier des charges, le plan ou le détail des preuves. La voix et le futur dialogue relèvent de J1, sans deuxième moteur.
 

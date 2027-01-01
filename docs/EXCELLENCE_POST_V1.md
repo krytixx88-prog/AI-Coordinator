@@ -6,7 +6,7 @@
 
 ## Harmonisation avec la feuille de route, 27 décembre 2026
 
-Programme intégré à la demande de l’utilisateur, après la publication de la 1.1.0. **Planifié, non démarré** : chaque mission attend son accord. En cas d’écart, la [feuille de route](ROADMAP.md#trois-priorités-après-la-qualification-v1) fixe les priorités ; ce document en donne le détail.
+Programme intégré à la demande de l’utilisateur, après la publication de la 1.1.0. **Planifié, non démarré** : chaque mission attend son accord. En cas d’écart, la [feuille de route](archives/ROADMAP_JUSQU_AU_2027-01-01.md#trois-priorités-après-la-qualification-v1) fixe les priorités ; ce document en donne le détail.
 
 | Sujet | Texte d’origine | Retenu |
 |---|---|---|
@@ -25,7 +25,7 @@ Le reste du texte est celui de l’audit, relu à `c204960`. Le code n’a pas c
 Les sections 1 à 5 établissent les constats et priorités. La section 6 sert de référence pour décider en situation, notamment après une interruption pytest. La section 7 applique ce cadre à la première mission proposée.
 
 - **Constat** désigne un comportement lisible dans le code ou une mesure déjà consignée. **Risque** désigne une conséquence plausible qui demande une contre-épreuve. Les gains sont attendus, jamais imputés à un changement sans comparaison.
-- Les repères de lignes renvoient à cet instantané. V désigne [VALIDATION_V1](VALIDATION_V1.md), P le [programme adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md), R la [feuille de route](ROADMAP.md#trois-priorités-après-la-qualification-v1). Les seuils de R sont conservés comme propositions à confirmer. Les autres critères ci-dessous sont proposés pour les pilotes.
+- Les repères de lignes renvoient à cet instantané. V désigne [VALIDATION_V1](VALIDATION_V1.md), P le [programme adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md), R la [feuille de route](archives/ROADMAP_JUSQU_AU_2027-01-01.md#trois-priorités-après-la-qualification-v1). Les seuils de R sont conservés comme propositions à confirmer. Les autres critères ci-dessous sont proposés pour les pilotes.
 - Les lots existants restent les seuls lots. A observe, B mesure et apprend, C choisit les ressources, D évalue l’impact et les dérives, E capitalise entre projets, F compare. Les priorités ci-dessous ordonnent les décisions à l’intérieur de ces lots. TESTS (P0) prime en cas de concurrence, puis IA. Les contraintes de sécurité et de qualification s’appliquent à chaque livraison.
 
 ## Séquence proposée
@@ -558,7 +558,7 @@ Une réussite avec des IA simulées est dite « simulée ». Seuls des usages r�
 
 ### Raccordement et ordre
 
-Décision de l'utilisateur, 28 décembre au soir : ces capacités se réalisent **dès les prochains lots**, pas dans un programme ultérieur, par AI Coordinator sous supervision. Ordre opérationnel : [suite opérationnelle](ROADMAP.md#suite-opérationnelle-à-partir-du-28-décembre-au-soir). G3-TRACE-01 inventorie I1 à I10 comme toute exigence ; l'asservissement fournit les événements et arrête une recherche sans rendement.
+Décision de l'utilisateur, 28 décembre au soir : ces capacités se réalisent **dès les prochains lots**, pas dans un programme ultérieur, par AI Coordinator sous supervision. Ordre opérationnel : [suite opérationnelle](archives/ROADMAP_JUSQU_AU_2027-01-01.md#suite-opérationnelle-à-partir-du-28-décembre-au-soir). G3-TRACE-01 inventorie I1 à I10 comme toute exigence ; l'asservissement fournit les événements et arrête une recherche sans rendement.
 
 | Exigence | Lot qui la réalise | Validation propre au lot | État |
 |---|---|---|---|
