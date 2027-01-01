@@ -19,6 +19,7 @@
 - **Contrôles finaux.** `qualification/controles_demonstration.py` applique au résultat final les contrôles tenus hors de la demande, sur une copie temporaire. Il refuse les essais perdus, les faux contrôles et les budgets dépassés.
 - **Partie déjà réalisée.** Une partie annoncée que le cadrage juge déjà faite arrêtait tout l'enchaînement. Elle est maintenant nommée à l'écran et dans le relevé, puis la suivante part. Son contenu reste à relire : aucun essai ne la prouve. Simulé.
 - **Scénario complet.** Fermeture, panne d'une IA gratuite et absence de Claude et Codex tenues sur un même objectif de trois missions : tous les critères prouvés en simulation, sauf Q-H à constater. Deux pannes sur la même mission font échouer Q-G : le guide fixe l'ordre des incidents.
+- **Fichier manquant et accès refusé.** Le motif réseau `ENOTFOUND` reconnaissait aussi `FileNotFoundError` et `ModuleNotFoundError` : un essai déjà en échec pour un fichier absent devenait « à prouver hors de l'enceinte », la mission attendait une décision et l'enchaînement ne partait pas. Cas réel : `test_register_tells_the_mod_where_the_gateway_is` de FICSIT AI, qui exige un dossier `.venv` absent de toute copie. Corrigé.
 - **Limites.** Agents simulés, aucun appel IA réel, aucune dépense. Une dépense de montant inconnu est signalée sans arrêter la suite. Prochaine étape : [démonstration réelle](docs/DEMONSTRATION_AUTONOMIE.md) sur le PC.
 
 ## Avancer sans Claude ni Codex et relayer une IA lente (Q-D, Q-E, S2c, 1er janvier 2027)
