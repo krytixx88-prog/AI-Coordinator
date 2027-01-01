@@ -106,9 +106,12 @@ class Group:
 
 
 def worker(a):
+    from src.ai_coordinator_paths import activate
+    activate(ROOT)  # measurements import runtime modules before pytest loads pythonpath
     import pytest
     files = a.tests or ['tests', 'executor/tests', 'qualification']
-    return pytest.main(['-q', '--rootdir=.', '-p', 'no:cacheprovider', '--durations=10', '-rs', *files], plugins=[Group(a)])
+    return pytest.main(['-q', '--rootdir=.', '--import-mode=importlib', '-p', 'no:cacheprovider',
+                        '--durations=10', '-rs', *files], plugins=[Group(a)])
 
 
 def summarize(out, plan, codes):
