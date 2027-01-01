@@ -611,7 +611,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None,
                 partie: str | None = None) -> str:
-        from reflection import SensitiveDocument, head, reflect, voeu_cadrage
+        from reflection import SensitiveDocument, head, reflect, sujet_demande, voeu_cadrage
 
         self._reflection.clear()
         # Vos seuls messages ; une demande encore ambiguë sur la gratuité est refusée ici, avant tout essai ou appel.
@@ -658,7 +658,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             tools = None
             facts["catalogue d'outils"] = f"Indisponible, aucun outil n'a pu être comparé : {exc}"
         revision_method = head(root)
-        methode, empreintes, lecture = self._method_for(project_id, root, "" if reprise else idea), [], None
+        methode, empreintes, lecture = self._method_for(
+            project_id, root, "" if reprise else sujet_demande(self.store, project_id, idea, parent_id)), [], None
         methode["source_revision"] = revision_method
         mesures = self.runs.begin_framing_calls(project_id)
         if reprise:
@@ -673,10 +674,11 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             methode |= {"releve": releve["elements"], "releve_incomplet": releve["laisses"],
                         "releve_documents": releve["documents"], "releve_revision": releve["revision"]}
             empreintes = releve["empreintes"]
-            lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu)
+            lecture = self._lire_exigences(project_id, root, methode, mesures, gratuit=voeu, corrige=parent_id)
             if head(root) != revision_method:
                 raise ValueError("La révision du projet a changé pendant la lecture. Aucun cadrage mélangé n’est conservé.")
-            if (lecture and connus and not releve["laisses"]
+            # Une correction attend une réponse : elle n'est jamais remplacée par une proposition écrite sans la lire.
+            if (parent_id is None and lecture and connus and not releve["laisses"]
                     and not any(e["genre"] != "titre" for e in releve["elements"].values())):
                 # Rien de nouveau dans le suivi : la proposition s'écrit ici, sans appel supplémentaire.
                 framing_id = self.store.add_framing(project_id, idea, self._proposition_exigences(root, lecture, methode),
@@ -743,10 +745,11 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         return framing_id
 
     def _lire_exigences(self, project_id: str, root: str, methode: dict, mesures: list | None = None,
-                        gratuit: str = "") -> dict | None:
+                        gratuit: str = "", corrige: str | None = None) -> dict | None:
         """Lecture exhaustive par lots ; chaque lot répondu est gardé, une interruption ne le refait pas.
 
-        ``gratuit`` : votre souhait d'une IA gratuite, lu dans vos seuls messages."""
+        ``gratuit`` : votre souhait d'une IA gratuite, lu dans vos seuls messages.
+        ``corrige`` : la proposition corrigée ; ses lots au contenu et au référentiel identiques ne sont pas relus (D65)."""
         import exigences
         from agents import STANDARD
         from reflection import classer, rejection_handler
@@ -757,12 +760,15 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         # Avec un souhait, la plupart des lots sont lus au niveau courant : l'auteur noté est celui de ce niveau.
         agent = self.pool.coordinator(gratuit=gratuit, level=STANDARD).id
         checkpoint = self.data_dir / "reprises" / project_id / "lecture.json"
+        repris = corrige is not None and self._reprendre_lecture(project_id, corrige, checkpoint)
         lecture = exigences.lire(restants, methode["items"],
                                  classer(self.pool, self._reflection, mesures, gratuit=gratuit,
                                          checkpoint=checkpoint.with_name("lecture-lots.json"),
                                          on_rejected=rejection_handler(self.data_dir, project_id, mesures, self._dire_reflexion)),
                                  checkpoint, dits=exigences.abandons(root))
         lignes, notes = exigences.lignes_methode(lecture), exigences.notes(lecture)
+        if repris and not lecture["appels"]:
+            notes.append("Lecture reprise de la proposition que vous corrigez : vos documents n'ont pas été relus par une IA.")
         methode["lignes"] = lignes
         methode["notes"] = [*notes, *methode.get("notes", [])]
         if lignes:
@@ -770,11 +776,32 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 ligne.rsplit(" [", 1)[0] for ligne in lignes)
         return lecture | {"agent": agent, "entrees_lues": tuple(e["cle"] for e in restants)}
 
+    def _reprendre_lecture(self, project_id: str, framing_id: str, checkpoint: Path) -> bool:
+        """Remet à disposition les réponses de lecture de ``framing_id``. Chacune est liée à sa question exacte :
+        un document, une règle ou une décision modifiés la rendent sans effet. Illisible, elle est refaite."""
+        from agents import keep, load_kept
+
+        garde = load_kept(checkpoint.with_name("lecture-proposee.json")) or {}
+        lots, encours = garde.get("lots"), load_kept(checkpoint)
+        if garde.get("cadrage") != framing_id or not isinstance(lots, dict) or not lots or encours is None:
+            return False
+        try:
+            keep(checkpoint, {**lots, **encours})
+        except OSError:
+            return False
+        return True
+
     def _garder_exigences(self, project_id: str, framing_id: str, lecture: dict) -> None:
-        from agents import keep
+        from agents import keep, load_kept
 
         path = self._registre_path(project_id, framing_id)
         keep(path, lecture["registre"])
+        lots = load_kept(path.parent / "lecture.json")
+        if lots:
+            try:                     # une correction de cette proposition ne repaiera pas la même lecture
+                keep(path.parent / "lecture-proposee.json", {"cadrage": framing_id, "lots": lots})
+            except OSError:
+                pass                 # seule l'économie est perdue : la correction relira tout
         (path.parent / "lecture.json").unlink(missing_ok=True)
         (path.parent / "lecture-lots.json").unlink(missing_ok=True)
 

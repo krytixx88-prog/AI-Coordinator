@@ -20,7 +20,7 @@ from pathlib import Path
 
 import mxc
 from agents import ADVANCED, ECONOMY, LEVELS, PREFERENCE_NON, READ, STANDARD, AgentError, appel_autorise, appliquer_voeu, gratuit_strict, voeu_gratuit
-from framing import analyze
+from framing import analyze, conversation
 from framing_sources import selectionner_sources, utile_a, collect_project, inventaire, selection
 from local_history import prefix
 
@@ -424,6 +424,13 @@ def rejection_handler(directory, project_id, measures, watch=None):
     return rejected
 
 
+def sujet_demande(store, project_id, idea, parent_id=None):
+    """The user's own words of this request, corrections included: what its sources are chosen for."""
+    if parent_id is None:
+        return idea
+    return '\n'.join(dict.fromkeys((*conversation(store, project_id, parent_id), idea)))
+
+
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
             facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None,
             niveau_operation=None, partie=None):
@@ -499,12 +506,14 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
     if donnees['revision'] != revision or donnees['etat']['revision'] != revision:
         raise ValueError('La révision du projet a changé pendant la collecte. Aucun appel de cadrage effectué.')
     regles = ('AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md')      # rules are never cut on full-context agents
+    # D65: a correction keeps the first request's words; what the user added since also chooses the passages.
+    sujet = sujet_demande(store, project_id, idea, parent_id)
     absent = list(donnees['missing'])
     if local_budget is not None:
-        sources, omises = selectionner_sources(idea, donnees['sources'], max_chars=source_budget, regles=regles)
+        sources, omises = selectionner_sources(sujet, donnees['sources'], max_chars=source_budget, regles=regles)
         absent.extend(omises)
     else:
-        sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(idea, texte)
+        sources = {nom: texte if nom.rsplit('/', 1)[-1].rsplit(':', 1)[-1] in regles else utile_a(sujet, texte)
                    for nom, texte in donnees['sources'].items()}
     if niveau_operation is not None and niveau_operation < ADVANCED:
         from exigences import SURETE
