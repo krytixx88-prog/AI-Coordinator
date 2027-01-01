@@ -269,12 +269,12 @@ Leave out empty precautions and facts nobody will act on. Never shorten by losin
 COVERAGE_ABSENT = 'L’IA n’a pas dit quelle étape répond à chaque exigence : à vérifier avant de valider.'
 
 
-def suivre(payload, coverage):
-    """(route lines for what later missions must do, notes) : every requirement has a lot, a next mission or is said lost."""
+def _coverage_decisions(payload, coverage):
+    """Canonical decisions, including contradictory sets, shared by validation and repair."""
     demandes, etapes = payload['requirements'], len(payload['lots'])
     if not demandes or not etapes:
-        return [], []
-    decisions, suites, notes = {}, [], []
+        return {}
+    decisions = {}
     for line in coverage:
         parts = [p.strip() for p in line.split('|', 2)]
         numero = re.fullmatch(r'(?:E|R)?(\d+)', parts[0], re.I)
@@ -297,6 +297,16 @@ def suivre(payload, coverage):
                 decision = ('partie', (cite,), reste or demandes[n - 1])
         if decision is not None:
             decisions.setdefault(n, set()).add(decision)
+    return decisions
+
+
+def suivre(payload, coverage):
+    """(route lines for what later missions must do, notes) : every requirement has a lot, a next mission or is said lost."""
+    demandes = payload['requirements']
+    if not demandes or not payload['lots']:
+        return [], []
+    decisions = _coverage_decisions(payload, coverage)
+    suites, notes = [], []
     if not decisions:
         return [], [COVERAGE_ABSENT]
     # Preserve the established ordering for the route, but do not infer full
@@ -339,9 +349,26 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
         scope_idea = partie
     if (snapshot is None or not simple_request(scope_idea, parent_id)
             or len(payload.get('lots', ())) != 1 or not payload.get('requirements')
-            or payload.get('questions') or payload.get('missing_sources')
-            or suivre(payload, payload.get('coverage', [])) != ([], [COVERAGE_ABSENT])):
+            or payload.get('questions') or payload.get('missing_sources')):
         return None
+    decisions = _coverage_decisions(payload, payload.get('coverage', []))
+    # Only an already approved, precisely scoped continuation may repair a
+    # partially mapped result. Preserve every unambiguous earlier assignment;
+    # conflicting assignments or a complete mapping are never rewritten.
+    if decisions and (partie is None or len(decisions) >= len(payload['requirements'])
+                      or any(len(alternatives) != 1 for alternatives in decisions.values())):
+        return None
+    preserved = []
+    for n, alternatives in decisions.items():
+        kind, cites, rest = next(iter(alternatives))
+        if kind == 'lot':
+            preserved.append(f'{n} | lot ' + ','.join(map(str, cites)))
+        elif kind == 'règle':
+            preserved.append(f'{n} | règle')
+        elif kind == 'suite':
+            preserved.append(f'{n} | suite | {rest}')
+        else:
+            preserved.append(f'{n} | partie {cites[0]} | {rest}')
     explicit = re.findall(r'\b(?:uniquement|seulement|only)\s+`?([\w./-]+\.[A-Za-z0-9]{1,8})`?(?=\s|[:;,.)]|$)',
                           scope_idea, re.I)
     if len(set(explicit)) != 1 or explicit[0] not in snapshot['files']:
@@ -361,7 +388,8 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
     if not framed_plan({**payload, **step}):
         return None
 
-    numbered = {f'R{n}': item for n, item in enumerate(payload['requirements'], 1)}
+    all_numbered = {f'R{n}': item for n, item in enumerate(payload['requirements'], 1)}
+    numbered = {key: item for key, item in all_numbered.items() if int(key[1:]) not in decisions}
     entry = {'type': 'object', 'additionalProperties': False, 'required': ['kind', 'remaining'],
              'properties': {'kind': {'type': 'string', 'enum': ['lot', 'règle', 'suite', 'partie']},
                             'remaining': {'type': 'string'}}}
@@ -379,10 +407,14 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
              'remaining must be empty for lot/règle and concrete nonempty only for suite/partie. '
              'Never mark an actually omitted requirement as covered. Return the exact schema only; '
              'do not rewrite any work, code, tests or execute anything.')
-    data = json.dumps({'idea': idea, 'requirements': numbered, 'lot': payload['lots'][0],
-                       'acceptance': payload.get('acceptance', []), 'proposal': payload.get('proposal', []),
-                       'exclusions': payload.get('exclusions', []), 'scope': scope}, ensure_ascii=False,
-                      separators=(',', ':'))
+    request = {'idea': idea, 'requirements': numbered, 'lot': payload['lots'][0],
+               'acceptance': payload.get('acceptance', []), 'proposal': payload.get('proposal', []),
+               'exclusions': payload.get('exclusions', []), 'scope': scope}
+    if preserved:
+        request.update(all_requirements=all_numbered, validated_coverage=preserved)
+        rules += (' Only return the missing R-ids named in requirements. The already validated coverage '
+                  'is fixed and cannot be changed; all_requirements is context only.')
+    data = json.dumps(request, ensure_ascii=False, separators=(',', ':'))
     try:
         if fits(rules, data, schema) is not True:
             return None
@@ -396,7 +428,7 @@ def _repair_bounded_synthesis_metadata(payload, idea, parent_id, snapshot, fits,
         return None
     except (OSError, ValueError, TypeError):
         return None
-    lines = []
+    lines = list(preserved)
     for key in numbered:
         value = answer['coverage'][key]
         kind, rest = value['kind'], value['remaining'].strip()

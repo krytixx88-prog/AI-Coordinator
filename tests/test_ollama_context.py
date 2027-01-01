@@ -1074,3 +1074,37 @@ def test_metadata_repair_uses_only_the_approved_continuation_scope():
         partie='Corriger uniquement stock.py : autre.') is None
     assert _repair_bounded_synthesis_metadata(payload, idea + ' et migration', None, snapshot, never, never,
         partie=part) is None
+
+
+def test_partial_coverage_of_approved_single_file_part_repairs_only_missing_ids():
+    from framing import _repair_bounded_synthesis_metadata, suivre
+    from orchestrator import framed_plan
+    part = 'Corriger uniquement report.py : filtrer les lignes non dues.'
+    idea = "Suite d'un objectif déjà accepté.\nÀ cadrer maintenant, et seulement cela : " + part
+    payload = {'objective': 'Filtrer les lignes', 'requirements': [part, 'Entrées intactes', 'IA gratuites seulement', 'Exporter plus tard'],
+               'lots': ['Corriger report.py pour filtrer les lignes dues en utilisant le total existant.'],
+               'proposal': [], 'acceptance': ['Tests verts'], 'questions': [], 'missing_sources': [],
+               'assumptions': [], 'exclusions': [], 'risks': [],
+               'coverage': ['1 | lot 1', '4 | suite | Exporter plus tard'],
+               'etapes': ['0 | standard | 1 | report.py | T1']}
+    snapshot = {'revision': 'abc', 'files': {'report.py': 'blob'}, 'absent': []}
+    calls=[]
+    def send(rules, data, schema):
+        calls.append(json.loads(data))
+        assert set(schema['properties']['coverage']['required']) == {'R2','R3'}
+        assert set(calls[-1]['requirements']) == {'R2','R3'}
+        assert calls[-1]['validated_coverage'] == payload['coverage']
+        return {'coverage': {'R2': {'kind':'règle','remaining':''}, 'R3': {'kind':'règle','remaining':''}}}
+    out = _repair_bounded_synthesis_metadata(payload, idea, None, snapshot, lambda *_: True, send, partie=part)
+    assert len(calls) == 1 and out['coverage'][:2] == payload['coverage']
+    assert out['requirements'] == payload['requirements']
+    assert suivre(out, out['coverage']) == (['route | ajouter | - | Reste à faire : Exporter plus tard'], [])
+    assert framed_plan(out)[0]['files'] == ['report.py'] and framed_plan(out)[0]['difficulty'] == 'standard'
+    assert payload['etapes'] == ['0 | standard | 1 | report.py | T1']
+    def never(*args): raise AssertionError('No call for conflicting assignments or unauthorized metadata')
+    conflict = {**payload, 'coverage': [*payload['coverage'], '1 | suite | Relire plus tard']}
+    assert _repair_bounded_synthesis_metadata(conflict, idea, None, snapshot, never, never, partie=part) is None
+    assert _repair_bounded_synthesis_metadata(payload, part, None, snapshot, never, never) is None
+    def invalid(rules, data, schema):
+        return {'coverage': {'R1': {'kind':'règle','remaining':''}, 'R2': {'kind':'règle','remaining':''}, 'R3': {'kind':'règle','remaining':''}}}
+    assert _repair_bounded_synthesis_metadata(payload, idea, None, snapshot, lambda *_:True, invalid, partie=part) is None
