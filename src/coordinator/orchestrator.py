@@ -24,16 +24,18 @@ import time
 import warnings
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 from uuid import uuid4
 
-from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, check_schema,
+from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, _free_agent, check_schema,
                     appel_autorise)
 from coordinator import Store
 from framing import conversation
+from method import plural
 from local_history import active, bring, dials, merge, prefix, record, source
 from reflection import contrainte_cadrage, git, head, niveau_voeu, outside
 import toolbox
@@ -41,6 +43,7 @@ from toolbox import findings
 import fiabilite
 import groupes
 import mxc
+import rapport
 from enclosure import MIRRORS, Enclosure, NoWalls, differences, fingerprint, remove_tree, sweep_mirrors
 
 from ai_coordinator.executor.config import CommandSpec
@@ -82,6 +85,7 @@ def pace(used, durations, tested, cores=None):
                         why=found.why + ' ; sans test automatique, regroupements plus petits')
     return found
 MAX_DIFF_CHARS = 60000
+CALL_S = 1200.0             # all the time one call may take, as Agent.run
 MAX_PIECES = 4              # a step is cut once, into a few parts
 REPLAN_RULES = ('REDÉCOUPE cette seule étape, que personne n’a pu réaliser d’un coup, en 2 à 4 parties plus petites, dans '
                 'l’ordre d’exécution. Même périmètre, mêmes fichiers, rien de plus ni de moins. Chaque partie a une consigne '
@@ -231,12 +235,13 @@ class Stopped(Exception):
 class Suspended(Exception):
     """The run cannot continue without the user or without waiting."""
 
-    def __init__(self, message, resume_at=None, *, passing=False, waiting=None, spoilt=None):
+    def __init__(self, message, resume_at=None, *, passing=False, waiting=None, spoilt=None, others=None):
         super().__init__(message)
         self.resume_at = resume_at
         self.waiting = waiting  # what an agent must be able to do for the run to go on by itself
         self.passing = passing  # an outage, not a plan limit: tried again soon, a few times
         self.spoilt = spoilt    # same as ``waiting``, when the only agents left gave an unusable answer: asked again once
+        self.others = others    # then, what to wait for among the able agents that were away and never tried
 
 
 def pytest_head(argv):
@@ -394,7 +399,8 @@ def run_commands(folder, planned, stop_event, watch=None, limit=TEST_TIMEOUT_S, 
 
 ASKED = re.compile(r'^[\s>*-]*`?LANCER\s*:\s*`?(.+?)`?\s*$', re.M)
 # What a program says when it meets a wall of the enclosure: a missing right, not a defect of the code.
-WALL = re.compile(r'WinError 10013|getaddrinfo failed|ENOTFOUND|EAI_AGAIN|Could not resolve host|NameResolutionError|'
+# ENOTFOUND alone is Node's name for an unknown host; inside FileNotFoundError or ModuleNotFoundError it says nothing of a right.
+WALL = re.compile(r'WinError 10013|getaddrinfo failed|(?<![A-Za-z])ENOTFOUND(?![A-Za-z])|EAI_AGAIN|Could not resolve host|NameResolutionError|'
                   r'connect EACCES|EPERM: operation not permitted, lstat|NtCreateDirectoryObject|unable to create directory for|NU1301|failed to (?:download|fetch)|unable to access .https?:', re.I)
 
 
@@ -1681,21 +1687,40 @@ def _test_path(folder, name):
         return False
 
 
+def _split_start(commands):
+    """The common start of the pytest groups made by detect_commands, whole suite then same-named files apart; else None."""
+    first = commands[0]
+    head_ = pytest_head(first)
+    if not head_ or not (head_[1:] == ['-m', 'pytest']
+                         or len(head_) == 1 and PureWindowsPath(head_[0]).name.lower() in ('pytest', 'pytest.exe')):
+        return None
+    start = [*head_, '-q']
+    apart = [argv[-1] for argv in commands[1:]]
+    if (first != [*start, *('--ignore=' + f for f in apart)]
+            or any(argv != [*start, f] or not _is_test(f) for argv, f in zip(commands[1:], apart))):
+        return None
+    return start
+
+
+def _regrouped(folder, commands):
+    """A same-named test file run apart may be renamed by the mission, which is the right repair: that path no longer
+    exists in this version, and the whole suite loads the renamed file. Nothing else of the command changes."""
+    start = _split_start(commands) if len(commands) > 1 else None
+    if start is None:
+        return commands
+    apart = [argv[-1] for argv in commands[1:] if os.path.lexists(Path(folder) / argv[-1])]
+    return [[*start, *('--ignore=' + f for f in apart)], *([*start, f] for f in apart)]
+
+
 def _targeted(folder, commands, choice):
     """Only the pytest groups made by detect_commands. unittest discover -s sets its own import root;
     substituting file names changes that behaviour. Other tools and options keep their approved form."""
     if not _valid_choice(choice) or choice['portee'] == 'entiere' or not commands:
         return commands
-    first = commands[0]
-    head_ = pytest_head(first)
-    if not head_ or not (head_[1:] == ['-m', 'pytest']
-                         or len(head_) == 1 and PureWindowsPath(head_[0]).name.lower() in ('pytest', 'pytest.exe')):
+    start = _split_start(commands)
+    if start is None:
         return commands
-    start = [*head_, '-q']
-    apart = [argv[-1] for argv in commands[1:]]
-    if (first != [*start, *('--ignore=' + f for f in apart)]
-            or any(argv != [*start, f] or not _is_test(f) for argv, f in zip(commands[1:], apart))):
-        return commands
+    first, apart = commands[0], [argv[-1] for argv in commands[1:]]
     tests = choice['tests']
     if not all(_test_path(folder, t) for t in set(tests) | set(apart)):
         return commands     # never silently lose one of the retained tests
@@ -1850,12 +1875,18 @@ def _plan_floor(run, *, tested):
         return ADVANCED
 
 
+def written_by(step):
+    """[(agent, model, level)] of everybody whose accepted work is in this step: parts and corrections may have several authors."""
+    last = (step.get('agent') or '', step.get('model') or '', step.get('level') or 0)
+    return list(dict.fromkeys([*map(tuple, (step.get('detail') or {}).get('auteurs', [])), last]))
+
+
 def review_level(run, makers):
     """A weaker writer or a divided lot cannot lower the original control requirement."""
     if not makers or not all(s.get('level') for s in makers):
         return ADVANCED
     floor = _plan_floor(run, tested=bool(run.get('commands')))
-    actual = max(s['level'] for s in makers)
+    actual = max(level for s in makers for _, _, level in written_by(s))
     return min(ADVANCED, max(actual, floor) + 1)
 
 
@@ -2048,7 +2079,7 @@ def light_review(run, makers):
     checked = run['tests'] or {}
     results = [r for r in checked.get('results', []) if not r.get('tool')]
     text = ' '.join(s['title'] + ' ' + s['instructions'] for s in run['plan'] or [])
-    return bool(results and makers and all(s['level'] and s['level'] < ADVANCED for s in makers) and not run['corrections']
+    return bool(results and makers and all(0 < level < ADVANCED for s in makers for _, _, level in written_by(s)) and not run['corrections']
                 and (not run.get('head_sha') or checked.get('commit') == run['head_sha'])
                 and all(_light_test_proof(r) for r in results)
                 and not SENSITIVE.search(text) and _plan_floor(run, tested=True) < ADVANCED)
@@ -2233,10 +2264,8 @@ class Orchestrator:
                     self.runs.update_run(run_id, message=f'En file : démarrera seule après « {prior["title"]} ».')
                     return 'queued'
                 if self._independent_analysis(run):
-                    tools = dict(run['tools'] or {})
-                    tools.pop('apres', None)
-                    tools['analyse_independante'] = True
-                    self.runs.update_run(run_id, tools=tools)
+                    self.runs.update_run(run_id, outils=lambda tools: {
+                        k: v for k, v in tools.items() if k != 'apres'} | {'analyse_independante': True})
                     self.runs.event(run_id, 'Analyse indépendante : lecture de la révision initiale, sans reprendre les travaux précédents.')
                     run = self.runs.run(run_id)
                 else:
@@ -2285,6 +2314,10 @@ class Orchestrator:
                 if exc.spoilt and not resume_at and run['auto_resume'] and not run['resumes']:
                     resume_at, waiting = time.time() + RESUME_MARGIN_S, exc.spoilt
                     self.runs.event(run_id, 'Réponse inutilisable et personne d’autre pour ce travail : un seul nouvel essai, dans une minute.')
+                elif exc.others and not resume_at and not waiting and run['auto_resume'] and next_try(run):
+                    waiting = exc.others
+                    self.runs.event(run_id, 'Réponses inutilisables des IA présentes. La mission repartira seule si une autre IA autorisée et '
+                                            'assez compétente, absente jusqu’ici, redevient disponible.')
             except Exception as exc:
                 state = 'suspended'
                 message = (DISK_FULL if re.search('no space left|disk is full', str(exc), re.I) else
@@ -2515,7 +2548,8 @@ class Orchestrator:
                                                    and (choice['portee'] == 'entiere' or choice['tests'] != previous['tests']))
             if wider and cached.get('commit') == run['head_sha'] and not cached.get('reprise') and not self._cut(run):
                 fields['tests'] = None
-            self.runs.update_run(run['id'], **fields)
+            self.runs.update_run(run['id'], outils=lambda known: {**known, 'selection': choice},
+                                 **{k: v for k, v in fields.items() if k != 'tools'})
             return {**run, **fields}
         return run
 
@@ -2788,6 +2822,7 @@ class Orchestrator:
         ``light`` asks for medium reflection; an answer with a schema is always written once, never drafted then copied.
         """
         failures, kinds, out = {}, set(), list(exclude)
+        slow = None      # the agent relayed for its slowness alone: it may come back once, and nobody else is relayed for it
         run = self.runs.run(run_id)
         voeu = self._voeu(run)[0]
         # Only _build or a proven bounded part may supply a lower-level write scope.
@@ -2839,6 +2874,11 @@ class Orchestrator:
                     choice = fb_choice  # primary may have recovered between the two selections
             if strict_level and choice is not None and choice.level < level:
                 choice = None
+            if choice is None and slow and slow in out:
+                out.remove(slow)      # slow is better than nobody: it goes on from its own work, with all its time
+                slow = ''
+                self.runs.event(run_id, f'{step["title"]} : personne d’autre n’a abouti, l’IA relayée pour sa lenteur reprend.')
+                continue
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
                 eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu, **strict)
@@ -2850,6 +2890,10 @@ class Orchestrator:
                 if voeu == 'exigence':
                     message = self.pool.refus_gratuit(level=level, write=mode == WRITE, avoid=avoid, exclude=out) + (
                         f' Essais : {tried}' if failures else '')
+                if not failures:
+                    message = message.rstrip(' .') + '.' + self._attente(run_id, step, level, mode == WRITE)
+                    if voeu != 'exigence':      # already said above
+                        message += f' IA gratuites : {self.pool.motifs_gratuits(level=level, write=mode == WRITE, exclude=out)}.'
                 retry_at = self.pool.next_retry(
                     write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
                     **({'level': level, **strict} if strict_level else {}))
@@ -2865,7 +2909,9 @@ class Orchestrator:
                 waiting = None if spoilt or 'unread' in kinds else need
                 if not reset_at and 'transient' in kinds:
                     raise Suspended(message, retry_at or time.time(), passing=True, waiting=waiting)
-                raise Suspended(message, reset_at, waiting=waiting, spoilt=need if spoilt else None)
+                away = spoilt and any(a.id not in out and a.key not in out and not self.pool.status(a.id).ready for a in eligible)
+                raise Suspended(message, reset_at, waiting=waiting, spoilt=need if spoilt else None,
+                                others={**need, 'exclude': sorted(set(out))} if away else None)
             agent = choice.agent
             name = agent.label + (f' ({agent.model})' if agent.models and agent.model else '')
             self.runs.update_step(step['id'], activity='', seen_at=time.time(),
@@ -2896,6 +2942,8 @@ class Orchestrator:
                                    choice.level, time.monotonic() - start, len(sent),
                                    usage.get('output_tokens', usage.get('output')), outcome, tokens_read(usage))
             result = None
+            pace_ = self._patience(agent, mode == WRITE, voeu, level, strict, avoid, (*out, *kept)) if slow is None else None
+            limited = {'timeout': pace_[0]} if pace_ else {}
             settings = git_settings(cwd)
             try:
                 ready = agent if schema is None else agent.lighter() if light else agent.written_once()
@@ -2910,7 +2958,7 @@ class Orchestrator:
                     )
                 if getattr(agent, 'local', False) and len(sent) > 11000:
                     sent = _compact_prompt_for_local(cwd, sent, max_chars=11000)
-                result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event)
+                result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event, **limited)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
                     self.runs.event(run_id, f'{step["title"]} : réponse de {result.model} '
@@ -2940,6 +2988,10 @@ class Orchestrator:
             except AgentError as exc:
                 restore_settings(cwd, settings)     # before the application itself uses Git there again
                 call_id = called(exc.kind, result)
+                too_slow = bool(pace_) and exc.kind == 'timeout' and time.monotonic() - start >= pace_[0]
+                if too_slow:
+                    exc = AgentError('timeout', f'Plus lente que d’habitude : arrêtée après {pace_[0] / 60:.0f} min, alors que son plus '
+                                                f'long travail récent de ce type avait pris {max(1, pace_[1] / 60):.0f} min.')
                 # Cutting the step or judging the agent would answer a difficulty that was never met.
                 unread = exc.kind == 'invalid' and str(exc) == NOTHING_DONE and bool(getattr(agent, 'reading', '')) and not watch.command
                 if exc.kind == 'invalid' and str(exc) == NOTHING_DONE and result and result.text.strip():
@@ -2954,17 +3006,45 @@ class Orchestrator:
                     self.runs.add_spent(run_id, agent.label, None, step['id'])
                 # A lighter model that is not offered says nothing about the account.
                 alone = exc.kind == 'unavailable' and agent.models and choice.level < ADVANCED
-                if not alone:
+                if not alone and not too_slow:      # slow is not broken: it stays available for the rest
                     self.pool.report_failure(agent.id, exc)
                 if not unread:
                     self.pool.record(agent.key, write=mode == WRITE, error=exc,
                                      attempt=(run_id, step['id'], call_id) if call_id is not None else None)
                 failures[name] = str(exc)
                 out.append(agent.key if alone or exc.kind in ('invalid', 'failed', 'output_limit') else agent.id)
-                kinds.add('unread' if unread else exc.kind)
+                if too_slow:
+                    slow = agent.id
+                else:
+                    kinds.add('unread' if unread else exc.kind)
                 self.runs.event(run_id, f'{name} n’a pas abouti ({exc.kind}) : {exc}')
                 if reset is not None:
                     reset()
+
+    def _patience(self, agent, write, voeu, level, strict, avoid, away):
+        """``AgentPool.patience`` when somebody else, ready and able, could take over from a slow agent; else None: it keeps
+        all its time. Neither a wish for free agents nor the independence of a control is given up for speed."""
+        known = self.pool.patience(agent, write=write)
+        if known is None or known[0] >= CALL_S:
+            return None
+        other = self.pool.select(level=level, write=write, exclude=(*away, agent.id), gratuit=voeu, **strict)
+        if (other is None or other.level < level or other.agent.id in avoid or self.pool.failing(other.agent.key, write=write) >= self.pool.STREAK
+                or voeu and _free_agent(agent) and not _free_agent(other.agent)):
+            return None
+        return known
+
+    def _attente(self, run_id, step, level, write):
+        """What exactly waits and what is already done, never told as a success."""
+        what = 'contrôle' if step['kind'] == 'review' else 'correction' if step['kind'] == 'correction' else 'étape' if write else 'lecture'
+        said = [f' En attente : {what} « {clip_title(step["title"], 80)} », qui demande le niveau {LEVELS[level]}.']
+        if step['kind'] == 'review':
+            run = self.runs.run(run_id)
+            tests = run['tests'] or {}
+            proven = tests.get('commit') == run['head_sha'] and tests.get('results') and all(
+                r['status'] == 'passed' for r in tests['results'])
+            said.append('Le travail écrit est conservé' + (' et ses tests réussissent' if proven else '')
+                        + ', mais il n’est ni contrôlé ni livré.')
+        return ' '.join(said)
 
     @staticmethod
     def _handover(failures, left, writing=True):
@@ -3223,7 +3303,7 @@ class Orchestrator:
         if _automatic(run) and sha != run['head_sha']:
             tools = run['tools'] or {}
             choice = self._reselect(repo, run['head_sha'], sha, tools.get('selection'))
-            fields['tools'] = {**tools, 'selection': choice}
+            fields['outils'] = lambda known: {**known, 'selection': choice}
         self.runs.update_run(run_id, head_sha=sha, **fields)
         return sha
 
@@ -3256,21 +3336,27 @@ class Orchestrator:
                 self.runs.update_step(step['id'], detail={'text': clip(result.text, 20000)})
             else:
                 files = []
+                cut = self._taken_up(run_id, step, spec, folder, base)
                 try:
-                    agent, result = self._ask(
+                    agent, result = self._parts(run_id, step, prompt, spec, folder, control, files, cut) if cut else self._ask(
                         run_id, step, prompt, folder, control, mode=WRITE, level=level,
                         partial=lambda: self._partial(folder),
                         check=lambda _: files.extend(self._changes(folder)),
                         reset=lambda: self._reset(folder, base),
                         local_files=bounded_local_files(spec, tested=bool(run['commands'])))
                 except Suspended as exc:
+                    if cut:
+                        raise
                     agent, result = self._split(run_id, step, prompt, spec, folder, control, level, base, files, exc)
+                authors = {k: v for k, v in (self._step_by_id(run_id, step['id'])['detail'] or {}).items() if k == 'auteurs'}
                 sha = self._commit(folder, files, f'{clip_title(spec["title"], 72)}\n\nRéalisé par {agent.label}, '
                                    f'mission {run_id[:8]}, lot {spec["lot"] + 1}.', normalized=True)
                 planned = {f.replace('\\', '/') for f in spec['files']} or set(files)
                 self.runs.update_step(step['id'], detail={
                     'text': clip(result.text, 20000), 'files': files, 'commit': sha,
-                    'unplanned': [f for f in files if f not in planned]})
+                    'unplanned': [f for f in files if f not in planned], **authors})
+                if authors:
+                    self._git(folder, 'update-ref', '-d', f'refs/parties/{step["id"]}')
                 if integrate:
                     self._advance(run_id, folder, sha)
                 now = self._step(run_id, lot=spec['lot'])
@@ -3279,14 +3365,14 @@ class Orchestrator:
                     self.runs.update_step(self._step(run_id, lot=lot)['id'], state='completed', agent=now['agent'], model=now['model'],
                                           level=now['level'], reason=now['reason'], detail={
                                               'text': f'Réalisé dans le même appel que l’étape {spec["lot"] + 1}, dont le compte rendu couvre les deux.',
-                                              'files': [f for f in files if f in own], 'commit': sha, 'avec': spec['lot']})
+                                              'files': [f for f in files if f in own], 'commit': sha, 'avec': spec['lot'], **authors})
             for lot in (spec['lot'], *spec.get('with', ())):
                 self._mission(run, lot, 'review')
         return sha if spec['changes_files'] else self._git(folder, 'rev-parse', 'HEAD').strip()
 
     def _split(self, run_id, step, prompt, spec, folder, control, level, base, files, refused):
         """A step nobody could do in one piece is cut once: by a planner when one is available, else file by file.
-        Same scope, never a lower control. All parts or nothing: otherwise the copy is as before and ``refused`` is said."""
+        Same scope, never a lower control. All parts or nothing in the result; parts already accepted are kept for the resume."""
         planned = [f.replace('\\', '/') for f in spec['files']]
         # Nobody of the level at all, with no return announced: only an ordinary, harmless step may go down a level.
         absent = (not refused.spoilt and bool(refused.waiting) and not refused.resume_at and level == STANDARD
@@ -3313,30 +3399,101 @@ class Orchestrator:
                                                              'l’étape sont traités à part.'} for f in planned]
             levels_ = [level] * len(parts)
         self.runs.event(run_id, f'{step["title"]} : trop pour un seul appel, reprise en {len(parts)} parties.')
+        return self._parts(run_id, step, prompt, spec, folder, control, files, {
+            'cle': self._cut_key(spec), 'base': base, 'sha': base, 'parts': parts, 'niveaux': levels_, 'faites': 0,
+            'fichiers': [], 'textes': [], 'local': local_cut})
+
+    def _parts(self, run_id, step, prompt, spec, folder, control, files, cut):
+        """Write the parts of ``cut`` not done yet. Each accepted one is recorded at once: an AI that goes away in the middle,
+        a pause or a closed application never makes them be written, nor paid, twice."""
+        base, parts, resumed = cut['base'], cut['parts'], cut['faites']
         files.clear()
-        texts = []
+        files.extend(cut['fichiers'])
+        tested = bool(self.runs.run(run_id)['commands'])
         try:
-            for number, (part, wanted) in enumerate(zip(parts, levels_), 1):
-                start, changed = self._git(folder, 'rev-parse', 'HEAD').strip(), []
-                agent, result = self._ask(
+            for number in range(cut['faites'] + 1, len(parts) + 1):
+                part, start, changed = parts[number - 1], self._git(folder, 'rev-parse', 'HEAD').strip(), []
+                _, result = self._ask(
                     run_id, step, prompt + f'\n\nPartie {number} sur {len(parts)}, seule à traiter maintenant : '
                     f'{part["instructions"]}\nFichiers : {", ".join(part["files"])}', folder, control, mode=WRITE,
-                    level=wanted, partial=lambda: self._partial(folder),
+                    level=cut['niveaux'][number - 1], partial=lambda: self._partial(folder),
                     check=lambda _: changed.extend(self._changes(folder)),
                     reset=lambda: self._reset(folder, start),
-                    local_files=bounded_local_files({**spec, **part},
-                                                   tested=bool(self.runs.run(run_id)['commands'])))
-                if local_cut and not set(changed).issubset(part['files']):
+                    local_files=bounded_local_files({**spec, **part}, tested=tested))
+                if cut['local'] and not set(changed).issubset(part['files']):
+                    self._keep_cut(step['id'], folder, None)
                     raise Suspended('Découpage local annulé : modification hors du groupe prévu.')
-                self._commit(folder, changed, f'partie {number}', normalized=True)
+                sha = self._commit(folder, changed, f'partie {number}', normalized=True)
                 files.extend(f for f in changed if f not in files)
-                texts.append(result.text)
-        except (Suspended, Stopped):
+                cut = {**cut, 'sha': sha, 'faites': number, 'fichiers': list(files), 'textes': [*cut['textes'], clip(result.text, 20000)]}
+                self._keep_cut(step['id'], folder, cut)
+        except (Suspended, Stopped) as exc:
             self._reset(folder, base)
             files.clear()
+            if (self._step_by_id(run_id, step['id'])['detail'] or {}).get('decoupe'):
+                if resumed == cut['faites'] and getattr(exc, 'spoilt', None):      # refused again: this cut is not the right one
+                    self._keep_cut(step['id'], folder, None)
+                    self.runs.event(run_id, f'{step["title"]} : découpage abandonné, sa partie {resumed + 1} a encore été refusée. '
+                                            'L’étape sera reprise en entier.')
+                else:
+                    self.runs.event(run_id, f'{step["title"]} : {cut["faites"]} partie(s) sur {len(parts)} gardée(s), '
+                                            'la reprise continuera à la suivante.')
             raise
         self._git(folder, 'reset', '--quiet', '--soft', base)      # one commit for the step, as if done at once
-        return agent, replace(result, text='\n'.join(texts))
+        untouched = sorted({f.replace('\\', '/') for f in spec['files']} - set(files))
+        if untouched:      # for the user and for the control: reunited parts may leave a hole nobody mentions
+            cut['textes'].append('Constat de l’application après réunion des parties : prévu(s) mais non modifié(s) : '
+                                 + ', '.join(untouched) + '.')
+        last = self._step_by_id(run_id, step['id'])['agent']      # read again: every part may have been done before the resume
+        agent = self.pool.agents.get(last) or SimpleNamespace(id=last, label=last)
+        return agent, SimpleNamespace(text='\n'.join(cut['textes']))
+
+    @staticmethod
+    def _cut_key(spec):
+        return hashlib.sha256(json.dumps([spec['files'], spec['instructions']]).encode()).hexdigest()
+
+    def _authors(self, step_id, detail):
+        """Earlier authors of the step plus the one whose work was just accepted."""
+        now = self._step_by_id(None, step_id)
+        return list(map(list, dict.fromkeys([*map(tuple, detail.get('auteurs', [])),
+                                             (now['agent'] or '', now['model'] or '', now['level'] or 0)])))
+
+    def _keep_cut(self, step_id, folder, cut):
+        """Record the parts accepted so far, or forget them. The reference keeps their commits from Git's cleaning."""
+        ref, detail = f'refs/parties/{step_id}', dict(self._step_by_id(None, step_id)['detail'] or {})
+        if cut is None:
+            detail.pop('decoupe', None)
+            detail.pop('auteurs', None)
+        else:
+            self._git(folder, 'update-ref', ref, cut['sha'])
+            detail |= {'decoupe': cut, 'auteurs': self._authors(step_id, detail)}
+        self.runs.update_step(step_id, detail=detail or None)
+        if cut is None:
+            self._git(folder, 'update-ref', '-d', ref)
+
+    def _taken_up(self, run_id, step, spec, folder, base):
+        """The cut of an interrupted step with its accepted parts back in the folder, on top of ``base``, or None."""
+        cut = (self._step_by_id(run_id, step['id'])['detail'] or {}).get('decoupe')
+        if not cut:
+            return None
+        try:
+            if cut['cle'] != self._cut_key(spec):
+                raise ValueError
+            self._reset(folder, base)
+            if cut['base'] == base:
+                self._reset(folder, cut['sha'])
+            else:      # other steps went on meanwhile
+                self._git(folder, 'cherry-pick', f'{cut["base"]}..{cut["sha"]}')
+                cut = {**cut, 'base': base, 'sha': self._git(folder, 'rev-parse', 'HEAD').strip()}
+        except (RuntimeError, ValueError):
+            with suppress(RuntimeError):
+                self._git(folder, 'cherry-pick', '--quit')
+            self._reset(folder, base)
+            self._keep_cut(step['id'], folder, None)
+            self.runs.event(run_id, f'{step["title"]} : parties déjà écrites impossibles à reprendre sur la version actuelle, étape refaite.')
+            return None
+        self.runs.event(run_id, f'{step["title"]} : {cut["faites"]} partie(s) sur {len(cut["parts"])} retrouvée(s), sans les refaire.')
+        return cut
 
     def _replan(self, run_id, step, spec, folder, control, planned):
         """The step cut by a planner, checked without any AI, or None: a wrong cut is never executed."""
@@ -3566,7 +3723,7 @@ class Orchestrator:
         """(approved commands, catalogue tools) to run in this checkout."""
         commands = [found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])]
         if _automatic(run):
-            commands = _targeted(folder, commands, (run['tools'] or {}).get('selection'))
+            commands = _targeted(folder, _regrouped(folder, commands), (run['tools'] or {}).get('selection'))
             enclosed = os.environ.get('AI_COORDINATOR_ENCEINTE', '').strip().lower() != 'aucune'
             commands = [_adapt_pytest_for_enclosure(folder, argv, enclosed) for argv in commands]
         policy = self._tool_policy(run)
@@ -4236,7 +4393,7 @@ class Orchestrator:
             if changes is None and _automatic(run):
                 tools = dict(run['tools'] or {})
                 tools['selection'] = _wider(tools.get('selection'), choisir_tests(repo, None))
-                self.runs.update_run(run_id, tools=tools)
+                self.runs.update_run(run_id, outils=lambda known: {**known, 'selection': tools['selection']})
                 run = {**run, 'tools': tools}
         if unchanged and not recheck:
             moved = self._environment_change(run['baseline'] or [])
@@ -4259,7 +4416,8 @@ class Orchestrator:
 
     def _builders(self, run_id):
         """Agents that wrote part of this result, or are writing it."""
-        return {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction') and s['agent'] not in ('', 'local')}
+        return {agent for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')
+                for agent, _, _ in written_by(s)} - {'', 'local'}
 
     def _spare(self, run_id):
         """The only competent agent that wrote nothing here, if there is only one: kept for the final control."""
@@ -4296,7 +4454,7 @@ class Orchestrator:
         step = self._step(run_id, 'review')
         steps = self.runs.steps(run_id)
         makers = [s for s in steps if s['kind'] in ('development', 'correction') and s['agent']]
-        builders = {s['agent'] for s in makers}
+        builders = {agent for s in makers for agent, _, _ in written_by(s)} - {''}
         # Whoever checks is a level above whoever wrote, up to the most advanced.
         level = review_level(run, makers)
         voeu = self._voeu(run)[0]
@@ -4323,7 +4481,7 @@ class Orchestrator:
             review = {**self._sound(run_id, result.data, payload), 'commit': run['head_sha'], 'agent': agent.id,
                       'independent': agent.id not in builders,
                       'other_model': bool(agent.models) and all(
-                          (s['agent'], s['model']) != (agent.id, agent.model or '') for s in makers)}
+                          (who, model) != (agent.id, agent.model or '') for s in makers for who, model, _ in written_by(s))}
             self.runs.update_run(run_id, review=review, controls=[*self._controls(run), {
                 'commit': run['head_sha'], 'agent': agent.id, 'verdict': review['verdict'], 'constats': [
                     {k: clip(str(i[k]), 500) for k in ('severity', 'nature', 'file', 'description') if i.get(k)} for i in review['issues']]
@@ -4978,7 +5136,8 @@ class Orchestrator:
             detail = {
                 # The next review replaces this one: what it found would otherwise be lost.
                 'defauts': [*before.get('defauts', []), correction],
-                'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000)}
+                'text': clip(f'{earlier}\n\nCorrection {nth} : {result.text}'.strip(), 20000),
+                'auteurs': self._authors(step['id'], before)}
             self._advance(run_id, repo, sha, corrections=number, correction=(step['id'], detail))
         for kind in ('tests', 'review'):
             self.runs.update_step(self._step(run_id, kind)['id'], state='pending')
@@ -5047,9 +5206,8 @@ class Orchestrator:
                 personnelles = False          # discovery, not a command of anyone's
             elif personnelles is None:
                 personnelles = True if commands != run['commands'] else tools.get('commandes_personnelles')
-            if personnelles is not None:
-                tools['commandes_personnelles'] = bool(personnelles)
-            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None, tools=tools)
+            own = {} if personnelles is None else {'commandes_personnelles': bool(personnelles)}
+            self.runs.update_run(run_id, commands=commands, baseline=None, tests=None, review=None, outils=lambda known: known | own)
             step = self._step(run_id, 'baseline')
             if step:
                 self.runs.update_step(step['id'], state='pending', detail=None)
@@ -5151,7 +5309,7 @@ class Orchestrator:
 
     def independent(self, run_id):
         """(agents able to check this result without having built it, why nobody can)."""
-        builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
+        builders = self._builders(run_id)
         voeu = self._voeu(self.runs.run(run_id))[0]       # a required free agent: nobody paid is counted
         others = [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders]
         ready = [a for a in others if self.pool.status(a.id).ready]
@@ -5162,7 +5320,7 @@ class Orchestrator:
 
     def next_independent(self, run_id):
         """(agent, time) of the first competent stranger whose plan comes back at a known date, else None."""
-        builders = {s['agent'] for s in self.runs.steps(run_id) if s['kind'] in ('development', 'correction')}
+        builders = self._builders(run_id)
         voeu = self._voeu(self.runs.run(run_id))[0]
         back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders
                 and self.pool.status(a.id).state == 'quota' and self.pool.status(a.id).reset_at]
@@ -5272,7 +5430,8 @@ class Orchestrator:
                     raise ValueError('Réunis, vos changements récents et la mission n’ont pas pu être vérifiés jusqu’au bout : '
                                      'vérification incomplète. Rien n’a été modifié. ' + clip(' '.join(cut), 500))
                 self._git(run['root'], 'fetch', '--quiet', '--no-tags', str(repo), f'refs/heads/{run["branch"]}:refs/heads/{run["branch"]}')
-                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'], tools=joined['tools'],
+                self.runs.update_run(run_id, base_sha=base, head_sha=joined['head_sha'], tests=joined['tests'],
+                                     outils=lambda known: {**known, 'selection': joined['tools']['selection']} if _automatic(run) else known,
                                      # A second merge keeps the version the control really read, never the first merge.
                                      review={**run['review'], 'commit': joined['head_sha'],
                                              'avant_reunion': run['review'].get('avant_reunion') or run['head_sha']},
@@ -5431,7 +5590,7 @@ class Orchestrator:
         steps, review = self.runs.steps(run['id']), run['review'] or {}
         label = lambda i: self.pool.agents[i].label if i in self.pool.agents else i
         return '\n'.join(['Travail préparé par AI Coordinator, à relire avant fusion.', '', '**Réalisation**',
-                          *(f"- {s['title']} : {label(s['agent'])}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
+                          *(f"- {s['title']} : {', '.join(dict.fromkeys(label(who) for who, _, _ in written_by(s)))}" for s in steps if s['kind'] in ('development', 'correction') and s['agent']),
                           '', '**Vérifications**', *(f'- `{self.shown_command(run, r)}` : {self._verdict(run, r)}'
                             for r in (run['tests'] or {}).get('results', [])),
                           f"- Contrôle : {label(review.get('agent', ''))}, {'indépendant' if review.get('independent') else 'non indépendant'}",
@@ -5510,16 +5669,12 @@ class Orchestrator:
         states = {'met': 'atteint', 'unmet': 'non atteint', 'unverified': 'non vérifié',
                   'contradictory': 'contradictoire dans le cadrage'}
         review = run['review'] or {}
-        # First what was obtained and what stays open, then the proofs, then how it went (UX1, UX5).
-        first, lines = [f'# {run["title"]}', '', payload['objective'], ''], ['', '## Repères', '',
+        # First what was obtained and what stays open, in plain words (D66), then the proofs, folded (UX1, UX5).
+        lines = ['## Repères', '',
                  f'- Mission : {run_id}', f'- Branche livrée : `{run["branch"]}`',
                  f'- Départ : `{run["base_branch"]}` à `{run["base_sha"][:12]}`',
                  f'- Résultat : `{run["head_sha"][:12]}`',
                  f'- Durée active : {elapsed(run) / 60:.1f} min', f'- Corrections : {run["corrections"]}']
-        if run['spent']:
-            first.append(f'- Dépense supplémentaire constatée : {run["spent"]:.2f} €')
-        if run['spent_unknown']:
-            first.append(f'- Dépense non vérifiable pour : {run["spent_unknown"]}. Vérifiez sur le compte concerné.')
         calls = self.runs.calls(run_id)
         if calls:
             failed = sum(c['outcome'] != 'ok' for c in calls)
@@ -5527,8 +5682,10 @@ class Orchestrator:
             lines.append(f'- Appels à une IA pendant la mission : {len(calls)}, dont {failed} sans résultat ; '
                          + (self._tokens(calls) if len(known) == len(calls) else 'jetons non tous communiqués'))
         lines += ['', '## Étapes', '', '| Étape | Agent | Raison du choix | Durée | Essais |', '|---|---|---|---|---|']
-        lines += [f'| {s["title"].replace("|", "/")} | {names.get(s["agent"], s["agent"] or "—")}'
-                  f'{" " + s["model"] if s["model"] else ""} | {s["reason"] or "—"} | '
+        # Of a step written in parts, or corrected twice, every author is named: the control was chosen against all of them.
+        who = lambda s: ', '.join(names.get(a, a or '—') + (f' {m}' if m else '') for a, m, _ in (
+            written_by(s) if s['kind'] in ('development', 'correction') else [(s['agent'], s['model'], 0)]))
+        lines += [f'| {s["title"].replace("|", "/")} | {who(s)} | {s["reason"] or "—"} | '
                   f'{s["duration_s"]:.0f} s | {s["attempts"]} |' for s in steps if s['kind'] != 'delivery']
         if payload.get('decisions'):
             lines += ['', '## Vos décisions', ''] + [f'- {l}' for l in payload['decisions']]
@@ -5543,16 +5700,8 @@ class Orchestrator:
         lines += ['', '## Résumés des agents', '']
         for s in steps:
             if s['kind'] in ('development', 'analysis', 'correction') and (s['detail'] or {}).get('text'):
-                lines += [f'### {s["title"]}', '', s['detail']['text'], '']
-        details, lines = lines, first
-        if forced:
-            lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
-        restants = sum(c['status'] != 'met' for c in review.get('criteria', []))
-        bilan = f'{restants} critère(s) sans validation.' if restants else review.get('summary', '')
-        lines += ['', '## Contrôle', '', bilan, '',
-                  'Contrôle indépendant.' if review.get('independent') else
-                  'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
-                  'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
+                lines += [f'### {s["title"]}', '', rapport.neutre(s['detail']['text']), '']
+        details, lines = lines, ['## Contrôle', '', rapport.avis(review), '']
         found = sorted(review.get('issues', []), key=lambda i: i['severity'] != 'blocking')
         if found:
             lines += ['### Points relevés', ''] + [
@@ -5565,7 +5714,7 @@ class Orchestrator:
                 f'- {c["criterion"]} ({label}, {states[c["status"]]} dans la réponse) : {c["evidence"]}'
                 for key, label in (('criteria_unmatched', 'hors cadrage'), ('criteria_duplicates', 'doublon'))
                 for c in review.get(key, [])]
-        lines += ['', '## Tests', '']
+        control, lines = lines, ['## Tests', '']
         checks = {s['kind']: s['detail'] or {} for s in steps if s['kind'] in ('baseline', 'tests')}
         if run['baseline'] is not None:
             baseline = checks.get('baseline', {})
@@ -5611,17 +5760,50 @@ class Orchestrator:
                   + ''.join(f'\n  - {words} : ' + ', '.join(f'`{n}`' for n in r[key])
                             for key, words in KNOWN_FAILURES.items() if r.get(key))
                   for r in results]
-        points = self.reliability(run_id)
+        proofs, lines, points = lines, [], self.reliability(run_id)
         if points:
             words = {fiabilite.CRITICAL: 'Critique', fiabilite.CHECK: 'À lire', fiabilite.CONFIRMED: 'Confirmé'}
-            lines += ['', '## Fiabilité de ce rapport', '', fiabilite.summary(points), ''] + [
+            lines += ['## Fiabilité de ce rapport', '', fiabilite.summary(points), ''] + [
                 f'- **{words[p["niveau"]]}.** {p["constat"]} {p["preuve"]}'
                 for level in words for p in points if p['niveau'] == level]
         if payload.get('method'):
             lines += ['', '## Évolution du référentiel', ''] + [f'- {l}' for l in payload['method']]
-        lines += ['', '<details>', '<summary>Étapes, fichiers et résumés des agents</summary>', '', *details,
-                  '', '</details>']
-        return redact_secrets('\n'.join(lines)) + '\n'
+        first = [f'# {run["title"]}', '']
+        if payload['objective'].strip() != run['title'].strip():
+            first += [rapport.neutre(payload['objective']), '']
+        first += rapport.entete(run, steps, points, files, essais=self._tests_said(run), imprevus=extra, forced=forced,
+                                commandes={r['command']: self.shown_command(run, r) for r in results if r.get('command')})
+        # An analysis delivers its text, not files: it stays open.
+        told_only = [s for s in steps if s['kind'] == 'analysis' and (s['detail'] or {}).get('text')] if not files else []
+        for s in told_only:
+            first += rapport.volet(f'Résultat : {s["title"]}', [rapport.neutre(s['detail']['text'])], ouvert=True)
+        for title, part in (('Contrôle et critères', control), ('Tests, commande par commande', proofs),
+                            ('Fiabilité de ce rapport et référentiel', lines), ('Étapes, fichiers et résumés des agents', details)):
+            if part:
+                first += rapport.volet(title, part)
+        return redact_secrets('\n'.join(first)) + '\n'
+
+    def _tests_said(self, run):
+        """What the project's own tests establish for the delivered version, in one sentence; never more than was recorded."""
+        tests = run['tests'] or {}
+        results = tests.get('results')
+        if tests.get('commit', run['head_sha']) != run['head_sha'] or not isinstance(results, list):
+            return 'aucun résultat enregistré pour cette version.'
+        mine = [r for r in results if not r.get('tool')]
+        if run['head_sha'] == run['base_sha'] and not mine:
+            return 'non relancés, aucun fichier n’a changé.'
+        if not any(launched(r) for r in mine):
+            return 'aucun test du projet n’a été lancé, résultat non testé.'
+        said = [self._verdict(run, r) for r in mine]
+        if any(s.startswith('échec') for s in said):
+            return f'{plural(sum(s.startswith("échec") for s in said), "commande")} en échec sur {len(said)}.'
+        if self._cut(run):
+            return 'vérification incomplète, arrêtée avant la fin.'
+        if all(r['status'] == 'passed' and verification_finished(r) for r in mine):
+            return 'réussis sur la version livrée' + (' (seulement ceux liés aux fichiers modifiés).' if any(r.get('partial') for r in mine) else '.')
+        if all(s in ('réussi', 'aucun échec de plus qu’avant ce travail') for s in said):
+            return 'aucun nouvel échec ; certains tests échouaient déjà avant la mission.'
+        return 'certaines vérifications n’ont pas pu conclure : voir le volet « Tests ».'
 
 
 def _lot_users(cwd, names):

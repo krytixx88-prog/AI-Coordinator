@@ -7,7 +7,7 @@ La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots
 | Proposition | Point de départ sur 09406bd | Preuve à obtenir dans le lot existant |
 |---|---|---|
 | Mémoire collective | G3, EpisodeStore et rappel local par projet | Enregistrement puis rappel automatique entre deux missions testés en simulation. Vérifier la réutilisation par un autre agent en usage réel. |
-| Décomposition adaptative | G1/S2c, _split du moteur | Retirer une ressource en cours de lot. Replanifier le reste et vérifier la couverture des exigences après réunion. |
+| Décomposition adaptative | G1/S2c, _split du moteur | Retirer une ressource en cours de lot : parties écrites gardées et fichiers oubliés signalés, simulé le 1er janvier. Reste : replanifier le reste selon l’IA disponible et vérifier la couverture des exigences après réunion. |
 | Laboratoire autonome | S4, I5–I7 et qualification/comparer.py pour les tests | Transposer la comparaison à deux corrections en copies isolées, mêmes entrées et contrôles cachés. Conserver la référence si le gain est incertain. |
 | Anticipation | G3, analyse d’impact du [plan adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md) | Rejouer les alertes sur des versions antérieures et compter défauts manqués et fausses alertes avant tout effet sur le choix des tests. |
 | Capitalisation des compétences | G3/S2d, diagnostic ci-dessous | Rattacher le cas à un outil existant ou proposer une procédure paramétrée. Vérifier préconditions, contre-exemples, version et retour arrière avant toute réutilisation autorisée. |
@@ -169,7 +169,7 @@ Renforce l'[indépendance envers les fournisseurs](INTELLIGENCE_ADAPTATIVE_POST_
 | Attendu | Déjà dans le code | Manque | Lot et critère vérifiable |
 |---|---|---|---|
 | Basculer sur quota, panne, échec répété, inadéquation | relais entre IA et modèles, travail partiel transmis | coordinateur remplacé en cours de mission non éprouvé | S1 : coordinateur coupé, la mission continue avec un autre |
-| Basculer sur lenteur excessive | arrêt après un long silence | une IA active mais lente n'est jamais relayée | S2 : lenteur mesurée par type de travail, relais sans perdre le travail |
+| Basculer sur lenteur excessive | arrêt après un long silence | relais d'une IA plus lente que d'habitude développé et simulé le 1er janvier, non éprouvé en réel | S2 : lenteur mesurée par type de travail, relais sans perdre le travail |
 | Ne pas attendre un quota si une alternative compétente existe | attente seulement sans candidat admissible | niveau avancé limité à deux fournisseurs | S1 et S2 : découpage ou niveau adapté sans baisser le contrôle ; une alternative se prouve par des résultats |
 | Adapter découpage et réflexion | découpage, réflexion selon la difficulté | pas selon la ressource restante | S2 : même résultat attendu, coût moindre |
 | IA locales, outils, sans IA, parallèle | Ollama en lecture, contrôles locaux, lots parallèles | tri de ce qui n'a pas besoin d'IA incomplet | S4 et S6 : appels évités comptés |
@@ -218,9 +218,9 @@ Toujours non démontrée. Deux manques du code la rendaient impossible : une mis
 
 | Anomalie | Cause établie | Résolution prouvée attendue |
 |---|---|---|
-| Gitleaks en échec | faux jeton écrit d'un seul tenant dans le test de masquage | contrôle réussi sur fichiers et historique ; une seule exception, pour ce commit |
-| Ruff en échec (160 remarques) | 138 outils de test réimportés, 22 imports ou variables inutiles | zéro remarque, suite complète réussie |
-| Rapport de mission peu lisible (D66) | détails techniques mêlés au résumé | résumé compréhensible, anomalies explicites, détails dépliables |
+| Gitleaks en échec | faux jeton écrit d'un seul tenant dans le test de masquage | contrôle réussi sur fichiers et historique ; une seule exception, pour ce commit. Revérifié le 01/01/2027 : aucune fuite, fichiers et historique complet |
+| Ruff en échec (160 remarques) | 138 outils de test réimportés, 22 imports ou variables inutiles | zéro remarque, suite complète réussie. 18 remarques étaient revenues ; retour à zéro le 01/01/2027 (règles `E9,F` de l’application) |
+| Rapport de mission peu lisible (D66) | détails techniques mêlés au résumé | résumé compréhensible, anomalies explicites, détails dépliables. Développé le 01/01/2027, prouvé sur missions simulées (`tests/test_rapport.py`) ; à confirmer sur une mission réelle |
 
 ### Déploiement autonome d'AI Coordinator — décision du 29 décembre 2026
 

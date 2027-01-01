@@ -903,8 +903,10 @@ def engine_stand_in(run, tried):
 
     events = []
 
-    def update(run_id, **values):
+    def update(run_id, outils=None, **values):      # same contract as RunStore.update_run
         run.update(values)
+        if outils is not None:
+            run['tools'] = outils(run.get('tools') or {})
     runs = SimpleNamespace(lock=lambda run_id: nullcontext(), run=lambda run_id: run, update_run=update,
                            update_step=lambda *a, **k: None, event=lambda run_id, text: events.append(text))
 

@@ -267,6 +267,38 @@ def test_l_enchainement_rend_la_main(objectif, cause):
     assert not service.suite_en_attente(service.runs.run(premiere))
 
 
+def _bases(service, tmp_path):
+    # Le programme lit les deux bases du même dossier, comme dans l'application installée.
+    dossier = tmp_path / 'releve'
+    dossier.mkdir(exist_ok=True)
+    for source, nom in ((service.runs.path, 'missions.db'), (service.store.path, 'coordinator.db')):
+        (dossier / nom).unlink(missing_ok=True)
+        with sqlite3.connect(source) as de, sqlite3.connect(dossier / nom) as vers:
+            de.backup(vers)
+        de.close()
+        vers.close()
+    return dossier
+
+
+@pytest.mark.parametrize('deja', ['x', 'y'])
+def test_une_partie_deja_realisee_est_dite_sans_arreter_les_autres(objectif, deja, tmp_path):
+    from qualification.demonstration import PROUVE, releve
+
+    chef = Chef(**{deja: {'lots': []}})
+    service = objectif(chef, _relecteur())
+    _accord(service)
+    runs = _suivre(service)
+    partie, rang = (PARTIES[0], 3) if deja == 'x' else (PARTIES[1], 2)
+    assert [r['state'] for r in runs] == ['delivered'] * 2 and chef.calls.count('frame') == 3
+    assert runs[1]['tools']['objectif']['rang'] == rang           # chaque partie garde le numéro annoncé
+    dernier = service.runs.run(runs[1]['id'])
+    assert f'Jugé déjà réalisé au cadrage, donc non lancé : {partie}' in service.dit_objectif(dernier)
+    assert not service.suite_en_attente(dernier)
+    criteres = releve(_bases(service, tmp_path))['criteres']
+    assert criteres['Q-A'][0] == criteres['Q-B'][0] == PROUVE and f'à relire : {partie}' in criteres['Q-A'][1]
+    assert any(partie in e['message'] and 'non lancée' in e['message'] for r in runs for e in service.runs.events(r['id']))
+
+
 def test_une_partie_nouvelle_est_dite_mais_jamais_lancee(objectif):
     chef = Chef(y={'method': ['route | ajouter | - | Reste à faire : Réécrire tout le projet']})
     service = objectif(chef, _relecteur())
@@ -310,26 +342,14 @@ def test_seules_les_parties_reellement_a_venir_sont_proposees():
 
 def test_le_releve_de_demonstration_ne_prouve_que_ce_qui_est_enregistre(objectif, tmp_path):
     from qualification.demonstration import NON, PROUVE, VOIR, releve, texte
-
-    def copie(service):
-        # Le programme lit les deux bases du même dossier, comme dans l'application installée.
-        dossier = tmp_path / 'releve'
-        dossier.mkdir(exist_ok=True)
-        for source, nom in ((service.runs.path, 'missions.db'), (service.store.path, 'coordinator.db')):
-            (dossier / nom).unlink(missing_ok=True)
-            with sqlite3.connect(source) as de, sqlite3.connect(dossier / nom) as vers:
-                de.backup(vers)
-            de.close()
-            vers.close()
-        return dossier
     chef = Chef()
     service = objectif(chef, _relecteur())
     premiere = _accord(service)
     service._active[premiere][0].join(60)
-    etats = {c: e for c, (e, _) in releve(copie(service))['criteres'].items()}
+    etats = {c: e for c, (e, _) in releve(_bases(service, tmp_path))['criteres'].items()}
     assert etats['Q-A'] == etats['Q-B'] == etats['Q-C'] == NON       # une mission livrée sur trois ne prouve pas l'objectif
     runs = _suivre(service)
-    trouve = releve(copie(service))
+    trouve = releve(_bases(service, tmp_path))
     etats = {c: e for c, (e, _) in trouve['criteres'].items()}
     assert etats == {'Q-A': PROUVE, 'Q-B': PROUVE, 'Q-C': NON, 'Q-D': NON, 'Q-E': PROUVE, 'Q-F': NON, 'Q-G': PROUVE, 'Q-H': VOIR, 'Q-I': PROUVE}
     assert trouve['reel'] is False and 'SIMULATION' in texte(trouve)
@@ -339,5 +359,82 @@ def test_le_releve_de_demonstration_ne_prouve_que_ce_qui_est_enregistre(objectif
     for agent, issue in (('codex', 'quota'), ('ollama', 'ok')):
         service.runs.add_call(runs[1]['id'], etape, agent, '', 1, 1.0, 10, None, issue)
     service.runs.update_run(runs[2]['id'], spent=0.2, review=runs[2]['review'] | {'independent': False})
-    etats = {c: e for c, (e, _) in releve(copie(service))['criteres'].items()}
+    etats = {c: e for c, (e, _) in releve(_bases(service, tmp_path))['criteres'].items()}
     assert (etats['Q-C'], etats['Q-D'], etats['Q-F']) == (PROUVE,) * 3 and (etats['Q-G'], etats['Q-I']) == (NON, NON)
+
+
+# ------------------------------------------- deux fichiers de tests du même nom (constaté sur FICSIT AI)
+
+SUITE_ENTIERE = TEST[:4]      # la forme que l'application écrit elle-même
+
+
+@pytest.mark.parametrize('personnelle', [False, True])
+def test_renommer_un_doublon_ne_casse_pas_la_commande_de_l_application(world, personnelle):
+    """L'application lance à part le fichier en double ; la mission le renomme, ce qui est la bonne réparation."""
+    (world.root / 'sous').mkdir()
+    (world.root / 'sous' / 'test_calc.py').write_text('def test_sous():\n    assert True\n', encoding='utf-8')
+    sh(world.root, 'add', '--', 'sous')
+    sh(world.root, 'commit', '-m', 'doublon')
+
+    def renomme(cwd, prompt):
+        good(cwd, prompt)
+        if (cwd / 'sous' / 'test_calc.py').exists():
+            (cwd / 'sous' / 'test_calc.py').rename(cwd / 'sous' / 'test_sous.py')
+    commandes = [[*SUITE_ENTIERE, '--ignore=sous/test_calc.py'], [*SUITE_ENTIERE, 'sous/test_calc.py']]
+    chain, _ = world(Scripted('dev', build=renomme, plan=[step(0, ['calc.py', 'sous/test_calc.py', 'sous/test_sous.py'])]),
+                     Scripted('relecteur'), prepare=False)
+    run_id = chain.create(world.store.framings(world.project)[0]['id'], world.root, commandes,
+                          {'commandes_personnelles': personnelle})
+    chain.execute(run_id)
+    run = world.runs.run(run_id)
+    faits = [r for r in run['tests']['results'] if not r.get('tool')]
+    if personnelle:       # la vôtre n'est jamais réécrite : son échec reste visible
+        assert run['state'] != 'delivered' and [r['argv'] for r in faits][:2] == commandes
+        return
+    assert run['state'] == 'delivered', world.runs.events(run_id)
+    assert [(r['argv'], r['status']) for r in faits] == [(SUITE_ENTIERE, 'passed')]
+    assert '2 passed' in faits[0]['output']       # le fichier renommé est bien exécuté, pas oublié
+
+
+def test_seul_un_fichier_absent_quitte_la_commande_separee(tmp_path):
+    from orchestrator import _regrouped
+
+    (tmp_path / 'test_b.py').touch()
+    separees = [[*SUITE_ENTIERE, '--ignore=a/test_b.py', '--ignore=test_b.py'], [*SUITE_ENTIERE, 'a/test_b.py'], [*SUITE_ENTIERE, 'test_b.py']]
+    assert _regrouped(tmp_path, separees) == [[*SUITE_ENTIERE, '--ignore=test_b.py'], [*SUITE_ENTIERE, 'test_b.py']]
+    for autre in ([SUITE_ENTIERE], [[*SUITE_ENTIERE, 'a/test_b.py']], [SUITE_ENTIERE, ['npm', 'test']], []):
+        assert _regrouped(tmp_path, autre) == autre
+
+
+@pytest.mark.parametrize('dit,mur', [
+    ("FileNotFoundError: [Errno 2] No such file or directory: 'passerelle.json'", False),
+    ("ModuleNotFoundError: No module named 'absent'", False),
+    ('npm error code ENOTFOUND', True),
+    ('Error: getaddrinfo ENOTFOUND registry.npmjs.org', True),
+    ('OSError: [WinError 10013] accès refusé', True),
+])
+def test_un_fichier_absent_n_est_pas_un_acces_refuse(dit, mur):
+    from orchestrator import WALL
+
+    assert bool(WALL.search(dit)) is mur
+
+
+def test_un_fichier_deja_absent_avant_la_mission_n_arrete_pas_l_objectif(objectif, tmp_path):
+    """Constaté sur FICSIT AI : un essai exige un dossier .venv, qu'aucune copie du projet ne contient."""
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    (service.racine / 'test_poste.py').write_text("def test_poste():\n    open('absent/passerelle.json')\n", encoding='utf-8')
+    sh(service.racine, 'add', '--', 'test_poste.py')
+    sh(service.racine, 'commit', '-m', 'essai propre au poste')
+    _accord(service)
+    runs = _suivre(service)
+    assert [r['state'] for r in runs] == ['delivered'] * 3, [service.runs.events(r['id']) for r in runs]
+    faits = next(r for r in runs[0]['tests']['results'] if not r.get('tool'))
+    assert faits['deja_avant'] == ['test_poste.py::test_poste'] and not faits.get('droits')
+    from qualification.demonstration import NON, PROUVE, releve
+
+    etat, preuve = releve(_bases(service, tmp_path))['criteres']['Q-G']
+    assert etat == PROUVE and 'déjà en échec avant la mission : test_poste.py::test_poste' in preuve
+    tests = runs[2]['tests']                      # le même échec, sans preuve qu'il est ancien, ne passe pas
+    service.runs.update_run(runs[2]['id'], tests=tests | {'results': [t | {'deja_avant': []} for t in tests['results']]})
+    assert releve(_bases(service, tmp_path))['criteres']['Q-G'][0] == NON

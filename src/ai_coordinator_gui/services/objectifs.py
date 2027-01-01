@@ -69,8 +69,9 @@ class ObjectifsMixin:
     def _demande_suite(objectif: dict) -> str:
         """Texte de la mission suivante. Le même accord et le même rang donnent le même texte : il retrouve son cadrage."""
         partie, *ensuite = objectif["reste"]
+        rang = objectif["total"] - len(ensuite)       # une partie jugée déjà réalisée garde son numéro
         return "\n".join(filter(None, (
-            f"{SUITE} (accord {objectif['accord'][:8]}, mission {objectif['rang'] + 1} "
+            f"{SUITE} (accord {objectif['accord'][:8]}, mission {rang} "
             f"sur {objectif['total']}).",
             f"À cadrer maintenant, et seulement cela : {partie}",
             "Les missions précédentes sont déjà dans les fichiers fournis.",
@@ -100,16 +101,23 @@ class ObjectifsMixin:
         if found is None:
             return None
         prior, objectif = found
-        tools["objectif"] = {k: objectif[k] for k in ("accord", "demande", "gratuit", "total")} | {
-            "reste": objectif["reste"][1:], "rang": objectif["rang"] + 1}
+        tools["objectif"] = {k: objectif[k] for k in ("accord", "demande", "gratuit", "total", "deja") if k in objectif} | {
+            "reste": objectif["reste"][1:], "rang": objectif["total"] - len(objectif["reste"]) + 1}
         tools["apres"] = prior["id"]
         return prior
 
     def _note_objectif(self, run_id: str, dit: str, *, journal: bool = True, **change) -> None:
-        tools = dict(self.runs.run(run_id)["tools"] or {})
-        tools["objectif"] = {**tools["objectif"], "dit": dit, **change}
-        self.runs.update_run(run_id, tools=tools)
-        if journal:
+        """Un enchaînement terminé ou retiré le reste : ce qui s'écrit après lui, depuis un autre fil, ne change plus rien."""
+        ecrit = []
+
+        def noter(tools: dict) -> dict:
+            objectif = tools["objectif"]
+            if objectif.get("fin") and not change.get("fin"):
+                return tools
+            ecrit.append(True)
+            return tools | {"objectif": {**objectif, "dit": dit, **change}}
+        self.runs.update_run(run_id, outils=noter)
+        if journal and ecrit:
             self.runs.event(run_id, dit)
 
     # ------------------------------------------------------ à l'écran
@@ -124,6 +132,8 @@ class ObjectifsMixin:
         if not objectif:
             return ""
         place = f"Mission {objectif['rang']} sur {objectif['total']} du même objectif."
+        if objectif.get("deja"):
+            place += " Jugé déjà réalisé au cadrage, donc non lancé : " + " ; ".join(objectif["deja"]) + "."
         if objectif.get("dit"):
             return f"{place} {objectif['dit']}"
         return f"{place} Ensuite, sans nouvelle confirmation : {objectif['reste'][0]}" if self.suite_en_attente(run) else place
@@ -187,7 +197,7 @@ class ObjectifsMixin:
 
     def _cadrer_suite(self, run: dict, objectif: dict) -> dict:
         """Le cadrage de la partie suivante : celui déjà payé s'il existe, sinon un seul nouveau."""
-        from reflection import voeu_cadrage
+        from reflection import SANS_AVANCEE, voeu_cadrage
 
         idea, project_id = self._demande_suite(objectif), run["project_id"]
         lus = lambda: next((f for f in reversed(self.store.framings(project_id)) if f["idea"] == idea), None)
@@ -199,10 +209,10 @@ class ObjectifsMixin:
         # Même service, mais son propre arrêt : annuler une demande à l'écran ne touche pas la suite, ni l'inverse.
         atelier = copy.copy(self)
         atelier._reflection, atelier.essai_avant = self._arret_suite, False
-        atelier._dire_reflexion = lambda dit: None
+        atelier._dire_reflexion = lambda dit: self.runs.event(run["id"], dit) if dit.startswith(SANS_AVANCEE) else None
         atelier._adoption = lambda *args: None        # une branche nommée par la demande d'origine est déjà reprise
         with self._dossier_de(run) as root:
-            atelier.reflect(project_id, root, idea, choix_gratuit=choix)
+            atelier.reflect(project_id, root, idea, choix_gratuit=choix, partie=objectif["reste"][0])
         return lus()
 
     def _suivante(self, run_id: str) -> None:
@@ -223,7 +233,10 @@ class ObjectifsMixin:
                 why = "elle attend votre réponse dans Demande : " + (
                     payload["questions"] or payload["missing_sources"] or ["critères d'acceptation absents"])[0][:300]
             elif not payload["lots"]:
-                why = "le cadrage ne contient aucun travail à réaliser. À vous de relire dans Demande."
+                # Annoncée deux fois, ou faite en chemin : le dire suffit, les autres parties n'ont pas à attendre.
+                self._note_objectif(run_id, f"Partie jugée déjà réalisée, non lancée : {partie}", reste=objectif["reste"][1:],
+                                    deja=[*objectif.get("deja", ()), partie], essais=0, a=0)
+                return
             else:
                 why = ""
             if why:
@@ -243,7 +256,7 @@ class ObjectifsMixin:
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
             return self._reessayer(run_id, str(exc) or type(exc).__name__, None, False)
         neuves = [s for s in suites(payload) if s not in objectif["reste"]]
-        self._note_objectif(run_id, f"Mission suivante lancée seule : {partie}")
+        self._note_objectif(run_id, f"Mission suivante lancée seule : {partie}", fin=True)
         if neuves:
             self.runs.event(suivie, "Hors de votre accord, proposé mais jamais lancé seul : " + " ; ".join(neuves)[:900])
 
