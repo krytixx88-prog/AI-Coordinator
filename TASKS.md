@@ -6,6 +6,7 @@
 - **Accord unique (Q-A, Q-B, S1b, G1-CHAIN-01).** Case explicite dans Demande, jamais cochée d'avance, qui nomme les missions suivantes. Chacune est cadrée sur le résultat de la précédente, puis lancée. Arrêt sur question, dépense, réserve ou retrait de l'accord ; une partie nouvelle est dite, jamais lancée. Un cadrage terminé n'est jamais payé deux fois, même après fermeture ; un appel coupé en route est refait. Intégration toujours demandée.
 - **SQLite 3.55.** La liste des missions rendait les résultats de tests sous forme de texte, et l'application échouait à les lire. Corrigé.
 - **Relevé.** `qualification/demonstration.py` lit les bases en lecture seule et dit, critère par critère, ce qui est prouvé. Il marque « simulation » toute exécution sans IA réelle.
+- **Tests séparés.** L'application lance à part un fichier de tests qui porte le même nom qu'un autre. Quand la mission renommait ce fichier, la commande le cherchait encore et la mission s'arrêtait. Elle suit maintenant la version vérifiée ; une commande personnelle reste telle quelle. Trouvé en répétant l'objectif 1 sur une copie réduite de FICSIT AI (70 essais, IA et isolation simulées) : trois missions livrées sur trois sans geste.
 - **Limites.** Agents simulés, aucun appel IA réel, aucune dépense. Une dépense de montant inconnu est signalée sans arrêter la suite. Prochaine étape : [démonstration réelle](docs/DEMONSTRATION_AUTONOMIE.md) sur le PC.
 
 ## Recette réelle — pilotage et autonomie (31 décembre 2026, après-midi)

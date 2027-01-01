@@ -1681,21 +1681,40 @@ def _test_path(folder, name):
         return False
 
 
+def _split_start(commands):
+    """The common start of the pytest groups made by detect_commands, whole suite then same-named files apart; else None."""
+    first = commands[0]
+    head_ = pytest_head(first)
+    if not head_ or not (head_[1:] == ['-m', 'pytest']
+                         or len(head_) == 1 and PureWindowsPath(head_[0]).name.lower() in ('pytest', 'pytest.exe')):
+        return None
+    start = [*head_, '-q']
+    apart = [argv[-1] for argv in commands[1:]]
+    if (first != [*start, *('--ignore=' + f for f in apart)]
+            or any(argv != [*start, f] or not _is_test(f) for argv, f in zip(commands[1:], apart))):
+        return None
+    return start
+
+
+def _regrouped(folder, commands):
+    """A same-named test file run apart may be renamed by the mission, which is the right repair: that path no longer
+    exists in this version, and the whole suite loads the renamed file. Nothing else of the command changes."""
+    start = _split_start(commands) if len(commands) > 1 else None
+    if start is None:
+        return commands
+    apart = [argv[-1] for argv in commands[1:] if os.path.lexists(Path(folder) / argv[-1])]
+    return [[*start, *('--ignore=' + f for f in apart)], *([*start, f] for f in apart)]
+
+
 def _targeted(folder, commands, choice):
     """Only the pytest groups made by detect_commands. unittest discover -s sets its own import root;
     substituting file names changes that behaviour. Other tools and options keep their approved form."""
     if not _valid_choice(choice) or choice['portee'] == 'entiere' or not commands:
         return commands
-    first = commands[0]
-    head_ = pytest_head(first)
-    if not head_ or not (head_[1:] == ['-m', 'pytest']
-                         or len(head_) == 1 and PureWindowsPath(head_[0]).name.lower() in ('pytest', 'pytest.exe')):
+    start = _split_start(commands)
+    if start is None:
         return commands
-    start = [*head_, '-q']
-    apart = [argv[-1] for argv in commands[1:]]
-    if (first != [*start, *('--ignore=' + f for f in apart)]
-            or any(argv != [*start, f] or not _is_test(f) for argv, f in zip(commands[1:], apart))):
-        return commands
+    first, apart = commands[0], [argv[-1] for argv in commands[1:]]
     tests = choice['tests']
     if not all(_test_path(folder, t) for t in set(tests) | set(apart)):
         return commands     # never silently lose one of the retained tests
@@ -3566,7 +3585,7 @@ class Orchestrator:
         """(approved commands, catalogue tools) to run in this checkout."""
         commands = [found for argv in run['commands'] for found in (detect_commands(folder) if argv == AUTO else [argv])]
         if _automatic(run):
-            commands = _targeted(folder, commands, (run['tools'] or {}).get('selection'))
+            commands = _targeted(folder, _regrouped(folder, commands), (run['tools'] or {}).get('selection'))
             enclosed = os.environ.get('AI_COORDINATOR_ENCEINTE', '').strip().lower() != 'aucune'
             commands = [_adapt_pytest_for_enclosure(folder, argv, enclosed) for argv in commands]
         policy = self._tool_policy(run)
