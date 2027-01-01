@@ -1,5 +1,24 @@
 # Feuille de route
 
+## Référence commune et priorités — 1er janvier 2027
+
+**Objectif :** rendre AI Coordinator réellement utile, compréhensible et autonome pour des projets de développement (FICSIT AI, Skali), livrables et opérations pratiques ; interlocuteur conversationnel unique, outils et IA adaptés aux tâches, résultats prouvés et décisions essentielles visibles. La restitution vocale locale vient d'abord ; le dialogue vocal et l'assistant dans les projets relèvent de J1, sans moteur parallèle.
+
+**Révision de consolidation locale :** `d4e7675` réunit le candidat `d82e5e1` et développement `404cf2e`. La fusion est prête à être qualifiée ; elle n'est ni validée ni installée. Claude termine séparément son installation. Un seul candidat commun sera qualifié, puis intégré uniquement après accord.
+
+| Axe permanent | Situation consolidée au 01/01 | Preuve / résultat attendu |
+|---|---|---|
+| G1 Autonomie intelligente | Mécanismes de découpage, validité des exigences, relais, reprise et enchaînement développés ; preuves réelles partielles. | Deux parcours complets, contrôles indépendants et livraison sans intervention non prévue ; IA gratuite/locale quand adéquate, aucun niveau abaissé. |
+| G2 Pilotage et performance | Structure contextualisée, outils directs, indicateurs, sélection et mesure de tests implémentés par étapes. S4 parallèle mesuré sur GitHub, pas sur le PC. | Indicateurs et périmètre compréhensibles, mesures comparables natives, résultats prouvés et diagnostic des échecs. |
+| G3 Intelligence cumulative | Mémoire de corrections, réutilisation et invalidation contextuelle testées ; D65 évite des lectures en simulation. | Réutilisation réelle entre projets/missions autorisés, amélioration mesurée, absence de transfert non autorisé. |
+| G4 Excellence logicielle | Socles UX, qualité, sécurité et tests solides ; six défauts d'usage corrigés en candidat, restitution vocale locale testée ; revue utilisateur et qualification de fusion en attente. | Un même candidat testé Windows/MXC, UX et usage réel, contrôles de protection indépendants ; voix facultative. |
+| G5 Qualification opérationnelle | Priorité de clôture : 0/2 parcours Q-A à Q-I complets. Les tests techniques et missions partielles ne valent pas une qualification opérationnelle. | FICSIT AI en priorité, puis deuxième projet ou opération réelle représentative selon les critères Q-A à Q-I ; Skali ensuite. |
+
+**Ordre de travail commun :** confirmer la révision de Claude → vérifier le candidat commun (S4, sécurité et régression) → démontrer l'autonomie réelle et la recette utilisateur → poursuivre les chantiers restants dans les cinq axes. Tenir compte des quotas et des limites, pas de nouveau moteur, pas de refonte globale ni tests simultanés sur le même banc.
+
+La liste opérationnelle se trouve dans [TASKS](../TASKS.md), les détails dans [PLAN_COORDINATION](PLAN_COORDINATION.md) et les preuves datées dans [VALIDATION_V1](VALIDATION_V1.md). La présente synthèse remplace les anciennes appréciations de maturité des cinq axes ; les exigences et lots détaillés ci-dessous restent applicables.
+
+
 ## G3 et S4 — réutiliser les corrections vérifiées (30 décembre 2026)
 
 La qualification Q-A à Q-I garde la priorité. Ce complément précise les lots existants après la démonstration, sans modifier ses critères. Le diagnostic facultatif reste hors du parcours des missions. L’autocorrection en cours de mission relève de la [PR 5](https://github.com/krytixx88-prog/AI-Coordinator/pull/5).
@@ -77,11 +96,11 @@ Les lots et référentiels existants sont regroupés en cinq objectifs, sans nou
 
 | Objectif | Contenu | Référentiels et lots réutilisés | État au 28/12 |
 |---|---|---|---|
-| **G1** Autonomie intelligente | asservissement, fractionnement, replanification, relais, arbitrage des IA, seuils de quota, file de missions, enchaînement | [adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md#décomposition-dynamique-des-missions--consolidation-du-28-décembre-2026), lots A à D | en cours |
-| **G2** Pilotage et performance | avancement vérifiable, estimation temporelle, grands objectifs, validation intelligente, ressources | [programme d’excellence](EXCELLENCE_POST_V1.md), [validation adaptative](INTELLIGENCE_ADAPTATIVE_POST_V1.md#validation-adaptative-et-optimisation-des-suites-de-tests-26-décembre-2026), lots A, F | préparé |
-| **G3** Intelligence cumulative | connaissance, apprentissage, anticipation, auto-amélioration | lots B, C, E | premier socle et lot 1 de la [suite](INTELLIGENCE_ADAPTATIVE_POST_V1.md#suite-de-g3--demande-prête-à-soumettre) réalisés ; lots 2 et 3 non commencés |
-| **G4** Excellence logicielle | ergonomie, esthétique, harmonisation, accessibilité, robustesse | [UX1–UX10](FONDEMENTS_IHM.md), [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md), D66, D65 | non commencé |
-| **G5** Qualification opérationnelle | scénarios complets et projets réels | lot F, [validation V1](VALIDATION_V1.md) | trois essais rc2 réels réussis |
+| **G1** Autonomie intelligente | asservissement, fractionnement, replanification, relais, arbitrage des IA, seuils de quota, file de missions, enchaînement | [adaptatif](INTELLIGENCE_ADAPTATIVE_POST_V1.md#décomposition-dynamique-des-missions--consolidation-du-28-décembre-2026), lots A à D | en cours ; chaînes réelles partielles, G5 reste à prouver |
+| **G2** Pilotage et performance | avancement vérifiable, estimation temporelle, grands objectifs, validation intelligente, ressources | [programme d’excellence](EXCELLENCE_POST_V1.md), [validation adaptative](INTELLIGENCE_ADAPTATIVE_POST_V1.md#validation-adaptative-et-optimisation-des-suites-de-tests-26-décembre-2026), lots A, F | en cours ; pilotage et S4 partiellement démontrés, mesure PC à confirmer |
+| **G3** Intelligence cumulative | connaissance, apprentissage, anticipation, auto-amélioration | lots B, C, E | socle et adaptations développés ; preuves réelles cumulatives à consolider |
+| **G4** Excellence logicielle | ergonomie, esthétique, harmonisation, accessibilité, robustesse | [UX1–UX10](FONDEMENTS_IHM.md), [Q1–Q10](FONDEMENTS_QUALITE_LOGICIELLE.md), D66, D65 | en cours ; technique et UX avancées, qualification commune et recette utilisateur à terminer |
+| **G5** Qualification opérationnelle | scénarios complets et projets réels | lot F, [validation V1](VALIDATION_V1.md) | 0/2 démonstrations Q-A à Q-I intégrales ; preuves techniques et partielles seulement |
 
 **Règle transversale aux cinq objectifs, 28/12 :** [intelligence proactive, critique, créative et innovante](EXCELLENCE_POST_V1.md#9-intelligence-proactive-critique-créative-et-innovante--décision-de-lutilisateur-du-28-décembre-2026). G1 conteste et compare, G2 mesure et borne, G3 suit et capitalise, G4 profite des améliorations démontrées, G5 qualifie sur deux projets. Documentée ; première réalisation après l’intégration de la mission 013, sans nouveau chantier.
 

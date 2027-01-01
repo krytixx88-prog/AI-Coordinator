@@ -31,6 +31,9 @@ réaliser, à vérifier, à clarifier ou bloqués. Un pourcentage n'est affiché
 est complet. Voir [état de qualification et preuves](docs/VALIDATION_V1.md) pour les limites mesurées.
 
 ## Documentation
+
+Pour suivre le projet sans relire tout son historique : [Feuille de route et cinq axes](docs/ROADMAP.md#référence-commune-et-priorités--1er-janvier-2027), [travaux en cours](TASKS.md), [preuves et réserves](docs/VALIDATION_V1.md). La feuille de route est la référence de pilotage ; le plan de coordination détaille les lots, le cahier des charges et les documents UX/qualité conservent les exigences. Les anciennes preuves se consultent dans les archives, sans les confondre avec l'état courant.
+
 [Coordination](docs/COORDINATION.md) · [Connexions aux agents](docs/CONNEXIONS_AGENTS.md) ·
 [Cahier des charges](docs/CAHIER_DES_CHARGES.md) · [Architecture](docs/ARCHITECTURE.md) ·
 [Ergonomie](docs/UX_UI_V1.md) · [Espace projet](docs/ESPACE_PROJET.md) · [Méthode](docs/METHODE.md) · [Validation V1](docs/VALIDATION_V1.md) · [Livraison Windows](docs/PACKAGING_V1.md) ·
