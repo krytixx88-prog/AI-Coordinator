@@ -60,3 +60,13 @@ def test_direct_tool_entrypoints_without_installed_pythonpath(tmp_path):
         result = subprocess.run([sys.executable, *args], cwd=ROOT, env=env,
                                 capture_output=True, text=True, timeout=30)
         assert result.returncode == 0, (args, result.stderr)
+
+
+def test_the_command_of_the_application_names_the_tests_it_collects():
+    """Un « -q » de plus dans pytest.ini masque les identifiants : les groupes parallèles se replient alors en série."""
+    import groupes
+    done = subprocess.run([sys.executable, '-m', 'pytest', '-q', '--rootdir=.', '-p', 'no:cacheprovider', '--collect-only',
+                           'tests/test_audit_priority.py'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8',
+                          env={**os.environ, 'PYTHONUTF8': '1'}, timeout=120)
+    ids = groupes.collected_ids(done.stdout)
+    assert ids and all(i.startswith('tests/test_audit_priority.py::') for i in ids), done.stdout[-500:] + done.stderr[-500:]
