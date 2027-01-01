@@ -1,4 +1,4 @@
-"""Vue Agents : disponibilité mesurée, autorisations et choix du coordinateur."""
+"""Agents IA : qui peut travailler maintenant, ce qui manque aux autres, et ce qui reste seulement à évaluer."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .scoping_view import sans_balises
 from ..theme import PALETTE
 from ..viewmodels import CoordinatorViewModel
 from ..widgets.disclosure_row import DisclosureRow
-from ..widgets.facts import aide_pedagogique, jauge, quotas
+from ..widgets.facts import jauge, quotas
 from ..widgets.pulse import beside
 from ..workers import TaskRunner
 
@@ -29,6 +29,34 @@ STATES = {"ready": ("Disponible", "status_ok"), "quota": ("Quota épuisé", "sta
           "signed_out": ("À connecter", "status_wait"), "absent": ("Non installé", "text_muted"),
           "unavailable": ("Indisponible", "status_alert"), "unknown": ("État inconnu", "status_wait"),
           "not_connected": ("Non raccordé", "text_muted")}
+GROUPES = (("utilisables", "Utilisables maintenant"), ("autoriser", "Prêtes, à autoriser"),
+           ("configurer", "À configurer ou en attente"))
+
+
+def groupe(agent: dict) -> str:
+    """Où ranger une IA pilotée, d'après son état mesuré et votre autorisation."""
+    if agent["id"] is None or agent["state"] != "ready":
+        return "configurer"
+    return "utilisables" if agent["enabled"] else "autoriser"
+
+
+def capacites(agent: dict) -> str:
+    """Ce qu'elle peut faire en mission, lu dans le référentiel que le moteur applique déjà."""
+    import ressources
+
+    sheet = next((s for s in ressources.raccordes() if s["id"] == agent["id"]), None)
+    said = [sheet["usage"]] if sheet and sheet["usage"] else []
+    said.append("réflexion avancée" if agent["advanced"] else "réflexion plus limitée")
+    if sheet:
+        said.append("peut modifier les fichiers" if sheet["ecriture"] else "lecture seule")
+    text = " · ".join(said)
+    return text[:1].upper() + text[1:]
+
+
+def action_reelle(agent: dict) -> dict | None:
+    """L'action du service, seulement si elle mène quelque part : sans commande officielle, aucun bouton."""
+    action = agent["action"]
+    return action if action and (action["kind"] == "verifier" or action["command"]) else None
 
 
 def _texte(value: str, role: str = "") -> QLabel:
@@ -41,8 +69,7 @@ def _texte(value: str, role: str = "") -> QLabel:
 
 
 class AgentsView(QWidget):
-    NOTE = ("Seuls vos abonnements, des modèles gratuits et votre PC sont utilisés. Les API payantes restent désactivées. "
-            "États et quotas se relisent seuls.")
+    NOTE = "Seuls vos abonnements, des modèles gratuits et votre PC sont utilisés. Les API payantes restent désactivées."
 
     def __init__(self, viewmodel: CoordinatorViewModel) -> None:
         super().__init__()
@@ -56,6 +83,13 @@ class AgentsView(QWidget):
         title = QLabel("Agents IA")
         title.setProperty("role", "pageTitle")
         head.addWidget(title, 1)
+        self.refresh_btn = QPushButton("Actualiser les connexions")
+        self.refresh_btn.setObjectName("LinkButton")
+        self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_btn.setToolTip("Relit maintenant les connexions, les quotas et les modèles proposés. C'est déjà fait seul pendant "
+                                    "l'affichage. Aucun appel à une IA.")
+        self.refresh_btn.clicked.connect(lambda: self.recharger(refresh=True))
+        head.addWidget(self.refresh_btn)
         layout.addLayout(head)
         self.policy_grid = QGridLayout()
         self.policy_grid.setHorizontalSpacing(12)
@@ -83,25 +117,12 @@ class AgentsView(QWidget):
         self.message.setProperty("role", "muted")
         self.message.setWordWrap(True)
         layout.addLayout(beside(self.message, self._runner))
-        layout.addWidget(aide_pedagogique("Comprendre les quotas et le relais",
-                                        "Si un abonnement atteint votre seuil, une autre IA adaptée et autorisée peut prendre le relais. Sans solution autorisée, le travail attend ; aucune consommation inconnue n'est inventée.",
-                                        ouverte=False))
         self.zone = QScrollArea()
         self.zone.setWidgetResizable(True)
         self.zone.setFrameShape(QFrame.Shape.NoFrame)
+        self.zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         layout.addWidget(self.zone, 1)
         self._open: set[str] = set()
-        # Tout ceci se fait seul ; ces deux gestes ne servent qu'au dépannage
-        self.diagnostic = DisclosureRow("Diagnostic avancé")
-        self.refresh_btn, self.forget_btn = QPushButton("Relire tout de suite"), QPushButton("Oublier les observations")
-        self.refresh_btn.setToolTip("États, quotas et modèles proposés sont déjà relus seuls. Aucun appel à une IA.")
-        self.refresh_btn.clicked.connect(lambda: self.recharger(refresh=True))
-        self.forget_btn.setToolTip("Efface les réussites et échecs retenus : le choix des IA revient à ses règles de départ.")
-        self.forget_btn.clicked.connect(self._oublier)
-        for button in (self.refresh_btn, self.forget_btn):
-            button.setObjectName("LinkButton")
-            self.diagnostic.body_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.diagnostic)
         # Pendant l'affichage, un quota revenu ou une connexion faite apparaît sans rien demander
         self._timer = QTimer(self)
         self._timer.setInterval(60_000)
@@ -109,7 +130,6 @@ class AgentsView(QWidget):
         if viewmodel.coordination is None:
             self.message.setText("Coordination non disponible dans cet environnement.")
             self.refresh_btn.setEnabled(False)
-            self.diagnostic.hide()
             self.coordinator.setEnabled(False)
 
     def _arrange_policy(self, mode: str) -> None:
@@ -188,7 +208,7 @@ class AgentsView(QWidget):
 
     def _afficher(self, agents: list[dict]) -> None:
         note = self.NOTE if any(a.get('id') for a in agents) else (
-            "Aucune IA pilotable n'est détectée. Vérifiez vos ressources ou relisez les connexions depuis Diagnostic avancé. "
+            "Aucune IA pilotable n'est détectée. Après une installation ou une connexion, actualisez les connexions. "
             + self.NOTE)
         if agents == self._agents:   # rien de nouveau : ne pas perturber la lecture
             self.refresh_btn.setEnabled(True)
@@ -211,9 +231,17 @@ class AgentsView(QWidget):
                     agent["label"] + ("" if agent["advanced"] else " · réflexion plus limitée"), agent["id"])
                 if agent["coordinator"]:
                     self.coordinator.setCurrentIndex(self.coordinator.count() - 1)
-            column.addWidget(self._ligne(agent))
-        for state, sheets in self._vm.coordination.other_resources().items():
-            column.addWidget(self._autres(state, sheets))
+        for key, title in GROUPES:
+            members = [agent for agent in agents if groupe(agent) == key]
+            if not members and (key != "utilisables" or not agents):
+                continue
+            column.addWidget(_texte(title, "sectionTitle"))
+            if not members:
+                column.addWidget(_texte("Aucune pour l'instant : une mission attendrait. Les IA ci-dessous disent ce qui manque.", "muted"))
+            for agent in members:
+                column.addWidget(self._ligne(agent, key))
+            column.addSpacing(8)
+        self._ajouter_autres(column)
         column.addStretch()
         self.zone.setWidget(body)
         QTimer.singleShot(0, body, lambda: self.zone.verticalScrollBar().setValue(place))
@@ -224,65 +252,81 @@ class AgentsView(QWidget):
         row.toggle_btn.clicked.connect(lambda: (self._open.add if row.is_expanded() else self._open.discard)(key))
         return row
 
-    def _autres(self, state: str, sheets: list[dict]) -> DisclosureRow:
-        """IA connues mais non pilotées : ce qu'elles sont, à quel prix, et pourquoi elles n'agissent pas."""
-        row = self._pli(state, f"{state} ({len(sheets)})")
+    def _ajouter_autres(self, column: QVBoxLayout) -> None:
+        """Connues du référentiel, sans raccordement dans AI Coordinator : aucune ne se présente comme connectable."""
+        from ressources import ETATS
+
+        found = self._vm.coordination.other_resources()
+        written_off = found.get(ETATS["incompatible"], [])
+        study = [sheet for state, sheets in found.items() if state != ETATS["incompatible"] for sheet in sheets]
+        for key, title, said, sheets in (
+                ("evaluer", "À évaluer", "Repérées, mais AI Coordinator ne sait pas encore les faire travailler : les installer ou s'y "
+                 "connecter ne les rendrait pas utilisables ici.", study),
+                ("ecartees", "Écartées", "En double ou impossibles à piloter : rien à faire.", written_off)):
+            if sheets:
+                column.addWidget(self._autres(key, title, said, sheets))
+
+    def _autres(self, key: str, title: str, said: str, sheets: list[dict]) -> DisclosureRow:
+        row = self._pli(key, f"{title} ({len(sheets)})")
+        row.body_layout.addWidget(_texte(said, "muted"))
         for sheet in sheets:
-            row.body_layout.addWidget(_texte(f"{sheet['name']} · {sheet['provider']}"
-                                             + ("  ·  présent sur ce PC" if sheet["present"] else "")))
-            line = _texte(f"{sheet['mode']}. {sheet['reason']}" + (f" Utile pour : {sheet['use']}." if sheet["use"] else ""), "muted")
-            line.setToolTip(f"{sheet['facts']}\nLu le {sheet['checked']} : " + ", ".join(sheet["sources"]))
-            row.body_layout.addWidget(line)
+            one = self._pli(f"{key}/{sheet['name']}", sheet["name"], sheet["mode"])
+            for value in (f"Fournisseur : {sheet['provider']}" + (" · programme présent sur ce PC" if sheet["present"] else ""),
+                          sheet["reason"], f"Utile pour : {sheet['use']}." if sheet["use"] else "", f"Coût : {sheet['facts']}.",
+                          f"Lu le {sheet['checked']} : " + ", ".join(sheet["sources"])):
+                if value:
+                    one.body_layout.addWidget(_texte(value, "muted"))
+            row.body_layout.addWidget(one)
         return row
 
-    def _ligne(self, agent: dict) -> QWidget:
+    def _ligne(self, agent: dict, key: str) -> QWidget:
         row = QFrame()
         row.setObjectName("Card")
         line = QHBoxLayout(row)
-        line.setContentsMargins(12, 12, 12, 12)
+        line.setContentsMargins(16, 12, 16, 12)
         line.setSpacing(16)
-        box = QCheckBox()
-        box.setChecked(agent["enabled"])
-        box.setEnabled(agent["id"] is not None)
-        box.setToolTip("Coché : le coordinateur peut confier du travail à cette IA.")
-        box.setAccessibleName(f"Autoriser {agent['label']}")
-        box.toggled.connect(lambda on, i=agent["id"]: self._autoriser(i, on))
-        line.addWidget(box, 0, Qt.AlignmentFlag.AlignTop)
         text = QVBoxLayout()
-        name = QLabel(f"{agent['label']} · {agent['provider']}" + (f"  ·  {agent['mode']}" if agent["mode"] else ""))
-        name.setProperty("role", "sectionTitle")
-        text.addWidget(name)
+        text.setSpacing(4)
+        text.addWidget(_texte(f"{agent['label']} · {agent['provider']}" + (f"  ·  {agent['mode']}" if agent["mode"] else ""), "cardTitle"))
+        text.addWidget(_texte(capacites(agent)))
+        action = action_reelle(agent)
         gauges = quotas(agent["quota"])
-        for gauge in gauges:
-            text.addWidget(jauge(*gauge))
-        for value in (agent["detail"], agent.get("proof", "")):
+        # Une IA prête ne montre que ses limites ; une IA en attente dit d'abord ce qui manque.
+        shown = [agent["detail"] if key == "configurer" else "", action["hint"] if action and action["kind"] != "verifier" else "", agent["note"]]
+        for value in shown:
             if value:
                 text.addWidget(_texte(value, "muted"))
-        more = self._pli(agent["label"], "Afficher plus de détails")
-        for value in (agent["access"], *agent["models"], *agent["facts"], agent["note"]):
+        for gauge in gauges:
+            text.addWidget(jauge(*gauge))
+        more = self._pli(agent["label"], "Détails")
+        quota = "" if gauges else f"Quota : {agent['quota']}"
+        for value in (agent["access"], "" if agent["detail"] in shown else agent["detail"], quota, agent.get("proof", ""),
+                      *agent["models"], *agent["facts"]):
             if value:
                 more.body_layout.addWidget(_texte(value, "muted"))
         text.addWidget(more)
         line.addLayout(text, 1)
         side = QVBoxLayout()
-        state, color = STATES[agent["state"]]
-        if agent["id"] and not agent["enabled"] and agent["state"] == "ready":
-            state, color = "Non activé", "text_muted"      # disponible, mais le coordinateur ne l'emploie pas
-        status = QLabel(state)
-        status.setStyleSheet(f"color: {PALETTE[color]}; font-weight: 600;")
-        quota = QLabel(f"Quota : {agent['quota']}")
-        quota.setProperty("role", "muted")
-        status.setMinimumWidth(112)       # même largeur partout : les jauges restent comparables d'une fiche à l'autre
-        status.setAlignment(Qt.AlignmentFlag.AlignRight)
-        side.addWidget(status, 0, Qt.AlignmentFlag.AlignRight)
-        if not gauges:
-            side.addWidget(quota, 0, Qt.AlignmentFlag.AlignRight)
-        if agent["action"]:
-            action = QPushButton(agent["action"]["text"])
-            action.setToolTip(agent["action"]["hint"])
-            action.setCursor(Qt.CursorShape.PointingHandCursor)
-            action.clicked.connect(lambda _checked=False, a=agent: self._agir(a))
-            side.addWidget(action, 0, Qt.AlignmentFlag.AlignRight)
+        side.setSpacing(8)
+        if key == "configurer":
+            state, color = STATES[agent["state"]]
+            status = QLabel(state)
+            status.setStyleSheet(f"color: {PALETTE[color]}; font-weight: 600;")
+            side.addWidget(status, 0, Qt.AlignmentFlag.AlignRight)
+        box = QCheckBox("Autorisée")
+        box.setChecked(agent["enabled"])
+        box.setEnabled(agent["id"] is not None)
+        box.setToolTip("Coché : le coordinateur peut confier du travail à cette IA.")
+        box.setAccessibleName(f"Autoriser {agent['label']}")
+        box.toggled.connect(lambda on, i=agent["id"]: self._autoriser(i, on))
+        side.addWidget(box, 0, Qt.AlignmentFlag.AlignRight)
+        if action:
+            button = QPushButton(action["text"])
+            button.setToolTip(action["hint"])
+            button.setAccessibleName(f"{action['text']} : {agent['label']}")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, a=agent: self._agir(a))
+            side.addWidget(button, 0, Qt.AlignmentFlag.AlignRight)
         side.addStretch()
         line.addLayout(side)
         return row
@@ -294,7 +338,12 @@ class AgentsView(QWidget):
     def _agir(self, agent: dict) -> None:
         action, service = agent["action"], self._vm.coordination
         if action["kind"] == "verifier":
-            if self._runner.busy():
+            if self._runner.busy() or QMessageBox.question(
+                    self, f"Vérifier : {agent['label']}", f"{action['hint']}\n\nC'est un vrai appel à cette IA : il compte dans son quota. "
+                    "Aucun paiement n'est demandé par AI Coordinator.\n\nPoser la question ?") != QMessageBox.StandardButton.Yes:
+                return
+            if self._runner.busy():      # une relecture automatique a pu commencer pendant la question
+                self.message.setText("Relecture en cours : recommencez dans un instant.")
                 return
             self.message.setText(f"{agent['label']} répond à une question de contrôle…")
 
@@ -313,15 +362,6 @@ class AgentsView(QWidget):
                 service.open_official(action["command"])
             except (OSError, ValueError) as exc:
                 self.message.setText(f"Ouverture impossible : {exc}")
-
-    def _oublier(self) -> None:
-        if QMessageBox.question(
-                self, "Oublier les observations", "Effacer les réussites et les échecs retenus de vos missions ? Le coordinateur "
-                "choisira de nouveau les IA sans cette expérience. Ce geste ne peut pas être annulé."
-        ) != QMessageBox.StandardButton.Yes:
-            return
-        self._vm.coordination.pool.forget()
-        self.recharger()
 
     def _seuiller(self, index: int) -> None:
         self._vm.coordination.pool.set_seuil(self.seuil.itemData(index))

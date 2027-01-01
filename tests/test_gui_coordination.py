@@ -1440,8 +1440,15 @@ class CoordinationGuiTests(unittest.TestCase):
         self.sh(self.root, "checkout", "-q", "-b", "autre")
         self.win.refresh_all()
         self.win.navigate_to("settings")
-        lire = lambda: "\n".join(l.text() for l in self.win.settings_view.technical.body_widget.findChildren(QLabel) if not l.isHidden())
         commit = self.sh(self.root, "rev-parse", "HEAD").strip()
+        # Paramètres ne décrit plus le projet actif ; les faits fournis à l'interface restent contrôlés à la source.
+        affiche = "\n".join(l.text() for l in self.win.settings_view.findChildren(QLabel))
+        self.assertNotIn(commit[:12], affiche)
+        self.assertNotIn("Branche active", affiche)
+        projet = self.vm.get_active_project()
+        faits = {**self.vm.build_home_summary(self.win._latest_summary).technical_details,
+                 **self.vm.coordination.technical_facts(projet.coordination_id, projet.root_path)}
+        lire = lambda: "\n".join(f"{nom} {valeur}" for nom, valeur in faits.items())
         self.assertIn("autre", lire())
         self.assertIn(commit[:12], lire())
         self.assertIn("facultatifs", lire())
@@ -1546,7 +1553,6 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual((cache / "a.pyc").read_bytes(), b"x")
 
     def test_les_outils_sont_justifies_par_le_coordinateur_et_decides_par_l_utilisateur(self) -> None:
-        from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QMessageBox
 
         page, service = self.win.catalog_view, self.vm.coordination
@@ -1555,22 +1561,19 @@ class CoordinationGuiTests(unittest.TestCase):
         self.win.show()
         self.win.navigate_to("catalog")
         attendre()
-        choisir = lambda nom: page.tree.setCurrentItem(page.tree.findItems(nom, Qt.MatchFlag.MatchExactly)[0])
+        choisir = lambda nom: page.ouvrir(next(t["url"] for t in page._tools if t["nom"] == nom))
         choisir("compileall")
-        self.assertIn("Prêt à servir. ", page.details.text())          # présent et autorisé, aucune mission ne l'a lancé
+        self.assertIn("Prêt à servir. ", page.texte_fiche())          # présent et autorisé, aucune mission ne l'a lancé
         self.assertIn("la prochaine mission", page.advice.text())
-        self.assertIn("Efficacité : non démontrée", page.details.text())
-        interne = page.tree.findItems("LangGraph", Qt.MatchFlag.MatchContains)
+        self.assertIn("Efficacité : non démontrée", page.texte_fiche())
         inutile = page._current() | {"nom": "Inutile", "url": "https://example.invalid/x", "pertinence": "non nécessaire"}
         from ai_coordinator_gui.views.catalog_view import conseil, place
         self.assertEqual((place(inutile), place(inutile | {"interne": True})), ("Non nécessaire", "Interne"))
         self.assertIn("coordinateur lui-même", conseil(inutile | {"interne": True}))
-        self.assertTrue(all(row.text(1) == "Interne" for row in interne))
         page._montrer(([page._current(), inutile], None, None, ""))
-        row = page.tree.findItems("Inutile", Qt.MatchFlag.MatchExactly)[0]
-        self.assertTrue(row.isHidden())               # rangé à part, jamais perdu
-        page.unneeded.click()
-        self.assertFalse(row.isHidden())
+        self.assertNotIn(inutile["url"], page.cards)  # rangé à part, jamais perdu
+        page.filters["inutiles"].click()
+        self.assertEqual(list(page.cards), [inutile["url"]])
         page.refresh()
         attendre()
         choisir("compileall")
@@ -1584,8 +1587,8 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(lire()["decision_utilisateur"], "candidat")
         page.buttons["evaluer"].click()               # essai réel sur une copie
         attendre()
-        self.assertIn("Démontré par un essai sur une copie", page.details.text())
-        self.assertNotIn("Efficacité : non démontrée", page.details.text())
+        self.assertIn("Démontré par un essai sur une copie", page.texte_fiche())
+        self.assertNotIn("Efficacité : non démontrée", page.texte_fiche())
         choisir("Ruff")
         self.assertFalse(page._current()["present"])
         with patch("ai_coordinator_gui.views.catalog_view.QMessageBox.question",
@@ -1603,12 +1606,11 @@ class CoordinationGuiTests(unittest.TestCase):
 
     def test_un_outil_installe_ailleurs_apparait_et_s_essaie_seul(self) -> None:
         """QF9 : Gitleaks installé dans sa propre fenêtre restait « Non installé », et rien ne l'essayait."""
-        from PySide6.QtCore import Qt
-
         import toolbox
+        from ai_coordinator_gui.views.catalog_view import presence
         page, service = self.win.catalog_view, self.vm.coordination
         libre = lambda: self.attendre(lambda: not page._runner.busy())
-        ligne = lambda: page.tree.findItems("Gitleaks", Qt.MatchFlag.MatchExactly)[0]
+        ligne = lambda: presence(next(t for t in page._tools if t["nom"] == "Gitleaks"))
         vrai, la = toolbox.command, []
         service.catalogue().importer_documentes()
         avec = lambda url, root: ["gitleaks.exe", "dir", "."] if la and url == toolbox.GITLEAKS else None if url == toolbox.GITLEAKS else vrai(url, root)
@@ -1616,22 +1618,22 @@ class CoordinationGuiTests(unittest.TestCase):
             self.win.show()
             self.win.navigate_to("catalog")
             libre()
-            self.assertEqual(ligne().text(3), "Non installé")
+            self.assertEqual(ligne(), "Non installé")
             page._guetter()
             self.assertFalse(page._runner.busy())         # rien n'a changé : aucune relecture
             la.append(1)
             page._guetter()                                # ce que la minuterie fait toutes les trois secondes
             self.attendre(lambda: essai.call_count and not page._runner.busy())
-            self.assertEqual(ligne().text(3), "Présent")
+            self.assertEqual(ligne(), "Présent")
             self.assertEqual(essai.call_args.args[2], toolbox.GITLEAKS)
             self.assertIn("vient d'être essayé", page.status.text())
             page.refresh()
             libre()
             self.assertEqual(essai.call_count, 1)          # une seule fois, même si l'essai n'a rien donné
-        page.tree.setCurrentItem(page.tree.findItems("GitHub Actions", Qt.MatchFlag.MatchExactly)[0])
+        page.ouvrir(next(t["url"] for t in page._tools if t["nom"] == "GitHub Actions"))
         self.assertTrue(page.buttons["evaluer"].isHidden())      # déjà conclu, rien à demander
-        self.assertIn("sans mission ni IA", page.details.text())
-        self.assertNotIn("demande une mission", page.details.text())
+        self.assertIn("sans mission ni IA", page.texte_fiche())
+        self.assertNotIn("demande une mission", page.texte_fiche())
         self.assertEqual(self.prompts, [])
 
     def test_les_huit_actions_restent_modifiables_et_n_appellent_personne(self) -> None:
