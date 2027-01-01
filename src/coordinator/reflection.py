@@ -294,6 +294,23 @@ def cadreur(pool, voeu='', niveau=ADVANCED, exclude=()):
     return pool.lead(exclude=exclude, gratuit=voeu, level=niveau)
 
 
+SANS_AVANCEE = 'Aucune IA avancée disponible'
+
+
+def relais_partie(pool, partie, idea, voeu='', exclude=()):
+    """Who may frame one accepted part when no advanced agent is left, or None.
+
+    The objective was already cut up and accepted: only the part decides, as if it were asked alone. Nothing is lowered
+    for a broad or long part, or when any of the whole request is sensitive; the agent must really have the common level.
+    """
+    from orchestrator import SENSITIVE
+    # « documentation » alone may mean all of it; a part that names its file is bounded.
+    bornee = re.sub('documentation', '', partie, flags=re.I) if TARGET.search(partie) else partie
+    if SENSITIVE.search(idea) or not simple_request(bornee):
+        return None
+    return pool.select(level=STANDARD, gratuit=voeu, strict_level=True, exclude=exclude)
+
+
 def _local_context_budget(agent):
     """Return an agent's safe local context envelope when it exposes one, else None."""
     if not getattr(agent, 'local', False):
@@ -416,13 +433,14 @@ def rejection_handler(directory, project_id, measures, watch=None):
 
 def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None, tools=None,
             facts=None, method=None, precedents=None, manifest=None, measures=None, watch=None, choix_gratuit=None,
-            niveau_operation=None):
+            niveau_operation=None, partie=None):
     """Produce one framing draft with the coordinator; return (framing_id, agent_id).
 
     ``precedents`` ({path: oid}) skips unchanged documents; ``manifest``, when a
     dict is given, receives what was read or reused after a successful call.
     ``watch`` is told what the agent is really doing, and a preference for a free agent that cannot apply.
     A free agent wished in the user's own messages chooses who frames (``cadreur``), relays included.
+    ``partie``: the one part of an already accepted objective to frame; see ``relais_partie``.
     """
     voeu, niveau = voeu_cadrage(store, project_id, idea, parent_id, choix_gratuit)     # undecided: refused before anything else
     niveau_selection = niveau
@@ -443,7 +461,19 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
         from framing_sources import surete_documentaire
         if surete_documentaire(root, revision) is not False:
             raise SensitiveDocument('Une opération documentaire sensible ou non vérifiable exige le niveau avancé.')
-    choix = cadreur(pool, voeu, niveau_selection)
+
+    def choisir(exclus=()):
+        try:
+            return cadreur(pool, voeu, niveau_selection, exclus)
+        except AgentError:
+            relais = relais_partie(pool, partie, idea, voeu, exclus) if niveau_selection == ADVANCED and partie else None
+            if relais is None:
+                raise
+            if watch is not None:
+                watch(f'{SANS_AVANCEE} : cette partie, courte et sans risque particulier, est cadrée au niveau '
+                      f'{LEVELS[relais.level]} par {relais.agent.label}.')
+            return relais
+    choix = choisir()
     parties = decomposition_locale(idea)
     if watch is not None and niveau_operation is not None:
         watch(f'Reprise documentaire : {len(method["releve"])} énoncés relevés localement ; consolidation au niveau {LEVELS[niveau_selection]} confiée à {choix.agent.label}')
@@ -507,7 +537,7 @@ def reflect(store, project_id, root, idea, pool, *, parent_id=None, cancel=None,
                 _AgentProvider(selected.lighter() if light else selected.written_once(), folder, cancel, measures, watch, voeu),
                 parent_id=parent_id, gratuit=voeu, repair=True, tools=tools, method=method, on_rejected=rejected,
                 snapshot={'revision': revision, 'files': files, 'absent': absent}),
-            cancel, select=lambda excluded: cadreur(pool, voeu, niveau_selection, excluded).agent,
+            cancel, select=lambda excluded: choisir(excluded).agent,
             refus=_refus(pool, voeu, level=niveau_selection))
     if manifest is not None:
         courants = donnees['etat']['courants']

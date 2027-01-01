@@ -6,7 +6,21 @@
 - **Accord unique (Q-A, Q-B, S1b, G1-CHAIN-01).** Case explicite dans Demande, jamais cochée d'avance, qui nomme les missions suivantes. Chacune est cadrée sur le résultat de la précédente, puis lancée. Arrêt sur question, dépense, réserve ou retrait de l'accord ; une partie nouvelle est dite, jamais lancée. Un cadrage terminé n'est jamais payé deux fois, même après fermeture ; un appel coupé en route est refait. Intégration toujours demandée.
 - **SQLite 3.55.** La liste des missions rendait les résultats de tests sous forme de texte, et l'application échouait à les lire. Corrigé.
 - **Relevé.** `qualification/demonstration.py` lit les bases en lecture seule et dit, critère par critère, ce qui est prouvé. Il marque « simulation » toute exécution sans IA réelle.
+- **Tests séparés.** L'application lance à part un fichier de tests qui porte le même nom qu'un autre. Quand la mission renommait ce fichier, la commande le cherchait encore et la mission s'arrêtait. Elle suit maintenant la version vérifiée ; une commande personnelle reste telle quelle. Trouvé en répétant l'objectif 1 sur une copie réduite de FICSIT AI (70 essais, IA et isolation simulées) : trois missions livrées sur trois sans geste.
 - **Limites.** Agents simulés, aucun appel IA réel, aucune dépense. Une dépense de montant inconnu est signalée sans arrêter la suite. Prochaine étape : [démonstration réelle](docs/DEMONSTRATION_AUTONOMIE.md) sur le PC.
+
+## Avancer sans Claude ni Codex et relayer une IA lente (Q-D, Q-E, S2c, 1er janvier 2027)
+
+- **Constat.** Sans Claude ni Codex, une mission n'est livrée que si tous ses lots sont simples et testés, avec un auteur et un contrôleur gratuits distincts, le contrôleur au niveau courant. Un lot courant ou avancé exige un contrôle avancé : il attend. Cette règle n'est pas modifiée.
+- **Objectif en cours.** La demande d'origine, longue, classait chaque mission suivante au niveau avancé : l'enchaînement s'arrêtait. Une partie acceptée, courte et sans risque se cadre maintenant au niveau courant si aucune IA avancée n'est disponible. Un objectif sensible ou une partie large attend toujours.
+- **Découpage (S2c).** Le cadrage sait qu'aucune IA avancée n'est disponible : il garde les lots réellement simples et annonce le reste comme missions suivantes. C'est une consigne à l'IA, pas une garantie.
+- **Attente dite (Q-E).** Le message nomme le travail en attente, le niveau requis, ce qui est écrit et testé, et la raison pour chaque IA gratuite.
+- **Lenteur (Q-D).** Après cinq réussites d'un même type (lecture ou écriture), une IA qui dépasse deux fois sa plus longue durée récente, et cinq minutes, est relayée avec son travail si une autre de même niveau est prête. Si le relais échoue, elle reprend avec tout son temps. Ces seuils sont choisis, pas mesurés.
+- **Retour anticipé (S2c).** Une mission en attente gardait la date annoncée par le refus, même si le forfait revenait avant. Codex et Antigravity, dont le forfait se lit sans appel au modèle, sont relus toutes les 15 minutes. Claude ne se lit pas ainsi : « Reprendre » le réessaie.
+- **Réponses inutilisables (Q-D, Q-H).** Après un second échec des IA présentes, la mission attendait un clic même si une autre IA compétente revenait. Elle repart maintenant seule quand une IA absente et jamais essayée redevient disponible ; jamais pour les seules IA déjà en échec.
+- **Registre des projets.** Un projet ajouté pendant un cadrage pouvait disparaître de la liste : deux écritures simultanées, la seconde effaçant la première. Reproduit, corrigé par un verrou dans l'application ; deux fenêtres ouvertes ensemble ne sont pas couvertes.
+- **Preuve.** `tests/test_sans_ia_avancee.py` : IA simulées, Git et tests réels. Aucun appel réel, aucune dépense, aucun gain mesuré.
+- **Réserve.** `OllamaAgent._level_for_name` classe `qwen3:8b` au niveau courant d'après son nom, alors que `ressources_ia.json` le dit économique. Le contrôle sans Claude ni Codex en dépend ; sa fiabilité réelle reste à prouver.
 
 ## Recette réelle — pilotage et autonomie (31 décembre 2026, après-midi)
 

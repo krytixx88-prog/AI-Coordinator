@@ -918,6 +918,7 @@ class Agent:
     subscription = False  # enabled by default: already paid for by the user
     local = False         # runs on this PC: at equal level, first among free agents when the user wants one
     note = ''
+    reads_quota = False   # its status reads the plan itself, without any model call: an early return can be seen
 
     def status(self):
         raise NotImplementedError
@@ -1246,6 +1247,7 @@ class ClaudeAgent(Agent):
 
 class CodexAgent(Agent):
     id = 'codex'
+    reads_quota = True
     label, provider, access, note, can_write, subscription, models, advanced = described('codex')
     CREDIT_MARGIN = 90  # with paid credits on the account, stop well before them
     # It has no reading tool: told « no terminal », most of its refused developments of 27-28/12/2026 had read
@@ -1665,6 +1667,7 @@ class AgentPool:
     FRESH_DAYS = 60             # older results stay on record but no longer weigh
     ENOUGH, GAP = 10, 0.5       # results needed on each side, and difference of success rate, before it weighs
     PROVEN = 0.8                # share of usable answers that qualifies a free model one level higher
+    TIMED, SLOW, SLOW_MIN_S = 5, 2, 300.0      # unusually slow: twice its longest success out of five or more, and five minutes
     STREAK, STREAK_DAYS = 2, 7  # as many work failures in a row, this recent, send an agent behind the others
 
     def __init__(self, settings_path, agents=None):
@@ -1812,6 +1815,16 @@ class AgentPool:
                         statistics.median([r['duration_s'] for r in rows if r['duration_s']] or [0]))
                 for model, rows in found.items()}
 
+    def patience(self, agent, *, write=False):
+        """(seconds this agent and model may take, longest recent success) before being called slow, or None when too
+        little was measured. Its own longest recent success is the reference, by kind of work: never another one's pace."""
+        rows = self._results().get(f"{agent.key}:{'write' if write else 'read'}", [])
+        known = [r['duration_s'] for r in rows if r['ok'] and r.get('duration_s')
+                 and time.time() - r['at'] <= self.FRESH_DAYS * 86400]
+        if len(known) < self.TIMED:
+            return None
+        return max(self.SLOW_MIN_S, self.SLOW * max(known)), max(known)
+
     def forget(self):
         """Drop every observation: selection goes back to its plain rules."""
         with self._lock:
@@ -1935,6 +1948,13 @@ class AgentPool:
             telemetrie.note('agent', agent=agent_id, etat=state.state, utilise=state.used, retour=state.reset_at)
         return self._au_seuil(agent_id, state)
 
+    def relire(self, *, sure=False, **need):
+        """Read again every eligible agent that is not ready, whatever date was kept. No model is called.
+        ``sure``: only those whose reading proves a return; for the others « ready » could just mean « unknown »."""
+        for agent in self.eligible(**need):
+            if not self.status(agent.id).ready and (agent.reads_quota or not sure):
+                self.status(agent.id, refresh=True)
+
     def _refusals(self):
         """{agent: [message, return date]}: kept on disk, a restart must not make a spent agent look available."""
         raw = load_kept(self.path.with_name('refus-quota.json')) or {}
@@ -2021,11 +2041,11 @@ class AgentPool:
         return [(STANDARD, o) for _, o in agent.variants(ECONOMY)
                 if (r := seen.get(o.key.partition('/')[2])) and r[1] >= self.ENOUGH and r[0] >= self.PROVEN * r[1]]
 
-    def next_reset(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
+    def next_reset(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False, exclude=()):
         """When the first allowed agent stopped by its plan comes back; None if unknown."""
         states = [self.status(a.id) for a in
                   self.eligible(write=write, level=level if level is not None else ADVANCED if complex_task else ECONOMY,
-                                gratuit=gratuit, strict_level=strict_level)]
+                                gratuit=gratuit, strict_level=strict_level, exclude=exclude)]
         return min((s.reset_at for s in states if s.state == 'quota' and s.reset_at), default=None)
 
     def next_retry(self, *, write=False, complex_task=False, gratuit='', level=None, strict_level=False):
@@ -2083,6 +2103,19 @@ class AgentPool:
         return ('; '.join(said) + '. Découpe en lots dont la difficulté reste dans ces niveaux (simple : économique, '
                 'standard : courant, complex : avancé) quand c’est possible sans baisser la fiabilité ; sinon, '
                 'signale-le dans la critique.')
+
+    def sans_avancee(self, gratuit=''):
+        """What the absence of any advanced agent changes for the cutting of a mission, or '' when one is available
+        or when no free agent could write anything meanwhile. Nobody is asked."""
+        if any(self.status(a.id).ready for a in self.eligible(level=ADVANCED, gratuit=gratuit, strict_level=True)):
+            return ''
+        if not any(_free_agent(a) and self.status(a.id).ready for a in self.eligible(write=True)):
+            return ''
+        return ('aucune disponible pour l’instant. Une mission dont tous les lots sont `simple` et vérifiés par les tests du '
+                'projet peut être réalisée et contrôlée sans elles ; un seul lot `standard` ou `complex` fait attendre leur '
+                'contrôle à toute la mission. S’il existe des lots réellement simples et utiles seuls, ne garde qu’eux dans '
+                'cette mission et annonce le reste, sans rien omettre, comme missions suivantes. N’abaisse jamais la difficulté '
+                'd’un lot pour éviter l’attente : sinon, garde le découpage normal et dis dans la critique que la mission attendra.')
 
     def usable(self, *, write=False, exclude=()):
         enabled = self.settings()['enabled']

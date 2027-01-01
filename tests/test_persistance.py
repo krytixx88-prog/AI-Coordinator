@@ -1,5 +1,8 @@
 """Un échec de lecture ou une fermeture n'efface jamais ce qui était enregistré."""
 
+import threading
+import time
+
 import pytest
 
 from ai_coordinator_gui.models import ProjectRecord
@@ -269,3 +272,24 @@ def test_the_background_work_copies_once_and_a_failure_waits(tmp_path, monkeypat
     service._sauvees = ('', 0.0)
     service.sauver_bases(), service.sauver_bases()
     assert len(calls) == 2 and len(list(bases.folder(tmp_path).iterdir())) == 3
+
+
+def test_deux_ecritures_simultanees_n_effacent_aucun_projet(tmp_path):
+    """Un cadrage note son identifiant pendant que l'utilisateur ajoute un projet : les deux doivent rester."""
+    kept = ProjectStore(tmp_path / 'projects.json')
+    premier = kept.add_project(name='Un', root_path=str(tmp_path / 'un'))
+    lu, ecrire, lente = threading.Event(), kept._write_raw, threading.current_thread()
+
+    def pause(*args, **kwargs):
+        if threading.current_thread() is not lente:
+            lu.set()
+            time.sleep(0.3)          # l'autre écriture a tout le temps de passer, si rien ne l'arrête
+        ecrire(*args, **kwargs)
+    kept._write_raw = pause
+    fil = threading.Thread(target=kept.set_coordination_id, args=(premier.project_id, 'c1'))
+    fil.start()
+    assert lu.wait(10)
+    kept.add_project(name='Deux', root_path=str(tmp_path / 'deux'))
+    fil.join(10)
+    records, _ = kept.load()
+    assert {r.name: r.coordination_id for r in records} == {'Un': 'c1', 'Deux': ''}

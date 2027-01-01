@@ -29,6 +29,9 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_REGISTRY_LOCK = threading.RLock()
+
+
 def _serialized(method):
     """Sérialise la lecture-modification-écriture dans le registre partagé."""
     @wraps(method)
@@ -44,12 +47,12 @@ class ProjectStore:
     def __init__(self, store_path: Path) -> None:
         self.store_path = Path(store_path)
 
-        self._lock = threading.RLock()
+        self._lock = _REGISTRY_LOCK
 
     def locked(self):
         """Même verrou pour les opérations du registre et la sélection du ViewModel.
 
-        Protège les threads d'une instance de registre, pas plusieurs processus.
+        Protège les threads et instances du registre dans le même processus, pas plusieurs processus.
         """
         return self._lock
 
