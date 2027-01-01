@@ -98,13 +98,13 @@ class SettingsView(QWidget):
         chosen, running = state["chosen"], state["running"]
         text = ("Activée. Des informations techniques sont envoyées à Microsoft à chaque lancement d'une IA ou d'une commande." if running else
                 "Désactivée. Rien n'est envoyé à Microsoft. Les tests de vos projets restent isolés par Windows.")
-        if chosen != running:
+        if chosen != running and not (chosen and state["problem"]):
             text += " Elle sera " + ("activée" if chosen else "désactivée") + " à la prochaine ouverture d'AI Coordinator."
         if state["problem"]:
             text += f" Activation impossible : {state['problem']}."
         self.enclosure_state.setText(text)
         meta = "Activée" if running else "Désactivée"
-        if chosen != running:
+        if chosen != running and not (chosen and state["problem"]):
             meta += " · " + ("activation" if chosen else "désactivation") + " à la réouverture"
         if state["problem"]:
             reason = str(state["problem"])

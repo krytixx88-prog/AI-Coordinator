@@ -77,6 +77,8 @@ class AgentsView(QWidget):
         self._vm = viewmodel
         self._runner = TaskRunner(self)
         self._agents: list[dict] | None = None
+        self._verification_feedback = ""
+        self._reload_pending = self._reload_force = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(14)
@@ -98,7 +100,7 @@ class AgentsView(QWidget):
         self.coordinator_label = QLabel("Coordinateur principal")
         self.coordinator = QComboBox()
         self.coordinator.setToolTip("L'IA qui réfléchit à vos demandes et répartit le travail. "
-                                    "« Automatique » choisit la meilleure disponible.")
+                                    "« Automatique » choisit la meilleure disponible. Autorisez d'abord une IA pour pouvoir la choisir ici.")
         # Le thème fixe une largeur minimale qui l'emporte sur setMinimumWidth.
         self.coordinator.setStyleSheet("QComboBox { min-width: 280px; }")
         self.coordinator.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -132,6 +134,7 @@ class AgentsView(QWidget):
             self.message.setText("Coordination non disponible dans cet environnement.")
             self.refresh_btn.setEnabled(False)
             self.coordinator.setEnabled(False)
+            self.seuil.setEnabled(False)
 
     def _arrange_policy(self, mode: str) -> None:
         if mode == self._policy_layout:
@@ -196,21 +199,38 @@ class AgentsView(QWidget):
 
     def recharger(self, *, refresh: bool = False) -> None:
         service = self._vm.coordination
-        if service is None or self._runner.busy():
+        if service is None:
+            return
+        if self._runner.busy():
+            self._reload_pending = True
+            self._reload_force |= refresh
             return
         if not self._agents or refresh:
             self.message.setText("Vérification des connexions…")
         self.refresh_btn.setEnabled(False)
         self._runner.start(lambda: service.agents(refresh=refresh), self._afficher, self._echec)
 
+    def _relire_si_attendu(self) -> bool:
+        if not self._reload_pending:
+            return False
+        force = self._reload_force
+        self._reload_pending = self._reload_force = False
+        self.recharger(refresh=force)
+        return True
+
     def _echec(self, message: str) -> None:
-        self.message.setText(message)
+        self.message.setText("\n".join(filter(None, (message, self._verification_feedback))))
         self.refresh_btn.setEnabled(True)
+        self._relire_si_attendu()
 
     def _afficher(self, agents: list[dict]) -> None:
+        if self._relire_si_attendu():
+            return
         note = self.NOTE if any(a.get('id') for a in agents) else (
             "Aucune IA pilotable n'est détectée. Après une installation ou une connexion, actualisez les connexions. "
             + self.NOTE)
+        note = "\n".join(filter(None, (note, self._verification_feedback)))
+        self.seuil.setCurrentIndex(max(0, self.seuil.findData(self._vm.coordination.pool.settings().get("seuil"))))
         if agents == self._agents:   # rien de nouveau : ne pas perturber la lecture
             self.refresh_btn.setEnabled(True)
             self.message.setText(note)
@@ -219,15 +239,14 @@ class AgentsView(QWidget):
         self.refresh_btn.setEnabled(True)
         self.message.setText(note)
         self.coordinator.clear()
-        self.coordinator.setEnabled(any(a.get('id') for a in agents))
-        self.seuil.setCurrentIndex(max(0, self.seuil.findData(self._vm.coordination.pool.settings().get("seuil"))))
+        self.coordinator.setEnabled(any(a.get('id') and a["enabled"] for a in agents))
         self.coordinator.addItem("Automatique : meilleur agent avancé disponible", None)
         body = QWidget()
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 8, 0)
         column.setSpacing(8)
         for agent in agents:
-            if agent["id"]:
+            if agent["id"] and agent["enabled"]:
                 self.coordinator.addItem(
                     agent["label"] + ("" if agent["advanced"] else " · réflexion plus limitée"), agent["id"])
                 if agent["coordinator"]:
@@ -349,12 +368,15 @@ class AgentsView(QWidget):
             if self._runner.busy():      # une relecture automatique a pu commencer pendant la question
                 self.message.setText("Relecture en cours : recommencez dans un instant.")
                 return
+            self._verification_feedback = ""
             self.message.setText(f"{agent['label']} répond à une question de contrôle…")
 
             def done(result: object) -> None:
+                self._verification_feedback = f"{agent['label']} : {sans_balises(str(result['text']))}"
                 self._agents = None
-                self.recharger()
-                self.message.setText(f"{agent['label']} : {sans_balises(str(result['text']))}")
+                if not self._relire_si_attendu():
+                    self.recharger()
+                self.message.setText(self._verification_feedback)
             self._runner.start(lambda: service.verify_agent(agent["id"]), done, self._echec)
             return
         if QMessageBox.question(
@@ -372,7 +394,16 @@ class AgentsView(QWidget):
         self.recharger()
 
     def _coordinateur(self, index: int) -> None:
-        self._vm.coordination.pool.set_coordinator(self.coordinator.itemData(index))
+        pool = self._vm.coordination.pool
+        ident = self.coordinator.itemData(index)
+        settings = pool.settings()
+        # Le choix du coordinateur ne doit pas rétablir une autorisation retirée.
+        if ident is not None and not settings.get("enabled", {}).get(ident):
+            self.coordinator.setCurrentIndex(max(0, self.coordinator.findData(settings.get("coordinator"))))
+            self.message.setText("Autorisez d'abord cette IA pour la choisir comme coordinateur.")
+            self.recharger()
+            return
+        pool.set_coordinator(ident)
         self.recharger()
 
     def shutdown(self) -> bool:

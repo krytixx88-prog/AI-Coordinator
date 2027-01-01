@@ -167,7 +167,8 @@ class ProjectsView(QWidget):
         self._update_detail_panel()
 
     def _selected_snapshot(self) -> ProjectLiveSnapshot | None:
-        row = self.table.currentRow()
+        selected = self.table.selectionModel().selectedRows()
+        row = selected[0].row() if len(selected) == 1 else -1
         if 0 <= row < len(self._snapshots):
             return self._snapshots[row]
         return None
@@ -286,7 +287,9 @@ class ProjectsView(QWidget):
             state = "completed"
         elif project.lifecycle_state == "completed":
             if QMessageBox.question(self, "Archiver le projet", "Masquer ce projet de la liste des travaux suivis ? "
-                                    "Ses fichiers, preuves et historiques restent intacts et vous pourrez le rouvrir.") != QMessageBox.StandardButton.Yes:
+                                    "Ses fichiers, preuves et historiques restent intacts et vous pourrez le rouvrir.",
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
             state, note = "archived", "Archivé à la demande de l'utilisateur."
         else:

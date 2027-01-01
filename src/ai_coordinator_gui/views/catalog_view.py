@@ -797,11 +797,17 @@ class CatalogView(QWidget):
         place = self._place()
         if place is None:
             return
-        service = self._vm.coordination
+        service, generation = self._vm.coordination, self._generation
         words = "\n".join(f"• {q}" for q in service.tool_searches(place[1]).values())
-        if QMessageBox.question(self, "Rechercher sur GitHub",
+        choice = QMessageBox.question(self, "Rechercher sur GitHub",
                 "Seuls ces mots généraux seront envoyés gratuitement à GitHub, sans IA :"
-                f"\n\n{words}\n\nLancer la recherche ?") != QMessageBox.StandardButton.Yes:
+                f"\n\n{words}\n\nLancer la recherche ?")
+        # La confirmation appartient au projet et au dossier qui ont fourni les mots.
+        self._synchroniser()
+        if generation != self._generation or not self._action_disponible():
+            self.refresh()
+            return
+        if choice != QMessageBox.StandardButton.Yes:
             self._dire("Recherche non lancée.")
             return
 
@@ -809,7 +815,7 @@ class CatalogView(QWidget):
             report = service.search_tools(*place)
             return f"{len(report['candidats'])} outil(s) trouvé(s), sans IA." + (
                 f" Résultat partiel : {len(report['erreurs'])} source(s) sans réponse." if report['erreurs'] else "")
-        self._agir("Recherche publique en cours…", work, place, self._generation)
+        self._agir("Recherche publique en cours…", work, place, generation)
 
     def _veille(self) -> None:
         self._synchroniser()
