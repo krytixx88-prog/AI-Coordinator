@@ -1338,6 +1338,15 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             synth_rules += '\nreleve_incomplet: unread rows may be essential; never infer complete coverage.'
         if 'offered_tools' in synth_request:
             synth_rules += '\n tools: list T-id | utiliser|proposer|écarter | reason; use only offered validated tools.'
+        # Every previously validated citation must survive consolidation.
+        # The source IDs are known now, so constrain the final array as well
+        # as checking actual membership and completeness afterwards.
+        ids = list(synth_request['sources_index'])
+        source_items = {'type': 'string', **({'enum': ids} if ids else {})}
+        synth_schema = {**schema, 'properties': {**schema['properties'],
+            'sources': {'type': 'array', 'items': source_items,
+                        'minItems': len(ids), 'maxItems': len(ids)}}}
+        synth_rules += '\nFor sources, copy every exact sources_index key once; never copy paths or omit keys.'
         synth_data = json.dumps(synth_request, ensure_ascii=False)
         # The chunk size is the small initial context. Consolidation may use
         # a larger *already supported* local window, without discarding notes
@@ -1350,7 +1359,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             if max_input_chars is not None or not callable(check):
                 return False
             try:
-                return check(candidate_rules, candidate_data, schema) is True
+                return check(candidate_rules, candidate_data, synth_schema) is True
             except (OSError, ValueError, TypeError):
                 return False
 
@@ -1383,7 +1392,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
             if fits_synthesis(synth_rules + extra, exact=compact_catalogue):
                 synth_rules += extra
         try:
-            final_payload = _clean_snapshot_lists(_send(synth_rules, synth_data, schema))
+            final_payload = _clean_snapshot_lists(_send(synth_rules, synth_data, synth_schema))
         except _RejectedAnswer:
             return _consolidate_fallback(idea, deduped, fields, missing, refs, len(chunks),
                                          reason='réponse de synthèse inutilisable')

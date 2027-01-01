@@ -1436,6 +1436,10 @@ def test_chunk_schema_constrains_exact_current_ids_without_changing_checkpoint(t
                 if incomplete and allowed == ['S2']:
                     return _chunk_reply('S2', sources=['S999'])
                 return _chunk_reply(allowed[0])
+            final_sources=schema['properties']['sources']
+            expected=list(request['sources_index'])
+            assert final_sources['items']['enum']==expected
+            assert final_sources['minItems']==final_sources['maxItems']==len(expected)
             final = {field: [] for field in coordinator.Store.FRAMING_FIELDS}
             final.update(objective='Plan complet', **request['extracted'])
             return json.dumps(final)
