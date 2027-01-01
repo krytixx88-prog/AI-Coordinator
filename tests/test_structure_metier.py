@@ -309,3 +309,16 @@ def test_active_steps_show_title_objective_closing_condition_and_source(tmp_path
         assert "%" not in json.dumps(step["lines"]) and "État déclaré par le document" not in lines(step)
     for axis in axes:
         assert "Contenu" in lines(axis) and not any("(axe" in c or c == "Objectif" for c, _ in axis["lines"])
+
+
+def test_capability_table_keeps_identifier_and_readable_title(tmp_path):
+    (tmp_path / 'ROADMAP.md').write_text(
+        '## Situation\n| Axe | Acquis | Reste a faire |\n|---|---|---|\n'
+        '| G1 Autonomie | Partiel | Qualifier |\n'
+        '## G1 detail par capacites\n| # | Capacite | Preuve reelle | Reste a prouver |\n|---|---|---|---|\n'
+        '| G1.1 | Decomposition en missions | Deux essais | Continuer |\n', encoding='utf-8')
+    route = document_tree(tmp_path, {'route':['ROADMAP.md']})['route']
+    axis = next(n for n in route if n['label'] == 'G1 Autonomie')
+    child = next(n for n in axis['children'] if n['label'].startswith('G1.1'))
+    assert 'Decomposition en missions' in child['label']
+    assert dict(child['lines'])['Preuve reelle'] == 'Deux essais'

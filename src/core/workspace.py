@@ -586,6 +586,14 @@ def document_tree(root, found):
                 details = [('État déclaré par le document' if STATE_COLUMN.search(_plain(h)) else h, c)
                            for h, c in list(zip(head, cells))[1:] if c and c not in ('-', '—')]
                 m = ITEM_ID.match(first)
+                # A bare identifier is not a readable title when a named capability
+                # or business-label column is available in the same row.
+                if m and not m[2]:
+                    named = next((c for h, c in zip(head[1:], cells[1:])
+                                  if c and words.search(c) and not STATE_COLUMN.search(_plain(h))
+                                  and (label_column.search(_plain(h)) or 'capacite' in _plain(h))), '')
+                    if named:
+                        return m[1], f'{first} - {named}', details
                 return (m[1] if m else None), first, details
             usable = [i for i in range(1, len(cells)) if words.search(cells[i])
                       and not STATE_COLUMN.search(_plain(head[i] if i < len(head) else ''))]
