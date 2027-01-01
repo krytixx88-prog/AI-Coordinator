@@ -14,6 +14,8 @@ Poste de pilotage intuitif pour non-technicien. Comprendre immédiatement le pro
 
 Conserver le moteur, les parcours éprouvés et l'identité graphite ; simplifier les responsabilités, les doublons et les actions, pas une refonte. Essentiel d'abord, détails et raisons à la demande. Une action répond à un besoin identifiable, annonce son effet et restitue un résultat ; pas de compteur ou texte décoratif. Préserver les vraies décisions et limites.
 
+**Règle transversale précisée pendant la recette :** chaque écran présente d'abord ce que l'action fait, ce qui a réellement été vérifié ou obtenu, puis la prochaine action utile. Cartes sobres, phrases courtes ; les commandes, sources et journaux restent consultables. Un résultat historique ou incomplet ne décrit pas l'état courant : gris pour non vérifié ou ancien, orange pour vigilance, rouge pour défaut actuel prouvé, vert pour résultat vérifié. Les indicateurs restent calculés depuis les preuves et le périmètre réel, jamais codés en dur. Structure garde les indicateurs propres à l'arborescence et à ses sources ; Projet porte la santé globale. Un contrôle de tests générique ne prouve pas à lui seul un chantier métier.
+
 | Espace | Rôle et critère de recette |
 |---|---|
 | Projet | Objectif, état réel, progression prouvée, blocage et prochaine action utiles ; gestion du projet, branche/version et dernier contrôle accessible dans les fondations. Ne pas répéter les archives. |
@@ -50,7 +52,7 @@ Références visuelles validées par l'utilisateur, originaux conservés dans [d
  │              │ Mission active : état, progression → Missions   │
  └──────────────┴─────────────────────────────────────────────────┘
 ```
-Cartes compactes avec pictogramme et description courte ; grille responsive selon largeur. La synthèse montre les détails utiles d'un coup d'œil sans reproduire l'arbre complet. Les huit actions préparent une demande éditable, sans appel IA avant envoi ; parcours de cadrage existant, approfondir/reformuler/confirmer. Résultats et outils liés accessibles sans encombrer. Pas de Git affiché comme obligatoire.
+Cartes compactes avec pictogramme et description courte ; grille responsive selon largeur. La synthèse montre les détails utiles d'un coup d'œil sans reproduire l'arbre complet. Les actions rapides exécutent leur outil adapté et montrent son résultat sans créer de mission ni de prompt générique. Une évolution qui nécessite du développement utilise le cadrage existant, avec accord seulement quand nécessaire. Résultats et outils liés accessibles sans encombrer. Pas de Git affiché comme obligatoire.
 
 ### Structure — composition et avancement
 ```text

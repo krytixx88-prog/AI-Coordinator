@@ -23,6 +23,9 @@
 
 ## Derniers résultats acquis — pas le verdict de la fusion
 
+- Recette du 1er janvier soir : `1e94692`, structure métier documentaire rapide, couverture séparée des travaux, 35 tests ciblés réussis et 1 exclusion attendue. `71d5f09` : bouton Vérifier les acquis direct, choix automatique de Python corrigé, 26 contrôles moteur et 11 contrôles communs réussis ; 2 901 tests collectés dans la vraie copie (pas exécutés à ce stade). `baba284` : anciennes mesures distinctes du verdict courant, 13 tests ciblés réussis ; à déployer après la mesure en cours. Aucun de ces résultats ne qualifie G1 ou G5 à lui seul. M19 reste suspendue.
+
+
 - `66fda46` : 2 747 tests Windows réussis, deux exclusions attendues (2 749 identifiants vérifiés), 77 MXC réussis et deux exclusions attendues, aucune alerte Ruff/Gitleaks. Portable isolé démarré ; fermeture normale non testée.
 - `d82e5e1` : six défauts d'usage reproduits (5/8 contre 4/7, projets compacts, aucun agent, import, prompt reprise, opération), 61/62 contrôles ciblés après correction, puis 8/8 après précision de formulation. Vocal `0520ddb` : 11/11 contrôles ciblés, synthèse française native vers WAV et clic Qt vers WAV réussis (aucune sortie sonore réelle). Gitleaks propre.
 - `404cf2e` : S4 parallèle mesuré sur machines GitHub (2,1× dans l'enceinte, 1,7× hors enceinte), correctif base locale et compatibilité Node ; 747/2 407 essais échouent dans l'enceinte de la machine GitHub en raison de la création Git. Mesure native PC et garde-fous du candidat commun restent nécessaires. D65 a évité des relectures sur documents réels avec IA simulée.
