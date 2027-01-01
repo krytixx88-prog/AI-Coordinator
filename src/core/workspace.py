@@ -238,64 +238,400 @@ def traces(root, limit=8):
     return found
 
 
-def document_tree(root, found):
-    """Provisional hierarchy from real local documents; never a validated reference."""
-    from framing_sources import relever_document
+# --------------------------------------------------- business structure preview
+# A bounded, free reading of documents already detected by name: no AI, no exhaustive analysis, no state invented.
+# Every node says where it was read (file:line) and stays "à confirmer": it is a clue, never a validated reference.
+
+DOC_STATE = 'Documenté, à confirmer'
+DOC_SUFFIXES = ('.md', '.txt', '.rst', '.adoc')
+DOC_BYTES, PER_PHASE, PREVIEW_NODES = 65536, 8, 120
+MARKUP = re.compile(r'!?\[([^\]]*)\]\([^)]*\)|\*\*|__|`')
+HEADING = re.compile(r'^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$')
+BULLET = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s+(?:\[([ xX])\]\s*)?(.*)')
+LABELLED = re.compile(r'^(objectifs?|vision|but|finalit[ée]|mission|purpose|goal)\s*[:—–]\s*(.{15,})$', re.I)
+ITEM_ID = re.compile(r'^([A-Z][A-Z0-9]{0,4}\d+[a-z]?(?:[.\-/][A-Za-z0-9]+)*)(?=$|[\s:.)—–,;(])\W*(.*)$')
+MODAL = re.compile(r"\b(doit|doivent|devra|devront|jamais|interdit\w*|obligatoire\w*|requis\w*|exig\w+|aucune?|"
+                   r"n'est pas|must|shall|never|required|forbidden)\b")
+STATE_COLUMN = re.compile(r'etat|statut|status|situation|avancement|progress')
+UPCOMING = re.compile(r'\b(?:prochain|a faire|reste|todo|backlog|priorit|en cours|suite|next|chantier|lot|jalon|etape|'
+                      r'phase|objectif)')
+PAST = re.compile(r'\b(?:historiqu\w*|archiv\w*|ancien\w*|obsolete\w*|deprecie\w*|legacy|abandonne\w*|journal|changelog)\b'
+                  r'|\b(?:etat|situation|bilan|point|statut)\b.*\b(?:au|du|en)\s+\d|\b\d{4}-\d{2}-\d{2}\b'
+                  r'|\b\d{1,2}/\d{1,2}/\d{2,4}\b')
+AXIS_ID = re.compile(r'[A-Z]{1,3}\d{1,2}')
+IGNORED_DOCS = re.compile(r'^(changelog|history|historique|news)\b', re.I)
+CRITERIA = {'exigences': re.compile(r'exigence|requirement|besoin|fonctionnalit|feature|contrainte|perimetre|scope|'
+                                    r'cas d.usage|user stor|critere'),
+            'qualite': re.compile(r'qualit|critere|regle|validation|preuve|test|discipline|definition of done|'
+                                  r'checklist|conformit|securit|controle'),
+            'livraison': re.compile(r'livraison|release|publication|installation|deploiement|packag|critere|'
+                                    r'condition|checklist|version')}
+
+
+def _plain(text):
+    return ''.join(c for c in unicodedata.normalize('NFD', text.casefold()) if not unicodedata.combining(c))
+
+
+def _clean(text):
+    return re.sub(r'\s+', ' ', MARKUP.sub(lambda m: m.group(1) or '', text)).strip()
+
+
+def _clip(text, size):
+    return text if len(text) <= size else text[:size - 1].rstrip() + '…'
+
+
+def _sentence(text, size=220):
+    """First sentence, or its start when it runs on: the text is kept as written, only shortened."""
+    cut = re.search(r'(?<=[.!?])\s+(?=[A-ZÀ-Ý«"])', text)
+    return _clip(text[:cut.start()] if cut and cut.start() >= 25 else text, size)
+
+
+def _read_document(root, name):
+    """(lines, truncated) of one local text document, or None: outside, hidden, protected, linked or unreadable."""
     from orchestrator import protected, through_link
+
+    ref = PurePosixPath(name) if isinstance(name, str) else None
+    if (ref is None or ref.is_absolute() or '..' in ref.parts or not ref.parts or '\\' in name or ':' in name
+            or ref.suffix.lower() not in DOC_SUFFIXES
+            or any(p.startswith('.') or p.lower() in ASIDE for p in ref.parts)
+            or protected(name) or through_link(root, name)):
+        return None
+    path = root.joinpath(*ref.parts)
+    try:
+        if not path.is_file() or not path.resolve().is_relative_to(root):
+            return None
+        with path.open('rb') as f:
+            raw = f.read(DOC_BYTES + 1)
+    except (OSError, ValueError):
+        return None
+    truncated = len(raw) > DOC_BYTES
+    if truncated:
+        raw = raw[:DOC_BYTES].rsplit(b'\n', 1)[0]
+    return raw.decode('utf-8-sig', errors='replace').splitlines(), truncated
+
+
+def _scan(lines):
+    """Entries in document order: headings, bullets, table rows and prose, each with its line and its context.
+
+    kind: 'titre', 'item', 'ligne' (table row, with the header of its columns) or 'texte'. Code blocks are skipped."""
+    out, fence, ctx, lead, head = [], False, '', '', None
+    for number, line in enumerate(lines, 1):
+        bare = line.strip()
+        if bare.startswith(('```', '~~~')):
+            fence = not fence
+            continue
+        if not bare:
+            head = None                                # a blank line ends a table
+            continue
+        if fence:
+            continue
+        title = HEADING.match(line)
+        if title:
+            ctx, lead, head = _clean(title[2]), '', None
+            out.append({'line': number, 'kind': 'titre', 'level': len(title[1]), 'text': ctx, 'ctx': ctx, 'lead': ''})
+            continue
+        if bare.startswith('|'):
+            cells = [_clean(c) for c in bare.strip('|').split('|')]
+            following = lines[number].strip() if number < len(lines) else ''
+            if not set(bare) - set('|-: '):
+                continue
+            if head is None and following.startswith('|') and not set(following) - set('|-: '):
+                head = cells
+                continue
+            if head is not None and any(cells):
+                out.append({'line': number, 'kind': 'ligne', 'level': 0, 'text': ' | '.join(c for c in cells if c),
+                            'cells': cells, 'header': head, 'ctx': ctx, 'lead': lead})
+            continue
+        head = None
+        item = BULLET.match(line)
+        if item and item[2].strip():
+            out.append({'line': number, 'kind': 'item', 'level': 0, 'text': _clean(item[2]), 'mark': item[1],
+                        'ctx': ctx, 'lead': lead, 'indent': len(line) - len(line.lstrip())})
+        elif bare.endswith(':') and len(bare) < 120:
+            lead = _clean(bare)
+        elif not bare.startswith(('>', '<', '![', '[![', '---', '===')):
+            out.append({'line': number, 'kind': 'texte', 'level': 0, 'text': _clean(bare), 'ctx': ctx, 'lead': lead})
+    return out
+
+
+def document_tree(root, found):
+    """Business-shaped preview {phase: [nodes]} read from documents detected by name; never a validated reference.
+
+    The keys are the rubrics of the reference (vision, exigences, architecture, route, qualite, livraison) and each node
+    keeps the fields the Structure view already renders: the files are sources (line by line), never main nodes.
+    A state is only ever reported as written in the document, and the node itself stays « à confirmer »."""
     from ai_coordinator.executor.report import redact_secrets
+    from orchestrator import protected, through_link
 
     root = Path(root).resolve()
-    result, seen, left = {}, set(), 1000
-    # Prefer the roadmap for documents detected in several rubrics.
-    phases = ('route', 'vision', 'exigences', 'architecture', 'qualite', 'livraison')
-    def node(ident, text, source, children=None):
+    found = found if isinstance(found, dict) else {}
+    cache, budget = {}, [PREVIEW_NODES]
+
+    def document(name):
+        if name not in cache:
+            cache[name] = _read_document(root, name) if budget[0] > 0 else None
+        return cache[name]
+
+    def names(*phases):
+        listed = []
+        for phase in phases:
+            for name in found.get(phase) or ():
+                if isinstance(name, str) and name not in listed and document(name) is not None:
+                    listed.append(name)
+        return listed
+
+    def node(phase, name, line, text, *details, state=DOC_STATE, truncated=False):
         text = redact_secrets(text).strip()
-        return {'id': ident, 'label': text[:180], 'state': 'Documenté, à confirmer',
-                'tone': 'none', 'runs': [], 'children': children or [],
-                'lines': [('Contenu', text), ('Sources', source)]}
-    for phase in phases:
-        for name in (found or {}).get(phase, ()):
-            if not isinstance(name, str) or name in seen or left <= 0:
+        where = f'{name}:{line}' if line else name
+        lines = [('Contenu', _clip(text, 900))]
+        lines += [(caption or 'Détail', _clip(redact_secrets(value).strip(), 400))
+                  for caption, value in details if value and value.strip()]
+        lines.append(('Sources', where))
+        if truncated:
+            lines.append(('Couverture', 'Aperçu limité ; consulter le document complet.'))
+        budget[0] -= 1
+        return {'id': f'{phase}:{where}', 'label': text[:180], 'state': state, 'tone': 'none', 'runs': [],
+                'children': [], 'lines': lines}
+
+    def entries(name):
+        return _scan(document(name)[0])
+
+    result = {}
+
+    # Vision: one real sentence of purpose. A labelled statement wins, then the first text under a vision heading,
+    # then the first prose of a vision document; the title of a README is never taken for it.
+    def vision():
+        heading = re.compile(r'vision|objectif|\bbut\b|finalite|presentation|a propos|about|overview|description|mission')
+        prose = lambda e: e['kind'] == 'texte' and len(e['text']) >= 40 and re.search(r'[^\W\d_]{4}', e['text'])
+        for tier, phases in enumerate((('vision', 'exigences', 'route'), ('vision', 'exigences'), ('vision',))):
+            for name in names(*phases):
+                for e in entries(name):
+                    if tier == 0 and e['kind'] in ('texte', 'item') and (m := LABELLED.match(e['text'])):
+                        return name, e, _sentence(m[2])
+                    if tier == 1 and prose(e) and heading.search(_plain(e['ctx'])):
+                        return name, e, _sentence(e['text'])
+                    if tier == 2 and prose(e):
+                        return name, e, _sentence(e['text'])
+        return None
+
+    chosen = vision()
+    if chosen:
+        name, e, sentence = chosen
+        result['vision'] = [node('vision', name, e['line'], sentence, ('Rubrique du document', e['ctx']),
+                                 truncated=document(name)[1])]
+
+    # Requirements, quality rules and delivery criteria: short statements under their own headings, or written as
+    # obligations. A changelog is a history, not a criterion.
+    def criteria(phase):
+        heading, strong, weak, seen = CRITERIA[phase], [], [], set()
+        for name in names(phase):
+            if IGNORED_DOCS.match(PurePosixPath(name).name):
                 continue
-            ref = PurePosixPath(name)
-            if (ref.is_absolute() or '..' in ref.parts or not ref.parts or '\\' in name or ':' in name
-                    or ref.suffix.lower() not in ('.md', '.txt', '.rst', '.adoc')
-                    or any(p.startswith('.') or p.lower() in ASIDE for p in ref.parts)
-                    or protected(name) or through_link(root, name)):
-                continue
-            path = root.joinpath(*ref.parts)
-            try:
-                if not path.is_file() or not path.resolve().is_relative_to(root):
+            for e in entries(name):
+                if e['kind'] not in ('item', 'texte', 'ligne') or len(e['text']) < 15:
                     continue
-                with path.open('rb') as f:
-                    raw = f.read(65537)
-                truncated = len(raw) > 65536
-                if truncated:
-                    raw = raw[:65536].rsplit(b'\n', 1)[0]
-                rows = relever_document(raw.decode('utf-8-sig', errors='replace'))
-            except (OSError, ValueError):
-                continue
-            seen.add(name)
-            doc = node('document:' + name, ref.name, name)
-            stack = []
-            for row in rows:
-                if left <= 0:
-                    truncated = True
-                    break
-                if row['genre'] != 'titre' and phase != 'route':
+                plain = _plain(e['text'])
+                if e['kind'] == 'ligne' and any(STATE_COLUMN.search(_plain(h)) for h in e['header']):
                     continue
-                part = node(f"document:{name}:{row['ligne']}", row['texte_integral'] if 'texte_integral' in row else row['texte'], f"{name}:{row['ligne']}")
-                if row['genre'] == 'titre':
-                    while stack and stack[-1][0] >= row['niveau']:
-                        stack.pop()
-                parent = stack[-1][1] if stack else doc
-                parent['children'].append(part)
-                if row['genre'] == 'titre':
-                    stack.append((row['niveau'], part))
-                left -= 1
-            if truncated:
-                doc['lines'].append(('Couverture', 'Aperçu limité ; consulter le document complet.'))
-            result.setdefault(phase, []).append(doc)
+                titled = (heading.search(_plain(e['ctx'])) or heading.search(_plain(e['lead']))
+                          or re.match(r'(exigences?|criteres?|regles?)\b', plain))
+                if not (titled or MODAL.search(plain)):
+                    continue
+                key = re.sub(r'\W+', ' ', plain)[:80]
+                if key in seen:
+                    continue
+                seen.add(key)
+                (strong if titled else weak).append((name, e))
+        return [node(phase, name, e['line'], e['text'] if e['kind'] == 'ligne' else _sentence(e['text'], 180),
+                     ('Énoncé complet', e['text'] if len(e['text']) > 180 else ''),
+                     ('Rubrique du document', e['lead'] or e['ctx']), truncated=document(name)[1])
+                for name, e in (strong + weak)[:PER_PHASE]]
+
+    for phase in ('exigences', 'qualite', 'livraison'):
+        if budget[0] > 0 and (rows := criteria(phase)):
+            result[phase] = rows
+
+    # Architecture: components the documents name in backticks (a path or a module), checked against the folder;
+    # only when they name none, the code folders measured here.
+    def architecture():
+        rows = []
+        for name in names('architecture'):
+            for e in entries(name):
+                if e['kind'] not in ('item', 'ligne') or len(rows) >= PER_PHASE * 2:
+                    continue
+                raw = (document(name)[0][e['line'] - 1]).strip().lstrip('|-*+ ').lstrip('0123456789.) ')
+                m = re.match(r'(?:\*\*)?`([^`]{2,80})`', raw)
+                if not m:
+                    continue
+                token = m[1].strip().rstrip('/')
+                ref = PurePosixPath(token)
+                if not re.fullmatch(r'[\w.@\-/]+', token) or ref.is_absolute() or '..' in ref.parts or not ref.parts:
+                    continue                                  # a command, a URL or a path leaving the project
+                if protected(token) or through_link(root, token):
+                    presence = 'Présence non vérifiée (chemin protégé ou lien).'
+                else:
+                    try:
+                        target = root.joinpath(*ref.parts)
+                        here = target.exists() and target.resolve().is_relative_to(root)
+                    except (OSError, ValueError):
+                        here = False
+                    presence = ('Présent dans le dossier du projet.' if here
+                                else 'Non retrouvé à cet emplacement : à vérifier.' if '/' in token or '.' in token
+                                else 'Module cité par le document, non vérifié.')
+                rows.append(node('architecture', name, e['line'], e['text'], ('Présence', presence),
+                                 truncated=document(name)[1]))
+        if rows or not names('architecture'):
+            return rows
+        counts = {}
+        for folder, inside, files in os.walk(root):
+            inside[:] = sorted(d for d in inside if not d.startswith('.') and d.lower() not in ASIDE
+                               and not os.path.islink(os.path.join(folder, d)))
+            relative = Path(folder).relative_to(root).parts
+            for f in files:
+                if PurePosixPath(f).suffix.lower() in CODE and relative and not os.path.islink(os.path.join(folder, f)):
+                    top = relative[:2] if relative[0] in ('src', 'app', 'lib', 'packages') and len(relative) > 1 else relative[:1]
+                    counts['/'.join(top)] = counts.get('/'.join(top), 0) + 1
+            if sum(counts.values()) > 20000:
+                break
+        from method import plural
+        return [node('architecture', place, None, f'{place} : {plural(count, "fichier")} de code',
+                     ('Origine', 'Détecté dans les fichiers du projet, sans description écrite : à confirmer.'),
+                     state='Détecté, à confirmer')
+                for place, count in sorted(counts.items(), key=lambda kv: -kv[1])[:PER_PHASE]]
+
+    if budget[0] > 0 and (rows := architecture()):
+        result['architecture'] = rows
+
+    # Roadmap: objectives and work items carrying an identifier (G1, S2b, M19, G1.1…), in tables or headings, then
+    # the sub-steps written under them. A status column or a ticked box is quoted as written, never interpreted.
+    def roadmap():
+        top, by_id, explicit_axes = [], {}, set()
+
+        def parent_of(ident):
+            while (cut := re.sub(r'(?:[.\-/][A-Za-z0-9]+|(?<=\d)[a-z])$', '', ident)) != ident:
+                if cut in by_id:
+                    return by_id[cut]
+                ident = cut
+            return None
+
+        def add(name, e, ident, label, details, into):
+            sources = f"{name}:{e['line']}"
+            if ident in by_id:                       # the same objective repeated elsewhere: one node, more sources
+                current = by_id[ident]
+                at = next(i for i, (c, _) in enumerate(current['lines']) if c == 'Sources')
+                current['lines'][at] = ('Sources', current['lines'][at][1] + ' ; ' + sources)
+                extra = [*details, *((('Autre intitulé', label),) if label not in current['label'] else ())]
+                new = [(c or 'Détail', _clip(redact_secrets(v).strip(), 400)) for c, v in extra if v and v.strip()]
+                current['lines'][at:at] = [row for row in new if row not in current['lines']]
+                return current
+            made = node('route', name, e['line'], label, *details, truncated=document(name)[1])
+            owner = parent_of(ident) if ident else None
+            (owner['children'] if owner else into).append(made)
+            if ident:
+                by_id[ident] = made
+            return made
+
+        header_step = re.compile(r'lot|etape|phase|jalon|chantier|objectif|tache|step|task|milestone')
+        label_column = re.compile(r'libelle|intitule|titre|nom|axe|objectif|chantier|lot|tache|action|etape|phase|'
+                                  r'jalon|sujet|travail|work|description|label|title|name|task|step')
+        number = re.compile(r'(?:n[°o]\s*)?\d{1,3}[.)]?', re.I)
+        words = re.compile(r'[^\W\d_]{3}')
+
+        def business_row(e):
+            """(ident, label, details) of a table row: a bare number is an order, the label is a business column."""
+            cells, head = e['cells'], e['header'] or [''] * len(e['cells'])
+            first = cells[0]
+            if not number.fullmatch(first) and (ITEM_ID.match(first) or words.search(first)):
+                details = [('État déclaré par le document' if STATE_COLUMN.search(_plain(h)) else h, c)
+                           for h, c in list(zip(head, cells))[1:] if c and c not in ('-', '—')]
+                m = ITEM_ID.match(first)
+                return (m[1] if m else None), first, details
+            usable = [i for i in range(1, len(cells)) if words.search(cells[i])
+                      and not STATE_COLUMN.search(_plain(head[i] if i < len(head) else ''))]
+            pick = next((i for i in usable if label_column.search(_plain(head[i] if i < len(head) else ''))),
+                        usable[0] if usable else None)
+            if pick is None:
+                return None
+            details = [('Ordre', first)] if first else []
+            details += [('État déclaré par le document' if STATE_COLUMN.search(_plain(h)) else h, c)
+                        for i, (h, c) in enumerate(zip(head, cells)) if i not in (0, pick) and c and c not in ('-', '—')]
+            m = ITEM_ID.match(cells[pick])
+            return (m[1] if m else None), cells[pick], details
+
+        # Two passes so that a long list of loose items can never crowd out the identified objectives that follow it.
+        for loose in (False, True):
+            for name in names('route'):
+                if IGNORED_DOCS.match(PurePosixPath(name).name):
+                    continue                                   # a history is not the work to come
+                stack, aside = [], None                        # (level, node) of identified headings; history level
+                for e in entries(name):
+                    if budget[0] <= 0:
+                        break
+                    if e['kind'] == 'titre':
+                        if aside is not None and e['level'] <= aside:
+                            aside = None
+                        if aside is None and PAST.search(_plain(e['text'])):
+                            aside = e['level']
+                    if aside is not None or (e['kind'] != 'titre' and PAST.search(_plain(e['lead']))):
+                        continue                               # archive, history or state of another date
+                    m = ITEM_ID.match(e['text'])
+                    if e['kind'] == 'ligne':
+                        if PAST.search(_plain(e['text'])) or not e['cells'] or not e['cells'][0] and not any(e['cells']):
+                            continue
+                        first = ITEM_ID.match(e['cells'][0])
+                        if loose or not (first or number.fullmatch(e['cells'][0]) or words.search(e['cells'][0])
+                                         and header_step.search(_plain(e['header'][0] if e['header'] else ''))):
+                            continue
+                        row = business_row(e)
+                        if row:
+                            if row[0] and AXIS_ID.fullmatch(row[0]) and e['header'] and re.search(r'\baxe\b', _plain(e['header'][0])):
+                                explicit_axes.add(row[0])
+                            add(name, e, row[0], _clip(row[1], 180), row[2], top)
+                    elif e['kind'] == 'titre':
+                        while stack and stack[-1][0] >= e['level']:
+                            stack.pop()
+                        if m:
+                            made = by_id.get(m[1]) if loose else add(name, e, m[1], e['text'], (), top)
+                            if made:
+                                stack.append((e['level'], made))
+                    elif e['kind'] == 'item':
+                        mark = (e['mark'] or '').lower()
+                        box = 'coché dans le document' if mark == 'x' else 'non coché dans le document' if e['mark'] == ' ' else ''
+                        parent = stack[-1][1] if stack else None
+                        # First what belongs to an identified objective, then the loose items of the lists.
+                        if not words.search(e['text']):
+                            continue                           # a bare number is never a title
+                        if bool(m or parent) == loose or not (m or parent or e['mark'] is not None
+                                                              or UPCOMING.search(_plain(e['ctx']))):
+                            continue
+                        details = [('Marque dans le document', box)]
+                        if m:
+                            add(name, e, m[1], e['text'], details, parent['children'] if parent else top)
+                        else:
+                            made = node('route', name, e['line'], e['text'], *details, truncated=document(name)[1])
+                            (parent['children'] if parent else top).append(made)
+        # A canonical roadmap with exactly five identified axes: they lead, as main axes. Other work stays, and is
+        # attached to an axis only when it names that axis explicitly; no state is added.
+        ids = {id(n): i for i, n in by_id.items()}
+        axes = [n for n in top if ids.get(id(n), '') in explicit_axes]
+        if not axes:
+            axes = [n for n in top if AXIS_ID.fullmatch(ids.get(id(n), ''))]
+        if len(axes) == 5:
+            for axis in axes:
+                at = next(i for i, (c, _) in enumerate(axis['lines']) if c == 'Sources')
+                axis['lines'].insert(at, ('Rôle', 'Axe principal'))
+            names_of = {ids[id(a)]: a for a in axes}
+            rest = []
+            for n in top:
+                if n in axes:
+                    continue
+                cited = {w for w in re.findall(r'\b[A-Z]{1,3}\d{1,2}\b', n['label']) if w in names_of}
+                (names_of[cited.pop()]['children'] if len(cited) == 1 else rest).append(n)
+            top[:] = axes + rest
+        return top[:PREVIEW_NODES]
+
+    if budget[0] > 0 and (rows := roadmap()):
+        result['route'] = rows
     return result
 
 
