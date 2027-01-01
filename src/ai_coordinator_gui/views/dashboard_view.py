@@ -806,7 +806,7 @@ class DashboardView(QWidget):
             # Le pourcentage dit ce qu'il mesure, comme dans Missions : jamais une réussite.
             from .missions_view import scope_text
             perimetre = ("\n" + scope_text(view) if "steps" in view else
-                         f"\n{view.get('progress_scope') or 'étapes terminées sur prévues'}") if valeur is not None else ""
+                         f"\n{view.get('progress_scope') or 'étapes traitées sur prévues'}") if valeur is not None else ""
             etat_detail = "" if cadre == "Mission en cours" and state == "En cours" else f"  ·  {state}"
             self.mission_box.show_state(
                 cadre, valeur,

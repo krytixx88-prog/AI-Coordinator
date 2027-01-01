@@ -62,19 +62,22 @@ class ProjectsView(QWidget):
         header.addWidget(self.add_btn)
         layout.addLayout(header)
 
-        toolbar = QHBoxLayout()
+        toolbar = QVBoxLayout()
         toolbar.setSpacing(8)
+        self._toolbar_main, self._toolbar_secondary = QHBoxLayout(), QHBoxLayout()
+        self._toolbar_main.setSpacing(8)
+        self._toolbar_secondary.setSpacing(8)
+        self._toolbar_mode = None
+        toolbar.addLayout(self._toolbar_main)
+        toolbar.addLayout(self._toolbar_secondary)
         self.open_btn = QPushButton("Ouvrir ce projet")
         self.open_btn.setObjectName("PrimaryButton")
         self.open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_btn.clicked.connect(self._on_open)
-        toolbar.addWidget(self.open_btn)
         self.lifecycle_btn = QPushButton("Déclarer terminé")
         self.lifecycle_btn.clicked.connect(self._on_lifecycle)
-        toolbar.addWidget(self.lifecycle_btn)
         self.reopen_btn = QPushButton("Rouvrir pour évolution")
         self.reopen_btn.clicked.connect(self._on_reopen)
-        toolbar.addWidget(self.reopen_btn)
         self.edit_btn = QPushButton("Modifier")
         self.edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.edit_btn.clicked.connect(self._on_edit)
@@ -85,16 +88,11 @@ class ProjectsView(QWidget):
         self.inspect_btn = QPushButton("Vérifications automatiques")
         self.inspect_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.inspect_btn.clicked.connect(self._on_open_quality)
-        toolbar.addWidget(self.edit_btn)
-        toolbar.addWidget(self.remove_btn)
-        toolbar.addStretch()
         self.filter = QComboBox()
         self.filter.addItem("Projets suivis", "current")
         self.filter.addItem("Archives", "archived")
         self.filter.addItem("Tous les projets", "all")
         self.filter.currentIndexChanged.connect(lambda *_: self.set_snapshots(self._all_snapshots))
-        toolbar.addWidget(self.filter)
-        toolbar.addWidget(self.inspect_btn)
         layout.addLayout(toolbar)
 
         self.table = QTableWidget(0, 4)
@@ -187,6 +185,35 @@ class ProjectsView(QWidget):
         self.lifecycle_btn.setVisible(state in ("active", "completed"))
         self.lifecycle_btn.setText("Archiver le projet" if state == "completed" else "Déclarer terminé")
         self.reopen_btn.setVisible(state == "completed")
+        self._arrange_toolbar()
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        if hasattr(self, "_toolbar_mode"):
+            self._arrange_toolbar()
+
+    def _arrange_toolbar(self) -> None:
+        actions = (self.open_btn, self.lifecycle_btn, self.reopen_btn, self.edit_btn, self.remove_btn)
+        filters = (self.filter, self.inspect_btn)
+        widgets = (*actions, *filters)
+        visible = tuple(w for w in widgets if not w.isHidden())
+        required = sum(max(w.minimumWidth(), w.minimumSizeHint().width(), w.sizeHint().width())
+                       for w in visible) + 8 * max(0, len(visible) - 1) + 40
+        mode = (self.width() >= required, visible)
+        if mode == self._toolbar_mode:
+            return
+        self._toolbar_mode = mode
+        for line in (self._toolbar_main, self._toolbar_secondary):
+            while line.count():
+                line.takeAt(0)
+        for w in actions:
+            self._toolbar_main.addWidget(w)
+        self._toolbar_main.addStretch()
+        line = self._toolbar_main if mode[0] else self._toolbar_secondary
+        for w in filters:
+            line.addWidget(w)
+        if not mode[0]:
+            line.addStretch()
 
     def _update_detail_panel(self) -> None:
         self._update_button_states()

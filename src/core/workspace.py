@@ -55,10 +55,12 @@ FOUNDATIONS = Action('fondations', 'Établir les fondations du projet',
 RESUME = Action('reprise', "Reprendre l'existant",
                 "retrouve la vision, les exigences, l'architecture, la feuille de route, les chantiers, les règles "
                 "de qualité et les critères de livraison dans les documents, le code et les validations du projet. "
-                "Distingue ce qui est déjà réalisé, ce qui reste à faire et ce qui manque vraiment, en citant chaque "
-                "source. Énumère chaque chantier, sous-chantier et travail restant, une ligne chacun, rattaché à son "
-                "parent, avec l'état, la preuve, la priorité et les prérequis donnés par les documents. N'écris rien "
-                "et ne propose aucune mission.")
+                "Distingue les faits prouvés, les acquis seulement déclarés, les travaux restants, les informations contradictoires "
+                "et ce qui est inconnu, en citant chaque source. Énumère chaque chantier, sous-chantier et travail "
+                "restant, une ligne chacun, rattaché à son parent, avec l'état, la preuve, la priorité et les "
+                "prérequis donnés par les documents ; indique « inconnu » si l'un de ces éléments n'est pas établi. "
+                "Ne modifie aucun fichier et ne lance ni ne propose aucune mission : soumets seulement le référentiel "
+                "à valider.")
 PURSUE = Action('poursuivre', 'Poursuivre ce chantier',
                 "prépare la suite de l'élément ci-dessous. Pars de son objectif, de ses prérequis et de ce qui est déjà "
                 "réalisé, sans le refaire, et respecte les exigences et les règles du référentiel. Si un prérequis "

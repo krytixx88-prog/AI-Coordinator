@@ -48,7 +48,7 @@ class AgentsView(QWidget):
         super().__init__()
         self._vm = viewmodel
         self._runner = TaskRunner(self)
-        self._agents: list[dict] = []
+        self._agents: list[dict] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 24, 16)
         layout.setSpacing(14)
@@ -187,14 +187,18 @@ class AgentsView(QWidget):
         self.refresh_btn.setEnabled(True)
 
     def _afficher(self, agents: list[dict]) -> None:
+        note = self.NOTE if any(a.get('id') for a in agents) else (
+            "Aucune IA pilotable n'est détectée. Vérifiez vos ressources ou relisez les connexions depuis Diagnostic avancé. "
+            + self.NOTE)
         if agents == self._agents:   # rien de nouveau : ne pas perturber la lecture
             self.refresh_btn.setEnabled(True)
-            self.message.setText(self.NOTE)
+            self.message.setText(note)
             return
         self._agents, place = agents, self.zone.verticalScrollBar().value()
         self.refresh_btn.setEnabled(True)
-        self.message.setText(self.NOTE)
+        self.message.setText(note)
         self.coordinator.clear()
+        self.coordinator.setEnabled(any(a.get('id') for a in agents))
         self.seuil.setCurrentIndex(max(0, self.seuil.findData(self._vm.coordination.pool.settings().get("seuil"))))
         self.coordinator.addItem("Automatique : meilleur agent avancé disponible", None)
         body = QWidget()
@@ -295,7 +299,7 @@ class AgentsView(QWidget):
             self.message.setText(f"{agent['label']} répond à une question de contrôle…")
 
             def done(result: object) -> None:
-                self._agents = []
+                self._agents = None
                 self.recharger()
                 self.message.setText(f"{agent['label']} : {sans_balises(str(result['text']))}")
             self._runner.start(lambda: service.verify_agent(agent["id"]), done, self._echec)

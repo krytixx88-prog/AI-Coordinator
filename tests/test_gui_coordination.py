@@ -584,7 +584,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertEqual(left_text({"left": (600.0, 1500.0), "left_basis": basis()}), "10 à 25 min, d’après 7 étapes comparables")
         self.assertEqual(left_text({"left": (30.0, 60.0), "left_basis": basis(mesures=5)}), "Moins de 2 min, d’après 5 étapes comparables")
         steps = [{"state": "completed"}, {"state": "skipped"}, {"state": "pending"}, {"state": "running"}]
-        self.assertEqual(scope_text({"progress_scope": "étapes terminées sur prévues", "steps": steps}), "Étapes terminées sur prévues : 2 sur 4")
+        self.assertEqual(scope_text({"progress_scope": "étapes terminées sur prévues", "steps": steps}), "Étapes traitées sur prévues : 2 sur 4 (dont 1 non nécessaire)")
 
     def test_la_consommation_ne_compte_que_les_missions_acceptees(self) -> None:
         import sqlite3

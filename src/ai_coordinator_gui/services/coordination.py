@@ -2821,7 +2821,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             durations = self.runs.durations(run["project_id"])
             left, basis = estimate(steps, durations), estimate_basis(steps, durations)
         # « progress » : étapes terminées (ou non nécessaires) sur étapes prévues, jamais une réussite.
-        return {"run": run, "steps": steps, "progress": progress(steps), "progress_scope": "étapes terminées sur prévues",
+        return {"run": run, "steps": steps, "progress": progress(steps), "progress_scope": "étapes traitées sur prévues",
                 "elapsed": elapsed(run), "left": left, "left_basis": basis, "executing": executing,
                 "now": self._situation(run, steps, executing)}
 

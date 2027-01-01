@@ -76,19 +76,18 @@ PAGE = 30   # missions terminées affichées d'un coup
 
 
 def count_text(steps: list[dict]) -> str:
-    from method import plural
+    """Un seul périmètre : étapes traitées, dont celles devenues non nécessaires."""
+    from orchestrator import FINISHED_STEPS
 
-    live = [s for s in steps if s["state"] != "skipped"]
-    return plural(sum(s["state"] == "completed" for s in live), "étape") + f" sur {len(live)}"
+    done = sum(s["state"] in FINISHED_STEPS for s in steps)
+    skipped = sum(s["state"] == "skipped" for s in steps)
+    detail = f" (dont {skipped} non nécessaire{'s' if skipped > 1 else ''})" if skipped else ""
+    return f"Étapes traitées sur prévues : {done} sur {len(steps)}{detail}"
 
 
 def scope_text(overview: dict) -> str:
-    """Ce que mesure le pourcentage, avec les mêmes comptes que orchestrator.progress (« Non nécessaire » compte comme fait)."""
-    from orchestrator import FINISHED_STEPS
-
-    steps = overview["steps"]
-    done = sum(s["state"] in FINISHED_STEPS for s in steps)
-    return f"{overview['progress_scope'].capitalize()} : {done} sur {len(steps)}"
+    """Même compte que le déroulement et le pourcentage, y compris les étapes non nécessaires."""
+    return count_text(overview["steps"])
 
 
 def duration_text(seconds: float) -> str:
@@ -531,8 +530,12 @@ class MissionsView(QWidget):
         self._shown = None
         self._trust = None
         self.commands.setVisible(shown)
-        self.empty.setText("Aucune mission en cours. Décrivez votre prochaine demande dans Projet." if runs else
-                           "Aucune mission pour ce projet. Décrivez votre demande dans Projet, puis confirmez la proposition.")
+        if project is not None and getattr(project, "kind", "") == "operation":
+            self.empty.setText("Aucune mission en cours pour cette opération. Utilisez les outils rapides depuis Projet, "
+                               "ou formulez une demande si une mission est nécessaire.")
+        else:
+            self.empty.setText("Aucune mission en cours. Décrivez votre prochaine demande dans Projet." if runs else
+                               "Aucune mission pour ce projet. Décrivez votre demande dans Projet, puis confirmez la proposition.")
         self.empty.setVisible(not shown)
         self._tick()
 

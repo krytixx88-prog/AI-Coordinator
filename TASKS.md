@@ -1,5 +1,12 @@
 # Suivi
 
+## Corrections de la revue d'utilisation — cohérence et compréhension (1er janvier 2027)
+
+- Six contre-exemples issus de la revue du candidat 66fda46 : compteurs de mission 5/8 et 4/7, collision de 61 px des boutons Projets à 960×640, aucun agent détecté sans explication, import ambigu des tests, prompt de reprise « N'écris rien », opération sans mission orientée à tort vers le cadrage.
+- Correctifs : même périmètre de comptage des étapes traitées, avec les non nécessaires explicitement indiquées ; barre d'actions de gestion sur deux lignes si la largeur est insuffisante ; état indisponible explicite ; détection de tests distincte de leur exécution ; reprise strictement en lecture seule et éléments inconnus/contradictoires signalés ; outils directs suggérés si aucune mission d'opération. Aucune modification du moteur de développement ni des protections.
+- Avant : 6/6 contre-exemples échouent. Après : 61 réussites et une assertion de formulation sur 62 cas ciblés ; précision de la formulation, recontrôle 8/8 incluant les six contre-exemples et deux parcours de reprise. Aucun échec restant dans le recontrôle. Tests du lot vocal précédent : 11/11. Visuels et essai utilisateur du candidat à vérifier ; pas de recette G5 complète.
+
+
 ## Restitution vocale locale — premier lot J1 (1er janvier 2027)
 
 - Premier bouton « Écouter le résumé » / « Arrêter la lecture » dans Missions, lit uniquement les faits déjà présentés (état, résultat, points et prochaine action), sans IA ni réseau. La sélection d'une autre mission ou la sortie de l'écran arrête la lecture. Aucun lancement automatique, aucune voix si indisponibilité, le texte reste disponible. Windows System.Speech : commande fixe avec texte fourni sur stdin, pas de dépendance Qt supplémentaire ni frais. Voix française existante. Pas de modification du moteur, de la sécurité ni du volume système.

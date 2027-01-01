@@ -65,7 +65,7 @@ def synthesis(found) -> list[tuple[str, str]]:
             ("Fondations, d'après les noms de fichiers", foundations),
             ("État", git + (", " + plural(found.source_count, "fichier suivi") if found.source_count else "")
              + (", tests présents" if "tests" in found.tags else ", aucun dossier de tests")
-             + (f", lancés avec {', '.join(tools)}" if tools else "")),
+             + (f", outils détectés : {', '.join(tools)} (tests non exécutés)" if tools else "")),
             ("Limites", "\n".join([*(w[:1].upper() + w[1:] for w in found.warnings),
                                    "Lecture technique seulement : le contenu n'a pas été analysé par une IA."]))]
 
