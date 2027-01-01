@@ -619,10 +619,38 @@ def not_run(argv, tool, why):
             'output': f'Non lancé : la commande n’a pas pu être enfermée ({redact_secrets(str(why))}).'}
 
 
-def brief_results(results):
-    """The same results without the rows of dots, nor the bookkeeping of reuse: they teach a reader nothing and cost quota."""
+def _repeated_exception(result):
+    """Summarise only identical, individually observed pytest runtime errors.
+    Never change the stored output, test identities, or verdict."""
+    names = result.get('failed') or ()
+    raw = result.get('output') or ''
+    if (result.get('status') != 'failed' or result.get('code') != 1
+            or len(names) < 2 or len(set(names)) != len(names)
+            or any('::' not in name for name in names)
+            or any(result.get(key) for key in ('droits', 'enceinte', 'incomplet'))
+            or WALL.search(raw)):
+        return None
+    errors = re.findall(r'(?m)^E[ \t]+([^\r\n]+)', raw)
+    if len(errors) != len(names) or len(set(errors)) != 1:
+        return None
+    exception = errors[0].strip()
+    match = re.fullmatch(r'(AttributeError|NameError|TypeError|KeyError|IndexError|ValueError|ZeroDivisionError|NotImplementedError|RuntimeError): .+', exception)
+    if not match:
+        return None
+    locations = re.findall(r'(?m)^([^\r\n]+\.py:\d+):[ \t]*' + re.escape(match.group(1)) + r'[ \t]*\r?$', raw)
+    if len(locations) != len(names) or len(set(locations)) != 1:
+        return None
+    return (f'Meme exception observee dans {len(names)} tests distincts (identifiants conserves).\n'
+            f'{locations[0]}: {exception}\n'
+            'Verifier la declaration et le type reels a cet emplacement avant de modifier. '
+            'Les traces originales restent dans le rapport de tests.')
+
+
+def brief_results(results, *, collapse_repeated=False):
+    """Remove progress dots and redundant bookkeeping; correction may group identical observed errors."""
     return results and [{**{k: v for k, v in r.items() if k not in ('charges', 'preuves', 'empreinte', 'etats_fichiers')},
-                         'output': re.sub(r'(?m)^[.sxXFE]+ *(\[ *\d+%\])?\r?\n', '', r.get('output', ''))} for r in results]
+                         'output': (_repeated_exception(r) if collapse_repeated else None)
+                                   or re.sub(r'(?m)^[.sxXFE]+ *(\[ *\d+%\])?\r?\n', '', r.get('output', ''))} for r in results]
 
 
 def tally(result):
@@ -3215,7 +3243,7 @@ class Orchestrator:
                     effective_schema = _local_creation_schema(create_path) if create_path else _LOCAL_EDITS_SCHEMA
                     sent = _local_write_prompt(sent, create_path=create_path)
                 if getattr(agent, 'local', False):
-                    context_path = create_path or (scope[0] if mode == WRITE and step['kind'] == 'correction'
+                    context_path = create_path or (scope[0] if mode == WRITE
                                                    and len(scope) == 1 and scope[0].endswith('.py') else None)
                     source_refs = (self._framing(run['framing_id'])['payload'].get('sources', ())
                                    if context_path else ())
@@ -5541,7 +5569,7 @@ class Orchestrator:
                       and e['etat'] != 'corrigé' and unmet.intersection(e['criteres_mission'])]
         prompt = FIX_RULES + self._brief(
             payload, demande=self._wish(run), defauts=problems, controle=run['review'], **self._past(run), difference=self._diff(run),
-            tests=brief_results((run['tests'] or {}).get('results')), **({'exigences': linked} if linked else {}))
+            tests=brief_results((run['tests'] or {}).get('results'), collapse_repeated=True), **({'exigences': linked} if linked else {}))
         if stuck := self.stalled(run):
             self.runs.event(run_id, f'Changement d’approche demandé : {stuck}')
             prompt += NEW_APPROACH

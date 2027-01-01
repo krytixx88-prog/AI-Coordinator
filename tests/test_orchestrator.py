@@ -1521,3 +1521,19 @@ def test_automatic_python_keeps_baseline_gate_if_no_complete_environment(world, 
     monkeypatch.setattr(orchestrator, '_holds_distributions', lambda *args: False, raising=False)
     assert orchestrator.python_for(world.root, True) == 'pytest-only.exe'
     assert orchestrator.python_for(world.root, False) == 'unavailable.exe'
+
+
+def test_correction_context_groups_only_proven_identical_exceptions():
+    trace=">    thing.absent\nE   AttributeError: 'tuple' object has no attribute 'absent'\nsrc/model.py:22: AttributeError\n"
+    row={'status':'failed','code':1,'failed':['tests/test_a.py::test_a','tests/test_a.py::test_b'],
+         'output':trace + 'diagnostic '*250 + '\n' +trace}
+    result=orchestrator.brief_results([row],collapse_repeated=True)[0]
+    assert len(result['output'])<len(row['output'])
+    assert "AttributeError: 'tuple' object has no attribute 'absent'" in result['output']
+    assert 'src/model.py:22' in result['output'] and result['failed']==row['failed']
+    assert row['output'].count('AttributeError:')==2
+    mixed={**row,'output':trace+trace.replace('model.py:22','model.py:23')}
+    assert orchestrator.brief_results([mixed],collapse_repeated=True)[0]['output']==mixed['output']
+    incomplete={**row,'output':trace}
+    assert orchestrator.brief_results([incomplete],collapse_repeated=True)[0]['output']==incomplete['output']
+    assert orchestrator.brief_results([row])[0]['output']==row['output']

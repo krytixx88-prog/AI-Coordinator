@@ -146,3 +146,25 @@ def test_approved_type_alias_retains_concrete_value(tmp_path):
     ctx=_creation_python_context(tmp_path,'Use Box and check',create_path='new.py',source_refs=['abcdef1:engine.py'])
     assert 'Box = tuple[tuple[float, float, float], tuple[float, float, float]]' in ctx
     assert 'def check(box: Box) -> bool' in ctx
+
+
+def test_existing_target_seeds_real_dependency_declarations_from_approved_sources(tmp_path):
+    from orchestrator_local import _creation_python_context
+    pkg=tmp_path/'pkg'
+    pkg.mkdir()
+    (pkg/'engine.py').write_text('Box = tuple[tuple[float,float,float], tuple[float,float,float]]\n'
+        'class Port:\n    heading: float\n'
+        'class Step:\n    heading: float\n'
+        'def trace(box: Box, start: Port) -> list[Step]:\n    return []\n', encoding='utf-8')
+    (pkg/'wrapper.py').write_text('from .engine import Box, Port, Step, trace\n'
+        'def wrapper(box: Box, start: Port) -> list[Step]:\n    return trace(box,start)\n', encoding='utf-8')
+    (pkg/'unapproved.py').write_text('class Port:\n    fabricated: str\n', encoding='utf-8')
+    ctx=_creation_python_context(tmp_path,'Correct the direction of the existing wrapper.',create_path='pkg/wrapper.py',
+        source_refs=['abcdef1:pkg/wrapper.py','abcdef1:pkg/engine.py'],limit=2600)
+    assert 'Box = tuple[tuple[float, float, float], tuple[float, float, float]]' in ctx
+    assert 'class Port:' in ctx and 'class Step:' in ctx and 'heading: float' in ctx
+    assert 'def trace(box: Box, start: Port) -> list[Step]' in ctx
+    assert 'fabricated' not in ctx and len(ctx)<=2600
+    restricted=_creation_python_context(tmp_path,'Correct the direction of the existing wrapper.',create_path='pkg/wrapper.py',
+        source_refs=['abcdef1:pkg/wrapper.py'],limit=2600)
+    assert 'Box = tuple' not in restricted and 'class Port:' not in restricted

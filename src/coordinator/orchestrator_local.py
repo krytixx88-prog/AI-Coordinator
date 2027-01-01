@@ -545,6 +545,24 @@ def _approved_creation_context(cwd, prompt, refs, create_path, limit=1800):
             ann = getattr(node, 'annotation', None) or getattr(node, 'returns', None)
             if ann is not None:
                 names.update(x.id for x in ast.walk(ann) if isinstance(x, ast.Name))
+    # For an existing authorised target, the real imports and annotations
+    # supply names even when the user's natural-language goal names no API.
+    # Only use a target present in the already vetted source references.
+    target_types = set()
+    target_name = PureWindowsPath(create_path).as_posix() if create_path else None
+    for path, tree in parsed:
+        if path != target_name:
+            continue
+        used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom):
+                names.update(a.name for a in node.names if (a.asname or a.name) in used)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.add(node.name)
+                for ann in [node.returns, *(a.annotation for a in ast.walk(node.args) if isinstance(a, ast.arg))]:
+                    if ann is not None:
+                        target_types.update(x.id for x in ast.walk(ann) if isinstance(x, ast.Name))
+    names.update(target_types)
     symbols = set(names)
     returned = set()
     selected = []
@@ -574,7 +592,7 @@ def _approved_creation_context(cwd, prompt, refs, create_path, limit=1800):
             if isinstance(node, ast.ClassDef) and node.name in symbols:
                 fields = [ast.unparse(x) for x in node.body if isinstance(x, ast.AnnAssign)]
                 if fields:
-                    selected.append((1 if node.name in returned else 2 if node.name in related else 3, path,
+                    selected.append((1 if node.name in returned or node.name in target_types else 2 if node.name in related else 3, path,
                                      'class ' + node.name + ':\n    ' + '\n    '.join(fields)))
             elif (isinstance(node, ast.Assign) and len(node.targets) == 1
                   and isinstance(node.targets[0], ast.Name) and node.targets[0].id in symbols
