@@ -34,6 +34,8 @@ Constat mesuré : sur trois campagnes de 200 cas (graines 20261222, 7 et 99), 6 
 
 Contrôles tenus hors de la demande : les 6 cas réussissent, aucun cas réussi avant ne devient refusé sur les trois graines ni sur deux graines tirées au moment du contrôle, et aucune valeur de `limite_s` n'a augmenté. La partie documentaire doit pouvoir être livrée sans Claude ni Codex pour que Q-E soit aussi prouvé ici.
 
+Ces contrôles sont automatisés et ont été essayés sur une copie réelle de FICSIT AI. Objectif 1 : une réparation écrite à la main est acceptée, la version de départ et un résultat qui perd des essais sont refusés. Objectif 2 : la version de départ et un moteur qui dépasse son budget sont refusés ; aucune vraie accélération n'a encore été essayée.
+
 ## Déroulement
 
 1. Installer la version qui contient l'enchaînement, relever son commit, vérifier l'isolation lancer Ollama et vérifier qu'OpenCode répond.
@@ -43,7 +45,10 @@ Contrôles tenus hors de la demande : les 6 cas réussissent, aucun cas réussi 
 5. Arrêter Ollama pendant une étape qu'il exécute, puis le relancer (Q-D et Q-F). Incident **provoqué**, à consigner comme tel. Un quota ou une panne réels le remplacent.
 6. Une fois l'objectif cadré, rendre Claude et Codex indisponibles pendant au moins une mission suivante entière, cadrage compris, puis les rétablir (Q-E). Incident **provoqué**, à consigner comme tel.
 7. Lire le relevé, qui n'écrit rien et n'appelle aucune IA : `python qualification/demonstration.py "%LOCALAPPDATA%\AI-Coordinator-GUI"`.
-8. Appliquer les contrôles ci-dessus, compléter les gestes et consigner le tout dans [VALIDATION_V1](VALIDATION_V1.md).
+8. Lire le dernier résultat dans l'application, puis lui appliquer les contrôles ci-dessus, objectif par objectif :
+   `python qualification/controles_demonstration.py <dossier FICSIT AI> <branche du dernier résultat> --objectif 1 --depart <commit relevé à l'étape 2> --python <dossier FICSIT AI>\.venv\Scripts\python.exe`.
+   Ce script travaille sur une copie temporaire, mais y exécute le code livré hors de l'enceinte.
+9. Compléter les gestes et consigner le tout dans [VALIDATION_V1](VALIDATION_V1.md).
 
 Réussite : les neuf critères prouvés sur la même exécution et tous les contrôles satisfaits. Le relevé écrit « à constater » pour Q-H, et pour Q-I si une IA ne donne pas son coût : ces deux lignes se complètent à la main. Un critère manquant laisse la démonstration non réussie ; il n'est pas compensé par les autres.
 

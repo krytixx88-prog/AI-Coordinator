@@ -31,10 +31,11 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from uuid import uuid4
 
-from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, Choice, _free_agent, check_schema,
+from agents import (ADVANCED, COMMAND_SEEN, ECONOMY, NO_TERMINAL, LEVELS, READ, SPEND_SPARINGLY, STANDARD, WRITE, AgentError, _free_agent, check_schema,
                     appel_autorise)
 from coordinator import Store
 from framing import conversation
+from method import plural
 from local_history import active, bring, dials, merge, prefix, record, source
 from reflection import contrainte_cadrage, git, head, niveau_voeu, outside
 import toolbox
@@ -42,6 +43,7 @@ from toolbox import findings
 import fiabilite
 import groupes
 import mxc
+import rapport
 from enclosure import MIRRORS, Enclosure, NoWalls, differences, fingerprint, remove_tree, sweep_mirrors
 
 from ai_coordinator.executor.config import CommandSpec
@@ -5667,16 +5669,12 @@ class Orchestrator:
         states = {'met': 'atteint', 'unmet': 'non atteint', 'unverified': 'non vérifié',
                   'contradictory': 'contradictoire dans le cadrage'}
         review = run['review'] or {}
-        # First what was obtained and what stays open, then the proofs, then how it went (UX1, UX5).
-        first, lines = [f'# {run["title"]}', '', payload['objective'], ''], ['', '## Repères', '',
+        # First what was obtained and what stays open, in plain words (D66), then the proofs, folded (UX1, UX5).
+        lines = ['## Repères', '',
                  f'- Mission : {run_id}', f'- Branche livrée : `{run["branch"]}`',
                  f'- Départ : `{run["base_branch"]}` à `{run["base_sha"][:12]}`',
                  f'- Résultat : `{run["head_sha"][:12]}`',
                  f'- Durée active : {elapsed(run) / 60:.1f} min', f'- Corrections : {run["corrections"]}']
-        if run['spent']:
-            first.append(f'- Dépense supplémentaire constatée : {run["spent"]:.2f} €')
-        if run['spent_unknown']:
-            first.append(f'- Dépense non vérifiable pour : {run["spent_unknown"]}. Vérifiez sur le compte concerné.')
         calls = self.runs.calls(run_id)
         if calls:
             failed = sum(c['outcome'] != 'ok' for c in calls)
@@ -5700,16 +5698,8 @@ class Orchestrator:
         lines += ['', '## Résumés des agents', '']
         for s in steps:
             if s['kind'] in ('development', 'analysis', 'correction') and (s['detail'] or {}).get('text'):
-                lines += [f'### {s["title"]}', '', s['detail']['text'], '']
-        details, lines = lines, first
-        if forced:
-            lines += ['', '**Livré avec réserves, sur décision de l’utilisateur.**']
-        restants = sum(c['status'] != 'met' for c in review.get('criteria', []))
-        bilan = f'{restants} critère(s) sans validation.' if restants else review.get('summary', '')
-        lines += ['', '## Contrôle', '', bilan, '',
-                  'Contrôle indépendant.' if review.get('independent') else
-                  'Contrôle par un autre modèle du même fournisseur : **pas indépendant**.' if review.get('other_model') else
-                  'Contrôle **non indépendant** : même agent que la réalisation, ou aucun changement.', '']
+                lines += [f'### {s["title"]}', '', rapport.neutre(s['detail']['text']), '']
+        details, lines = lines, ['## Contrôle', '', rapport.avis(review), '']
         found = sorted(review.get('issues', []), key=lambda i: i['severity'] != 'blocking')
         if found:
             lines += ['### Points relevés', ''] + [
@@ -5722,7 +5712,7 @@ class Orchestrator:
                 f'- {c["criterion"]} ({label}, {states[c["status"]]} dans la réponse) : {c["evidence"]}'
                 for key, label in (('criteria_unmatched', 'hors cadrage'), ('criteria_duplicates', 'doublon'))
                 for c in review.get(key, [])]
-        lines += ['', '## Tests', '']
+        control, lines = lines, ['## Tests', '']
         checks = {s['kind']: s['detail'] or {} for s in steps if s['kind'] in ('baseline', 'tests')}
         if run['baseline'] is not None:
             baseline = checks.get('baseline', {})
@@ -5768,17 +5758,50 @@ class Orchestrator:
                   + ''.join(f'\n  - {words} : ' + ', '.join(f'`{n}`' for n in r[key])
                             for key, words in KNOWN_FAILURES.items() if r.get(key))
                   for r in results]
-        points = self.reliability(run_id)
+        proofs, lines, points = lines, [], self.reliability(run_id)
         if points:
             words = {fiabilite.CRITICAL: 'Critique', fiabilite.CHECK: 'À lire', fiabilite.CONFIRMED: 'Confirmé'}
-            lines += ['', '## Fiabilité de ce rapport', '', fiabilite.summary(points), ''] + [
+            lines += ['## Fiabilité de ce rapport', '', fiabilite.summary(points), ''] + [
                 f'- **{words[p["niveau"]]}.** {p["constat"]} {p["preuve"]}'
                 for level in words for p in points if p['niveau'] == level]
         if payload.get('method'):
             lines += ['', '## Évolution du référentiel', ''] + [f'- {l}' for l in payload['method']]
-        lines += ['', '<details>', '<summary>Étapes, fichiers et résumés des agents</summary>', '', *details,
-                  '', '</details>']
-        return redact_secrets('\n'.join(lines)) + '\n'
+        first = [f'# {run["title"]}', '']
+        if payload['objective'].strip() != run['title'].strip():
+            first += [rapport.neutre(payload['objective']), '']
+        first += rapport.entete(run, steps, points, files, essais=self._tests_said(run), imprevus=extra, forced=forced,
+                                commandes={r['command']: self.shown_command(run, r) for r in results if r.get('command')})
+        # An analysis delivers its text, not files: it stays open.
+        told_only = [s for s in steps if s['kind'] == 'analysis' and (s['detail'] or {}).get('text')] if not files else []
+        for s in told_only:
+            first += rapport.volet(f'Résultat : {s["title"]}', [rapport.neutre(s['detail']['text'])], ouvert=True)
+        for title, part in (('Contrôle et critères', control), ('Tests, commande par commande', proofs),
+                            ('Fiabilité de ce rapport et référentiel', lines), ('Étapes, fichiers et résumés des agents', details)):
+            if part:
+                first += rapport.volet(title, part)
+        return redact_secrets('\n'.join(first)) + '\n'
+
+    def _tests_said(self, run):
+        """What the project's own tests establish for the delivered version, in one sentence; never more than was recorded."""
+        tests = run['tests'] or {}
+        results = tests.get('results')
+        if tests.get('commit', run['head_sha']) != run['head_sha'] or not isinstance(results, list):
+            return 'aucun résultat enregistré pour cette version.'
+        mine = [r for r in results if not r.get('tool')]
+        if run['head_sha'] == run['base_sha'] and not mine:
+            return 'non relancés, aucun fichier n’a changé.'
+        if not any(launched(r) for r in mine):
+            return 'aucun test du projet n’a été lancé, résultat non testé.'
+        said = [self._verdict(run, r) for r in mine]
+        if any(s.startswith('échec') for s in said):
+            return f'{plural(sum(s.startswith("échec") for s in said), "commande")} en échec sur {len(said)}.'
+        if self._cut(run):
+            return 'vérification incomplète, arrêtée avant la fin.'
+        if all(r['status'] == 'passed' and verification_finished(r) for r in mine):
+            return 'réussis sur la version livrée' + (' (seulement ceux liés aux fichiers modifiés).' if any(r.get('partial') for r in mine) else '.')
+        if all(s in ('réussi', 'aucun échec de plus qu’avant ce travail') for s in said):
+            return 'aucun nouvel échec ; certains tests échouaient déjà avant la mission.'
+        return 'certaines vérifications n’ont pas pu conclure : voir le volet « Tests ».'
 
 
 def _lot_users(cwd, names):

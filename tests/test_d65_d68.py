@@ -376,7 +376,7 @@ def test_d68_changed_source_invalidates_old_chunk_proof(tmp_path):
 
 
 def test_d68_adapter_rejected_schema_keeps_its_own_measure_not_previous_chunk(tmp_path):
-    from agents import Agent, AgentError
+    from agents import Agent
     from reflection import _AgentProvider
     store = coordinator.Store(tmp_path / 'test.db')
     pid = store.add_project('Test', str(tmp_path))

@@ -4,7 +4,7 @@ from agents import AgentError, AgentPool
 from coordinator import Store
 from framing import analyze
 from reflection import reflect
-from test_orchestrator import Scripted, world  # noqa: F401 (fixture)
+from test_orchestrator import Scripted
 
 @pytest.fixture
 def project(tmp_path):
