@@ -448,3 +448,117 @@ def test_tdd_creation_corrected_before_missing_advanced_review(world):
     assert run['tests']['results'][0]['status']=='passed' and not run['review']
     assert 'Tests de la creation toujours en echec' in prompts[-1]
     assert sh(world.root,'rev-parse','HEAD')==before and not (world.root/'new_feature.py').exists()
+
+@pytest.fixture
+def pytest_origin(scenario, monkeypatch, tmp_path):
+    import orchestrator
+    chain, run, makers, git = scenario
+    words = ['pytest', '-q', 'test_calc.py']
+    key = ' '.join(words)
+    stamp = ['pytest.exe', 1, 2, 3, 4, 'Windows', 'mxc']
+    selected = ['test_calc.py::test_two', 'test_calc.py::test_zero']
+    run['root'] = str(tmp_path)
+    run['commands'] = [words]
+    run['tests']['results'] = [dict(command=key, argv=words, status='passed', code=0,
+                                  output='2 passed in 0.02s', empreinte=stamp)]
+    run['baseline'] = [dict(command=key, argv=[*words,'--collect-only'], status='ready',
+                            code=0, collected=2, charges=selected, empreinte=stamp)]
+    (tmp_path/'test_calc.py').write_text('pass')
+    states, attempts, events = [], [], []
+    chain._checkout = lambda _, sha: states.append(sha) or tmp_path
+    chain._require_tool_command = lambda *_: None
+    chain.runs = SimpleNamespace(update_run=lambda _, **kw: run.update(kw),
+                                event=lambda _, msg: events.append(msg))
+    box = SimpleNamespace(mxc=True)
+    from contextlib import nullcontext
+    monkeypatch.setattr(orchestrator, 'Enclosure', lambda *_: nullcontext(box))
+    monkeypatch.setattr(orchestrator, '_print', lambda *_: stamp)
+    result = dict(status='failed', code=1, output='1 failed, 1 passed in 0.02s',
+                  failed=[selected[0]])
+    chain._launch = lambda *a, **k: attempts.append((a[2], k['limit'])) or dict(result)
+    return chain, run, makers, git, result, states, attempts
+
+
+def test_replay_proves_an_actual_small_pytest_regression_without_losing_collection(pytest_origin):
+    chain, run, makers, _, _, states, attempts = pytest_origin
+    payload = {'acceptance':['add fonctionne']}
+    assert not chain._bounded_review_scope(run,payload,makers)
+    assert chain._bounded_review_scope(run,payload,makers,require_origin=False)
+    assert chain._bounded_origin_probe(run, None, None)
+    assert states == ['old','new'] and len(attempts)==1
+    assert run['baseline'][0]['status']=='ready'
+    assert chain._bounded_review_scope(run,payload,makers)
+    before=chain._bounded_review_baseline(run)
+    assert len(before)==2 and before[1]['failed']==['test_calc.py::test_two']
+    assert not chain._bounded_origin_probe(run, None, None)
+    assert len(attempts)==1
+
+
+@pytest.mark.parametrize('bad', ['green','unknown_id','count','skipped','rights','incomplete','uncollected',
+                                'wrong_stamp','wrong_words','partial','asked','conserves','too_many','stale'])
+def test_replay_never_accepts_inconclusive_or_mismatched_results(pytest_origin,bad):
+    chain,run,makers,_,result,states,attempts=pytest_origin
+    before=run['baseline'][0];after=run['tests']['results'][0]
+    if bad=='green': result.update(status='passed',code=0,output='2 passed in 0.02s',failed=[])
+    if bad=='unknown_id':result['failed']=['test_calc.py::unknown']
+    if bad=='count':result['output']='1 failed in 0.02s'
+    if bad=='skipped':result['output']='1 failed, 1 skipped in 0.02s'
+    if bad=='rights':result['droits']=True
+    if bad=='incomplete':result['incomplet']={'manquants':1}
+    if bad=='uncollected':before.pop('charges')
+    if bad=='wrong_stamp':after['empreinte']=['changed']
+    if bad=='wrong_words':after['argv']=['pytest','-q','other.py']
+    if bad=='partial':after['partial']=True
+    if bad=='asked':after['asked']=True
+    if bad=='conserves':after['conserves']={'test_calc.py':'old'}
+    if bad=='too_many':before['collected']=61
+    if bad=='stale':run['tests']['commit']='old'
+    assert not chain._bounded_origin_probe(run,None,None)
+    assert not chain._bounded_review_scope(run,{'acceptance':['add fonctionne']},makers)
+    assert len(chain._bounded_review_baseline(run))==1
+    if attempts:
+        assert states==['old','new']
+        assert not chain._bounded_origin_probe(run,None,None)
+        assert len(attempts)==1
+
+
+def test_new_replay_cannot_be_reused_after_head_changes(pytest_origin):
+    chain,run,makers,_,_,_,_=pytest_origin
+    assert chain._bounded_origin_probe(run,None,None)
+    run['head_sha']=run['tests']['commit']='other'
+    assert not chain._bounded_review_scope(run,{'acceptance':['add fonctionne']},makers)
+
+def test_real_pytest_origin_replayed_in_verification_checkout(world):
+    import sys
+    from test_orchestrator import Scripted, good, sh
+    from orchestrator import Control
+    (world.root/'calc.py').write_text('def add(a,b): return a-b\n',encoding='utf-8')
+    sh(world.root,'add','--','calc.py')
+    sh(world.root,'commit','-m','Reproduire regression')
+    base=sh(world.root,'rev-parse','HEAD')
+    words=[sys.executable,'-m','pytest','-q','test_calc.py']
+    chain, rid=world(Scripted('dev',build=good),commands=(words,))
+    run=world.runs.run(rid)
+    repo=chain._prepare(run)
+    control=Control()
+    before=chain._measure(world.runs.run(rid),control)
+    assert before[0]['status']=='ready' and before[0]['charges']==['test_calc.py::test_add']
+    if any(v is None for v in before[0]['empreinte']):
+        pytest.skip('Incomplete environment fingerprint: replay is intentionally unavailable')
+    good(repo,'')
+    sh(repo,'add','--','calc.py')
+    sh(repo,'commit','-m','Correction sur la copie')
+    head=sh(repo,'rev-parse','HEAD')
+    world.runs.update_run(rid,head_sha=head)
+    chain._test(rid,control)
+    run=world.runs.run(rid)
+    assert run['tests']['results'][0]['status']=='passed'
+    assert chain._bounded_origin_probe(run,control,lambda *_:None)
+    current=world.runs.run(rid)
+    assert current['baseline'][0]['status']=='ready'
+    replay=chain._bounded_review_baseline(current)[-1]
+    assert replay['code']==1 and replay['failed']==['test_calc.py::test_add']
+    assert sh(chain._dir(rid)/'verification','rev-parse','HEAD')==head
+    assert sh(world.root,'rev-parse','HEAD')==base
+    assert 'a-b' in (world.root/'calc.py').read_text(encoding='utf8')
+    assert not chain._bounded_origin_probe(current,control,lambda *_:None)
