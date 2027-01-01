@@ -3,6 +3,7 @@
 ## Consolidation et qualification technique — 1er janvier 2027, 15 h 26
 
 - Candidat code isolé `cd95891b2a690267081247d8179272e8612ff9b8` : 2 711 entrées JUnit : 2 709 réussites, 0 échec, 0 erreur, 2 exclusions attendues (liens symboliques, privilège Win11 absent), 1 888,058 s, sortie 0. Révision exacte cd95891. Le candidat df34067 précédent : 2 707 réussites et 2 exclusions, 1 900,139 s, sortie 0.
+- MXC natif sur le même code cd95891 : 77 réussites, 2 exclusions attendues, zéro échec/erreur, 111,316 s. Moteur existant et profil de qualification distinct ; aucune génération IA ni modification des droits Windows.
 - Autonomie réelle démontrée par étapes sur copies, pas en intégralité : première mission fictive livrée puis suite enclenchée et reprise ; défaut de raccord mural FICSIT corrigé et testé sur copie mais livraison suspendue, aucun contrôle avancé indépendant disponible. **G5 : 0/2.**
 - Rapport compatible anciennes étapes, reprise des parties et de tous les auteurs, preuves de test d’origine, cadrage des exigences manquantes ; détails et limites dans [VALIDATION_V1](docs/VALIDATION_V1.md).
 - Sélection des modèles locaux : 306 tests ciblés réussis, dix modèles Ollama toujours disponibles ; révisions exactes éprouvées prioritaires, lecture simple Qwen3:8b, lecture/écriture courante Qwen2.5-coder:7b, aucun niveau ni contrôle avancé abaissé. Suite Windows finale exacte réussie.
