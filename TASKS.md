@@ -1,5 +1,13 @@
 # Suivi
 
+## Autonomie Q-A à Q-C : reprise après fermeture et accord unique (1er janvier 2027)
+
+- **Reprise (Q-C).** Une mission coupée par la fermeture de l'application, et la file derrière elle, attendaient un clic. Elle repart seule à la réouverture, sans exiger une IA avancée. Une pause demandée, une ancienne pause ou une mission sans reprise automatique ne repart pas. Après trois coupures sans avancer, l'utilisateur décide.
+- **Accord unique (Q-A, Q-B, S1b, G1-CHAIN-01).** Case explicite dans Demande, jamais cochée d'avance, qui nomme les missions suivantes. Chacune est cadrée sur le résultat de la précédente, puis lancée. Arrêt sur question, dépense, réserve ou retrait de l'accord ; une partie nouvelle est dite, jamais lancée. Un cadrage terminé n'est jamais payé deux fois, même après fermeture ; un appel coupé en route est refait. Intégration toujours demandée.
+- **SQLite 3.55.** La liste des missions rendait les résultats de tests sous forme de texte, et l'application échouait à les lire. Corrigé.
+- **Relevé.** `qualification/demonstration.py` lit les bases en lecture seule et dit, critère par critère, ce qui est prouvé. Il marque « simulation » toute exécution sans IA réelle.
+- **Limites.** Agents simulés, aucun appel IA réel, aucune dépense. Une dépense de montant inconnu est signalée sans arrêter la suite. Prochaine étape : [démonstration réelle](docs/DEMONSTRATION_AUTONOMIE.md) sur le PC.
+
 ## Recette réelle — pilotage et autonomie (31 décembre 2026, après-midi)
 
 - Essai utilisateur sur Windows : une analyse sans diff contenait de vrais constats et limites dans son rapport, mais l'interface affichait uniquement « Sans changement » et des résultats techniques préalables. Correction : résultat visible, extrait fidèle et texte complet, lien depuis Structure, préparation du rattachement sans lancement de mission ; contrôle non effectué explicitement distinct des vérifications techniques. Aucun constat non contrôlé transformé automatiquement en acquis.

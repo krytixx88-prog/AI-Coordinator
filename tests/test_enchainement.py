@@ -1,5 +1,6 @@
 """Continuité sans geste : réouverture de l'application et missions suivantes d'un même accord (Q-B, Q-C, G1-CHAIN-01)."""
 
+import sqlite3
 import time
 from pathlib import Path
 
@@ -305,3 +306,38 @@ def test_seules_les_parties_reellement_a_venir_sont_proposees():
                               'regles | ajouter | - | R', 'route | ajouter | plus tard | D', 'route | terminer | M1 | E',
                               'route | ajouter | - | B']}) == ['B', 'C']
     assert suites({}) == []
+
+
+def test_le_releve_de_demonstration_ne_prouve_que_ce_qui_est_enregistre(objectif, tmp_path):
+    from qualification.demonstration import NON, PROUVE, VOIR, releve, texte
+
+    def copie(service):
+        # Le programme lit les deux bases du même dossier, comme dans l'application installée.
+        dossier = tmp_path / 'releve'
+        dossier.mkdir(exist_ok=True)
+        for source, nom in ((service.runs.path, 'missions.db'), (service.store.path, 'coordinator.db')):
+            (dossier / nom).unlink(missing_ok=True)
+            with sqlite3.connect(source) as de, sqlite3.connect(dossier / nom) as vers:
+                de.backup(vers)
+            de.close()
+            vers.close()
+        return dossier
+    chef = Chef()
+    service = objectif(chef, _relecteur())
+    premiere = _accord(service)
+    service._active[premiere][0].join(60)
+    etats = {c: e for c, (e, _) in releve(copie(service))['criteres'].items()}
+    assert etats['Q-A'] == etats['Q-B'] == etats['Q-C'] == NON       # une mission livrée sur trois ne prouve pas l'objectif
+    runs = _suivre(service)
+    trouve = releve(copie(service))
+    etats = {c: e for c, (e, _) in trouve['criteres'].items()}
+    assert etats == {'Q-A': PROUVE, 'Q-B': PROUVE, 'Q-C': NON, 'Q-D': NON, 'Q-E': PROUVE, 'Q-F': NON, 'Q-G': PROUVE, 'Q-H': VOIR, 'Q-I': PROUVE}
+    assert trouve['reel'] is False and 'SIMULATION' in texte(trouve)
+    # Coupure, relais, contrôle par l'auteur et dépense : chacun change son critère, et lui seul.
+    service.runs.event(runs[1]['id'], 'Application rouverte : la mission reprend seule, le travail terminé est conservé.')
+    etape = service.runs.steps(runs[1]['id'])[-1]['id']
+    for agent, issue in (('codex', 'quota'), ('ollama', 'ok')):
+        service.runs.add_call(runs[1]['id'], etape, agent, '', 1, 1.0, 10, None, issue)
+    service.runs.update_run(runs[2]['id'], spent=0.2, review=runs[2]['review'] | {'independent': False})
+    etats = {c: e for c, (e, _) in releve(copie(service))['criteres'].items()}
+    assert (etats['Q-C'], etats['Q-D'], etats['Q-F']) == (PROUVE,) * 3 and (etats['Q-G'], etats['Q-I']) == (NON, NON)
