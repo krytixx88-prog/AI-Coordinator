@@ -310,10 +310,11 @@ class EpisodeStore:
 
     def recall_similar_fixes(self, query_text, *, limit=2):
         import sqlite3
-        tokens = [w for w in re.findall(r'[A-Za-z0-9_]{3,}', str(query_text or ''))][:12]
+        # Free-form French/code text is data, never FTS operators. Keep twelve distinct words.
+        tokens = list(dict.fromkeys(re.findall(r'\w{3,}', str(query_text or '').casefold())))[:12]
         if not tokens:
             return []
-        fts_query = ' OR '.join(dict.fromkeys(tokens))
+        fts_query = ' OR '.join(f'"{token}"' for token in tokens)
         with self._base(10) as db:
             db.row_factory = sqlite3.Row
             rows = db.execute("SELECT e.target_relpath, e.error_signature, e.anti_pattern, e.validated_fix, e.model_id FROM episodes_fts f JOIN validated_episodes e ON e.id = f.rowid WHERE episodes_fts MATCH ? ORDER BY bm25(episodes_fts) LIMIT ?", (fts_query, int(limit))).fetchall()

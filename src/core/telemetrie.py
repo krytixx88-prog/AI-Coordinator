@@ -450,6 +450,7 @@ def experience(folder):
         steps = [s for s in _rows(db, 'SELECT id,run_id,kind,detail FROM steps') if s['run_id'] in runs]
         calls = _rows(db, 'SELECT * FROM calls')
     kinds, works, causes, proven, fixed = {s['id']: s['kind'] for s in steps}, {}, {}, 0, set()
+    seen_causes = set()
     for c in calls:
         if c['step_id'] in kinds:
             works.setdefault((kinds[c['step_id']], c['level'], c['agent'], c['model'] or ''), []).append(c)
@@ -469,11 +470,14 @@ def experience(folder):
         found = (json.loads(s['detail'] or 'null') or {}).get('defauts', []) if s['kind'] == 'correction' else []
         if not found:       # none, or a mission of an earlier version that did not keep them
             continue
-        fixed.add(run['id'])
-        review = json.loads(run['review'] or 'null') or {}
-        proven += run['state'] == 'delivered' and review.get('verdict') == 'approved' and review.get('commit') == run['head_sha']
+        if run['id'] not in fixed:
+            fixed.add(run['id'])
+            proven += _proven(run)
         for cause in {_cause(c) for d in found for c in d['constats']}:
-            causes[cause] = causes.get(cause, 0) + 1      # once per mission: what comes back, not how long the list was
+            key = (run['id'], cause)
+            if key not in seen_causes:
+                seen_causes.add(key)
+                causes[cause] = causes.get(cause, 0) + 1  # once per mission, even across correction steps
     return {'travaux': rows, 'corrections': {'missions': len(runs), 'corrigees': len(fixed), 'eprouvees': proven, 'causes': causes}}
 
 

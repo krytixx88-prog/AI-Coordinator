@@ -1221,3 +1221,18 @@ def test_accepted_costs_refuses_cyclic_or_unknown_framing_lineage(tmp_path):
     for parents in ({'f1': 'p', 'p': 'f1'}, {'f1': 'outside-project'}):
         with pytest.raises(ValueError, match='Filiation'):
             telemetrie.accepted_costs(store.path, [run], framing_parents=parents)
+
+
+def test_experience_counts_each_corrected_mission_and_cause_once(tmp_path):
+    store = RunStore(tmp_path / 'missions.db')
+    key = mission(store, 'f1', state='delivered', review={'verdict': 'approved', 'commit': 'a' * 40})
+    for step in store.steps(key):
+        store.update_step(step['id'], kind='correction', detail={'defauts': [{'constats': [FAIL]}]})
+    assert telemetrie.experience(tmp_path)['corrections'] == {
+        'missions': 1, 'corrigees': 1, 'eprouvees': 1, 'causes': {'tests': 1},
+    }
+    second = mission(store, 'f2', state='delivered', review={'verdict': 'changes', 'commit': 'a' * 40})
+    store.update_step(store.steps(second)[1]['id'], kind='correction', detail={'defauts': [{'constats': [FAIL, 'Crit\u00e8re non atteint : Date']}]})
+    assert telemetrie.experience(tmp_path)['corrections'] == {
+        'missions': 2, 'corrigees': 2, 'eprouvees': 1, 'causes': {'tests': 2, 'crit\u00e8re': 1},
+    }

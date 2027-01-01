@@ -80,3 +80,17 @@ def test_cli(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         local_history._diagnostic()
     assert exc.value.code == 1
+
+
+@pytest.mark.parametrize('operator', ['AND', 'NOT'])
+def test_une_demande_libre_avec_operateur_fts_reste_une_recherche_litterale(tmp_path, operator):
+    store = EpisodeStore(tmp_path / 'episodes.sqlite')
+    store.record_validated_fix('calc.py', 'division', '', 'solution', 'model')
+    assert store.recall_similar_fixes(f'corriger {operator} division')[0]['target_relpath'] == 'calc.py'
+
+
+def test_le_rappel_accepte_les_termes_francais_accentues_et_les_mots_repetes(tmp_path):
+    store = EpisodeStore(tmp_path / 'episodes.sqlite')
+    store.record_validated_fix('auth.py', 's\u00e9curit\u00e9', '', 'solution', 'model')
+    assert store.recall_similar_fixes('s\u00e9curit\u00e9')[0]['target_relpath'] == 'auth.py'
+    assert store.recall_similar_fixes('corriger ' * 14 + 's\u00e9curit\u00e9')[0]['target_relpath'] == 'auth.py'
