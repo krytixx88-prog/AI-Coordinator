@@ -1550,6 +1550,7 @@ def analyze(store, project_id, idea, sources, missing_sources, provider, *, pare
     if partie is not None and payload['lots'] and constats:
         # A previous agreement does not cover an incomplete interpretation of
         # its next part. Preserve the proposed work for explicit revision.
+        payload['questions'].append("Cadrage de la suite incomplet : vérifier la couverture des exigences avant lancement.")
         payload['proposal'] += ["Cadrage de la suite incomplet : vérifier la couverture des exigences.",
                                 *[f"Travail proposé : {lot}" for lot in payload['lots']]]
         payload['lots'] = []

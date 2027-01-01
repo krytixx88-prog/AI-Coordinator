@@ -69,8 +69,9 @@ class ObjectifsMixin:
     def _demande_suite(objectif: dict) -> str:
         """Texte de la mission suivante. Le même accord et le même rang donnent le même texte : il retrouve son cadrage."""
         partie, *ensuite = objectif["reste"]
+        rang = objectif["total"] - len(ensuite)       # une partie jugée déjà réalisée garde son numéro
         return "\n".join(filter(None, (
-            f"{SUITE} (accord {objectif['accord'][:8]}, mission {objectif['rang'] + 1} "
+            f"{SUITE} (accord {objectif['accord'][:8]}, mission {rang} "
             f"sur {objectif['total']}).",
             f"À cadrer maintenant, et seulement cela : {partie}",
             "Les missions précédentes sont déjà dans les fichiers fournis.",
@@ -100,8 +101,8 @@ class ObjectifsMixin:
         if found is None:
             return None
         prior, objectif = found
-        tools["objectif"] = {k: objectif[k] for k in ("accord", "demande", "gratuit", "total")} | {
-            "reste": objectif["reste"][1:], "rang": objectif["rang"] + 1}
+        tools["objectif"] = {k: objectif[k] for k in ("accord", "demande", "gratuit", "total", "deja") if k in objectif} | {
+            "reste": objectif["reste"][1:], "rang": objectif["total"] - len(objectif["reste"]) + 1}
         tools["apres"] = prior["id"]
         return prior
 
@@ -124,6 +125,8 @@ class ObjectifsMixin:
         if not objectif:
             return ""
         place = f"Mission {objectif['rang']} sur {objectif['total']} du même objectif."
+        if objectif.get("deja"):
+            place += " Jugé déjà réalisé au cadrage, donc non lancé : " + " ; ".join(objectif["deja"]) + "."
         if objectif.get("dit"):
             return f"{place} {objectif['dit']}"
         return f"{place} Ensuite, sans nouvelle confirmation : {objectif['reste'][0]}" if self.suite_en_attente(run) else place
@@ -222,8 +225,15 @@ class ObjectifsMixin:
             elif payload["questions"] or payload["missing_sources"] or not payload["acceptance"]:
                 why = "elle attend votre réponse dans Demande : " + (
                     payload["questions"] or payload["missing_sources"] or ["critères d'acceptation absents"])[0][:300]
+            elif not payload["lots"] and any(
+                    note.startswith(('Consolidation locale déterministe', 'Cadrage incomplet', 'Cadrage de la suite incomplet'))
+                    for note in payload.get('assumptions', []) + payload.get('proposal', [])):
+                why = "le cadrage est incomplet, aucune réalisation antérieure n'est prouvée. À relire dans Demande."
             elif not payload["lots"]:
-                why = "le cadrage ne contient aucun travail à réaliser. À vous de relire dans Demande."
+                # Annoncée deux fois, ou faite en chemin : le dire suffit, les autres parties n'ont pas à attendre.
+                self._note_objectif(run_id, f"Partie jugée déjà réalisée, non lancée : {partie}", reste=objectif["reste"][1:],
+                                    deja=[*objectif.get("deja", ()), partie], essais=0, a=0)
+                return
             else:
                 why = ""
             if why:

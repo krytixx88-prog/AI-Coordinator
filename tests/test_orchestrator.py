@@ -1468,6 +1468,8 @@ def test_required_review_unavailable_keeps_provisional_report_without_delivery(w
     report = path.read_text(encoding='utf-8')
     assert 'Rapport provisoire' in report and 'Aucun contrôle final effectué' in report
     assert 'Branche de travail privée (non livrée)' in report and 'Branche livrée' not in report
+    summary = report.split('<details>', 1)[0]
+    assert 'Rapport provisoire' in summary and 'Travail livré' not in summary and 'version livrée' not in summary
     assert 'calc.py' in report
     assert sh(world.root, 'rev-parse', 'HEAD') == before
 

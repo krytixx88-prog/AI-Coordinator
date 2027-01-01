@@ -1,6 +1,5 @@
 """A low-level relay must have an explicit, harmless, tested write scope."""
 import json
-from pathlib import Path
 
 import pytest
 from agents import ADVANCED, ECONOMY, STANDARD, WRITE, AgentError, Choice

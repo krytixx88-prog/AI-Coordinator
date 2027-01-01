@@ -76,17 +76,19 @@ def releve(folder, accord=None):
         folder / 'coordinator.db', f'SELECT framing_id,reason FROM framing_decisions WHERE framing_id IN ({marks})', cadrages)}
     agents = {c['agent'] for c in calls + payes}
     livrees = [r for r in runs if r['state'] == 'delivered']
-    complet = len(livrees) == len(runs) == runs[0]['objectif']['total']
+    deja = list(dict.fromkeys(p for r in runs for p in r['objectif'].get('deja', ())))      # jugées faites au cadrage, jamais lancées
+    complet = len(livrees) == len(runs) == runs[0]['objectif']['total'] - len(deja)
     seules = [r for r in runs[1:] if decisions.get(r['framing_id'], '').startswith('Couvert par votre accord')]
     rouvertes = [e for e in events if e['message'].startswith('Application rouverte')]
     criteres = {}
 
     def dire(cle, etat, preuve):
         criteres[cle] = (etat, preuve)
-    dire('Q-A', PROUVE if complet and len(seules) == len(runs) - 1 else NON,
-         f'{len(runs) - len(seules)} confirmation(s) pour {len(runs)} mission(s) sur {runs[0]["objectif"]["total"]} prévues')
+    dire('Q-A', (VOIR if deja else PROUVE) if complet and len(seules) == len(runs) - 1 else NON,
+         f'{len(runs) - len(seules)} confirmation(s) pour {len(runs)} mission(s) sur {runs[0]["objectif"]["total"]} prévues' +
+         (f' ; jugé déjà réalisé au cadrage, à relire : {", ".join(deja)}' if deja else ''))
     rangs = [r['objectif']['rang'] for r in runs]
-    dire('Q-B', PROUVE if len(runs) > 1 and rangs == list(range(1, len(runs) + 1)) else NON,
+    dire('Q-B', PROUVE if len(runs) > 1 and rangs[0] == 1 and rangs == sorted(set(rangs)) else NON,
          ' ; '.join(f'{n}. {r["title"]} ({sum(s["run_id"] == r["id"] for s in steps)} étape(s))' for n, r in zip(rangs, runs)))
     dire('Q-C', PROUVE if seules and rouvertes else NON,
          f'{len(seules)} départ(s) sans geste, {len(rouvertes)} reprise(s) après réouverture')
@@ -105,7 +107,9 @@ def releve(folder, accord=None):
     dire('Q-F', PROUVE if touchees or corriges else NON, f'{len(incidents)} incident(s) au journal, {corriges} correction(s), '
          f'{len(touchees)} mission(s) touchée(s) puis livrée(s)')
     manques = [f'{r["title"]} : {m}' for r in runs if (m := _controle(r))]
-    dire('Q-G', NON if manques else PROUVE, ' ; '.join(manques) or 'tests et contrôle indépendant réussis sur chaque version livrée')
+    dire('Q-G', NON if manques else VOIR if deja else PROUVE,
+         ' ; '.join(manques) or ('parties non lancées, sans preuve de contrôle : ' + ', '.join(deja)
+                                 if deja else 'tests et contrôle indépendant réussis sur chaque version livrée'))
     gestes = [e for e in events if GESTE.search(e['message'])]
     dire('Q-H', VOIR, f'{len(gestes)} geste(s) au journal. Les autres gestes se notent à la main, avec leur raison')
     depense = sum(r['spent'] or 0 for r in runs) + sum(c.get('cost') or 0 for c in payes)

@@ -1,5 +1,4 @@
 """Parcours Projet dans la vraie fenêtre Qt ; états de mission simulés, sans appel IA."""
-from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("PySide6")

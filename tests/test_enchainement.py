@@ -267,6 +267,39 @@ def test_l_enchainement_rend_la_main(objectif, cause):
     assert not service.suite_en_attente(service.runs.run(premiere))
 
 
+def _bases(service, tmp_path):
+    # Le programme lit les deux bases du même dossier, comme dans l'application installée.
+    dossier = tmp_path / 'releve'
+    dossier.mkdir(exist_ok=True)
+    for source, nom in ((service.runs.path, 'missions.db'), (service.store.path, 'coordinator.db')):
+        (dossier / nom).unlink(missing_ok=True)
+        with sqlite3.connect(source) as de, sqlite3.connect(dossier / nom) as vers:
+            de.backup(vers)
+        de.close()
+        vers.close()
+    return dossier
+
+
+@pytest.mark.parametrize('deja', ['x', 'y'])
+def test_une_partie_deja_realisee_est_dite_sans_arreter_les_autres(objectif, deja, tmp_path):
+    from qualification.demonstration import PROUVE, VOIR, releve
+
+    chef = Chef(**{deja: {'lots': []}})
+    service = objectif(chef, _relecteur())
+    _accord(service)
+    runs = _suivre(service)
+    partie, rang = (PARTIES[0], 3) if deja == 'x' else (PARTIES[1], 2)
+    assert [r['state'] for r in runs] == ['delivered'] * 2 and chef.calls.count('frame') == 3
+    assert runs[1]['tools']['objectif']['rang'] == rang           # chaque partie garde le numéro annoncé
+    dernier = service.runs.run(runs[1]['id'])
+    assert f'Jugé déjà réalisé au cadrage, donc non lancé : {partie}' in service.dit_objectif(dernier)
+    assert not service.suite_en_attente(dernier)
+    criteres = releve(_bases(service, tmp_path))['criteres']
+    assert criteres['Q-A'][0] == criteres['Q-G'][0] == VOIR and criteres['Q-B'][0] == PROUVE
+    assert f'à relire : {partie}' in criteres['Q-A'][1] and partie in criteres['Q-G'][1]
+    assert any(partie in e['message'] and 'non lancée' in e['message'] for r in runs for e in service.runs.events(r['id']))
+
+
 def test_une_partie_nouvelle_est_dite_mais_jamais_lancee(objectif):
     chef = Chef(y={'method': ['route | ajouter | - | Reste à faire : Réécrire tout le projet']})
     service = objectif(chef, _relecteur())
@@ -310,26 +343,14 @@ def test_seules_les_parties_reellement_a_venir_sont_proposees():
 
 def test_le_releve_de_demonstration_ne_prouve_que_ce_qui_est_enregistre(objectif, tmp_path):
     from qualification.demonstration import NON, PROUVE, VOIR, releve, texte
-
-    def copie(service):
-        # Le programme lit les deux bases du même dossier, comme dans l'application installée.
-        dossier = tmp_path / 'releve'
-        dossier.mkdir(exist_ok=True)
-        for source, nom in ((service.runs.path, 'missions.db'), (service.store.path, 'coordinator.db')):
-            (dossier / nom).unlink(missing_ok=True)
-            with sqlite3.connect(source) as de, sqlite3.connect(dossier / nom) as vers:
-                de.backup(vers)
-            de.close()
-            vers.close()
-        return dossier
     chef = Chef()
     service = objectif(chef, _relecteur())
     premiere = _accord(service)
     service._active[premiere][0].join(60)
-    etats = {c: e for c, (e, _) in releve(copie(service))['criteres'].items()}
+    etats = {c: e for c, (e, _) in releve(_bases(service, tmp_path))['criteres'].items()}
     assert etats['Q-A'] == etats['Q-B'] == etats['Q-C'] == NON       # une mission livrée sur trois ne prouve pas l'objectif
     runs = _suivre(service)
-    trouve = releve(copie(service))
+    trouve = releve(_bases(service, tmp_path))
     etats = {c: e for c, (e, _) in trouve['criteres'].items()}
     assert etats == {'Q-A': PROUVE, 'Q-B': PROUVE, 'Q-C': NON, 'Q-D': NON, 'Q-E': PROUVE, 'Q-F': NON, 'Q-G': PROUVE, 'Q-H': VOIR, 'Q-I': PROUVE}
     assert trouve['reel'] is False and 'SIMULATION' in texte(trouve)
@@ -339,7 +360,7 @@ def test_le_releve_de_demonstration_ne_prouve_que_ce_qui_est_enregistre(objectif
     for agent, issue in (('codex', 'quota'), ('ollama', 'ok')):
         service.runs.add_call(runs[1]['id'], etape, agent, '', 1, 1.0, 10, None, issue)
     service.runs.update_run(runs[2]['id'], spent=0.2, review=runs[2]['review'] | {'independent': False})
-    etats = {c: e for c, (e, _) in releve(copie(service))['criteres'].items()}
+    etats = {c: e for c, (e, _) in releve(_bases(service, tmp_path))['criteres'].items()}
     assert (etats['Q-C'], etats['Q-D'], etats['Q-F']) == (PROUVE,) * 3 and (etats['Q-G'], etats['Q-I']) == (NON, NON)
 
 
@@ -393,3 +414,14 @@ def test_une_couverture_absente_n_autorise_pas_la_suite_seule(objectif):
     assert len(_suivre(service, 4)) == 1
     assert 'cadrage' in service.dit_objectif(service.runs.run(premiere)).lower()
     assert service.store.framings(service.projet)[-1]['decision'] is None
+
+
+def test_une_synthese_partielle_sans_lot_n_est_pas_declaree_realisee(objectif):
+    chef = Chef(x={'lots': [], 'assumptions': ['Consolidation locale déterministe après découpage : synthèse inutilisable.']})
+    service = objectif(chef, _relecteur())
+    premiere = _accord(service)
+    assert len(_suivre(service, 4)) == 1
+    run = service.runs.run(premiere)
+    assert 'cadrage est incomplet' in service.dit_objectif(run)
+    assert not run['tools']['objectif'].get('deja')
+    assert run['tools']['objectif']['reste'] == PARTIES
