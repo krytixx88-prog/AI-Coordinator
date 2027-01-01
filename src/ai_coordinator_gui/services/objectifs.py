@@ -107,10 +107,17 @@ class ObjectifsMixin:
         return prior
 
     def _note_objectif(self, run_id: str, dit: str, *, journal: bool = True, **change) -> None:
-        tools = dict(self.runs.run(run_id)["tools"] or {})
-        tools["objectif"] = {**tools["objectif"], "dit": dit, **change}
-        self.runs.update_run(run_id, tools=tools)
-        if journal:
+        """Un enchaînement terminé ou retiré le reste : ce qui s'écrit après lui, depuis un autre fil, ne change plus rien."""
+        ecrit = []
+
+        def noter(tools: dict) -> dict:
+            objectif = tools["objectif"]
+            if objectif.get("fin") and not change.get("fin"):
+                return tools
+            ecrit.append(True)
+            return tools | {"objectif": {**objectif, "dit": dit, **change}}
+        self.runs.update_run(run_id, outils=noter)
+        if journal and ecrit:
             self.runs.event(run_id, dit)
 
     # ------------------------------------------------------ à l'écran
@@ -249,7 +256,7 @@ class ObjectifsMixin:
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
             return self._reessayer(run_id, str(exc) or type(exc).__name__, None, False)
         neuves = [s for s in suites(payload) if s not in objectif["reste"]]
-        self._note_objectif(run_id, f"Mission suivante lancée seule : {partie}")
+        self._note_objectif(run_id, f"Mission suivante lancée seule : {partie}", fin=True)
         if neuves:
             self.runs.event(suivie, "Hors de votre accord, proposé mais jamais lancé seul : " + " ; ".join(neuves)[:900])
 

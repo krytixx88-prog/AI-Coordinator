@@ -976,6 +976,9 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         existing = self.runs.run_for_framing(framing_id)
         if existing:
             return existing["id"]
+        retire = "L'enchaînement a été arrêté : cette mission ne part pas."
+        if accord and self._objectif_repris(project_id, framing_id) is None:
+            raise ValueError(retire)
         self._check_tool_commands(project_id, parsed)
         from toolbox import mission_tools
 
@@ -1001,6 +1004,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             tools["sans_preuve"] = True   # dit à l'écran avant la confirmation : la mission ne s'arrête pas pour le redire
         tools["commandes_personnelles"] = personnelle = self._personnelle(project_id, root, parsed, suggestion)
         suite = self._poursuivre(project_id, framing_id, tools)
+        if accord and suite is None:      # retiré pendant la préparation
+            raise ValueError(retire)
         if enchainer:
             self._accorder(next(f for f in self.store.framings(project_id) if f["id"] == framing_id), tools)
         run_id = self.engine.create(framing_id, root, parsed, tools)
