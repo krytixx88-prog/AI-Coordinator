@@ -681,9 +681,28 @@ class OllamaAgent(Agent):
 
                 text = redact_secrets(path.read_text(encoding='utf-8', errors='replace'))
 
-                text = text[:3000]
+                header = f'### {path.relative_to(root).as_posix()}\n'
+                if path.suffix.lower() == '.py' and path in candidates[:len(mentioned)] and mentioned:
+                    # For small explicitly named Python files, exact source is more
+                    # useful than a silent prefix that may omit the function end.
+                    available = min(6000, max(0, limit_chars - used - len(header)))
+                    if len(text) > available:
+                        marker = '\n[Extrait intermediaire omis ; ne pas inventer les lignes manquantes.]\n'
+                        remaining = available - len(marker)
+                        if remaining < 120:
+                            continue
+                        front = text[:remaining // 2]
+                        tail = text[-(remaining - len(front)):]
+                        # Trim to full lines where possible, to keep SEARCH exact.
+                        if '\n' in front:
+                            front = front.rsplit('\n', 1)[0]
+                        if '\n' in tail:
+                            tail = tail.split('\n', 1)[1]
+                        text = front + marker + tail
+                else:
+                    text = text[:3000]
 
-                block = f'### {path.relative_to(root).as_posix()}\n{text}'
+                block = header + text
                 # The actual bytes can be embedded as a source string in a JSON brief.
                 if text and (block in prompt or json.dumps(text, ensure_ascii=False)[1:-1] in prompt):
                     continue

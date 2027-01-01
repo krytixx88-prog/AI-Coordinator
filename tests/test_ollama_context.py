@@ -1037,3 +1037,13 @@ def test_founding_document_classifier_names_exact_required_root_keys():
         for key in exigences.SCHEMA['required']:
             assert f'"{key}"' in rules
     assert exigences.SCHEMA['additionalProperties'] is False
+
+def test_ollama_python_context_keeps_complete_small_explicit_file_or_marked_tail(tmp_path):
+    source = "def first():\n    return 'FIRST'\n" + "    # explanation of routing\n" * 140 + "def end():\n    return 'ENDPOINT_CHECK'\n"
+    (tmp_path/'route.py').write_text(source, encoding='utf-8')
+    full=OllamaAgent._bounded_context(tmp_path,'Corrige route.py.',limit_chars=6500)
+    assert source in full
+    shortened=OllamaAgent._bounded_context(tmp_path,'Corrige route.py.',limit_chars=3000)
+    assert 'FIRST' in shortened and 'ENDPOINT_CHECK' in shortened
+    assert '[Extrait intermediaire omis' in shortened
+    assert len(shortened)<=3100

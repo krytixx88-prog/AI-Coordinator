@@ -3269,7 +3269,12 @@ class Orchestrator:
                 if mode == WRITE and getattr(agent, 'local', False):
                     if create_path:
                         _validate_local_creation(result.text, create_path)
-                    if patched := _apply_local_search_replace(cwd, result.text, allowed_paths=scope if used_local_fb or create_path else None):
+                    patch_diagnostics = []
+                    patched = _apply_local_search_replace(cwd, result.text, allowed_paths=scope if used_local_fb or create_path else None,
+                                                          diagnostics=patch_diagnostics)
+                    if not patched and patch_diagnostics:
+                        raise AgentError('invalid', 'Patch local refuse : ' + '; '.join(patch_diagnostics[:3]))
+                    if patched:
                         self.runs.event(run_id, f'Patch local appliqué par {name} sur : {", ".join(patched)[:300]}')
                 if mode == WRITE and not getattr(agent, 'local', False) and (gone := remove_asked(cwd, result.text)):
                     self.runs.event(run_id, f'Supprimés de la copie à la demande de {name} : {", ".join(gone)[:300]}')

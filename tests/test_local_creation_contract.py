@@ -168,3 +168,16 @@ def test_existing_target_seeds_real_dependency_declarations_from_approved_source
     restricted=_creation_python_context(tmp_path,'Correct the direction of the existing wrapper.',create_path='pkg/wrapper.py',
         source_refs=['abcdef1:pkg/wrapper.py'],limit=2600)
     assert 'Box = tuple' not in restricted and 'class Port:' not in restricted
+
+
+def test_local_patch_diagnostic_reports_exact_search_mismatch_without_writing(tmp_path):
+    import json
+    from orchestrator_local import _apply_local_search_replace
+    target=tmp_path/'target.py'
+    target.write_text('def f():\n    return 1\n',encoding='utf-8')
+    original=target.read_bytes()
+    text=json.dumps({'edits':[{'file':'target.py','search':'    return 2','replace':'    return 3'}],'creates':[],'no_changes':False})
+    diagnostics=[]
+    assert _apply_local_search_replace(tmp_path,text,allowed_paths=['target.py'],diagnostics=diagnostics)==[]
+    assert diagnostics and 'target.py' in diagnostics[0] and 'introuvable' in diagnostics[0]
+    assert target.read_bytes()==original

@@ -171,7 +171,7 @@ def _local_edit_data(text):
     return no_changes, edits, creates
 
 
-def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[str]:
+def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None, diagnostics=None) -> list[str]:
     """Deterministically apply SEARCH/REPLACE blocks or JSON edits returned by a local model inside cwd."""
     if not text:
         return []
@@ -223,12 +223,17 @@ def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[s
         search = search_blk.replace("\r\n", "\n")
         replacement = replace_blk.replace("\r\n", "\n")
         if content.count(search) > 1:
+            if diagnostics is not None:
+                diagnostics.append(f'SEARCH ambigu dans {path.as_posix()} : plusieurs occurrences, aucun changement.')
             return []
         updated = (content.replace(search, replacement, 1) if search in content
                    else _normalized_line_replace(content, search, replacement, python=target.suffix.lower() == ".py"))
         if updated is None and target.suffix.lower() == ".py":
             updated = _flattened_python_return_replace(content, search, replacement)
         if updated is None or updated == content:
+            if diagnostics is not None:
+                reason = 'SEARCH introuvable exactement ou par les normalisations autorisees' if updated is None else 'SEARCH et REPLACE sans changement effectif'
+                diagnostics.append(f'{path.as_posix()} : {reason}. Relire le code reel et proposer un bloc unique exact.')
             return []
         pending[target] = updated
 
@@ -265,7 +270,9 @@ def _apply_local_search_replace(cwd, text: str, *, allowed_paths=None) -> list[s
         if target.suffix.lower() == ".py":
             try:
                 ast.parse(updated)
-            except SyntaxError:
+            except SyntaxError as exc:
+                if diagnostics is not None:
+                    diagnostics.append(f'{names[target]} : syntaxe Python invalide ligne {exc.lineno}, aucun fichier modifie.')
                 return []
         raw = originals[target]
         if raw is not None and b"\r\n" in raw:
