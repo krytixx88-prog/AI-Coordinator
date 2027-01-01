@@ -434,7 +434,7 @@ class QualityView(QWidget):
         self._test_editor_source = text
 
     def _show_tests(self) -> None:
-        from health import check_finding, FINE, CRITICAL, UNKNOWN
+        from health import check_finding, FINE, CRITICAL, UNKNOWN, STALE
 
         service, project = self._vm.coordination, self._snapshot.project if self._snapshot else None
         shown = service is not None and project is not None and bool(project.root_path)
@@ -448,7 +448,7 @@ class QualityView(QWidget):
         self._update_test_editor(checks["commands"] if known else "")
         self.tests_edit.setPlaceholderText("Commande de tests, par exemple : python -m pytest -q")
         self.tests_state.setText(
-            "Le coordinateur les lance dans les missions, sous réserve des autorisations des outils concernés." if checks["approved"] and known else
+            "Ces commandes sont lancées dans les missions. Un outil peut demander votre accord." if checks["approved"] and known else
             "Reconnus dans le projet. Le coordinateur les lancera dans les missions que vous confirmez." if known else
             "Aucun test reconnu. Une mission lancera ceux qu'elle aura créés.")
         measure = checks["measure"]
@@ -457,9 +457,20 @@ class QualityView(QWidget):
         if finding["etat"] == UNKNOWN:
             text = "Aucun résultat mesuré ici."
         else:
-            status = {FINE: "réussi", CRITICAL: "échec constaté"}.get(finding["etat"], "à vérifier")
-            prefix = "Résultat précédent" if running_here else "Dernier résultat"
-            text = f"{prefix} : {status} — {finding['texte']}."
+            if finding["etat"] in (FINE, CRITICAL):
+                status = "réussi" if finding["etat"] == FINE else "échec constaté"
+                prefix = "Résultat précédent" if running_here else "Résultat actuel"
+                text = f"{prefix} : {status} — {finding['texte']}."
+            else:
+                reason = str(finding["texte"]).split(" · ")[0]
+                if reason.startswith("Dernière mesure avec un autre jeu"):
+                    reason = "les commandes ont changé depuis la dernière mesure"
+                elif reason.startswith("Dernière mesure sur"):
+                    reason = "la dernière mesure ne correspond pas à l'état actuel"
+                text = f"Non vérifié actuellement : {reason[:1].lower() + reason[1:]}."
+                text += " Vérification en cours." if running_here else " Lancez les vérifications."
+                if finding["etat"] == STALE:
+                    text += " Ancien résultat dans les détails."
             if isinstance(measure, dict) and type(measure.get("at")) in (int, float):
                 try:
                     text += " Mesuré le " + time.strftime("%d/%m/%Y à %H:%M", time.localtime(measure["at"])) + "."
@@ -471,12 +482,12 @@ class QualityView(QWidget):
                 text += " La vérification en cours est distincte."
         self.tests_result.setText(text)
         self._show_details(measure, service.tests_de_mission(project.coordination_id), checks["current"],
-                           checks.get("commands_match"))
+                           checks.get("commands_match"), finding["etat"] != STALE and checks.get("commands_match") is not None and checks.get("scope_match", True) is not None)
         self._refresh_test_controls()
         self._tick()
 
     def _show_details(self, measure: dict | None, mission: dict | None, current: bool,
-                      commands_match: bool | None = None) -> None:
+                      commands_match: bool | None = None, applies: bool = True) -> None:
         """Same proof rule as Projet and Santé; distinguish a mission's branch."""
         from health import measurement_scope_complete
         from orchestrator import tally, verification_finished, _outcome
@@ -485,6 +496,8 @@ class QualityView(QWidget):
         ici = "Version actuelle du projet" if current else "Version précédente ou non établie du projet"
         if current and commands_match is False:
             ici += " · autre jeu de commandes"
+        if not applies:
+            ici = "Ancien résultat (ne correspond plus à l'état actuel)"
         for title, source in ((ici, measure), ("Dernière mission", mission)):
             if not isinstance(source, dict) or not isinstance(source.get("results"), list) or not source["results"]:
                 continue
@@ -499,7 +512,9 @@ class QualityView(QWidget):
             for result in rows:
                 said, left_out, why = tally(result)
                 if scope_complete and verification_finished(result):
-                    state, tone = ("Réussi", "status_ok") if result["status"] == "passed" else ("Échec", "status_alert")
+                    old = source is measure and not applies
+                    state, tone = (("Réussi", "status_ok") if result["status"] == "passed" else ("Échec", "status_alert")) if not old else (
+                        ("Réussi" if result["status"] == "passed" else "Échec") + " (ancienne mesure)", "text_secondary")
                 else:
                     state, tone = "Vérification non établie", "status_wait"
                     detail = _outcome(result) if result.get("status") is not None else "résultat absent"

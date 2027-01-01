@@ -1331,7 +1331,7 @@ class CoordinationGuiTests(unittest.TestCase):
         self.assertIn("En cours depuis", quality.tests_live.text())
         self.assertIn("Résultat précédent : réussi", quality.tests_result.text())
         self.attendre(lambda: not quality._tests.busy() and not self.win._read_runner.busy())
-        self.assertIn("Dernier résultat", quality.tests_result.text())
+        self.assertIn("Résultat actuel", quality.tests_result.text())
 
     def test_une_lecture_ne_recree_pas_les_fichiers_des_bases(self) -> None:
         service = self.vm.coordination

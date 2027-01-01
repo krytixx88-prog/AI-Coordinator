@@ -60,8 +60,11 @@ def test_quality_and_project_share_the_same_truth(desk, data, verdict, label):
     page.show()
     app.processEvents()
     assert check_finding(stored["A"])["etat"] == verdict
-    assert f"Dernier résultat : {label}" in page.tests_result.text()
-    assert check_finding(stored["A"])["texte"] in page.tests_result.text()
+    if verdict in (FINE, CRITICAL):
+        assert f"Résultat actuel : {label}" in page.tests_result.text()
+        assert check_finding(stored["A"])["texte"] in page.tests_result.text()
+    else:
+        assert page.tests_result.text().startswith("Non vérifié actuellement")
     if verdict == PARTIAL and data["results"]:
         detail = "\n".join(w.text() for w in page.tests_details.body_widget.findChildren(QLabel))
         assert "Vérification non établie" in detail
@@ -84,8 +87,11 @@ def test_changed_commands_are_not_proved_by_an_old_measure(desk):
     page.set_project_state(snapshot("A"), ())
     page.show()
     app.processEvents()
-    assert "autre jeu de commandes" in page.tests_result.text()
-    assert not page.tests_result.text().startswith("Dernier résultat : réussi")
+    assert page.tests_result.text().startswith("Non vérifié actuellement : les commandes ont changé")
+    labels = [w.text() for w in page.tests_details.body_widget.findChildren(QLabel)]
+    assert any("Ancien résultat" in t for t in labels)
+    assert any("(ancienne mesure)" in t for t in labels)
+    assert not any(t.startswith("Échec") and "ancienne" not in t for t in labels)
     # Old records without exact argv remain historical, not today's proof.
     actual.pop("requested_commands")
     actual["results"] = [{"command": "pytest test_b.py", "status": "passed"}]
