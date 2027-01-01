@@ -453,6 +453,7 @@ class ScopingView(QWidget):
         busy = self._runner.busy()
         poser_etat(self.bandeau, "danger" if erreur else "running" if busy else "neutral")
         self.annuler_btn.setVisible(busy)
+        self.annuler_btn.setEnabled(not self._annulee)      # l'annulation demandée ne se redemande pas
         self.bandeau.setVisible(bool(activite or erreur))
 
     def _situer(self) -> None:
@@ -524,7 +525,7 @@ class ScopingView(QWidget):
     def _afficher(self) -> None:
         self.technique.setParent(self)  # l'ancien contenu est détruit, pas ces champs
         self.technique.hide()
-        self._boutons_choix, self._notes, self._cadres = {}, {}, {}
+        self._boutons_choix, self._notes, self._cadres, self._choix = {}, {}, {}, {}
         self._statut = self._details = None
         body = QWidget()
         column = QVBoxLayout(body)
@@ -1262,7 +1263,7 @@ class ScopingView(QWidget):
             self._signaler(activite="Annulation…")
             return
         text = self.idee_edit.toPlainText().strip()
-        if not text and self._choix and self._dernier["decision"] in (None, "correction"):
+        if not text and self._choix and self._reponse():
             from decisions import state
 
             waiting, revise = state(self._dernier["payload"], self._choix)
@@ -1414,8 +1415,11 @@ class ScopingView(QWidget):
 
     def _tick(self) -> None:
         fait_ = self._vm.coordination.activite_reflexion if self._suivre else ""
-        self._signaler(activite=f"{self._activity}… {self._debut // 60}:{self._debut % 60:02d}",
-                       detail=f"En ce moment : {fait_[:1].lower() + fait_[1:]}." if fait_ else "", suite=self._suite)
+        if self._annulee:      # le chronomètre ne doit pas effacer la confirmation de l'annulation
+            self._signaler(activite="Annulation…")
+        else:
+            self._signaler(activite=f"{self._activity}… {self._debut // 60}:{self._debut % 60:02d}",
+                           detail=f"En ce moment : {fait_[:1].lower() + fait_[1:]}." if fait_ else "", suite=self._suite)
         self._debut += 1
         self.demande_changed.emit()
 
