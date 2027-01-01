@@ -1,4 +1,4 @@
-name: Diagnostic S4 (temporaire)
+name: Diagnostic S4 bis (temporaire)
 on:
   push:
     branches: [claude/project-thread-b2rrwx]
@@ -7,7 +7,8 @@ permissions:
   contents: read
 jobs:
   diag:
-    runs-on: windows-11-arm
+    strategy: {matrix: {i: [windows-11-arm, windows-2022]}}
+    runs-on: ${{ matrix.i }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
