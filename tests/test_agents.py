@@ -373,6 +373,48 @@ def test_ollama_discovery_remains_ready_when_catalogue_default_is_missing(monkey
     assert not agent.using('qwen2.5-coder:7b').status().ready
 
 
+def _local_inventory(monkeypatch, digests):
+    import io
+    from types import SimpleNamespace
+    import urllib.request
+    body = json.dumps({'models': [{'name': name, 'digest': digest} for name, digest in digests.items()]}).encode()
+    monkeypatch.setattr(urllib.request, 'build_opener', lambda *_: SimpleNamespace(
+        open=lambda *a, **k: io.BytesIO(body)))
+
+
+def test_local_discovery_prefers_current_proven_model_not_alphabetical_custom_model(monkeypatch, tmp_path):
+    monkeypatch.delenv('AI_COORDINATOR_MODEL', raising=False)
+    a = OllamaAgent()
+    writer = 'qwen3.5:9b'
+    custom = 'ficsit-agent-9b:latest'
+    simple = 'qwen3:8b'
+    _local_inventory(monkeypatch, {writer: a.BOUNDED_REVIEW_DIGESTS[writer], custom: 'unverified', simple: 'catalogue'})
+    pool = AgentPool(tmp_path / 'agents.json', [a]); pool.set_enabled('ollama', True)
+    assert {m.model for _, m in a.variants(ECONOMY)} == {writer, custom, simple}
+    for write in (False, True):
+        c = pool.select(level=agents.STANDARD, write=write, strict_level=True)
+        assert c.agent.model == writer and c.level == agents.STANDARD
+    assert pool.select(level=ECONOMY, strict_level=True).agent.model == simple
+    assert pool.select(level=ECONOMY, write=True, strict_level=True).agent.model == writer
+    assert pool.select(level=agents.STANDARD, write=True, exclude=(f'ollama/{writer}',), strict_level=True).agent.model == custom
+    for i in range(pool.STREAK):
+        pool.record(f'ollama/{writer}', write=True, error=AgentError('invalid','format'), attempt=('r',8,i+1))
+    assert pool.select(level=agents.STANDARD, write=True, strict_level=True).agent.model == custom
+
+
+def test_local_discovery_does_not_prefer_a_changed_model_revision(monkeypatch, tmp_path):
+    monkeypatch.delenv('AI_COORDINATOR_MODEL', raising=False)
+    a = OllamaAgent()
+    writer = 'qwen3.5:9b'
+    custom = 'ficsit-agent-9b:latest'
+    _local_inventory(monkeypatch, {writer: a.BOUNDED_REVIEW_DIGESTS[writer], custom: 'unknown'})
+    pool = AgentPool(tmp_path / 'agents.json', [a]); pool.set_enabled('ollama', True)
+    assert pool.select(level=agents.STANDARD, write=True, strict_level=True).agent.model == writer
+    _local_inventory(monkeypatch, {writer: 'changed-revision', custom: 'unknown'})
+    c = pool.select(level=agents.STANDARD, write=True, strict_level=True)
+    assert c.agent.model == custom
+
+
 @pytest.mark.parametrize('message,headers,kind', [
     ('AI provider refused the request (HTTP 429)', {'retry_after': '30'}, 'quota'),
     ('AI provider refused the request (HTTP 404)', {}, 'unavailable'),

@@ -81,6 +81,7 @@ class OllamaAgent(Agent):
             self.can_write = not self._catalogue_read_only(self.model)
 
         self._discover_models = bool(self.models)
+        self._offered_digests = {}
 
 
 
@@ -529,11 +530,8 @@ class OllamaAgent(Agent):
     def verified_bounded_writers(self, writers):
         # Exact local revisions only. The caller must not infer advanced review
         # competence from the basic-stage qualification of the writers.
-        import urllib.request
         try:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
-                installed = {m.get('name'): m.get('digest') for m in json.load(answer).get('models', [])}
+            installed = self._inventory()
         except (OSError, ValueError, TypeError, AttributeError):
             return {}
         known = {name: digest for name, digest in self.BOUNDED_REVIEW_DIGESTS.items()
@@ -562,17 +560,39 @@ class OllamaAgent(Agent):
         return next((self.using(name) for name, digest in known.items()
                      if digest not in used and digest in self.BOUNDED_REVIEW_CONTROL_DIGESTS), None)
 
-    def offers(self):
-
+    @staticmethod
+    def _inventory():
         import urllib.request
-
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
         with opener.open('http://127.0.0.1:11434/api/tags', timeout=3) as answer:
+            body = json.load(answer)
+        if not isinstance(body, dict) or not isinstance(rows := body.get('models'), list):
+            raise ValueError('Inventaire Ollama invalide')
+        found = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name, digest = row.get('name'), row.get('digest')
+            if isinstance(name, str) and name:
+                # Ambiguous entries can be listed but do not establish an exact revision.
+                found[name] = digest if name not in found or found[name] == digest else None
+        return found
 
-            return sorted({m.get('name') for m in json.load(answer).get('models', [])
+    def offers(self):
+        # Refresh the evidence in the same inventory request. A failed refresh
+        # must not leave the previous qualification available for selection.
+        self._offered_digests = {}
+        self._offered_digests = self._inventory()
+        return sorted(self._offered_digests)
 
-                           if m.get('name')})
+    def basic_stage_proven(self):
+        digest = self.BOUNDED_REVIEW_DIGESTS.get(self.model)
+        return bool(digest and self._offered_digests.get(self.model) == digest)
+
+    def selection_priority(self, write):
+        # Preference, not a competence upgrade: qualified basic-stage revisions
+        # beat a guessed parameter count; declared simple reading stays useful.
+        return 0 if self.basic_stage_proven() or (not write and self._catalogue_model(self.model)) else 1
 
 
 

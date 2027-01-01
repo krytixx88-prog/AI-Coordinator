@@ -2314,7 +2314,9 @@ class AgentPool:
         ruled out; ``avoid`` and ``prefer`` are preferences. In order: no repeated failures at this
         kind of work, not avoided, already at work on it, no stronger than needed, user's choice,
         clearly more successful at this kind of work, plan not nearly spent, free, then the fastest
-        once every candidate has been timed. Success needs ``ENOUGH`` results on each side and a gap
+        once every candidate has been timed. Inside local discovery, current basic-stage qualifications take precedence
+        over name heuristics, without changing the model level or suppressing unqualified alternatives.
+        Success needs ``ENOUGH`` results on each side and a gap
         chance alone hardly explains: below that, nothing is concluded.
 
         ``gratuit`` is the user's wish read by ``voeu_gratuit``. 'preference': free right after repeated
@@ -2351,6 +2353,11 @@ class AgentPool:
                 options = [o for o in options if o[1].can_write]
                 if not options:
                     continue
+            if isinstance(agent, OllamaAgent):
+                # The inventory contains the measured revision, not just its name.
+                # Prefer it inside this provider, then the least adequate level;
+                # repeated failures below still allow a different available model.
+                options.sort(key=lambda o: (o[1].selection_priority(write), abs(o[0] - level)))
             late = [self.failing(o[1].key, write=write) >= self.STREAK for o in options]
             best = late.index(False) if False in late else 0
             if state.ready:
@@ -2380,6 +2387,8 @@ class AgentPool:
             why = ['coordinateur que vous avez choisi, malgré un niveau plus limité']
         elif agent.id == chosen:
             why.append('votre coordinateur')
+        if isinstance(agent, OllamaAgent) and agent.basic_stage_proven():
+            why.append('révision testée sur des tâches bornées')
         if agent.id == prefer:
             why.append('déjà au travail sur cette mission')
         if stepped:
