@@ -55,6 +55,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         self._nommes: dict[tuple, bool] = {}        # fichiers cités que le code nomme lui-même
         self._attente: dict[tuple, frozenset] = {}  # fichiers d'une livraison pas encore ajoutée, par versions
         self._revus: dict[str, float] = {}          # dernière recherche d'une IA pour un contrôle prévu
+        self._relues: dict[str, float] = {}         # mission en attente : dernière relecture des forfaits
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
         self._essai = threading.Event()      # essai d'un outil : l'arrêter ne touche jamais une demande en cours
@@ -608,7 +609,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             current = node.get("parent_id")
         return False
 
-    def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None) -> str:
+    def reflect(self, project_id: str, root: str, idea: str, parent_id: str | None = None, *, choix_gratuit=None,
+                partie: str | None = None) -> str:
         from reflection import SensitiveDocument, head, reflect, voeu_cadrage
 
         self._reflection.clear()
@@ -709,7 +711,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 cancel=self._reflection, tools=tools, facts=facts,
                 method=methode, precedents=precedents,
                 manifest=manifeste_sortie, measures=mesures, watch=self._dire_reflexion,
-                niveau_operation=niveau)
+                niveau_operation=niveau, partie=partie)
 
         try:
             framing_id, agent = cadrer(niveau_operation)
@@ -1169,6 +1171,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
         def work() -> None:
             try:
+                if not alone and (need := self.runs.run(run_id)["waiting"]):
+                    self.pool.relire(**need)      # « Reprendre » relit les IA au lieu de croire la date gardée
                 self.engine.execute(run_id, control)
             except (RuntimeError, ValueError) as exc:
                 if self.runs.run(run_id)["state"] != "running":   # sinon une autre fenêtre l'exécute déjà
@@ -1732,10 +1736,13 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     def action_facts(self, project_id: str, root: str, idea: str, gratuit: str = "",
                      niveau: int | None = None) -> dict[str, str]:
-        """Faits joints au cadrage. ``gratuit`` : votre souhait d'une IA gratuite ; il ajoute les IA gratuites autorisées."""
+        """Faits joints au cadrage. ``gratuit`` : votre souhait d'une IA gratuite ; il ajoute les IA gratuites autorisées.
+        Elles sont aussi données, avec ce que cela change, quand aucune IA avancée n'est disponible."""
         from workspace import action_of, facts
 
-        gratuites = {"IA gratuites autorisées": self.pool.ligne_gratuites()} if gratuit else {}
+        seules = self.pool.sans_avancee(gratuit)
+        gratuites = ({"IA gratuites autorisées": self.pool.ligne_gratuites()} if gratuit or seules else {}) | (
+            {"IA avancées": seules} if seules else {})
         if action_of(idea) is None:
             distant = self.distant(root)
             return {"taille conseillée": self._taille_conseillee(project_id, root, gratuit, niveau)} | (
@@ -2482,7 +2489,12 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 pass
             elif not due:
                 # Une autre IA autorisée et assez compétente peut revenir avant l'heure prévue, ou sans heure connue.
-                if not need or now < (next_try(run) or float("inf")) or self.pool.select(**need) is None:
+                if not need or now < (next_try(run) or float("inf")):
+                    continue
+                if now - self._relues.get(run["id"], 0) >= self.REVOIR_S:      # un forfait a pu revenir plus tôt qu'annoncé
+                    self._relues[run["id"]] = now
+                    self.pool.relire(sure=True, **need)
+                if self.pool.select(**need) is None:
                     continue
             else:
                 # Une IA trop limitée pour la mission ne justifie pas de la relancer.
