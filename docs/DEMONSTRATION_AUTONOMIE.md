@@ -1,6 +1,6 @@
 # Démonstration d'autonomie Q-A à Q-I
 
-Critères : [ROADMAP](ROADMAP.md#qualification-opérationnelle--priorité-absolue-décision-de-lutilisateur-29-décembre-2026). Préparée le 1er janvier 2027, **non exécutée**. Les mesures ci-dessous viennent d'une copie Linux de FICSIT AI, `developpement` `08a3904` : à relire sur le PC avant le départ.
+Critères : [ROADMAP](ROADMAP.md#qualification-opérationnelle--priorité-absolue-décision-de-lutilisateur-29-décembre-2026). Préparée le 1er janvier 2027. **Les deux démonstrations intégrales ci-dessous restent non exécutées (G5 : 0/2).** Des démonstrations réelles partielles sur copies ont été réalisées ; voir [VALIDATION_V1](VALIDATION_V1.md). Les mesures ci-dessous viennent d'une copie Linux de FICSIT AI, `developpement` `08a3904` : à relire sur le PC avant le départ.
 
 ## Objectif 1 : une suite de tests qui dit la vérité
 
@@ -54,15 +54,20 @@ Ces incidents sont **provoqués**, à consigner comme tels ; un quota ou une pan
 
 Réussite : les neuf critères prouvés sur la même exécution et tous les contrôles satisfaits. Le relevé écrit « à constater » pour Q-H, et pour Q-I si une IA ne donne pas son coût : ces deux lignes se complètent à la main. Un critère manquant laisse la démonstration non réussie ; il n'est pas compensé par les autres.
 
-## État de chaque critère avant la démonstration
+## État de chaque critère après les essais partiels du 1er janvier
+
+Les preuves ci-dessous ne forment pas une démonstration Q-A à Q-I complète sur un même objectif. Les deux objectifs de qualification restent à exécuter entièrement.
 
 | Critère | Mécanisme | Preuve actuelle |
 |---|---|---|
-| Q-A, Q-B | un accord enchaîne les missions annoncées | simulé, trois missions ; découpage par une vraie IA non constaté |
-| Q-C | départ de la suite, reprise après fermeture | simulé |
-| Q-D | relais sur quota, panne ou échec | relais réel Codex vers Claude le 28/12 ; relais d’une IA lente simulé le 1er janvier |
-| Q-E | IA gratuites | cinq tâches bornées réelles avec OpenCode le 29/12 ; aucune mission livrée |
-| Q-F | reprise, correction, partie isolée | corrections réelles ; partie bloquée isolée simulée |
-| Q-G | tests et contrôle indépendant | réel sur des missions isolées |
-| Q-H | relevé des gestes | à constater |
-| Q-I | refus de tout coût non autorisé | simulé, et 0 € constaté en réel avec Claude |
+| Q-A | accord et objectif complet | trois missions simulées ; un accord réel pour deux missions fictives, seconde non livrée ; non prouvé en intégralité |
+| Q-B | enchaînement dépendant | réel, seconde mission cadrée et lancée automatiquement sur le résultat de la première (cadre initial fourni par superviseur) |
+| Q-C | reprise après fermeture | réel, reprise seule de la seconde mission sur même commit ; aucune livraison complète du scénario |
+| Q-D | relais sur quota, panne ou échec | relais Codex vers Claude le 28/12 et relais locaux sur scénarios bornés ; incident complet non prouvé sur les deux objectifs |
+| Q-E | IA gratuites | premières missions fictives réellement livrées sans Claude/Codex ; pas de suite entièrement cadrée et livrée sans eux sur le scénario complet |
+| Q-F | reprise, correction, partie isolée | reprises et corrections réelles isolées, état des parties conservé par le code ; objectif complet non prouvé |
+| Q-G | tests et contrôle indépendant | vrais tests et contrôles sur missions simples ; le contrôle avancé indépendant reste indisponible sur le défaut FICSIT, non livré. Un ancien échec réellement constaté n'est jamais présenté comme réussi |
+| Q-H | relevé des gestes | à constater sur l'exécution intégrale ; cadre initial superviseur identifié |
+| Q-I | refus de tout coût non autorisé | coût additionnel nul sur les scénarios réels gratuits ; coût inconnu à constater, jamais assimilé à zéro |
+
+Le relevé automatique distingue les noms d'adaptateurs identifiés de l'attestation de leurs appels réels. Le contrôle final de chaque objectif reste celui décrit ci-dessus ; aucun résultat partiel ne compense un critère absent.

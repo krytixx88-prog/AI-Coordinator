@@ -212,7 +212,7 @@ Non démontrée. Constats : la file ne démarrait pas après une mission close (
 
 ### État au 1er janvier 2027
 
-Toujours non démontrée. Deux manques du code la rendaient impossible : une mission coupée par la fermeture attendait un clic, et les missions annoncées ne partaient jamais seules. Corrigés et prouvés en simulation. Objectifs réels, contrôles cachés et relevé automatique prêts : [DEMONSTRATION_AUTONOMIE](DEMONSTRATION_AUTONOMIE.md). Reste l'exécution sur le PC.
+**Qualification opérationnelle G5 : 0/2.** La reprise et l'enchaînement ont été corrigés et prouvés en simulation. Sur le PC, des essais réels partiels ont livré une première mission fictive gratuite, cadré et lancé sa suite automatiquement puis repris cette suite après fermeture ; le second résultat est resté suspendu au contrôle indépendant avancé. Un vrai défaut FICSIT a été corrigé sur copie et les tests et l'oracle privé réussissent, sans livraison ni intégration. Le cadrage complet et deux démonstrations Q-A à Q-I sur des objectifs distincts restent à prouver. [Détails et preuves](VALIDATION_V1.md), [protocole intégral](DEMONSTRATION_AUTONOMIE.md). Les constats du 29 décembre restent historiques.
 
 ### Anomalies préexistantes, suivies jusqu'à leur résolution
 

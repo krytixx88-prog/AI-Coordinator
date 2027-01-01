@@ -1,11 +1,19 @@
 # Suivi
 
+## Consolidation et qualification technique — 1er janvier 2027, 15 h 26
+
+- Candidat code isolé `cd95891b2a690267081247d8179272e8612ff9b8` : 2 711 entrées JUnit : 2 709 réussites, 0 échec, 0 erreur, 2 exclusions attendues (liens symboliques, privilège Win11 absent), 1 888,058 s, sortie 0. Révision exacte cd95891. Le candidat df34067 précédent : 2 707 réussites et 2 exclusions, 1 900,139 s, sortie 0.
+- Autonomie réelle démontrée par étapes sur copies, pas en intégralité : première mission fictive livrée puis suite enclenchée et reprise ; défaut de raccord mural FICSIT corrigé et testé sur copie mais livraison suspendue, aucun contrôle avancé indépendant disponible. **G5 : 0/2.**
+- Rapport compatible anciennes étapes, reprise des parties et de tous les auteurs, preuves de test d’origine, cadrage des exigences manquantes ; détails et limites dans [VALIDATION_V1](docs/VALIDATION_V1.md).
+- Sélection des modèles locaux : 306 tests ciblés réussis, dix modèles Ollama toujours disponibles ; révisions exactes éprouvées prioritaires, lecture simple Qwen3:8b, lecture/écriture courante Qwen2.5-coder:7b, aucun niveau ni contrôle avancé abaissé. Suite Windows finale exacte réussie.
+- Références personnelles préservées, aucune installation, aucun coût additionnel, aucune fusion distante ni publication de ce nouveau candidat.
+
 ## Autonomie Q-A à Q-C : reprise après fermeture et accord unique (1er janvier 2027)
 
 - **Reprise (Q-C).** Une mission coupée par la fermeture de l'application, et la file derrière elle, attendaient un clic. Elle repart seule à la réouverture, sans exiger une IA avancée. Une pause demandée, une ancienne pause ou une mission sans reprise automatique ne repart pas. Après trois coupures sans avancer, l'utilisateur décide.
 - **Accord unique (Q-A, Q-B, S1b, G1-CHAIN-01).** Case explicite dans Demande, jamais cochée d'avance, qui nomme les missions suivantes. Chacune est cadrée sur le résultat de la précédente, puis lancée. Arrêt sur question, dépense, réserve ou retrait de l'accord ; une partie nouvelle est dite, jamais lancée. Un cadrage terminé n'est jamais payé deux fois, même après fermeture ; un appel coupé en route est refait. Intégration toujours demandée.
 - **SQLite 3.55.** La liste des missions rendait les résultats de tests sous forme de texte, et l'application échouait à les lire. Corrigé.
-- **Relevé.** `qualification/demonstration.py` lit les bases en lecture seule et dit, critère par critère, ce qui est prouvé. Il marque « simulation » toute exécution sans IA réelle.
+- **Relevé.** `qualification/demonstration.py` lit les bases en lecture seule et dit, critère par critère, ce qui est prouvé. Il distingue les adaptateurs identifiés de la réalité des appels, laquelle doit être attestée par des preuves externes. Les anciennes simulations restent des simulations.
 - **Tests séparés.** L'application lance à part un fichier de tests qui porte le même nom qu'un autre. Quand la mission renommait ce fichier, la commande le cherchait encore et la mission s'arrêtait. Elle suit maintenant la version vérifiée ; une commande personnelle reste telle quelle. Trouvé en répétant l'objectif 1 sur une copie réduite de FICSIT AI (70 essais, IA et isolation simulées) : trois missions livrées sur trois sans geste.
 - **Contrôles finaux.** `qualification/controles_demonstration.py` applique au résultat final les contrôles tenus hors de la demande, sur une copie temporaire. Il refuse les essais perdus, les faux contrôles et les budgets dépassés.
 - **Partie déjà réalisée.** Une partie annoncée que le cadrage juge déjà faite arrêtait tout l'enchaînement. Elle est maintenant nommée à l'écran et dans le relevé, puis la suivante part. Son contenu reste à relire : aucun essai ne la prouve. Simulé.
@@ -26,7 +34,7 @@
 - **Indépendance du contrôle.** Seule la dernière IA d'une étape ou d'une correction comptait comme auteur : une IA pouvait juger sa propre partie et le contrôle être dit indépendant. Tous les auteurs comptent désormais, et le contrôle suit le niveau du plus avancé. Les corrections faites avant cette version ne gardent que leur dernier auteur.
 - **Registre des projets.** Un projet ajouté pendant un cadrage pouvait disparaître de la liste : deux écritures simultanées, la seconde effaçant la première. Reproduit, corrigé par un verrou dans l'application ; deux fenêtres ouvertes ensemble ne sont pas couvertes.
 - **Preuve.** `tests/test_sans_ia_avancee.py` et `tests/test_parties_gardees.py` : IA simulées, Git et tests réels. Aucun appel réel, aucune dépense, aucun gain mesuré.
-- **Réserve.** `OllamaAgent._level_for_name` classe `qwen3:8b` au niveau courant d'après son nom, alors que `ressources_ia.json` le dit économique. Le contrôle sans Claude ni Codex en dépend ; sa fiabilité réelle reste à prouver.
+- **Réserve corrigée.** Le modèle `qwen3:8b` répertorié reste économique et en lecture seule, sans promotion par de simples succès de lecture. Les autres modèles gardent leurs niveaux. Le contrôle avancé indépendant sans Claude ni Codex reste à prouver.
 
 ## Recette réelle — pilotage et autonomie (31 décembre 2026, après-midi)
 
