@@ -1,5 +1,10 @@
 # Suivi
 
+## P0 — Deux échecs d'isolation native : causes établies (1er janvier 2027)
+- **Node : défaut réel.** Node 22 refuse `--test-isolation=none` dans `NODE_OPTIONS` ; `node --test` ouvrait alors un enfant par fichier et attendait sans fin ses canaux. `NODE_START` relance une fois la même commande avec `--experimental-test-isolation=none`, mêmes flux, mêmes parois. Réussi dans l'enceinte sous Server 2022 et 2025 ([sonde 53124346424](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53124346424)). Node antérieur à 22.8 : limite inchangée.
+- **Git : différence de système.** Droits relevés ([sonde 53124863341](https://github.com/krytixx88-prog/AI-Coordinator/actions/runs/53124863341)) : Windows 11 build 26200 accorde d'origine aux programmes confinés l'accès à `\\.\NUL` et `\\.\MountPointManager` ; Server 2022 et 2025 non. Git a besoin des deux (démarrage, puis nom du dossier courant). Le test réussit sous Windows 11 sans rien modifier.
+- **Validation.** Le groupe `isolated` tourne sous `windows-11-arm`, Node 22, aucun droit ajouté, aucune assertion retirée. MXC x64 n'y est pas qualifié. Un Windows antérieur à 24H2 peut garder la limite Git dans l'enceinte AppContainer : à mesurer s'il doit être pris en charge.
+
 ## Recette réelle — pilotage et autonomie (31 décembre 2026, après-midi)
 
 - Essai utilisateur sur Windows : une analyse sans diff contenait de vrais constats et limites dans son rapport, mais l'interface affichait uniquement « Sans changement » et des résultats techniques préalables. Correction : résultat visible, extrait fidèle et texte complet, lien depuis Structure, préparation du rattachement sans lancement de mission ; contrôle non effectué explicitement distinct des vérifications techniques. Aucun constat non contrôlé transformé automatiquement en acquis.
