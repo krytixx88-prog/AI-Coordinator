@@ -15,6 +15,7 @@
 - **Découpage (S2c).** Le cadrage sait qu'aucune IA avancée n'est disponible : il garde les lots réellement simples et annonce le reste comme missions suivantes. C'est une consigne à l'IA, pas une garantie.
 - **Attente dite (Q-E).** Le message nomme le travail en attente, le niveau requis, ce qui est écrit et testé, et la raison pour chaque IA gratuite.
 - **Lenteur (Q-D).** Après cinq réussites d'un même type (lecture ou écriture), une IA qui dépasse deux fois sa plus longue durée récente, et cinq minutes, est relayée avec son travail si une autre de même niveau est prête. Si le relais échoue, elle reprend avec tout son temps. Ces seuils sont choisis, pas mesurés.
+- **Retour anticipé (S2c).** Une mission en attente gardait la date annoncée par le refus, même si le forfait revenait avant. Codex et Antigravity, dont le forfait se lit sans appel au modèle, sont relus toutes les 15 minutes. Claude ne se lit pas ainsi : « Reprendre » le réessaie.
 - **Preuve.** `tests/test_sans_ia_avancee.py` : IA simulées, Git et tests réels. Aucun appel réel, aucune dépense, aucun gain mesuré.
 - **Réserve.** `OllamaAgent._level_for_name` classe `qwen3:8b` au niveau courant d'après son nom, alors que `ressources_ia.json` le dit économique. Le contrôle sans Claude ni Codex en dépend ; sa fiabilité réelle reste à prouver.
 

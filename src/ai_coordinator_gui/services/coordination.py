@@ -55,6 +55,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         self._nommes: dict[tuple, bool] = {}        # fichiers cités que le code nomme lui-même
         self._attente: dict[tuple, frozenset] = {}  # fichiers d'une livraison pas encore ajoutée, par versions
         self._revus: dict[str, float] = {}          # dernière recherche d'une IA pour un contrôle prévu
+        self._relues: dict[str, float] = {}         # mission en attente : dernière relecture des forfaits
         self._compares: set[str] = set()            # comparaisons en cours
         self._reflection = threading.Event()
         self._essai = threading.Event()      # essai d'un outil : l'arrêter ne touche jamais une demande en cours
@@ -1170,6 +1171,8 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
         def work() -> None:
             try:
+                if not alone and (need := self.runs.run(run_id)["waiting"]):
+                    self.pool.relire(**need)      # « Reprendre » relit les IA au lieu de croire la date gardée
                 self.engine.execute(run_id, control)
             except (RuntimeError, ValueError) as exc:
                 if self.runs.run(run_id)["state"] != "running":   # sinon une autre fenêtre l'exécute déjà
@@ -2486,7 +2489,12 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 pass
             elif not due:
                 # Une autre IA autorisée et assez compétente peut revenir avant l'heure prévue, ou sans heure connue.
-                if not need or now < (next_try(run) or float("inf")) or self.pool.select(**need) is None:
+                if not need or now < (next_try(run) or float("inf")):
+                    continue
+                if now - self._relues.get(run["id"], 0) >= self.REVOIR_S:      # un forfait a pu revenir plus tôt qu'annoncé
+                    self._relues[run["id"]] = now
+                    self.pool.relire(sure=True, **need)
+                if self.pool.select(**need) is None:
                     continue
             else:
                 # Une IA trop limitée pour la mission ne justifie pas de la relancer.

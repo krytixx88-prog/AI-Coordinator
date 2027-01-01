@@ -146,6 +146,54 @@ def test_le_cadrage_sait_ce_que_l_absence_d_ia_avancee_change(objectif):  # noqa
     assert 'IA avancées' not in faits()                # personne ne peut écrire entre-temps : rien à découper autrement
 
 
+# ------------------------------------------------------- retour plus tôt que la date gardée
+
+class Forfait(Scripted):
+    """Refuse une fois en annonçant un retour lointain ; son état est ensuite relu, et compté."""
+    def __init__(self, ident, lisible):
+        super().__init__(ident, build=self._refuse)
+        self.reads_quota, self.lectures, self.refus = lisible, [], [1]      # listes : partagées par les copies du moteur
+
+    def _refuse(self, cwd, prompt):
+        if self.refus:
+            self.refus.clear()
+            raise AgentError('quota', 'Forfait épuisé', reset_at=time.time() + 5 * 86400)
+        good(cwd, prompt)
+
+    def status(self):
+        self.lectures.append(time.time())
+        return self.state
+
+
+def _en_attente(world, lisible):
+    from test_reliability import service
+
+    dev = Forfait('dev', lisible)
+    chain, run_id = _mission(world, dev, difficulte='complex')
+    assert chain.execute(run_id) == 'suspended'
+    dev.lectures.clear()
+    return dev, service(world, chain), run_id
+
+
+def test_un_forfait_lisible_revenu_plus_tot_relance_la_mission_sans_geste(world):
+    dev, desk, run_id = _en_attente(world, True)
+    dev.state = AgentStatus('quota', 'Forfait épuisé', reset_at=time.time() + 5 * 86400)
+    assert desk.resume_due() == [] and len(dev.lectures) == 1
+    dev.state = AgentStatus('ready', 'ok')
+    assert desk.resume_due() == []                                           # pas relu chaque minute
+    assert desk.resume_due(now=time.time() + desk.REVOIR_S + 1) == [run_id]
+    desk._active[run_id][0].join(60)
+    assert world.runs.run(run_id)['state'] == 'delivered'
+
+
+def test_un_etat_qui_ne_lit_pas_le_forfait_ne_relance_rien_mais_reprendre_le_relit(world):
+    dev, desk, run_id = _en_attente(world, False)
+    assert desk.resume_due() == [] and not dev.lectures                      # « prêt » y voudrait dire « inconnu »
+    desk.start(run_id)
+    desk._active[run_id][0].join(60)
+    assert dev.lectures and world.runs.run(run_id)['state'] == 'delivered'
+
+
 # ------------------------------------------------------- lenteur
 
 def _durees(pool, agent, *secondes, write=True):

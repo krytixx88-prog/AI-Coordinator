@@ -918,6 +918,7 @@ class Agent:
     subscription = False  # enabled by default: already paid for by the user
     local = False         # runs on this PC: at equal level, first among free agents when the user wants one
     note = ''
+    reads_quota = False   # its status reads the plan itself, without any model call: an early return can be seen
 
     def status(self):
         raise NotImplementedError
@@ -1241,6 +1242,7 @@ class ClaudeAgent(Agent):
 
 class CodexAgent(Agent):
     id = 'codex'
+    reads_quota = True
     label, provider, access, note, can_write, subscription, models, advanced = described('codex')
     CREDIT_MARGIN = 90  # with paid credits on the account, stop well before them
     # It has no reading tool: told « no terminal », most of its refused developments of 27-28/12/2026 had read
@@ -1921,6 +1923,13 @@ class AgentPool:
         if before is None or before[0].state != state.state:
             telemetrie.note('agent', agent=agent_id, etat=state.state, utilise=state.used, retour=state.reset_at)
         return self._au_seuil(agent_id, state)
+
+    def relire(self, *, sure=False, **need):
+        """Read again every eligible agent that is not ready, whatever date was kept. No model is called.
+        ``sure``: only those whose reading proves a return; for the others « ready » could just mean « unknown »."""
+        for agent in self.eligible(**need):
+            if not self.status(agent.id).ready and (agent.reads_quota or not sure):
+                self.status(agent.id, refresh=True)
 
     def _refusals(self):
         """{agent: [message, return date]}: kept on disk, a restart must not make a spent agent look available."""
