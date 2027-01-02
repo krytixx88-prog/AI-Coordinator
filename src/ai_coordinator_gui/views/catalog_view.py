@@ -165,8 +165,9 @@ class ToolCard(ActionCard):
 class CatalogView(QWidget):
     request_prepared = Signal(str)
 
-    def __init__(self, viewmodel=None) -> None:
+    def __init__(self, viewmodel=None, *, preview: bool = False) -> None:
         super().__init__()
+        self._preview = preview
         self._vm, self._runner = viewmodel, TaskRunner(self)
         # Une lecture peut se terminer après un aller-retour entre deux projets.
         # La portée de l'affichage et la génération doivent toutes deux correspondre.
@@ -357,7 +358,8 @@ class CatalogView(QWidget):
         scope = (id(service), project.project_id, project.root_path) if project else None
         name = (getattr(project, "name", None) or project.project_id) if project else None
         intro = ((f"Projet : {name}. " if name else "") +
-                 "Les missions lancent seules les outils autorisés, présents et adaptés.")
+                 ("Aperçu : essais automatiques suspendus. Ouvrez une carte pour voir les actions." if self._preview else
+                  "Ouvrez une carte pour voir les actions. Les missions choisissent les outils présents, adaptés et autorisés."))
         if self.intro.text() != intro:
             self.intro.setText(intro)
         if scope == self._scope:
@@ -503,6 +505,8 @@ class CatalogView(QWidget):
 
     def _essayer_seul(self, generation: int | None = None) -> None:
         """L'essai automatique se rattache à la portée effectivement relue."""
+        if self._preview:
+            return
         self._synchroniser()
         if (generation is not None and generation != self._generation
                 or not self._action_disponible()):

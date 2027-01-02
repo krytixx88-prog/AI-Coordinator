@@ -108,7 +108,7 @@ class MainWindow(QMainWindow):
         self.scoping_view = ScopingView(self._vm)
         self.agents_view = AgentsView(self._vm)
         self.missions_view = MissionsView(self._vm)
-        self.catalog_view = CatalogView(self._vm)
+        self.catalog_view = CatalogView(self._vm, preview=self._preview)
         self.structure_view = StructureView()
         self.settings_view = SettingsView(self._vm)
 

@@ -366,3 +366,30 @@ def test_catalog_global_action_labels_remain_accessible_at_reduced_width(catalog
         assert 0 <= x and x + b.width() <= page.width(), (b.text(), x, b.width(), page.width())
     for i, b in enumerate(chosen):
         assert all(b.parentWidget() is not other.parentWidget() or not b.geometry().intersects(other.geometry()) for other in chosen[i+1:])
+
+
+def test_catalog_preview_shows_actions_without_automatic_evaluation():
+    app = QApplication.instance() or QApplication([])
+    service = Service()
+    service.auto = True
+    service.rows["A"] = [tool("outil-A", present=True)]
+    vm = SimpleNamespace(coordination=service, active=SimpleNamespace(project_id="A", root_path="A-racine"))
+    vm.get_active_project = lambda: vm.active
+    vm.coordination_project_id = lambda project_id: project_id
+    vm.list_projects = lambda: []
+    page = CatalogView(vm, preview=True)
+    try:
+        page.show()
+        page._presence.stop()
+        wait(app, lambda: not page._runner.busy() and bool(page._tools))
+        page._essayer_seul(page._generation)
+        app.processEvents()
+        assert 'Aperçu' in page.intro.text() and 'carte' in page.intro.text()
+        assert not any(c[0] == 'évaluation' for c in service.calls)
+        page.ouvrir(page._tools[0]['url'])
+        assert page._current()['nom'] == 'outil-A'
+    finally:
+        page.close()
+        page.shutdown()
+        page.deleteLater()
+        app.processEvents()
