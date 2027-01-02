@@ -146,3 +146,117 @@ def test_standard_independent_control_stays_valid_but_can_be_deepened(scheduled)
     assert not desk.advanced_review("m") and desk.mise_en_garde(run) == ""
     assert ticket(desk) is not None and desk.planned_control("m") is not None
     assert "approfondi" in desk.etat_controle("m") and calls == []
+
+
+@pytest.fixture
+def auto_bureau(world, tmp_path):
+    import subprocess
+    from agents import AgentStatus
+    from test_orchestrator import TEST, good, sh
+    dev = Scripted("dev", build=good)
+    other, late = Scripted("other"), Scripted("late")
+    other.state = late.state = AgentStatus("unavailable", "attend")
+    service = CoordinationService(world.store, tmp_path / "auto-data", [dev, other, late], tmp_path / "auto-cat.db")
+    service.pool.set_enabled("dev", True)
+    service.pool.set_enabled("other", True)
+    service.pool.set_enabled("late", False)
+    def create(opt_in=True):
+        payload = {f: [] for f in world.store.FRAMING_FIELDS}
+        payload.update(objective="Clarifier add", acceptance=["add fonctionne"], lots=["Lot A"])
+        framing = world.store.add_framing(world.project, "Réparer add", payload)
+        before = sh(world.root, "rev-parse", "HEAD")
+        run_id = service.confirm(framing, world.project, str(world.root), subprocess.list2cmdline(TEST), controle_auto=opt_in)
+        service._active[run_id][0].join(60)
+        assert not service.executing(run_id)
+        run = service.runs.run(run_id)
+        assert run["state"] == "delivered" and not run["review"]["independent"]
+        assert sh(world.root, "rev-parse", "HEAD") == before
+        return run_id, before
+    yield service, dev, other, late, create
+    for thread, control in service._active.values():
+        control.stop()
+        thread.join(15)
+
+
+def test_auto_deepens_only_originally_authorized_safe_agent(auto_bureau, world):
+    from agents import AgentStatus
+    from test_orchestrator import sh
+    service, dev, other, late, create = auto_bureau
+    run_id, before = create()
+    grant = service.runs.run(run_id)["tools"]["controle_auto"]
+    assert grant["state"] == "pending" and grant["agents"] == ["dev", "other"]
+    other.state = late.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool.set_enabled("late", True)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket and ticket.run_id == run_id
+    assert service.auto_control_state(service.runs.run(run_id)) == "planned"
+    assert service.run_control(run_id, scheduled=ticket)
+    run = service.runs.run(run_id)
+    assert service.auto_control_state(run) == "completed" and service.advanced_review(run_id)
+    assert other.calls == ["review"] and late.calls == []
+    assert service.control_due() is None
+    assert sh(world.root, "rev-parse", "HEAD") == before
+
+
+@pytest.mark.parametrize("paid", [None, True])
+def test_auto_never_calls_unknown_or_paid_or_newly_enabled_reviewer(auto_bureau, paid):
+    from agents import AgentStatus
+    service, _, other, late, create = auto_bureau
+    run_id, _ = create()
+    other.state = AgentStatus("ready", "coût", paid_credits=paid)
+    late.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool.set_enabled("late", True)
+    service.pool._cache.clear()
+    assert service.control_due() is None
+    assert service.auto_control_state(service.runs.run(run_id)) == "blocked"
+    assert service.control_due() is None and other.calls == late.calls == []
+
+
+def test_auto_revoke_after_scan_cannot_rearm_or_call(auto_bureau):
+    from agents import AgentStatus
+    service, _, other, late, create = auto_bureau
+    run_id, _ = create()
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket
+    service.plan_control(run_id, None)
+    with pytest.raises(ValueError):
+        service.run_control(run_id, scheduled=ticket)
+    assert service.auto_control_state(service.runs.run(run_id)) == "revoked"
+    assert service.control_due() is None and other.calls == late.calls == []
+
+
+def test_no_opt_in_no_automatic_review(auto_bureau):
+    from agents import AgentStatus
+    service, _, other, late, create = auto_bureau
+    run_id, _ = create(opt_in=False)
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    assert "controle_auto" not in service.runs.run(run_id)["tools"]
+    assert service.control_due() is None and other.calls == late.calls == []
+
+
+def test_auto_rechecks_cost_between_scan_and_provider_call(auto_bureau, monkeypatch):
+    from agents import AgentStatus
+    service, _, other, late, create = auto_bureau
+    run_id, _ = create()
+    old = service.runs.run(run_id)["review"]
+    other.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket
+    status = service.pool.status
+    refreshed = []
+    def change(agent_id, *, refresh=False):
+        if agent_id == "other" and refresh:
+            other.state = AgentStatus("ready", "supplément activé", paid_credits=True)
+            refreshed.append(True)
+        return status(agent_id, refresh=refresh)
+    monkeypatch.setattr(service.pool, "status", change)
+    with pytest.raises(ValueError):
+        service.run_control(run_id, scheduled=ticket)
+    assert refreshed and other.calls == late.calls == []
+    assert service.runs.run(run_id)["review"] == old
+    assert service.auto_control_state(service.runs.run(run_id)) == "failed"

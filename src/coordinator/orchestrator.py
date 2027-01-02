@@ -3311,7 +3311,7 @@ class Orchestrator:
 
     def _ask(self, run_id, step, prompt, cwd, control, *, mode=READ, schema=None,
              level=ADVANCED, avoid=(), exclude=(), prefer='', coordinator=False, check=None, reset=None, partial=None,
-             light=False, local_files=(), fixed_review=None):
+             light=False, local_files=(), fixed_review=None, allowed_reviewers=None):
         """Call each eligible agent, or lighter model, at most once; never wait on a failed provider.
 
         A plan, an account or an outage rules the whole agent out; unusable work only rules out
@@ -3320,6 +3320,9 @@ class Orchestrator:
         ``light`` asks for medium reflection; an answer with a schema is always written once, never drafted then copied.
         """
         failures, kinds, out = {}, set(), list(exclude)
+        if allowed_reviewers is not None:
+            allowed_reviewers = frozenset(allowed_reviewers)
+            out.extend(a for a in self.pool.agents if a not in allowed_reviewers)
         slow = None      # the agent relayed for its slowness alone: it may come back once, and nobody else is relayed for it
         run = self.runs.run(run_id)
         voeu = self._voeu(run)[0]
@@ -3379,6 +3382,15 @@ class Orchestrator:
             # in this attempt. Resume or a different model remains possible later.
             if choice is not None and (choice.agent.key in out or choice.agent.id in out):
                 choice = None
+            if choice is not None and allowed_reviewers is not None:
+                candidate = choice.agent
+                if (candidate.id not in allowed_reviewers or
+                        not self.pool.settings()['enabled'].get(candidate.id) or
+                        not self._no_extra_review_cost(candidate, self.pool.status(candidate.id, refresh=True))):
+                    # No inference, spend, or rejected-call count for a refused preflight.
+                    out.append(candidate.id)
+                    self.runs.event(run_id, 'Contrôle automatique : coût sans supplément non établi pour ' + candidate.label + '.')
+                    continue
             if choice is None and slow and slow in out:
                 out.remove(slow)      # slow is better than nobody: it goes on from its own work, with all its time
                 slow = ''
@@ -3386,7 +3398,8 @@ class Orchestrator:
                 continue
             if choice is None:
                 tried = ' '.join(f'{name} : {m}' for name, m in failures.items())
-                eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu, **strict)
+                eligible = self.pool.eligible(write=mode == WRITE, level=level, gratuit=voeu,
+                                              **({'exclude': tuple(out)} if allowed_reviewers is not None else {}), **strict)
                 if not failures:
                     tried = ' '.join(
                         f'{a.label} : {self.pool.status(a.id).detail}' for a in eligible)
@@ -3395,16 +3408,21 @@ class Orchestrator:
                 if voeu == 'exigence':
                     message = self.pool.refus_gratuit(level=level, write=mode == WRITE, avoid=avoid, exclude=out) + (
                         f' Essais : {tried}' if failures else '')
-                if not failures:
+                if not failures and allowed_reviewers is None:
                     message = message.rstrip(' .') + '.' + self._attente(run_id, step, level, mode == WRITE)
                     if voeu != 'exigence':      # already said above
                         message += f' IA gratuites : {self.pool.motifs_gratuits(level=level, write=mode == WRITE, exclude=out)}.'
-                retry_at = self.pool.next_retry(
-                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
-                    **({'level': level, **strict} if strict_level else {}))
-                reset_at = self.pool.next_reset(
-                    write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
-                    **({'level': level, **strict} if strict_level else {}))
+                if allowed_reviewers is not None:
+                    states = [self.pool.status(a.id) for a in eligible]
+                    retry_at = min((st.retry_at for st in states if st.retry_at), default=None)
+                    reset_at = min((st.reset_at for st in states if st.state == 'quota' and st.reset_at), default=None)
+                else:
+                    retry_at = self.pool.next_retry(
+                        write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
+                        **({'level': level, **strict} if strict_level else {}))
+                    reset_at = self.pool.next_reset(
+                        write=mode == WRITE, complex_task=complex_task, gratuit=voeu,
+                        **({'level': level, **strict} if strict_level else {}))
                 if retry_at and (not reset_at or retry_at < reset_at):
                     message += ' Reprise fournisseur au plus tôt le ' + time.strftime(
                         '%d/%m/%Y à %H:%M', time.localtime(retry_at)) + '.'
@@ -3447,7 +3465,7 @@ class Orchestrator:
                                    choice.level, time.monotonic() - start, len(sent),
                                    usage.get('output_tokens', usage.get('output')), outcome, tokens_read(usage))
             result = None
-            pace_ = self._patience(agent, mode == WRITE, voeu, level, strict, avoid, (*out, *kept)) if slow is None and fixed_review is None else None
+            pace_ = self._patience(agent, mode == WRITE, voeu, level, strict, avoid, (*out, *kept)) if slow is None and fixed_review is None and allowed_reviewers is None else None
             limited = {'timeout': pace_[0]} if pace_ else {}
             settings = git_settings(cwd)
             try:
@@ -3476,6 +3494,10 @@ class Orchestrator:
                             raise
                         concise = local_intro + LOCAL_BUILD_RULES + prompt[len(BUILD_RULES):] + handed
                         sent = _prepare_local_prompt_for_model(ready, mode, cwd, _local_write_prompt(concise, create_path=create_path), effective_schema, source_context=source_context)
+                if allowed_reviewers is not None and (ready.id not in allowed_reviewers
+                        or not self.pool.settings()['enabled'].get(ready.id)
+                        or not self._no_extra_review_cost(ready, self.pool.status(ready.id))):
+                    raise AgentError('unavailable', 'Contrôle automatique : autorisation ou absence de supplément non établie.')
                 result = appel_autorise(ready.watched(watch), voeu, sent, cwd=cwd, mode=mode, schema=effective_schema, cancel=control.event, **limited)
                 self.runs.add_spent(run_id, agent.label, result.cost, step['id'])
                 if result.model:
@@ -5468,7 +5490,7 @@ class Orchestrator:
         self.runs.update_run(run['id'], tests=saved)
         self.runs.event(run['id'], 'Rejeu rouge/vert exact enregistré.' if proof else 'Rejeu non concluant : aucune preuve avant/après ajoutée.')
 
-    def _review(self, run_id, payload, control, *, other=False):
+    def _review(self, run_id, payload, control, *, other=False, allowed_reviewers=None):
         """``other``: asked again after delivery, only of somebody who built none of it."""
         run = self.runs.run(run_id)
         if (not other and run['review'] is not None and run['review'].get('commit') == run['head_sha']
@@ -5569,6 +5591,7 @@ class Orchestrator:
                 agent, result = self._ask(run_id, step, prompt, self._repo(run_id), control, prefer=elder,
                                           schema=review_schema, avoid=tuple(builders), level=level,
                                           exclude=tuple(builders) if other else (), light=not other and light_review(run, makers),
+                                          **({'allowed_reviewers': allowed_reviewers} if allowed_reviewers is not None else {}),
                                           **({'fixed_review': fixed_review} if fixed_review is not None else {}))
             except Suspended as exc:
                 if fixed_review is None:
@@ -6458,24 +6481,42 @@ class Orchestrator:
                                  accepted=run['accepted']['reserves'] if (run['accepted'] or {}).get('commit') == run['head_sha'] else (),
                                  reserves=self._reserves(run), tip=tip, idle=max(0.0, elapsed(run) - known))
 
-    def independent(self, run_id):
-        """(agents able to check this result without having built it, why nobody can)."""
-        builders = self._builders(run_id)
-        voeu = self._voeu(self.runs.run(run_id))[0]       # a required free agent: nobody paid is counted
-        others = [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders]
-        ready = [a for a in others if self.pool.status(a.id).ready]
-        why = ' '.join(f'{a.label} : {self.pool.status(a.id).detail}' for a in others)
-        return ready, '' if ready else (
-            'Aucune autre IA autorisée n’est disponible pour un contrôle indépendant. '
-            + (why or 'Vous pouvez en autoriser une dans Agents IA.') + ' Rien n’a été lancé ni dépensé.')
+    @staticmethod
+    def _no_extra_review_cost(agent, status):
+        # A subscription alone does not establish that overage is disabled.
+        subscription = getattr(agent, 'subscription', None)
+        return bool(status.ready and (subscription is False or
+                    subscription is True and status.paid_credits is False))
 
-    def next_independent(self, run_id):
-        """(agent, time) of the first competent stranger whose plan comes back at a known date, else None."""
+    def _review_candidates(self, run_id, allowed=None):
         builders = self._builders(run_id)
         voeu = self._voeu(self.runs.run(run_id))[0]
-        back = [(self.pool.status(a.id).reset_at, a) for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True) if a.id not in builders
-                and self.pool.status(a.id).state == 'quota' and self.pool.status(a.id).reset_at]
-        return min(((a, at) for at, a in back), key=lambda pair: pair[1], default=None)
+        return [a for a in self.pool.eligible(level=ADVANCED, gratuit=voeu, strict_level=True)
+                if a.id not in builders and (allowed is None or a.id in allowed)]
+
+    def independent(self, run_id, *, allowed=None):
+        """Independent advanced agents; an explicit whitelist requires proven no overage."""
+        others = self._review_candidates(run_id, allowed)
+        states = [(a, self.pool.status(a.id)) for a in others]
+        ready = [a for a, status in states if (status.ready if allowed is None
+                 else self._no_extra_review_cost(a, status))]
+        why = ' '.join(f'{a.label} : {status.detail}' for a, status in states)
+        if allowed is not None and not ready:
+            return [], 'Aucune IA avancée autorisée ne peut relire sans supplément établi.'
+        return ready, '' if ready else (
+            'Aucune autre IA autorisée n\'est disponible pour un contrôle indépendant. '
+            + (why or 'Vous pouvez en autoriser une dans Agents IA.') + ' Rien n\'a été lancé ni dépensé.')
+
+    def next_independent(self, run_id, *, allowed=None):
+        """First competent stranger with a known quota return; no unknown overage for automatic controls."""
+        back = []
+        for agent in self._review_candidates(run_id, allowed):
+            status = self.pool.status(agent.id)
+            if (status.state == 'quota' and status.reset_at and
+                    (allowed is None or getattr(agent, 'subscription', None) is False
+                     or getattr(agent, 'subscription', None) is True and status.paid_credits is False)):
+                back.append((agent, status.reset_at))
+        return min(back, key=lambda pair: pair[1], default=None)
 
     def deepen(self, run_id, control=None, *, guard=None):
         """Optional second reading of a delivered result, by somebody else, through the same final control."""
@@ -6483,11 +6524,10 @@ class Orchestrator:
         with self.runs.lock(run_id):
             run = self.runs.run(run_id)
             # Revalidate a scheduled/user-pinned authorization on the locked revision.
-            if guard is not None:
-                guard(run)
+            allowed = guard(run) if guard is not None else None
             if run['state'] != 'delivered' or run['head_sha'] == run['base_sha']:
                 raise ValueError('Seul un résultat livré peut être contrôlé de nouveau.')
-            ready, why = self.independent(run_id)
+            ready, why = self.independent(run_id, **({'allowed': allowed} if allowed is not None else {}))
             if not ready:
                 raise ValueError(why)
             payload, step, repo = self._framing(run['framing_id'])['payload'], self._step(run_id, 'review'), self._repo(run_id)
@@ -6497,7 +6537,8 @@ class Orchestrator:
             self._git(repo, 'remote', 'remove', 'origin')
             self._git(repo, 'checkout', '--quiet', '-B', run['branch'], run['head_sha'])
             try:
-                self._review(run_id, payload, control, other=True)
+                self._review(run_id, payload, control, other=True,
+                             **({'allowed_reviewers': allowed} if allowed is not None else {}))
             except (Stopped, Suspended, AgentError) as exc:
                 self.runs.update_step(step['id'], **{k: step[k] for k in ('title', 'state', 'agent', 'model', 'level', 'reason', 'detail')})
                 remove_tree(self._dir(run_id))

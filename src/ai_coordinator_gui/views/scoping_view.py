@@ -394,6 +394,13 @@ class ScopingView(QWidget):
         confirm.addWidget(self.enchainer)
         self.suites_label = _text("", role="muted")
         confirm.addWidget(self.suites_label)
+        self.controle_auto = QCheckBox("Contrôle approfondi automatique si nécessaire (sans frais)")
+        self.controle_auto.setToolTip("Pour cette mission et seulement les suivantes annoncées si vous cochez aussi l'enchaînement. "
+                                    "Une IA déjà autorisée fera une relecture indépendante de niveau avancé, sans frais, "
+                                    "au retour du forfait si nécessaire. Rien n'est ajouté au projet sans vous.")
+        self.controle_auto.setChecked(False)
+        self.controle_auto.hide()
+        confirm.addWidget(self.controle_auto)
         actions = QHBoxLayout()
         self.avis_btn = QPushButton("Avis d'une autre IA")
         self.avis_btn.clicked.connect(self._avis)
@@ -931,6 +938,7 @@ class ScopingView(QWidget):
         self._situer()
         self.confirmer_btn.setEnabled(not self._bloque)
         self.valider_btn.setEnabled(not self._bloque)
+        self.controle_auto.setVisible(bool(payload["lots"] and not self._bloque and not self.confirmation.isHidden()))
         self.confirmer_btn.setToolTip(
             "Prenez d'abord les décisions en attente." if waiting else
             "Envoyez d'abord votre réponse : la proposition doit en tenir compte." if revise or writing else
@@ -1065,13 +1073,17 @@ class ScopingView(QWidget):
             self.enchainer.setProperty("cadrage", (self._dernier or {}).get("id"))
             self.enchainer.setChecked(False)      # un accord se donne pour cette proposition, jamais pour la suivante
         self.enchainer.setVisible(bool(reste))
+        if self.controle_auto.property("cadrage") != (self._dernier or {}).get("id"):
+            self.controle_auto.setProperty("cadrage", (self._dernier or {}).get("id"))
+            self.controle_auto.setChecked(False)
+        self.controle_auto.setVisible(bool(payload and payload["lots"] and not self._bloque and not self.confirmation.isHidden()))
         self.enchainer.setText("Enchaîner aussi la mission suivante annoncée" if len(reste) == 1 else
                                f"Enchaîner aussi les {len(reste)} missions suivantes annoncées")
         self.suites_label.setText("Ensuite : " + " · ".join(f"{n}. {s}" for n, s in enumerate(reste, 2)))
         self.suites_label.setVisible(bool(reste))
         self.enchainer.setToolTip("\n".join([*(f"{n}. {s}" for n, s in enumerate(reste, 2)),
                                              "Cadrées et lancées seules, l'une après l'autre. Une question, une dépense ou une "
-                                             "réserve arrête l'enchaînement. Rien n'est ajouté au projet sans vous."]))
+                                             "réserve non levée arrête l'enchaînement. Rien n'est ajouté au projet sans vous."]))
         self.valider_btn.setVisible(open_draft and not self._seul and bool(payload.get("method")))
         self.approfondir_btn.setVisible(open_draft)
         self.avis_btn.setVisible(open_draft)
@@ -1368,7 +1380,9 @@ class ScopingView(QWidget):
             run_id = self._vm.coordination.confirm(
                 self._dernier["id"], self._projet.coordination_id, self._projet.root_path,
                 self.commandes_edit.text(), self._prerempli(),
-                enchainer=self.enchainer.isChecked() and not self.enchainer.isHidden())
+                enchainer=self.enchainer.isChecked() and not self.enchainer.isHidden(),
+                **({"controle_auto": True} if self.controle_auto.isChecked() and not self.controle_auto.isHidden()
+                   and not self.confirmation.isHidden() and self.controle_auto.property("cadrage") == self._dernier["id"] else {}))
         except (ValueError, RuntimeError) as exc:
             self._signaler(erreur=str(exc))
             self._afficher()

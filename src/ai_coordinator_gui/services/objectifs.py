@@ -138,6 +138,9 @@ class ObjectifsMixin:
         place = f"Mission {objectif['rang']} sur {objectif['total']} du même objectif."
         if objectif.get("deja"):
             place += " Jugé déjà réalisé au cadrage, donc non lancé : " + " ; ".join(objectif["deja"]) + "."
+        if (self.suite_en_attente(run) and run["state"] == "delivered"
+                and self.auto_control_state(run) in ("pending", "planned")):
+            return f"{place} Suite en attente du contrôle approfondi automatique."
         if objectif.get("dit"):
             return f"{place} {objectif['dit']}"
         return f"{place} Ensuite, sans nouvelle confirmation : {objectif['reste'][0]}" if self.suite_en_attente(run) else place
@@ -147,6 +150,7 @@ class ObjectifsMixin:
         with self._accord_lock:
             if not self.suite_en_attente(self.runs.run(run_id)):
                 raise ValueError("Aucune mission suivante n'est prévue depuis cette mission ; elle a pu être lancée entre-temps.")
+            self.revoke_auto_control(run_id, objective_only=True)
             self._arret_suite.set()
             self._note_objectif(run_id, "Vous avez arrêté l'enchaînement : les missions suivantes ne partiront pas.",
                                 fin=True, retire=True)
@@ -163,7 +167,10 @@ class ObjectifsMixin:
             if (not objectif or not objectif["reste"] or objectif.get("fin") or objectif.get("a", 0) > now
                     or self.runs.runs(run["project_id"], ("queued", "running"))):
                 continue
-            if why := self._arret_necessaire(run):
+            control_state = self.auto_control_state(run)
+            if control_state in ("pending", "planned") and run["state"] == "delivered" and not run["spent"]:
+                continue  # Le contrôle autorisé est encore possible ; ne pas clore l'objectif pour l'instant.
+            if why := self._arret_necessaire(run, control_state=control_state):
                 self._note_objectif(run["id"], f"Enchaînement arrêté : {why}", fin=True)
                 continue
             self._arret_suite.clear()
@@ -172,12 +179,14 @@ class ObjectifsMixin:
             return run["id"]
         return None
 
-    def _arret_necessaire(self, run: dict) -> str:
+    def _arret_necessaire(self, run: dict, *, control_state=None) -> str:
         """Ce qui rend la main après une mission : jamais une suite bâtie sur un résultat que personne n'a accepté."""
         if run["state"] == "cancelled" and not self.engine.integrated(run["id"]):
             return "la mission précédente a été arrêtée."
         if run["spent"]:
             return "la mission précédente a entraîné une dépense. Les suivantes demandent votre accord."
+        if (control_state in ("blocked", "failed") and not self.advanced_review(run["id"], run=run)):
+            return "le contrôle approfondi automatique n'a pas abouti. Une décision est nécessaire."
         accept, locked = self.engine.reserves(self.runs.run(run["id"]))
         if accept or locked:
             return "la mission précédente a été livrée avec des réserves : " + (locked + accept)[0][:300]

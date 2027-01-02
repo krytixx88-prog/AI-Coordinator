@@ -721,9 +721,13 @@ class MissionsView(QWidget):
         if conclusion:
             pastille(self.state, TEINTES[conclusion["ton"]][1])
         waiting = trust.get("attente", "") if delivered and not self._deep_runner.busy() else ""
+        auto_waiting = service.auto_control_state(run) in ("pending", "planned")
+        if auto_waiting and not waiting and not self._deep_runner.busy():
+            waiting = "Contrôle approfondi automatique autorisé, en attente."
         self.wait_text.setText(waiting)
         self.wait_text.setVisible(bool(waiting))
-        self.wait_off.setVisible(bool(waiting and service.planned_control(run["id"])))
+        self.wait_off.setText("Retirer l'accord de contrôle" if auto_waiting else "Annuler ce contrôle programmé")
+        self.wait_off.setVisible(auto_waiting or bool(waiting and service.planned_control(run["id"])))
         # Une mission que sa précédente retient démarre seule : « Reprendre » ne lui est pas proposé.
         shown = {"manual": bool(planned), "resume": needs_user or state == "queued" and current["kind"] != "file", "commands": needs_user,
                  "force": state == "attention",
@@ -1247,7 +1251,8 @@ class MissionsView(QWidget):
     def _annuler_controle(self) -> None:
         service, run_id = self._vm.coordination, self._run_id
         context = self._selection_scope(revision=True)
-        if context and self._demander("Annuler le contr\u00f4le programmé", "Ce résultat ne sera plus relu par une autre IA. Annuler ce contr\u00f4le ?") and self._still_current(context, notify=True):
+        if context and self._demander("Retirer l'accord de contrôle", "Aucun nouveau contrôle ne partira sur cet accord. "
+                                       "Un contrôle déjà lancé peut terminer. Retirer cet accord ?") and self._still_current(context, notify=True):
             self._agir(lambda: service.plan_control(run_id, None))
 
     def _proposer_controle(self, run_id: str, ready: list, why: str, offer: tuple | None, *, context=None) -> None:

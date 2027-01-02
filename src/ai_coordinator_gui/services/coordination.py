@@ -1141,7 +1141,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         return "outil", result
 
     def confirm(self, framing_id: str, project_id: str, root: str, commands: str,
-                suggestion: tuple[str, bool] | None = None, *, enchainer: bool = False, accord: str = "") -> str:
+                suggestion: tuple[str, bool] | None = None, *, enchainer: bool = False, accord: str = "", controle_auto: bool = False) -> str:
         """Confirme le cadrage, prépare la mission et la démarre. ``suggestion`` : (texte, personnelle) préremplis à l'écran.
         ``enchainer`` : l'accord couvre aussi les missions suivantes annoncées ; ``accord`` : le cadrage qui l'a donné."""
         parsed = self.parse_commands(commands)
@@ -1195,6 +1195,19 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 tools["reference"] = self._mission_reference(project_id, current["payload"], root)
             if enchainer:
                 self._accorder(next(f for f in self.store.framings(project_id) if f["id"] == framing_id), tools)
+            if controle_auto:
+                from agents import ADVANCED
+                authorized = sorted(a.id for a in self.pool.eligible(level=ADVANCED, strict_level=True,
+                                      gratuit=rows[framing_id].get("gratuit") or ""))
+                tools["controle_auto"] = {"id": uuid4().hex, "origine": framing_id, "projet": project_id,
+                    "scope": "objective" if enchainer and tools.get("objectif") else "mission",
+                    "agents": authorized, "state": "pending"}
+            elif accord and suite is not None:
+                prior_grant = self._auto_control_grant(suite)
+                if (prior_grant and prior_grant["scope"] == "objective" and prior_grant["origine"] == accord
+                        and prior_grant["state"] in ("completed", "skipped")):
+                    tools["controle_auto"] = {k: prior_grant[k] for k in ("origine", "projet", "scope", "agents")} | {
+                        "id": uuid4().hex, "state": "pending"}
             run_id = self.engine.create(framing_id, root, parsed, tools)
             if suite is not None:
                 self._note_objectif(suite["id"], "Mission suivante lancée.", fin=True, suivie=run_id, journal=False)
@@ -2880,9 +2893,9 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
     MAX_CONTROLES = 3
     REVOIR_S = 900.0   # entre deux recherches d'une IA libérée plus tôt que prévu
 
-    def control_offer(self, run_id: str) -> tuple[str, float] | None:
+    def control_offer(self, run_id: str, *, allowed=None) -> tuple[str, float] | None:
         """(IA, heure) du premier contrôle indépendant possible plus tard, sinon None."""
-        found = self.engine.next_independent(run_id)
+        found = self.engine.next_independent(run_id, **({"allowed": allowed} if allowed is not None else {}))
         return (found[0].label, found[1]) if found else None
 
     def _relire_autres(self, now: float) -> None:
@@ -2901,17 +2914,24 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     def etat_controle(self, run_id: str) -> str:
         """Où en est le contrôle indépendant, en une phrase ; vide s'il est fait."""
-        if self.advanced_review(run_id):
+        run = self.runs.run(run_id)
+        if self.advanced_review(run_id, run=run):
             return ""
-        at, offer = self.planned_control(run_id), self.control_offer(run_id)
+        grant = self._auto_control_grant(run)
+        if grant and grant["state"] in ("pending", "blocked", "failed", "revoked"):
+            return grant.get("message") or "Contrôle approfondi automatique autorisé, à la livraison."
+        plan = self._read(self._CONTROL_FILE).get(run_id)
+        allowed = self._auto_allowed(plan)
+        filt = {"allowed": allowed} if allowed is not None else {}
+        at, offer = self.planned_control(run_id), self.control_offer(run_id, **filt)
         dit = lambda t: f"le {time.strftime('%d/%m à %H:%M', time.localtime(t))}"
         if at:
-            pret, raison = self.engine.independent(run_id)
+            pret, raison = self.engine.independent(run_id, **filt)
             if not pret and not offer:     # l'heure seule laisserait croire qu'il partira
                 return f"Contrôle approfondi programmé {dit(at)}, mais aucune IA ne peut le faire pour l'instant : il attendra. {raison}"
             return (f"Contrôle approfondi programmé {dit(at)}" + (f", par {offer[0]}" if offer else "")
                     + ". Il part plus tôt si une autre IA autorisée et assez compétente se libère. AI Coordinator doit être ouvert.")
-        ready = self.engine.independent(run_id)[0]
+        ready = self.engine.independent(run_id, **filt)[0]
         return ("Contrôle approfondi non programmé. " + (f"{ready[0].label} peut le faire maintenant." if ready else
                 f"{offer[0]} sera disponible {dit(offer[1])}." if offer else "Aucune autre IA autorisée et assez compétente n'a de retour connu."))
 
@@ -2929,12 +2949,120 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
 
     _CONTROL_FILE = "controles-prevus.json"
 
+    @staticmethod
+    def _auto_control_grant(run):
+        grant = (run.get("tools") or {}).get("controle_auto")
+        if (not isinstance(grant, dict) or not isinstance(grant.get("id"), str) or not grant["id"]
+                or not isinstance(grant.get("origine"), str) or not grant["origine"]
+                or grant.get("projet") != run.get("project_id")
+                or grant.get("scope") not in ("mission", "objective")
+                or not isinstance(grant.get("agents"), list)
+                or any(not isinstance(a, str) or not a for a in grant["agents"])
+                or len(set(grant["agents"])) != len(grant["agents"])
+                or grant.get("state") not in ("pending", "planned", "completed", "skipped", "blocked", "failed", "revoked")):
+            return None
+        return grant
+
+    def auto_control_state(self, run) -> str:
+        grant = self._auto_control_grant(run)
+        return grant["state"] if grant else ""
+
+    def _set_auto_control(self, run_id, grant_id, state, message, *, head=None) -> bool:
+        changed = []
+        def change(tools):
+            current = tools.get("controle_auto")
+            if (not isinstance(current, dict) or current.get("id") != grant_id
+                    or current.get("state") not in ("pending", "planned")):
+                return tools
+            changed.append(True)
+            fields = {"state": state, "message": message}
+            if head is not None:
+                fields["head"] = head
+            return tools | {"controle_auto": {**current, **fields}}
+        self.runs.update_run(run_id, outils=change)
+        if changed:
+            self.runs.event(run_id, message)
+        return bool(changed)
+
+    def revoke_auto_control(self, run_id, *, objective_only=False) -> None:
+        with self._accord_lock:
+            grant = self._auto_control_grant(self.runs.run(run_id))
+            if not grant or (objective_only and grant["scope"] != "objective"):
+                return
+            if self._set_auto_control(run_id, grant["id"], "revoked",
+                                      "Accord de contrôle approfondi automatique retiré."):
+                plan = self._read(self._CONTROL_FILE).get(run_id)
+                if isinstance(plan, dict) and plan.get("auto") == grant["id"]:
+                    self._save(self._CONTROL_FILE, run_id, None)
+
+    def _plan_auto_controls(self, now):
+        """One automatic ticket per delivered result; a lost ticket fails closed."""
+        for seen in self.runs.runs(states=("delivered",)):
+            grant = self._auto_control_grant(seen)
+            if not grant or grant["state"] not in ("pending", "planned"):
+                continue
+            run_id = seen["id"]
+            with self._accord_lock:
+                run = self.runs.run(run_id)
+                current = self._auto_control_grant(run)
+                if current != grant or run["state"] != "delivered":
+                    continue
+                plan = self._read(self._CONTROL_FILE).get(run_id)
+                if self.advanced_review(run_id, run=run):
+                    self._set_auto_control(run_id, grant["id"], "completed",
+                                           "Contrôle approfondi déjà prouvé : aucun nouvel appel.")
+                    if isinstance(plan, dict) and plan.get("auto") == grant["id"]:
+                        self._save(self._CONTROL_FILE, run_id, None)
+                    continue
+                if grant["state"] == "planned":
+                    if not isinstance(plan, dict) or plan.get("auto") != grant["id"]:
+                        self._set_auto_control(run_id, grant["id"], "failed",
+                                               "Ticket automatique absent : aucun nouveau contrôle sans accord.")
+                    continue
+                if plan is not None:
+                    # A manual agreement is never replaced by an automatic one.
+                    self._set_auto_control(run_id, grant["id"], "revoked",
+                                           "Le contrôle explicite remplace le contrôle automatique.")
+                    continue
+                if run["head_sha"] == run["base_sha"] or self.engine.integrated(run_id):
+                    self._set_auto_control(run_id, grant["id"], "skipped",
+                                           "Contrôle automatique inutile : aucun nouveau résultat à relire.")
+                    continue
+                _, locked = self.engine.reserves(run)
+                if locked or run.get("spent") or not grant["agents"] or not run["head_sha"]:
+                    self._set_auto_control(run_id, grant["id"], "blocked",
+                                           "Contrôle automatique non lancé : preuve bloquante, coût ou absence d'IA autorisée.")
+                    continue
+                # Both the grant state and the ticket must match before a provider can be asked.
+                if self._set_auto_control(run_id, grant["id"], "planned",
+                                          "Contrôle approfondi automatique programmé, sans frais supplémentaires établis.",
+                                          head=run["head_sha"]):
+                    self._save(self._CONTROL_FILE, run_id, {"at": now, "essais": 0, "head": run["head_sha"],
+                            "projet": run["project_id"], "accord": uuid4().hex,
+                            "auto": grant["id"], "agents": list(grant["agents"])})
+
+    def _auto_plan_result(self, run_id, plan, state, message):
+        if isinstance(plan, dict) and plan.get("auto"):
+            self._set_auto_control(run_id, plan["auto"], state, message)
+
+    @staticmethod
+    def _auto_allowed(plan):
+        if not isinstance(plan, dict) or not plan.get("auto"):
+            return None
+        agents = plan.get("agents")
+        return tuple(agents) if isinstance(agents, list) and all(isinstance(a, str) and a for a in agents) else ()
+
     def advanced_review(self, run_id, *, run=None) -> bool:
         from orchestrator import advanced_review_for, advanced_independent_review
         run = self.runs.run(run_id) if run is None else run
         return bool(advanced_independent_review(run.get("review")) and advanced_review_for(run, self.runs.steps(run_id)))
 
     def _control_matches(self, run_id, run, plan) -> bool:
+        if isinstance(plan, dict) and plan.get("auto"):
+            grant = self._auto_control_grant(run) if run else None
+            if (not grant or grant["id"] != plan["auto"] or grant["state"] != "planned"
+                    or grant.get("head") != plan.get("head") or grant["agents"] != plan.get("agents")):
+                return False
         return bool(run and isinstance(plan, dict) and isinstance(plan.get("accord"), str) and plan["accord"]
                     and plan.get("head") and plan.get("projet") and type(plan.get("essais")) is int
                     and plan["essais"] >= 0 and plan.get("projet") == run.get("project_id")
@@ -2945,6 +3073,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         """Accord explicite pour une seule relecture de cette révision, ou retrait."""
         with self._accord_lock:
             if not at:
+                self.revoke_auto_control(run_id)
                 self._save(self._CONTROL_FILE, run_id, None)
                 return
             run = self.runs.run(run_id)
@@ -2952,6 +3081,7 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                     "projet": run.get("project_id"), "accord": uuid4().hex}
             if (expected_head is not None and expected_head != plan["head"]) or not self._control_matches(run_id, run, plan):
                 raise ValueError("Ce résultat ne peut plus être contrôlé sur cet accord.")
+            self.revoke_auto_control(run_id)
             self._save(self._CONTROL_FILE, run_id, plan)
 
     def planned_control(self, run_id: str) -> float | None:
@@ -2976,12 +3106,14 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
         with self._accord_lock:
             plan = self._read(self._CONTROL_FILE).get(ticket.run_id)
             if isinstance(plan, dict) and plan.get("accord") == ticket.agreement:
+                self._auto_plan_result(ticket.run_id, plan, "revoked", "Contrôle automatique retiré.")
                 self._save(self._CONTROL_FILE, ticket.run_id, None)
 
     def control_due(self, now: float | None = None) -> ScheduledControl | None:
         """Rend le ticket de l'accord lu, jamais une autorisation de le renouveler."""
         from agents import ADVANCED
         now = now if now is not None else time.time()
+        self._plan_auto_controls(now)
         for run_id, plan in self._read(self._CONTROL_FILE).items():
             if not plan:
                 continue
@@ -2989,30 +3121,46 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                 run = self.runs.run(run_id)
             except (KeyError, ValueError):
                 run = None
-            if not self._control_matches(run_id, run, plan):
-                if self._replace_control(run_id, plan, None) and run and run["state"] == "delivered":
-                    if not self.advanced_review(run_id, run=run):
+            if (not self._control_matches(run_id, run, plan)
+                    or type(plan.get("at")) not in (int, float) or not 0 < plan["at"] < float("inf")):
+                if self._replace_control(run_id, plan, None) and run:
+                    if isinstance(plan, dict) and plan.get("auto"):
+                        self._auto_plan_result(run_id, plan, "completed" if self.advanced_review(run_id, run=run) else "failed",
+                                               "Contrôle automatique clos : accord ou résultat modifié.")
+                    elif run["state"] == "delivered" and not self.advanced_review(run_id, run=run):
                         self.runs.event(run_id, "Contrôle programmé retiré : accord ancien ou résultat modifié. "
                                                 "Un nouvel accord est nécessaire.")
                 continue
             if plan["essais"] >= self.MAX_CONTROLES:
                 if self._replace_control(run_id, plan, None):
+                    self._auto_plan_result(run_id, plan, "failed", "Contrôle automatique non abouti après trois essais.")
                     self.runs.event(run_id, "Contrôle indépendant interrompu à chaque essai : il n'est plus programmé. "
                                             "Le contrôle précédent reste valable.")
                 continue
+            allowed = self._auto_allowed(plan)
+            filt = {"allowed": allowed} if allowed is not None else {}
             if plan["at"] > now:
                 if now - self._revus.get(run_id, 0) < self.REVOIR_S:
                     continue
                 self._revus[run_id] = now
-                self._relire_autres(now)
+                if allowed is None:
+                    self._relire_autres(now)
+                else:
+                    for agent in self.engine._review_candidates(run_id, allowed):
+                        self.pool.status(agent.id, refresh=True)
             else:
-                for agent in self.pool.eligible(level=ADVANCED):
+                agents = self.pool.eligible(level=ADVANCED) if allowed is None else self.engine._review_candidates(run_id, allowed)
+                for agent in agents:
                     self.pool.status(agent.id, refresh=True)
-            if self.engine.independent(run_id)[0]:
+            if self.engine.independent(run_id, **filt)[0]:
                 return ScheduledControl(run_id, plan["accord"], plan["essais"], plan["at"])
             if plan["at"] <= now:
-                later = self.control_offer(run_id)
-                self._replace_control(run_id, plan, {**plan, "at": later[1] + 60 if later else now + 3600})
+                later = self.control_offer(run_id, **filt)
+                if allowed is not None and not later:
+                    if self._replace_control(run_id, plan, None):
+                        self._auto_plan_result(run_id, plan, "blocked", "Aucune IA avancée autorisée sans supplément établi : contrôle automatique arrêté.")
+                else:
+                    self._replace_control(run_id, plan, {**plan, "at": later[1] + 60 if later else now + 3600})
         return None
 
     def run_control(self, run_id: str, control=None, *, scheduled: ScheduledControl | None = None, expected_head=None) -> bool:
@@ -3038,12 +3186,14 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
                                 "accord": uuid4().hex, "essais": 0}
                         if not self._control_matches(run_id, run, plan):
                             raise ValueError("Ce résultat ne peut plus être contrôlé.")
+                        self.revoke_auto_control(run_id)
                 if control is not None and control.event.is_set():
                     raise ValueError("Contrôle arrêté : aucun contrôle lancé.")
                 # Une fermeture inattendue conserve le compteur et l'accord exact.
                 claimed = {**plan, "at": time.time(), "essais": plan["essais"] + 1}
                 self._save(self._CONTROL_FILE, run_id, claimed)
                 attempt = claimed
+                return self._auto_allowed(claimed)
 
         try:
             done = self.engine.deepen(run_id, control, guard=claim)
@@ -3051,14 +3201,27 @@ class CoordinationService(ObjectifsMixin, CoordinationReportsMixin):
             if attempt is not None and self._read(self._CONTROL_FILE).get(run_id) == attempt:
                 tries = attempt["essais"]
                 stopped = control is not None and control.event.is_set()
-                later = self.control_offer(run_id) if not stopped and tries < self.MAX_CONTROLES else None
-                at = (later[1] + 60 if later else time.time() + 3600 * 2 ** tries) if not stopped and tries < self.MAX_CONTROLES else None
-                if self._replace_control(run_id, attempt, {**attempt, "at": at} if at else None) and tries >= self.MAX_CONTROLES:
-                    self.runs.event(run_id, f"Contrôle indépendant non abouti après {tries} essais : il n'est plus programmé. "
-                                            "Le contrôle précédent reste valable.")
+                allowed = self._auto_allowed(attempt)
+                filt = {"allowed": allowed} if allowed is not None else {}
+                later = self.control_offer(run_id, **filt) if not stopped and tries < self.MAX_CONTROLES else None
+                retry = not stopped and tries < self.MAX_CONTROLES
+                if retry and allowed is not None and not later:
+                    retry = bool(self.engine.independent(run_id, **filt)[0])
+                at = (later[1] + 60 if later else time.time() + 3600 * 2 ** tries) if retry else None
+                if self._replace_control(run_id, attempt, {**attempt, "at": at} if at else None):
+                    if not at:
+                        self._auto_plan_result(run_id, attempt, "revoked" if stopped else "failed",
+                                               "Contrôle automatique arrêté ; le résultat précédent est conservé.")
+                    if tries >= self.MAX_CONTROLES:
+                        self.runs.event(run_id, f"Contrôle indépendant non abouti après {tries} essais : il n'est plus programmé. "
+                                                "Le contrôle précédent reste valable.")
             raise
-        if attempt is not None:
-            self._replace_control(run_id, attempt, None)
+        if attempt is not None and self._replace_control(run_id, attempt, None):
+            if attempt.get("auto"):
+                proved = done and self.advanced_review(run_id)
+                self._auto_plan_result(run_id, attempt, "completed" if proved else "failed",
+                                       "Contrôle approfondi automatique prouvé." if proved else
+                                       "Contrôle approfondi automatique non concluant : vérifiez le résultat.")
         return done
 
     def suspend(self, run_id: str) -> None:

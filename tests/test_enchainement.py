@@ -538,3 +538,46 @@ def test_un_fichier_deja_absent_avant_la_mission_n_arrete_pas_l_objectif(objecti
     assert releve(_bases(service, tmp_path))['criteres']['Q-G'][0] == NON
     service.runs.update_run(runs[2]['id'], tests=tests | {'results': [t | {'deja_avant': []} for t in tests['results']]})
     assert releve(_bases(service, tmp_path))['criteres']['Q-G'][0] == NON
+
+
+def test_controle_auto_optin_suit_exactement_les_missions_annoncees(objectif):
+    from agents import AgentStatus
+    chef, reviewer = Chef(), _relecteur()
+    chef.review = _bon
+    reviewer.state = AgentStatus("unavailable", "en attente")
+    service = objectif(chef, reviewer)
+    root, project = str(service.racine), service.projet
+    before = sh(service.racine, "rev-parse", "HEAD")
+    service._remember(project, [TEST])
+    framing = service.reflect(project, root, "Objectif : calc, puis x, puis y")
+    first = service.confirm(framing, project, root, service.suggestion(project, root)[0],
+                            enchainer=True, controle_auto=True)
+    service._active[first][0].join(60)
+    original = service.runs.run(first)
+    assert original["state"] == "delivered" and not original["review"]["independent"]
+    assert service.auto_control_state(original) == "pending"
+    assert service.enchainer() is None
+    reviewer.state = AgentStatus("ready", "ok", paid_credits=False)
+    service.pool._cache.clear()
+    ticket = service.control_due()
+    assert ticket and ticket.run_id == first
+    assert service.enchainer() is None
+    assert service.run_control(first, scheduled=ticket)
+    for _ in range(10):
+        service.resume_due()
+        due = service.control_due()
+        if due:
+            service.run_control(due.run_id, scheduled=due)
+        service.enchainer()
+        if service._fil_suite is not None:
+            service._fil_suite.join(60)
+        for thread, _ in list(service._active.values()):
+            thread.join(60)
+    runs = sorted(service.runs.runs(), key=lambda r: r["created_at"])
+    assert [r["state"] for r in runs] == ["delivered"] * 3
+    grants = [r["tools"]["controle_auto"] for r in runs]
+    assert [g["state"] for g in grants] == ["completed"] * 3
+    assert all(g["scope"] == "objective" and g["origine"] == framing and g["agents"] == ["chef", "relecteur"] for g in grants)
+    assert len({g["id"] for g in grants}) == 3
+    assert reviewer.calls.count("review") == 3  # once per revision, no repeated advanced proof
+    assert sh(service.racine, "rev-parse", "HEAD") == before
